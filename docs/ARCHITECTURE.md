@@ -1,0 +1,79 @@
+# Architecture
+
+## 0.2.0 overview
+
+PnM uses a Rust-first hybrid architecture. Rust owns mathematical truth; Svelte/TypeScript owns the UI and browser presentation; Canvas 2D draws the current scene; Tauri 2 hosts the same web application in a desktop WebView.
+
+```text
+Svelte + TypeScript UI
+        |
+        | commands / snapshots
+        v
+pnm-wasm (wasm-bindgen)
+        |
+        v
+pnm-core (Rust)
+        |
+        +-- geometry primitives
+        +-- construction objects and references
+        +-- project validation / serialization
+        +-- basic SVG export
+
+Canvas 2D <--- construction snapshot
+
+Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
+```
+
+## Responsibility boundaries
+
+### `pnm-core`
+
+- UI-independent data types and construction operations.
+- Stable numeric object IDs.
+- Point, line, and circle definitions.
+- Reference validation and dependency-aware deletion.
+- Project JSON validation and serialization.
+- Basic deterministic SVG export.
+- Input limit: 16 MiB of JSON text; maximum 100,000 objects and a maximum absolute coordinate of 1,000,000,000 units.
+
+### `pnm-wasm`
+
+- Exposes a small WebAssembly API around the Rust core.
+- Owns undo/redo snapshots for the first application version; each history stack is limited to 100 entries and a 500,000 retained-object budget.
+- Converts Rust errors into JavaScript exceptions at the FFI boundary.
+- Does not contain geometric algorithms of its own.
+
+### `apps/web`
+
+- Svelte components and UI state.
+- TypeScript pointer and keyboard event handling.
+- Converts canvas coordinates into mathematical world coordinates.
+- Calls the WASM engine for all construction operations.
+- Draws the returned model using Canvas 2D.
+- Handles browser file picker and Blob-based downloads.
+
+### `src-tauri`
+
+- Tauri 2 application shell.
+- Uses the same frontend and WASM engine as the browser build in 0.2.0.
+- Starts with a restrictive capability configuration and no native plugin permissions.
+- Future native commands should call the same `pnm-core`, never a second geometry implementation.
+
+## WASM boundary rules
+
+- Keep the API small and typed.
+- Pass whole commands, not many tiny geometric operations.
+- Return a compact snapshot after a completed edit or a batch of pointer events.
+- Keep all object references and derived geometry in Rust.
+- Add explicit error conversion and reject invalid values at the core boundary.
+- If performance measurements show snapshot serialization is expensive, introduce incremental scene updates or shared linear buffers.
+
+## Renderer strategy
+
+Canvas 2D is the initial live renderer because it is simple, broadly available, and avoids one DOM element per geometry object. Rust remains responsible for construction semantics. TypeScript only maps scene coordinates to pixels and issues draw calls.
+
+Measure Canvas 2D first. Consider WebGL 2 if scene complexity or draw-call cost becomes a measured bottleneck. Consider WebGPU later if GPU compute or advanced 3D needs justify its platform and fallback complexity. SVG remains the first vector export target.
+
+## Desktop strategy
+
+Tauri hosts the same Svelte build and WebAssembly package. The 0.2.0 app does not enable shell, filesystem, dialog, or updater plugins. New native capabilities must be justified by a user feature, granted with least privilege, and validated on each supported OS.

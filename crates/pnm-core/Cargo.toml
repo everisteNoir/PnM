@@ -1,0 +1,12 @@
+[package]
+name = "pnm-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "UI-independent 2D geometry and construction engine for PnM"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

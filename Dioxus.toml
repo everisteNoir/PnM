@@ -1,0 +1,12 @@
+[application]
+name = "pnm"
+default_platform = "web"
+asset_dir = "assets"
+out_dir = "dist"
+
+[web.app]
+title = "PnM — Punctum et Motus"
+
+[web.watcher]
+reload_html = true
+watch_path = ["src", "crates/pnm-core/src", "assets"]

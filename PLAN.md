@@ -1,0 +1,784 @@
+# PnM — Punctum et Motus
+
+## Product Plan, Architecture and Technical Roadmap
+
+| Field | Value |
+|---|---|
+| Project | **Punctum et Motus** |
+| Short name | **PnM** |
+| Meaning | *Point and Motion* |
+| Tagline | *A point is where motion begins.* |
+| Repository | <https://github.com/everisteNoir/PnM> |
+| License | MIT |
+| Current version | **0.2.0 — Hybrid Architecture Foundation** |
+| Document status | Living product and engineering plan |
+| Last updated | 2026-12-05 |
+
+---
+
+## 1. Vision
+
+PnM is an open-source, lightweight, high-performance geometry workspace for creating, editing, understanding, and presenting mathematical constructions.
+
+Its long-term purpose is to **extend and interoperate with established geometry tools such as GeoGebra and Angulus rather than replace them**. PnM should let users create constructions from scratch, inspect and open supported files from other tools, continue editing mathematical objects and their relationships where source formats permit it, and prepare clear visuals for teaching, research, and mathematical writing.
+
+PnM combines five priorities:
+
+1. **A dependable geometry and construction engine written in Rust.**
+2. **A performance-conscious, secure application architecture**, selecting the right technology for each layer instead of enforcing one language everywhere.
+3. **A calm, minimalist workspace** in which the construction canvas remains central.
+4. **Interoperability and user ownership**, with explicit import/export fidelity and no unnecessary lock-in.
+5. **A precise mathematical presentation experience**, inspired by the visual craft of Manim but not limited to animation.
+
+PnM should be useful as a geometry editor first. Broad file compatibility, publication exports, presentation features, and eventual 3D capabilities must build on a correct and maintainable 2D foundation.
+
+## 2. Identity and Product Positioning
+
+### 2.1 Name and identity
+
+- Full name: **Punctum et Motus**.
+- Short name: **PnM**.
+- Repository: `everisteNoir/PnM`.
+- Rust packages: `pnm-core`, `pnm-wasm`, and future `pnm-*` crates.
+- Product phrase: **Point and Motion**.
+
+The name connects two ideas: the geometric point as a fundamental object and motion as the interaction that reveals geometric relationships. The identity is independent and does not imply official affiliation with GeoGebra, Angulus, or another product.
+
+### 2.2 Positioning
+
+PnM is an open-source geometry workspace and interoperability layer. It is not intended to become a closed ecosystem or require users to abandon their existing construction tools.
+
+PnM should:
+
+- help users create, inspect, and manipulate constructions;
+- preserve semantic objects and dependencies when importing supported formats;
+- retain access to original source files;
+- provide dependable vector and mathematical exports;
+- remain lightweight and understandable before expanding into advanced workflows.
+
+## 3. Product Principles
+
+1. **Extension, not replacement.** Preserve the role and workflows of existing geometry applications. Never claim official integration or endorsement without authorization.
+2. **Rust owns mathematical truth.** Geometry, construction relationships, constraints, document validation, import interpretation, and export semantics belong in Rust.
+3. **Use the right language for each layer.** Rust is mandatory for core computation and correctness-critical logic. Svelte and TypeScript are acceptable for presentation, UI state, event orchestration, and browser-specific rendering when they improve maintainability and delivery speed.
+4. **No language purity for its own sake.** Do not rewrite a useful component in Rust merely to make the repository appear single-language. Prefer the simplest secure implementation that meets measured performance requirements.
+5. **Semantic editing over picture conversion.** Preserve object identity, dependencies, and constraints whenever a source format exposes enough information.
+6. **Measured performance.** Rust does not automatically make an entire application fast. Profile the geometry engine, WASM boundary, renderer, UI updates, memory use, and file pipeline.
+7. **Minimal UI, powerful tools.** Keep the construction canvas central and expose advanced controls contextually.
+8. **Static editing first.** Presentation and animation remain optional additions, not prerequisites for normal geometry work.
+9. **Interoperability and user ownership.** Make import/export fidelity explicit, preserve originals, and avoid unnecessary proprietary project formats.
+10. **Honest compatibility.** Distinguish file recognition, visual import, semantic import, internal save, and round-trip export.
+11. **Security at boundaries.** Treat imported documents and all browser/native inputs as untrusted.
+12. **Modular engineering.** Keep the Rust geometry core independent from Svelte, TypeScript, Canvas, WebAssembly, Tauri, and platform APIs.
+
+## 4. Target Users and Core Workflows
+
+### 4.1 Open and continue a construction
+
+1. Open a supported GeoGebra, Angulus, or other construction file.
+2. Inspect a compatibility report describing supported, read-only, approximated, and unsupported content.
+3. Select and drag free points; supported dependent objects update.
+4. Add points, lines, circles, intersections, transformations, and other supported objects.
+5. Add or modify geometric constraints when a supported solver is available.
+6. Save an editable PnM project and/or export the result.
+
+### 4.2 Build a construction from scratch
+
+Use direct manipulation and concise construction tools. Users should not need to navigate a dense toolbar or learn a programming language to make a basic construction.
+
+### 4.3 Inspect mathematical relationships
+
+Users should be able to select an object, inspect its properties, understand which objects it depends on, and eventually trace why it moved or changed.
+
+### 4.4 Prepare a mathematical visual
+
+Arrange a construction, adjust labels and visual hierarchy, then optionally create a sequence of reveal, highlight, transform, or camera-focus steps. Preview and scrub the sequence before exporting.
+
+### 4.5 Export for mathematical writing
+
+Export to SVG, PDF, TikZ, and raster images such as PNG. Clearly communicate whether an export is faithful vector output, a simplified representation, or a lossy conversion.
+
+## 5. Technology Direction: Rust-first Hybrid Architecture
+
+### 5.1 Decision
+
+Starting with version 0.2.0, PnM adopts a **Rust-first hybrid architecture** rather than requiring a Rust-only application source.
+
+The architecture is:
+
+- **Rust:** mathematical model, geometry algorithms, dependency evaluation, constraints, document validation, import/export, and performance-critical computation.
+- **WebAssembly:** makes the same Rust core available to the browser without maintaining a separate geometry implementation in TypeScript.
+- **Svelte:** component-based web UI and presentation layer.
+- **TypeScript:** typed UI state, browser event handling, renderer orchestration, and calls into the Rust/WASM API.
+- **Canvas 2D:** initial high-throughput 2D scene renderer, avoiding a DOM/SVG element per mathematical object.
+- **Tauri 2:** desktop application shell using the operating system's WebView.
+- **CSS:** visual styling and responsive layout.
+
+This is not an abandonment of Rust. Rust remains the source of truth for the geometry engine and document semantics. The hybrid decision exists to optimize the total application, not to maximize the percentage of Rust files.
+
+### 5.2 Technology baseline for 0.2.0
+
+The frontend toolchain uses exact versions in `package.json`. Rust dependencies use reviewed compatible version requirements; a generated `Cargo.lock` should be committed after dependency resolution in a network-enabled environment:
+
+| Layer | Technology | 0.2.0 baseline |
+|---|---|---|
+| Core language | Rust | Stable toolchain; MSRV 1.90 |
+| Geometry library | `pnm-core` | 0.2.0 |
+| Browser bridge | `wasm-bindgen` + `serde-wasm-bindgen` | Stable 0.2 / 0.6 lines |
+| UI framework | Svelte | 5.60.2 |
+| UI language | TypeScript | 5.9.3 |
+| Build tool | Vite | 8.4.1 |
+| Svelte compiler integration | `@sveltejs/vite-plugin-svelte` | 7.3.3 |
+| Desktop shell | Tauri | 2.13.0 |
+| 2D rendering | Canvas 2D | First implementation |
+| Project serialization | JSON | PnM schema version 1 (experimental) |
+| Styling | CSS | System fonts; no required remote asset host |
+
+These are a version baseline, not a claim that each package will remain the newest release. Update dependencies through reviewed changes, verify compatibility, and commit lockfiles when dependency installation is performed in a network-enabled development environment.
+
+### 5.3 Architecture diagram
+
+```text
+                    PnM Application
+                           |
+             +-------------+-------------+
+             |                           |
+       Svelte + TypeScript           Tauri 2 shell
+        Web / UI layer              Desktop WebView
+             |                           |
+             +-------------+-------------+
+                           |
+                PnM platform adapter
+                           |
+                 pnm-wasm / WASM API
+                           |
+                    pnm-core (Rust)
+                           |
+       +-------------------+-------------------+
+       |                   |                   |
+  Geometry model     Construction graph   Document validation
+       |                   |                   |
+       +-------------------+-------------------+
+                           |
+                Scene data / SVG export
+                           |
+                    Canvas 2D renderer
+```
+
+In 0.2.0, the desktop WebView and regular browser use the same WebAssembly geometry adapter. A later native Tauri command adapter may call `pnm-core` directly if profiling shows that it provides a meaningful benefit for file handling, long-running computation, or platform integration. Do not maintain two divergent geometry engines.
+
+### 5.4 Boundary contracts
+
+- Svelte/TypeScript sends commands such as `add_point`, `move_point`, `add_line`, `add_circle`, `delete_object`, `undo`, and `redo`.
+- Rust validates command arguments and owns object IDs and document truth.
+- Rust returns structured snapshots or compact scene data at explicit boundaries.
+- UI code may transform pointer coordinates into world coordinates, but may not reimplement geometric construction rules.
+- Canvas code draws supplied scene data; it must not become a second geometry engine.
+- Avoid excessive per-object calls across the WASM boundary. Prefer batches or compact snapshots for larger scenes.
+- Keep the WASM API small and versioned as it becomes a public internal interface.
+
+## 6. Repository and Module Architecture
+
+### 6.1 Current 0.2.0 layout
+
+```text
+PnM/
+├── apps/
+│   └── web/                  # Svelte + TypeScript + Vite
+│       ├── src/
+│       │   ├── App.svelte
+│       │   ├── main.ts
+│       │   └── lib/
+│       │       ├── renderer.ts
+│       │       └── types.ts
+│       ├── public/wasm/      # generated WebAssembly package (not committed)
+│       ├── package.json
+│       └── vite.config.ts
+│
+├── crates/
+│   ├── pnm-core/             # UI-independent Rust geometry/document core
+│   └── pnm-wasm/             # wasm-bindgen API for browser use
+│
+├── src-tauri/                # Tauri 2 desktop shell and capabilities
+├── docs/                     # architecture, compatibility, roadmap
+├── examples/                 # sample .pnm.json files
+├── benchmarks/               # benchmark scenarios and result templates
+├── scripts/                  # PowerShell and shell developer scripts
+├── .github/workflows/        # CI
+├── Cargo.toml                # Rust workspace
+├── PLAN.md
+├── CHANGELOG.md
+├── README.md
+└── LICENSE
+```
+
+Generated WASM JavaScript glue and `.wasm` output are build artifacts. They are not hand-maintained frontend source and are ignored by Git.
+
+### 6.2 Planned Rust crates
+
+Begin with a small number of packages and split only when a stable responsibility or dependency boundary exists.
+
+| Crate | Responsibility | Status |
+|---|---|---|
+| `pnm-core` | Shared geometry model, construction operations, project validation, basic SVG export | Implemented baseline |
+| `pnm-wasm` | Browser-facing bindings for the Rust core | Implemented baseline |
+| `pnm-geometry` | Robust primitives, intersections, transforms, predicates, numeric tolerances | Future extraction from core |
+| `pnm-construction` | Typed objects, stable IDs, dependency DAG, operations | Future extraction from core |
+| `pnm-constraints` | Constraint representation and solver interface | Planned |
+| `pnm-document` | Versioned project, metadata, styles, layers, migrations | Planned extraction |
+| `pnm-import` | Format adapters and compatibility diagnostics | Planned |
+| `pnm-export` | TikZ, SVG, PDF, raster export pipeline | Basic SVG exists; future extraction |
+| `pnm-render` | Platform-independent render scene and buffers | Planned |
+| `pnm-cli` | Batch conversion, validation, and export commands | Planned |
+
+The 0.2.0 source should not create empty crates just to imitate the eventual architecture. The table is a roadmap of logical boundaries.
+
+### 6.3 Planned frontend modules
+
+- `workspace`: document tabs, dirty state, navigation, application-level state.
+- `tool-state`: selected tool, tool anchors, drag sessions, snapping mode.
+- `canvas`: viewport transform, input mapping, renderer selection, selection overlay.
+- `inspector`: contextual object properties and constraint display.
+- `object-list`: searchable and collapsible construction tree.
+- `file-commands`: browser open/save/download and future Tauri file adapters.
+- `wasm-adapter`: initialization, typed bridge, error normalization, batch calls.
+
+The frontend should remain presentation-oriented. Do not introduce math rules into view components.
+
+## 7. Geometry and Construction Engine
+
+### 7.1 Geometry model
+
+The initial model uses stable numeric object IDs and typed object variants. The first supported objects are:
+
+- point: a finite 2D position;
+- line: references two distinct existing points and represents the infinite line through them;
+- circle: references a centre point and a distinct point on its circumference.
+
+Derived geometry should be calculated from referenced objects rather than duplicated coordinates. This allows dependent geometry to update when a source point moves.
+
+### 7.2 Construction graph
+
+The long-term construction model must support:
+
+- stable IDs independent of display order;
+- typed object definitions;
+- dependency edges;
+- deterministic evaluation order;
+- dependency invalidation after a source change;
+- cycle detection for future constraint-driven relationships;
+- clear deletion semantics for dependants;
+- metadata and styles separate from mathematical definitions.
+
+The 0.2.0 baseline uses explicit point references and dependency-aware deletion. A general DAG and incremental evaluator remain future work.
+
+### 7.3 Future geometry coverage
+
+Prioritize in this order, subject to test coverage:
+
+1. Points, segments, rays, infinite lines, circles.
+2. Midpoints, perpendicular/parallel constructions, intersections.
+3. Angles, arcs, polygons, loci, and conic sections.
+4. Translations, rotations, reflections, dilations, and compositions.
+5. Numeric and symbolic measurements where feasible.
+6. Constraint-driven constructions and solver-backed objects.
+7. Advanced curves and selected 3D primitives.
+
+Do not imply that a tool is supported until its construction semantics, degeneracy behavior, and tests exist.
+
+### 7.4 Numeric correctness
+
+- Use `f64` as the default coordinate representation in the core.
+- Reject NaN, infinite, and out-of-range coordinates at input boundaries. The current core limits absolute x/y values to 1,000,000,000 units.
+- Define scale-aware geometric tolerances; do not scatter arbitrary epsilon constants through the code.
+- Distinguish exact predicates from approximate constructions where the implementation allows it.
+- Test near-degenerate, coincident, parallel, collinear, and very large/small coordinate cases.
+- Keep rendering precision separate from geometric precision.
+- Consider robust predicates and filtered exact arithmetic when the geometry feature set demands it.
+
+## 8. Document Model and Native Project Format
+
+### 8.1 Current format
+
+The native project is JSON-based and uses the `.pnm.json` suffix. Schema version 1 currently contains:
+
+- `schema_version`;
+- `next_id`;
+- a list of typed objects with stable IDs and references.
+
+The current format is experimental and may evolve before 1.0. Do not silently reinterpret older documents. Add explicit migrations when the schema changes.
+
+### 8.2 Versioning and validation requirements
+
+- Validate the schema version before using a project.
+- Ensure object IDs are unique and non-zero.
+- Ensure `next_id` is greater than every existing ID.
+- Verify every dependency reference and expected object type.
+- Reject non-finite coordinates.
+- Bound input size and object count.
+- Preserve unknown fields or source data where feasible for future round-trip support.
+- Keep original imported source files unchanged.
+
+### 8.3 0.2.0 input safeguards
+
+The current Rust core applies these baseline limits:
+
+- maximum JSON input size: **16 MiB**;
+- maximum object count: **100,000**;
+- finite-coordinate validation and a coordinate magnitude bound of 1,000,000,000 units;
+- stable unique IDs and valid point references;
+- explicit rejection of unsupported schema versions.
+
+These are defensive starting limits, not a promise that 100,000 objects will render smoothly. The actual comfortable scene size must be established by benchmarks. Limits may be configured in a later version if real workloads justify it.
+
+### 8.4 Future metadata
+
+Plan for document metadata, application version, units, coordinate-system settings, viewport, labels, styles, layers, construction history, source attribution, and optional presentation data. Keep transient UI state out of the mathematical object definitions unless saving it is explicitly useful.
+
+## 9. Rendering and Performance Strategy
+
+### 9.1 Rendering path
+
+The 0.2.0 frontend uses Canvas 2D. It redraws a retained construction snapshot and does not create one DOM node per geometric object.
+
+Potential future renderers:
+
+- **Canvas 2D:** preferred initial baseline due to simplicity, portability, and ease of profiling.
+- **WebGL 2:** evaluate for high-volume 2D scenes or advanced batched rendering if it materially outperforms Canvas on representative hardware.
+- **WebGPU:** evaluate later for large scenes, GPU culling, compute-assisted rendering, and future 3D needs. Do not make it a mandatory dependency before browser support and fallbacks are understood.
+- **SVG:** retain as a vector export format and potentially as a specialized overlay, not necessarily the primary live renderer for very large scenes.
+
+### 9.2 Performance requirements
+
+Aim for 60 FPS during ordinary pan, zoom, selection, and point dragging on supported devices. This is a target, not a current performance claim or universal guarantee.
+
+Keep pointer-to-feedback latency low. Avoid blocking the UI thread with full-document recomputation. Keep expensive imports, solving, and exports cancellable and off the UI thread where practical.
+
+### 9.3 Engineering techniques to evaluate
+
+- incremental dependency recomputation;
+- a dependency DAG with stable object IDs and efficient invalidation;
+- spatial indexing for hit-testing, snapping, viewport queries, and selection;
+- viewport culling and batched draw commands;
+- coalescing pointer input and limiting redraw frequency;
+- compact WASM boundary payloads and batch operations;
+- cached derived geometry and text layouts with explicit invalidation;
+- allocation reuse in measured hot paths;
+- worker/WASM off-main-thread computation for expensive operations;
+- careful separation between model updates and rendering.
+
+Do not implement a complex GPU architecture before profiling demonstrates that a simpler renderer is insufficient.
+
+### 9.4 Benchmark scenes and targets
+
+Maintain repeatable scenes with approximately 100, 1,000, and 10,000 objects. A larger 100,000-object stress scene may be used for memory and scalability investigation, not as an assumed interactive target.
+
+Measure:
+
+- initial load and WASM initialization time;
+- pan/zoom frame time;
+- point drag feedback latency;
+- dependent-object recomputation cost;
+- hit-testing and snapping latency;
+- import, save, and export time;
+- CPU and memory during sustained editing;
+- memory behavior during undo/redo and repeated open/close cycles.
+
+Publish measured hardware, browser/WebView, build mode, scene size, and results. Never turn an unmeasured target into a marketing claim.
+
+## 10. Interaction and User Interface
+
+### 10.1 Visual language
+
+- Quiet neutral surfaces and restrained accent colors.
+- Clear typography, subtle borders, and compact controls.
+- Generous canvas space and minimal ornament.
+- Avoid dashboard clutter and persistent panels full of rarely used actions.
+- Support tuned light and dark themes.
+- Use motion sparingly and purposefully.
+- Ensure construction colors remain distinguishable in both themes and exported output.
+
+### 10.2 Workspace layout
+
+- **Canvas:** primary, spacious, distraction-free area.
+- **Tool rail:** selection, point, line, circle, construction, and constraint tools.
+- **Inspector:** contextual properties for the selected object.
+- **Object list:** searchable, collapsible construction objects and dependency information.
+- **Command palette:** future quick access to commands.
+- **Presentation timeline:** hidden by default and available only when requested.
+
+### 10.3 Interaction quality
+
+- Predictable selection and drag behavior.
+- Visible handles and clear snapping feedback.
+- One coherent undoable action per user gesture.
+- Reliable undo/redo across construction edits.
+- Keyboard shortcuts and accessible focus states.
+- Contextual menus and inspector editing instead of unnecessary modal dialogs.
+- Informative empty, loading, error, and unsupported-import states.
+- A way to inspect why an object moved or failed to solve, without exposing solver internals to every user.
+
+### 10.4 0.2.0 interaction scope
+
+The current UI includes select/drag, point, line, and circle tools; an object list; a basic inspector; light/dark appearance; new/open/save project actions; SVG export; undo/redo; and keyboard shortcuts for common tools and history operations. The current history implementation stores snapshots and limits each stack by entry count and retained-object budget; a future milestone should replace snapshots with operation-based history.
+
+The object inspector is intentionally basic. Rich style editing, labels, snapping, accessibility audit, mobile-specific tool design, and a full command palette remain future work.
+
+## 11. Import and Interoperability Strategy
+
+### 11.1 Broad compatibility requirement
+
+Broad format coverage remains a long-term product requirement. The compatibility roadmap must not quietly shrink to only one or two formats. The goal is to support the agreed catalog of commonly used 2D and selected 3D geometry construction formats, with each version and feature level tracked independently.
+
+“All formats” means all identified, commonly used formats within the public compatibility catalog. It does not mean an unconditional promise to parse every undocumented, historical, proprietary, or corrupted file.
+
+### 11.2 Initial compatibility catalog
+
+Audit the following software families. Confirm exact extensions, versions, licensing, sample availability, and format specifications before implementation:
+
+- GeoGebra, including `.ggb`, `.ggt`, and other documented variants assessed separately.
+- Angulus, after identifying its actual project format and version variants from sample files and documentation.
+- Geometer’s Sketchpad (`.gsp`).
+- Cabri, with product and version differences recorded explicitly.
+- Cinderella and its native project formats.
+- Dr. Geo and its native project formats.
+- GCLC and Compass and Ruler / CaR source and project formats.
+- Selected 3D geometry tools, including Calques 3D and other widely used applications chosen during the audit.
+- Additional tools based on demonstrated usage and community demand.
+
+Keep graphing/plotting tools distinct from dynamic geometry systems where their file semantics differ.
+
+### 11.3 Format adapter architecture
+
+- Define a format-adapter interface around a shared internal construction model.
+- Isolate parser dependencies from the geometry core.
+- Record whether a format is documented, open, proprietary, versioned, archive-based, or dependent on an external application/library.
+- Prioritize implementation based on prevalence, technical accessibility, semantic richness, and legal feasibility.
+- Evaluate documented interchange formats or optional user-assisted conversion paths where direct parsing is not suitable.
+- Keep adapters modular so community contributions do not compromise the Rust core.
+
+### 11.4 Compatibility levels
+
+Track each format and version independently at these levels:
+
+1. **Recognition and validation:** identify the file and validate basic structure.
+2. **Visual import:** reproduce appearance; objects may not remain semantically editable.
+3. **Semantic import:** map supported objects, dependencies, and constraints into the internal model.
+4. **Internal save:** preserve the imported construction in `.pnm.json`.
+5. **Round-trip export:** write changes back to the source format while preserving supported and unknown data where feasible.
+
+Never claim full editability or round-trip support merely because a file can be opened. Each import should display a concise compatibility report and never silently discard unsupported source data.
+
+### 11.5 First adapters
+
+GeoGebra `.ggb` is a candidate for the first adapter, subject to format and licensing review. Investigate Angulus using authorized sample files before committing to full import/edit support. The order may change based on the audit, but the wider compatibility catalog remains visible in the roadmap.
+
+## 12. Export Pipeline
+
+Planned export formats:
+
+- **SVG:** vector output for diagrams and web documents.
+- **PDF:** vector-first output suitable for papers and lecture notes.
+- **TikZ:** readable, editable TeX output where feasible.
+- **PNG/raster:** selectable resolution and transparent background where supported.
+- **Presentation/video:** deterministic frame rendering and optional video/animated formats in a later phase.
+
+Use one shared render/export scene representation where practical to reduce discrepancies between preview and exported output. Test fonts, labels, clipping, line widths, coordinate scaling, theme-independent output, and large-coordinate behavior.
+
+The 0.2.0 baseline includes a basic SVG export from the Rust core. PDF, TikZ, PNG, and video export are roadmap items.
+
+## 13. Security, Privacy and Reliability
+
+### 13.1 General security model
+
+Security should come from small trust boundaries, validation, limited permissions, and dependency hygiene—not from language choice alone.
+
+- Treat every external project file as untrusted input.
+- Bound input sizes, decompression ratios, object counts, nesting, and parser work.
+- Validate IDs, references, numeric values, enum variants, and schema versions.
+- Avoid unsafe Rust in the core unless a measured need exists and the unsafe contract is documented and tested.
+- Keep parsers isolated from the application and geometry core.
+- Keep browser code from owning mathematical state.
+- Do not execute code embedded in imported files.
+- Do not fetch remote scripts, fonts, or runtime code for basic application operation.
+- Keep a dependency inventory and review licenses and security advisories before upgrades.
+
+### 13.2 Browser security
+
+- Use a restrictive Content Security Policy appropriate to WASM and the app's asset loading.
+- Avoid unnecessary CDN dependencies and remote font requests.
+- Validate file size before reading and validate full document contents in Rust after reading.
+- Avoid unsafe HTML insertion for imported text or labels.
+- Do not persist sensitive document data to remote services by default.
+- Keep errors useful without exposing internal paths or secrets.
+
+### 13.3 Desktop security
+
+- Use Tauri 2 capabilities with least privilege.
+- Add native plugin permissions only when a feature requires them.
+- Expose a narrow command API rather than arbitrary filesystem or shell access.
+- Keep CSP enabled and restrict navigation to trusted application surfaces.
+- Validate all data crossing IPC boundaries.
+- Review update and installer channels before enabling automatic updates.
+
+In 0.2.0, the Tauri capability file grants no native plugin permissions. The desktop shell hosts the same web/WASM frontend; native file-dialog, filesystem, shell, and updater plugins are not enabled.
+
+### 13.4 Reliability
+
+- Maintain deterministic geometry tests and regression fixtures.
+- Version the internal document format and add migration tests.
+- Handle malformed files gracefully without panics or silent truncation.
+- Keep format adapters isolated so one parser cannot corrupt the core model.
+- Make expensive operations cancellable where practical.
+- Test repeated open/edit/save/export cycles and undo/redo stability.
+
+## 14. Testing and Quality Gates
+
+### 14.1 Core tests
+
+- primitive and vector arithmetic;
+- point/line/circle validation;
+- stable ID allocation;
+- dependent-object update behavior;
+- dependency-aware deletion;
+- serialization round trips;
+- malformed and unsupported project versions;
+- non-finite coordinate rejection;
+- input size and object count limits;
+- deterministic SVG export.
+
+### 14.2 WASM and frontend tests
+
+- WebAssembly build for `wasm32-unknown-unknown`;
+- correct module initialization in a real browser;
+- typed bridge contract and error propagation;
+- coordinate mapping under CSS scaling and high-DPI display;
+- pointer capture and drag release behavior;
+- Canvas rendering at different viewport sizes;
+- file open size checks and invalid-project handling;
+- theme and responsive layout checks;
+- keyboard shortcuts and focus behavior.
+
+### 14.3 Desktop tests
+
+- compile the Tauri shell on supported CI platforms;
+- verify WebView loads the production frontend and local WASM assets;
+- verify capability restrictions and CSP;
+- test window resize, file input, and download behavior on Windows, Linux, and macOS;
+- test platform-specific WebView versions where possible.
+
+### 14.4 Performance gates
+
+Before adopting a new renderer or adding expensive features, retain benchmarks for dependency updates, hit-testing, pan/zoom, import/export, and memory growth during editing and undo/redo.
+
+## 15. Desktop and Web Distribution
+
+### 15.1 Web
+
+The web application should be deployable as a static Vite build with its generated WASM package. Core geometry operations should work offline after the application assets are loaded; no geometry request should require a remote server.
+
+### 15.2 Desktop
+
+Tauri 2 provides the desktop shell. Its use of a system WebView avoids bundling a separate full browser runtime, but actual memory usage and package size must be measured on each target OS.
+
+### 15.3 Platforms
+
+Initial priority:
+
+1. Windows desktop and modern Chromium-based browsers.
+2. Linux desktop and Firefox/Chromium browsers.
+3. macOS desktop and Safari/WebKit browsers.
+4. Mobile/tablet web layouts as the 2D interaction model matures.
+
+Avoid promising platform parity before testing the platform-specific WebView, graphics, file handling, and input paths.
+
+## 16. Development and Dependency Policy
+
+- Keep Rust dependency features minimal and review transitive dependency growth.
+- Pin the frontend baseline and review security patches promptly.
+- Commit `Cargo.lock` for the application/workspace and `apps/web/package-lock.json` once generated by a clean install in a network-enabled environment.
+- Do not hand-author lockfiles.
+- Review licenses and maintenance status before adding format parsers, renderers, solver libraries, or native plugins.
+- Avoid dependencies that duplicate a responsibility already handled by the core without a clear benefit.
+- Prefer small, focused modules over prematurely splitting every feature into a crate.
+- Run formatter, tests, Clippy, Svelte checks, WASM build, and desktop compile checks before tagging releases.
+
+## 17. Current Release: 0.2.0
+
+### 17.1 Delivered in source
+
+- Migration from the Rust-only Dioxus UI prototype to the Rust-first hybrid architecture.
+- Independent `pnm-core` crate retained as the source of geometric truth.
+- `pnm-wasm` bridge exposing the core to the browser.
+- Svelte 5 + TypeScript web application scaffold.
+- Canvas 2D scene rendering for the supported object set.
+- Select/drag, point, line, and circle tools.
+- Object list and basic object inspector.
+- Undo/redo snapshot history for supported actions, bounded to 100 entries and a 500,000 retained-object budget per stack.
+- New/open/save `.pnm.json` project flow.
+- 16 MiB input size guard, 100,000-object validation limit, and bounded coordinate range in Rust.
+- Basic SVG export generated from the Rust core.
+- Light/dark appearance and responsive layout baseline.
+- Tauri 2 desktop shell with a restrictive initial capability set and CSP.
+- CI definitions for Rust core, WebAssembly/Svelte, and desktop compilation.
+- Updated documentation, compatibility matrix, and roadmap.
+
+### 17.2 Explicitly not delivered in 0.2.0
+
+- A general dependency DAG or incremental recomputation engine.
+- Intersections, conics, transforms, snapping, or constraint solver.
+- GeoGebra/Angulus/other external format import.
+- Round-trip format export.
+- TikZ, PDF, PNG, or video export.
+- GPU renderer, WebGL 2, WebGPU, or a 3D engine.
+- Native Tauri filesystem/dialog plugins or OS-native commands.
+- Published performance results or a 60 FPS guarantee.
+
+### 17.3 Verification status
+
+The source package includes native Rust tests, a WASM build path, frontend checks, and Tauri CI configuration. A build/test pass must be established in a machine with Rust, wasm-pack, Node.js, npm dependencies, and platform Tauri prerequisites installed. Do not treat the existence of CI configuration as proof that all jobs have passed.
+
+## 18. Development Roadmap
+
+### Phase 0 — Architecture and format feasibility
+
+- Stabilize the hybrid boundary and versioned core API.
+- Audit representative project files from GeoGebra, Angulus, Geometer's Sketchpad, Cabri, Cinderella, Dr. Geo, GCLC, CaR, and selected 3D tools.
+- Record format versions, semantics, licensing, test fixtures, and unknown-data behavior.
+- Publish and maintain the compatibility matrix.
+- Establish baseline benchmark scenes and a repeatable measurement environment.
+
+**Exit criteria:** reviewed architecture, first format audit, sample fixtures, and benchmark protocol.
+
+### Phase 1 — Core 2D editor foundation
+
+- Strengthen geometry primitives and numeric tolerance policy.
+- Introduce a construction graph with stable IDs and deterministic evaluation.
+- Add segment, ray, midpoint, and intersection constructions.
+- Add robust selection, snapping foundations, pan/zoom, and viewport transforms.
+- Refine undo/redo into explicit operation history rather than relying indefinitely on full-document snapshots.
+- Add property-based and regression tests.
+
+**Exit criteria:** responsive native constructions with predictable dependency updates and reliable interaction.
+
+### Phase 2 — Rendering and performance
+
+- Benchmark Canvas 2D on representative scenes.
+- Add redraw scheduling, scene batching, viewport culling, and hit-test indexing as justified by measurements.
+- Compare Canvas 2D against WebGL 2 on the same workloads.
+- Introduce a renderer abstraction only when a second renderer is justified.
+- Measure browser and Tauri WebView memory, startup time, and frame latency.
+
+**Exit criteria:** published performance measurements and a tested renderer strategy.
+
+### Phase 3 — Document model and first import adapter
+
+- Expand the native schema with migrations, metadata, styles, and layers.
+- Audit GeoGebra `.ggb` and choose a legal, maintainable import approach.
+- Add the first adapter with recognition, visual import, semantic import, and explicit compatibility diagnostics.
+- Preserve unknown source data when feasible.
+- Add regression fixtures from permitted sample files.
+
+**Exit criteria:** representative external files open with honest and testable import reports; supported objects remain editable.
+
+### Phase 4 — Geometry tools and constraints
+
+- Add intersections, perpendicular/parallel lines, midpoints, polygons, and transformations.
+- Define a constraint representation and a small supported solver subset.
+- Explain under-constrained, over-constrained, and inconsistent constructions in the UI.
+- Keep numerical solver behavior deterministic and testable.
+
+**Exit criteria:** core construction workflows are mathematically dependable and explain solver outcomes.
+
+### Phase 5 — Publication exports and visual refinement
+
+- Implement TikZ, PDF, and PNG export.
+- Improve SVG fidelity, labels, fonts, clipping, and styles.
+- Add reusable visual themes and publication presets.
+- Verify export consistency across browser and desktop builds.
+
+**Exit criteria:** reliable workflow from import/create through edit to publication output.
+
+### Phase 6 — Angulus and compatibility expansion
+
+- Determine Angulus file semantics from authorized samples and documentation.
+- Add the Angulus adapter if technically and legally viable.
+- Implement prioritized adapters for the remaining catalog.
+- Track recognition and semantic support independently for each format/version.
+- Consider round-trip export only after semantic import is stable.
+
+**Exit criteria:** every format in the agreed catalog has a documented status and tested recognition/import path; supported subsets and limitations are visible.
+
+### Phase 7 — Manim-inspired presentation mode
+
+- Add an optional deterministic timeline of scene steps.
+- Implement reveal, hide, highlight, fade, transform, move-camera, and focus actions for supported objects.
+- Provide deterministic playback and scrubbing.
+- Preview at reduced quality if needed and export high-quality still frames.
+- Evaluate animated/video export separately.
+
+**Exit criteria:** users can build a polished mathematical explanation without leaving the geometry workspace.
+
+### Phase 8 — 3D exploration
+
+- Audit 3D use cases, file formats, numerical needs, and renderer options.
+- Extend the internal scene model behind renderer abstractions.
+- Add a limited 3D model only after the 2D editing, import, and export foundations are robust.
+
+**Exit criteria:** a deliberately scoped 3D prototype with measured performance and clear interoperability limitations.
+
+## 19. Success Criteria
+
+PnM is successful when users can:
+
+- create and edit mathematical constructions directly;
+- drag free points while preserving supported relationships;
+- inspect object properties and understand dependencies;
+- open files from the agreed compatibility catalog with explicit reports about what is editable or unsupported;
+- export reliable SVG, PDF, TikZ, and raster outputs;
+- work in a calm interface without sacrificing discoverability;
+- optionally turn constructions into precise visual explanations;
+- use the same mathematical core in web and desktop applications.
+
+Engineering success is measured by correctness, repeatable performance, memory stability, security, maintainability, interoperability, and user experience—not by language count or framework novelty.
+
+## 20. Explicit Non-Goals
+
+- Replacing GeoGebra or Angulus.
+- Claiming official integration or endorsement without authorization.
+- Supporting every feature of every source format in the first release.
+- Claiming universal speed or object limits based only on the use of Rust.
+- Requiring animation for normal geometry editing.
+- Building a general-purpose video editor.
+- Prioritizing complex 3D before reliable 2D editing and import/export.
+- Rewriting all UI or platform code in Rust solely to enforce a single-language rule.
+- Enabling broad native filesystem, shell, or network permissions without a feature-specific need.
+
+## 21. Technical References to Evaluate
+
+These are research leads, not automatically selected dependencies or endorsements. Review license, API stability, maintenance, size, performance, and platform behavior before reuse.
+
+- [Svelte](https://svelte.dev/) — UI component framework.
+- [Vite](https://vite.dev/) — web development server and production build.
+- [Tauri 2](https://v2.tauri.app/) — desktop shell and capability-based permissions.
+- [wasm-bindgen](https://rustwasm.github.io/wasm-bindgen/) — Rust/WASM interoperability.
+- [WebAssembly](https://webassembly.org/) — browser execution target for the shared Rust core.
+- [Manim Community](https://www.manim.community/) — mathematical animation and presentation workflow reference.
+- [Murali](https://muraliengine.com/) — Rust-native deterministic mathematical animation concepts.
+- [JSXGraph](https://jsxgraph.org/) — interactive geometry behavior and browser integration reference.
+- [mocanvas](https://github.com/SYMBIO/mocanvas) — Rust/WASM canvas architecture and performance research lead.
+
+Any reuse must undergo license, compatibility, and maintenance review before implementation or distribution.
+
+---
+
+*Punctum et Motus — from points to motion.*
+
+## Web Deployment and Release Automation
+
+- Publish the static web application independently from desktop releases.
+- Use GitHub Actions to compile the Rust geometry engine to WebAssembly, run Svelte/TypeScript checks, build the Vite site, and deploy `apps/web/dist` to GitHub Pages.
+- Deploy production only from `main`; pull requests run validation but do not replace the live site.
+- Keep desktop packaging and signing in separate workflows so web deployment does not require native desktop toolchains.
+- Keep secrets and private user documents out of the public web artifact.
+- Maintain a documented path for custom domains and alternative static hosts.

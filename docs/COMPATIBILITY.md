@@ -1,0 +1,37 @@
+# Format Compatibility Matrix
+
+This matrix is a roadmap and audit record. An empty status does not mean a format is unsupported forever; it means implementation or verification has not been completed. Do not claim an import feature until there are representative fixtures and tests.
+
+## Compatibility levels
+
+1. **Recognition/validation** — identify the file type and safely validate its basic structure.
+2. **Visual import** — reproduce appearance; objects may not remain editable.
+3. **Semantic import** — import object types, dependencies, and constraints into the internal model.
+4. **Internal save** — save the imported construction as `.pnm.json`.
+5. **Round-trip export** — write supported changes back to the source format while preserving unknown data where feasible.
+
+## Initial catalog
+
+| Software family | Candidate format(s) | Recognition | Visual import | Semantic import | Internal save | Round-trip | Notes |
+|---|---|---:|---:|---:|---:|---:|---|
+| GeoGebra | `.ggb`, `.ggt`, documented variants | Not started | Not started | Not started | Not started | Not started | Audit archive structure, XML content, version variants, and licensing. |
+| Angulus | To be identified | Not started | Not started | Not started | Not started | Not started | Inspect authorized sample projects and documentation first. |
+| Geometer's Sketchpad | `.gsp` | Not started | Not started | Not started | Not started | Not started | Determine versions and available specifications. |
+| Cabri | Product/version-specific | Not started | Not started | Not started | Not started | Not started | Distinguish Cabri products and generation differences. |
+| Cinderella | Native formats to audit | Not started | Not started | Not started | Not started | Not started | Determine semantic and constraint representation. |
+| Dr. Geo | Native formats to audit | Not started | Not started | Not started | Not started | Not started | Review open-source parser possibilities and version variants. |
+| GCLC | Source/project formats | Not started | Not started | Not started | Not started | Not started | Distinguish source semantics from rendered output. |
+| Compass and Ruler / CaR | Native formats to audit | Not started | Not started | Not started | Not started | Not started | Verify file versions and object model. |
+| Calques 3D | Native formats to audit | Not started | Not started | Not started | Not started | Not started | Selected 3D compatibility; later phase. |
+| Other 3D tools | To be selected | Not started | Not started | Not started | Not started | Not started | Add based on usage and technical feasibility. |
+
+## Rules
+
+- Never infer a file format from its extension alone.
+- Track exact application and file versions.
+- Record whether a format is documented, open, proprietary, archive-based, or externally dependent.
+- Preserve original source files; do not rewrite them in place.
+- Never silently discard unknown source fields.
+- A visual import must not be described as semantically editable.
+- Round-trip export is a separate milestone and must be tested independently.
+- Sample files must be legally shareable before being committed to this repository.

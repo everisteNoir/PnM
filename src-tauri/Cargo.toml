@@ -1,0 +1,16 @@
+[package]
+name = "pnm-desktop"
+version = "0.2.0"
+description = "PnM desktop shell"
+authors = ["PnM contributors"]
+edition = "2021"
+rust-version = "1.90"
+license = "MIT"
+repository = "https://github.com/everisteNoir/PnM"
+build = "build.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.0", features = [] }

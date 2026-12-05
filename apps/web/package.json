@@ -1,0 +1,29 @@
+{
+  "name": "pnm-web",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "wasm:build": "wasm-pack build ../../crates/pnm-wasm --target web --out-dir ../../apps/web/public/wasm --out-name pnm_core --release",
+    "dev": "npm run wasm:build && vite --host 127.0.0.1 --port 1420",
+    "build": "npm run wasm:build && vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "preview": "vite preview --host 127.0.0.1",
+    "tauri": "tauri",
+    "tauri:dev": "npm run wasm:build && vite --host 127.0.0.1 --port 1420",
+    "tauri:build": "npm run wasm:build && vite build"
+  },
+  "dependencies": {
+    "svelte": "5.60.2"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@tauri-apps/cli": "2.13.0",
+    "svelte-check": "4.7.9",
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
+  }
+}
