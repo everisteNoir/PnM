@@ -4,6 +4,13 @@ PnM's web application is a static Vite site. The Rust geometry engine is compile
 
 ## GitHub Pages (automatic)
 
+## Product behavior: open and use
+
+The hosted site is the application itself, not a landing page. Users can open it and create constructions immediately. No account, sign-in, server API, or database is required for the current workflows. Geometry processing runs in the browser through Rust/WebAssembly.
+
+The app autosaves a small draft to the current browser profile. This is local to that browser and origin; it is not cloud backup and will not follow a user to another device. Browser localStorage is not encrypted by PnM, so users should not put secrets in construction files. Users should download `.pnm.json` projects for portable storage. File imports are read in the browser and are not uploaded to a PnM server.
+
+
 The repository includes `.github/workflows/deploy-pages.yml`.
 
 1. Push the project to the `main` branch of `https://github.com/everisteNoir/PnM`.
@@ -18,7 +25,10 @@ After the one-time Pages setting is enabled, every push to `main` automatically:
 - installs the Svelte/Vite dependencies;
 - runs `svelte-check`;
 - builds `pnm-wasm` and the Vite static bundle;
+- copies the PnM MIT license, direct dependency notices, and any generated full license reports into the web asset directory;
 - publishes `apps/web/dist` to GitHub Pages.
+
+The deployed attribution index is available at `https://everistenoir.github.io/PnM/third-party/THIRD_PARTY_LICENSES.html`. The report index links to the complete Rust/npm reports when those have been generated; see [LICENSING.md](LICENSING.md) before making a release.
 
 Pull requests continue to run the normal CI checks, but they do not publish the production site. Merge the pull request into `main` to deploy it.
 
@@ -28,7 +38,7 @@ Pull requests continue to run the normal CI checks, but they do not publish the 
 
 ### Lockfiles
 
-The current starter source does not include `apps/web/package-lock.json`; the workflow therefore uses `npm install`, not `npm ci`. For fully repeatable frontend dependency resolution, run `npm install` in `apps/web` locally and commit the generated `package-lock.json`. Then change the workflow install step to `npm ci`.
+`apps/web/package-lock.json` is committed and the workflows install with `npm ci`, so a lockfile that does not match `package.json` fails the build. Update it with `npm install` locally and commit it together with the manifest change.
 
 ### Troubleshooting
 

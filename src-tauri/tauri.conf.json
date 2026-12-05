@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PnM",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "org.pnm.geometry",
   "build": {
     "beforeDevCommand": "npm --prefix ../apps/web run tauri:dev",
@@ -36,6 +36,19 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "licenseFile": "../LICENSE",
+    "resources": {
+      "../LICENSE": "licenses/LICENSE",
+      "../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
+      "../THIRD_PARTY_LICENSES.html": "licenses/THIRD_PARTY_LICENSES.html",
+      "../THIRD_PARTY_LICENSES_RUST_CORE.html": "licenses/THIRD_PARTY_LICENSES_RUST_CORE.html",
+      "../THIRD_PARTY_LICENSES_RUST_DESKTOP.html": "licenses/THIRD_PARTY_LICENSES_RUST_DESKTOP.html",
+      "../THIRD_PARTY_LICENSES_NPM.html": "licenses/THIRD_PARTY_LICENSES_NPM.html",
+      "../THIRD_PARTY_LICENSES_NPM.json": "licenses/THIRD_PARTY_LICENSES_NPM.json",
+      "../docs/LICENSING.md": "licenses/docs/LICENSING.md",
+      "../THIRD_PARTY_NPM_LICENSE_FILES/": "licenses/npm-license-files/"
+    },
+    "license": "MIT"
   }
 }

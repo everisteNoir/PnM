@@ -2,6 +2,53 @@
 
 All notable changes to PnM are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Added a direct third-party dependency notice inventory and a documented dependency-license review policy.
+- Added `cargo-about` configuration/template for Rust core/WASM and Tauri dependency reports.
+- Added npm dependency license scanning, HTML rendering, and a generated report index.
+- Added `.gitattributes` for consistent LF normalization, binary asset handling, and generated-file classification, plus `.editorconfig` defaults.
+- Added third-party notice copying to web builds and Tauri bundle metadata for the project license and dependency notices.
+- Added a manual/PR-triggered license-audit workflow and documented lockfile/release requirements.
+
+### Changed
+
+- Restored `LICENSE` to the exact text of the repository's initial commit: the later edit had cut the MIT liability disclaimer and altered the holder line. The copyright holder line is `PnM contributors`, confirmed by the owner.
+- The Tauri bundle now installs the full license set (`LICENSE`, notices, all generated reports, npm license texts, licensing guide) under `licenses/`, not only the notices and the index.
+- CI and Pages deployment use `npm ci`; the license-audit workflow runs on every pull request, on `v*` tags and on relevant pushes, requires committed lockfiles, uses `--locked`, and fails when reports are stale.
+- `THIRD_PARTY_NOTICES.md` now lists the MPL-2.0 components with source locations and no longer describes the reports as unverified.
+
+### Added
+
+- `scripts/check-license-reports.mjs` and `scripts/license-policy.json`: verify reports against lockfiles, `cargo tree` and an npm license policy.
+- A "Licenses" link in the web app status bar pointing to the deployed third-party license index.
+- `docs/COPYRIGHT_AUDIT.md`: dependency inventory, open owner decisions and distribution-readiness verdict.
+
+## [0.3.0] — 2026-12-05
+
+### Product direction
+
+- Made PnM a web-first, local-first application: open the site and start using it without an account, login, registration, backend, or cloud service.
+- Clarified that local autosave is browser-profile storage, not cloud synchronization or a substitute for downloading project files.
+
+### Added
+
+- Automatic local draft save and restoration using browser local storage.
+- First-run welcome workspace with a one-click sample triangle and immediate access to the point tool.
+- Pointer-centered wheel zoom, Space/middle/right-drag pan, zoom controls, reset view, and fit construction.
+- Drag-and-drop `.pnm.json` project opening.
+- Local theme persistence, file/tool keyboard shortcuts, and a visible autosave state.
+- Explicit privacy and data ownership notes in the app and documentation.
+
+### Notes
+
+- The web app still runs entirely in the user's browser; local autosave is not synchronized between browsers or devices.
+- No authentication, analytics, telemetry, API calls, or cloud storage are included in this release.
+- Static JSON/TOML/YAML and targeted TypeScript/viewport checks passed; full Rust/WASM/Svelte builds remain unverified in this environment (see `docs/VERIFICATION.md`).
+- Rust/WASM and frontend production builds have not been executed in this environment; see the handoff notes for the verification status.
+
 ## [0.2.0] — 2026-12-05
 
 ### Changed

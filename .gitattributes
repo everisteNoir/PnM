@@ -1,6 +1,49 @@
+# Normalize text files across Windows, macOS, and Linux.
 * text=auto eol=lf
-*.png binary
-*.jpg binary
-*.jpeg binary
-*.ico binary
-*.pdf binary
+
+# Source code and configuration are text.
+*.rs     text eol=lf diff=rust
+*.toml   text eol=lf
+*.json   text eol=lf
+*.jsonc  text eol=lf
+*.yaml   text eol=lf
+*.yml    text eol=lf
+*.md     text eol=lf
+*.txt    text eol=lf
+*.html   text eol=lf
+*.css    text eol=lf
+*.scss   text eol=lf
+*.js     text eol=lf
+*.mjs    text eol=lf
+*.cjs    text eol=lf
+*.ts     text eol=lf
+*.svelte text eol=lf
+*.sh     text eol=lf
+*.ps1    text eol=lf
+*.hbs    text eol=lf
+*.svg    text eol=lf
+*.lock   text eol=lf
+
+# Binary assets must never receive text/EOL conversion.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.webp  binary
+*.gif   binary
+*.ico   binary
+*.icns  binary
+*.pdf   binary
+*.wasm  binary
+*.zip   binary
+*.7z    binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.otf   binary
+
+# Build outputs are generated and should not affect GitHub language statistics.
+/apps/web/dist/** linguist-generated=true
+/apps/web/public/wasm/** linguist-generated=true
+/apps/web/public/third-party/** linguist-generated=true
+/target/** linguist-generated=true
+/src-tauri/target/** linguist-generated=true
