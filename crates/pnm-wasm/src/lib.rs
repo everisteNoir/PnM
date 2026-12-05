@@ -89,7 +89,9 @@ impl PnmEngine {
 
     pub fn delete_object(&mut self, id: u32) -> Result<(), JsValue> {
         if self.construction.get(pnm_core::ObjectId(id)).is_none() {
-            return Err(js_error(GeometryError::UnknownObject(pnm_core::ObjectId(id))));
+            return Err(js_error(GeometryError::UnknownObject(pnm_core::ObjectId(
+                id,
+            ))));
         }
         let previous = self.construction.clone();
         self.construction
