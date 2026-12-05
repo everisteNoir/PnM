@@ -69,6 +69,7 @@ jobs:
 
       - name: Rust reports must be current
         run: |
+          sed -i 's/\r$//' "$RUNNER_TEMP/core.html" "$RUNNER_TEMP/desktop.html"
           diff -q "$RUNNER_TEMP/core.html" THIRD_PARTY_LICENSES_RUST_CORE.html \
             || { echo "::error::THIRD_PARTY_LICENSES_RUST_CORE.html is out of date. Run scripts/generate-third-party-licenses.* and commit."; exit 1; }
           diff -q "$RUNNER_TEMP/desktop.html" THIRD_PARTY_LICENSES_RUST_DESKTOP.html \
