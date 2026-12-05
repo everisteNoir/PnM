@@ -10,7 +10,7 @@
 | Tagline | *A point is where motion begins.* |
 | Repository | <https://github.com/everisteNoir/PnM> |
 | License | MIT |
-| Current version | **0.2.0 — Hybrid Architecture Foundation** |
+| Current version | **0.3.0 — Web-first, local-first workspace** |
 | Document status | Living product and engineering plan |
 | Last updated | 2026-12-05 |
 
@@ -22,13 +22,14 @@ PnM is an open-source, lightweight, high-performance geometry workspace for crea
 
 Its long-term purpose is to **extend and interoperate with established geometry tools such as GeoGebra and Angulus rather than replace them**. PnM should let users create constructions from scratch, inspect and open supported files from other tools, continue editing mathematical objects and their relationships where source formats permit it, and prepare clear visuals for teaching, research, and mathematical writing.
 
-PnM combines five priorities:
+PnM combines six priorities:
 
 1. **A dependable geometry and construction engine written in Rust.**
-2. **A performance-conscious, secure application architecture**, selecting the right technology for each layer instead of enforcing one language everywhere.
-3. **A calm, minimalist workspace** in which the construction canvas remains central.
-4. **Interoperability and user ownership**, with explicit import/export fidelity and no unnecessary lock-in.
-5. **A precise mathematical presentation experience**, inspired by the visual craft of Manim but not limited to animation.
+2. **An immediate, no-account experience:** users open the website and begin constructing without registration, sign-in, mandatory cloud setup, or an account wall.
+3. **A performance-conscious, secure application architecture**, selecting the right technology for each layer instead of enforcing one language everywhere.
+4. **A calm, minimalist workspace** in which the construction canvas remains central.
+5. **Interoperability and user ownership**, with explicit import/export fidelity and no unnecessary lock-in.
+6. **A precise mathematical presentation experience**, inspired by the visual craft of Manim but not limited to animation.
 
 PnM should be useful as a geometry editor first. Broad file compatibility, publication exports, presentation features, and eventual 3D capabilities must build on a correct and maintainable 2D foundation.
 
@@ -70,6 +71,8 @@ PnM should:
 10. **Honest compatibility.** Distinguish file recognition, visual import, semantic import, internal save, and round-trip export.
 11. **Security at boundaries.** Treat imported documents and all browser/native inputs as untrusted.
 12. **Modular engineering.** Keep the Rust geometry core independent from Svelte, TypeScript, Canvas, WebAssembly, Tauri, and platform APIs.
+13. **Local-first by default.** A construction remains in the current browser unless the user explicitly downloads or shares it. No telemetry, analytics, login, or remote service is required for core editing.
+14. **Transparent persistence.** Autosave is a convenience draft in browser storage, not a cross-device backup. Always provide a portable project download and explain the limits of browser storage.
 
 ## 4. Target Users and Core Workflows
 
@@ -603,9 +606,46 @@ Avoid promising platform parity before testing the platform-specific WebView, gr
 - Prefer small, focused modules over prematurely splitting every feature into a crate.
 - Run formatter, tests, Clippy, Svelte checks, WASM build, and desktop compile checks before tagging releases.
 
-## 17. Current Release: 0.2.0
+## 17. Current Release: 0.3.0 — Web-first, Local-first Workspace
 
-### 17.1 Delivered in source
+### 17.1 Product contract
+
+PnM is designed around the simplest possible first-use experience:
+
+- Open the public web app and start immediately.
+- No account, sign-in, registration, profile, or onboarding gate.
+- No required backend, database, API, telemetry, analytics, or cloud storage.
+- Geometry computation runs in the browser using the Rust/WebAssembly core.
+- The browser stores a recoverable local draft after edits.
+- Users can open `.pnm.json` projects with a file picker or drag-and-drop, download a project copy, and export SVG.
+
+### 17.2 Local persistence behavior
+
+- The current implementation stores the active draft, filename, theme, and viewport in browser `localStorage`.
+- Draft writes are debounced after edits and view changes, and flushed on the page-hide event.
+- The local draft is scoped to the same browser profile and website origin. It is not synchronized across devices or browsers.
+- Browser storage may be cleared, unavailable in restricted/private contexts, or exceed its quota. It is not encrypted by PnM and should not be treated as a place for secrets. The UI must show storage failures and retain the explicit project download path.
+- Imported user files are read locally in the browser. The application does not upload their contents to a PnM server.
+- A future IndexedDB implementation may replace localStorage for larger files, but must preserve the same no-account/local-first product contract.
+
+### 17.3 Interaction delivered in 0.3.0
+
+- First-run welcome state with one-click first-point creation, sample triangle, and Open action.
+- Pointer-centered wheel zoom and visible zoom controls.
+- Pan with Space + drag, middle-button drag, or right-button drag.
+- Fit-to-construction and reset-view commands.
+- Drag-and-drop `.pnm.json` opening.
+- Theme preference stored locally.
+- Keyboard shortcuts for file actions, tools, undo/redo, zoom, fit, and reset.
+- Autosave status shown in the workspace.
+
+### 17.4 Verification status
+
+Static repository checks, strict TypeScript checks for the renderer and extracted Svelte script logic, and a viewport-coordinate round-trip test were completed. Package installation timed out and Cargo/Rust are unavailable in the preparation environment, so Svelte compilation, npm production build, Rust tests, WebAssembly build, Tauri build, and browser interaction tests remain unverified. See [docs/VERIFICATION.md](docs/VERIFICATION.md). Do not claim that deployment succeeded until GitHub Actions reports a successful workflow run.
+
+## 18. Historical Release: 0.2.0 — Hybrid Architecture Foundation
+
+### 18.1 Delivered in source
 
 - Migration from the Rust-only Dioxus UI prototype to the Rust-first hybrid architecture.
 - Independent `pnm-core` crate retained as the source of geometric truth.
@@ -623,7 +663,7 @@ Avoid promising platform parity before testing the platform-specific WebView, gr
 - CI definitions for Rust core, WebAssembly/Svelte, and desktop compilation.
 - Updated documentation, compatibility matrix, and roadmap.
 
-### 17.2 Explicitly not delivered in 0.2.0
+### 18.2 Explicitly not delivered in 0.2.0
 
 - A general dependency DAG or incremental recomputation engine.
 - Intersections, conics, transforms, snapping, or constraint solver.
@@ -634,11 +674,11 @@ Avoid promising platform parity before testing the platform-specific WebView, gr
 - Native Tauri filesystem/dialog plugins or OS-native commands.
 - Published performance results or a 60 FPS guarantee.
 
-### 17.3 Verification status
+### 18.3 Verification status
 
 The source package includes native Rust tests, a WASM build path, frontend checks, and Tauri CI configuration. A build/test pass must be established in a machine with Rust, wasm-pack, Node.js, npm dependencies, and platform Tauri prerequisites installed. Do not treat the existence of CI configuration as proof that all jobs have passed.
 
-## 18. Development Roadmap
+## 19. Development Roadmap
 
 ### Phase 0 — Architecture and format feasibility
 
@@ -655,7 +695,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Strengthen geometry primitives and numeric tolerance policy.
 - Introduce a construction graph with stable IDs and deterministic evaluation.
 - Add segment, ray, midpoint, and intersection constructions.
-- Add robust selection, snapping foundations, pan/zoom, and viewport transforms.
+- Extend current pan/zoom with snapping foundations, object hit-testing, and viewport-aware selection.
 - Refine undo/redo into explicit operation history rather than relying indefinitely on full-document snapshots.
 - Add property-based and regression tests.
 
@@ -727,7 +767,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 **Exit criteria:** a deliberately scoped 3D prototype with measured performance and clear interoperability limitations.
 
-## 19. Success Criteria
+## 20. Success Criteria
 
 PnM is successful when users can:
 
@@ -742,7 +782,7 @@ PnM is successful when users can:
 
 Engineering success is measured by correctness, repeatable performance, memory stability, security, maintainability, interoperability, and user experience—not by language count or framework novelty.
 
-## 20. Explicit Non-Goals
+## 21. Explicit Non-Goals
 
 - Replacing GeoGebra or Angulus.
 - Claiming official integration or endorsement without authorization.
@@ -754,7 +794,7 @@ Engineering success is measured by correctness, repeatable performance, memory s
 - Rewriting all UI or platform code in Rust solely to enforce a single-language rule.
 - Enabling broad native filesystem, shell, or network permissions without a feature-specific need.
 
-## 21. Technical References to Evaluate
+## 22. Technical References to Evaluate
 
 These are research leads, not automatically selected dependencies or endorsements. Review license, API stability, maintenance, size, performance, and platform behavior before reuse.
 
@@ -774,7 +814,7 @@ Any reuse must undergo license, compatibility, and maintenance review before imp
 
 *Punctum et Motus — from points to motion.*
 
-## Web Deployment and Release Automation
+## 23. Web Deployment and Release Automation
 
 - Publish the static web application independently from desktop releases.
 - Use GitHub Actions to compile the Rust geometry engine to WebAssembly, run Svelte/TypeScript checks, build the Vite site, and deploy `apps/web/dist` to GitHub Pages.
@@ -782,3 +822,61 @@ Any reuse must undergo license, compatibility, and maintenance review before imp
 - Keep desktop packaging and signing in separate workflows so web deployment does not require native desktop toolchains.
 - Keep secrets and private user documents out of the public web artifact.
 - Maintain a documented path for custom domains and alternative static hosts.
+
+## 24. No-login Web Product Contract
+
+The public web application is the primary PnM product. It must remain usable without creating an account. Do not add a mandatory login, cloud profile, remote API, analytics, or telemetry to basic geometry workflows. Optional future cloud capabilities, if ever justified, must be opt-in and must not prevent offline/local editing.
+
+### Current persistence promise
+
+- Autosave: same browser profile and same site origin only.
+- Portable ownership: users can download `.pnm.json` at any time.
+- Import: file picker and drag-and-drop, processed in the browser.
+- Export: SVG generated from the Rust core and downloaded by the browser.
+- No server-side document processing is required for the current feature set.
+
+The current implementation uses localStorage with a conservative 2 MiB draft threshold. Browser localStorage is not encrypted by PnM and should not contain secrets. Larger projects remain editable but must be downloaded manually; an IndexedDB-backed draft store is a planned improvement for larger documents.
+
+
+## 25. Third-Party Licensing, Attribution, and Repository Hygiene
+
+PnM is an MIT-licensed open-source project, but the repository license applies only to code and assets authored by PnM contributors. Dependencies, fonts, icons, datasets, format specifications, and bundled tools retain their respective terms. Every distributed build must provide clear third-party attribution appropriate to the components it actually ships.
+
+### Dependency inventory
+
+- Maintain a direct dependency inventory with package name, selected version, SPDX license expression, upstream repository, and whether it is a runtime, build, or development dependency.
+- Generate complete transitive reports from the committed lockfiles for the Rust core/WASM workspace, the separate Tauri desktop crate, and the npm frontend graph.
+- Include full license texts and copyright notices where available and required.
+- Treat automatically detected, guessed, missing, or compound license information as requiring manual review.
+- Do not treat an allow-list as blanket approval: review the exact package version and license expression before accepting a new dependency.
+
+### Tooling and report outputs
+
+- `cargo-about` with `about.toml` and `about.hbs` generates Rust dependency reports. The core/WASM workspace and Tauri desktop package are scanned separately because they have separate Cargo dependency graphs.
+- `license-checker-rseidelsohn` is used as an external npm audit utility, not as a runtime dependency. The generated JSON inventory is rendered as an HTML report by a small Node script.
+- `THIRD_PARTY_NOTICES.md` records direct dependencies and upstream sources.
+- `THIRD_PARTY_LICENSES.html` is the index for the generated reports; the full Rust/npm reports and detected npm license files are generated by the repository scripts.
+- Run `scripts/generate-third-party-licenses.ps1` on Windows or `scripts/generate-third-party-licenses.sh` on Linux/macOS after dependency changes and before releases.
+
+### Lockfiles and reproducibility
+
+- Commit `Cargo.lock` for the root Rust workspace, `src-tauri/Cargo.lock` for the desktop crate, and `apps/web/package-lock.json` for the frontend.
+- Use `npm ci` and `--locked` in CI and release workflows. The license-audit workflow fails if a lockfile is missing; it never generates one.
+- Regenerate and review third-party reports whenever manifests or lockfiles change.
+- Do not fabricate lockfiles or dependency versions; reports must reflect the exact resolved graph.
+
+### Repository metadata
+
+- `.gitattributes` normalizes text files to LF, keeps binary formats out of text conversion, and marks generated web/WASM/target output for GitHub language statistics.
+- `.editorconfig` provides consistent encoding, line endings, and indentation.
+- Keep generated reports and license texts under version control when they are required for source or binary redistribution; do not ignore them as build artifacts.
+- Copy the project license and third-party notices into the static web build, and include the corresponding license/notices resources in desktop bundles.
+
+### Verification and open decisions
+
+- `scripts/check-license-reports.mjs` verifies reports against lockfiles, `cargo tree` for every distributed target, and `scripts/license-policy.json`.
+- The dated inventory, open owner decisions (copyright holder, MPL-2.0 acceptance, icon provenance) and the readiness verdict are in `docs/COPYRIGHT_AUDIT.md`.
+
+### Release requirements
+
+Before tagging a release, verify that the direct dependency inventory matches the manifests, all lockfiles are committed, Rust and npm reports are generated, unknown entries are resolved, and the distribution includes the relevant notices/license texts. Keep the MIT license for PnM-authored code separate from third-party licenses.

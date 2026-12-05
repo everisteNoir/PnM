@@ -37,7 +37,7 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: apps/web
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Check Svelte and TypeScript
         working-directory: apps/web

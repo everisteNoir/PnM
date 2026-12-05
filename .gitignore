@@ -3,6 +3,7 @@
 /apps/web/node_modules/
 /apps/web/dist/
 /apps/web/public/wasm/
+/apps/web/public/third-party/
 /src-tauri/target/
 /src-tauri/gen/
 .DS_Store

@@ -67,6 +67,19 @@ Add or update a benchmark scenario before claiming an optimization. Record hardw
 - Do not add broad Tauri permissions for convenience.
 - Do not insert untrusted imported text as raw HTML.
 
+## Dependency licenses and attribution
+
+Before adding or upgrading a dependency:
+
+- Check its declared SPDX license, upstream repository, maintenance status, and any bundled assets.
+- Prefer well-maintained permissive dependencies where they meet the technical requirements.
+- Do not add unknown, non-commercial, source-available, or copyleft-licensed dependencies without documenting and reviewing the implications first.
+- Preserve upstream copyright and license notices; do not assume the repository's MIT license covers third-party code.
+- Keep `Cargo.lock`, `src-tauri/Cargo.lock`, and `apps/web/package-lock.json` committed and update them with dependency changes.
+- Run `scripts/generate-third-party-licenses.ps1` on Windows or `scripts/generate-third-party-licenses.sh` on Linux/macOS, inspect all generated reports, and commit the updated reports and copied license texts.
+
+See [docs/LICENSING.md](docs/LICENSING.md) for the full policy and tooling details.
+
 ## Pull requests
 
 Keep changes focused. Describe behavior changes, tests run, known limitations, and any file-format compatibility implications. Include screenshots or short recordings for significant UI changes.

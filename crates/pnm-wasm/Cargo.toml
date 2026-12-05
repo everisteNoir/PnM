@@ -14,3 +14,6 @@ crate-type = ["cdylib", "rlib"]
 pnm-core = { path = "../pnm-core" }
 wasm-bindgen = "0.2"
 serde-wasm-bindgen = "0.6"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]

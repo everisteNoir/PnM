@@ -2,7 +2,6 @@
 //!
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
-
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
@@ -40,9 +39,7 @@ impl Vec2 {
     }
 
     pub fn is_valid(self) -> bool {
-        self.is_finite()
-            && self.x.abs() <= MAX_ABS_COORDINATE
-            && self.y.abs() <= MAX_ABS_COORDINATE
+        self.is_finite() && self.x.abs() <= MAX_ABS_COORDINATE && self.y.abs() <= MAX_ABS_COORDINATE
     }
 }
 
@@ -70,9 +67,7 @@ impl std::ops::Mul<f64> for Vec2 {
     }
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ObjectId(pub u32);
 
@@ -131,7 +126,10 @@ pub enum GeometryError {
 impl fmt::Display for GeometryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidCoordinate => write!(f, "coordinates must be finite and within the supported range"),
+            Self::InvalidCoordinate => write!(
+                f,
+                "coordinates must be finite and within the supported range"
+            ),
             Self::IdExhausted => write!(f, "the construction has exhausted its object IDs"),
             Self::UnknownObject(id) => write!(f, "object {id} does not exist"),
             Self::ExpectedPoint(id) => write!(f, "object {id} is not a point"),
@@ -180,11 +178,7 @@ impl Construction {
         Ok(id)
     }
 
-    pub fn add_line(
-        &mut self,
-        start: ObjectId,
-        end: ObjectId,
-    ) -> Result<ObjectId, GeometryError> {
+    pub fn add_line(&mut self, start: ObjectId, end: ObjectId) -> Result<ObjectId, GeometryError> {
         self.ensure_point(start)?;
         self.ensure_point(end)?;
         if start == end || self.point_position(start) == self.point_position(end) {
@@ -216,11 +210,7 @@ impl Construction {
         Ok(id)
     }
 
-    pub fn move_point(
-        &mut self,
-        id: ObjectId,
-        position: Vec2,
-    ) -> Result<(), GeometryError> {
+    pub fn move_point(&mut self, id: ObjectId, position: Vec2) -> Result<(), GeometryError> {
         if !position.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
         }
@@ -313,12 +303,16 @@ impl Construction {
         );
         let mut x = 0.0;
         while x <= WIDTH {
-            svg.push_str(&format!(r#"<line x1="{x:.1}" y1="0" x2="{x:.1}" y2="760"/>"#));
+            svg.push_str(&format!(
+                r#"<line x1="{x:.1}" y1="0" x2="{x:.1}" y2="760"/>"#
+            ));
             x += SCALE;
         }
         let mut y = 0.0;
         while y <= HEIGHT {
-            svg.push_str(&format!(r#"<line x1="0" y1="{y:.1}" x2="1200" y2="{y:.1}"/>"#));
+            svg.push_str(&format!(
+                r#"<line x1="0" y1="{y:.1}" x2="1200" y2="{y:.1}"/>"#
+            ));
             y += SCALE;
         }
         svg.push_str(r##"</g><g stroke="#c9c5bb" stroke-width="1.2"><line x1="0" y1="380" x2="1200" y2="380"/><line x1="600" y1="0" x2="600" y2="760"/></g>"##);
@@ -343,9 +337,10 @@ impl Construction {
                     ));
                 }
                 ObjectKind::Line { start, end } => {
-                    if let (Some(a), Some(b)) =
-                        (point_positions.get(start).copied(), point_positions.get(end).copied())
-                    {
+                    if let (Some(a), Some(b)) = (
+                        point_positions.get(start).copied(),
+                        point_positions.get(end).copied(),
+                    ) {
                         let ax = ox + a.x * SCALE;
                         let ay = oy - a.y * SCALE;
                         let bx = ox + b.x * SCALE;
@@ -391,9 +386,7 @@ impl Construction {
             )));
         }
         if self.schema_version != PROJECT_FORMAT_VERSION {
-            return Err(GeometryError::UnsupportedFormatVersion(
-                self.schema_version,
-            ));
+            return Err(GeometryError::UnsupportedFormatVersion(self.schema_version));
         }
 
         let mut ids = BTreeSet::new();
@@ -473,7 +466,10 @@ impl Construction {
             )));
         }
         let id = ObjectId(self.next_id);
-        self.next_id = self.next_id.checked_add(1).ok_or(GeometryError::IdExhausted)?;
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or(GeometryError::IdExhausted)?;
         Ok(id)
     }
 
@@ -511,7 +507,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn rejects_coordinates_outside_the_supported_range() {
         let mut construction = Construction::new();
@@ -533,12 +528,14 @@ mod tests {
         let mut construction = Construction::new();
         let a = construction.add_point(Vec2::new(0.0, 0.0)).unwrap();
         let b = construction.add_point(Vec2::new(2.0, 0.0)).unwrap();
+        let line = construction.add_line(a, b).unwrap();
         assert!(matches!(
-            &construction.get(construction.add_line(a, b).unwrap()).unwrap().kind,
+            &construction.get(line).unwrap().kind,
             ObjectKind::Line { .. }
         ));
+        let circle = construction.add_circle(a, b).unwrap();
         assert!(matches!(
-            &construction.get(construction.add_circle(a, b).unwrap()).unwrap().kind,
+            &construction.get(circle).unwrap().kind,
             ObjectKind::Circle { .. }
         ));
     }

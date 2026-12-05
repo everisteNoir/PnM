@@ -1,0 +1,91 @@
+name: Third-party license audit
+
+# Runs on every pull request and on pushes/tags that can change what is distributed.
+# Lockfiles must already be committed: this workflow never creates them.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'LICENSE'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**/Cargo.toml'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/tauri.conf.json'
+      - 'apps/web/package.json'
+      - 'apps/web/package-lock.json'
+      - 'about.toml'
+      - 'about.hbs'
+      - 'scripts/**'
+      - 'THIRD_PARTY_*'
+      - '.github/workflows/license-audit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Verify dependency licenses and committed reports
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Require committed lockfiles
+        run: |
+          for f in Cargo.lock src-tauri/Cargo.lock apps/web/package-lock.json; do
+            test -f "$f" || { echo "::error::Missing lockfile $f. Commit it; CI will not generate it."; exit 1; }
+          done
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Lockfiles must match manifests
+        run: |
+          cargo metadata --locked --format-version 1 --no-deps > /dev/null
+          cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml > /dev/null
+          npm ci --prefix apps/web --ignore-scripts --no-audit --no-fund
+
+      - name: Install cargo-about
+        run: cargo install --locked --version 0.9.3 --features cli cargo-about
+
+      - name: Fail on licenses outside about.toml (Rust)
+        run: |
+          cargo about generate --manifest-path Cargo.toml --workspace --fail --locked \
+            --config about.toml --output-file "$RUNNER_TEMP/core.html" about.hbs
+          cargo about generate --manifest-path src-tauri/Cargo.toml --fail --locked \
+            --config about.toml --output-file "$RUNNER_TEMP/desktop.html" about.hbs
+
+      - name: Rust reports must be current
+        run: |
+          sed -i 's/\r$//' "$RUNNER_TEMP/core.html" "$RUNNER_TEMP/desktop.html"
+          diff -q "$RUNNER_TEMP/core.html" THIRD_PARTY_LICENSES_RUST_CORE.html \
+            || { echo "::error::THIRD_PARTY_LICENSES_RUST_CORE.html is out of date. Run scripts/generate-third-party-licenses.* and commit."; exit 1; }
+          diff -q "$RUNNER_TEMP/desktop.html" THIRD_PARTY_LICENSES_RUST_DESKTOP.html \
+            || { echo "::error::THIRD_PARTY_LICENSES_RUST_DESKTOP.html is out of date. Run scripts/generate-third-party-licenses.* and commit."; exit 1; }
+
+      - name: Verify reports against lockfiles and npm policy
+        run: node scripts/check-license-reports.mjs
+
+      - name: Upload license reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pnm-third-party-license-reports
+          if-no-files-found: warn
+          path: |
+            THIRD_PARTY_LICENSES*.html
+            THIRD_PARTY_LICENSES_NPM.json
+            THIRD_PARTY_NPM_LICENSE_FILES/
+            THIRD_PARTY_NOTICES.md

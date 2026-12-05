@@ -13,7 +13,7 @@ jobs:
     name: Rust core checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -28,18 +28,18 @@ jobs:
     name: WebAssembly and Svelte
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Install wasm-pack
         run: cargo install wasm-pack --locked
       - name: Install frontend dependencies
         working-directory: apps/web
-        run: npm install
+        run: npm ci
       - name: Type and accessibility checks
         working-directory: apps/web
         run: npm run check
@@ -51,7 +51,7 @@ jobs:
     name: Tauri desktop compile check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux WebKit dependencies
         run: |
