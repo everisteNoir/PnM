@@ -17,7 +17,7 @@
   let draggingId: number | null = null;
   let canUndo = false;
   let canRedo = false;
-  let dark = false;
+  let dark = true;
   let ready = false;
   let status = 'Loading geometry engine…';
   let filename = 'untitled.pnm.json';
