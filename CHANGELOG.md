@@ -17,6 +17,7 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- Enabled `serde_json`'s `float_roundtrip` feature so saving and reloading a project is bit-exact (it previously shifted some coordinates by one ulp, e.g. 1.16 → 1.1600000000000001). Found by a new randomized round-trip test; no new dependencies.
 - Restored `LICENSE` to the exact text of the repository's initial commit: the later edit had cut the MIT liability disclaimer and altered the holder line. The copyright holder line is `PnM contributors`, confirmed by the owner.
 - The Tauri bundle now installs the full license set (`LICENSE`, notices, all generated reports, npm license texts, licensing guide) under `licenses/`, not only the notices and the index.
 - CI and Pages deployment use `npm ci`; the license-audit workflow runs on every pull request, on `v*` tags and on relevant pushes, requires committed lockfiles, uses `--locked`, and fails when reports are stale.

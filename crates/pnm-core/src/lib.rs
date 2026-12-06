@@ -1692,4 +1692,60 @@ mod tests {
             Err(GeometryError::NoIntersection)
         );
     }
+
+    #[test]
+    fn random_constructions_stay_valid_finite_and_round_trip() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..30 {
+            let mut c = Construction::new();
+            for _ in 0..150 {
+                let n = c.objects.len();
+                let ids: Vec<ObjectId> = c.objects.iter().map(|o| o.id).collect();
+                let pick = |r: u64| ids[(r % n.max(1) as u64) as usize];
+                let (a, b) = (next(), next());
+                if n < 2 {
+                    let x = (a % 2001) as f64 / 100.0 - 10.0;
+                    let y = (b % 2001) as f64 / 100.0 - 10.0;
+                    let _ = c.add_point(Vec2::new(x, y));
+                    continue;
+                }
+                let (first, second) = (pick(a), pick(b));
+                // Errors (wrong kinds, parallel lines, ...) are expected and must
+                // leave the construction untouched; only successes are checked.
+                let _ = match next() % 9 {
+                    0 => c.add_point(Vec2::new(
+                        (a % 2001) as f64 / 100.0 - 10.0,
+                        (b % 2001) as f64 / 100.0 - 10.0,
+                    )),
+                    1 => c.add_line(first, second),
+                    2 => c.add_circle(first, second),
+                    3 => c.add_segment(first, second),
+                    4 => c.add_ray(first, second),
+                    5 => c.add_midpoint(first, second),
+                    6 => c.add_perpendicular(first, second),
+                    7 => c.add_parallel(first, second),
+                    _ => c.add_intersection(first, second, (a % 2) as u8),
+                };
+                if next() % 5 == 0 {
+                    let id = pick(next());
+                    let x = (b % 2001) as f64 / 100.0 - 10.0;
+                    let _ = c.move_point(id, Vec2::new(x, -x));
+                }
+                assert!(c.validate().is_ok());
+            }
+            for p in c.positions().values() {
+                assert!(p.x.is_finite() && p.y.is_finite());
+                assert!(p.x.abs() <= MAX_ABS_COORDINATE && p.y.abs() <= MAX_ABS_COORDINATE);
+            }
+            let restored = Construction::from_json(&c.to_json().unwrap()).unwrap();
+            assert_eq!(restored, c);
+            assert!(c.to_svg().is_ok());
+        }
+    }
 }
