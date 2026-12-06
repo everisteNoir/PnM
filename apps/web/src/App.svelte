@@ -340,7 +340,7 @@
   <title>PnM — Punctum et Motus</title>
   <meta name="description" content="A lightweight geometry workspace for points, lines and motion." />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#171b29" />
+  <meta name="theme-color" content="#101116" />
 </svelte:head>
 
 <div class:dark class="app-shell">
@@ -372,7 +372,6 @@
     </div>
   </header>
 
-  <main class="workspace">
     <nav class="tool-rail" aria-label="Construction tools">
       <p class="rail-caption">TOOLS</p>
       <button class:active={tool === 'select'} class="tool-button" title="Select / Move (V)" onclick={() => setTool('select')}>
@@ -393,6 +392,7 @@
       </button>
     </nav>
 
+  <main class="workspace">
     <section class="canvas-column">
       <div class="canvas-toolbar">
         <div class="breadcrumbs"><span>Workspace</span><span class="crumb-separator">/</span><strong>Construction</strong></div>
