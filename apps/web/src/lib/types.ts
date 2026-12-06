@@ -111,6 +111,7 @@ export interface PnmEngine {
   straight_geometries(): Float64Array;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;
+  delete_objects(ids: number[]): void;
   delete_object(id: number): void;
   undo(): boolean;
   redo(): boolean;

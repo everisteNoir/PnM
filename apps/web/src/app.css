@@ -557,3 +557,4 @@ button:active:not(:disabled) { transform:scale(.97); }
 .tool-rail::-webkit-scrollbar { display: none; }
 .tool-rail.is-drag-scrolling { cursor: grabbing; user-select: none; }
 .tool-rail.is-drag-scrolling .tool-button { pointer-events: none; }
+.marquee-box { position:absolute; pointer-events:none; border:1px dashed var(--accent, #7664c8); background:color-mix(in srgb, var(--accent, #7664c8) 14%, transparent); }

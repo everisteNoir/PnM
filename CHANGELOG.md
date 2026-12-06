@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Added marquee selection: dragging on empty canvas in the Select tool selects every point inside the rectangle and every object whose defining points are all inside. Delete removes the selection as a single undo step (`History::record_remove_many`, `delete_objects`).
 - Added object snap (`Construction::snap_to_object`, key O / Settings toggle): new and dragged points are projected onto the nearest line, segment, ray or circle within 8 px. The dragged point's own constructions are ignored. The result is still a free point.
 - Selecting a line, segment, ray, circle or derived line now rings its defining points with dashed handles.
 - Added a documented numeric tolerance policy (`RELATIVE_TOLERANCE`, `PARAMETER_TOLERANCE`) with near-tangent, near-parallel, segment end-point and out-of-range tests.

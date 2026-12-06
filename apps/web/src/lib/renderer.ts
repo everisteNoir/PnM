@@ -89,6 +89,7 @@ export function drawConstruction(
   selectedId: number | null,
   dark: boolean,
   view: CanvasView = { x: 0, y: 0, zoom: 1 },
+  highlightIds: ReadonlySet<number> = new Set(),
 ): void {
   const rect = canvas.getBoundingClientRect();
   if (rect.width < 1 || rect.height < 1) return;
@@ -146,7 +147,7 @@ export function drawConstruction(
   context.stroke();
 
   for (const object of construction.objects) {
-    drawObject(context, pointPositions, straights, object, width, height, selectedId, view, {
+    drawObject(context, pointPositions, straights, object, width, height, selectedId === object.id || highlightIds.has(object.id) ? object.id : null, view, {
       pointFill,
       lineColor,
       label,

@@ -179,6 +179,15 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// Deletes several objects and their dependants as one undoable step.
+    pub fn delete_objects(&mut self, ids: Vec<u32>) -> Result<(), JsValue> {
+        let ids: Vec<_> = ids.into_iter().map(pnm_core::ObjectId).collect();
+        self.history
+            .record_remove_many(&mut self.construction, &ids)
+            .map(|_| ())
+            .map_err(js_error)
+    }
+
     pub fn undo(&mut self) -> bool {
         self.history.undo(&mut self.construction)
     }

@@ -98,15 +98,24 @@ impl History {
         construction: &mut Construction,
         id: ObjectId,
     ) -> Result<Vec<ObjectId>, GeometryError> {
-        if construction.get(id).is_none() {
-            return Err(GeometryError::UnknownObject(id));
+        self.record_remove_many(construction, &[id])
+    }
+
+    /// Removes several objects and everything built from them as one undo
+    /// step. Nothing changes if any ID is unknown.
+    pub fn record_remove_many(
+        &mut self,
+        construction: &mut Construction,
+        ids: &[ObjectId],
+    ) -> Result<Vec<ObjectId>, GeometryError> {
+        if let Some(missing) = ids.iter().find(|id| construction.get(**id).is_none()) {
+            return Err(GeometryError::UnknownObject(*missing));
         }
-        let mut doomed: BTreeSet<ObjectId> = construction
-            .dependency_graph()
-            .descendants(id)
-            .into_iter()
-            .collect();
-        doomed.insert(id);
+        let graph = construction.dependency_graph();
+        let mut doomed: BTreeSet<ObjectId> = ids.iter().copied().collect();
+        for id in ids {
+            doomed.extend(graph.descendants(*id));
+        }
         let removed: Vec<(usize, GeometryObject)> = construction
             .objects
             .iter()
@@ -114,9 +123,16 @@ impl History {
             .filter(|(_, object)| doomed.contains(&object.id))
             .map(|(index, object)| (index, object.clone()))
             .collect();
-        let ids = construction.remove_object(id)?;
-        self.push(Operation::Remove { removed });
-        Ok(ids)
+        for id in ids {
+            // An object may already be gone with an earlier root's dependants.
+            if construction.get(*id).is_some() {
+                construction.remove_object(*id)?;
+            }
+        }
+        if !removed.is_empty() {
+            self.push(Operation::Remove { removed });
+        }
+        Ok(doomed.into_iter().collect())
     }
 
     /// Ends the current drag: the next move starts a new undo step.
@@ -434,5 +450,34 @@ mod tests {
             Err(GeometryError::InvalidCoordinate)
         );
         assert_eq!(h.undo_len(), steps);
+    }
+
+    #[test]
+    fn removing_several_objects_is_one_undo_step() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        let a = h
+            .record_add(&mut c, |c| c.add_point(Vec2::new(0.0, 0.0)))
+            .unwrap();
+        let b = h
+            .record_add(&mut c, |c| c.add_point(Vec2::new(1.0, 0.0)))
+            .unwrap();
+        let d = h
+            .record_add(&mut c, |c| c.add_point(Vec2::new(0.0, 1.0)))
+            .unwrap();
+        let line = h.record_add(&mut c, |c| c.add_line(a, b)).unwrap();
+        let before = c.clone();
+        let doomed = h.record_remove_many(&mut c, &[a, line, d]).unwrap();
+        assert_eq!(doomed, vec![a, d, line]);
+        assert_eq!(c.objects.len(), 1);
+        assert!(h.undo(&mut c));
+        assert_eq!(c, before);
+        assert!(h.redo(&mut c));
+        assert_eq!(c.objects.len(), 1);
+        // An unknown ID changes nothing and records nothing.
+        let undo_len = h.undo_len();
+        assert!(h.record_remove_many(&mut c, &[b, ObjectId(99)]).is_err());
+        assert_eq!(c.objects.len(), 1);
+        assert_eq!(h.undo_len(), undo_len);
     }
 }
