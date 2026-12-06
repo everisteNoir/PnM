@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { drawConstruction, hitTestPoint, type CanvasView } from './lib/renderer';
-  import type { Construction, GeometryObject, PnmEngine, PnmWasmModule, Tool, Vec2 } from './lib/types';
+  import { drawConstruction, hitTestCurve, hitTestPoint, type CanvasView } from './lib/renderer';
+  import { isPointObject, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 1, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
@@ -11,6 +11,7 @@
   let canvas: HTMLCanvasElement;
   let fileInput: HTMLInputElement;
   let snapshot: Construction = EMPTY_CONSTRUCTION;
+  let positions: PointPositions = new Map();
   let selectedId: number | null = null;
   let tool: Tool = 'select';
   let anchorId: number | null = null;
@@ -79,6 +80,10 @@
       else if (key === 'p') setTool('point');
       else if (key === 'l') setTool('line');
       else if (key === 'c') setTool('circle');
+      else if (key === 's') setTool('segment');
+      else if (key === 'r') setTool('ray');
+      else if (key === 'm') setTool('midpoint');
+      else if (key === 'x') setTool('intersection');
       else if (key === 'delete' || key === 'backspace') deleteSelected();
       else if (key === ' ') { event.preventDefault(); spacePressed = true; }
     };
@@ -99,6 +104,7 @@
     if (!engine) return;
     try {
       snapshot = engine.snapshot();
+      positions = readPositions(engine.point_positions());
       try { window.localStorage.setItem('pnm-autosave', engine.to_json()); } catch { /* Storage may be unavailable or full. */ }
       canUndo = engine.can_undo();
       canRedo = engine.can_redo();
@@ -108,8 +114,24 @@
     }
   }
 
+  function readPositions(flat: ArrayLike<number>): PointPositions {
+    const result: PointPositions = new Map();
+    for (let i = 0; i + 2 < flat.length; i += 3) result.set(flat[i], { x: flat[i + 1], y: flat[i + 2] });
+    return result;
+  }
+
+  // Tools that take two clicks. `pick` says whether the clicks target points or curves.
+  const TWO_STEP_TOOLS: Record<string, { pick: 'point' | 'curve'; first: string; second: string; noun: string }> = {
+    line: { pick: 'point', first: 'Choose two points to create a line', second: 'choose the second point', noun: 'line' },
+    circle: { pick: 'point', first: 'Choose a centre and a point on the circle', second: 'choose a point on the circle', noun: 'circle' },
+    segment: { pick: 'point', first: 'Choose two end points for the segment', second: 'choose the second end point', noun: 'segment' },
+    ray: { pick: 'point', first: 'Choose the ray start, then a point it passes through', second: 'choose a point the ray passes through', noun: 'ray' },
+    midpoint: { pick: 'point', first: 'Choose two points to find their midpoint', second: 'choose the second point', noun: 'midpoint' },
+    intersection: { pick: 'curve', first: 'Choose two lines, segments, rays or circles', second: 'choose the second curve', noun: 'intersection' },
+  };
+
   function redraw(): void {
-    if (canvas && engine) drawConstruction(canvas, snapshot, selectedId, dark, view);
+    if (canvas && engine) drawConstruction(canvas, snapshot, positions, selectedId, dark, view);
   }
 
   function setTool(next: Tool): void {
@@ -120,9 +142,7 @@
       ? 'Select or drag a point'
       : next === 'point'
         ? 'Click the canvas to create a point'
-        : next === 'line'
-          ? 'Choose two points to create a line'
-          : 'Choose a centre and a point on the circle';
+        : TWO_STEP_TOOLS[next].first;
   }
 
   function pointerPosition(event: PointerEvent): { x: number; y: number; world: Vec2 } | null {
@@ -152,19 +172,25 @@
       event.preventDefault();
       return;
     }
-    const pointId = hitTestPoint(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 12, view);
+    const pointId = hitTestPoint(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 12, view);
 
     if (tool === 'select') {
-      if (pointId !== null) {
-        selectedId = pointId;
+      const hit = pointId ?? hitTestCurve(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+      const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
+      if (hitObject && hitObject.kind.type === 'point') {
+        selectedId = hit;
         engine.begin_action();
-        draggingId = pointId;
+        draggingId = hit;
         canvas.setPointerCapture(event.pointerId);
-        status = `Moving point #${pointId}`;
+        status = `Moving point #${hit}`;
+      } else if (hitObject) {
+        selectedId = hit;
+        draggingId = null;
+        status = isPointObject(hitObject) ? `Point #${hit} is derived and moves with its parents` : `Selected ${objectTitle(hitObject)}`;
       } else {
         selectedId = null;
         draggingId = null;
-        status = 'No point at this location';
+        status = 'Nothing at this location';
       }
       redraw();
       return;
@@ -178,36 +204,66 @@
         return;
       }
 
-      if (pointId === null) {
-        status = tool === 'line' ? 'A line needs two existing points' : 'A circle needs two existing points';
+      const step = TWO_STEP_TOOLS[tool];
+      const targetId = step.pick === 'point'
+        ? pointId
+        : hitTestCurve(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+      if (targetId === null) {
+        status = step.pick === 'point' ? 'Click an existing point' : 'Click a line, segment, ray or circle';
         return;
       }
 
       if (anchorId === null) {
-        anchorId = pointId;
-        selectedId = pointId;
-        status = tool === 'line'
-          ? `Point #${pointId} selected · choose the second point`
-          : `Centre #${pointId} selected · choose a point on the circle`;
+        anchorId = targetId;
+        selectedId = targetId;
+        status = `#${targetId} selected · ${step.second}`;
         redraw();
         return;
       }
 
-      if (anchorId === pointId) {
-        status = 'Choose a different second point';
+      if (anchorId === targetId) {
+        status = 'Choose a different second object';
         return;
       }
 
-      selectedId = tool === 'line'
-        ? engine.add_line(anchorId, pointId)
-        : engine.add_circle(anchorId, pointId);
-      status = `Created ${tool} #${selectedId}`;
+      if (tool === 'intersection') {
+        selectedId = createIntersections(anchorId, targetId);
+      } else {
+        selectedId = tool === 'line'
+          ? engine.add_line(anchorId, targetId)
+          : tool === 'circle'
+            ? engine.add_circle(anchorId, targetId)
+            : tool === 'segment'
+              ? engine.add_segment(anchorId, targetId)
+              : tool === 'ray'
+                ? engine.add_ray(anchorId, targetId)
+                : engine.add_midpoint(anchorId, targetId);
+        status = `Created ${step.noun} #${selectedId}`;
+      }
       anchorId = null;
       refresh();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
       anchorId = null;
     }
+  }
+
+  /** Creates every intersection point the two curves currently have (up to two). */
+  function createIntersections(first: number, second: number): number {
+    if (!engine) throw new Error('The geometry engine is not ready');
+    const created: number[] = [];
+    let lastError = 'These objects do not intersect';
+    for (const index of [0, 1]) {
+      try {
+        created.push(engine.add_intersection(first, second, index));
+      } catch (error) {
+        if (index === 0) lastError = error instanceof Error ? error.message : String(error);
+        else if (created.length === 0) lastError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (created.length === 0) throw new Error(lastError);
+    status = created.length === 1 ? `Created intersection #${created[0]}` : `Created intersections #${created[0]} and #${created[1]}`;
+    return created[created.length - 1];
   }
 
   function handlePointerMove(event: PointerEvent): void {
@@ -373,24 +429,42 @@
   }
 
   function objectTitle(object: GeometryObject): string {
-    if (object.kind.type === 'point') return `Point P${object.id}`;
-    if (object.kind.type === 'line') return `Line ${object.id}`;
-    return `Circle ${object.id}`;
+    switch (object.kind.type) {
+      case 'point': return `Point P${object.id}`;
+      case 'midpoint': return `Midpoint P${object.id}`;
+      case 'intersection': return `Intersection P${object.id}`;
+      case 'line': return `Line ${object.id}`;
+      case 'segment': return `Segment ${object.id}`;
+      case 'ray': return `Ray ${object.id}`;
+      default: return `Circle ${object.id}`;
+    }
   }
 
   function objectSymbol(object: GeometryObject): string {
-    if (object.kind.type === 'point') return '•';
-    if (object.kind.type === 'line') return '／';
-    return '◯';
+    switch (object.kind.type) {
+      case 'point': return '•';
+      case 'midpoint': return '◦';
+      case 'intersection': return '×';
+      case 'line': return '／';
+      case 'segment': return '⎯';
+      case 'ray': return '↗';
+      default: return '◯';
+    }
   }
 
   function objectDetails(object: GeometryObject): string {
-    if (object.kind.type === 'point') {
-      const { x, y } = object.kind.data.position;
-      return `x ${x.toFixed(3)} · y ${y.toFixed(3)}`;
+    switch (object.kind.type) {
+      case 'point': {
+        const { x, y } = object.kind.data.position;
+        return `x ${x.toFixed(3)} · y ${y.toFixed(3)}`;
+      }
+      case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
+      case 'intersection': return `Intersection of #${object.kind.data.first} and #${object.kind.data.second}`;
+      case 'line': return `Through P${object.kind.data.start} and P${object.kind.data.end}`;
+      case 'segment': return `From P${object.kind.data.start} to P${object.kind.data.end}`;
+      case 'ray': return `From P${object.kind.data.start} through P${object.kind.data.through}`;
+      default: return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;
     }
-    if (object.kind.type === 'line') return `Through P${object.kind.data.start} and P${object.kind.data.end}`;
-    return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;
   }
 </script>
 
@@ -454,6 +528,18 @@
       <button class:active={tool === 'circle'} class="tool-button" title="Circle (C)" onclick={() => setTool('circle')}>
         <span class="tool-glyph">◯</span><span>Circle</span>
       </button>
+      <button class:active={tool === 'segment'} class="tool-button" title="Segment (S)" onclick={() => setTool('segment')}>
+        <span class="tool-glyph">⎯</span><span>Segment</span>
+      </button>
+      <button class:active={tool === 'ray'} class="tool-button" title="Ray (R)" onclick={() => setTool('ray')}>
+        <span class="tool-glyph">↗</span><span>Ray</span>
+      </button>
+      <button class:active={tool === 'midpoint'} class="tool-button" title="Midpoint (M)" onclick={() => setTool('midpoint')}>
+        <span class="tool-glyph">◦</span><span>Midpoint</span>
+      </button>
+      <button class:active={tool === 'intersection'} class="tool-button" title="Intersection (X)" onclick={() => setTool('intersection')}>
+        <span class="tool-glyph">×</span><span>Intersect</span>
+      </button>
       <div class="rail-spacer"></div>
       <button class="tool-button quiet" title="Delete selected object" onclick={deleteSelected} disabled={selectedId === null}>
         <span class="tool-glyph">⌫</span><span>Delete</span>
@@ -471,7 +557,7 @@
             <button class="view-button" title="Zoom in" onclick={() => zoomBy(1.18)}>+</button>
             <button class="view-button fit-button" title="Reset canvas view" onclick={resetView}>Fit</button>
           </div>
-          <div class="canvas-hint">{tool === 'select' ? 'Select or drag a point' : tool === 'point' ? 'Click to add a point' : tool === 'line' ? 'Choose two points' : 'Choose centre and radius point'}</div>
+          <div class="canvas-hint">{tool === 'select' ? 'Select or drag a point' : tool === 'point' ? 'Click to add a point' : TWO_STEP_TOOLS[tool].first}</div>
           <button class:active={showInspector} class="inspector-toggle" onclick={toggleInspector} aria-expanded={showInspector}>{showInspector ? 'Hide properties' : 'Properties'}</button>
         </div>
       </div>
@@ -541,6 +627,15 @@
             {#if selectedObject.kind.type === 'point'}
               <div class="property-row"><span>x coordinate</span><strong>{selectedObject.kind.data.position.x.toFixed(3)}</strong></div>
               <div class="property-row"><span>y coordinate</span><strong>{selectedObject.kind.data.position.y.toFixed(3)}</strong></div>
+            {:else if isPointObject(selectedObject)}
+              {@const derivedPosition = positions.get(selectedObject.id)}
+              {#if derivedPosition}
+                <div class="property-row"><span>x coordinate</span><strong>{derivedPosition.x.toFixed(3)}</strong></div>
+                <div class="property-row"><span>y coordinate</span><strong>{derivedPosition.y.toFixed(3)}</strong></div>
+              {:else}
+                <div class="property-row"><span>Position</span><strong>undefined</strong></div>
+              {/if}
+              <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
             {:else}
               <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
             {/if}
@@ -555,6 +650,8 @@
         <strong>Quick controls</strong>
         <p><kbd>V</kbd> Select <kbd>P</kbd> Point</p>
         <p><kbd>L</kbd> Line <kbd>C</kbd> Circle</p>
+        <p><kbd>S</kbd> Segment <kbd>R</kbd> Ray</p>
+        <p><kbd>M</kbd> Midpoint <kbd>X</kbd> Intersection</p>
         <p><kbd>Ctrl Z</kbd> Undo <kbd>Ctrl Y</kbd> Redo</p>
         <p>Canvas coordinates use mathematical x/y axes.</p>
       </section>

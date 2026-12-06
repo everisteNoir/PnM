@@ -22,6 +22,8 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Segment, ray, midpoint and intersection constructions in `pnm-core`, exposed through `pnm-wasm` and the web UI (tools S, R, M, X). Midpoints and intersections are derived points that follow their parents; an intersection that no longer exists is hidden, not an error.
+- Project files may now contain `segment`, `ray`, `midpoint` and `intersection` objects (schema version stays 1; older PnM versions cannot open files that use them). Objects may only reference objects with smaller IDs, which rules out dependency cycles.
 - `scripts/check-license-reports.mjs` and `scripts/license-policy.json`: verify reports against lockfiles, `cargo tree` and an npm license policy.
 - A "Licenses" link in the web app status bar pointing to the deployed third-party license index.
 - `docs/COPYRIGHT_AUDIT.md`: dependency inventory, open owner decisions and distribution-readiness verdict.

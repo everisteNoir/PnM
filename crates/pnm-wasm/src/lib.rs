@@ -76,6 +76,36 @@ impl PnmEngine {
         Ok(id.0)
     }
 
+    pub fn add_segment(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_segment(pnm_core::ObjectId(start), pnm_core::ObjectId(end)))
+    }
+
+    pub fn add_ray(&mut self, start: u32, through: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_ray(pnm_core::ObjectId(start), pnm_core::ObjectId(through)))
+    }
+
+    pub fn add_midpoint(&mut self, a: u32, b: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_midpoint(pnm_core::ObjectId(a), pnm_core::ObjectId(b)))
+    }
+
+    pub fn add_intersection(&mut self, first: u32, second: u32, index: u8) -> Result<u32, JsValue> {
+        self.create(|c| {
+            c.add_intersection(pnm_core::ObjectId(first), pnm_core::ObjectId(second), index)
+        })
+    }
+
+    /// Positions of all currently defined points (free and derived) as a flat
+    /// `[id, x, y, id, x, y, ...]` array, ordered by ID. Undefined derived
+    /// points are omitted.
+    pub fn point_positions(&self) -> Vec<f64> {
+        let mut entries: Vec<_> = self.construction.positions().into_iter().collect();
+        entries.sort_by_key(|(id, _)| *id);
+        entries
+            .into_iter()
+            .flat_map(|(id, p)| [f64::from(id.0), p.x, p.y])
+            .collect()
+    }
+
     /// Start one undoable gesture before a sequence of point-move events.
     pub fn begin_action(&mut self) {
         self.checkpoint();
@@ -137,6 +167,16 @@ impl PnmEngine {
 }
 
 impl PnmEngine {
+    fn create(
+        &mut self,
+        build: impl FnOnce(&mut Construction) -> Result<pnm_core::ObjectId, GeometryError>,
+    ) -> Result<u32, JsValue> {
+        let previous = self.construction.clone();
+        let id = build(&mut self.construction).map_err(js_error)?;
+        self.push_undo(previous);
+        Ok(id.0)
+    }
+
     fn checkpoint(&mut self) {
         self.push_undo(self.construction.clone());
     }

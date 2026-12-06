@@ -18,7 +18,8 @@ This roadmap complements `PLAN.md`. The current 0.2.0 release is an experimental
 
 - [ ] Pan and zoom with pointer-centered zoom.
 - [ ] More accurate object hit-testing and selection handles.
-- [ ] Segment, ray, midpoint, intersection, and perpendicular/parallel tools.
+- [x] Segment, ray, midpoint, and intersection tools (line/segment/ray/circle pairs).
+- [ ] Perpendicular and parallel tools.
 - [ ] Explicit construction dependency graph.
 - [ ] Improved operation-based undo/redo.
 - [ ] Better labels, styles, and inspector editing.
