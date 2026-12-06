@@ -134,6 +134,61 @@
     }
   }
 
+  /** Lets a mouse drag scroll an overflowing element (the tool rail); a drag never triggers a click. */
+  function dragScroll(node: HTMLElement) {
+    let start: { x: number; y: number; left: number; top: number } | null = null;
+    let dragged = false;
+    const onDown = (event: PointerEvent) => {
+      if (event.pointerType === 'touch' || event.button !== 0) return;
+      start = { x: event.clientX, y: event.clientY, left: node.scrollLeft, top: node.scrollTop };
+      dragged = false;
+    };
+    const onMove = (event: PointerEvent) => {
+      if (!start) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (!dragged && Math.hypot(dx, dy) < 5) return;
+      dragged = true;
+      node.scrollLeft = start.left - dx;
+      node.scrollTop = start.top - dy;
+      node.classList.add('is-drag-scrolling');
+    };
+    const onUp = () => {
+      start = null;
+      node.classList.remove('is-drag-scrolling');
+    };
+    const onClick = (event: MouseEvent) => {
+      if (dragged) {
+        event.preventDefault();
+        event.stopPropagation();
+        dragged = false;
+      }
+    };
+    // With the scrollbar hidden, let the mouse wheel scroll a horizontally overflowing rail.
+    const onWheel = (event: WheelEvent) => {
+      if (node.scrollWidth > node.clientWidth && node.scrollHeight <= node.clientHeight && event.deltaY !== 0) {
+        node.scrollLeft += event.deltaY;
+        event.preventDefault();
+      }
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    node.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    node.addEventListener('click', onClick, true);
+    return {
+      destroy() {
+        node.removeEventListener('wheel', onWheel);
+        node.removeEventListener('pointerdown', onDown);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        node.removeEventListener('click', onClick, true);
+      },
+    };
+  }
+
   function readPositions(flat: ArrayLike<number>): PointPositions {
     const result: PointPositions = new Map();
     for (let i = 0; i + 2 < flat.length; i += 3) result.set(flat[i], { x: flat[i + 1], y: flat[i + 2] });
@@ -560,7 +615,7 @@
     </section>
   {/if}
 
-    <nav class="tool-rail" aria-label="Construction tools">
+    <nav class="tool-rail" aria-label="Construction tools" use:dragScroll>
       <p class="rail-caption">TOOLS</p>
       <button class:active={panMode} class="tool-button pan-tool" title="Pan canvas (Space + drag)" onclick={() => panMode = !panMode}><span class="tool-glyph">✥</span><span>Pan</span></button>
       <button class:active={tool === 'select'} class="tool-button" title="Select / Move (V)" onclick={() => setTool('select')}>

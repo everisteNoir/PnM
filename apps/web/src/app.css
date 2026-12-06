@@ -551,3 +551,9 @@ button:active:not(:disabled) { transform:scale(.97); }
   color: var(--text); font: inherit; font-size: 10px; cursor: pointer;
 }
 .dependency-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+/* The tool rail scrolls by mouse drag, touch or wheel; the scrollbar itself is hidden. */
+.tool-rail { scrollbar-width: none; -ms-overflow-style: none; }
+.tool-rail::-webkit-scrollbar { display: none; }
+.tool-rail.is-drag-scrolling { cursor: grabbing; user-select: none; }
+.tool-rail.is-drag-scrolling .tool-button { pointer-events: none; }

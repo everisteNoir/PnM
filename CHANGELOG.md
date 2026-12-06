@@ -20,6 +20,10 @@ All notable changes to PnM are documented here.
 - CI and Pages deployment use `npm ci`; the license-audit workflow runs on every pull request, on `v*` tags and on relevant pushes, requires committed lockfiles, uses `--locked`, and fails when reports are stale.
 - `THIRD_PARTY_NOTICES.md` now lists the MPL-2.0 components with source locations and no longer describes the reports as unverified.
 
+### Changed
+
+- The tool rail can be scrolled by dragging with the mouse (a drag never triggers a tool click), and by the mouse wheel when it overflows horizontally. Its scrollbar is hidden.
+
 ### Added
 
 - Explicit `DependencyGraph` in `pnm-core` (`parents`, `children`, `ancestors`, `descendants`), exposed to the web app. Deleting an object now uses it (linear time instead of repeated full scans), and the properties panel shows what an object is built from, what uses it, and how many objects a delete would remove.
