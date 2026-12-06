@@ -18,6 +18,7 @@
   let canUndo = false;
   let canRedo = false;
   let dark = true;
+  let showInspector = false;
   let ready = false;
   let status = 'Loading geometry engine…';
   let filename = 'untitled.pnm.json';
@@ -36,8 +37,14 @@
         await wasmModule.default();
         if (!active) return;
         engine = new wasmModule.PnmEngine();
+        try {
+          const savedTheme = window.localStorage.getItem('pnm-theme');
+          if (savedTheme === 'light' || savedTheme === 'dark') dark = savedTheme === 'dark';
+          const draft = window.localStorage.getItem('pnm-autosave');
+          if (draft) { engine.load_json(draft); status = 'Restored your latest local draft'; }
+          else status = 'Ready · create a point to begin';
+        } catch { status = 'Ready · create a point to begin'; }
         ready = true;
-        status = 'Ready · create a point to begin';
         refresh();
         if (canvas) {
           observer = new ResizeObserver(() => redraw());
@@ -79,6 +86,7 @@
     if (!engine) return;
     try {
       snapshot = engine.snapshot();
+      try { window.localStorage.setItem('pnm-autosave', engine.to_json()); } catch { /* Storage may be unavailable or full. */ }
       canUndo = engine.can_undo();
       canRedo = engine.can_redo();
       redraw();
@@ -298,7 +306,12 @@
 
   function toggleTheme(): void {
     dark = !dark;
+    try { window.localStorage.setItem('pnm-theme', dark ? 'dark' : 'light'); } catch { /* Theme still changes for this session. */ }
     redraw();
+  }
+
+  function toggleInspector(): void {
+    showInspector = !showInspector;
   }
 
   function objectTitle(object: GeometryObject): string {
@@ -326,6 +339,8 @@
 <svelte:head>
   <title>PnM — Punctum et Motus</title>
   <meta name="description" content="A lightweight geometry workspace for points, lines and motion." />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#171b29" />
 </svelte:head>
 
 <div class:dark class="app-shell">
@@ -381,7 +396,10 @@
     <section class="canvas-column">
       <div class="canvas-toolbar">
         <div class="breadcrumbs"><span>Workspace</span><span class="crumb-separator">/</span><strong>Construction</strong></div>
-        <div class="canvas-hint">{tool === 'select' ? 'Select or drag a point' : tool === 'point' ? 'Click to add a point' : tool === 'line' ? 'Choose two points' : 'Choose centre and radius point'}</div>
+        <div class="canvas-toolbar-actions">
+          <div class="canvas-hint">{tool === 'select' ? 'Select or drag a point' : tool === 'point' ? 'Click to add a point' : tool === 'line' ? 'Choose two points' : 'Choose centre and radius point'}</div>
+          <button class:active={showInspector} class="inspector-toggle" onclick={toggleInspector} aria-expanded={showInspector}>{showInspector ? 'Hide properties' : 'Properties'}</button>
+        </div>
       </div>
       <div class="canvas-wrap">
         <canvas
@@ -418,7 +436,7 @@
       </footer>
     </section>
 
-    <aside class="inspector">
+    <aside class:inspector-open={showInspector} class="inspector">
       <section class="inspector-section">
         <div class="panel-heading"><strong>Construction</strong><span class="count-pill">{snapshot.objects.length}</span></div>
         <div class="object-list">
