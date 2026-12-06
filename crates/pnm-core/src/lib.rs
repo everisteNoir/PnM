@@ -612,6 +612,69 @@ impl Construction {
     }
 
     /// Builds the dependency graph for the current construction.
+    /// Nearest point on any line, segment, ray or circle within `tolerance` of
+    /// `position` (world units), or `None`. Objects that are `exclude` or depend
+    /// on it are skipped, so a point being dragged cannot snap to its own
+    /// constructions.
+    pub fn snap_to_object(
+        &self,
+        position: Vec2,
+        tolerance: f64,
+        exclude: Option<ObjectId>,
+    ) -> Option<Vec2> {
+        let positions = self.positions();
+        let index: HashMap<ObjectId, &GeometryObject> = self
+            .objects
+            .iter()
+            .map(|object| (object.id, object))
+            .collect();
+        let skipped = exclude.map_or_else(Vec::new, |id| {
+            let mut ids = self.dependency_graph().descendants(id);
+            ids.push(id);
+            ids
+        });
+        let mut best: Option<(f64, Vec2)> = None;
+        for object in &self.objects {
+            if skipped.contains(&object.id) {
+                continue;
+            }
+            let Some(curve) = curve_of(&index, object.id, &positions) else {
+                continue;
+            };
+            let candidate = match curve {
+                Curve::Straight {
+                    origin,
+                    direction,
+                    min,
+                    max,
+                } => {
+                    let along = (position.x - origin.x) * direction.x
+                        + (position.y - origin.y) * direction.y;
+                    let t = (along / (direction.x * direction.x + direction.y * direction.y))
+                        .clamp(min, max);
+                    Vec2::new(origin.x + t * direction.x, origin.y + t * direction.y)
+                }
+                Curve::Circle { center, radius } => {
+                    let dx = position.x - center.x;
+                    let dy = position.y - center.y;
+                    let length = dx.hypot(dy);
+                    if length == 0.0 {
+                        continue;
+                    }
+                    Vec2::new(
+                        center.x + dx / length * radius,
+                        center.y + dy / length * radius,
+                    )
+                }
+            };
+            let distance = (candidate.x - position.x).hypot(candidate.y - position.y);
+            if distance <= tolerance && best.is_none_or(|(d, _)| distance < d) {
+                best = Some((distance, candidate));
+            }
+        }
+        best.map(|(_, point)| point)
+    }
+
     pub fn dependency_graph(&self) -> DependencyGraph {
         let mut graph = DependencyGraph::default();
         for object in &self.objects {
@@ -1622,7 +1685,7 @@ mod tests {
         assert_eq!(Vec2::new(0.3, 0.7).snapped(0.0), Vec2::new(0.3, 0.7));
         assert_eq!(Vec2::new(0.3, 0.7).snapped(f64::NAN), Vec2::new(0.3, 0.7));
         assert_eq!(Vec2::new(0.3, 0.7).snapped(-1.0), Vec2::new(0.3, 0.7));
-        let once = Vec2::new(3.14159, 2.71828).snapped(0.25);
+        let once = Vec2::new(3.17159, 2.61828).snapped(0.25);
         assert_eq!(once.snapped(0.25), once);
     }
 
@@ -1747,5 +1810,36 @@ mod tests {
             assert_eq!(restored, c);
             assert!(c.to_svg().is_ok());
         }
+    }
+
+    #[test]
+    fn snapping_to_objects_picks_the_nearest_curve_within_tolerance() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)]);
+        let seg = c.add_segment(p[0], p[1]).unwrap();
+        let circle = c.add_circle(p[0], p[2]).unwrap();
+        let _ = (seg, circle);
+        // Near the segment: projected onto it.
+        let on_segment = c.snap_to_object(Vec2::new(2.0, 0.1), 0.2, None).unwrap();
+        approx(on_segment, 2.0, 0.0);
+        // Near the circle (radius 3), beyond the segment's end: projected radially.
+        let on_circle = c.snap_to_object(Vec2::new(0.1, 3.05), 0.3, None).unwrap();
+        assert!((on_circle.x.hypot(on_circle.y) - 3.0).abs() < 1e-9);
+        // Too far away: no snap.
+        assert!(c.snap_to_object(Vec2::new(2.0, 1.5), 0.2, None).is_none());
+        // A segment is clamped to its end points, not extended.
+        let end = c.snap_to_object(Vec2::new(4.05, 0.05), 0.2, None).unwrap();
+        approx(end, 4.0, 0.0);
+    }
+
+    #[test]
+    fn snapping_ignores_objects_built_from_the_excluded_point() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (4.0, 0.0)]);
+        let _ = c.add_segment(p[0], p[1]).unwrap();
+        assert!(c
+            .snap_to_object(Vec2::new(2.0, 0.0), 0.2, Some(p[1]))
+            .is_none());
+        assert!(c.snap_to_object(Vec2::new(2.0, 0.0), 0.2, None).is_some());
     }
 }

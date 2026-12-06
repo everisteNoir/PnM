@@ -47,6 +47,15 @@ impl PnmEngine {
         vec![p.x, p.y]
     }
 
+    /// Nearest point on a line, segment, ray or circle within `tolerance`
+    /// (world units) of `(x, y)` as `[x, y]`, or an empty array. Objects that
+    /// are `exclude` or depend on it are ignored.
+    pub fn snap_to_object(&self, x: f64, y: f64, tolerance: f64, exclude: Option<u32>) -> Vec<f64> {
+        self.construction
+            .snap_to_object(Vec2::new(x, y), tolerance, exclude.map(pnm_core::ObjectId))
+            .map_or_else(Vec::new, |p| vec![p.x, p.y])
+    }
+
     pub fn add_line(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_line(pnm_core::ObjectId(start), pnm_core::ObjectId(end)))
     }

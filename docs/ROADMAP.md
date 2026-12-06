@@ -39,7 +39,7 @@ Branch `claude/phase1-constructions` (not yet merged to `main`) is the working l
 - [x] Explicit construction dependency graph.
 - [x] Operation-based undo/redo (`pnm_core::History`; one drag is one step, memory grows with the size of the edit, not the document).
 - [x] Numeric tolerance policy (`RELATIVE_TOLERANCE`, `PARAMETER_TOLERANCE`, coordinate range) with near-tangent/near-parallel/end-point tests.
-- [x] Grid snapping for point creation and drag (key G, 0.5 step, persisted); snapping to existing objects is not done.
+- [x] Grid snapping for point creation and drag (key G, 0.5 step, persisted); object snap (key O) projects new and dragged points onto lines, segments, rays and circles; they stay free points, not constrained to the object.
 - [ ] Better labels, styles, and inspector editing.
 - [ ] Automated UI interaction tests.
 

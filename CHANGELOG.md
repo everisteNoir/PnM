@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Added object snap (`Construction::snap_to_object`, key O / Settings toggle): new and dragged points are projected onto the nearest line, segment, ray or circle within 8 px. The dragged point's own constructions are ignored. The result is still a free point.
 - Selecting a line, segment, ray, circle or derived line now rings its defining points with dashed handles.
 - Added a documented numeric tolerance policy (`RELATIVE_TOLERANCE`, `PARAMETER_TOLERANCE`) with near-tangent, near-parallel, segment end-point and out-of-range tests.
 - Added grid snapping (`Vec2::snapped`, `snap_to_grid`, key G / Settings toggle) for point creation and dragging.
