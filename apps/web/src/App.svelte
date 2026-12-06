@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { drawConstruction, hitTestPoint } from './lib/renderer';
+  import { drawConstruction, hitTestPoint, type CanvasView } from './lib/renderer';
   import type { Construction, GeometryObject, PnmEngine, PnmWasmModule, Tool, Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 1, next_id: 1, objects: [] };
@@ -18,6 +18,13 @@
   let canUndo = false;
   let canRedo = false;
   let dark = true;
+  let reduceMotion = false;
+  let toolAnimations = true;
+  let showSettings = false;
+  let panMode = false;
+  let spacePressed = false;
+  let panStart: { x: number; y: number; viewX: number; viewY: number } | null = null;
+  let view: CanvasView = { x: 0, y: 0, zoom: 1 };
   let showInspector = false;
   let ready = false;
   let status = 'Loading geometry engine…';
@@ -39,6 +46,8 @@
         engine = new wasmModule.PnmEngine();
         try {
           const savedTheme = window.localStorage.getItem('pnm-theme');
+          reduceMotion = window.localStorage.getItem('pnm-reduce-motion') === 'true';
+          toolAnimations = window.localStorage.getItem('pnm-tool-animations') !== 'false';
           if (savedTheme === 'light' || savedTheme === 'dark') dark = savedTheme === 'dark';
           const draft = window.localStorage.getItem('pnm-autosave');
           if (draft) { engine.load_json(draft); status = 'Restored your latest local draft'; }
@@ -71,14 +80,18 @@
       else if (key === 'l') setTool('line');
       else if (key === 'c') setTool('circle');
       else if (key === 'delete' || key === 'backspace') deleteSelected();
+      else if (key === ' ') { event.preventDefault(); spacePressed = true; }
     };
 
+    const handleKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') spacePressed = false; };
     window.addEventListener('keydown', handleKey);
+    window.addEventListener('keyup', handleKeyUp);
     void start();
     return () => {
       active = false;
       observer?.disconnect();
       window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('keyup', handleKeyUp);
     };
   });
 
@@ -96,11 +109,12 @@
   }
 
   function redraw(): void {
-    if (canvas && engine) drawConstruction(canvas, snapshot, selectedId, dark);
+    if (canvas && engine) drawConstruction(canvas, snapshot, selectedId, dark, view);
   }
 
   function setTool(next: Tool): void {
     tool = next;
+    panMode = false;
     anchorId = null;
     status = next === 'select'
       ? 'Select or drag a point'
@@ -121,8 +135,8 @@
       x,
       y,
       world: {
-        x: (x - rect.width / 2) / WORLD_SCALE,
-        y: (rect.height / 2 - y) / WORLD_SCALE,
+        x: (x - rect.width / 2 - view.x) / (WORLD_SCALE * view.zoom),
+        y: (rect.height / 2 + view.y - y) / (WORLD_SCALE * view.zoom),
       },
     };
   }
@@ -131,7 +145,14 @@
     if (!engine || !ready) return;
     const position = pointerPosition(event);
     if (!position) return;
-    const pointId = hitTestPoint(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight);
+    if (panMode || spacePressed || event.button === 1) {
+      panStart = { x: event.clientX, y: event.clientY, viewX: view.x, viewY: view.y };
+      canvas.setPointerCapture(event.pointerId);
+      canvas.classList.add('is-panning');
+      event.preventDefault();
+      return;
+    }
+    const pointId = hitTestPoint(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 12, view);
 
     if (tool === 'select') {
       if (pointId !== null) {
@@ -190,6 +211,11 @@
   }
 
   function handlePointerMove(event: PointerEvent): void {
+    if (panStart) {
+      view = { ...view, x: panStart.viewX + event.clientX - panStart.x, y: panStart.viewY + event.clientY - panStart.y };
+      redraw();
+      return;
+    }
     if (!engine || draggingId === null) return;
     const position = pointerPosition(event);
     if (!position) return;
@@ -204,6 +230,38 @@
 
   function finishPointer(): void {
     draggingId = null;
+    panStart = null;
+    canvas?.classList.remove('is-panning');
+  }
+
+  function handleWheel(event: WheelEvent): void {
+    event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
+    const nextZoom = Math.min(4, Math.max(0.25, view.zoom * Math.exp(-event.deltaY * 0.001)));
+    const factor = nextZoom / view.zoom;
+    view = { x: px - rect.width / 2 - (px - rect.width / 2 - view.x) * factor, y: py - rect.height / 2 - (py - rect.height / 2 - view.y) * factor, zoom: nextZoom };
+    redraw();
+  }
+
+  function zoomBy(factor: number): void {
+    const next = Math.min(4, Math.max(.25, view.zoom * factor));
+    const ratio = next / view.zoom;
+    view = { x: view.x * ratio, y: view.y * ratio, zoom: next };
+    redraw();
+  }
+
+  function resetView(): void { view = { x: 0, y: 0, zoom: 1 }; redraw(); }
+
+  function toggleReduceMotion(): void {
+    reduceMotion = !reduceMotion;
+    try { window.localStorage.setItem('pnm-reduce-motion', String(reduceMotion)); } catch {}
+  }
+
+  function toggleToolAnimations(): void {
+    toolAnimations = !toolAnimations;
+    try { window.localStorage.setItem('pnm-tool-animations', String(toolAnimations)); } catch {}
   }
 
   function undo(): void {
@@ -343,7 +401,7 @@
   <meta name="theme-color" content="#101116" />
 </svelte:head>
 
-<div class:dark class="app-shell">
+<div class:dark class:reduce-motion={reduceMotion} class:tool-animations={toolAnimations} class="app-shell">
   <header class="topbar">
     <div class="brand-lockup">
       <div class="brand-mark">P</div>
@@ -368,12 +426,22 @@
       <button class="icon-button" title="Redo (Ctrl+Y)" aria-label="Redo" onclick={redo} disabled={!canRedo}>↷</button>
       <button class="action-button export-button" onclick={exportSvg} disabled={!ready}>Export SVG</button>
       <button class="icon-button theme-button" title="Toggle appearance" aria-label="Toggle appearance" onclick={toggleTheme}>{dark ? '☼' : '◐'}</button>
+      <button class:active={showSettings} class="icon-button settings-button" title="Settings" aria-label="Settings" onclick={() => showSettings = !showSettings}>⚙</button>
       <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,application/json" onchange={handleFileOpen} />
     </div>
   </header>
 
+  {#if showSettings}
+    <section class="settings-popover" aria-label="Motion settings">
+      <div class="settings-heading"><strong>Motion & interaction</strong><button class="settings-close" onclick={() => showSettings = false} aria-label="Close settings">×</button></div>
+      <label class="setting-row"><span><strong>Reduce motion</strong><small>Minimise interface movement and transitions</small></span><input type="checkbox" checked={reduceMotion} onchange={toggleReduceMotion} /></label>
+      <label class="setting-row"><span><strong>Tool animations</strong><small>Animate tool selection and interaction feedback</small></span><input type="checkbox" checked={toolAnimations} onchange={toggleToolAnimations} /></label>
+    </section>
+  {/if}
+
     <nav class="tool-rail" aria-label="Construction tools">
       <p class="rail-caption">TOOLS</p>
+      <button class:active={panMode} class="tool-button pan-tool" title="Pan canvas (Space + drag)" onclick={() => panMode = !panMode}><span class="tool-glyph">✥</span><span>Pan</span></button>
       <button class:active={tool === 'select'} class="tool-button" title="Select / Move (V)" onclick={() => setTool('select')}>
         <span class="tool-glyph">↖</span><span>Select</span>
       </button>
@@ -397,6 +465,12 @@
       <div class="canvas-toolbar">
         <div class="breadcrumbs"><span>Workspace</span><span class="crumb-separator">/</span><strong>Construction</strong></div>
         <div class="canvas-toolbar-actions">
+          <div class="view-controls" aria-label="Canvas zoom controls">
+            <button class="view-button" title="Zoom out" onclick={() => zoomBy(.85)}>−</button>
+            <span>{Math.round(view.zoom * 100)}%</span>
+            <button class="view-button" title="Zoom in" onclick={() => zoomBy(1.18)}>+</button>
+            <button class="view-button fit-button" title="Reset canvas view" onclick={resetView}>Fit</button>
+          </div>
           <div class="canvas-hint">{tool === 'select' ? 'Select or drag a point' : tool === 'point' ? 'Click to add a point' : tool === 'line' ? 'Choose two points' : 'Choose centre and radius point'}</div>
           <button class:active={showInspector} class="inspector-toggle" onclick={toggleInspector} aria-expanded={showInspector}>{showInspector ? 'Hide properties' : 'Properties'}</button>
         </div>
@@ -404,12 +478,15 @@
       <div class="canvas-wrap">
         <canvas
           bind:this={canvas}
+          class:tool-animated={toolAnimations && !reduceMotion}
+          class:pan-active={panMode}
           class="geometry-canvas"
           aria-label="Geometry construction canvas"
           onpointerdown={handlePointerDown}
           onpointermove={handlePointerMove}
           onpointerup={finishPointer}
           onpointercancel={finishPointer}
+          onwheel={handleWheel}
           onlostpointercapture={finishPointer}
         ></canvas>
         {#if !ready}
@@ -425,6 +502,7 @@
           </div>
         {/if}
         <div class="canvas-watermark">PnM · 2D CONSTRUCTION</div>
+        <div class="canvas-tip">{panMode ? 'Drag to move canvas' : 'Space + drag to pan · Scroll to zoom'}</div>
       </div>
       <footer class="statusbar">
         <span class="status-indicator"></span>

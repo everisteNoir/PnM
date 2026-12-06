@@ -43,6 +43,9 @@
 
 # Build outputs are generated and should not affect GitHub language statistics.
 /apps/web/dist/** linguist-generated=true
+
+# Exclude generated third-party license files from GitHub language statistics.
+/THIRD_PARTY_LICENSES*.html linguist-generated=true
 /apps/web/public/wasm/** linguist-generated=true
 /apps/web/public/third-party/** linguist-generated=true
 /target/** linguist-generated=true
