@@ -641,6 +641,8 @@ PnM is designed around the simplest possible first-use experience:
 
 ### 17.4 Verification status
 
+**Update 2026-12-06:** the Phase 1 work on branch `claude/phase1-constructions` (segment, ray, midpoint, intersection, perpendicular, parallel, dependency graph) was checked on a Windows machine with `cargo fmt`, `cargo clippy -D warnings`, `cargo test -p pnm-core` (31 tests), `svelte-check`, `wasm-pack`, `npm run build`, and manual use in a local browser. GitHub Actions results for that branch and the Tauri desktop build are still unconfirmed. The paragraph below describes the earlier 0.3.0 preparation environment and is kept for history.
+
 Static repository checks, strict TypeScript checks for the renderer and extracted Svelte script logic, and a viewport-coordinate round-trip test were completed. Package installation timed out and Cargo/Rust are unavailable in the preparation environment, so Svelte compilation, npm production build, Rust tests, WebAssembly build, Tauri build, and browser interaction tests remain unverified. See [docs/VERIFICATION.md](docs/VERIFICATION.md). Do not claim that deployment succeeded until GitHub Actions reports a successful workflow run.
 
 ## 18. Historical Release: 0.2.0 — Hybrid Architecture Foundation

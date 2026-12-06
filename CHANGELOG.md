@@ -20,8 +20,16 @@ All notable changes to PnM are documented here.
 - CI and Pages deployment use `npm ci`; the license-audit workflow runs on every pull request, on `v*` tags and on relevant pushes, requires committed lockfiles, uses `--locked`, and fails when reports are stale.
 - `THIRD_PARTY_NOTICES.md` now lists the MPL-2.0 components with source locations and no longer describes the reports as unverified.
 
+### Changed
+
+- The tool rail can be scrolled by dragging with the mouse (a drag never triggers a tool click), and by the mouse wheel when it overflows horizontally. Its scrollbar is hidden.
+
 ### Added
 
+- Explicit `DependencyGraph` in `pnm-core` (`parents`, `children`, `ancestors`, `descendants`), exposed to the web app. Deleting an object now uses it (linear time instead of repeated full scans), and the properties panel shows what an object is built from, what uses it, and how many objects a delete would remove.
+- Perpendicular and parallel lines through a point (tools N, A). They follow their reference line, segment, ray or another derived line, and can be intersected like any line. `pnm-wasm` exposes `straight_geometries()` so the renderer no longer recomputes line geometry.
+- Segment, ray, midpoint and intersection constructions in `pnm-core`, exposed through `pnm-wasm` and the web UI (tools S, R, M, X). Midpoints and intersections are derived points that follow their parents; an intersection that no longer exists is hidden, not an error.
+- Project files may now contain `segment`, `ray`, `midpoint` and `intersection` objects (schema version stays 1; older PnM versions cannot open files that use them). Objects may only reference objects with smaller IDs, which rules out dependency cycles.
 - `scripts/check-license-reports.mjs` and `scripts/license-policy.json`: verify reports against lockfiles, `cargo tree` and an npm license policy.
 - A "Licenses" link in the web app status bar pointing to the deployed third-party license index.
 - `docs/COPYRIGHT_AUDIT.md`: dependency inventory, open owner decisions and distribution-readiness verdict.

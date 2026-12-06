@@ -1,4 +1,4 @@
-import type { Construction, GeometryObject, Vec2 } from './types';
+import { isPointObject, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
 export interface CanvasView { x: number; y: number; zoom: number; }
@@ -10,6 +10,7 @@ function screenPoint(point: Vec2, width: number, height: number, view: CanvasVie
 
 export function hitTestPoint(
   construction: Construction,
+  positions: PointPositions,
   x: number,
   y: number,
   width: number,
@@ -20,9 +21,58 @@ export function hitTestPoint(
   let nearest: number | null = null;
   let nearestDistance = tolerance;
   for (const object of construction.objects) {
-    if (object.kind.type !== 'point') continue;
-    const p = screenPoint(object.kind.data.position, width, height, view);
+    if (!isPointObject(object)) continue;
+    const position = positions.get(object.id);
+    if (!position) continue;
+    const p = screenPoint(position, width, height, view);
     const distance = Math.hypot(x - p.x, y - p.y);
+    if (distance < nearestDistance) {
+      nearestDistance = distance;
+      nearest = object.id;
+    }
+  }
+  return nearest;
+}
+
+/** Nearest line, segment, ray or circle within `tolerance` screen pixels of (x, y). */
+export function hitTestCurve(
+  construction: Construction,
+  positions: PointPositions,
+  straights: StraightGeometries,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  tolerance = 8,
+  view: CanvasView = { x: 0, y: 0, zoom: 1 },
+): number | null {
+  let nearest: number | null = null;
+  let nearestDistance = tolerance;
+  for (const object of construction.objects) {
+    let distance = Infinity;
+    const straight = straights.get(object.id);
+    if (straight) {
+      const pa = screenPoint(straight.origin, width, height, view);
+      const pb = screenPoint(
+        { x: straight.origin.x + straight.direction.x, y: straight.origin.y + straight.direction.y },
+        width, height, view,
+      );
+      const dx = pb.x - pa.x;
+      const dy = pb.y - pa.y;
+      const lengthSquared = dx * dx + dy * dy;
+      if (lengthSquared === 0) continue;
+      const t = Math.min(straight.max, Math.max(straight.min, ((x - pa.x) * dx + (y - pa.y) * dy) / lengthSquared));
+      distance = Math.hypot(x - (pa.x + dx * t), y - (pa.y + dy * t));
+    } else if (object.kind.type === 'circle') {
+      const c = positions.get(object.kind.data.center);
+      const t = positions.get(object.kind.data.through);
+      if (!c || !t) continue;
+      const pc = screenPoint(c, width, height, view);
+      const pt = screenPoint(t, width, height, view);
+      distance = Math.abs(Math.hypot(x - pc.x, y - pc.y) - Math.hypot(pt.x - pc.x, pt.y - pc.y));
+    } else {
+      continue;
+    }
     if (distance < nearestDistance) {
       nearestDistance = distance;
       nearest = object.id;
@@ -34,6 +84,8 @@ export function hitTestPoint(
 export function drawConstruction(
   canvas: HTMLCanvasElement,
   construction: Construction,
+  pointPositions: PointPositions,
+  straights: StraightGeometries,
   selectedId: number | null,
   dark: boolean,
   view: CanvasView = { x: 0, y: 0, zoom: 1 },
@@ -93,13 +145,8 @@ export function drawConstruction(
   context.lineTo(cx, height);
   context.stroke();
 
-  const pointPositions = new Map<number, Vec2>();
   for (const object of construction.objects) {
-    if (object.kind.type === 'point') pointPositions.set(object.id, object.kind.data.position);
-  }
-
-  for (const object of construction.objects) {
-    drawObject(context, pointPositions, object, width, height, selectedId, view, {
+    drawObject(context, pointPositions, straights, object, width, height, selectedId, view, {
       pointFill,
       lineColor,
       label,
@@ -110,7 +157,8 @@ export function drawConstruction(
 
 function drawObject(
   context: CanvasRenderingContext2D,
-  pointPositions: Map<number, Vec2>,
+  pointPositions: PointPositions,
+  straights: StraightGeometries,
   object: GeometryObject,
   width: number,
   height: number,
@@ -123,8 +171,14 @@ function drawObject(
   const scale = WORLD_SCALE * view.zoom;
   context.save();
 
-  if (object.kind.type === 'point') {
-    const p = screenPoint(object.kind.data.position, width, height, view);
+  if (isPointObject(object)) {
+    const position = pointPositions.get(object.id);
+    if (!position) {
+      context.restore();
+      return; // A derived point with no current solution is not drawn.
+    }
+    const derived = object.kind.type !== 'point';
+    const p = screenPoint(position, width, height, view);
     if (object.id === selectedId) {
       context.beginPath();
       context.arc(p.x, p.y, 11, 0, Math.PI * 2);
@@ -136,7 +190,7 @@ function drawObject(
     }
     context.beginPath();
     context.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-    context.fillStyle = colors.pointFill;
+    context.fillStyle = derived ? colors.lineColor : colors.pointFill;
     context.fill();
     context.strokeStyle = colors.dark ? '#22271f' : '#ffffff';
     context.lineWidth = 1.8;
@@ -144,30 +198,32 @@ function drawObject(
     context.fillStyle = colors.label;
     context.font = '11px system-ui, sans-serif';
     context.fillText(`P${object.id}`, p.x + 9, p.y - 9);
-  } else if (object.kind.type === 'line') {
-    const a = pointPositions.get(object.kind.data.start) ?? null;
-    const b = pointPositions.get(object.kind.data.end) ?? null;
-    if (a && b) {
-      const dx = (b.x - a.x) * scale;
-      const dy = -(b.y - a.y) * scale;
-      const length = Math.hypot(dx, dy);
-      if (length > Number.EPSILON) {
-        const ux = dx / length;
-        const uy = dy / length;
-        const ax = cx + a.x * scale;
-        const ay = cy - a.y * scale;
-        const extent = Math.hypot(width, height) * 1.5;
-        context.beginPath();
-        context.moveTo(ax - ux * extent, ay - uy * extent);
-        context.lineTo(ax + ux * extent, ay + uy * extent);
-        context.strokeStyle = colors.lineColor;
-        context.lineWidth = 1.9;
-        context.shadowColor = colors.dark ? 'rgba(143,199,232,.18)' : 'rgba(91,145,184,.14)';
-        context.shadowBlur = 5;
-        context.stroke();
-      }
+    context.restore();
+    return;
+  }
+
+  const straight = straights.get(object.id);
+  if (straight) {
+    const dx = straight.direction.x * scale;
+    const dy = -straight.direction.y * scale;
+    const length = Math.hypot(dx, dy);
+    if (length > Number.EPSILON) {
+      const ax = cx + straight.origin.x * scale;
+      const ay = cy - straight.origin.y * scale;
+      // Unbounded ends are clipped well outside the canvas.
+      const extent = (Math.hypot(width, height) * 1.5) / length;
+      const t0 = Math.max(straight.min, -extent);
+      const t1 = Math.min(straight.max, extent);
+      context.beginPath();
+      context.moveTo(ax + dx * t0, ay + dy * t0);
+      context.lineTo(ax + dx * t1, ay + dy * t1);
+      context.strokeStyle = colors.lineColor;
+      context.lineWidth = object.id === selectedId ? 2.6 : 1.9;
+      context.shadowColor = colors.dark ? 'rgba(143,199,232,.18)' : 'rgba(91,145,184,.14)';
+      context.shadowBlur = 5;
+      context.stroke();
     }
-  } else {
+  } else if (object.kind.type === 'circle') {
     const center = pointPositions.get(object.kind.data.center) ?? null;
     const through = pointPositions.get(object.kind.data.through) ?? null;
     if (center && through) {
@@ -176,7 +232,7 @@ function drawObject(
       context.beginPath();
       context.arc(c.x, c.y, radius, 0, Math.PI * 2);
       context.strokeStyle = colors.pointFill;
-      context.lineWidth = 1.9;
+      context.lineWidth = object.id === selectedId ? 2.6 : 1.9;
       context.shadowColor = colors.dark ? 'rgba(185,168,255,.2)' : 'rgba(118,100,200,.14)';
       context.shadowBlur = 5;
       context.stroke();

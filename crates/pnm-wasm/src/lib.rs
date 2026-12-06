@@ -76,6 +76,99 @@ impl PnmEngine {
         Ok(id.0)
     }
 
+    pub fn add_segment(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_segment(pnm_core::ObjectId(start), pnm_core::ObjectId(end)))
+    }
+
+    pub fn add_ray(&mut self, start: u32, through: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_ray(pnm_core::ObjectId(start), pnm_core::ObjectId(through)))
+    }
+
+    pub fn add_perpendicular(&mut self, through: u32, reference: u32) -> Result<u32, JsValue> {
+        self.create(|c| {
+            c.add_perpendicular(pnm_core::ObjectId(through), pnm_core::ObjectId(reference))
+        })
+    }
+
+    pub fn add_parallel(&mut self, through: u32, reference: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_parallel(pnm_core::ObjectId(through), pnm_core::ObjectId(reference)))
+    }
+
+    /// Geometry of every defined straight object (line, segment, ray, derived
+    /// line) as a flat `[id, ox, oy, dx, dy, min, max, ...]` array. Points on
+    /// the object are `origin + t * direction` for `t` in `min..=max`, where
+    /// `min`/`max` may be infinite.
+    pub fn straight_geometries(&self) -> Vec<f64> {
+        self.construction
+            .straight_geometries()
+            .into_iter()
+            .flat_map(|(id, g)| {
+                [
+                    f64::from(id.0),
+                    g.origin.x,
+                    g.origin.y,
+                    g.direction.x,
+                    g.direction.y,
+                    g.min,
+                    g.max,
+                ]
+            })
+            .collect()
+    }
+
+    /// IDs of the objects `id` is directly built from.
+    pub fn parents_of(&self, id: u32) -> Vec<u32> {
+        let graph = self.construction.dependency_graph();
+        graph
+            .parents(pnm_core::ObjectId(id))
+            .iter()
+            .map(|parent| parent.0)
+            .collect()
+    }
+
+    /// IDs of the objects directly built from `id`.
+    pub fn children_of(&self, id: u32) -> Vec<u32> {
+        let graph = self.construction.dependency_graph();
+        graph
+            .children(pnm_core::ObjectId(id))
+            .iter()
+            .map(|child| child.0)
+            .collect()
+    }
+
+    /// IDs of every object that would be deleted together with `id`
+    /// (its direct and indirect dependants), excluding `id` itself.
+    pub fn descendants_of(&self, id: u32) -> Vec<u32> {
+        self.construction
+            .dependency_graph()
+            .descendants(pnm_core::ObjectId(id))
+            .into_iter()
+            .map(|descendant| descendant.0)
+            .collect()
+    }
+
+    pub fn add_midpoint(&mut self, a: u32, b: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_midpoint(pnm_core::ObjectId(a), pnm_core::ObjectId(b)))
+    }
+
+    pub fn add_intersection(&mut self, first: u32, second: u32, index: u8) -> Result<u32, JsValue> {
+        self.create(|c| {
+            c.add_intersection(pnm_core::ObjectId(first), pnm_core::ObjectId(second), index)
+        })
+    }
+
+    /// Positions of all currently defined points (free and derived) as a flat
+    /// `[id, x, y, id, x, y, ...]` array, ordered by ID. Undefined derived
+    /// points are omitted.
+    pub fn point_positions(&self) -> Vec<f64> {
+        let mut entries: Vec<_> = self.construction.positions().into_iter().collect();
+        entries.sort_by_key(|(id, _)| *id);
+        entries
+            .into_iter()
+            .flat_map(|(id, p)| [f64::from(id.0), p.x, p.y])
+            .collect()
+    }
+
     /// Start one undoable gesture before a sequence of point-move events.
     pub fn begin_action(&mut self) {
         self.checkpoint();
@@ -137,6 +230,16 @@ impl PnmEngine {
 }
 
 impl PnmEngine {
+    fn create(
+        &mut self,
+        build: impl FnOnce(&mut Construction) -> Result<pnm_core::ObjectId, GeometryError>,
+    ) -> Result<u32, JsValue> {
+        let previous = self.construction.clone();
+        let id = build(&mut self.construction).map_err(js_error)?;
+        self.push_undo(previous);
+        Ok(id.0)
+    }
+
     fn checkpoint(&mut self) {
         self.push_undo(self.construction.clone());
     }
