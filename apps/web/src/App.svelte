@@ -401,7 +401,7 @@
   <meta name="theme-color" content="#101116" />
 </svelte:head>
 
-<div class:dark class:reduce-motion class:tool-animations={toolAnimations} class="app-shell">
+<div class:dark class:reduce-motion={reduceMotion} class:tool-animations={toolAnimations} class="app-shell">
   <header class="topbar">
     <div class="brand-lockup">
       <div class="brand-mark">P</div>
