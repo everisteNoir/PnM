@@ -102,6 +102,9 @@ export interface PnmEngine {
   add_intersection(first: number, second: number, index: number): number;
   add_perpendicular(through: number, reference: number): number;
   add_parallel(through: number, reference: number): number;
+  parents_of(id: number): Uint32Array;
+  children_of(id: number): Uint32Array;
+  descendants_of(id: number): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
   begin_action(): void;

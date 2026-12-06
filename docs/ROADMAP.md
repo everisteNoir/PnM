@@ -20,7 +20,7 @@ This roadmap complements `PLAN.md`. The current 0.2.0 release is an experimental
 - [ ] More accurate object hit-testing and selection handles.
 - [x] Segment, ray, midpoint, and intersection tools (line/segment/ray/circle pairs).
 - [x] Perpendicular and parallel tools.
-- [ ] Explicit construction dependency graph.
+- [x] Explicit construction dependency graph.
 - [ ] Improved operation-based undo/redo.
 - [ ] Better labels, styles, and inspector editing.
 - [ ] Automated UI interaction tests.

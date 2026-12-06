@@ -185,6 +185,52 @@ impl ObjectKind {
 /// Relative tolerance for parallel/tangent decisions.
 const EPSILON: f64 = 1e-12;
 
+/// The explicit "built from" relation between objects: an object's parents are
+/// the objects it is defined from; its children are the objects defined from it.
+/// Built in one pass, so queries are cheap even for very deep constructions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DependencyGraph {
+    parents: HashMap<ObjectId, Vec<ObjectId>>,
+    children: HashMap<ObjectId, Vec<ObjectId>>,
+}
+
+impl DependencyGraph {
+    /// Direct parents (what the object is built from), in definition order.
+    pub fn parents(&self, id: ObjectId) -> &[ObjectId] {
+        self.parents.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Direct children (objects built from this one), ordered by ID.
+    pub fn children(&self, id: ObjectId) -> &[ObjectId] {
+        self.children.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every object that depends on `id`, directly or indirectly, ordered by ID.
+    /// Does not include `id` itself.
+    pub fn descendants(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.reach(id, &self.children)
+    }
+
+    /// Every object `id` is built from, directly or indirectly, ordered by ID.
+    /// Does not include `id` itself.
+    pub fn ancestors(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.reach(id, &self.parents)
+    }
+
+    fn reach(&self, start: ObjectId, edges: &HashMap<ObjectId, Vec<ObjectId>>) -> Vec<ObjectId> {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![start];
+        while let Some(current) = stack.pop() {
+            for next in edges.get(&current).into_iter().flatten() {
+                if *next != start && seen.insert(*next) {
+                    stack.push(*next);
+                }
+            }
+        }
+        seen.into_iter().collect()
+    }
+}
+
 /// A straight object as `origin + t * direction` for `t` in `min..=max`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StraightGeometry {
@@ -533,30 +579,37 @@ impl Construction {
         }
     }
 
+    /// Builds the dependency graph for the current construction.
+    pub fn dependency_graph(&self) -> DependencyGraph {
+        let mut graph = DependencyGraph::default();
+        for object in &self.objects {
+            let parents = object.kind.dependencies();
+            for parent in &parents {
+                graph.children.entry(*parent).or_default().push(object.id);
+            }
+            if !parents.is_empty() {
+                graph.parents.insert(object.id, parents);
+            }
+        }
+        for children in graph.children.values_mut() {
+            children.sort();
+            children.dedup();
+        }
+        graph
+    }
+
     /// Removes an object and any objects that depend on it.
     pub fn remove_object(&mut self, id: ObjectId) -> Result<Vec<ObjectId>, GeometryError> {
         if self.get(id).is_none() {
             return Err(GeometryError::UnknownObject(id));
         }
 
-        let mut removed = BTreeSet::new();
+        let mut removed: BTreeSet<ObjectId> = self
+            .dependency_graph()
+            .descendants(id)
+            .into_iter()
+            .collect();
         removed.insert(id);
-        loop {
-            let previous_count = removed.len();
-            for object in &self.objects {
-                let depends_on_removed = object
-                    .kind
-                    .dependencies()
-                    .iter()
-                    .any(|dependency| removed.contains(dependency));
-                if depends_on_removed {
-                    removed.insert(object.id);
-                }
-            }
-            if removed.len() == previous_count {
-                break;
-            }
-        }
 
         self.objects.retain(|object| !removed.contains(&object.id));
         Ok(removed.into_iter().collect())
@@ -1464,5 +1517,67 @@ mod tests {
             .unwrap()
             .matches("<line")
             .count()
+    }
+
+    #[test]
+    fn dependency_graph_reports_parents_children_and_closures() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (4.0, 0.0), (1.0, 3.0), (2.0, -2.0)]);
+        let base = c.add_line(p[0], p[1]).unwrap();
+        let perp = c.add_perpendicular(p[2], base).unwrap();
+        let other = c.add_line(p[0], p[3]).unwrap();
+        let hit = c.add_intersection(perp, other, 0).unwrap();
+        let g = c.dependency_graph();
+        assert_eq!(g.parents(hit), &[perp, other]);
+        assert_eq!(g.parents(p[0]), &[]);
+        assert_eq!(g.children(p[0]), &[base, other]);
+        assert_eq!(g.descendants(p[0]), vec![base, perp, other, hit]);
+        assert_eq!(
+            g.ancestors(hit),
+            vec![p[0], p[1], p[2], p[3], base, perp, other]
+        );
+        assert_eq!(g.descendants(hit), Vec::<ObjectId>::new());
+        assert_eq!(g.children(ObjectId(999)), &[]);
+        // Siblings are not descendants.
+        assert!(!g.descendants(p[3]).contains(&base));
+    }
+
+    #[test]
+    fn removal_uses_the_graph_and_keeps_unrelated_objects() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (4.0, 0.0), (1.0, 3.0), (2.0, -2.0)]);
+        let base = c.add_line(p[0], p[1]).unwrap();
+        let other = c.add_line(p[2], p[3]).unwrap();
+        let removed = c.remove_object(p[1]).unwrap();
+        assert_eq!(removed, vec![p[1], base]);
+        assert!(c.get(other).is_some() && c.get(p[0]).is_some());
+        assert_eq!(
+            c.remove_object(ObjectId(77)),
+            Err(GeometryError::UnknownObject(ObjectId(77)))
+        );
+    }
+
+    #[test]
+    fn deleting_the_root_of_a_very_deep_chain_is_fast() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::ZERO).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        // Build a long midpoint chain directly; adding through the public API
+        // would recompute positions for every step.
+        let mut previous = b;
+        for _ in 0..20_000 {
+            let id = c.allocate_id().unwrap();
+            c.objects.push(GeometryObject {
+                id,
+                kind: ObjectKind::Midpoint { a, b: previous },
+            });
+            previous = id;
+        }
+        assert!(c.validate().is_ok());
+        let graph = c.dependency_graph();
+        assert_eq!(graph.descendants(b).len(), 20_000);
+        assert_eq!(graph.ancestors(previous).len(), 20_001);
+        assert_eq!(c.remove_object(b).unwrap().len(), 20_001);
+        assert_eq!(c.object_count(), 1);
     }
 }

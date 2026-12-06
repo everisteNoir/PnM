@@ -542,3 +542,12 @@ button:active:not(:disabled) { transform:scale(.97); }
   .view-button { min-width:22px; }
   .canvas-tip { display:none; }
 }
+
+.dependency-row { align-items: flex-start; gap: 8px; }
+.dependency-chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.dependency-chips em { color: var(--muted); font-style: normal; }
+.dependency-chip {
+  padding: 1px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-soft);
+  color: var(--text); font: inherit; font-size: 10px; cursor: pointer;
+}
+.dependency-chip:hover { border-color: var(--accent); color: var(--accent); }

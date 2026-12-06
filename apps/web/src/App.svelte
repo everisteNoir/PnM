@@ -34,6 +34,22 @@
   let engineError = '';
   let selectedObject: GeometryObject | null = null;
   $: selectedObject = snapshot.objects.find((object) => object.id === selectedId) ?? null;
+  // Dependency relations of the selected object, recomputed whenever the construction changes.
+  let selectedParents: number[] = [];
+  let selectedChildren: number[] = [];
+  let selectedDescendantCount = 0;
+  $: {
+    snapshot;
+    if (engine && selectedObject) {
+      selectedParents = Array.from(engine.parents_of(selectedObject.id));
+      selectedChildren = Array.from(engine.children_of(selectedObject.id));
+      selectedDescendantCount = engine.descendants_of(selectedObject.id).length;
+    } else {
+      selectedParents = [];
+      selectedChildren = [];
+      selectedDescendantCount = 0;
+    }
+  }
 
   onMount(() => {
     let observer: ResizeObserver | undefined;
@@ -676,7 +692,27 @@
             {:else}
               <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
             {/if}
-            <button class="delete-property" onclick={deleteSelected}>Delete object and dependants</button>
+            <div class="property-row detail-row dependency-row">
+              <span>Built from</span>
+              <span class="dependency-chips">
+                {#each selectedParents as parentId (parentId)}
+                  <button class="dependency-chip" onclick={() => { selectedId = parentId; redraw(); }}>#{parentId}</button>
+                {:else}
+                  <em>nothing (free object)</em>
+                {/each}
+              </span>
+            </div>
+            <div class="property-row detail-row dependency-row">
+              <span>Used by</span>
+              <span class="dependency-chips">
+                {#each selectedChildren as childId (childId)}
+                  <button class="dependency-chip" onclick={() => { selectedId = childId; redraw(); }}>#{childId}</button>
+                {:else}
+                  <em>nothing</em>
+                {/each}
+              </span>
+            </div>
+            <button class="delete-property" onclick={deleteSelected}>{selectedDescendantCount === 0 ? 'Delete object' : `Delete object and ${selectedDescendantCount} dependant${selectedDescendantCount === 1 ? '' : 's'}`}</button>
           </div>
         {:else}
           <div class="inspector-empty"><div class="empty-icon">⌁</div><strong>Nothing selected</strong><span>Select an object on the canvas or in the construction list to inspect its properties.</span></div>

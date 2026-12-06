@@ -116,6 +116,37 @@ impl PnmEngine {
             .collect()
     }
 
+    /// IDs of the objects `id` is directly built from.
+    pub fn parents_of(&self, id: u32) -> Vec<u32> {
+        let graph = self.construction.dependency_graph();
+        graph
+            .parents(pnm_core::ObjectId(id))
+            .iter()
+            .map(|parent| parent.0)
+            .collect()
+    }
+
+    /// IDs of the objects directly built from `id`.
+    pub fn children_of(&self, id: u32) -> Vec<u32> {
+        let graph = self.construction.dependency_graph();
+        graph
+            .children(pnm_core::ObjectId(id))
+            .iter()
+            .map(|child| child.0)
+            .collect()
+    }
+
+    /// IDs of every object that would be deleted together with `id`
+    /// (its direct and indirect dependants), excluding `id` itself.
+    pub fn descendants_of(&self, id: u32) -> Vec<u32> {
+        self.construction
+            .dependency_graph()
+            .descendants(pnm_core::ObjectId(id))
+            .into_iter()
+            .map(|descendant| descendant.0)
+            .collect()
+    }
+
     pub fn add_midpoint(&mut self, a: u32, b: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_midpoint(pnm_core::ObjectId(a), pnm_core::ObjectId(b)))
     }
