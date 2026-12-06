@@ -93,6 +93,8 @@ export interface PnmEngine {
   to_json(): string;
   load_json(source: string): void;
   reset(): void;
+  snap_to_grid(x: number, y: number, step: number): number[];
+  snap_to_object(x: number, y: number, tolerance: number, exclude?: number): number[];
   add_point(x: number, y: number): number;
   add_line(start: number, end: number): number;
   add_circle(center: number, through: number): number;
@@ -109,6 +111,7 @@ export interface PnmEngine {
   straight_geometries(): Float64Array;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;
+  delete_objects(ids: number[]): void;
   delete_object(id: number): void;
   undo(): boolean;
   redo(): boolean;
