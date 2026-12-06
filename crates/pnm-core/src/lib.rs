@@ -2,6 +2,10 @@
 //!
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
+pub mod history;
+
+pub use history::History;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;

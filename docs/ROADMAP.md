@@ -37,7 +37,7 @@ Branch `claude/phase1-constructions` (not yet merged to `main`) is the working l
 - [x] Segment, ray, midpoint, and intersection tools (line/segment/ray/circle pairs).
 - [x] Perpendicular and parallel tools.
 - [x] Explicit construction dependency graph.
-- [ ] Improved operation-based undo/redo.
+- [x] Operation-based undo/redo (`pnm_core::History`; one drag is one step, memory grows with the size of the edit, not the document).
 - [ ] Better labels, styles, and inspector editing.
 - [ ] Automated UI interaction tests.
 

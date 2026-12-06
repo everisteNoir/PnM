@@ -22,6 +22,7 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- Undo/redo is now operation-based (`pnm_core::History`) instead of storing a full copy of the document per step. A drag is one step, merely pressing on a point no longer creates an empty undo step, and history keeps up to 500 steps. Randomized tests check that undoing and redoing arbitrary edit sequences restores the exact construction.
 - The tool rail can be scrolled by dragging with the mouse (a drag never triggers a tool click), and by the mouse wheel when it overflows horizontally. Its scrollbar is hidden.
 
 ### Added

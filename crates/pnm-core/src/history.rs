@@ -1,0 +1,438 @@
+//! Operation-based undo/redo.
+//!
+//! Instead of keeping a full copy of the construction for every step, the
+//! history stores the small operation that was applied (an added object, the
+//! objects a deletion removed, or a point move) and undoes or redoes it by
+//! applying the inverse. Memory therefore grows with the size of the *edits*,
+//! not with the size of the document.
+
+use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
+use std::collections::BTreeSet;
+
+/// Most operations kept for undo.
+pub const HISTORY_LIMIT: usize = 500;
+/// Most objects the history may retain inside deletion records.
+pub const HISTORY_OBJECT_BUDGET: usize = 500_000;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Operation {
+    Add {
+        object: GeometryObject,
+        next_id_before: u32,
+    },
+    /// Removed objects with their original positions, ascending by index.
+    Remove {
+        removed: Vec<(usize, GeometryObject)>,
+    },
+    Move {
+        id: ObjectId,
+        from: Vec2,
+        to: Vec2,
+    },
+}
+
+impl Operation {
+    fn cost(&self) -> usize {
+        match self {
+            Self::Remove { removed } => removed.len(),
+            _ => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct History {
+    undo: Vec<Operation>,
+    redo: Vec<Operation>,
+    /// True while consecutive moves of one point are merged into one step.
+    gesture_open: bool,
+}
+
+impl History {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Number of undoable steps.
+    pub fn undo_len(&self) -> usize {
+        self.undo.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.gesture_open = false;
+    }
+
+    /// Runs a creation on `construction` and records it as one undoable step.
+    /// If the creation fails, nothing is recorded and the error is returned.
+    pub fn record_add(
+        &mut self,
+        construction: &mut Construction,
+        create: impl FnOnce(&mut Construction) -> Result<ObjectId, GeometryError>,
+    ) -> Result<ObjectId, GeometryError> {
+        let next_id_before = construction.next_id;
+        let id = create(construction)?;
+        let object = construction
+            .get(id)
+            .cloned()
+            .expect("a created object exists");
+        self.push(Operation::Add {
+            object,
+            next_id_before,
+        });
+        Ok(id)
+    }
+
+    /// Removes an object and its dependants as one undoable step.
+    pub fn record_remove(
+        &mut self,
+        construction: &mut Construction,
+        id: ObjectId,
+    ) -> Result<Vec<ObjectId>, GeometryError> {
+        if construction.get(id).is_none() {
+            return Err(GeometryError::UnknownObject(id));
+        }
+        let mut doomed: BTreeSet<ObjectId> = construction
+            .dependency_graph()
+            .descendants(id)
+            .into_iter()
+            .collect();
+        doomed.insert(id);
+        let removed: Vec<(usize, GeometryObject)> = construction
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, object)| doomed.contains(&object.id))
+            .map(|(index, object)| (index, object.clone()))
+            .collect();
+        let ids = construction.remove_object(id)?;
+        self.push(Operation::Remove { removed });
+        Ok(ids)
+    }
+
+    /// Ends the current drag: the next move starts a new undo step.
+    pub fn begin_gesture(&mut self) {
+        self.gesture_open = false;
+    }
+
+    /// Moves a free point. Consecutive moves of the same point (one drag) are
+    /// merged into a single undo step until `begin_gesture` or another edit.
+    pub fn move_point(
+        &mut self,
+        construction: &mut Construction,
+        id: ObjectId,
+        position: Vec2,
+    ) -> Result<(), GeometryError> {
+        let from = match construction.get(id).map(|object| &object.kind) {
+            Some(ObjectKind::Point { position }) => *position,
+            Some(_) => return Err(GeometryError::ExpectedPoint(id)),
+            None => return Err(GeometryError::UnknownObject(id)),
+        };
+        construction.move_point(id, position)?;
+        if self.gesture_open {
+            if let Some(Operation::Move { id: last, to, .. }) = self.undo.last_mut() {
+                if *last == id {
+                    *to = position;
+                    self.redo.clear();
+                    return Ok(());
+                }
+            }
+        }
+        self.push(Operation::Move {
+            id,
+            from,
+            to: position,
+        });
+        self.gesture_open = true;
+        Ok(())
+    }
+
+    /// Undoes the latest step. Returns false if there is nothing to undo.
+    pub fn undo(&mut self, construction: &mut Construction) -> bool {
+        let Some(operation) = self.undo.pop() else {
+            return false;
+        };
+        self.gesture_open = false;
+        match &operation {
+            Operation::Add {
+                object,
+                next_id_before,
+            } => {
+                construction.objects.retain(|other| other.id != object.id);
+                construction.next_id = *next_id_before;
+            }
+            Operation::Remove { removed } => {
+                for (index, object) in removed {
+                    let at = (*index).min(construction.objects.len());
+                    construction.objects.insert(at, object.clone());
+                }
+            }
+            Operation::Move { id, from, .. } => set_position(construction, *id, *from),
+        }
+        self.redo.push(operation);
+        true
+    }
+
+    /// Re-applies the latest undone step. Returns false if there is nothing to redo.
+    pub fn redo(&mut self, construction: &mut Construction) -> bool {
+        let Some(operation) = self.redo.pop() else {
+            return false;
+        };
+        self.gesture_open = false;
+        match &operation {
+            Operation::Add { object, .. } => {
+                construction.objects.push(object.clone());
+                construction.next_id = object.id.0 + 1;
+            }
+            Operation::Remove { removed } => {
+                let doomed: BTreeSet<ObjectId> =
+                    removed.iter().map(|(_, object)| object.id).collect();
+                construction
+                    .objects
+                    .retain(|object| !doomed.contains(&object.id));
+            }
+            Operation::Move { id, to, .. } => set_position(construction, *id, *to),
+        }
+        self.undo.push(operation);
+        true
+    }
+
+    fn push(&mut self, operation: Operation) {
+        self.undo.push(operation);
+        self.redo.clear();
+        self.gesture_open = false;
+        let mut retained: usize = self.undo.iter().map(Operation::cost).sum();
+        while self.undo.len() > HISTORY_LIMIT || retained > HISTORY_OBJECT_BUDGET {
+            if self.undo.is_empty() {
+                break;
+            }
+            retained -= self.undo.remove(0).cost();
+        }
+    }
+}
+
+fn set_position(construction: &mut Construction, id: ObjectId, position: Vec2) {
+    if let Some(object) = construction.objects.iter_mut().find(|o| o.id == id) {
+        if let ObjectKind::Point { position: current } = &mut object.kind {
+            *current = position;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Small deterministic generator so the randomized tests need no dependency.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+        fn coord(&mut self) -> f64 {
+            (self.below(2001) as f64 - 1000.0) / 100.0
+        }
+    }
+
+    fn random_id(c: &Construction, rng: &mut Rng) -> ObjectId {
+        if c.objects.is_empty() || rng.below(10) == 0 {
+            return ObjectId(1 + rng.below(40) as u32);
+        }
+        c.objects[rng.below(c.objects.len())].id
+    }
+
+    /// Applies one random edit. Returns the history length change (0 or 1).
+    fn random_step(c: &mut Construction, h: &mut History, rng: &mut Rng) {
+        let a = random_id(c, rng);
+        let b = random_id(c, rng);
+        let before = (c.clone(), h.undo_len());
+        let result = match rng.below(9) {
+            0 | 1 => h
+                .record_add(c, |c| c.add_point(Vec2::new(rng.coord(), rng.coord())))
+                .map(|_| ()),
+            2 => h.record_add(c, |c| c.add_line(a, b)).map(|_| ()),
+            3 => h.record_add(c, |c| c.add_segment(a, b)).map(|_| ()),
+            4 => h.record_add(c, |c| c.add_midpoint(a, b)).map(|_| ()),
+            5 => h.record_add(c, |c| c.add_circle(a, b)).map(|_| ()),
+            6 => h.record_add(c, |c| c.add_intersection(a, b, 0)).map(|_| ()),
+            7 => h.record_remove(c, a).map(|_| ()),
+            _ => {
+                h.begin_gesture();
+                h.move_point(c, a, Vec2::new(rng.coord(), rng.coord()))
+            }
+        };
+        if result.is_err() {
+            assert_eq!(
+                c, &before.0,
+                "a failed edit must not change the construction"
+            );
+            assert_eq!(h.undo_len(), before.1, "a failed edit must not be recorded");
+        } else {
+            assert_eq!(h.undo_len(), (before.1 + 1).min(HISTORY_LIMIT));
+        }
+    }
+
+    #[test]
+    fn random_edit_sequences_undo_and_redo_exactly() {
+        for seed in 1..=40u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut c = Construction::new();
+            let mut h = History::new();
+            let mut states = vec![c.clone()];
+            for _ in 0..120 {
+                let steps = h.undo_len();
+                random_step(&mut c, &mut h, &mut rng);
+                if h.undo_len() != steps {
+                    states.push(c.clone());
+                }
+                assert!(c.validate().is_ok(), "seed {seed}: invalid construction");
+            }
+            assert!(states.len() > 40, "seed {seed}: too few successful edits");
+            let final_state = c.clone();
+            for expected in states.iter().rev().skip(1) {
+                assert!(h.undo(&mut c), "seed {seed}");
+                assert_eq!(&c, expected, "seed {seed}: undo mismatch");
+                assert!(c.validate().is_ok());
+            }
+            assert!(!h.undo(&mut c));
+            for expected in states.iter().skip(1) {
+                assert!(h.redo(&mut c), "seed {seed}");
+                assert_eq!(&c, expected, "seed {seed}: redo mismatch");
+            }
+            assert!(!h.redo(&mut c));
+            assert_eq!(c, final_state);
+        }
+    }
+
+    #[test]
+    fn one_drag_is_one_undo_step() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        let p = h
+            .record_add(&mut c, |c| c.add_point(Vec2::new(1.0, 1.0)))
+            .unwrap();
+        h.begin_gesture();
+        for x in 2..10 {
+            h.move_point(&mut c, p, Vec2::new(f64::from(x), 1.0))
+                .unwrap();
+        }
+        assert_eq!(h.undo_len(), 2);
+        assert!(h.undo(&mut c));
+        assert_eq!(c.point_position(p), Some(Vec2::new(1.0, 1.0)));
+        assert!(h.redo(&mut c));
+        assert_eq!(c.point_position(p), Some(Vec2::new(9.0, 1.0)));
+        // A new drag after begin_gesture is a separate step.
+        h.begin_gesture();
+        h.move_point(&mut c, p, Vec2::new(0.0, 0.0)).unwrap();
+        assert_eq!(h.undo_len(), 3);
+    }
+
+    #[test]
+    fn begin_gesture_without_moving_creates_no_step() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        h.begin_gesture();
+        h.begin_gesture();
+        assert!(!h.can_undo());
+        assert!(!h.undo(&mut c));
+    }
+
+    #[test]
+    fn a_new_edit_clears_the_redo_stack() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        h.record_add(&mut c, |c| c.add_point(Vec2::ZERO)).unwrap();
+        h.undo(&mut c);
+        assert!(h.can_redo());
+        h.record_add(&mut c, |c| c.add_point(Vec2::new(1.0, 0.0)))
+            .unwrap();
+        assert!(!h.can_redo());
+    }
+
+    #[test]
+    fn undoing_a_creation_reuses_its_id_like_before() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        let first = h.record_add(&mut c, |c| c.add_point(Vec2::ZERO)).unwrap();
+        h.undo(&mut c);
+        let again = h.record_add(&mut c, |c| c.add_point(Vec2::ZERO)).unwrap();
+        assert_eq!(first, again);
+    }
+
+    #[test]
+    fn deleting_restores_dependants_in_their_original_order() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        let a = h.record_add(&mut c, |c| c.add_point(Vec2::ZERO)).unwrap();
+        let b = h
+            .record_add(&mut c, |c| c.add_point(Vec2::new(2.0, 0.0)))
+            .unwrap();
+        let line = h.record_add(&mut c, |c| c.add_line(a, b)).unwrap();
+        let mid = h.record_add(&mut c, |c| c.add_midpoint(a, b)).unwrap();
+        let before = c.clone();
+        let removed = h.record_remove(&mut c, a).unwrap();
+        assert_eq!(removed, vec![a, line, mid]);
+        assert_eq!(c.object_count(), 1);
+        assert!(h.undo(&mut c));
+        assert_eq!(c, before);
+        assert!(h.redo(&mut c));
+        assert_eq!(c.object_count(), 1);
+    }
+
+    #[test]
+    fn history_is_bounded() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        for i in 0..(HISTORY_LIMIT + 50) {
+            h.record_add(&mut c, |c| c.add_point(Vec2::new(i as f64, 0.0)))
+                .unwrap();
+        }
+        assert_eq!(h.undo_len(), HISTORY_LIMIT);
+        let mut undone = 0;
+        while h.undo(&mut c) {
+            undone += 1;
+        }
+        assert_eq!(undone, HISTORY_LIMIT);
+        assert_eq!(c.object_count(), 50);
+    }
+
+    #[test]
+    fn move_errors_leave_history_untouched() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        let a = h.record_add(&mut c, |c| c.add_point(Vec2::ZERO)).unwrap();
+        let b = h
+            .record_add(&mut c, |c| c.add_point(Vec2::new(1.0, 0.0)))
+            .unwrap();
+        let mid = h.record_add(&mut c, |c| c.add_midpoint(a, b)).unwrap();
+        let steps = h.undo_len();
+        assert_eq!(
+            h.move_point(&mut c, mid, Vec2::ZERO),
+            Err(GeometryError::ExpectedPoint(mid))
+        );
+        assert_eq!(
+            h.move_point(&mut c, ObjectId(99), Vec2::ZERO),
+            Err(GeometryError::UnknownObject(ObjectId(99)))
+        );
+        assert_eq!(
+            h.move_point(&mut c, a, Vec2::new(f64::NAN, 0.0)),
+            Err(GeometryError::InvalidCoordinate)
+        );
+        assert_eq!(h.undo_len(), steps);
+    }
+}
