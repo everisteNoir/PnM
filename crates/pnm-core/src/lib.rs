@@ -3,7 +3,7 @@
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::fmt;
 
@@ -113,6 +113,17 @@ pub enum ObjectKind {
         start: ObjectId,
         through: ObjectId,
     },
+    /// Infinite line through `through`, perpendicular to a straight `reference`
+    /// (line, segment, ray, or another derived straight line).
+    Perpendicular {
+        through: ObjectId,
+        reference: ObjectId,
+    },
+    /// Infinite line through `through`, parallel to a straight `reference`.
+    Parallel {
+        through: ObjectId,
+        reference: ObjectId,
+    },
     /// Derived point halfway between two points.
     Midpoint {
         a: ObjectId,
@@ -138,8 +149,28 @@ impl ObjectKind {
             Self::Circle { center, through } => vec![*center, *through],
             Self::Ray { start, through } => vec![*start, *through],
             Self::Midpoint { a, b } => vec![*a, *b],
+            Self::Perpendicular { through, reference } | Self::Parallel { through, reference } => {
+                vec![*through, *reference]
+            }
             Self::Intersection { first, second, .. } => vec![*first, *second],
         }
+    }
+
+    /// True for lines, segments, rays, derived lines and circles.
+    pub fn is_curve(&self) -> bool {
+        self.is_straight() || matches!(self, Self::Circle { .. })
+    }
+
+    /// True for objects with a direction: lines, segments, rays and derived lines.
+    pub fn is_straight(&self) -> bool {
+        matches!(
+            self,
+            Self::Line { .. }
+                | Self::Segment { .. }
+                | Self::Ray { .. }
+                | Self::Perpendicular { .. }
+                | Self::Parallel { .. }
+        )
     }
 
     /// True for objects that are points (free or derived).
@@ -153,6 +184,15 @@ impl ObjectKind {
 
 /// Relative tolerance for parallel/tangent decisions.
 const EPSILON: f64 = 1e-12;
+
+/// A straight object as `origin + t * direction` for `t` in `min..=max`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StraightGeometry {
+    pub origin: Vec2,
+    pub direction: Vec2,
+    pub min: f64,
+    pub max: f64,
+}
 
 #[derive(Debug, Clone, Copy)]
 enum Curve {
@@ -305,6 +345,7 @@ pub enum GeometryError {
     UnknownObject(ObjectId),
     ExpectedPoint(ObjectId),
     ExpectedCurve(ObjectId),
+    ExpectedStraight(ObjectId),
     /// A derived or referenced point has no position with the current inputs.
     UndefinedPoint(ObjectId),
     NoIntersection,
@@ -327,6 +368,9 @@ impl fmt::Display for GeometryError {
             Self::ExpectedPoint(id) => write!(f, "object {id} is not a point"),
             Self::ExpectedCurve(id) => {
                 write!(f, "object {id} is not a line, segment, ray or circle")
+            }
+            Self::ExpectedStraight(id) => {
+                write!(f, "object {id} is not a line, segment or ray")
             }
             Self::UndefinedPoint(id) => write!(f, "point {id} is currently undefined"),
             Self::NoIntersection => write!(f, "these objects do not intersect"),
@@ -394,6 +438,28 @@ impl Construction {
         through: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
         self.add_two_point_object(start, through, ObjectKind::Ray { start, through })
+    }
+
+    /// Adds a line through `through` perpendicular to a straight object.
+    pub fn add_perpendicular(
+        &mut self,
+        through: ObjectId,
+        reference: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.add_derived_line(through, reference, |through, reference| {
+            ObjectKind::Perpendicular { through, reference }
+        })
+    }
+
+    /// Adds a line through `through` parallel to a straight object.
+    pub fn add_parallel(
+        &mut self,
+        through: ObjectId,
+        reference: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.add_derived_line(through, reference, |through, reference| {
+            ObjectKind::Parallel { through, reference }
+        })
     }
 
     pub fn add_midpoint(&mut self, a: ObjectId, b: ObjectId) -> Result<ObjectId, GeometryError> {
@@ -502,6 +568,36 @@ impl Construction {
         self.positions().get(&id).copied()
     }
 
+    /// Geometry of every straight object that is currently defined.
+    pub fn straight_geometries(&self) -> BTreeMap<ObjectId, StraightGeometry> {
+        let positions = self.positions();
+        let index: HashMap<ObjectId, &GeometryObject> = self
+            .objects
+            .iter()
+            .map(|object| (object.id, object))
+            .collect();
+        self.objects
+            .iter()
+            .filter_map(|object| match curve_of(&index, object.id, &positions)? {
+                Curve::Straight {
+                    origin,
+                    direction,
+                    min,
+                    max,
+                } => Some((
+                    object.id,
+                    StraightGeometry {
+                        origin,
+                        direction,
+                        min,
+                        max,
+                    },
+                )),
+                Curve::Circle { .. } => None,
+            })
+            .collect()
+    }
+
     /// Current positions of every point that is defined, computed in ID order.
     /// Derived points that cannot be evaluated (for example an intersection of
     /// curves that no longer meet) are absent.
@@ -591,6 +687,7 @@ impl Construction {
         svg.push_str(r##"</g><g stroke="#c9c5bb" stroke-width="1.2"><line x1="0" y1="380" x2="1200" y2="380"/><line x1="600" y1="0" x2="600" y2="760"/></g>"##);
 
         let point_positions = self.positions();
+        let straights = self.straight_geometries();
         let screen = |p: Vec2| (ox + p.x * SCALE, oy - p.y * SCALE);
         // Straight objects are clipped far outside the canvas; `min`/`max`
         // are the allowed parameters along start -> end.
@@ -623,25 +720,13 @@ impl Construction {
                         ));
                     }
                 }
-                ObjectKind::Line { start, end } => {
-                    if let (Some(a), Some(b)) =
-                        (point_positions.get(start), point_positions.get(end))
-                    {
-                        straight(&mut svg, *a, *b, f64::NEG_INFINITY, f64::INFINITY);
-                    }
-                }
-                ObjectKind::Segment { start, end } => {
-                    if let (Some(a), Some(b)) =
-                        (point_positions.get(start), point_positions.get(end))
-                    {
-                        straight(&mut svg, *a, *b, 0.0, 1.0);
-                    }
-                }
-                ObjectKind::Ray { start, through } => {
-                    if let (Some(a), Some(b)) =
-                        (point_positions.get(start), point_positions.get(through))
-                    {
-                        straight(&mut svg, *a, *b, 0.0, f64::INFINITY);
+                ObjectKind::Line { .. }
+                | ObjectKind::Segment { .. }
+                | ObjectKind::Ray { .. }
+                | ObjectKind::Perpendicular { .. }
+                | ObjectKind::Parallel { .. } => {
+                    if let Some(g) = straights.get(&object.id) {
+                        straight(&mut svg, g.origin, g.origin + g.direction, g.min, g.max);
                     }
                 }
                 ObjectKind::Circle { center, through } => {
@@ -701,29 +786,30 @@ impl Construction {
             .map(|object| (object.id, &object.kind))
             .collect();
         let positions = self.positions();
-        let is_curve = |kind: &ObjectKind| {
-            matches!(
-                kind,
-                ObjectKind::Line { .. }
-                    | ObjectKind::Segment { .. }
-                    | ObjectKind::Ray { .. }
-                    | ObjectKind::Circle { .. }
-            )
-        };
-
         for object in &self.objects {
             // Referenced objects must exist, have the right type and be created
             // earlier (smaller ID). The ID order rules out dependency cycles.
-            let wants_curves = matches!(object.kind, ObjectKind::Intersection { .. });
-            for dependency in object.kind.dependencies() {
+            for (slot, dependency) in object.kind.dependencies().into_iter().enumerate() {
                 let kind = kinds
                     .get(&dependency)
                     .ok_or(GeometryError::UnknownObject(dependency))?;
-                if wants_curves && !is_curve(kind) {
-                    return Err(GeometryError::ExpectedCurve(dependency));
-                }
-                if !wants_curves && !kind.is_point() {
-                    return Err(GeometryError::ExpectedPoint(dependency));
+                match (&object.kind, slot) {
+                    (ObjectKind::Intersection { .. }, _) if !kind.is_curve() => {
+                        return Err(GeometryError::ExpectedCurve(dependency));
+                    }
+                    (ObjectKind::Perpendicular { .. } | ObjectKind::Parallel { .. }, 1)
+                        if !kind.is_straight() =>
+                    {
+                        return Err(GeometryError::ExpectedStraight(dependency));
+                    }
+                    (
+                        ObjectKind::Intersection { .. }
+                        | ObjectKind::Perpendicular { .. }
+                        | ObjectKind::Parallel { .. },
+                        _,
+                    ) => {}
+                    _ if !kind.is_point() => return Err(GeometryError::ExpectedPoint(dependency)),
+                    _ => {}
                 }
                 if dependency >= object.id {
                     return Err(GeometryError::InvalidProject(
@@ -753,6 +839,7 @@ impl Construction {
                         ));
                     }
                 }
+                ObjectKind::Perpendicular { .. } | ObjectKind::Parallel { .. } => {}
                 ObjectKind::Intersection {
                     first,
                     second,
@@ -785,6 +872,28 @@ impl Construction {
         }
         let id = self.allocate_id()?;
         self.objects.push(GeometryObject { id, kind });
+        Ok(id)
+    }
+
+    fn add_derived_line(
+        &mut self,
+        through: ObjectId,
+        reference: ObjectId,
+        make: impl FnOnce(ObjectId, ObjectId) -> ObjectKind,
+    ) -> Result<ObjectId, GeometryError> {
+        self.defined_point(through)?;
+        let object = self
+            .get(reference)
+            .ok_or(GeometryError::UnknownObject(reference))?;
+        if !object.kind.is_straight() {
+            return Err(GeometryError::ExpectedStraight(reference));
+        }
+        self.curve(reference, &self.positions())?;
+        let id = self.allocate_id()?;
+        self.objects.push(GeometryObject {
+            id,
+            kind: make(through, reference),
+        });
         Ok(id)
     }
 
@@ -861,6 +970,15 @@ fn curve_of(
         ObjectKind::Line { start, end } => straight(start, end, f64::NEG_INFINITY, f64::INFINITY),
         ObjectKind::Segment { start, end } => straight(start, end, 0.0, 1.0),
         ObjectKind::Ray { start, through } => straight(start, through, 0.0, f64::INFINITY),
+        ObjectKind::Perpendicular { through, .. } | ObjectKind::Parallel { through, .. } => {
+            let direction = straight_direction(index, id, positions)?;
+            Some(Curve::Straight {
+                origin: *positions.get(through)?,
+                direction,
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            })
+        }
         ObjectKind::Circle { center, through } => {
             let center = *positions.get(center)?;
             let radius = center.distance(*positions.get(through)?);
@@ -868,6 +986,49 @@ fn curve_of(
         }
         _ => None,
     }
+}
+
+/// Direction of a straight object. Derived lines follow their reference chain
+/// iteratively (a perpendicular turns the direction by 90 degrees), so long
+/// chains cannot overflow the stack.
+fn straight_direction(
+    index: &HashMap<ObjectId, &GeometryObject>,
+    start: ObjectId,
+    positions: &HashMap<ObjectId, Vec2>,
+) -> Option<Vec2> {
+    let mut id = start;
+    let mut quarter_turns = 0u32;
+    for _ in 0..=index.len() {
+        match &index.get(&id)?.kind {
+            ObjectKind::Line { start, end } | ObjectKind::Segment { start, end } => {
+                return rotate(*positions.get(end)? - *positions.get(start)?, quarter_turns);
+            }
+            ObjectKind::Ray { start, through } => {
+                return rotate(
+                    *positions.get(through)? - *positions.get(start)?,
+                    quarter_turns,
+                );
+            }
+            ObjectKind::Parallel { reference, .. } => id = *reference,
+            ObjectKind::Perpendicular { reference, .. } => {
+                quarter_turns += 1;
+                id = *reference;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn rotate(direction: Vec2, quarter_turns: u32) -> Option<Vec2> {
+    if direction.length() <= 0.0 {
+        return None;
+    }
+    Some(if quarter_turns % 2 == 1 {
+        Vec2::new(-direction.y, direction.x)
+    } else {
+        direction
+    })
 }
 
 #[cfg(test)]
@@ -1205,5 +1366,103 @@ mod tests {
             Construction::from_json(src),
             Err(GeometryError::ExpectedCurve(_))
         ));
+    }
+
+    #[test]
+    fn perpendicular_and_parallel_follow_their_reference() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (4.0, 0.0), (1.0, 3.0)]);
+        let base = c.add_segment(p[0], p[1]).unwrap();
+        let perp = c.add_perpendicular(p[2], base).unwrap();
+        let par = c.add_parallel(p[2], base).unwrap();
+        let g = c.straight_geometries();
+        let (gp, gq) = (g[&perp], g[&par]);
+        approx(gp.origin, 1.0, 3.0);
+        assert!(dot(gp.direction, Vec2::new(4.0, 0.0)).abs() < 1e-9);
+        assert!(cross(gq.direction, Vec2::new(4.0, 0.0)).abs() < 1e-9);
+        assert!(gp.min.is_infinite() && gp.max.is_infinite());
+        // The perpendicular meets the base line at the foot of the perpendicular.
+        let line = c.add_line(p[0], p[1]).unwrap();
+        let foot = c.add_intersection(perp, line, 0).unwrap();
+        approx(c.point_position(foot).unwrap(), 1.0, 0.0);
+        // Moving the reference turns the perpendicular.
+        c.move_point(p[1], Vec2::new(0.0, 4.0)).unwrap();
+        let g = c.straight_geometries();
+        assert!(cross(g[&perp].direction, Vec2::new(1.0, 0.0)).abs() < 1e-9);
+        assert!(cross(g[&par].direction, Vec2::new(0.0, 1.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn derived_lines_can_reference_derived_lines() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (2.0, 1.0), (5.0, 5.0)]);
+        let base = c.add_line(p[0], p[1]).unwrap();
+        let perp = c.add_perpendicular(p[2], base).unwrap();
+        let perp_of_perp = c.add_perpendicular(p[2], perp).unwrap();
+        let par_of_perp = c.add_parallel(p[0], perp).unwrap();
+        let g = c.straight_geometries();
+        assert!(cross(g[&perp_of_perp].direction, Vec2::new(2.0, 1.0)).abs() < 1e-9);
+        assert!(dot(g[&par_of_perp].direction, Vec2::new(2.0, 1.0)).abs() < 1e-9);
+        // Deleting the base removes the whole chain.
+        let removed = c.remove_object(base).unwrap();
+        assert!(removed.contains(&perp) && removed.contains(&perp_of_perp));
+        assert!(removed.contains(&par_of_perp));
+    }
+
+    #[test]
+    fn derived_lines_need_a_straight_reference_and_a_point() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (1.0, 0.0), (2.0, 2.0)]);
+        let circle = c.add_circle(p[0], p[1]).unwrap();
+        let line = c.add_line(p[0], p[1]).unwrap();
+        assert_eq!(
+            c.add_perpendicular(p[2], circle),
+            Err(GeometryError::ExpectedStraight(circle))
+        );
+        assert_eq!(
+            c.add_parallel(p[2], p[1]),
+            Err(GeometryError::ExpectedStraight(p[1]))
+        );
+        assert_eq!(
+            c.add_parallel(line, line),
+            Err(GeometryError::ExpectedPoint(line))
+        );
+        assert_eq!(
+            c.add_parallel(p[2], ObjectId(99)),
+            Err(GeometryError::UnknownObject(ObjectId(99)))
+        );
+    }
+
+    #[test]
+    fn derived_lines_round_trip_and_export() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (3.0, 0.0), (1.0, 2.0)]);
+        let base = c.add_line(p[0], p[1]).unwrap();
+        c.add_perpendicular(p[2], base).unwrap();
+        c.add_parallel(p[2], base).unwrap();
+        let decoded = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(c, decoded);
+        assert_eq!(
+            decoded.to_svg().unwrap().matches("<line").count() - grid_lines(),
+            3
+        );
+        let bad = r#"{"schema_version":1,"next_id":5,"objects":[
+          {"id":1,"kind":{"type":"point","data":{"position":{"x":0,"y":0}}}},
+          {"id":2,"kind":{"type":"point","data":{"position":{"x":1,"y":0}}}},
+          {"id":3,"kind":{"type":"circle","data":{"center":1,"through":2}}},
+          {"id":4,"kind":{"type":"parallel","data":{"through":1,"reference":3}}}]}"#;
+        assert_eq!(
+            Construction::from_json(bad).unwrap_err(),
+            GeometryError::ExpectedStraight(ObjectId(3))
+        );
+    }
+
+    fn grid_lines() -> usize {
+        // The SVG background grid and axes are also <line> elements.
+        Construction::new()
+            .to_svg()
+            .unwrap()
+            .matches("<line")
+            .count()
     }
 }

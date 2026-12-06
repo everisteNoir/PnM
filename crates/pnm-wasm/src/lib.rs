@@ -84,6 +84,38 @@ impl PnmEngine {
         self.create(|c| c.add_ray(pnm_core::ObjectId(start), pnm_core::ObjectId(through)))
     }
 
+    pub fn add_perpendicular(&mut self, through: u32, reference: u32) -> Result<u32, JsValue> {
+        self.create(|c| {
+            c.add_perpendicular(pnm_core::ObjectId(through), pnm_core::ObjectId(reference))
+        })
+    }
+
+    pub fn add_parallel(&mut self, through: u32, reference: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_parallel(pnm_core::ObjectId(through), pnm_core::ObjectId(reference)))
+    }
+
+    /// Geometry of every defined straight object (line, segment, ray, derived
+    /// line) as a flat `[id, ox, oy, dx, dy, min, max, ...]` array. Points on
+    /// the object are `origin + t * direction` for `t` in `min..=max`, where
+    /// `min`/`max` may be infinite.
+    pub fn straight_geometries(&self) -> Vec<f64> {
+        self.construction
+            .straight_geometries()
+            .into_iter()
+            .flat_map(|(id, g)| {
+                [
+                    f64::from(id.0),
+                    g.origin.x,
+                    g.origin.y,
+                    g.direction.x,
+                    g.direction.y,
+                    g.min,
+                    g.max,
+                ]
+            })
+            .collect()
+    }
+
     pub fn add_midpoint(&mut self, a: u32, b: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_midpoint(pnm_core::ObjectId(a), pnm_core::ObjectId(b)))
     }

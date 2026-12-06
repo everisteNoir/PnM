@@ -22,6 +22,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Perpendicular and parallel lines through a point (tools N, A). They follow their reference line, segment, ray or another derived line, and can be intersected like any line. `pnm-wasm` exposes `straight_geometries()` so the renderer no longer recomputes line geometry.
 - Segment, ray, midpoint and intersection constructions in `pnm-core`, exposed through `pnm-wasm` and the web UI (tools S, R, M, X). Midpoints and intersections are derived points that follow their parents; an intersection that no longer exists is hidden, not an error.
 - Project files may now contain `segment`, `ray`, `midpoint` and `intersection` objects (schema version stays 1; older PnM versions cannot open files that use them). Objects may only reference objects with smaller IDs, which rules out dependency cycles.
 - `scripts/check-license-reports.mjs` and `scripts/license-policy.json`: verify reports against lockfiles, `cargo tree` and an npm license policy.

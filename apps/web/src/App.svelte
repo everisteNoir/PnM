@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { drawConstruction, hitTestCurve, hitTestPoint, type CanvasView } from './lib/renderer';
-  import { isPointObject, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type Tool, type Vec2 } from './lib/types';
+  import { isPointObject, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 1, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
@@ -12,6 +12,7 @@
   let fileInput: HTMLInputElement;
   let snapshot: Construction = EMPTY_CONSTRUCTION;
   let positions: PointPositions = new Map();
+  let straights: StraightGeometries = new Map();
   let selectedId: number | null = null;
   let tool: Tool = 'select';
   let anchorId: number | null = null;
@@ -84,6 +85,8 @@
       else if (key === 'r') setTool('ray');
       else if (key === 'm') setTool('midpoint');
       else if (key === 'x') setTool('intersection');
+      else if (key === 'n') setTool('perpendicular');
+      else if (key === 'a') setTool('parallel');
       else if (key === 'delete' || key === 'backspace') deleteSelected();
       else if (key === ' ') { event.preventDefault(); spacePressed = true; }
     };
@@ -105,6 +108,7 @@
     try {
       snapshot = engine.snapshot();
       positions = readPositions(engine.point_positions());
+      straights = readStraights(engine.straight_geometries());
       try { window.localStorage.setItem('pnm-autosave', engine.to_json()); } catch { /* Storage may be unavailable or full. */ }
       canUndo = engine.can_undo();
       canRedo = engine.can_redo();
@@ -120,18 +124,34 @@
     return result;
   }
 
-  // Tools that take two clicks. `pick` says whether the clicks target points or curves.
-  const TWO_STEP_TOOLS: Record<string, { pick: 'point' | 'curve'; first: string; second: string; noun: string }> = {
-    line: { pick: 'point', first: 'Choose two points to create a line', second: 'choose the second point', noun: 'line' },
-    circle: { pick: 'point', first: 'Choose a centre and a point on the circle', second: 'choose a point on the circle', noun: 'circle' },
-    segment: { pick: 'point', first: 'Choose two end points for the segment', second: 'choose the second end point', noun: 'segment' },
-    ray: { pick: 'point', first: 'Choose the ray start, then a point it passes through', second: 'choose a point the ray passes through', noun: 'ray' },
-    midpoint: { pick: 'point', first: 'Choose two points to find their midpoint', second: 'choose the second point', noun: 'midpoint' },
-    intersection: { pick: 'curve', first: 'Choose two lines, segments, rays or circles', second: 'choose the second curve', noun: 'intersection' },
+  function readStraights(flat: ArrayLike<number>): StraightGeometries {
+    const result: StraightGeometries = new Map();
+    for (let i = 0; i + 6 < flat.length; i += 7) {
+      result.set(flat[i], {
+        origin: { x: flat[i + 1], y: flat[i + 2] },
+        direction: { x: flat[i + 3], y: flat[i + 4] },
+        min: flat[i + 5],
+        max: flat[i + 6],
+      });
+    }
+    return result;
+  }
+
+  // Tools that take two clicks. `picks` says whether each click targets a point or a curve.
+  type Pick = 'point' | 'curve';
+  const TWO_STEP_TOOLS: Record<string, { picks: [Pick, Pick]; first: string; second: string; noun: string }> = {
+    line: { picks: ['point', 'point'], first: 'Choose two points to create a line', second: 'choose the second point', noun: 'line' },
+    circle: { picks: ['point', 'point'], first: 'Choose a centre and a point on the circle', second: 'choose a point on the circle', noun: 'circle' },
+    segment: { picks: ['point', 'point'], first: 'Choose two end points for the segment', second: 'choose the second end point', noun: 'segment' },
+    ray: { picks: ['point', 'point'], first: 'Choose the ray start, then a point it passes through', second: 'choose a point the ray passes through', noun: 'ray' },
+    midpoint: { picks: ['point', 'point'], first: 'Choose two points to find their midpoint', second: 'choose the second point', noun: 'midpoint' },
+    perpendicular: { picks: ['point', 'curve'], first: 'Choose a point, then a line, segment or ray to be perpendicular to', second: 'choose the line, segment or ray', noun: 'perpendicular line' },
+    parallel: { picks: ['point', 'curve'], first: 'Choose a point, then a line, segment or ray to be parallel to', second: 'choose the line, segment or ray', noun: 'parallel line' },
+    intersection: { picks: ['curve', 'curve'], first: 'Choose two lines, segments, rays or circles', second: 'choose the second curve', noun: 'intersection' },
   };
 
   function redraw(): void {
-    if (canvas && engine) drawConstruction(canvas, snapshot, positions, selectedId, dark, view);
+    if (canvas && engine) drawConstruction(canvas, snapshot, positions, straights, selectedId, dark, view);
   }
 
   function setTool(next: Tool): void {
@@ -175,7 +195,7 @@
     const pointId = hitTestPoint(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 12, view);
 
     if (tool === 'select') {
-      const hit = pointId ?? hitTestCurve(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+      const hit = pointId ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
       const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
       if (hitObject && hitObject.kind.type === 'point') {
         selectedId = hit;
@@ -205,11 +225,12 @@
       }
 
       const step = TWO_STEP_TOOLS[tool];
-      const targetId = step.pick === 'point'
+      const expected = step.picks[anchorId === null ? 0 : 1];
+      const targetId = expected === 'point'
         ? pointId
-        : hitTestCurve(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+        : hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
       if (targetId === null) {
-        status = step.pick === 'point' ? 'Click an existing point' : 'Click a line, segment, ray or circle';
+        status = expected === 'point' ? 'Click an existing point' : 'Click a line, segment, ray or circle';
         return;
       }
 
@@ -237,7 +258,11 @@
               ? engine.add_segment(anchorId, targetId)
               : tool === 'ray'
                 ? engine.add_ray(anchorId, targetId)
-                : engine.add_midpoint(anchorId, targetId);
+                : tool === 'perpendicular'
+                  ? engine.add_perpendicular(anchorId, targetId)
+                  : tool === 'parallel'
+                    ? engine.add_parallel(anchorId, targetId)
+                    : engine.add_midpoint(anchorId, targetId);
         status = `Created ${step.noun} #${selectedId}`;
       }
       anchorId = null;
@@ -436,6 +461,8 @@
       case 'line': return `Line ${object.id}`;
       case 'segment': return `Segment ${object.id}`;
       case 'ray': return `Ray ${object.id}`;
+      case 'perpendicular': return `Perpendicular ${object.id}`;
+      case 'parallel': return `Parallel ${object.id}`;
       default: return `Circle ${object.id}`;
     }
   }
@@ -448,6 +475,8 @@
       case 'line': return '／';
       case 'segment': return '⎯';
       case 'ray': return '↗';
+      case 'perpendicular': return '⊥';
+      case 'parallel': return '∥';
       default: return '◯';
     }
   }
@@ -463,6 +492,8 @@
       case 'line': return `Through P${object.kind.data.start} and P${object.kind.data.end}`;
       case 'segment': return `From P${object.kind.data.start} to P${object.kind.data.end}`;
       case 'ray': return `From P${object.kind.data.start} through P${object.kind.data.through}`;
+      case 'perpendicular': return `Through P${object.kind.data.through}, perpendicular to #${object.kind.data.reference}`;
+      case 'parallel': return `Through P${object.kind.data.through}, parallel to #${object.kind.data.reference}`;
       default: return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;
     }
   }
@@ -539,6 +570,12 @@
       </button>
       <button class:active={tool === 'intersection'} class="tool-button" title="Intersection (X)" onclick={() => setTool('intersection')}>
         <span class="tool-glyph">×</span><span>Intersect</span>
+      </button>
+      <button class:active={tool === 'perpendicular'} class="tool-button" title="Perpendicular line (N)" onclick={() => setTool('perpendicular')}>
+        <span class="tool-glyph">⊥</span><span>Perp.</span>
+      </button>
+      <button class:active={tool === 'parallel'} class="tool-button" title="Parallel line (A)" onclick={() => setTool('parallel')}>
+        <span class="tool-glyph">∥</span><span>Parallel</span>
       </button>
       <div class="rail-spacer"></div>
       <button class="tool-button quiet" title="Delete selected object" onclick={deleteSelected} disabled={selectedId === null}>
@@ -652,6 +689,7 @@
         <p><kbd>L</kbd> Line <kbd>C</kbd> Circle</p>
         <p><kbd>S</kbd> Segment <kbd>R</kbd> Ray</p>
         <p><kbd>M</kbd> Midpoint <kbd>X</kbd> Intersection</p>
+        <p><kbd>N</kbd> Perpendicular <kbd>A</kbd> Parallel</p>
         <p><kbd>Ctrl Z</kbd> Undo <kbd>Ctrl Y</kbd> Redo</p>
         <p>Canvas coordinates use mathematical x/y axes.</p>
       </section>

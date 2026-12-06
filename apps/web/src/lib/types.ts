@@ -28,6 +28,16 @@ export interface RayObject {
   kind: { type: 'ray'; data: { start: number; through: number } };
 }
 
+export interface PerpendicularObject {
+  id: number;
+  kind: { type: 'perpendicular'; data: { through: number; reference: number } };
+}
+
+export interface ParallelObject {
+  id: number;
+  kind: { type: 'parallel'; data: { through: number; reference: number } };
+}
+
 export interface MidpointObject {
   id: number;
   kind: { type: 'midpoint'; data: { a: number; b: number } };
@@ -44,8 +54,20 @@ export type GeometryObject =
   | CircleObject
   | SegmentObject
   | RayObject
+  | PerpendicularObject
+  | ParallelObject
   | MidpointObject
   | IntersectionObject;
+
+/** A straight object as `origin + t * direction` for `t` in `min..=max` (bounds may be infinite). */
+export interface StraightGeometry {
+  origin: Vec2;
+  direction: Vec2;
+  min: number;
+  max: number;
+}
+
+export type StraightGeometries = Map<number, StraightGeometry>;
 
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
@@ -64,7 +86,7 @@ export interface Construction {
   objects: GeometryObject[];
 }
 
-export type Tool = 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection';
+export type Tool = 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel';
 
 export interface PnmEngine {
   snapshot(): Construction;
@@ -78,7 +100,10 @@ export interface PnmEngine {
   add_ray(start: number, through: number): number;
   add_midpoint(a: number, b: number): number;
   add_intersection(first: number, second: number, index: number): number;
+  add_perpendicular(through: number, reference: number): number;
+  add_parallel(through: number, reference: number): number;
   point_positions(): Float64Array;
+  straight_geometries(): Float64Array;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;
   delete_object(id: number): void;
