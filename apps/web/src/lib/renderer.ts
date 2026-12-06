@@ -153,6 +153,38 @@ export function drawConstruction(
       dark,
     });
   }
+
+  drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view, dark);
+}
+
+/** Rings the defining points of a selected line, circle or derived object. */
+function drawSelectionHandles(
+  context: CanvasRenderingContext2D,
+  construction: Construction,
+  pointPositions: PointPositions,
+  selectedId: number | null,
+  width: number,
+  height: number,
+  view: CanvasView,
+  dark: boolean,
+): void {
+  const selected = construction.objects.find((object) => object.id === selectedId);
+  if (!selected || isPointObject(selected)) return;
+  const pointIds = new Set(construction.objects.filter(isPointObject).map((object) => object.id));
+  context.save();
+  context.strokeStyle = dark ? 'rgba(185,168,255,.85)' : 'rgba(118,100,200,.75)';
+  context.lineWidth = 1.4;
+  context.setLineDash([3, 3]);
+  for (const [key, value] of Object.entries(selected.kind.data as Record<string, unknown>)) {
+    if (key === 'index' || typeof value !== 'number' || !pointIds.has(value)) continue;
+    const position = pointPositions.get(value);
+    if (!position) continue;
+    const p = screenPoint(position, width, height, view);
+    context.beginPath();
+    context.arc(p.x, p.y, 9, 0, Math.PI * 2);
+    context.stroke();
+  }
+  context.restore();
 }
 
 function drawObject(

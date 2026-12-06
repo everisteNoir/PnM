@@ -33,7 +33,7 @@ Branch `claude/phase1-constructions` (not yet merged to `main`) is the working l
 ## 0.3.x — Core interaction and geometry quality
 
 - [x] Pan and zoom with pointer-centered zoom (delivered in 0.3.0).
-- [ ] More accurate object hit-testing and selection handles (curve hit-testing is done; selection handles are not).
+- [ ] More accurate object hit-testing and selection handles (curve hit-testing and selection handles that ring a selected object's defining points are done).
 - [x] Segment, ray, midpoint, and intersection tools (line/segment/ray/circle pairs).
 - [x] Perpendicular and parallel tools.
 - [x] Explicit construction dependency graph.
