@@ -41,6 +41,12 @@ impl PnmEngine {
         self.create(|c| c.add_point(Vec2::new(x, y)))
     }
 
+    /// Rounds a position to the nearest multiple of `step`; returns `[x, y]`.
+    pub fn snap_to_grid(&self, x: f64, y: f64, step: f64) -> Vec<f64> {
+        let p = Vec2::new(x, y).snapped(step);
+        vec![p.x, p.y]
+    }
+
     pub fn add_line(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_line(pnm_core::ObjectId(start), pnm_core::ObjectId(end)))
     }

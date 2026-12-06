@@ -93,6 +93,7 @@ export interface PnmEngine {
   to_json(): string;
   load_json(source: string): void;
   reset(): void;
+  snap_to_grid(x: number, y: number, step: number): number[];
   add_point(x: number, y: number): number;
   add_line(start: number, end: number): number;
   add_circle(center: number, through: number): number;

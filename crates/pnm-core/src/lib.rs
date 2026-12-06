@@ -42,6 +42,24 @@ impl Vec2 {
         self.x.is_finite() && self.y.is_finite()
     }
 
+    /// Rounds both coordinates to the nearest multiple of `step` (grid snapping).
+    /// A non-positive or non-finite `step` returns the point unchanged, and
+    /// negative zero is normalized to zero.
+    pub fn snapped(self, step: f64) -> Self {
+        if !(step.is_finite() && step > 0.0) {
+            return self;
+        }
+        let snap = |value: f64| {
+            let rounded = (value / step).round() * step;
+            if rounded == 0.0 {
+                0.0
+            } else {
+                rounded
+            }
+        };
+        Self::new(snap(self.x), snap(self.y))
+    }
+
     pub fn is_valid(self) -> bool {
         self.is_finite() && self.x.abs() <= MAX_ABS_COORDINATE && self.y.abs() <= MAX_ABS_COORDINATE
     }
@@ -186,8 +204,18 @@ impl ObjectKind {
     }
 }
 
-/// Relative tolerance for parallel/tangent decisions.
-const EPSILON: f64 = 1e-12;
+/// Numeric policy (see docs/ARCHITECTURE.md): all geometry is `f64`, coordinates are
+/// limited to `MAX_ABS_COORDINATE`, and decisions that would otherwise flip on
+/// rounding noise use these two tolerances. Nothing is silently clamped: a result
+/// outside the coordinate range is reported as undefined.
+///
+/// Relative tolerance for "parallel", "tangent", "concentric" and "touching circles"
+/// decisions, scaled by the size of the operands.
+pub const RELATIVE_TOLERANCE: f64 = 1e-12;
+/// Absolute slack on the parameter of a segment or ray, so that an intersection
+/// exactly at an end point is still found despite rounding.
+pub const PARAMETER_TOLERANCE: f64 = 1e-9;
+const EPSILON: f64 = RELATIVE_TOLERANCE;
 
 /// The explicit "built from" relation between objects: an object's parents are
 /// the objects it is defined from; its children are the objects defined from it.
@@ -268,7 +296,7 @@ fn dot(a: Vec2, b: Vec2) -> f64 {
 }
 
 fn in_range(t: f64, min: f64, max: f64) -> bool {
-    t >= min - 1e-9 && t <= max + 1e-9
+    t >= min - PARAMETER_TOLERANCE && t <= max + PARAMETER_TOLERANCE
 }
 
 fn intersect_curves(first: Curve, second: Curve, index: u8) -> Option<Vec2> {
@@ -1583,5 +1611,85 @@ mod tests {
         assert_eq!(graph.ancestors(previous).len(), 20_001);
         assert_eq!(c.remove_object(b).unwrap().len(), 20_001);
         assert_eq!(c.object_count(), 1);
+    }
+
+    #[test]
+    fn snapping_rounds_to_the_nearest_grid_step() {
+        let p = Vec2::new(1.26, -0.74).snapped(0.5);
+        assert_eq!(p, Vec2::new(1.5, -0.5));
+        // -0.1 snaps to 0, not to negative zero.
+        assert!(Vec2::new(-0.1, 0.1).snapped(1.0).x.is_sign_positive());
+        assert_eq!(Vec2::new(0.3, 0.7).snapped(0.0), Vec2::new(0.3, 0.7));
+        assert_eq!(Vec2::new(0.3, 0.7).snapped(f64::NAN), Vec2::new(0.3, 0.7));
+        assert_eq!(Vec2::new(0.3, 0.7).snapped(-1.0), Vec2::new(0.3, 0.7));
+        let once = Vec2::new(3.14159, 2.71828).snapped(0.25);
+        assert_eq!(once.snapped(0.25), once);
+    }
+
+    #[test]
+    fn near_tangent_lines_follow_the_tolerance_policy() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (0.0, 1.0)]);
+        let circle = c.add_circle(p[0], p[1]).unwrap();
+        // A line 1e-14 above the circle's top is treated as tangent...
+        let q = pts(&mut c, &[(-1.0, 1.0 + 1e-14), (1.0, 1.0 + 1e-14)]);
+        let tangent = c.add_line(q[0], q[1]).unwrap();
+        assert!(c.add_intersection(tangent, circle, 0).is_ok());
+        // ...but 1e-6 above it clearly misses.
+        let r = pts(&mut c, &[(-1.0, 1.0 + 1e-6), (1.0, 1.0 + 1e-6)]);
+        let miss = c.add_line(r[0], r[1]).unwrap();
+        assert_eq!(
+            c.add_intersection(miss, circle, 0),
+            Err(GeometryError::NoIntersection)
+        );
+    }
+
+    #[test]
+    fn nearly_parallel_lines_are_parallel_but_a_visible_angle_is_not() {
+        let mut c = Construction::new();
+        let p = pts(
+            &mut c,
+            &[
+                (0.0, 0.0),
+                (1.0, 0.0),
+                (0.0, 1.0),
+                (1.0, 1.0 + 1e-14),
+                (5.0, 2.0),
+            ],
+        );
+        let a = c.add_line(p[0], p[1]).unwrap();
+        let almost = c.add_line(p[2], p[3]).unwrap();
+        assert_eq!(
+            c.add_intersection(a, almost, 0),
+            Err(GeometryError::NoIntersection)
+        );
+        let tilted = c.add_line(p[2], p[4]).unwrap();
+        assert!(c.add_intersection(a, tilted, 0).is_ok());
+    }
+
+    #[test]
+    fn an_intersection_at_a_segment_end_point_is_found() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (1.0, 0.0), (1.0, -1.0), (1.0, 1.0)]);
+        let seg = c.add_segment(p[0], p[1]).unwrap();
+        let vertical = c.add_line(p[2], p[3]).unwrap();
+        let hit = c.add_intersection(seg, vertical, 0).unwrap();
+        approx(c.point_position(hit).unwrap(), 1.0, 0.0);
+    }
+
+    #[test]
+    fn results_outside_the_coordinate_range_are_undefined_not_clamped() {
+        let mut c = Construction::new();
+        // Two almost parallel lines that meet far beyond MAX_ABS_COORDINATE.
+        let p = pts(
+            &mut c,
+            &[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0 - 1e-9)],
+        );
+        let a = c.add_line(p[0], p[1]).unwrap();
+        let b = c.add_line(p[2], p[3]).unwrap();
+        assert_eq!(
+            c.add_intersection(a, b, 0),
+            Err(GeometryError::NoIntersection)
+        );
     }
 }

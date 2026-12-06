@@ -22,6 +22,8 @@
   let dark = true;
   let reduceMotion = false;
   let toolAnimations = true;
+  let gridSnap = false;
+  const GRID_STEP = 0.5;
   let showSettings = false;
   let panMode = false;
   let spacePressed = false;
@@ -66,6 +68,7 @@
           const savedTheme = window.localStorage.getItem('pnm-theme');
           reduceMotion = window.localStorage.getItem('pnm-reduce-motion') === 'true';
           toolAnimations = window.localStorage.getItem('pnm-tool-animations') !== 'false';
+          gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
           if (savedTheme === 'light' || savedTheme === 'dark') dark = savedTheme === 'dark';
           const draft = window.localStorage.getItem('pnm-autosave');
           if (draft) { engine.load_json(draft); status = 'Restored your latest local draft'; }
@@ -103,6 +106,7 @@
       else if (key === 'x') setTool('intersection');
       else if (key === 'n') setTool('perpendicular');
       else if (key === 'a') setTool('parallel');
+      else if (key === 'g') toggleGridSnap();
       else if (key === 'delete' || key === 'backspace') deleteSelected();
       else if (key === ' ') { event.preventDefault(); spacePressed = true; }
     };
@@ -289,7 +293,8 @@
 
     try {
       if (tool === 'point') {
-        selectedId = engine.add_point(position.world.x, position.world.y);
+        const [x, y] = snapWorld(position.world.x, position.world.y);
+        selectedId = engine.add_point(x, y);
         status = `Created point #${selectedId}`;
         refresh();
         return;
@@ -372,8 +377,9 @@
     const position = pointerPosition(event);
     if (!position) return;
     try {
-      engine.move_point(draggingId, position.world.x, position.world.y);
-      status = `Point #${draggingId} · (${position.world.x.toFixed(2)}, ${position.world.y.toFixed(2)})`;
+      const [x, y] = snapWorld(position.world.x, position.world.y);
+      engine.move_point(draggingId, x, y);
+      status = `Point #${draggingId} · (${x.toFixed(2)}, ${y.toFixed(2)})`;
       refresh();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -409,6 +415,19 @@
   function toggleReduceMotion(): void {
     reduceMotion = !reduceMotion;
     try { window.localStorage.setItem('pnm-reduce-motion', String(reduceMotion)); } catch {}
+  }
+
+  /** Applies grid snapping (when enabled) to a world position. */
+  function snapWorld(x: number, y: number): [number, number] {
+    if (!engine || !gridSnap) return [x, y];
+    const [sx, sy] = engine.snap_to_grid(x, y, GRID_STEP);
+    return [sx, sy];
+  }
+
+  function toggleGridSnap(): void {
+    gridSnap = !gridSnap;
+    status = gridSnap ? `Grid snap on (step ${GRID_STEP})` : 'Grid snap off';
+    try { window.localStorage.setItem('pnm-grid-snap', String(gridSnap)); } catch {}
   }
 
   function toggleToolAnimations(): void {
@@ -611,6 +630,7 @@
     <section class="settings-popover" aria-label="Motion settings">
       <div class="settings-heading"><strong>Motion & interaction</strong><button class="settings-close" onclick={() => showSettings = false} aria-label="Close settings">×</button></div>
       <label class="setting-row"><span><strong>Reduce motion</strong><small>Minimise interface movement and transitions</small></span><input type="checkbox" checked={reduceMotion} onchange={toggleReduceMotion} /></label>
+      <label class="setting-row"><span><strong>Grid snap</strong><small>Snap new and dragged points to a 0.5 grid (G)</small></span><input type="checkbox" checked={gridSnap} onchange={toggleGridSnap} /></label>
       <label class="setting-row"><span><strong>Tool animations</strong><small>Animate tool selection and interaction feedback</small></span><input type="checkbox" checked={toolAnimations} onchange={toggleToolAnimations} /></label>
     </section>
   {/if}

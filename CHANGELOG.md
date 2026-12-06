@@ -6,6 +6,8 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Added a documented numeric tolerance policy (`RELATIVE_TOLERANCE`, `PARAMETER_TOLERANCE`) with near-tangent, near-parallel, segment end-point and out-of-range tests.
+- Added grid snapping (`Vec2::snapped`, `snap_to_grid`, key G / Settings toggle) for point creation and dragging.
 - Added a direct third-party dependency notice inventory and a documented dependency-license review policy.
 - Added `cargo-about` configuration/template for Rust core/WASM and Tauri dependency reports.
 - Added npm dependency license scanning, HTML rendering, and a generated report index.
