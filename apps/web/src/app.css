@@ -86,6 +86,7 @@ button:focus-visible { outline: 2px solid #bb7756; outline-offset: 2px; }
 .tool-rail {
   display: flex; flex-direction: column; align-items: stretch; gap: 6px;
   padding: 17px 9px 12px; background: var(--surface); border-right: 1px solid var(--line);
+  overflow-y: auto;
 }
 .rail-caption { color: var(--subtle); font-size: 8px; letter-spacing: 1.7px; text-align: center; margin: 0 0 10px; font-weight: 700; }
 .tool-button {
@@ -541,3 +542,19 @@ button:active:not(:disabled) { transform:scale(.97); }
   .view-button { min-width:22px; }
   .canvas-tip { display:none; }
 }
+
+.dependency-row { align-items: flex-start; gap: 8px; }
+.dependency-chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.dependency-chips em { color: var(--muted); font-style: normal; }
+.dependency-chip {
+  padding: 1px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-soft);
+  color: var(--text); font: inherit; font-size: 10px; cursor: pointer;
+}
+.dependency-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+/* The tool rail scrolls by mouse drag, touch or wheel; the scrollbar itself is hidden. */
+.tool-rail { scrollbar-width: none; -ms-overflow-style: none; }
+.tool-rail::-webkit-scrollbar { display: none; }
+.tool-rail.is-drag-scrolling { cursor: grabbing; user-select: none; }
+.tool-rail.is-drag-scrolling .tool-button { pointer-events: none; }
+.marquee-box { position:absolute; pointer-events:none; border:1px dashed var(--accent, #7664c8); background:color-mix(in srgb, var(--accent, #7664c8) 14%, transparent); }

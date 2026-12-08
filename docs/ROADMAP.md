@@ -2,6 +2,22 @@
 
 This roadmap complements `PLAN.md`. The current 0.2.0 release is an experimental hybrid-architecture foundation, not a complete geometry editor.
 
+## Current progress (2026-12-06)
+
+Branch `claude/phase1-constructions` (not yet merged to `main`) is the working line for 0.3.x.
+
+| Area | State |
+|---|---|
+| Rust core: points, lines, circles, segments, rays, midpoints, intersections, perpendicular and parallel lines | Done, 31 unit tests passing |
+| Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
+| WASM bridge and web UI for all of the above | Done; exercised by hand in a local browser, not by automated UI tests |
+| Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
+| `npm run check`, `npm run build`, `wasm-pack` build, `cargo fmt`/`clippy -D warnings` | Passing on the author's Windows machine |
+| CI on GitHub for this branch | Not yet confirmed |
+| Operation-based undo/redo, labels and styles, automated UI tests | Not started |
+| Desktop (Tauri) build and smoke test | Not run in this phase |
+| Third-party license compliance | Audit in `docs/COPYRIGHT_AUDIT.md`; MPL-2.0 acceptance and icon provenance still open |
+
 ## 0.2.0 — Hybrid Architecture Foundation
 
 - [x] Separate Rust geometry core.
@@ -16,11 +32,14 @@ This roadmap complements `PLAN.md`. The current 0.2.0 release is an experimental
 
 ## 0.3.x — Core interaction and geometry quality
 
-- [ ] Pan and zoom with pointer-centered zoom.
-- [ ] More accurate object hit-testing and selection handles.
-- [ ] Segment, ray, midpoint, intersection, and perpendicular/parallel tools.
-- [ ] Explicit construction dependency graph.
-- [ ] Improved operation-based undo/redo.
+- [x] Pan and zoom with pointer-centered zoom (delivered in 0.3.0).
+- [x] More accurate object hit-testing and selection: curve hit-testing, handles on a selected object's defining points, and marquee multi-select (drag on empty canvas; Delete removes the selection as one undo step). Moving several objects at once is not done.
+- [x] Segment, ray, midpoint, and intersection tools (line/segment/ray/circle pairs).
+- [x] Perpendicular and parallel tools.
+- [x] Explicit construction dependency graph.
+- [x] Operation-based undo/redo (`pnm_core::History`; one drag is one step, memory grows with the size of the edit, not the document).
+- [x] Numeric tolerance policy (`RELATIVE_TOLERANCE`, `PARAMETER_TOLERANCE`, coordinate range) with near-tangent/near-parallel/end-point tests.
+- [x] Grid snapping for point creation and drag (key G, 0.5 step, persisted); object snap (key O) projects new and dragged points onto lines, segments, rays and circles; they stay free points, not constrained to the object.
 - [ ] Better labels, styles, and inspector editing.
 - [ ] Automated UI interaction tests.
 

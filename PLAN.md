@@ -12,7 +12,7 @@
 | License | MIT |
 | Current version | **0.3.0 — Web-first, local-first workspace** |
 | Document status | Living product and engineering plan |
-| Last updated | 2026-12-05 |
+| Last updated | 2026-12-08|
 
 ---
 
@@ -641,6 +641,8 @@ PnM is designed around the simplest possible first-use experience:
 
 ### 17.4 Verification status
 
+**Update 2026-12-06:** the Phase 1 work on branch `claude/phase1-constructions` (segment, ray, midpoint, intersection, perpendicular, parallel, dependency graph) was checked on a Windows machine with `cargo fmt`, `cargo clippy -D warnings`, `cargo test -p pnm-core` (31 tests), `svelte-check`, `wasm-pack`, `npm run build`, and manual use in a local browser. GitHub Actions results for that branch and the Tauri desktop build are still unconfirmed. The paragraph below describes the earlier 0.3.0 preparation environment and is kept for history.
+
 Static repository checks, strict TypeScript checks for the renderer and extracted Svelte script logic, and a viewport-coordinate round-trip test were completed. Package installation timed out and Cargo/Rust are unavailable in the preparation environment, so Svelte compilation, npm production build, Rust tests, WebAssembly build, Tauri build, and browser interaction tests remain unverified. See [docs/VERIFICATION.md](docs/VERIFICATION.md). Do not claim that deployment succeeded until GitHub Actions reports a successful workflow run.
 
 ## 18. Historical Release: 0.2.0 — Hybrid Architecture Foundation
@@ -880,3 +882,244 @@ PnM is an MIT-licensed open-source project, but the repository license applies o
 ### Release requirements
 
 Before tagging a release, verify that the direct dependency inventory matches the manifests, all lockfiles are committed, Rust and npm reports are generated, unknown entries are resolved, and the distribution includes the relevant notices/license texts. Keep the MIT license for PnM-authored code separate from third-party licenses.
+
+
+## 20. Black Universe Design System and Streamlined Workspace
+
+**Status:** Proposed product direction and implementation roadmap. The requirements in this section are goals; they must not be described as delivered until implemented and verified.
+
+### 20.1 Design intent
+
+PnM should have a distinctive, premium black interface inspired by the depth and restraint of a night sky and the material quality of macOS dark interfaces. The experience should feel like working in a quiet, expansive universe: almost entirely black, carefully layered, precise, and focused on the construction canvas.
+
+This is not a colorful space-game interface and must not imitate another product's complete interface. Avoid prominent nebula illustrations, decorative stars behind controls, loud gradients, and constant glowing effects. The universe concept should be expressed primarily through depth, subtle lighting, restrained motion, and the spacious canvas.
+
+### 20.2 Default Black Universe theme
+
+The default appearance is a dark theme with a nearly black visual foundation. Use a small, semantic palette and preserve strong readability.
+
+| Token / surface | Direction | Initial token |
+|---|---|---|
+| Application background | True black | `#000000` |
+| Main canvas | Near-black, visually distinct from chrome | `#050505` |
+| Sidebar / inspector | Deep charcoal | `#0B0B0B` |
+| Raised surfaces / menus | Layered charcoal | `#121212` |
+| Hover surface | Slightly lifted neutral black | `#191919` |
+| Default border | Restrained dark gray | `#242424` |
+| Strong border / divider | Visible neutral gray | `#343434` |
+| Primary text | Soft white for comfortable reading | `#F5F5F5` |
+| Secondary text | Neutral gray | `#A3A3A3` |
+| Disabled text | Muted gray with accessible contrast where applicable | `#686868` |
+| Selection | Neutral high-contrast outline and fill | Theme token, not hard-coded per component |
+| Focus | Clearly visible accessible focus ring | Theme token |
+
+These values are starting points, not a substitute for contrast testing. Keep the application predominantly black and grayscale. Object colors in the mathematical construction remain user-controlled and must not be recolored merely to match the application chrome.
+
+Requirements:
+
+- Black is the default theme on first launch.
+- Persist the user's theme preference locally and restore it on later visits.
+- Use semantic CSS variables/tokens rather than scattered literal colors.
+- Keep canvas, toolbar, panels, menus, dialogs, status bar, and mobile controls visually consistent.
+- Support a subtle optional ambient depth treatment, but keep it static or extremely restrained by default.
+- Do not place decorative star particles or moving backgrounds beneath geometry; mathematical content must remain easy to inspect.
+- Provide a light theme as an explicit alternative and ensure both themes preserve construction colors and export fidelity.
+- Respect operating-system reduced-motion preferences and provide accessible focus/selection states.
+
+### 20.3 Streamlined toolbar and command organization
+
+The canvas is the primary workspace. The default toolbar must be concise and should expose only frequent actions.
+
+**Primary tool rail (proposed):**
+
+1. Select / move.
+2. Point.
+3. Line tools (with segment, ray, and infinite line in a compact tool group).
+4. Circle.
+5. Construction tools (midpoint, intersection, perpendicular, parallel, and future tools).
+6. Text / label, when supported.
+7. More tools.
+
+**Workspace actions (proposed):**
+
+- Undo and redo.
+- Zoom out, zoom percentage, zoom in, and fit to content.
+- Grid and snap controls.
+- Object/layer panel visibility.
+- Properties/inspector visibility.
+- Open, save/download, and export grouped under a concise file menu.
+
+Organization rules:
+
+- Use recognizable icons with tooltips and accessible labels.
+- Group related tools in flyout menus or press-and-hold menus; do not permanently display every variant.
+- Show the active tool clearly without oversized or colorful decoration.
+- Keep frequently used actions one interaction away.
+- Place advanced and infrequent commands in a command palette or contextual menu when implemented.
+- Allow users to customize/reorder or pin frequently used tools only after a reliable toolbar customization model exists.
+- On narrow screens, replace the fixed desktop rail with a compact, touch-friendly tool tray or bottom toolbar.
+- Avoid duplicate controls across the toolbar, inspector, and menus unless duplication improves accessibility or workflow.
+
+### 20.4 Drag-and-drop and direct manipulation
+
+Drag-and-drop should be treated as a first-class interaction model for both mathematical objects and supported UI customization.
+
+**Canvas object interactions:**
+
+- Drag free points and supported movable objects with pointer capture so the interaction remains stable if the pointer leaves the object.
+- Show a subtle hover state before selection and a clear selected state during manipulation.
+- Display a lightweight drag preview or placement indicator where useful.
+- Provide snapping guides and target feedback when snapping is enabled.
+- Use a short, smooth transition for visual feedback; do not animate the mathematical object's actual position behind the pointer in a way that causes lag or loss of precision.
+- Coalesce high-frequency pointer events and redraw at the display refresh rate where practical.
+- Commit one coherent undoable operation when the gesture completes; cancellation must restore the previous valid state.
+- Support mouse, pen/stylus, and touch using Pointer Events.
+- Prevent accidental page scrolling while a canvas gesture is active, without disabling normal page scrolling elsewhere.
+
+**Toolbar and panel interactions:**
+
+- Support drag-to-reorder or drag-to-pin tools only when toolbar customization is enabled.
+- Show a clear insertion marker and animated placeholder while dragging a toolbar item.
+- Animate the surrounding items into their new positions with restrained easing.
+- Support keyboard alternatives (move earlier/later, pin/unpin) so reordering is not drag-only.
+- On touch devices, use long-press to initiate reorder and provide a visible drag handle; do not require hover.
+- Support drag-and-drop project files onto the workspace with an explicit valid/invalid drop state and clear import feedback.
+- Preserve existing project-file validation and size limits when handling dropped files.
+
+**Motion quality:**
+
+- Prefer transform/opacity animations over layout-heavy animation.
+- Use short, consistent durations for interface feedback; tune through usability testing rather than applying one duration to every interaction.
+- Avoid spring/bounce effects that make a precision geometry editor feel playful or imprecise.
+- Respect `prefers-reduced-motion`; disable ambient motion and reduce transitions when requested.
+- Never delay pointer feedback or geometry updates to wait for an animation.
+
+### 20.5 Responsive and adaptive workspace
+
+PnM must adapt its layout and interaction model to phones, tablets, iPads, laptops, and desktop PCs. Responsive behavior is based on available viewport space and input capability, not device brand detection.
+
+**Desktop and laptop:**
+
+- Keep the canvas central and maximize usable drawing area.
+- Use a compact vertical tool rail and optional inspector/object-list panels.
+- Allow panels to collapse and restore without losing workspace state.
+- Support mouse, keyboard shortcuts, trackpad gestures, and high-DPI displays.
+
+**Tablet and iPad:**
+
+- Support portrait and landscape orientations.
+- Use touch targets sized for reliable finger input.
+- Allow inspector and object list to open as drawers or floating panels when permanent sidebars would constrain the canvas.
+- Support Apple Pencil/stylus and touch without confusing drawing input with page gestures.
+- Provide accessible alternatives to hover-only tooltips and context menus.
+- Reflow tool groups when the viewport becomes narrow.
+
+**Mobile phones:**
+
+- Prioritize the canvas and essential tools.
+- Use a compact bottom tool tray or similarly reachable control layout.
+- Put secondary controls in contextual sheets or menus.
+- Use touch-friendly selection handles and clear gesture affordances.
+- Avoid forcing desktop three-column layouts onto a narrow screen.
+- Keep file open/save/export reachable and provide clear feedback when a feature is unavailable on a particular platform.
+- Ensure dialogs, property editors, and menus fit the viewport and remain usable with the on-screen keyboard.
+
+**Responsive engineering requirements:**
+
+- Use CSS Grid/Flexbox and content-driven breakpoints rather than fixed device assumptions.
+- Account for safe areas, orientation changes, browser chrome, and virtual keyboard resizing.
+- Test keyboard navigation, touch, pointer, stylus, and trackpad input.
+- Keep a usable fallback when hover, right-click, or a particular gesture is unavailable.
+- Test both browser and Tauri WebView behavior on supported platforms.
+
+### 20.6 Functional improvements
+
+Prioritize improvements that make the existing geometry workflow more dependable before adding broad new feature areas.
+
+**Interaction and editing:**
+
+- Reliable pointer capture and cancellation for drag operations.
+- Multi-selection and box/lasso selection when supported by the object model.
+- Duplicate, delete, and contextual object actions.
+- Clear selection, hover, snapping, and construction-preview feedback.
+- Operation-based undo/redo as the long-term replacement for full-document snapshots.
+- Keyboard shortcuts with discoverable help and no conflict with browser/system shortcuts.
+
+**Workspace and organization:**
+
+- Collapsible object list and inspector with remembered visibility.
+- Search/filter objects when scene size makes it useful.
+- Layer visibility and locking after layer semantics are implemented in the document model.
+- Tool grouping and optional toolbar customization.
+- Command palette as a later enhancement, not a prerequisite for a concise toolbar.
+
+**Canvas and precision:**
+
+- Zoom to cursor, fit to content, and reset view.
+- Optional grid, axes, snapping, and snap indicators.
+- Selection and hit-testing tuned for touch as well as mouse.
+- High-DPI rendering and viewport resize handling.
+- Smooth pan and zoom without sacrificing coordinate precision.
+
+**Files and reliability:**
+
+- Clear open/import validation and error reporting.
+- Drag-and-drop project opening with the same validation path as file-picker opening.
+- Save/download status and visible local-storage failure handling.
+- Preserve the local-first contract: no mandatory account, upload, analytics, or remote storage.
+- Improve export choices only when each format has a tested and accurately described implementation.
+
+Do not mark a feature as complete solely because a UI button or menu item exists. Each function requires a working command path, model validation, undo/redo behavior where applicable, responsive interaction, and tests.
+
+### 20.7 Accessibility and usability
+
+- Maintain readable text and control contrast against black surfaces.
+- Provide visible keyboard focus and meaningful accessible names for icon-only controls.
+- Ensure every drag action has a keyboard or alternative interaction where practical.
+- Do not communicate selection, errors, or snapping only through color.
+- Respect reduced-motion settings.
+- Keep touch targets comfortable and avoid controls that depend on hover.
+- Test with keyboard-only navigation and screen-reader semantics for toolbars, dialogs, and panels.
+
+### 20.8 Implementation roadmap and acceptance criteria
+
+**Design foundation**
+
+- Define semantic black-theme tokens and component states.
+- Implement black as the first-run default and persist theme preference.
+- Audit contrast, selection visibility, focus, and light-theme parity.
+- Remove decorative effects that reduce canvas clarity.
+
+**Toolbar and workspace**
+
+- Consolidate tools into concise groups.
+- Add responsive panel behavior and compact mobile tool navigation.
+- Add accessible tooltips, labels, and keyboard alternatives.
+- Keep advanced actions contextual.
+
+**Interaction and motion**
+
+- Stabilize pointer capture, drag cancellation, and gesture lifecycle.
+- Add smooth insertion/reorder feedback for customizable toolbar items.
+- Add consistent hover, active, selected, drop-target, and invalid-drop states.
+- Respect reduced motion and preserve direct manipulation latency.
+
+**Cross-device verification**
+
+- Verify phone portrait and landscape layouts.
+- Verify iPad/tablet portrait and landscape layouts, including stylus/touch behavior.
+- Verify laptop and desktop layouts at common and high-DPI viewport sizes.
+- Verify keyboard, mouse, touch, pen, and trackpad paths where available.
+- Test browser and Tauri WebView separately.
+
+**Functional quality gates**
+
+- Add automated tests for drag state lifecycle, cancellation, undo/redo, and toolbar ordering.
+- Add responsive layout and pointer/touch regression tests.
+- Verify dropped files use the same validation and size limits as file-picker imports.
+- Profile pan, zoom, selection, and dragging on representative lower-powered mobile and desktop devices.
+- Confirm no interaction blocks the main thread unnecessarily.
+- Update documentation and screenshots only after the implementation has been tested.
+
+**Exit criteria:** a coherent, predominantly black PnM interface; a concise and responsive tool system; reliable mouse/touch/stylus/keyboard interactions; smooth but non-distracting motion; and passing automated plus manual checks on the supported device classes. These criteria do not imply that every item is already implemented.
+

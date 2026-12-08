@@ -6,6 +6,11 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Added marquee selection: dragging on empty canvas in the Select tool selects every point inside the rectangle and every object whose defining points are all inside. Delete removes the selection as a single undo step (`History::record_remove_many`, `delete_objects`).
+- Added object snap (`Construction::snap_to_object`, key O / Settings toggle): new and dragged points are projected onto the nearest line, segment, ray or circle within 8 px. The dragged point's own constructions are ignored. The result is still a free point.
+- Selecting a line, segment, ray, circle or derived line now rings its defining points with dashed handles.
+- Added a documented numeric tolerance policy (`RELATIVE_TOLERANCE`, `PARAMETER_TOLERANCE`) with near-tangent, near-parallel, segment end-point and out-of-range tests.
+- Added grid snapping (`Vec2::snapped`, `snap_to_grid`, key G / Settings toggle) for point creation and dragging.
 - Added a direct third-party dependency notice inventory and a documented dependency-license review policy.
 - Added `cargo-about` configuration/template for Rust core/WASM and Tauri dependency reports.
 - Added npm dependency license scanning, HTML rendering, and a generated report index.
@@ -15,13 +20,23 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- Enabled `serde_json`'s `float_roundtrip` feature so saving and reloading a project is bit-exact (it previously shifted some coordinates by one ulp, e.g. 1.16 → 1.1600000000000001). Found by a new randomized round-trip test; no new dependencies.
 - Restored `LICENSE` to the exact text of the repository's initial commit: the later edit had cut the MIT liability disclaimer and altered the holder line. The copyright holder line is `PnM contributors`, confirmed by the owner.
 - The Tauri bundle now installs the full license set (`LICENSE`, notices, all generated reports, npm license texts, licensing guide) under `licenses/`, not only the notices and the index.
 - CI and Pages deployment use `npm ci`; the license-audit workflow runs on every pull request, on `v*` tags and on relevant pushes, requires committed lockfiles, uses `--locked`, and fails when reports are stale.
 - `THIRD_PARTY_NOTICES.md` now lists the MPL-2.0 components with source locations and no longer describes the reports as unverified.
 
+### Changed
+
+- Undo/redo is now operation-based (`pnm_core::History`) instead of storing a full copy of the document per step. A drag is one step, merely pressing on a point no longer creates an empty undo step, and history keeps up to 500 steps. Randomized tests check that undoing and redoing arbitrary edit sequences restores the exact construction.
+- The tool rail can be scrolled by dragging with the mouse (a drag never triggers a tool click), and by the mouse wheel when it overflows horizontally. Its scrollbar is hidden.
+
 ### Added
 
+- Explicit `DependencyGraph` in `pnm-core` (`parents`, `children`, `ancestors`, `descendants`), exposed to the web app. Deleting an object now uses it (linear time instead of repeated full scans), and the properties panel shows what an object is built from, what uses it, and how many objects a delete would remove.
+- Perpendicular and parallel lines through a point (tools N, A). They follow their reference line, segment, ray or another derived line, and can be intersected like any line. `pnm-wasm` exposes `straight_geometries()` so the renderer no longer recomputes line geometry.
+- Segment, ray, midpoint and intersection constructions in `pnm-core`, exposed through `pnm-wasm` and the web UI (tools S, R, M, X). Midpoints and intersections are derived points that follow their parents; an intersection that no longer exists is hidden, not an error.
+- Project files may now contain `segment`, `ray`, `midpoint` and `intersection` objects (schema version stays 1; older PnM versions cannot open files that use them). Objects may only reference objects with smaller IDs, which rules out dependency cycles.
 - `scripts/check-license-reports.mjs` and `scripts/license-policy.json`: verify reports against lockfiles, `cargo tree` and an npm license policy.
 - A "Licenses" link in the web app status bar pointing to the deployed third-party license index.
 - `docs/COPYRIGHT_AUDIT.md`: dependency inventory, open owner decisions and distribution-readiness verdict.

@@ -68,6 +68,14 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 - Add explicit error conversion and reject invalid values at the core boundary.
 - If performance measurements show snapshot serialization is expensive, introduce incremental scene updates or shared linear buffers.
 
+## Numeric policy
+
+- All geometry is `f64`; coordinates are limited to `MAX_ABS_COORDINATE`. A result outside that range is reported as undefined, never clamped.
+- `RELATIVE_TOLERANCE` (1e-12, scaled by operand size) decides "parallel", "tangent", "concentric" and "touching". Nearly tangent or nearly parallel input is treated as exactly so; anything visibly different is not.
+- `PARAMETER_TOLERANCE` (1e-9) is absolute slack on a segment/ray parameter so an intersection at an end point is still found.
+- Do not add other ad-hoc epsilons; add or reuse a named constant and a test.
+- Grid snapping (`Vec2::snapped`) rounds to a step and normalizes negative zero.
+
 ## Renderer strategy
 
 Canvas 2D is the initial live renderer because it is simple, broadly available, and avoids one DOM element per geometry object. Rust remains responsible for construction semantics. TypeScript only maps scene coordinates to pixels and issues draw calls.
