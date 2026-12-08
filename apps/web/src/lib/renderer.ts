@@ -111,16 +111,35 @@ export function drawConstruction(
   const cx = width / 2 + view.x;
   const cy = height / 2 + view.y;
   const scale = WORLD_SCALE * view.zoom;
-  const background = dark ? '#141720' : '#f7f8fc';
-  const grid = dark ? '#252b38' : '#e8eaf1';
-  const axis = dark ? '#59647a' : '#c4c9d6';
-  const pointFill = dark ? '#b9a8ff' : '#7664c8';
-  const lineColor = dark ? '#8fc7e8' : '#5b91b8';
-  const label = dark ? '#cbd3e4' : '#667085';
+  const background = dark ? '#080e1d' : '#f7f8fc';
+  const grid = dark ? 'rgba(117,139,190,.17)' : '#e8eaf1';
+  const axis = dark ? '#53658d' : '#c4c9d6';
+  const pointFill = dark ? '#c3aaff' : '#7664c8';
+  const lineColor = dark ? '#83def5' : '#5b91b8';
+  const label = dark ? '#d5e2ff' : '#667085';
 
   context.clearRect(0, 0, width, height);
   context.fillStyle = background;
   context.fillRect(0, 0, width, height);
+
+  if (dark) {
+    const nebula = context.createRadialGradient(width * .52, height * .46, 0, width * .52, height * .46, Math.max(width, height) * .72);
+    nebula.addColorStop(0, 'rgba(82,76,158,.13)');
+    nebula.addColorStop(.55, 'rgba(32,103,145,.045)');
+    nebula.addColorStop(1, 'rgba(8,14,29,0)');
+    context.fillStyle = nebula;
+    context.fillRect(0, 0, width, height);
+    // Deterministic star points: stable between redraws and independent of geometry.
+    for (let i = 0; i < 82; i++) {
+      const x = ((i * 127.1 + 31) % 997) / 997 * width;
+      const y = ((i * 311.7 + 17) % 991) / 991 * height;
+      const radius = i % 11 === 0 ? 1.15 : (i % 3 === 0 ? .72 : .42);
+      context.beginPath();
+      context.arc(x, y, radius, 0, Math.PI * 2);
+      context.fillStyle = i % 7 === 0 ? 'rgba(145,224,255,.72)' : 'rgba(205,211,255,.48)';
+      context.fill();
+    }
+  }
 
   context.beginPath();
   context.strokeStyle = grid;
@@ -225,7 +244,7 @@ function drawObject(
     context.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
     context.fillStyle = derived ? colors.lineColor : colors.pointFill;
     context.fill();
-    context.strokeStyle = colors.dark ? '#22271f' : '#ffffff';
+    context.strokeStyle = colors.dark ? '#101a31' : '#ffffff';
     context.lineWidth = 1.8;
     context.stroke();
     context.fillStyle = colors.label;
