@@ -18,6 +18,22 @@
   let marqueeIds: number[] = [];
   let marquee: { x0: number; y0: number; x1: number; y1: number } | null = null;
   let tool: Tool = 'select';
+  const TOOL_META: { id: Tool; label: string; glyph: string; shortcut: string }[] = [
+    { id: 'select', label: 'Select', glyph: '↖', shortcut: 'V' },
+    { id: 'point', label: 'Point', glyph: '•', shortcut: 'P' },
+    { id: 'line', label: 'Line', glyph: '／', shortcut: 'L' },
+    { id: 'circle', label: 'Circle', glyph: '◯', shortcut: 'C' },
+    { id: 'segment', label: 'Segment', glyph: '⎯', shortcut: 'S' },
+    { id: 'ray', label: 'Ray', glyph: '↗', shortcut: 'R' },
+    { id: 'midpoint', label: 'Midpoint', glyph: '◦', shortcut: 'M' },
+    { id: 'intersection', label: 'Intersect', glyph: '×', shortcut: 'X' },
+    { id: 'perpendicular', label: 'Perp.', glyph: '⊥', shortcut: 'N' },
+    { id: 'parallel', label: 'Parallel', glyph: '∥', shortcut: 'A' },
+  ];
+  let visibleTools: Tool[] = ['select', 'point', 'line', 'circle', 'segment'];
+  let showToolPicker = false;
+  let draggedTool: Tool | null = null;
+  let dropTarget: Tool | null = null;
   let anchorId: number | null = null;
   let draggingId: number | null = null;
   let canUndo = false;
@@ -70,6 +86,12 @@
         engine = new wasmModule.PnmEngine();
         try {
           const savedTheme = window.localStorage.getItem('pnm-theme');
+          const savedTools = window.localStorage.getItem('pnm-toolbar-tools');
+          if (savedTools) {
+            const parsed = JSON.parse(savedTools) as string[];
+            visibleTools = TOOL_META.map((item) => item.id).filter((id) => parsed.includes(id));
+            if (!visibleTools.length) visibleTools = ['select', 'point'];
+          }
           reduceMotion = window.localStorage.getItem('pnm-reduce-motion') === 'true';
           toolAnimations = window.localStorage.getItem('pnm-tool-animations') !== 'false';
           gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
@@ -234,6 +256,47 @@
 
   function redraw(): void {
     if (canvas && engine) drawConstruction(canvas, snapshot, positions, straights, selectedId, dark, view, new Set(marqueeIds));
+  }
+
+
+  function persistTools(): void {
+    try { window.localStorage.setItem('pnm-toolbar-tools', JSON.stringify(visibleTools)); } catch { /* Toolbar remains usable for this session. */ }
+  }
+
+  function addTool(id: Tool): void {
+    if (visibleTools.includes(id)) return;
+    visibleTools = [...visibleTools, id];
+    persistTools();
+    showToolPicker = false;
+    status = `${TOOL_META.find((item) => item.id === id)?.label ?? 'Tool'} added to toolbar`;
+  }
+
+  function removeTool(id: Tool): void {
+    if (visibleTools.length <= 1) return;
+    visibleTools = visibleTools.filter((item) => item !== id);
+    if (tool === id) setTool('select');
+    persistTools();
+  }
+
+  function startToolDrag(event: DragEvent, id: Tool): void {
+    draggedTool = id;
+    event.dataTransfer?.setData('text/plain', id);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+  }
+
+  function finishToolDrop(target: Tool): void {
+    if (!draggedTool || draggedTool === target) { draggedTool = null; dropTarget = null; return; }
+    const next = [...visibleTools];
+    const from = next.indexOf(draggedTool);
+    const to = next.indexOf(target);
+    if (from >= 0 && to >= 0) {
+      next.splice(from, 1);
+      next.splice(to, 0, draggedTool);
+      visibleTools = next;
+      persistTools();
+    }
+    draggedTool = null;
+    dropTarget = null;
   }
 
   function setTool(next: Tool): void {
@@ -669,7 +732,7 @@
   <title>PnM — Punctum et Motus</title>
   <meta name="description" content="A lightweight geometry workspace for points, lines and motion." />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#101116" />
+  <meta name="theme-color" content="#000000" />
 </svelte:head>
 
 <div class:dark class:reduce-motion={reduceMotion} class:tool-animations={toolAnimations} class="app-shell">
@@ -712,43 +775,34 @@
     </section>
   {/if}
 
-    <nav class="tool-rail" aria-label="Construction tools" use:dragScroll>
-      <p class="rail-caption">TOOLS</p>
-      <button class:active={panMode} class="tool-button pan-tool" title="Pan canvas (Space + drag)" onclick={() => panMode = !panMode}><span class="tool-glyph">✥</span><span>Pan</span></button>
-      <button class:active={tool === 'select'} class="tool-button" title="Select / Move (V)" onclick={() => setTool('select')}>
-        <span class="tool-glyph">↖</span><span>Select</span>
-      </button>
-      <button class:active={tool === 'point'} class="tool-button" title="Point (P)" onclick={() => setTool('point')}>
-        <span class="tool-glyph">•</span><span>Point</span>
-      </button>
-      <button class:active={tool === 'line'} class="tool-button" title="Line (L)" onclick={() => setTool('line')}>
-        <span class="tool-glyph">／</span><span>Line</span>
-      </button>
-      <button class:active={tool === 'circle'} class="tool-button" title="Circle (C)" onclick={() => setTool('circle')}>
-        <span class="tool-glyph">◯</span><span>Circle</span>
-      </button>
-      <button class:active={tool === 'segment'} class="tool-button" title="Segment (S)" onclick={() => setTool('segment')}>
-        <span class="tool-glyph">⎯</span><span>Segment</span>
-      </button>
-      <button class:active={tool === 'ray'} class="tool-button" title="Ray (R)" onclick={() => setTool('ray')}>
-        <span class="tool-glyph">↗</span><span>Ray</span>
-      </button>
-      <button class:active={tool === 'midpoint'} class="tool-button" title="Midpoint (M)" onclick={() => setTool('midpoint')}>
-        <span class="tool-glyph">◦</span><span>Midpoint</span>
-      </button>
-      <button class:active={tool === 'intersection'} class="tool-button" title="Intersection (X)" onclick={() => setTool('intersection')}>
-        <span class="tool-glyph">×</span><span>Intersect</span>
-      </button>
-      <button class:active={tool === 'perpendicular'} class="tool-button" title="Perpendicular line (N)" onclick={() => setTool('perpendicular')}>
-        <span class="tool-glyph">⊥</span><span>Perp.</span>
-      </button>
-      <button class:active={tool === 'parallel'} class="tool-button" title="Parallel line (A)" onclick={() => setTool('parallel')}>
-        <span class="tool-glyph">∥</span><span>Parallel</span>
-      </button>
-      <div class="rail-spacer"></div>
-      <button class="tool-button quiet" title="Delete selected object" onclick={deleteSelected} disabled={selectedId === null && marqueeIds.length === 0}>
-        <span class="tool-glyph">⌫</span><span>Delete</span>
-      </button>
+    <nav class="tool-rail" aria-label="Construction tools">
+      <div class="toolbar-tools">
+        {#each visibleTools as id (id)}
+          {@const item = TOOL_META.find((entry) => entry.id === id)!}
+          <div class="toolbar-tool-wrap" class:drop-target={dropTarget === id} class:dragging={draggedTool === id} ondragover={(event) => { event.preventDefault(); dropTarget = id; }} ondragleave={() => dropTarget = null} ondrop={(event) => { event.preventDefault(); finishToolDrop(id); }}>
+            <button draggable="true" class:active={tool === id} class="tool-button" title={`${item.label} (${item.shortcut}) · Drag to reorder`} ondragstart={(event) => startToolDrag(event, id)} ondragend={() => { draggedTool = null; dropTarget = null; }} onclick={() => setTool(id)}>
+              <span class="tool-glyph">{item.glyph}</span><span>{item.label}</span>
+            </button>
+            {#if id !== 'select'}<button class="tool-remove" aria-label={`Remove ${item.label}`} title={`Remove ${item.label}`} onclick={() => removeTool(id)}>×</button>{/if}
+          </div>
+        {/each}
+        <button class:active={showToolPicker} class="tool-add" title="Add tools" aria-label="Add tools" onclick={() => showToolPicker = !showToolPicker}>＋</button>
+        <span class="toolbar-divider"></span>
+        <button class:active={panMode} class="tool-button utility-tool" title="Pan canvas (Space + drag)" onclick={() => panMode = !panMode}><span class="tool-glyph">✥</span><span>Pan</span></button>
+        <button class="tool-button utility-tool" title="Delete selected object" onclick={deleteSelected} disabled={selectedId === null && marqueeIds.length === 0}><span class="tool-glyph">⌫</span><span>Delete</span></button>
+      </div>
+      {#if showToolPicker}
+        <div class="tool-picker" role="dialog" aria-label="Add a tool">
+          <div class="tool-picker-heading"><strong>Add tool</strong><button onclick={() => showToolPicker = false} aria-label="Close tool picker">×</button></div>
+          <div class="tool-picker-grid">
+            {#each TOOL_META.filter((item) => !visibleTools.includes(item.id)) as item (item.id)}
+              <button class="tool-picker-item" onclick={() => addTool(item.id)}><span>{item.glyph}</span>{item.label}<small>＋</small></button>
+            {/each}
+            {#if visibleTools.length === TOOL_META.length}<p class="tool-picker-empty">All tools are already in your toolbar.</p>{/if}
+          </div>
+          <p class="tool-picker-hint">Drag toolbar tools to rearrange them.</p>
+        </div>
+      {/if}
     </nav>
 
   <main class="workspace">
