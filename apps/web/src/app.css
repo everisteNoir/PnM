@@ -82,7 +82,7 @@ button:focus-visible { outline: 2px solid #bb7756; outline-offset: 2px; }
 .action-divider { width: 1px; height: 20px; background: var(--line-strong); margin: 0 3px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); }
 
-.workspace { min-height: 0; flex: 1; display: grid; grid-template-columns: 68px minmax(0, 1fr) 252px; }
+.workspace { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 252px; }
 .tool-rail {
   display: flex; flex-direction: column; align-items: stretch; gap: 6px;
   padding: 17px 9px 12px; background: var(--surface); border-right: 1px solid var(--line);
@@ -214,11 +214,11 @@ kbd { display: inline-block; min-width: 17px; margin-right: 3px; padding: 2px 4p
 .property-card { border-radius: 10px; }
 .statusbar { height: 34px; flex-basis: 34px; }
 @media (min-width: 1500px) {
-  .workspace { grid-template-columns: 68px minmax(0, 1fr) 268px; }
+  .workspace { grid-template-columns: minmax(0, 1fr) 268px; }
   .canvas-toolbar { padding-left: 28px; padding-right: 28px; }
 }
 @media (max-width: 1050px) {
-  .workspace { grid-template-columns: 68px minmax(280px, 1fr); }
+  .workspace { grid-template-columns: minmax(280px, 1fr); }
   .inspector { display: none; }
   .brand-lockup { min-width: 190px; }
 }
@@ -232,7 +232,7 @@ kbd { display: inline-block; min-width: 17px; margin-right: 3px; padding: 2px 4p
   .action-button { height: 30px; padding: 0 7px; font-size: 9px; }
   .top-actions .icon-button:not(.theme-button) { display: none; }
   .action-divider { display: none; }
-  .workspace { grid-template-columns: 58px minmax(0, 1fr); }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
   .tool-rail { padding-left: 4px; padding-right: 4px; }
   .canvas-toolbar { padding: 0 10px; }
   .canvas-hint { display: none; }
@@ -242,7 +242,7 @@ kbd { display: inline-block; min-width: 17px; margin-right: 3px; padding: 2px 4p
 @media (max-width: 1050px) { .workspace { grid-template-columns: 62px minmax(0, 1fr); } }
 @media (max-width: 720px) {
   .topbar { padding-left: 12px; padding-right: 12px; }
-  .workspace { grid-template-columns: 54px minmax(0, 1fr); }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
   .tool-button { min-height: 50px; }
 }
 
@@ -558,3 +558,62 @@ button:active:not(:disabled) { transform:scale(.97); }
 .tool-rail.is-drag-scrolling { cursor: grabbing; user-select: none; }
 .tool-rail.is-drag-scrolling .tool-button { pointer-events: none; }
 .marquee-box { position:absolute; pointer-events:none; border:1px dashed var(--accent, #7664c8); background:color-mix(in srgb, var(--accent, #7664c8) 14%, transparent); }
+
+/* PnM Midnight Universe — default all-black workspace and compact customizable toolbar */
+.app-shell.dark {
+  color-scheme: dark;
+  --page: #000000; --surface: #050505; --surface-soft: #090909;
+  --line: #191919; --line-strong: #292929; --text: #f5f5f7;
+  --muted: #a1a1a6; --subtle: #696970; --accent: #d7d7df;
+  --accent-soft: #17171b; --blue: #aeb8c8; --shadow: 0 8px 30px rgba(0,0,0,.55);
+  background: #000; color: var(--text);
+}
+.app-shell.dark .topbar,.app-shell.dark .tool-rail,.app-shell.dark .inspector,.app-shell.dark .statusbar,
+.app-shell.dark .canvas-toolbar { background: #050505; border-color: #191919; }
+.app-shell.dark .canvas-column,.app-shell.dark .canvas-wrap { background: #000; }
+.app-shell.dark .canvas-toolbar { box-shadow: inset 0 -1px #151515; }
+.app-shell.dark .brand-mark { background: #f1f1f4 !important; color: #050505 !important; box-shadow: none; }
+.app-shell.dark .action-button,.app-shell.dark .icon-button,.app-shell.dark .view-button,.app-shell.dark .inspector-toggle {
+  background: #0c0c0e; color: #dedee3; border-color: #29292d;
+}
+.app-shell.dark .action-button.export-button { background: #f0f0f3; color: #050505; border-color: #f0f0f3; }
+.app-shell.dark .action-button:hover,.app-shell.dark .icon-button:hover,.app-shell.dark .view-button:hover { background: #1a1a1e; border-color: #414148; }
+.app-shell.dark .tool-button { color: #a6a6ad; border-radius: 9px; }
+.app-shell.dark .tool-button:hover,.app-shell.dark .object-row:hover { background: #141416; color: #fff; }
+.app-shell.dark .tool-button.active,.app-shell.dark .object-row.selected { background: #1b1b20; border-color: #393940; color: #fff; }
+.app-shell.dark .property-card,.app-shell.dark .count-pill { background: #0d0d0f; border-color: #242428; }
+.app-shell.dark .canvas-overlay { background: rgba(0,0,0,.9); }
+.app-shell.dark .settings-popover,.app-shell.dark .tool-picker { background: #090909; border-color: #29292d; color: #f5f5f7; box-shadow: 0 18px 60px rgba(0,0,0,.75); }
+
+.tool-rail { position: relative; z-index: 5; display: flex; flex-direction: row; align-items: center; min-height: 58px; padding: 7px 14px; gap: 8px; overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
+.toolbar-tools { display: flex; align-items: center; gap: 5px; min-width: 0; width: 100%; }
+.toolbar-tool-wrap { position: relative; display: flex; align-items: center; border-radius: 10px; transition: transform .2s cubic-bezier(.2,.8,.2,1), opacity .18s ease; }
+.toolbar-tool-wrap.dragging { opacity: .38; transform: scale(.94); }
+.toolbar-tool-wrap.drop-target { transform: translateX(4px); }
+.tool-button { min-height: 42px; min-width: 58px; padding: 5px 10px; flex-direction: row; gap: 7px; font-size: 10px; border-radius: 9px; }
+.tool-glyph { height: auto; min-width: 15px; font-size: 17px; line-height: 1; }
+.tool-remove { position: absolute; top: -4px; right: -4px; width: 15px; height: 15px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 11px; line-height: 12px; opacity: 0; cursor: pointer; transition: opacity .15s, transform .15s; }
+.toolbar-tool-wrap:hover .tool-remove,.tool-remove:focus-visible { opacity: 1; }
+.tool-remove:hover { transform: scale(1.12); color: var(--text); }
+.tool-add { width: 36px; height: 36px; flex: 0 0 36px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-soft); color: var(--text); font-size: 21px; cursor: pointer; transition: transform .2s, background .2s; }
+.tool-add:hover { transform: rotate(90deg); background: var(--accent-soft); }
+.toolbar-divider { width: 1px; height: 25px; background: var(--line-strong); margin: 0 5px; }
+.utility-tool { min-width: 62px; }
+.tool-picker { position: absolute; top: calc(100% + 9px); left: 14px; width: min(360px, calc(100vw - 28px)); padding: 13px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); box-shadow: 0 18px 55px rgba(0,0,0,.24); animation: picker-in .2s cubic-bezier(.2,.8,.2,1); }
+.tool-picker-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 12px; }
+.tool-picker-heading button { border: 0; background: transparent; color: var(--muted); font-size: 19px; cursor: pointer; }
+.tool-picker-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; }
+.tool-picker-item { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--text); text-align: left; font-size: 10px; cursor: pointer; }
+.tool-picker-item:hover { border-color: var(--line-strong); background: var(--accent-soft); }
+.tool-picker-item span { width: 16px; text-align: center; font-size: 16px; }
+.tool-picker-item small { margin-left: auto; color: var(--muted); }
+.tool-picker-empty,.tool-picker-hint { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.tool-picker-hint { margin: 10px 0 0; }
+@keyframes picker-in { from { opacity: 0; transform: translateY(-5px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (max-width: 720px) {
+  .tool-rail { min-height: 54px; padding: 6px 8px; overflow-x: auto; overflow-y: visible; }
+  .toolbar-tools { width: max-content; }
+  .tool-button { min-width: 43px; padding: 5px 7px; font-size: 9px; }
+  .tool-remove { opacity: 1; }
+}
+.reduce-motion .toolbar-tool-wrap,.reduce-motion .tool-picker,.reduce-motion .tool-add,.reduce-motion .tool-button { transition: none !important; animation: none !important; }

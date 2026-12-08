@@ -1123,3 +1123,7 @@ Do not mark a feature as complete solely because a UI button or menu item exists
 
 **Exit criteria:** a coherent, predominantly black PnM interface; a concise and responsive tool system; reliable mouse/touch/stylus/keyboard interactions; smooth but non-distracting motion; and passing automated plus manual checks on the supported device classes. These criteria do not imply that every item is already implemented.
 
+
+## Implemented UI update — Midnight Universe toolbar
+
+The web application now includes an all-black default dark palette, a compact horizontal toolbar, a core-tools-first default layout, an add-tool picker, removable optional tools, drag-to-reorder interactions, insertion/drop feedback, and persisted toolbar ordering in local storage. The light appearance toggle and reduced-motion preference remain available. Advanced geometry tools are available through the toolbar's `+` picker.
