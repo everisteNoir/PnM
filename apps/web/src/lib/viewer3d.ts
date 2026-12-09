@@ -399,6 +399,14 @@ export class Viewer3D {
         ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
         ctx.fill();
+        if (d.fade < 1) {
+          // Like in 2D, a point exhales a ring as it goes.
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 6 + 26 * (1 - d.fade), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255,255,255,${.5 * d.fade})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
         if (lit) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
