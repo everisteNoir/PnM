@@ -23,6 +23,12 @@ pub enum SolidKind {
         a: SolidId,
         b: SolidId,
     },
+    /// A point given by a formula over slider values and other 3D points, written as GeoGebra does
+    /// (`(t * B) + ((1 - t) * A)`). `refs` binds each point name in the formula to an earlier object.
+    ExprPoint {
+        expr: String,
+        refs: Vec<(String, SolidId)>,
+    },
     Segment {
         a: SolidId,
         b: SolidId,
@@ -126,6 +132,9 @@ pub struct Solid {
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// A point that leaves a trail as it moves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trace: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,9 +149,11 @@ impl SolidKind {
     fn category(&self) -> Option<Cat> {
         use SolidKind::*;
         match self {
-            Point { .. } | Midpoint { .. } | LinePlane { .. } | LineSphere { .. } => {
-                Some(Cat::Point)
-            }
+            Point { .. }
+            | Midpoint { .. }
+            | ExprPoint { .. }
+            | LinePlane { .. }
+            | LineSphere { .. } => Some(Cat::Point),
             Segment { .. }
             | Line { .. }
             | Ray { .. }
@@ -161,6 +172,7 @@ impl SolidKind {
         let p = Cat::Point;
         match self {
             Point { .. } => vec![],
+            ExprPoint { refs, .. } => refs.iter().map(|(_, id)| (*id, p)).collect(),
             Midpoint { a, b } | Segment { a, b } | Line { a, b } | Ray { a, b } => {
                 vec![(*a, p), (*b, p)]
             }
@@ -234,17 +246,21 @@ fn basis(n: Vec3) -> Option<(Vec3, Vec3)> {
     Some((u, n.cross(u)))
 }
 
-fn solve(solids: &[Solid]) -> HashMap<SolidId, Value> {
+fn solve(solids: &[Solid], params: &HashMap<String, f64>) -> HashMap<SolidId, Value> {
     let mut out: HashMap<SolidId, Value> = HashMap::new();
     for solid in solids {
-        if let Some(value) = evaluate(&solid.kind, &out) {
+        if let Some(value) = evaluate(&solid.kind, &out, params) {
             out.insert(solid.id, value);
         }
     }
     out
 }
 
-fn evaluate(kind: &SolidKind, at: &HashMap<SolidId, Value>) -> Option<Value> {
+fn evaluate(
+    kind: &SolidKind,
+    at: &HashMap<SolidId, Value>,
+    params: &HashMap<String, f64>,
+) -> Option<Value> {
     use SolidKind::*;
     let point = |id: &SolidId| match at.get(id)? {
         Value::Point(p) => Some(*p),
@@ -284,6 +300,19 @@ fn evaluate(kind: &SolidKind, at: &HashMap<SolidId, Value>) -> Option<Value> {
     let value = match kind {
         Point { position } => Value::Point(*position),
         Midpoint { a, b } => Value::Point(point(a)?.add(point(b)?).scale(0.5)),
+        ExprPoint { expr, refs } => {
+            let parsed = crate::vecexpr::Expression::parse(expr).ok()?;
+            let found = parsed.eval(&|name| {
+                if let Some((_, id)) = refs.iter().find(|(n, _)| n == name) {
+                    return point(id).map(crate::vecexpr::Value::Point);
+                }
+                params.get(name).map(|v| crate::vecexpr::Value::Num(*v))
+            })?;
+            match found {
+                crate::vecexpr::Value::Point(p) => Value::Point(p),
+                crate::vecexpr::Value::Num(_) => return None,
+            }
+        }
         Segment { a, b } => two(point(a)?, point(b)?, 0.0, 1.0)?,
         Line { a, b } => two(point(a)?, point(b)?, f64::NEG_INFINITY, f64::INFINITY)?,
         Ray { a, b } => two(point(a)?, point(b)?, 0.0, f64::INFINITY)?,
@@ -578,6 +607,72 @@ fn item(id: SolidId, solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
 }
 
 impl Construction {
+    /// Slider values by name, for formulas.
+    fn parameter_values(&self) -> HashMap<String, f64> {
+        self.parameters
+            .iter()
+            .map(|p| (p.name.clone(), p.value))
+            .collect()
+    }
+
+    /// Turns the trail of a 3D point on or off.
+    pub fn set_solid_trace(&mut self, id: SolidId, trace: bool) -> Result<(), GeometryError> {
+        self.solids
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| GeometryError::InvalidProject("no such 3D object".into()))?
+            .trace = trace;
+        Ok(())
+    }
+
+    /// The path of a traced point as the slider it depends on most sweeps its range, drawn as a
+    /// polyline. "Most" counts the formulas in its ancestry that mention the slider.
+    fn trail(&self, id: SolidId) -> Option<Vec<Vec3>> {
+        let mut uses: HashMap<&str, usize> = HashMap::new();
+        let mut stack = vec![id];
+        let mut seen = BTreeSet::new();
+        while let Some(at) = stack.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            let solid = self.solid(at)?;
+            if let SolidKind::ExprPoint { expr, .. } = &solid.kind {
+                let names = crate::vecexpr::Expression::parse(expr).ok()?.names();
+                for parameter in &self.parameters {
+                    if names.contains(&parameter.name) {
+                        *uses.entry(parameter.name.as_str()).or_default() += 1;
+                    }
+                }
+            }
+            stack.extend(solid.kind.needs().into_iter().map(|(dep, _)| dep));
+        }
+        let driver = self
+            .parameters
+            .iter()
+            .filter(|p| uses.contains_key(p.name.as_str()) && p.max > p.min)
+            .max_by_key(|p| uses[p.name.as_str()])?;
+        let mut values = self.parameter_values();
+        let mut run = Vec::new();
+        const STEPS: u32 = 96;
+        for k in 0..=STEPS {
+            let v = driver.min + (driver.max - driver.min) * f64::from(k) / f64::from(STEPS);
+            values.insert(driver.name.clone(), v);
+            if let Some(Value::Point(p)) = solve(&self.solids, &values).get(&id) {
+                run.push(*p);
+            }
+        }
+        (run.len() >= 2).then_some(run)
+    }
+
+    /// Ids of the 3D points that leave a trail.
+    pub fn traced_solids(&self) -> Vec<SolidId> {
+        self.solids
+            .iter()
+            .filter(|s| s.trace)
+            .map(|s| s.id)
+            .collect()
+    }
+
     fn solid(&self, id: SolidId) -> Option<&Solid> {
         self.solids.iter().find(|s| s.id == id)
     }
@@ -595,8 +690,10 @@ impl Construction {
             label: None,
             hidden: false,
             color: None,
+            trace: false,
         });
-        let ok = validate(&self.solids).is_ok() && solve(&self.solids).contains_key(&id);
+        let params = self.parameter_values();
+        let ok = validate(&self.solids).is_ok() && solve(&self.solids, &params).contains_key(&id);
         if !ok {
             let error = validate(&self.solids)
                 .err()
@@ -682,7 +779,7 @@ impl Construction {
 
     /// Current position of a 3D point (free or derived).
     pub fn solid_point(&self, id: SolidId) -> Option<Vec3> {
-        match solve(&self.solids).get(&id)? {
+        match solve(&self.solids, &self.parameter_values()).get(&id)? {
             Value::Point(p) => Some(*p),
             _ => None,
         }
@@ -691,8 +788,16 @@ impl Construction {
     /// Drawable items for every live 3D object that is currently defined. `reach` is how far lines
     /// and rays are drawn from their origin.
     pub fn solid_items(&self, reach: f64) -> Vec<Item> {
-        let values = solve(&self.solids);
+        let values = solve(&self.solids, &self.parameter_values());
         let mut out = Vec::new();
+        for solid in self.solids.iter().filter(|s| s.trace && !s.hidden) {
+            if let Some(run) = self.trail(solid.id) {
+                let mut trail = Item::polyline(None, vec![run]);
+                trail.color = solid.color.clone();
+                trail.opacity = 0.55;
+                out.push(trail);
+            }
+        }
         for solid in &self.solids {
             let Some(value) = values.get(&solid.id) else {
                 continue;
@@ -928,5 +1033,51 @@ mod tests {
         assert_eq!(count(prism), 6); // 5 faces + edges
         assert_eq!(count(circle), 1);
         assert!(c.solid_items(10.0).iter().all(|i| i.validate().is_ok()));
+    }
+}
+
+#[cfg(test)]
+mod formula_tests {
+    use super::*;
+    use crate::Parameter;
+
+    #[test]
+    fn a_formula_point_follows_its_points_and_sliders() {
+        let mut c = Construction::new();
+        c.set_parameter(Parameter {
+            name: "t".into(),
+            value: 0.25,
+            min: 0.0,
+            max: 1.0,
+        })
+        .unwrap();
+        let a = c.add_solid_point(Vec3::new(0.0, 0.0, 0.0)).unwrap();
+        let b = c.add_solid_point(Vec3::new(4.0, 0.0, 0.0)).unwrap();
+        let d = c
+            .add_solid(SolidKind::ExprPoint {
+                expr: "(t * B) + ((1 - t) * A) + (0, 0, 2 * t)".into(),
+                refs: vec![("A".into(), a), ("B".into(), b)],
+            })
+            .unwrap();
+        assert_eq!(c.solid_point(d), Some(Vec3::new(1.0, 0.0, 0.5)));
+        c.set_parameter(Parameter {
+            name: "t".into(),
+            value: 1.0,
+            min: 0.0,
+            max: 1.0,
+        })
+        .unwrap();
+        assert_eq!(c.solid_point(d), Some(Vec3::new(4.0, 0.0, 2.0)));
+        c.move_solid_point(b, Vec3::new(8.0, 0.0, 0.0)).unwrap();
+        assert_eq!(c.solid_point(d), Some(Vec3::new(8.0, 0.0, 2.0)));
+        // A formula naming something that does not exist is rejected, not stored.
+        assert!(c
+            .add_solid(SolidKind::ExprPoint {
+                expr: "Q + A".into(),
+                refs: vec![("A".into(), a)],
+            })
+            .is_err());
+        c.set_solid_trace(d, true).unwrap();
+        assert_eq!(c.traced_solids(), vec![d]);
     }
 }

@@ -30,6 +30,8 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Conics:** ellipse, hyperbola (both branches), parabola, conic through five points or from its equation, tangent at a point, conic–conic and conic–circle intersections.
 - **Loci and envelopes** that follow the construction live as you drag.
 - **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (parameters).
+- **Objects tab** grouped by type, creation order, dependency tree, layer or visibility; with the Function tool the plotted functions are listed under the formula bar.
+- **Equations of curves** such as `x^2 + y^2 = 1` or `x*y = 1`, drawn live; *Functions & equations* in the menu lists every function the formula language understands.
 - **Constraints** solved live while dragging, with explanations for under- and over-constrained constructions; smart snapping to objects and the grid.
 - **3D view** (GeoGebra-style): points, lines, planes, spheres, circles, polygons, cubes, pyramids, prisms and intersections; drag a point across the Oxy plane, click it again to move it along Oz, and it snaps onto nearby planes. The 2D construction appears on the Oxy plane and can be dragged from there. 2D and 3D share one toolbar, one bottom-left view pill and one undo timeline.
 - **Move tool and touch:** one Move tool drags points and pans the canvas; *Select area* (or Shift-drag) draws a selection box. Pinch and two-finger gestures work in 2D and 3D, the dock wraps on phones, and a long press opens a tool group.

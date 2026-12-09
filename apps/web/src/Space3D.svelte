@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from './lib/motion';
   import { onDestroy, onMount } from 'svelte';
   import { Viewer3D, type SpaceData, type SpaceItem } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
@@ -423,10 +424,10 @@
 
 {#if visible}
   {#if picked.length > 0 || zArmed !== null}
-    <div class="finish-chip glass">
+    <div class="finish-chip glass" transition:glide={{ y: 0, duration: 200 }}>
       {#if current.variable && picked.length >= 3}<button onclick={finishVariable}>Done</button>{/if}
       <button onclick={cancel}>Cancel</button>
     </div>
   {/if}
-  {#if message}<p class="hint3d glass" aria-live="polite">{message}</p>{/if}
+  {#if message}<p class="hint3d glass" aria-live="polite" transition:glide={{ y: 0, duration: 200 }}>{message}</p>{/if}
 {/if}

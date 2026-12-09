@@ -391,6 +391,24 @@ impl<'x> Run<'x> {
                     ),
                 }
             }
+            // A curve given by an equation in x and y, such as `x^2 + y^2 = 1`.
+            "implicitpoly" => match self.expressions.get(label).cloned() {
+                Some(formula) => match self.construction.add_formula(&formula) {
+                    Ok(id) => self.accept(label, id, Some(node)),
+                    Err(error) => self.skip(
+                        node,
+                        &[label.to_string()],
+                        None,
+                        format!("equation not supported: {error}"),
+                    ),
+                },
+                None => self.skip(
+                    node,
+                    &[label.to_string()],
+                    None,
+                    "implicit curve without an equation".into(),
+                ),
+            },
             other if other.ends_with("3d") || other == "quadric" || other == "plane3d" => {
                 self.skip(
                     node,
@@ -1326,6 +1344,20 @@ mod tests {
     }
 
     #[test]
+    fn imports_a_free_equation_as_a_live_curve() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <expression label="a" exp="x^2 + y^2 = 1"/>
+          <element type="implicitpoly" label="a"/>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        assert!(
+            matches!(r.construction.objects[0].kind, ObjectKind::Implicit { .. }),
+            "{:?}",
+            r.report.diagnostics
+        );
+    }
+
+    #[test]
     fn imports_dash_thickness_size_and_light_colours() {
         let xml = r#"<geogebra format="5.0"><construction>
           <element type="point" label="A"><coords x="0" y="0" z="1"/><pointSize val="7"/><objColor r="255" g="136" b="0" alpha="0"/></element>
@@ -1491,5 +1523,42 @@ mod tests {
                 .count(),
             2
         );
+    }
+}
+
+#[cfg(test)]
+mod live_space_tests {
+    use super::*;
+    use pnm_core::space::{ItemKind, Vec3};
+
+    const XML: &str = r#"<geogebra format="5.0"><construction>
+<element type="numeric" label="t"><value val="0.5"/><slider min="0" max="1"/></element>
+<element type="point3d" label="A"><show object="true" label="true"/><coords x="0" y="0" z="0" w="1"/></element>
+<element type="point3d" label="B"><show object="true" label="true"/><coords x="4" y="0" z="0" w="1"/></element>
+<expression label="D" exp="(t * B) + ((1 - t) * A) + (0, 0, t)" type="point" />
+<element type="point3d" label="D"><show object="true" label="true"/><trace val="true"/><coords x="2" y="0" z="0.5" w="1"/></element>
+</construction></geogebra>"#;
+
+    #[test]
+    fn formula_points_import_live_and_follow_sliders() {
+        let report = import(XML, Some("live.ggb")).expect("imports");
+        let c = &report.construction;
+        assert_eq!(c.solids.len(), 3, "{:?}", report.report.diagnostics);
+        let d = c.solids[2].id;
+        assert_eq!(c.solid_point(d), Some(Vec3::new(2.0, 0.0, 0.5)));
+        assert_eq!(c.traced_solids(), vec![d]);
+        let mut c = c.clone();
+        c.set_parameter(pnm_core::Parameter {
+            name: "t".into(),
+            value: 1.0,
+            min: 0.0,
+            max: 1.0,
+        })
+        .unwrap();
+        assert_eq!(c.solid_point(d), Some(Vec3::new(4.0, 0.0, 1.0)));
+        assert!(c
+            .solid_items(10.0)
+            .iter()
+            .any(|i| i.id.is_none() && matches!(i.kind, ItemKind::Polyline { .. })));
     }
 }

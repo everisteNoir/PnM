@@ -92,6 +92,31 @@ impl Run<'_> {
         let mut quadrics: HashMap<String, [f64; 10]> = HashMap::new();
         let mut lines: HashMap<String, (Vec3, Vec3)> = HashMap::new();
 
+        // Points defined by formulas (or Rotate) stay live: they follow their points and sliders.
+        let live = elements.iter().any(|(label, n)| {
+            n.attribute("type") == Some("point3d")
+                && (self.expressions.contains_key(*label)
+                    || matches!(commands.get(*label), Some((name, _)) if name == "Rotate"))
+        });
+        let mut solid_ids: HashMap<String, u32> = HashMap::new();
+        if live {
+            // Sliders first: a formula needs their values to be accepted.
+            for node in construction
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "element")
+            {
+                let Some(label) = node.attribute("label") else {
+                    continue;
+                };
+                if node.attribute("type") == Some("numeric")
+                    && !commands.contains_key(label)
+                    && self.import_parameter(node, label)
+                {
+                    handled.insert(label.to_string());
+                }
+            }
+        }
+
         // Document order, so a command's inputs are known before it is used.
         for node in construction
             .children()
@@ -105,6 +130,58 @@ impl Run<'_> {
                 continue;
             }
             handled.insert(label.to_string());
+            if live && kind == "point3d" {
+                let expression = match (self.expressions.get(label), commands.get(label)) {
+                    (Some(exp), _) => Some(exp.clone()),
+                    (None, Some((name, inputs))) if name == "Rotate" && inputs.len() == 3 => Some(
+                        format!("Rotate({}, {}, {})", inputs[0], inputs[1], inputs[2]),
+                    ),
+                    _ => None,
+                };
+                let made = match expression {
+                    Some(exp) => pnm_core::vecexpr::Expression::parse(&exp)
+                        .map_err(|e| format!("formula not understood: {e}"))
+                        .and_then(|parsed| {
+                            let refs = parsed
+                                .names()
+                                .into_iter()
+                                .filter_map(|n| solid_ids.get(&n).map(|id| (n, *id)))
+                                .collect();
+                            self.construction
+                                .add_solid(pnm_core::solid::SolidKind::ExprPoint {
+                                    expr: exp,
+                                    refs,
+                                })
+                                .map_err(|e| e.to_string())
+                        }),
+                    None => coords3(node)
+                        .ok_or_else(|| "point at infinity or without coordinates".to_string())
+                        .and_then(|p| {
+                            self.construction
+                                .add_solid_point(p)
+                                .map_err(|e| e.to_string())
+                        }),
+                };
+                match made {
+                    Ok(id) => {
+                        solid_ids.insert(label.to_string(), id);
+                        let _ = self
+                            .construction
+                            .set_solid_label(id, Some(label.to_string()));
+                        let hidden = child(node, "show")
+                            .is_some_and(|s| s.attribute("object") == Some("false"));
+                        let _ = self.construction.set_solid_hidden(id, hidden);
+                        if child(node, "trace").is_some_and(|t| t.attribute("val") == Some("true"))
+                        {
+                            let _ = self.construction.set_solid_trace(id, true);
+                        }
+                        self.total += 1;
+                        self.imported += 1;
+                    }
+                    Err(reason) => self.skip(node, &[label.to_string()], None, reason),
+                }
+                continue;
+            }
             let mut item = None;
             let result: Result<Item, String> = (|| match kind {
                 "point3d" => points
@@ -240,7 +317,14 @@ impl Run<'_> {
         }
         // Commands whose outputs are all handled 3D elements belong to the 3D pass too.
         let _ = kinds;
-        if !handled.is_empty() {
+        if live {
+            self.note(
+                Severity::Info,
+                None,
+                "3D points defined by formulas are live: they follow their points and sliders",
+            );
+        }
+        if !handled.is_empty() && !live {
             self.note(
                 Severity::Info,
                 None,

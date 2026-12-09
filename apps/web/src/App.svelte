@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { glide } from './lib/motion';
+  import { flip } from 'svelte/animate';
+  import { groupObjects, parentMap, isFunctionObject, GROUP_MODES, type GroupMode } from './lib/objectGroups';
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
@@ -312,6 +315,7 @@
   function refresh(): void {
     if (!engine) return;
     marqueeIds = [];
+    invalidateImplicit();
     try {
       oldMaps = { positions, straights, circles };
       snapshot = engine.snapshot();
@@ -634,10 +638,28 @@
     try {
       engine.set_parameter(parameter.name, value, Math.min(parameter.min, value), Math.max(parameter.max, value));
       readParameters();
+      invalidateImplicit();
       scheduleSave();
       kick();
+      if (mode === '3d') space3d?.sync(false);
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
+
+  // --- Reference of the formula language ---
+  interface DocEntry { name: string; aliases: string[]; signature: string; doc: string; }
+  let referenceOpen = false;
+  let reference: { functions: DocEntry[]; constants: [string, string, string][] } | null = null;
+  let referenceFilter = '';
+  function openReference(): void {
+    if (engine && !reference) {
+      try { reference = JSON.parse(engine.function_reference()); } catch { reference = null; }
+    }
+    referenceOpen = true;
+  }
+  $: referenceRows = (reference?.functions ?? []).filter((f) => {
+    const q = referenceFilter.trim().toLowerCase();
+    return !q || f.name.includes(q) || f.aliases.some((a) => a.includes(q)) || f.doc.toLowerCase().includes(q);
+  });
 
   // --- Function graphs ---
   interface Suggestion { name: string; kind: string; signature: string; doc: string; insert: string; }
@@ -686,11 +708,12 @@
   function addFunction(): void {
     if (!engine) return;
     try {
-      selectedId = engine.add_function(formula);
+      selectedId = engine.add_formula(formula);
       suggestions = [];
       formulaError = '';
-      status = `Graph of ${formula}`;
+      status = formula.includes('=') && !/^\s*(y|\w+\(x\))\s*=/.test(formula) ? `Curve ${formula}` : `Graph of ${formula}`;
       refresh();
+      startReveal(selectedId);
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
@@ -875,6 +898,7 @@
     setArcGeometries(arcs);
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
+    setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
     drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, now: performance.now() });
   }
 
@@ -1781,6 +1805,48 @@
     showInspector = !showInspector;
   }
 
+  // --- Objects list: grouping modes and the function list ---
+  function savedGroupMode(): GroupMode {
+    try {
+      const saved = window.localStorage.getItem('pnm-object-group');
+      return GROUP_MODES.some((m) => m.id === saved) ? (saved as GroupMode) : 'type';
+    } catch { return 'type'; }
+  }
+  let groupMode: GroupMode = savedGroupMode();
+  let collapsedGroups = new Set<string>();
+  let functionDockHeight = 0;
+  function setGroupMode(mode: GroupMode): void {
+    groupMode = mode;
+    try { window.localStorage.setItem('pnm-object-group', mode); } catch { /* Storage may be unavailable. */ }
+  }
+  function toggleGroup(key: string): void {
+    const next = new Set(collapsedGroups);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    collapsedGroups = next;
+  }
+  function parentsFor(_snapshot: unknown, mode: GroupMode): Map<number, number[]> {
+    return mode === 'dependency' && engine ? parentMap(engine.dependency_pairs()) : new Map<number, number[]>();
+  }
+  function formulaOf(object: GeometryObject): string {
+    if (object.kind.type === 'function') return `y = ${object.kind.data.expression}`;
+    return object.kind.type === 'implicit' ? object.kind.data.expression : '';
+  }
+  $: objectParents = parentsFor(snapshot, groupMode);
+  $: objectGroups = groupObjects(snapshot.objects, groupMode, objectParents);
+  $: functionObjects = snapshot.objects.filter(isFunctionObject);
+  function deleteById(id: number): void {
+    if (!engine) return;
+    try {
+      captureGhost(withDescendants([id]));
+      engine.delete_object(id);
+      if (selectedId === id) selectedId = null;
+      status = `Deleted object #${id} and its dependants`;
+      refresh();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
   function objectTitle(object: GeometryObject): string {
     if (object.label) return object.label;
     switch (object.kind.type) {
@@ -1803,6 +1869,7 @@
       case 'sector': return `Sector ${object.id}`;
       case 'semicircle': return `Semicircle ${object.id}`;
       case 'function': return `y = ${object.kind.data.expression}`;
+      case 'implicit': return object.kind.data.expression;
       case 'ellipse': return `Ellipse ${object.id}`;
       case 'hyperbola': return `Hyperbola ${object.id}`;
       case 'parabola': return `Parabola ${object.id}`;
@@ -1859,6 +1926,7 @@
       case 'arc': case 'sector': return `Centre P${object.kind.data.center} from P${object.kind.data.start} to P${object.kind.data.end}`;
       case 'semicircle': return `Diameter P${object.kind.data.a}–P${object.kind.data.b}`;
       case 'function': return `f(x) = ${object.kind.data.expression}`;
+      case 'implicit': return `Curve ${object.kind.data.expression}`;
       case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
       case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
       case 'tangent_at': return `At P${object.kind.data.point}`;
@@ -1910,7 +1978,7 @@
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
     {/if}
     {#if !ready}
-      <div class="canvas-overlay">
+      <div class="canvas-overlay" out:glide={{ y: 0, duration: 300 }}>
         {#if engineError}
           <strong>Geometry engine unavailable</strong>
           <span>{engineError}</span>
@@ -1928,7 +1996,7 @@
         <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
       </button>
       {#if menuOpen}
-        <div class="menu" role="menu">
+        <div class="menu" role="menu" out:glide={{ y: -6, duration: 170 }}>
           <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
           <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb</small></button>
           <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
@@ -1939,6 +2007,7 @@
           <button role="menuitem" onclick={() => { menuOpen = false; exportGeogebra(); }} disabled={!ready || mode === '3d'}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export GeoGebra (.ggb)</button>
           <button role="menuitem" onclick={cycleFace}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>PDF font: {pdfFace === 'custom' ? customFontName : pdfFace[0].toUpperCase() + pdfFace.slice(1)}</button>
           <button role="menuitem" onclick={() => fontInput?.click()}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Choose PDF font file (.ttf)…</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>
           <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
           <hr />
           {#if mode === '3d'}
@@ -1969,7 +2038,7 @@
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
-  <div class="zoom-pill glass" aria-label="View controls">
+  <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px)` : null}>
     <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}>−</button>
     <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
     <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}>+</button>
@@ -1982,8 +2051,8 @@
   </div>
 
 
-  {#if parameters.length && mode === '2d'}
-    <aside class="params glass" aria-label="Parameters">
+  {#if parameters.length}
+    <aside class="params glass" aria-label="Parameters" transition:glide>
       {#each parameters as parameter (parameter.name)}
         <label>
           <b>{parameter.name}</b>
@@ -1994,8 +2063,36 @@
     </aside>
   {/if}
 
+  {#if referenceOpen}
+    <aside class="reference glass" aria-label="Functions and equations" out:glide={{ y: -8, duration: 200 }}>
+      <header>
+        <strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions &amp; equations</strong>
+        <button class="report-close" aria-label="Close" onclick={() => (referenceOpen = false)}>×</button>
+      </header>
+      <section class="ref-intro">
+        <p>Pick <b>Function graph</b> and type a formula. Write <code>sin(x)</code> or <code>y = x^2</code> for a graph, or an equation in <code>x</code> and <code>y</code> for any curve:</p>
+        <ul>
+          <li><code>x^2 + y^2 = 1</code> circle · <code>x^2/4 + y^2 = 1</code> ellipse · <code>x*y = 1</code> hyperbola</li>
+          <li><code>y^2 = x^3</code>, <code>sin(x) = y^2</code>, <code>x = 2</code> (vertical line)</li>
+          <li>Names of sliders can be used too: <code>(x - a)^2 + y^2 = r^2</code>.</li>
+        </ul>
+        <p>Operators: <code>+ − * / ^</code>, <code>x²</code>, <code>2x</code>, <code>|x|</code>, <code>x!</code>, <code>30°</code>, comparisons <code>&lt; ≤ == ≠ &amp;&amp; ||</code>, <code>if(cond, a, b)</code>. Equations take <code>y</code> only on a curve; inequalities are not drawn.</p>
+      </section>
+      {#if reference}
+        <input type="search" class="ref-search" placeholder="Search functions" bind:value={referenceFilter} aria-label="Search functions" />
+        <ul class="ref-list">
+          {#each referenceRows as f (f.name)}
+            <li><b>{f.signature}</b>{#if f.aliases.length}<small> also {f.aliases.join(', ')}</small>{/if}<span>{f.doc}</span></li>
+          {/each}
+          {#if !referenceRows.length}<li><span>Nothing matches.</span></li>{/if}
+        </ul>
+        <p class="ref-consts"><b>Constants:</b> {#each reference.constants as c}<code>{c[0]}</code> {c[2]}; {/each}<code>π</code>, <code>ℯ</code></p>
+      {/if}
+    </aside>
+  {/if}
+
   {#if presenting}
-    <aside class="present glass" aria-label="Presentation timeline">
+    <aside class="present glass" aria-label="Presentation timeline" transition:glide>
       <header>
         <strong>Presentation</strong>
         <button class="pbtn" onclick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
@@ -2020,25 +2117,25 @@
         {/each}
       </ol>
     </aside>
-    {#if presentCaption}<p class="caption">{presentCaption}</p>{/if}
+    {#if presentCaption}<p class="caption" transition:glide={{ y: 0, duration: 220 }}>{presentCaption}</p>{/if}
   {/if}
 
   {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
-    <div class="finish-chip glass">
+    <div class="finish-chip glass" transition:glide={{ y: 0, duration: 200 }}>
       {#if tool === 'polygon' && picked.length >= 3}<button onclick={finishMulti}>Done</button>{/if}
       <button onclick={cancelPicks}>Cancel</button>
     </div>
   {/if}
 
   <div class="hint" aria-live="polite">
-    {status}
+    {#key status}<span in:glide={{ y: 5, duration: 220 }}>{status}</span>{/key}
     {#if tool === 'function'}
-      <span class="formula">
-        <label class="param">y = <input bind:this={formulaInput} type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
+      <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
+        <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
         <button class="param-go" onclick={addFunction}>Plot</button>
-        {#if formulaError}<span class="formula-error">{formulaError}</span>{/if}
+        {#if formulaError}<span class="formula-error" transition:glide={{ y: 0, duration: 160 }}>{formulaError}</span>{/if}
         {#if suggestions.length}
-          <ul class="suggest glass" role="listbox" aria-label="Suggestions">
+          <ul class="suggest glass" role="listbox" aria-label="Suggestions" transition:glide={{ y: -6, duration: 150 }}>
             {#each suggestions as item, index}
               <li role="option" aria-selected={index === suggestIndex} class:on={index === suggestIndex}>
                 <button type="button" onmousedown={(e) => { e.preventDefault(); acceptSuggestion(item); }}>
@@ -2051,18 +2148,18 @@
       </span>
     {/if}
     {#if multi?.param === 'angle'}
-      <label class="param">angle <input type="number" step="any" bind:value={angleDegrees} aria-label="Rotation angle in degrees" />°</label>
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>angle <input type="number" step="any" bind:value={angleDegrees} aria-label="Rotation angle in degrees" />°</label>
     {:else if multi?.param === 'radius'}
-      <label class="param">radius <input type="number" min="0" step="any" bind:value={radiusValue} aria-label="Circle radius" /></label>
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>radius <input type="number" min="0" step="any" bind:value={radiusValue} aria-label="Circle radius" /></label>
     {:else if multi?.param === 'distance'}
-      <label class="param">distance <input type="number" min="0" step="any" bind:value={distanceValue} aria-label="Distance" /></label>
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>distance <input type="number" min="0" step="any" bind:value={distanceValue} aria-label="Distance" /></label>
     {:else if multi?.param === 'factor'}
-      <label class="param">factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
     {/if}
   </div>
 
   {#if importReport}
-    <aside class="report glass" aria-label="Import report">
+    <aside class="report glass" aria-label="Import report" out:glide={{ y: 10, duration: 200 }}>
       <header>
         <strong>{importReport.format} import</strong>
         <button class="report-close" aria-label="Close report" onclick={() => importReport = null}>×</button>
@@ -2103,7 +2200,7 @@
           <svg viewBox="0 0 24 24">{@html iconOf(current.id, mode)}</svg>
         </button>
         {#if openGroup === group.id}
-          <div class="flyout glass" role="menu" aria-label={group.label}>
+          <div class="flyout glass" role="menu" aria-label={group.label} out:glide={{ y: 8, duration: 150 }}>
             {#each group.tools as id (id)}
               {@const item = toolMeta(id)}
               <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>
@@ -2115,31 +2212,76 @@
       </div>
     {/each}
     {#if selectedId !== null || marqueeIds.length > 0}
-      <span class="dock-divider"></span>
-      <button class="dock-button danger" aria-label="Delete selection" data-tip="Delete · ⌫" onclick={deleteSelected}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
+      <span class="dock-divider" out:glide={{ y: 0, duration: 150 }}></span>
+      <button class="dock-button danger" aria-label="Delete selection" out:glide={{ y: 0, from: .6, duration: 150 }} data-tip="Delete · ⌫" onclick={deleteSelected}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
     {/if}
   </nav>
 
+  {#if tool === 'function'}
+    <aside class="function-dock glass" aria-label="Functions" bind:offsetHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
+      <header><strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions</strong><span class="count-pill">{functionObjects.length}</span></header>
+      {#if functionObjects.length === 0}
+        <p class="function-empty">Type a formula in the bar and press Enter.</p>
+      {:else}
+        <ul>
+          {#each functionObjects as object (object.id)}
+            <li class:selected={selectedId === object.id} class:dim={object.hidden} animate:flip={{ duration: 220 }} in:glide={{ y: 6, duration: 200 }} out:glide={{ y: 0, duration: 150 }}>
+              <button class="function-pick" onclick={() => { selectedId = object.id; redraw(); }}>
+                <i style:background={object.style?.color ?? '#fff'}></i>
+                <span><b>{object.label ?? `#${object.id}`}</b><small>{formulaOf(object)}</small></span>
+              </button>
+              <button class="row-action" aria-label={object.hidden ? 'Show' : 'Hide'} aria-pressed={!object.hidden} data-tip={object.hidden ? 'Show' : 'Hide'} onclick={() => setVisible([object.id], !!object.hidden)}><svg viewBox="0 0 24 24">{@html object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
+              <button class="row-action danger" aria-label="Delete" data-tip="Delete" onclick={() => deleteById(object.id)}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </aside>
+  {/if}
+
   <aside class:inspector-open={showInspector} class="inspector glass" aria-hidden={!showInspector}>
-    <section class="inspector-section">
+    {#if tool !== 'function'}
+    <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
       <div class="panel-heading"><strong>Objects</strong><span class="count-pill">{snapshot.objects.length}</span></div>
+      <div class="group-switch" role="tablist" aria-label="Group objects by">
+        {#each GROUP_MODES as mode (mode.id)}
+          <button role="tab" class:on={groupMode === mode.id} aria-selected={groupMode === mode.id} data-tip={mode.hint} onclick={() => setGroupMode(mode.id)}>{mode.label}</button>
+        {/each}
+      </div>
       <div class="object-list">
         {#if snapshot.objects.length === 0}
           <div class="empty-list">Nothing yet — press <kbd>P</kbd> and click the canvas.</div>
         {:else}
-          {#each snapshot.objects as object (object.id)}
-            <button class:selected={selectedId === object.id} class="object-row" onclick={() => { selectedId = object.id; redraw(); }}>
-              <span class="object-dot">{objectSymbol(object)}</span>
-              <span class="object-label">{objectTitle(object)}</span>
-              <span class="object-id">#{object.id}</span>
-            </button>
+          {#each objectGroups as group (group.key)}
+            <div class="object-group">
+              {#if group.title}
+                <button class="group-head" class:closed={collapsedGroups.has(group.key)} aria-expanded={!collapsedGroups.has(group.key)} onclick={() => toggleGroup(group.key)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+                  <span>{group.title}</span><em>{group.rows.length}</em>
+                </button>
+              {/if}
+              <div class="group-body" class:closed={collapsedGroups.has(group.key)}>
+                <div class="group-inner">
+                  {#each group.rows as row (row.object.id)}
+                    <div class="object-row" class:selected={selectedId === row.object.id} class:dim={row.object.hidden} role="button" tabindex="0" style:padding-left="{9 + row.depth * 14}px" animate:flip={{ duration: 220 }} in:glide={{ y: 4, duration: 180 }} out:glide={{ y: 0, duration: 140 }}
+                      onclick={() => { selectedId = row.object.id; redraw(); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedId = row.object.id; redraw(); } }}>
+                      <span class="object-dot" style:color={row.object.style?.color}>{objectSymbol(row.object)}</span>
+                      <span class="object-text"><span class="object-label">{objectTitle(row.object)}</span><small>{objectDetails(row.object)}</small></span>
+                      <button class="row-action" aria-label={row.object.hidden ? 'Show object' : 'Hide object'} aria-pressed={!row.object.hidden} data-tip={row.object.hidden ? 'Show' : 'Hide'} onclick={(e) => { e.stopPropagation(); setVisible([row.object.id], !!row.object.hidden); }}><svg viewBox="0 0 24 24">{@html row.object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
+                      <button class="row-action danger" aria-label="Delete object" data-tip="Delete" onclick={(e) => { e.stopPropagation(); deleteById(row.object.id); }}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            </div>
           {/each}
         {/if}
       </div>
     </section>
+    {/if}
 
     {#if snapshot.constraints?.length || solveReport}
-      <section class="inspector-section">
+      <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
         <div class="panel-heading"><strong>Constraints</strong><span class="count-pill">{snapshot.constraints?.length ?? 0}</span></div>
         {#if solveReport}
           <p class="solve-note {solveReport.status}">{solveReport.message}</p>
@@ -2161,7 +2303,7 @@
     <section class="inspector-section properties-section">
       <div class="panel-heading"><strong>Properties</strong></div>
       {#if selectedObject}
-        <div class="property-card">
+        <div class="property-card" transition:glide={{ y: 6, duration: 180 }}>
           <div class="property-type">{objectTitle(selectedObject)}</div>
           <div class="property-row"><span>Object ID</span><strong>#{selectedObject.id}</strong></div>
           <div class="property-row"><span>Layer</span><select class="name-input" aria-label="Drawing layer" value={String(selectedObject.layer ?? 0)} onchange={(event) => { try { engine?.set_layer(selectedObject!.id, Number(event.currentTarget.value)); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>{#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as n}<option value={String(n)}>{n}</option>{/each}</select></div>

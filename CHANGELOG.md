@@ -6,6 +6,12 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Objects tab: grouped by kind by default (Points, Constructed points, Lines, Circles & arcs, Conics, Polygons, Functions & curves, Angles, Loci), with other views — creation order, a built-from tree, drawing layers, and shown/hidden. Groups collapse; each row shows its definition and has eye and delete buttons.
+- With the Function tool, the functions and equations you have plotted are listed at the bottom, attached to the formula bar (show/hide, delete, select); the zoom bar moves up above them and the side tab shows only properties.
+- About 40 more functions for formulas: `sinc`, `sind/cosd/tand`, `haversin`, `exp2`, `expm1`, `ln1p`, `pow`, `quotient`, `clamp`, `lerp`, `smoothstep`, `heaviside`, `sawtooth`, `triangle`, `logistic`, `relu`, `lgamma`, `erfc`, `lambertW`, `nPr`, `fib`, `isPrime`, `totient`, `sumDigits`, `mean`, `median`, `stdev`, `normalPDF`, `normalCDF`, `binomialPMF`, `poissonPMF`, `exponentialPDF`, `distance`, and `round(x, digits)`. The reference in the menu shows them all, with a page icon.
+- Curves given by an equation in `x` and `y`, such as `x^2 + y^2 = 1`, `x*y = 1` or `(x - a)^2 + y^2 = r^2` (sliders allowed): type them in the Function tool. They are drawn live at the screen's resolution, can be selected, exported (SVG, PDF, TikZ, PNG, `.ggb`) and are imported from GeoGebra files.
+- *Functions & equations* in the menu: a searchable reference of every built-in function, constant and notation.
+- 3D points given by a formula or by `Rotate` in a `.ggb` import as live points driven by sliders, with the path of a traced point drawn; the parameter sliders now also show in the 3D view. Opens `Magnus.ggb`-style files that were empty before.
 - Constraints can name derived points as well as free ones (the free points they depend on move), and a new constraint keeps a point on the conic through five points.
 - Angle between two lines (tool, and import of `Angle[line, line]`), and free vectors from GeoGebra files (drawn from their start to a movable end point).
 - Drawing layers 0–9 per object (Layer in the inspector; imported from GeoGebra), drawn back to front.

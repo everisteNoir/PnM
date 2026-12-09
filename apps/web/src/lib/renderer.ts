@@ -31,13 +31,47 @@ type FunctionSampler = (id: number, xMin: number, xMax: number, count: number) =
 let functionSampler: FunctionSampler | null = null;
 export function setFunctionSampler(sampler: FunctionSampler | null): void { functionSampler = sampler; }
 
+/** Segments `[x0, y0, x1, y1, ...]` of an equation's curve inside a world box. Set by the app. */
+type ImplicitSampler = (id: number, xMin: number, yMin: number, xMax: number, yMax: number, cols: number, rows: number) => Float64Array | null;
+let implicitSampler: ImplicitSampler | null = null;
+let implicitRevision = 0;
+const implicitCache = new Map<number, { key: string; segments: Vec2[][] }>();
+export function setImplicitSampler(sampler: ImplicitSampler | null): void { implicitSampler = sampler; }
+/** Call when anything an equation depends on may have changed (the construction or a slider). */
+export function invalidateImplicit(): void { implicitRevision++; }
+
+/** Screen segments of an equation's curve, cached until the view or the document changes. */
+function implicitRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
+  const key = `${width}|${height}|${view.x}|${view.y}|${view.zoom}|${implicitRevision}`;
+  const cached = implicitCache.get(id);
+  if (cached && cached.key === key) return cached.segments;
+  const scale = WORLD_SCALE * view.zoom;
+  const xMin = (-width / 2 - view.x) / scale, xMax = (width / 2 - view.x) / scale;
+  const yMax = (height / 2 + view.y) / scale, yMin = (height / 2 + view.y - height) / scale;
+  const cols = Math.min(500, Math.max(8, Math.ceil(width / 4))), rows = Math.min(500, Math.max(8, Math.ceil(height / 4)));
+  let flat: Float64Array | null = null;
+  try { flat = implicitSampler?.(id, xMin, yMin, xMax, yMax, cols, rows) ?? null; } catch { flat = null; }
+  // A deleted curve is gone from the engine; keep drawing its last shape while it fades out.
+  if (!flat && cached) return cached.segments;
+  const segments: Vec2[][] = [];
+  if (flat) for (let i = 0; i + 3 < flat.length; i += 4) {
+    segments.push([screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view), screenPoint({ x: flat[i + 2], y: flat[i + 3] }, width, height, view)]);
+  }
+  implicitCache.set(id, { key, segments });
+  return segments;
+}
+
+const functionLast = new Map<number, Vec2[][]>();
 /** Screen runs of a function graph, broken at undefined values and poles. */
 function functionRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
   const scale = WORLD_SCALE * view.zoom;
   const xMin = (-width / 2 - view.x) / scale, xMax = (width / 2 - view.x) / scale;
-  const samples = functionSampler?.(id, xMin, xMax, Math.min(1200, Math.max(60, Math.round(width / 2)))) ?? null;
+  let samples: Float64Array | null = null;
+  try { samples = functionSampler?.(id, xMin, xMax, Math.min(1200, Math.max(60, Math.round(width / 2)))) ?? null; } catch { samples = null; }
   const runs: Vec2[][] = [];
-  if (!samples) return runs;
+  // A deleted graph is gone from the engine; keep drawing its last shape while it fades out.
+  if (!samples) return functionLast.get(id) ?? runs;
+  functionLast.set(id, runs);
   let run: Vec2[] = [];
   for (let i = 0; i < samples.length; i += 2) {
     const y = samples[i + 1];
@@ -136,6 +170,12 @@ export function hitTestCurve(
     } else if (conicShapes.has(object.id)) {
       for (const piece of conicPieces(conicRun(object.id, width, height, view))) for (let i = 1; i < piece.length; i++) {
         const a = piece[i - 1], b = piece[i];
+        const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+        const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
+        distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
+      }
+    } else if (object.kind.type === 'implicit') {
+      for (const [a, b] of implicitRuns(object.id, width, height, view)) {
         const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
         const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
         distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
@@ -659,6 +699,17 @@ function traceCurve(
     context.arc(c.x, c.y, radius, -arc.start, -(arc.start + sweep), true);
     if (sector && !animating) context.closePath();
     if (animating && tips) tips.push(c.x + Math.cos(arc.start + sweep) * radius, c.y - Math.sin(arc.start + sweep) * radius);
+  } else if (object.kind.type === 'implicit') {
+    // A new curve spreads outward from the origin of the plane.
+    const parts = implicitRuns(object.id, width, height, view);
+    const away = (a: Vec2, b: Vec2) => Math.hypot((a.x + b.x) / 2 - cx, (a.y + b.y) / 2 - cy);
+    let farthest = 0;
+    if (animating) for (const [a, b] of parts) farthest = Math.max(farthest, away(a, b));
+    const reach = animating ? progress * farthest : Infinity;
+    for (const [a, b] of parts) {
+      if (animating && away(a, b) > reach) continue;
+      context.moveTo(a.x, a.y); context.lineTo(b.x, b.y);
+    }
   } else if (object.kind.type === 'function') {
     // A new graph grows out of the origin (x = 0) towards both sides.
     const originX = Math.min(width, Math.max(0, cx));

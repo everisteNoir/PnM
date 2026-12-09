@@ -305,6 +305,29 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                     });
                 }
             }
+            ObjectKind::Implicit { .. } => {
+                if let Ok(flat) = construction.implicit_segments(
+                    object.id,
+                    (min.x, min.y),
+                    (max.x, max.y),
+                    160,
+                    160,
+                ) {
+                    let runs: Vec<Vec<Vec2>> = flat
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|s| vec![Vec2::new(s[0], s[1]), Vec2::new(s[2], s[3])])
+                        .collect();
+                    if !runs.is_empty() {
+                        scene.paths.push(ScenePath {
+                            runs,
+                            filled: false,
+                            style: style(),
+                        });
+                    }
+                }
+            }
             ObjectKind::Polygon { vertices } => {
                 let corners: Option<Vec<Vec2>> = vertices
                     .iter()

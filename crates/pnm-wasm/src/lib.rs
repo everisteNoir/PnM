@@ -159,6 +159,15 @@ impl PnmEngine {
             .collect()
     }
 
+    /// Flat `[object, parent, object, parent, ...]`: what each object is built from.
+    pub fn dependency_pairs(&self) -> Vec<u32> {
+        self.construction
+            .dependency_pairs()
+            .into_iter()
+            .flat_map(|(object, parent)| [object.0, parent.0])
+            .collect()
+    }
+
     /// IDs of every object that would be deleted together with `id`
     /// (its direct and indirect dependants), excluding `id` itself.
     pub fn descendants_of(&self, id: u32) -> Vec<u32> {
@@ -396,6 +405,39 @@ impl PnmEngine {
 
     pub fn add_function(&mut self, expression: &str) -> Result<u32, JsValue> {
         self.create(|c| c.add_function(expression))
+    }
+
+    /// A function `y = f(x)` or an equation of a curve such as `x^2 + y^2 = 1`.
+    pub fn add_formula(&mut self, text: &str) -> Result<u32, JsValue> {
+        self.create(|c| c.add_formula(text))
+    }
+
+    /// Flat `[x0, y0, x1, y1, ...]` segments of an equation's curve inside the box.
+    #[allow(clippy::too_many_arguments)]
+    pub fn implicit_segments(
+        &self,
+        id: u32,
+        x_min: f64,
+        y_min: f64,
+        x_max: f64,
+        y_max: f64,
+        cols: u32,
+        rows: u32,
+    ) -> Result<Vec<f64>, JsValue> {
+        self.construction
+            .implicit_segments(
+                oid(id),
+                (x_min, y_min),
+                (x_max, y_max),
+                cols as usize,
+                rows as usize,
+            )
+            .map_err(js_error)
+    }
+
+    /// The built-in functions and constants of the formula language, as JSON.
+    pub fn function_reference(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&pnm_core::expr::reference()).map_err(js_error)
     }
 
     /// Flat `[id, cx, cy, radius, start, sweep]` per arc, sector or semicircle.
