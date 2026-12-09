@@ -705,6 +705,16 @@ impl<'x> Run<'x> {
                 self.accept(first, id, element);
                 return Ok(());
             }
+            "Locus" => {
+                want(2)?;
+                self.construction.add_locus(ids[0], ids[1]).map_err(geo)?
+            }
+            "Envelope" => {
+                want(2)?;
+                self.construction
+                    .add_envelope(ids[0], ids[1])
+                    .map_err(geo)?
+            }
             "Ellipse" => {
                 want(3)?;
                 self.construction
@@ -1125,6 +1135,36 @@ mod tests {
             .unwrap();
         assert!(p.hidden);
         assert_eq!(r.construction.straight_geometries().len(), 2);
+    }
+
+    #[test]
+    fn imports_locus_and_envelope() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="5" y="0" z="1"/></element>
+          <command name="Circle"><input a0="A" a1="B"/><output a0="c"/></command>
+          <element type="conic" label="c"><matrix A0="1" A1="1" A2="-25" A3="0" A4="0" A5="0"/></element>
+          <element type="point" label="F"><coords x="2" y="0" z="1"/></element>
+          <command name="Point"><input a0="c"/><output a0="D"/></command>
+          <element type="point" label="D"><coords x="0" y="5" z="1"/></element>
+          <command name="LineBisector"><input a0="F" a1="D"/><output a0="f"/></command>
+          <element type="line" label="f"><coords x="0" y="1" z="0"/></element>
+          <command name="Midpoint"><input a0="F" a1="D"/><output a0="M"/></command>
+          <element type="point" label="M"><coords x="1" y="2.5" z="1"/></element>
+          <command name="Locus"><input a0="M" a1="D"/><output a0="loc"/></command>
+          <element type="locus" label="loc"/>
+          <command name="Envelope"><input a0="f" a1="D"/><output a0="env"/></command>
+          <element type="implicitpoly" label="env"/>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        let has = |name: &str| {
+            r.construction
+                .objects
+                .iter()
+                .any(|o| o.label.as_deref() == Some(name))
+        };
+        assert!(has("loc") && has("env"), "{:?}", r.report.diagnostics);
+        assert_eq!(r.report.skipped, 0, "{:?}", r.report.diagnostics);
     }
 
     #[test]

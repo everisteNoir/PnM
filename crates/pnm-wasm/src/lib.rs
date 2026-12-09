@@ -305,6 +305,14 @@ impl PnmEngine {
         self.create(|c| c.add_ellipse(oid(f1), oid(f2), oid(through)))
     }
 
+    pub fn add_locus(&mut self, tracer: u32, mover: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_locus(oid(tracer), oid(mover)))
+    }
+
+    pub fn add_envelope(&mut self, path: u32, mover: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_envelope(oid(path), oid(mover)))
+    }
+
     pub fn add_hyperbola(&mut self, f1: u32, f2: u32, through: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_hyperbola(oid(f1), oid(f2), oid(through)))
     }

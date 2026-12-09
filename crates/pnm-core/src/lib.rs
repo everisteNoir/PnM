@@ -251,6 +251,16 @@ pub enum ObjectKind {
         f2: ObjectId,
         through: ObjectId,
     },
+    /// The path of `tracer` while the point `mover` (a point on a curve) runs once along its curve.
+    Locus {
+        tracer: ObjectId,
+        mover: ObjectId,
+    },
+    /// The envelope of the family of lines or circles `path` as the point `mover` runs along its curve.
+    Envelope {
+        path: ObjectId,
+        mover: ObjectId,
+    },
     /// The conic through five points.
     ConicFive {
         points: Vec<ObjectId>,
@@ -334,6 +344,8 @@ impl ObjectKind {
             Self::CircleThroughThree { a, b, c } => vec![*a, *b, *c],
             Self::Polygon { vertices } => vertices.clone(),
             Self::PointOn { curve, .. } => vec![*curve],
+            Self::Locus { tracer, mover } => vec![*tracer, *mover],
+            Self::Envelope { path, mover } => vec![*path, *mover],
             Self::Arc { center, start, end } | Self::Sector { center, start, end } => {
                 vec![*center, *start, *end]
             }
@@ -1089,6 +1101,49 @@ impl Construction {
         self.add_two_focus_conic(f1, f2, through, false)
     }
 
+    /// The path of the point `tracer` as `mover` (a point on a curve) goes round its curve.
+    pub fn add_locus(
+        &mut self,
+        tracer: ObjectId,
+        mover: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.defined_point(tracer)?;
+        if !matches!(
+            self.get(mover).map(|o| &o.kind),
+            Some(ObjectKind::PointOn { .. })
+        ) {
+            return Err(GeometryError::ExpectedPoint(mover));
+        }
+        if tracer == mover {
+            return Err(GeometryError::InvalidProject(
+                "a locus needs a traced point other than the moving point".into(),
+            ));
+        }
+        self.push_object(ObjectKind::Locus { tracer, mover })
+    }
+
+    /// The envelope of the lines or circles `path` as `mover` goes round its curve.
+    pub fn add_envelope(
+        &mut self,
+        path: ObjectId,
+        mover: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        let kind = &self
+            .get(path)
+            .ok_or(GeometryError::UnknownObject(path))?
+            .kind;
+        if !(kind.is_straight() || kind.is_circle()) {
+            return Err(GeometryError::ExpectedCurve(path));
+        }
+        if !matches!(
+            self.get(mover).map(|o| &o.kind),
+            Some(ObjectKind::PointOn { .. })
+        ) {
+            return Err(GeometryError::ExpectedPoint(mover));
+        }
+        self.push_object(ObjectKind::Envelope { path, mover })
+    }
+
     /// Hyperbola with foci `f1`, `f2` through `through`.
     pub fn add_hyperbola(
         &mut self,
@@ -1194,8 +1249,109 @@ impl Construction {
         }
     }
 
+    /// Outlines of loci and envelopes: the construction is replayed with the moving point at many
+    /// places along its curve. Pieces are separated by a NaN point.
+    fn trace_geometries(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
+        const SAMPLES: usize = 240;
+        let mut out = BTreeMap::new();
+        let wanted: Vec<&GeometryObject> = self
+            .objects
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o.kind,
+                    ObjectKind::Locus { .. } | ObjectKind::Envelope { .. }
+                )
+            })
+            .collect();
+        if wanted.is_empty() {
+            return out;
+        }
+        let nan = Vec2::new(f64::NAN, f64::NAN);
+        for object in wanted {
+            let (subject, mover) = match &object.kind {
+                ObjectKind::Locus { tracer, mover } => (*tracer, *mover),
+                ObjectKind::Envelope { path, mover } => (*path, *mover),
+                _ => continue,
+            };
+            let Some(mover_index) = self.objects.iter().position(|o| o.id == mover) else {
+                continue;
+            };
+            let ObjectKind::PointOn { curve, parameter } = self.objects[mover_index].kind else {
+                continue;
+            };
+            let base_positions = self.positions();
+            let base_index: HashMap<ObjectId, &GeometryObject> =
+                self.objects.iter().map(|o| (o.id, o)).collect();
+            let (lo, hi) = match curve_of(&base_index, curve, &base_positions) {
+                Some(Curve::Circle { .. }) => (0.0, std::f64::consts::TAU),
+                Some(Curve::Straight { min, max, .. }) => (
+                    if min.is_finite() {
+                        min
+                    } else {
+                        parameter - 10.0
+                    },
+                    if max.is_finite() {
+                        max
+                    } else {
+                        parameter + 10.0
+                    },
+                ),
+                Some(Curve::Conic(c)) => match c.kind {
+                    conic::ConicKind::Ellipse => (0.0, std::f64::consts::TAU),
+                    _ => (-5.0, 5.0),
+                },
+                None => continue,
+            };
+            let mut work = self.clone();
+            let mut points: Vec<Vec2> = Vec::new();
+            // Envelopes compare each family member with the next one.
+            let mut previous: Option<Curve> = None;
+            let mut branch: [Vec<Vec2>; 2] = [Vec::new(), Vec::new()];
+            for i in 0..=SAMPLES {
+                let t = lo + (hi - lo) * i as f64 / SAMPLES as f64;
+                work.objects[mover_index].kind = ObjectKind::PointOn {
+                    curve,
+                    parameter: t,
+                };
+                let positions = work.positions();
+                let index: HashMap<ObjectId, &GeometryObject> =
+                    work.objects.iter().map(|o| (o.id, o)).collect();
+                match &object.kind {
+                    ObjectKind::Locus { .. } => {
+                        points.push(positions.get(&subject).copied().unwrap_or(nan));
+                    }
+                    _ => {
+                        let now = curve_of(&index, subject, &positions);
+                        if let (Some(a), Some(b)) = (previous, now) {
+                            match family_touch(a, b) {
+                                Touch::One(p) => points.push(p),
+                                Touch::Two(p, q) => {
+                                    for (k, r) in [p, q].into_iter().enumerate() {
+                                        branch[k].push(r);
+                                    }
+                                }
+                                Touch::None => points.push(nan),
+                            }
+                        }
+                        previous = now;
+                    }
+                }
+            }
+            if !branch[0].is_empty() {
+                points.extend(branch[0].iter().copied());
+                points.push(nan);
+                points.extend(branch[1].iter().copied());
+            }
+            // A closed family closes its curve.
+            out.insert(object.id, points);
+        }
+        out
+    }
+
     /// Outline of every conic that is currently defined, as a polyline.
     pub fn conic_geometries(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
+        let mut traces = self.trace_geometries();
         let positions = self.positions();
         let index: HashMap<ObjectId, &GeometryObject> = self
             .objects
@@ -1208,6 +1364,7 @@ impl Construction {
                 Curve::Conic(c) => Some((object.id, c.samples())),
                 _ => None,
             })
+            .chain(std::mem::take(&mut traces))
             .collect()
     }
 
@@ -1975,6 +2132,20 @@ impl Construction {
                         _,
                     )
                     | (ObjectKind::Reflect { .. }, 1) => {}
+                    (ObjectKind::Locus { .. }, 0) if !kind.is_point() => {
+                        return Err(GeometryError::ExpectedPoint(dependency));
+                    }
+                    (ObjectKind::Envelope { .. }, 0)
+                        if !(kind.is_straight() || kind.is_circle()) =>
+                    {
+                        return Err(GeometryError::ExpectedCurve(dependency));
+                    }
+                    (ObjectKind::Locus { .. } | ObjectKind::Envelope { .. }, 1)
+                        if !matches!(kind, ObjectKind::PointOn { .. }) =>
+                    {
+                        return Err(GeometryError::ExpectedPoint(dependency));
+                    }
+                    (ObjectKind::Locus { .. } | ObjectKind::Envelope { .. }, _) => {}
                     (ObjectKind::PointOn { .. }, _) if !kind.is_curve() => {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
@@ -2137,6 +2308,14 @@ impl Construction {
                         return Err(GeometryError::InvalidIntersectionIndex);
                     }
                 }
+                ObjectKind::Locus { tracer, mover } => {
+                    if tracer == mover {
+                        return Err(GeometryError::InvalidProject(
+                            "a locus needs a traced point other than the moving point".into(),
+                        ));
+                    }
+                }
+                ObjectKind::Envelope { .. } => {}
             }
         }
         Ok(())
@@ -2351,6 +2530,69 @@ fn project_parameter(curve: Curve, near: Vec2) -> Option<f64> {
         Curve::Conic(c) => c.nearest_param(near),
     };
     parameter.is_finite().then_some(parameter)
+}
+
+enum Touch {
+    None,
+    One(Vec2),
+    Two(Vec2, Vec2),
+}
+
+/// Where two neighbouring members of a family of curves meet: the envelope passes through it.
+fn family_touch(a: Curve, b: Curve) -> Touch {
+    match (a, b) {
+        (
+            Curve::Straight {
+                origin: oa,
+                direction: da,
+                ..
+            },
+            Curve::Straight {
+                origin: ob,
+                direction: db,
+                ..
+            },
+        ) => {
+            let cross = da.x * db.y - da.y * db.x;
+            if cross.abs() < 1e-12 * (da.length() * db.length()).max(1e-300) {
+                return Touch::None;
+            }
+            let w = ob - oa;
+            let t = (w.x * db.y - w.y * db.x) / cross;
+            let p = oa + da * t;
+            if p.x.is_finite() && p.y.is_finite() {
+                Touch::One(p)
+            } else {
+                Touch::None
+            }
+        }
+        (
+            Curve::Circle {
+                center: c0,
+                radius: r0,
+            },
+            Curve::Circle {
+                center: c1,
+                radius: r1,
+            },
+        ) => {
+            let d = (c1 - c0).length();
+            if d < 1e-12 || d > r0 + r1 || d < (r0 - r1).abs() {
+                return Touch::None;
+            }
+            let x = (d * d + r0 * r0 - r1 * r1) / (2.0 * d);
+            let h2 = r0 * r0 - x * x;
+            if h2 < 0.0 {
+                return Touch::None;
+            }
+            let h = h2.sqrt();
+            let e = (c1 - c0) * (1.0 / d);
+            let base = c0 + e * x;
+            let n = Vec2::new(-e.y, e.x);
+            Touch::Two(base + n * h, base - n * h)
+        }
+        _ => Touch::None,
+    }
 }
 
 fn ensure_distinct(ids: &[ObjectId]) -> Result<(), GeometryError> {
@@ -2661,6 +2903,38 @@ fn rotate(direction: Vec2, quarter_turns: u32) -> Option<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locus_and_envelope_follow_the_moving_point() {
+        let mut c = Construction::new();
+        let o = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let r = c.add_point(Vec2::new(5.0, 0.0)).unwrap();
+        let circle = c.add_circle(o, r).unwrap();
+        let d = c.add_point_on(circle, Vec2::new(0.0, 5.0)).unwrap();
+        let f = c.add_point(Vec2::new(2.0, 0.0)).unwrap();
+        // The midpoint of a fixed point and the moving one runs on a circle of half the radius.
+        let m = c.add_midpoint(f, d).unwrap();
+        let locus = c.add_locus(m, d).unwrap();
+        // The perpendicular bisector of F and D envelops the ellipse with foci O, F and major axis 5.
+        let bisector = c.add_perpendicular_bisector(f, d).unwrap();
+        let envelope = c.add_envelope(bisector, d).unwrap();
+        let shapes = c.conic_geometries();
+        let run = &shapes[&locus];
+        assert!(run.len() > 200);
+        for p in run.iter().filter(|p| p.x.is_finite()) {
+            let centre = Vec2::new(1.0, 0.0);
+            assert!(((*p - centre).length() - 2.5).abs() < 1e-9);
+        }
+        let run = &shapes[&envelope];
+        let points: Vec<_> = run.iter().filter(|p| p.x.is_finite()).collect();
+        assert!(points.len() > 200);
+        for p in points {
+            let sum = (*p - Vec2::new(0.0, 0.0)).length() + (*p - Vec2::new(2.0, 0.0)).length();
+            assert!((sum - 5.0).abs() < 0.02, "sum of distances {sum}");
+        }
+        // Deleting the moving point removes both.
+        assert!(c.add_locus(d, d).is_err());
+    }
 
     #[test]
     fn creates_points_with_stable_incrementing_ids() {

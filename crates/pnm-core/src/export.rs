@@ -207,7 +207,9 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
             }
             ObjectKind::Ellipse { .. }
             | ObjectKind::Hyperbola { .. }
-            | ObjectKind::Parabola { .. } => {
+            | ObjectKind::Parabola { .. }
+            | ObjectKind::Locus { .. }
+            | ObjectKind::Envelope { .. } => {
                 if let Some(run) = conics.get(&object.id) {
                     // Open branches run off to infinity: keep what lies within a generous margin of the frame.
                     let (w, h) = (max.x - min.x, max.y - min.y);
