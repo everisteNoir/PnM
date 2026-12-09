@@ -344,3 +344,35 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .tag3d { opacity: .55; }
 .zchip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--subtle); }
 .zchip input { width: 48px; padding: 3px 5px; color: #fff; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; font: inherit; }
+
+/* ---- Touch and small screens ---- */
+html, body { overscroll-behavior: none; }
+.finish-chip { position: absolute; left: 50%; translate: -50% 0; bottom: 84px; z-index: 9; display: flex; gap: 6px; padding: 5px; border-radius: 999px; }
+.finish-chip button { min-height: 40px; padding: 0 18px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .08); font: inherit; font-size: 13px; }
+.finish-chip button:first-child:not(:last-child) { color: #000; background: #fff; }
+.zoom-pill button.on { background: rgba(255, 255, 255, .12); }
+@media (pointer: coarse) {
+  .dock-button { width: 46px; height: 46px; }
+  .zoom-pill { height: 48px; }
+  .zoom-pill button { width: 40px; height: 40px; }
+  .flyout-item { min-height: 46px; }
+  .glass-button { width: 44px; height: 44px; }
+  .tool-group.multi .dock-button::after { border-width: 0 0 7px 7px; right: 5px; bottom: 5px; }
+}
+@media (max-width: 760px) {
+  .hud { top: max(10px, env(safe-area-inset-top)); }
+  /* The dock wraps instead of overflowing, so every tool stays reachable. */
+  .dock { height: auto; max-width: calc(100vw - 20px); flex-wrap: wrap; justify-content: center; padding: 4px; row-gap: 2px; top: calc(max(10px, env(safe-area-inset-top)) + 54px); }
+  .tool-group { position: static; }
+  .flyout { left: 0; right: 0; translate: none; min-width: 0; top: calc(100% + 8px); }
+  .zoom-pill { bottom: max(12px, env(safe-area-inset-bottom)); left: max(10px, env(safe-area-inset-left)); }
+  .finish-chip { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px); }
+  .hint { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); max-width: calc(100vw - 24px); }
+  .hint3d { max-width: calc(100% - 24px); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); }
+  /* The object list is a sheet over the lower half so the canvas stays in view. */
+  .inspector { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 46vh; border-radius: 20px 20px 16px 16px; transform: translateY(40px); }
+  .inspector.inspector-open { transform: none; }
+  .params { left: 8px; right: 8px; width: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 100px); }
+  .present { width: calc(100vw - 20px); min-width: 0; right: 10px; bottom: 70px; }
+  .view3d-bar { top: auto; }
+}

@@ -32,6 +32,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (parameters).
 - **Constraints** solved live while dragging, with explanations for under- and over-constrained constructions; smart snapping to objects and the grid.
 - **3D view** (GeoGebra-style): points, lines, planes, spheres, circles, polygons, cubes, pyramids, prisms and intersections; drag a point across the Oxy plane, click it again to move it along Oz, and it snaps onto nearby planes. The 2D construction appears on the Oxy plane and can be dragged from there. 2D and 3D share one toolbar, one bottom-left view pill and one undo timeline.
+- **Move tool and touch:** one Move tool drags points and pans the canvas; *Select area* (or Shift-drag) draws a selection box. Pinch and two-finger gestures work in 2D and 3D, the dock wraps on phones, and a long press opens a tool group.
 - **Infinite feel:** lines, grids and curves dissolve towards the edges of the view instead of stopping; 3D lines are cut to the screen so they never end short.
 - **Animation:** objects draw themselves in and fade out when deleted or hidden, grid and axes toggles animate, and 2D/3D switch with a cross-fade.
 - **Presentation mode:** a document-level timeline with steps (show, hide, highlight, camera, pause, captions) and deterministic playback.

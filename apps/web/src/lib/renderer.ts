@@ -588,10 +588,12 @@ function traceCurve(
     if (length <= Number.EPSILON) return;
     const ax = cx + straight.origin.x * scale;
     const ay = cy - straight.origin.y * scale;
-    // Unbounded ends are clipped well outside the canvas.
-    const extent = (Math.hypot(width, height) * 1.5) / length;
-    const t0 = Math.max(straight.min, -extent);
-    const t1 = Math.min(straight.max, extent);
+    // Unbounded ends run to just beyond the canvas edge, wherever the origin is.
+    const span = clipToCanvas(ax, ay, dx, dy, width, height, 60);
+    if (!span) return;
+    const t0 = Math.max(straight.min, span[0]);
+    const t1 = Math.min(straight.max, span[1]);
+    if (t0 > t1) return;
     // Segments and rays grow from the first point toward the second; a line grows out of
     // the span between its two points toward both ends.
     const bothWays = !Number.isFinite(straight.min) && !Number.isFinite(straight.max);
@@ -601,8 +603,6 @@ function traceCurve(
     const y0 = ay + dy * lo;
     const x1 = ax + dx * hi;
     const y1 = ay + dy * hi;
-    // Cull strokes that lie wholly beyond one edge of the viewport.
-    if ((x0 < -12 && x1 < -12) || (y0 < -12 && y1 < -12) || (x0 > width + 12 && x1 > width + 12) || (y0 > height + 12 && y1 > height + 12)) return;
     context.moveTo(x0, y0);
     context.lineTo(x1, y1);
     if (animating && tips) { tips.push(x1, y1); if (bothWays) tips.push(x0, y0); }
@@ -712,14 +712,26 @@ function drawPreview(context: CanvasRenderingContext2D, preview: Preview, width:
   if (preview.kind === 'circle') {
     context.arc(a.x, a.y, length, 0, Math.PI * 2);
   } else {
-    const far = (Math.hypot(width, height) * 2) / length;
-    const t0 = preview.kind === 'line' ? -far : 0;
-    const t1 = preview.kind === 'segment' ? 1 : far;
+    const span = clipToCanvas(a.x, a.y, dx, dy, width, height, 60) ?? [0, 0];
+    const t0 = preview.kind === 'line' ? span[0] : 0;
+    const t1 = preview.kind === 'segment' ? 1 : Math.max(0, span[1]);
     context.moveTo(a.x + dx * t0, a.y + dy * t0);
     context.lineTo(a.x + dx * t1, a.y + dy * t1);
   }
   context.stroke();
   context.restore();
+}
+
+/** The parameter range over which the line `(x + dx·t, y + dy·t)` lies inside the canvas grown by `margin`; null if it misses it. */
+function clipToCanvas(x: number, y: number, dx: number, dy: number, width: number, height: number, margin: number): [number, number] | null {
+  let t0 = -Infinity;
+  let t1 = Infinity;
+  for (const [p, q] of [[-dx, x + margin], [dx, width + margin - x], [-dy, y + margin], [dy, height + margin - y]]) {
+    if (Math.abs(p) < 1e-12) { if (q < 0) return null; continue; }
+    const r = q / p;
+    if (p < 0) t0 = Math.max(t0, r); else t1 = Math.min(t1, r);
+  }
+  return t0 <= t1 ? [t0, t1] : null;
 }
 
 /** Expanding rings that mark where something was just created. */

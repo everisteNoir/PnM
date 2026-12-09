@@ -64,15 +64,44 @@ export class Viewer3D {
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
     let tool = false;
+    // Fingers on the canvas: a second one turns the press into pinch-zoom plus orbit about their midpoint.
+    const fingers = new Map<number, { x: number; y: number }>();
+    let pinch: { dist: number; x: number; y: number } | null = null;
+    const pair = () => {
+      const [a, b] = [...fingers.values()];
+      return { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
     const down = (e: PointerEvent) => {
       const { x, y } = local(e);
       this.spin = false;
       canvas.setPointerCapture(e.pointerId);
+      if (e.pointerType === 'touch') {
+        fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (fingers.size >= 2) {
+          if (tool) this.handler?.up?.(e, x, y);
+          tool = false;
+          this.dragging = null;
+          pinch = pair();
+          return;
+        }
+      }
       tool = e.button === 0 && !!this.handler?.down?.(e, x, y);
       if (!tool) this.dragging = { x: e.clientX, y: e.clientY };
     };
     const move = (e: PointerEvent) => {
       const { x, y } = local(e);
+      const held = fingers.get(e.pointerId);
+      if (held && pinch && fingers.size >= 2) {
+        held.x = e.clientX;
+        held.y = e.clientY;
+        const now = pair();
+        this.zoomBy(now.dist / pinch.dist);
+        this.camera.yaw -= (now.x - pinch.x) * 0.008;
+        this.camera.pitch = Math.max(-1.5, Math.min(1.5, this.camera.pitch + (now.y - pinch.y) * 0.008));
+        pinch = now;
+        this.kick();
+        return;
+      }
       if (tool) { this.handler?.move?.(e, x, y); return; }
       if (!this.dragging) { this.handler?.move?.(e, x, y); return; }
       this.camera.yaw -= (e.clientX - this.dragging.x) * 0.008;
@@ -82,6 +111,8 @@ export class Viewer3D {
     };
     const up = (e: PointerEvent) => {
       const { x, y } = local(e);
+      fingers.delete(e.pointerId);
+      if (pinch) { if (fingers.size < 2) pinch = null; return; }
       if (tool) this.handler?.up?.(e, x, y);
       tool = false;
       this.dragging = null;

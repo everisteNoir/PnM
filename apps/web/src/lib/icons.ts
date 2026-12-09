@@ -3,6 +3,7 @@ const dot = (x: number, y: number, r = 1.9) => `<circle cx="${x}" cy="${y}" r="$
 
 export const ICONS: Record<string, string> = {
   select: '<path d="M6 3.5l12 7-5.4 1.6L10 17.6z" stroke-linejoin="round"/>',
+  boxselect: '<rect x="4" y="5" width="16" height="14" rx="1.5" stroke-dasharray="3 2.5"/>',
   pan: '<path d="M12 3v18M3 12h18M12 3l-2.4 2.4M12 3l2.4 2.4M12 21l-2.4-2.4M12 21l2.4-2.4M3 12l2.4-2.4M3 12l2.4 2.4M21 12l-2.4-2.4M21 12l-2.4 2.4"/>',
   point: `<circle cx="12" cy="12" r="7.5" opacity=".35"/>${dot(12, 12, 2.8)}`,
   midpoint: `<path d="M4 18L20 6"/>${dot(4, 18, 1.5)}${dot(20, 6, 1.5)}${dot(12, 12, 2.6)}`,

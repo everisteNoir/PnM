@@ -28,10 +28,9 @@
   let marqueeIds: number[] = [];
   let marquee: { x0: number; y0: number; x1: number; y1: number } | null = null;
   let tool: Tool = 'select';
-  type DockItem = Tool | 'pan';
+  type DockItem = Tool;
   const TOOL_META: { id: DockItem; label: string; shortcut: string }[] = [
-    { id: 'select', label: 'Select', shortcut: 'V' },
-    { id: 'pan', label: 'Pan', shortcut: 'H' },
+    { id: 'select', label: 'Move', shortcut: 'V' },
     { id: 'point', label: 'Point', shortcut: 'P' },
     { id: 'midpoint', label: 'Midpoint', shortcut: 'M' },
     { id: 'intersection', label: 'Intersect', shortcut: 'X' },
@@ -91,7 +90,7 @@
   };
   // GeoGebra-style families: one dock button per family, the others live in its flyout.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
-    { id: 'move', label: 'Move', tools: ['select', 'pan'] },
+    { id: 'move', label: 'Move', tools: ['select'] },
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'intersection'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray', 'vector'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle'] },
@@ -115,8 +114,8 @@
   const labelOf = (id: DockItem, view: string) => (view === '3d' ? LABELS_3D[id] ?? toolMeta(id).label : toolMeta(id).label);
   const iconOf = (id: DockItem, view: string) => (view === '3d' && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
   const groupOf = (id: DockItem) => TOOL_GROUPS.find((group) => group.tools.includes(id))!;
-  const isActive = (id: DockItem) => (id === 'pan' ? panMode : tool === id && !panMode);
-  $: activeGroupId = groupOf(panMode ? 'pan' : tool).id;
+  const isActive = (id: DockItem) => tool === id;
+  $: activeGroupId = groupOf(tool).id;
   let anchorId: number | null = null;
   let draggingId: number | null = null;
   let canUndo = false;
@@ -144,7 +143,11 @@
   /** A benchmark scene must never overwrite the user's saved draft. */
   let benchmarking = false;
   let lastFrame = 0;
-  let panMode = false;
+  /** Select-area mode: the next drag on empty canvas draws a box instead of moving the view. */
+  let boxSelect = false;
+  /** Fingers currently on the 2D canvas, for pinch and two-finger pan. */
+  const touches = new Map<number, { x: number; y: number }>();
+  let gesture: { dist: number; x: number; y: number } | null = null;
   let spacePressed = false;
   /** A free point pressed while a construction tool is active: a drag moves it, a plain click runs the tool. */
   let pendingDrag: { id: number; x: number; y: number; world: Vec2 } | null = null;
@@ -238,12 +241,11 @@
       if (key === 'escape') {
         openGroup = null; menuOpen = false;
         if (anchorId !== null || picked.length) { resetPicks(); cursorWorld = null; status = 'Cancelled'; redraw(); }
-        else if (tool !== 'select' || panMode) setTool('select');
+        else if (tool !== 'select') setTool('select');
         else { selectedId = null; marqueeIds = []; redraw(); }
       } else if (event.shiftKey && key === 'g') toggleGrid();
       else if (event.shiftKey && key === 'a') toggleAxes();
       else if (key === 'v') setTool('select');
-      else if (key === 'h') activate('pan');
       else if (key === 'p') setTool('point');
       else if (key === 'l') setTool('line');
       else if (key === 'c') setTool('circle');
@@ -965,15 +967,23 @@
 
   /** Dock click: tools switch tool, Pan switches to hand mode. */
   function activate(item: DockItem): void {
-    if (item !== 'pan') { setTool(item); return; }
-    panMode = true;
-    anchorId = null;
-    groupTool = { ...groupTool, move: 'pan' };
-    openGroup = null;
-    status = 'Drag to move the canvas';
+    setTool(item);
   }
 
+  let pressTimer: ReturnType<typeof setTimeout> | undefined;
+  let longPressed = false;
+  /** A finger held on a grouped tool opens its flyout, since touch has no right click. */
+  function dockDown(group: { id: string; tools: DockItem[] }, event: PointerEvent): void {
+    longPressed = false;
+    if (event.pointerType !== 'touch' || group.tools.length < 2) return;
+    pressTimer = setTimeout(() => { longPressed = true; openGroup = group.id; }, 450);
+  }
+  function dockRelease(): void { clearTimeout(pressTimer); }
+
+  function cancelPicks(): void { resetPicks(); cursorWorld = null; status = 'Cancelled'; redraw(); }
+
   function dockClick(group: { id: string; tools: DockItem[] }): void {
+    if (longPressed) { longPressed = false; return; }
     const current = groupTool[group.id];
     if (isActive(current) && group.tools.length > 1) openGroup = openGroup === group.id ? null : group.id;
     else activate(current);
@@ -984,18 +994,17 @@
       tool = next;
       groupTool = { ...groupTool, [groupOf(next).id]: next };
       openGroup = null;
-      panMode = false;
       status = space3d?.useTool(next) ?? '';
       return;
     }
     tool = next;
     groupTool = { ...groupTool, [groupOf(next).id]: next };
     openGroup = null;
-    panMode = false;
+    boxSelect = false;
     resetPicks();
     cursorWorld = null;
     status = next === 'select'
-      ? 'Select or drag a point'
+      ? 'Drag a point, or drag the canvas to move it'
       : next === 'point'
         ? 'Click the canvas to create a point'
         : next === 'function'
@@ -1037,7 +1046,20 @@
     if (!engine || !ready) return;
     const position = pointerPosition(event);
     if (!position) return;
-    if (panMode || spacePressed || event.button === 1) {
+    if (event.pointerType === 'touch') {
+      touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (touches.size >= 2) {
+        // A second finger turns the press into a view gesture: drop whatever the first one began.
+        pendingDrag = null;
+        marquee = null;
+        panStart = null;
+        finishPointer();
+        const [a, b] = [...touches.values()];
+        gesture = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        return;
+      }
+    }
+    if (spacePressed || event.button === 1) {
       viewTarget = null;
       panStart = { x: event.clientX, y: event.clientY, viewX: view.x, viewY: view.y };
       canvas.setPointerCapture(event.pointerId);
@@ -1045,10 +1067,11 @@
       event.preventDefault();
       return;
     }
-    const pointId = hitTestPoint(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 12, view);
+    const finger = event.pointerType === 'touch';
+    const pointId = hitTestPoint(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 22 : 12, view);
 
     if (tool === 'select') {
-      const hit = pointId ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+      const hit = pointId ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view);
       const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
       if (hitObject && hitObject.kind.type === 'point') {
         selectedId = hit;
@@ -1064,9 +1087,16 @@
         selectedId = null;
         draggingId = null;
         marqueeIds = [];
-        marquee = { x0: position.x, y0: position.y, x1: position.x, y1: position.y };
         canvas.setPointerCapture(event.pointerId);
-        status = 'Drag to select several objects';
+        if (boxSelect || event.shiftKey) {
+          marquee = { x0: position.x, y0: position.y, x1: position.x, y1: position.y };
+          status = 'Drag to select several objects';
+        } else {
+          viewTarget = null;
+          panStart = { x: event.clientX, y: event.clientY, viewX: view.x, viewY: view.y };
+          canvas.classList.add('is-panning');
+          status = 'Drag to move the canvas';
+        }
       }
       if (hitObject) marqueeIds = [];
       redraw();
@@ -1192,7 +1222,37 @@
     return created[created.length - 1];
   }
 
+  function toggleBoxSelect(): void {
+    const next = !boxSelect;
+    if (tool !== 'select') setTool('select');
+    boxSelect = next;
+    status = next ? 'Drag on the canvas to select several objects' : '';
+  }
+
+  /** Two fingers: the midpoint pans, the spread zooms about it. */
+  function moveGesture(event: PointerEvent): void {
+    const held = touches.get(event.pointerId);
+    if (!held || !gesture) return;
+    held.x = event.clientX;
+    held.y = event.clientY;
+    const [a, b] = [...touches.values()];
+    if (!b) return;
+    const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const rect = canvas.getBoundingClientRect();
+    const zoom = Math.min(4, Math.max(0.25, view.zoom * (dist / gesture.dist)));
+    const f = zoom / view.zoom;
+    const px = mx - rect.left - rect.width / 2;
+    const py = my - rect.top - rect.height / 2;
+    viewTarget = null;
+    view = { x: px - (px - view.x) * f + (mx - gesture.x), y: py - (py - view.y) * f + (my - gesture.y), zoom };
+    gesture = { dist, x: mx, y: my };
+    kick();
+  }
+
   function handlePointerMove(event: PointerEvent): void {
+    if (touches.size >= 2) { moveGesture(event); return; }
     trackCursor(event);
     if (pendingDrag && engine) {
       if (Math.hypot(event.clientX - canvas.getBoundingClientRect().left - pendingDrag.x, event.clientY - canvas.getBoundingClientRect().top - pendingDrag.y) < 5) return;
@@ -1253,6 +1313,12 @@
     return picked;
   }
 
+  function endPointer(event: PointerEvent): void {
+    touches.delete(event.pointerId);
+    if (gesture) { if (touches.size < 2) gesture = null; return; }
+    finishPointer();
+  }
+
   function finishPointer(): void {
     if (pendingDrag) {
       const click = pendingDrag;
@@ -1268,6 +1334,7 @@
       } else {
         status = 'Nothing at this location';
       }
+      boxSelect = false;
       redraw();
     }
     const wasDragging = draggingId !== null;
@@ -1704,17 +1771,16 @@
     <canvas bind:this={cosmosCanvas} class="cosmos" aria-hidden="true"></canvas>
     <canvas
       bind:this={canvas}
-      class:pan-active={panMode}
-      class:hovering={hoverId !== null && tool === 'select' && !panMode}
+      class:hovering={hoverId !== null && tool === 'select'}
       class="geometry-canvas"
       aria-label="Geometry construction canvas"
       onpointerdown={handlePointerDown}
       onpointermove={handlePointerMove}
-      onpointerup={finishPointer}
-      onpointercancel={finishPointer}
+      onpointerup={endPointer}
+      onpointercancel={endPointer}
       onpointerleave={() => { if (hoverId !== null || cursorWorld) { hoverId = null; cursorWorld = null; redraw(); } }}
       onwheel={handleWheel}
-      onlostpointercapture={finishPointer}
+      onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
     <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
@@ -1782,6 +1848,7 @@
     <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
     <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}>+</button>
     <i></i>
+    {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
     <button class:on={showGrid} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
     {#if mode === '2d'}<button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>{/if}
@@ -1828,6 +1895,13 @@
       </ol>
     </aside>
     {#if presentCaption}<p class="caption">{presentCaption}</p>{/if}
+  {/if}
+
+  {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
+    <div class="finish-chip glass">
+      {#if tool === 'polygon' && picked.length >= 3}<button onclick={finishMulti}>Done</button>{/if}
+      <button onclick={cancelPicks}>Cancel</button>
+    </div>
   {/if}
 
   <div class="hint" aria-live="polite">
@@ -1893,6 +1967,10 @@
           aria-label={labelOf(current.id, mode)}
           aria-pressed={activeGroupId === group.id}
           data-tip={`${labelOf(current.id, mode)} · ${current.shortcut}`}
+          onpointerdown={(event) => dockDown(group, event)}
+          onpointerup={dockRelease}
+          onpointercancel={dockRelease}
+          onpointerleave={dockRelease}
           onclick={() => dockClick(group)}
           oncontextmenu={(event) => { if (group.tools.length > 1) { event.preventDefault(); openGroup = openGroup === group.id ? null : group.id; } }}
         >
