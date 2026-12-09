@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pnm-core", "crates/pnm-wasm"]
+members = ["crates/pnm-core", "crates/pnm-import", "crates/pnm-wasm"]
 exclude = ["src-tauri"]
 default-members = ["crates/pnm-core"]
 resolver = "2"

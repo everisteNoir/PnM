@@ -1,0 +1,574 @@
+#![allow(clippy::needless_range_loop)]
+//! A small, deterministic geometric constraint solver.
+//!
+//! Constraints act on **free points** only. Solving moves those points (Levenberg–Marquardt with
+//! central finite differences, fixed iteration limits, no randomness) to the nearest configuration
+//! that satisfies every constraint, and then *explains* the outcome from the rank of the Jacobian:
+//!
+//! * `Inconsistent` – no configuration satisfies all constraints; nothing is moved.
+//! * `OverConstrained` – consistent, but some constraints are redundant.
+//! * `UnderConstrained` – consistent; the listed degrees of freedom remain.
+//! * `FullyConstrained` – consistent and rigid (no freedom left).
+//!
+//! Degrees of freedom count every coordinate of the constrained points, including rigid motion
+//! of the whole figure, so a single distance between two points reports 3 remaining.
+
+use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Most constraints in one document.
+pub const MAX_CONSTRAINTS: usize = 2_000;
+const MAX_ITERATIONS: usize = 200;
+/// A constraint is satisfied when its residual is below this.
+pub const SOLVE_TOLERANCE: f64 = 1e-7;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Constraint {
+    /// Pins a point to coordinates.
+    Fixed { point: ObjectId, x: f64, y: f64 },
+    /// `a` and `b` have the same y.
+    Horizontal { a: ObjectId, b: ObjectId },
+    /// `a` and `b` have the same x.
+    Vertical { a: ObjectId, b: ObjectId },
+    /// The distance between `a` and `b` equals `value`.
+    Distance {
+        a: ObjectId,
+        b: ObjectId,
+        value: f64,
+    },
+    /// Segment `a`-`b` is parallel to segment `c`-`d`.
+    Parallel {
+        a: ObjectId,
+        b: ObjectId,
+        c: ObjectId,
+        d: ObjectId,
+    },
+    /// Segment `a`-`b` is perpendicular to segment `c`-`d`.
+    Perpendicular {
+        a: ObjectId,
+        b: ObjectId,
+        c: ObjectId,
+        d: ObjectId,
+    },
+    /// Segments `a`-`b` and `c`-`d` have equal length.
+    EqualLength {
+        a: ObjectId,
+        b: ObjectId,
+        c: ObjectId,
+        d: ObjectId,
+    },
+}
+
+impl Constraint {
+    pub fn points(&self) -> Vec<ObjectId> {
+        match self {
+            Self::Fixed { point, .. } => vec![*point],
+            Self::Horizontal { a, b } | Self::Vertical { a, b } | Self::Distance { a, b, .. } => {
+                vec![*a, *b]
+            }
+            Self::Parallel { a, b, c, d }
+            | Self::Perpendicular { a, b, c, d }
+            | Self::EqualLength { a, b, c, d } => {
+                vec![*a, *b, *c, *d]
+            }
+        }
+    }
+
+    /// Short human description, used in explanations.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Fixed { point, x, y } => format!("P{point} fixed at ({x}, {y})"),
+            Self::Horizontal { a, b } => format!("P{a}–P{b} horizontal"),
+            Self::Vertical { a, b } => format!("P{a}–P{b} vertical"),
+            Self::Distance { a, b, value } => format!("|P{a}P{b}| = {value}"),
+            Self::Parallel { a, b, c, d } => format!("P{a}P{b} ∥ P{c}P{d}"),
+            Self::Perpendicular { a, b, c, d } => format!("P{a}P{b} ⊥ P{c}P{d}"),
+            Self::EqualLength { a, b, c, d } => format!("|P{a}P{b}| = |P{c}P{d}|"),
+        }
+    }
+
+    pub fn validate(&self, construction: &Construction) -> Result<(), GeometryError> {
+        for id in self.points() {
+            match construction.get(id).map(|o| &o.kind) {
+                Some(ObjectKind::Point { .. }) => {}
+                Some(_) => return Err(GeometryError::ExpectedPoint(id)),
+                None => return Err(GeometryError::UnknownObject(id)),
+            }
+        }
+        let distinct = |ids: &[ObjectId]| {
+            ids.iter().collect::<std::collections::BTreeSet<_>>().len() == ids.len()
+        };
+        let pts = self.points();
+        let ok = match self {
+            Self::Fixed { x, y, .. } => Vec2::new(*x, *y).is_valid(),
+            Self::Distance { value, .. } => {
+                value.is_finite() && *value > 0.0 && *value <= crate::MAX_ABS_COORDINATE
+            }
+            // Two segments may share an endpoint (a polygon corner), but each needs two different points.
+            Self::Parallel { .. } | Self::Perpendicular { .. } | Self::EqualLength { .. } => {
+                pts[0] != pts[1] && pts[2] != pts[3] && !(pts[0] == pts[2] && pts[1] == pts[3])
+            }
+            _ => distinct(&pts),
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(GeometryError::InvalidProject(
+                "invalid constraint arguments".into(),
+            ))
+        }
+    }
+
+    /// Residuals (all zero when satisfied) for the given point positions.
+    fn residuals(&self, at: &dyn Fn(ObjectId) -> Vec2, out: &mut Vec<f64>) {
+        let seg = |p: ObjectId, q: ObjectId| at(q) - at(p);
+        let unit_cross =
+            |u: Vec2, v: Vec2| (u.x * v.y - u.y * v.x) / (u.length() * v.length()).max(1e-12);
+        let unit_dot =
+            |u: Vec2, v: Vec2| (u.x * v.x + u.y * v.y) / (u.length() * v.length()).max(1e-12);
+        match self {
+            Self::Fixed { point, x, y } => {
+                out.push(at(*point).x - x);
+                out.push(at(*point).y - y);
+            }
+            Self::Horizontal { a, b } => out.push(at(*a).y - at(*b).y),
+            Self::Vertical { a, b } => out.push(at(*a).x - at(*b).x),
+            Self::Distance { a, b, value } => out.push(seg(*a, *b).length() - value),
+            Self::Parallel { a, b, c, d } => out.push(unit_cross(seg(*a, *b), seg(*c, *d))),
+            Self::Perpendicular { a, b, c, d } => out.push(unit_dot(seg(*a, *b), seg(*c, *d))),
+            Self::EqualLength { a, b, c, d } => {
+                out.push(seg(*a, *b).length() - seg(*c, *d).length())
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SolveStatus {
+    FullyConstrained,
+    UnderConstrained,
+    OverConstrained,
+    Inconsistent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SolveReport {
+    pub status: SolveStatus,
+    /// Coordinates of the constrained points that can still change (rigid motion included).
+    pub degrees_of_freedom: usize,
+    /// Constraint equations that follow from the others.
+    pub redundant: usize,
+    pub iterations: usize,
+    /// Largest remaining residual.
+    pub residual: f64,
+    /// Constraints (indices) that could not be satisfied, for `Inconsistent`.
+    pub failing: Vec<usize>,
+    /// One plain-language sentence for the UI.
+    pub message: String,
+    /// Points whose position changed: id, new position.
+    #[serde(skip)]
+    pub moved: Vec<(ObjectId, Vec2)>,
+}
+
+/// Solves the construction's constraints and moves points accordingly. The construction is left
+/// untouched when the system is inconsistent.
+pub fn solve(construction: &mut Construction) -> SolveReport {
+    let mut ids: Vec<ObjectId> = construction
+        .constraints
+        .iter()
+        .flat_map(Constraint::points)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    if construction.constraints.is_empty() || ids.is_empty() {
+        return SolveReport {
+            status: SolveStatus::UnderConstrained,
+            degrees_of_freedom: 0,
+            redundant: 0,
+            iterations: 0,
+            residual: 0.0,
+            failing: Vec::new(),
+            message: "No constraints yet.".into(),
+            moved: Vec::new(),
+        };
+    }
+    let start: Vec<Vec2> = ids
+        .iter()
+        .map(|id| match construction.get(*id).map(|o| &o.kind) {
+            Some(ObjectKind::Point { position }) => *position,
+            _ => Vec2::ZERO,
+        })
+        .collect();
+    let index: BTreeMap<ObjectId, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let constraints = construction.constraints.clone();
+    let n = ids.len() * 2;
+
+    let evaluate = |x: &[f64]| -> Vec<f64> {
+        let at = |id: ObjectId| {
+            let i = index[&id];
+            Vec2::new(x[2 * i], x[2 * i + 1])
+        };
+        let mut out = Vec::new();
+        for constraint in &constraints {
+            constraint.residuals(&at, &mut out);
+        }
+        out
+    };
+    let jacobian = |x: &[f64]| -> Vec<Vec<f64>> {
+        let m = evaluate(x).len();
+        let mut j = vec![vec![0.0; n]; m];
+        let mut probe = x.to_vec();
+        for col in 0..n {
+            let h = 1e-6 * (1.0 + x[col].abs());
+            probe[col] = x[col] + h;
+            let plus = evaluate(&probe);
+            probe[col] = x[col] - h;
+            let minus = evaluate(&probe);
+            probe[col] = x[col];
+            for row in 0..m {
+                j[row][col] = (plus[row] - minus[row]) / (2.0 * h);
+            }
+        }
+        j
+    };
+
+    let mut x: Vec<f64> = start.iter().flat_map(|p| [p.x, p.y]).collect();
+    let norm = |r: &[f64]| r.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    let mut r = evaluate(&x);
+    let mut lambda = 1e-3;
+    let mut iterations = 0;
+    while iterations < MAX_ITERATIONS && norm(&r) > 1e-12 {
+        iterations += 1;
+        let j = jacobian(&x);
+        // Normal equations (JᵀJ + λI) δ = −Jᵀ r.
+        let mut a = vec![vec![0.0; n]; n];
+        let mut b = vec![0.0; n];
+        for (row, residual) in j.iter().zip(&r) {
+            for p in 0..n {
+                b[p] -= row[p] * residual;
+                for q in 0..n {
+                    a[p][q] += row[p] * row[q];
+                }
+            }
+        }
+        let mut improved = false;
+        for _ in 0..12 {
+            let mut damped = a.clone();
+            for (p, row) in damped.iter_mut().enumerate() {
+                row[p] += lambda;
+            }
+            let Some(delta) = solve_linear(damped, b.clone()) else {
+                lambda *= 10.0;
+                continue;
+            };
+            let candidate: Vec<f64> = x.iter().zip(&delta).map(|(v, d)| v + d).collect();
+            let next = evaluate(&candidate);
+            if next.iter().map(|v| v * v).sum::<f64>() < r.iter().map(|v| v * v).sum::<f64>() {
+                x = candidate;
+                r = next;
+                lambda = (lambda * 0.3).max(1e-12);
+                improved = true;
+                break;
+            }
+            lambda *= 10.0;
+        }
+        if !improved {
+            break;
+        }
+    }
+
+    let residual = norm(&r);
+    let failing: Vec<usize> = if residual > SOLVE_TOLERANCE {
+        let mut row = 0;
+        let mut bad = Vec::new();
+        for (i, constraint) in constraints.iter().enumerate() {
+            let mut local = Vec::new();
+            let at = |id: ObjectId| {
+                let k = index[&id];
+                Vec2::new(x[2 * k], x[2 * k + 1])
+            };
+            constraint.residuals(&at, &mut local);
+            if local.iter().any(|v| v.abs() > SOLVE_TOLERANCE) {
+                bad.push(i);
+            }
+            row += local.len();
+        }
+        debug_assert_eq!(row, r.len());
+        bad
+    } else {
+        Vec::new()
+    };
+
+    if residual > SOLVE_TOLERANCE {
+        let list: Vec<String> = failing
+            .iter()
+            .take(4)
+            .map(|i| constraints[*i].describe())
+            .collect();
+        return SolveReport {
+            status: SolveStatus::Inconsistent,
+            degrees_of_freedom: 0,
+            redundant: 0,
+            iterations,
+            residual,
+            message: format!(
+                "These constraints cannot all hold: {}. Nothing was moved.",
+                list.join("; ")
+            ),
+            failing,
+            moved: Vec::new(),
+        };
+    }
+
+    let rank = matrix_rank(jacobian(&x));
+    let rows = r.len();
+    let (dof, redundant) = (n - rank.min(n), rows - rank.min(rows));
+    let mut moved = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        let position = Vec2::new(x[2 * i], x[2 * i + 1]);
+        if position != start[i] && position.is_valid() {
+            moved.push((*id, position));
+        }
+    }
+    for (id, position) in &moved {
+        let _ = construction.move_point(*id, *position);
+    }
+    let (status, message) = if redundant > 0 {
+        (
+            SolveStatus::OverConstrained,
+            format!("Over-constrained: {redundant} constraint equation{} redundant (they follow from the others).", if redundant == 1 { " is" } else { "s are" }),
+        )
+    } else if dof > 0 {
+        (
+            SolveStatus::UnderConstrained,
+            format!("Under-constrained: {dof} degree{} of freedom remain{} (including moving or turning the whole figure).", if dof == 1 { "" } else { "s" }, if dof == 1 { "s" } else { "" }),
+        )
+    } else {
+        (
+            SolveStatus::FullyConstrained,
+            "Fully constrained.".to_string(),
+        )
+    };
+    SolveReport {
+        status,
+        degrees_of_freedom: dof,
+        redundant,
+        iterations,
+        residual,
+        failing,
+        message,
+        moved,
+    }
+}
+
+/// Gaussian elimination with partial pivoting; `None` for a singular system.
+fn solve_linear(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for col in 0..n {
+        let pivot = (col..n).max_by(|&p, &q| a[p][col].abs().total_cmp(&a[q][col].abs()))?;
+        if a[pivot][col].abs() < 1e-300 {
+            return None;
+        }
+        a.swap(col, pivot);
+        b.swap(col, pivot);
+        for row in col + 1..n {
+            let factor = a[row][col] / a[col][col];
+            for k in col..n {
+                a[row][k] -= factor * a[col][k];
+            }
+            b[row] -= factor * b[col];
+        }
+    }
+    let mut x = vec![0.0; n];
+    for row in (0..n).rev() {
+        let tail: f64 = (row + 1..n).map(|k| a[row][k] * x[k]).sum();
+        x[row] = (b[row] - tail) / a[row][row];
+        if !x[row].is_finite() {
+            return None;
+        }
+    }
+    Some(x)
+}
+
+/// Numerical rank by elimination with full pivoting and a relative tolerance.
+fn matrix_rank(mut m: Vec<Vec<f64>>) -> usize {
+    let rows = m.len();
+    let cols = m.first().map_or(0, Vec::len);
+    let scale = m
+        .iter()
+        .flatten()
+        .fold(0.0f64, |a, v| a.max(v.abs()))
+        .max(1e-12);
+    let tolerance = 1e-6 * scale;
+    let mut rank = 0;
+    for _ in 0..rows.min(cols) {
+        let mut best = (0.0, rank, rank);
+        for r in rank..rows {
+            for c in rank..cols {
+                if m[r][c].abs() > best.0 {
+                    best = (m[r][c].abs(), r, c);
+                }
+            }
+        }
+        if best.0 <= tolerance {
+            break;
+        }
+        m.swap(rank, best.1);
+        for row in m.iter_mut() {
+            row.swap(rank, best.2);
+        }
+        for r in rank + 1..rows {
+            let factor = m[r][rank] / m[rank][rank];
+            for c in rank..cols {
+                m[r][c] -= factor * m[rank][c];
+            }
+        }
+        rank += 1;
+    }
+    rank
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square_setup() -> (Construction, [ObjectId; 4]) {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(3.2, 0.4)).unwrap();
+        let d = c.add_point(Vec2::new(3.0, 2.9)).unwrap();
+        let e = c.add_point(Vec2::new(-0.3, 3.1)).unwrap();
+        (c, [a, b, d, e])
+    }
+
+    #[test]
+    fn a_rectangle_of_constraints_is_solved_and_explained() {
+        let (mut c, [a, b, d, e]) = square_setup();
+        c.add_constraint(Constraint::Fixed {
+            point: a,
+            x: 0.0,
+            y: 0.0,
+        })
+        .unwrap();
+        c.add_constraint(Constraint::Horizontal { a, b }).unwrap();
+        c.add_constraint(Constraint::Vertical { a: b, b: d })
+            .unwrap();
+        c.add_constraint(Constraint::Horizontal { a: e, b: d })
+            .unwrap();
+        c.add_constraint(Constraint::Vertical { a, b: e }).unwrap();
+        let report = c.solve_constraints();
+        assert_eq!(report.status, SolveStatus::UnderConstrained, "{report:?}");
+        // Width and height are still free: two degrees of freedom.
+        assert_eq!(report.degrees_of_freedom, 2);
+        let (pb, pd, pe) = (
+            c.point_position(b).unwrap(),
+            c.point_position(d).unwrap(),
+            c.point_position(e).unwrap(),
+        );
+        assert!(
+            pb.y.abs() < 1e-9
+                && (pd.x - pb.x).abs() < 1e-9
+                && (pe.y - pd.y).abs() < 1e-9
+                && pe.x.abs() < 1e-9
+        );
+        // Fixing both sizes makes it rigid.
+        c.add_constraint(Constraint::Distance { a, b, value: 4.0 })
+            .unwrap();
+        let report = c
+            .add_constraint(Constraint::Distance {
+                a,
+                b: e,
+                value: 3.0,
+            })
+            .unwrap();
+        assert_eq!(report.status, SolveStatus::FullyConstrained, "{report:?}");
+        assert!(
+            (c.point_position(d).unwrap().x - 4.0).abs() < 1e-6
+                && (c.point_position(d).unwrap().y - 3.0).abs() < 1e-6
+        );
+    }
+
+    #[test]
+    fn redundant_constraints_are_reported_as_over_constrained() {
+        let (mut c, [a, b, d, e]) = square_setup();
+        c.add_constraint(Constraint::Horizontal { a, b }).unwrap();
+        c.add_constraint(Constraint::Horizontal { a: e, b: d })
+            .unwrap();
+        c.add_constraint(Constraint::Parallel { a, b, c: e, d })
+            .unwrap(); // follows from the two above
+        let report = c.solve_constraints();
+        assert_eq!(report.status, SolveStatus::OverConstrained, "{report:?}");
+        assert_eq!(report.redundant, 1);
+    }
+
+    #[test]
+    fn contradictory_constraints_are_rejected_and_nothing_moves() {
+        let (mut c, [a, b, ..]) = square_setup();
+        c.add_constraint(Constraint::Distance { a, b, value: 2.0 })
+            .unwrap();
+        let before = c.clone();
+        let report = c
+            .add_constraint(Constraint::Distance { a, b, value: 5.0 })
+            .unwrap();
+        assert_eq!(report.status, SolveStatus::Inconsistent);
+        assert_eq!(report.failing.len(), 2);
+        assert_eq!(
+            c, before,
+            "a rejected constraint must leave the document unchanged"
+        );
+    }
+
+    #[test]
+    fn solving_is_deterministic() {
+        let run = || {
+            let (mut c, [a, b, d, _]) = square_setup();
+            c.add_constraint(Constraint::Distance { a, b, value: 4.0 })
+                .unwrap();
+            c.add_constraint(Constraint::Perpendicular { a, b, c: b, d })
+                .unwrap();
+            c.add_constraint(Constraint::EqualLength { a, b, c: b, d })
+                .unwrap();
+            c.positions()
+                .into_iter()
+                .collect::<BTreeMap<_, _>>()
+                .values()
+                .map(|p| (p.x.to_bits(), p.y.to_bits()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn constraints_only_accept_free_points() {
+        let (mut c, [a, b, ..]) = square_setup();
+        let mid = c.add_midpoint(a, b).unwrap();
+        assert_eq!(
+            c.add_constraint(Constraint::Horizontal { a, b: mid })
+                .unwrap_err(),
+            GeometryError::ExpectedPoint(mid)
+        );
+        assert!(c
+            .add_constraint(Constraint::Distance { a, b, value: -1.0 })
+            .is_err());
+    }
+
+    #[test]
+    fn deleting_a_point_removes_its_constraints_and_documents_round_trip() {
+        let (mut c, [a, b, d, _]) = square_setup();
+        c.add_constraint(Constraint::Horizontal { a, b }).unwrap();
+        c.add_constraint(Constraint::Vertical { a: b, b: d })
+            .unwrap();
+        let decoded = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(c, decoded);
+        c.remove_object(d).unwrap();
+        assert_eq!(c.constraints.len(), 1);
+    }
+}

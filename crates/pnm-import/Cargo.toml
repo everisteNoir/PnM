@@ -1,0 +1,14 @@
+[package]
+name = "pnm-import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Importers that turn foreign geometry files into PnM constructions, with explicit compatibility reports"
+
+[dependencies]
+pnm-core = { path = "../pnm-core" }
+roxmltree = "0.20"
+serde = { workspace = true }
+serde_json = { workspace = true }

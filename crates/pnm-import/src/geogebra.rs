@@ -1,0 +1,1167 @@
+//! GeoGebra `geogebra.xml` importer.
+//!
+//! GeoGebra's `.ggb` file is an ordinary ZIP archive whose `geogebra.xml` entry holds the construction.
+//! This module reads that XML (unpacking the ZIP is the host's job, so the engine needs no archive code).
+//! Only the documented, public XML structure is read; no GeoGebra source code is used.
+//!
+//! Compatibility level reached: **semantic** for the supported commands below (the object stays
+//! editable and keeps its dependencies); everything else is reported as unsupported.
+
+use crate::{Diagnostic, ImportError, ImportReport, Imported, Severity};
+use pnm_core::metadata::{MAX_SKIPPED_ITEMS, MAX_SKIPPED_XML_BYTES};
+use pnm_core::{
+    Construction, Dash, GeometryError, ImportSource, ObjectId, ObjectKind, SkippedItem, Style,
+    Vec2, MAX_ABS_COORDINATE, MAX_OBJECTS, MAX_PROJECT_BYTES,
+};
+use roxmltree::{Document, Node, ParsingOptions};
+use std::collections::HashMap;
+
+const NODE_LIMIT: u32 = 2_000_000;
+/// Stored coordinates and recomputed positions farther apart than this are reported as a mismatch.
+const POSITION_TOLERANCE: f64 = 1e-6;
+
+pub fn import(xml: &str, file_name: Option<&str>) -> Result<Imported, ImportError> {
+    if xml.len() > MAX_PROJECT_BYTES {
+        return Err(ImportError::TooLarge(MAX_PROJECT_BYTES));
+    }
+    let options = ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: NODE_LIMIT,
+    };
+    let doc = Document::parse_with_options(xml, options)
+        .map_err(|e| ImportError::NotXml(e.to_string()))?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "geogebra" {
+        return Err(ImportError::NotGeoGebra);
+    }
+    let construction_node = root
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "construction")
+        .ok_or(ImportError::NotGeoGebra)?;
+    let version = root.attribute("format").map(str::to_string);
+
+    let mut run = Run::new(xml, version.clone());
+    run.construction.metadata.generator =
+        format!("PnM {} (GeoGebra import)", env!("CARGO_PKG_VERSION"));
+    if let Some(title) = construction_node
+        .attribute("title")
+        .filter(|t| !t.is_empty())
+    {
+        run.construction.metadata.title = Some(title.chars().take(256).collect());
+    }
+
+    // Elements by label, so commands can look up their outputs' stored coordinates and styles.
+    let mut elements: HashMap<&str, Node> = HashMap::new();
+    for node in construction_node
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "element")
+    {
+        if let Some(label) = node.attribute("label") {
+            elements.insert(label, node);
+        }
+    }
+
+    // `<expression label="f" exp="f(x) = x^2"/>` carries the formula of a function element.
+    for node in construction_node
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "expression")
+    {
+        if let (Some(label), Some(exp)) = (node.attribute("label"), node.attribute("exp")) {
+            run.expressions.insert(label.to_string(), exp.to_string());
+        }
+    }
+    let mut consumed: Vec<String> = Vec::new();
+    for node in construction_node.children().filter(Node::is_element) {
+        match node.tag_name().name() {
+            "command" => {
+                let outputs = attributes(node, "output");
+                consumed.extend(outputs.iter().cloned());
+                run.command(node, &outputs, &elements);
+            }
+            "element" => {
+                let Some(label) = node.attribute("label") else {
+                    continue;
+                };
+                // Elements that a command already produced are handled with that command.
+                if consumed.iter().any(|c| c == label) {
+                    continue;
+                }
+                run.free_element(node, label);
+            }
+            _ => {}
+        }
+    }
+    Ok(run.finish(file_name))
+}
+
+/// `<input a0=".." a1=".."/>` style attribute lists, in index order.
+fn attributes(command: Node, child: &str) -> Vec<String> {
+    let Some(node) = command
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == child)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for index in 0.. {
+        match node.attribute(format!("a{index}").as_str()) {
+            Some(value) => out.push(value.to_string()),
+            None => break,
+        }
+    }
+    out
+}
+
+struct Run<'x> {
+    xml: &'x str,
+    version: Option<String>,
+    construction: Construction,
+    ids: HashMap<String, ObjectId>,
+    expressions: HashMap<String, String>,
+    /// Source objects whose import failed, with the reason; dependants are skipped in turn.
+    failed: HashMap<String, String>,
+    skipped: Vec<SkippedItem>,
+    diagnostics: Vec<Diagnostic>,
+    total: usize,
+    imported: usize,
+}
+
+impl<'x> Run<'x> {
+    fn new(xml: &'x str, version: Option<String>) -> Self {
+        Self {
+            xml,
+            version,
+            construction: Construction::new(),
+            ids: HashMap::new(),
+            expressions: HashMap::new(),
+            failed: HashMap::new(),
+            skipped: Vec::new(),
+            diagnostics: Vec::new(),
+            total: 0,
+            imported: 0,
+        }
+    }
+
+    fn note(&mut self, severity: Severity, label: Option<&str>, message: impl Into<String>) {
+        self.diagnostics.push(Diagnostic {
+            severity,
+            label: label.map(str::to_string),
+            message: message.into(),
+        });
+    }
+
+    fn skip(&mut self, node: Node, labels: &[String], command: Option<&str>, reason: String) {
+        for label in labels {
+            self.total += 1;
+            self.failed.insert(label.clone(), reason.clone());
+            self.note(Severity::Unsupported, Some(label), reason.clone());
+        }
+        if labels.is_empty() {
+            self.total += 1;
+            self.note(Severity::Unsupported, None, reason);
+        }
+        if self.skipped.len() < MAX_SKIPPED_ITEMS {
+            let range = node.range();
+            let mut end = range.end.min(range.start + MAX_SKIPPED_XML_BYTES);
+            while !self.xml.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.skipped.push(SkippedItem {
+                label: labels.first().cloned(),
+                element_type: node
+                    .attribute("type")
+                    .unwrap_or(node.tag_name().name())
+                    .to_string(),
+                command: command.map(str::to_string),
+                xml: self.xml[range.start..end].to_string(),
+            });
+        }
+    }
+
+    fn accept(&mut self, label: &str, id: ObjectId, element: Option<Node>) {
+        self.total += 1;
+        self.imported += 1;
+        self.ids.insert(label.to_string(), id);
+        let _ = self
+            .construction
+            .set_label(id, Some(label.chars().take(64).collect()));
+        if let Some(element) = element {
+            self.apply_style(label, id, element);
+            if element
+                .children()
+                .any(|n| n.tag_name().name() == "show" && n.attribute("object") == Some("false"))
+            {
+                let _ = self.construction.set_hidden(id, true);
+                self.note(
+                    Severity::Info,
+                    Some(label),
+                    "hidden in the source; imported hidden",
+                );
+            }
+        }
+    }
+
+    /// Dash, thickness, point size and (visible) colour from the element's style tags.
+    fn apply_style(&mut self, label: &str, id: ObjectId, element: Node) {
+        let tag = |name: &str| {
+            element
+                .children()
+                .find(|n| n.is_element() && n.tag_name().name() == name)
+        };
+        let mut style = Style::default();
+        if let Some(line) = tag("lineStyle") {
+            style.dash = match line.attribute("type") {
+                Some("10") | Some("15") => Dash::Dashed,
+                Some("20") => Dash::Dotted,
+                Some("30") => Dash::DashDot,
+                _ => Dash::Solid,
+            };
+            if let Some(thickness) = line
+                .attribute("thickness")
+                .and_then(|t| t.parse::<f64>().ok())
+                .filter(|t| *t != 5.0)
+            {
+                style.width = Some((thickness * 0.34).clamp(0.5, 12.0));
+            }
+        }
+        if let Some(size) = tag("pointSize")
+            .and_then(|n| n.attribute("val"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| *v != 5.0)
+        {
+            style.point_size = Some((size * 0.88).clamp(1.0, 14.0));
+        }
+        if let Some(color) = tag("objColor") {
+            let channel = |name: &str| color.attribute(name).and_then(|v| v.parse::<u8>().ok());
+            if let (Some(r), Some(g), Some(b)) = (channel("r"), channel("g"), channel("b")) {
+                let luminance =
+                    (0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b)) / 255.0;
+                if luminance >= 0.3 {
+                    style.color = Some(format!("#{r:02x}{g:02x}{b:02x}"));
+                } else if (r, g, b) != (0, 0, 0) {
+                    self.note(
+                        Severity::Info,
+                        Some(label),
+                        "dark colour not imported (it would be invisible on the black canvas)",
+                    );
+                }
+            }
+        }
+        if !style.is_default() {
+            let _ = self.construction.set_style(id, Some(style));
+        }
+    }
+
+    fn free_element(&mut self, node: Node, label: &str) {
+        let kind = node.attribute("type").unwrap_or("");
+        if self.construction.object_count() >= MAX_OBJECTS {
+            self.skip(
+                node,
+                &[label.to_string()],
+                None,
+                "object limit reached".into(),
+            );
+            return;
+        }
+        match kind {
+            "point" => match point_coords(node) {
+                Some(position) => match self.construction.add_point(position) {
+                    Ok(id) => self.accept(label, id, Some(node)),
+                    Err(error) => self.skip(node, &[label.to_string()], None, error.to_string()),
+                },
+                None => self.skip(
+                    node,
+                    &[label.to_string()],
+                    None,
+                    "point at infinity or with invalid coordinates".into(),
+                ),
+            },
+            "line" => match line_coords(node) {
+                // A line stored only as ax + by + c = 0 is rebuilt from two hidden helper points on it.
+                Some((a, b, c)) => {
+                    let (p, q) = if b.abs() >= a.abs() {
+                        ((0.0, -c / b), (1.0, -(c + a) / b))
+                    } else {
+                        ((-c / a, 0.0), (-(c + b) / a, 1.0))
+                    };
+                    let made = (|| -> Result<ObjectId, String> {
+                        let first = self.helper_point(p.0, p.1)?;
+                        let second = self.helper_point(q.0, q.1)?;
+                        self.construction
+                            .add_line(first, second)
+                            .map_err(|e| e.to_string())
+                    })();
+                    match made {
+                        Ok(id) => {
+                            self.accept(label, id, Some(node));
+                            self.note(
+                                Severity::Info,
+                                Some(label),
+                                "free line rebuilt through two hidden helper points",
+                            );
+                        }
+                        Err(reason) => self.skip(node, &[label.to_string()], None, reason),
+                    }
+                }
+                None => self.skip(
+                    node,
+                    &[label.to_string()],
+                    None,
+                    "free line without coordinates".into(),
+                ),
+            },
+            "function" => {
+                let formula = self.expressions.get(label).cloned();
+                let body = formula.as_deref().map(|f| {
+                    f.rsplit_once('=')
+                        .map_or(f, |(_, rhs)| rhs)
+                        .trim()
+                        .to_string()
+                });
+                match body.map(|b| self.construction.add_function(&b)) {
+                    Some(Ok(id)) => self.accept(label, id, Some(node)),
+                    Some(Err(error)) => self.skip(
+                        node,
+                        &[label.to_string()],
+                        None,
+                        format!("function formula not supported: {error}"),
+                    ),
+                    None => self.skip(
+                        node,
+                        &[label.to_string()],
+                        None,
+                        "function without a formula".into(),
+                    ),
+                }
+            }
+            other if other.ends_with("3d") || other == "quadric" || other == "plane3d" => {
+                self.skip(
+                    node,
+                    &[label.to_string()],
+                    None,
+                    "3D objects are not supported (3D is a research prototype only)".into(),
+                );
+            }
+            // Plain numbers and angles are parameters used by other commands; they carry no drawing.
+            "numeric" | "angle" | "boolean" | "text" => {
+                self.total += 1;
+                self.note(
+                    Severity::Info,
+                    Some(label),
+                    format!(
+                        "{kind} value not imported (PnM has no sliders, texts or measurements yet)"
+                    ),
+                );
+                self.failed
+                    .insert(label.to_string(), format!("{kind} values are not imported"));
+            }
+            other => self.skip(
+                node,
+                &[label.to_string()],
+                None,
+                format!("free {other} objects are not supported"),
+            ),
+        }
+    }
+
+    fn id_of(&self, label: &str) -> Result<ObjectId, String> {
+        if let Some(reason) = self.failed.get(label) {
+            return Err(format!(
+                "depends on {label}, which was not imported ({reason})"
+            ));
+        }
+        self.ids
+            .get(label)
+            .copied()
+            .ok_or_else(|| format!("refers to {label}, which is not an imported object"))
+    }
+
+    /// Makes every input resolvable: GeoGebra's built-in axes become hidden helper lines, and
+    /// inline commands such as `Segment[C, D]` become hidden helper objects. Plain numbers and
+    /// unknown labels are left alone; the command itself decides whether it needs them.
+    fn prepare(&mut self, inputs: &[String], elements: &HashMap<&str, Node>) -> Result<(), String> {
+        for label in inputs {
+            if self.ids.contains_key(label) || self.failed.contains_key(label) {
+                continue;
+            }
+            if label == "xAxis" || label == "yAxis" {
+                let origin = self.helper_point(0.0, 0.0)?;
+                let unit = if label == "xAxis" {
+                    self.helper_point(1.0, 0.0)?
+                } else {
+                    self.helper_point(0.0, 1.0)?
+                };
+                let line = self
+                    .construction
+                    .add_line(origin, unit)
+                    .map_err(|e| e.to_string())?;
+                self.hide_helper(line, label);
+                self.ids.insert(label.clone(), line);
+                continue;
+            }
+            if let Some((name, args)) = split_inline(label) {
+                self.prepare(&args, elements)?;
+                // Build it as a helper; on failure the whole command is reported as skipped.
+                self.build(&name, &args, std::slice::from_ref(label), elements)?;
+                if let Some(id) = self.ids.get(label).copied() {
+                    let _ = self.construction.set_hidden(id, true);
+                    // Helpers are not source objects: undo the counters `accept` kept.
+                    self.total -= 1;
+                    self.imported -= 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn helper_point(&mut self, x: f64, y: f64) -> Result<ObjectId, String> {
+        let key = format!("~point({x},{y})");
+        if let Some(id) = self.ids.get(&key) {
+            return Ok(*id);
+        }
+        let id = self
+            .construction
+            .add_point(Vec2::new(x, y))
+            .map_err(|e| e.to_string())?;
+        self.hide_helper(id, &key);
+        self.ids.insert(key, id);
+        Ok(id)
+    }
+
+    fn hide_helper(&mut self, id: ObjectId, label: &str) {
+        let _ = self.construction.set_hidden(id, true);
+        let _ = self
+            .construction
+            .set_label(id, Some(label.chars().take(64).collect()));
+    }
+
+    fn command(&mut self, node: Node, outputs: &[String], elements: &HashMap<&str, Node>) {
+        let name = node.attribute("name").unwrap_or("");
+        let inputs = attributes(node, "input");
+        match self.build(name, &inputs, outputs, elements) {
+            Ok(()) => {}
+            Err(reason) => self.skip(node, outputs, Some(name), reason),
+        }
+    }
+
+    fn stored_position(
+        &self,
+        outputs: &[String],
+        elements: &HashMap<&str, Node>,
+        slot: usize,
+    ) -> Option<Vec2> {
+        elements
+            .get(outputs.get(slot)?.as_str())
+            .copied()
+            .and_then(point_coords)
+    }
+
+    fn check_position(&mut self, label: &str, id: ObjectId, expected: Option<Vec2>) {
+        if let (Some(expected), Some(actual)) = (expected, self.construction.point_position(id)) {
+            if expected.distance(actual) > POSITION_TOLERANCE * expected.length().max(1.0) {
+                self.note(
+                    Severity::Warning,
+                    Some(label),
+                    format!(
+                        "computed position ({:.6}, {:.6}) differs from the file's ({:.6}, {:.6})",
+                        actual.x, actual.y, expected.x, expected.y
+                    ),
+                );
+            }
+        }
+    }
+
+    fn build(
+        &mut self,
+        name: &str,
+        inputs: &[String],
+        outputs: &[String],
+        elements: &HashMap<&str, Node>,
+    ) -> Result<(), String> {
+        let geo = |e: GeometryError| e.to_string();
+        let first = outputs
+            .first()
+            .map(String::as_str)
+            .ok_or("command without output")?;
+        let element = elements.get(first).copied();
+        let kind_of = |label: &str| {
+            elements
+                .get(label)
+                .and_then(|n| n.attribute("type"))
+                .unwrap_or("")
+        };
+        let want = |n: usize| -> Result<(), String> {
+            if inputs.len() == n {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{name} with {} arguments is not supported",
+                    inputs.len()
+                ))
+            }
+        };
+        self.prepare(inputs, elements)?;
+        let ids: Vec<ObjectId> = match name {
+            // Arguments that are numbers or expressions are handled per command below.
+            "Rotate" | "Dilate" | "Intersect" | "Intersection" | "IntersectPath" => Vec::new(),
+            "Point" if !inputs.is_empty() => vec![self.id_of(&inputs[0])?],
+            "Circle"
+                if inputs.len() == 2
+                    && !self.ids.contains_key(&inputs[1])
+                    && !inputs[1].contains('[') =>
+            {
+                vec![self.id_of(&inputs[0])?]
+            }
+            _ => inputs
+                .iter()
+                .map(|l| self.id_of(l))
+                .collect::<Result<_, _>>()?,
+        };
+        let id = match name {
+            "Segment" => {
+                want(2)?;
+                self.construction.add_segment(ids[0], ids[1]).map_err(geo)?
+            }
+            "Ray" => {
+                want(2)?;
+                self.construction.add_ray(ids[0], ids[1]).map_err(geo)?
+            }
+            "Line" => {
+                want(2)?;
+                // Line(point, line) is the parallel through the point; Line(point, point) is the line through both.
+                if matches!(kind_of(&inputs[1]), "line" | "segment" | "ray") {
+                    self.construction
+                        .add_parallel(ids[0], ids[1])
+                        .map_err(geo)?
+                } else {
+                    self.construction.add_line(ids[0], ids[1]).map_err(geo)?
+                }
+            }
+            "Circle" => match inputs.len() {
+                2 if kind_of(&inputs[1]) == "point" => {
+                    self.construction.add_circle(ids[0], ids[1]).map_err(geo)?
+                }
+                2 if ids.len() == 2 => {
+                    // Circle(centre, segment): radius is the segment's length, kept live (the compass).
+                    let (a, b) = match self.construction.get(ids[1]).map(|o| &o.kind) {
+                        Some(ObjectKind::Segment { start, end }) => (*start, *end),
+                        _ => {
+                            return Err(
+                                "circle radius must be a number, a point or a segment".into()
+                            )
+                        }
+                    };
+                    self.construction.add_compass(ids[0], a, b).map_err(geo)?
+                }
+                2 => {
+                    let radius: f64 = inputs[1]
+                        .trim()
+                        .parse()
+                        .ok()
+                        .or_else(|| {
+                            elements
+                                .get(inputs[1].as_str())
+                                .copied()
+                                .and_then(element_value)
+                        })
+                        .ok_or("circle radius is not a plain number")?;
+                    self.construction
+                        .add_circle_radius(ids[0], radius)
+                        .map_err(geo)?
+                }
+                3 => self
+                    .construction
+                    .add_circle_three(ids[0], ids[1], ids[2])
+                    .map_err(geo)?,
+                n => return Err(format!("Circle with {n} arguments is not supported")),
+            },
+            "Midpoint" | "Center" if inputs.len() == 2 => {
+                let id = self
+                    .construction
+                    .add_midpoint(ids[0], ids[1])
+                    .map_err(geo)?;
+                let expected = self.stored_position(outputs, elements, 0);
+                self.accept(first, id, element);
+                self.check_position(first, id, expected);
+                return Ok(());
+            }
+            "PerpendicularLine" | "OrthogonalLine" => {
+                want(2)?;
+                self.construction
+                    .add_perpendicular(ids[0], ids[1])
+                    .map_err(geo)?
+            }
+            "PerpendicularBisector" | "LineBisector" => {
+                want(2)?;
+                self.construction
+                    .add_perpendicular_bisector(ids[0], ids[1])
+                    .map_err(geo)?
+            }
+            "AngularBisector" | "AngleBisector" => {
+                want(3)?;
+                self.construction
+                    .add_angle_bisector(ids[0], ids[1], ids[2])
+                    .map_err(geo)?
+            }
+            "Reflect" => {
+                want(2)?;
+                if kind_of(&inputs[0]) != "point" {
+                    return Err("only points can be reflected".into());
+                }
+                let id = self
+                    .construction
+                    .add_reflection(ids[0], ids[1])
+                    .map_err(geo)?;
+                let expected = self.stored_position(outputs, elements, 0);
+                self.accept(first, id, element);
+                self.check_position(first, id, expected);
+                return Ok(());
+            }
+            "Point" => {
+                // Point(path): a point that slides along a line, segment, ray or circle.
+                let near = self
+                    .stored_position(outputs, elements, 0)
+                    .ok_or("point on a path without stored coordinates")?;
+                let id = self.construction.add_point_on(ids[0], near).map_err(geo)?;
+                self.accept(first, id, element);
+                return Ok(());
+            }
+            "Semicircle" => {
+                want(2)?;
+                self.construction
+                    .add_semicircle(ids[0], ids[1])
+                    .map_err(geo)?
+            }
+            "CircleSector" => {
+                want(3)?;
+                self.construction
+                    .add_sector(ids[0], ids[1], ids[2])
+                    .map_err(geo)?
+            }
+            "CircleArc" => {
+                want(3)?;
+                self.construction
+                    .add_arc(ids[0], ids[1], ids[2])
+                    .map_err(geo)?
+            }
+            "Tangent" => {
+                want(2)?;
+                if kind_of(&inputs[0]) != "point" {
+                    return Err("only tangents from a point to a circle are supported".into());
+                }
+                for (k, label) in outputs.iter().enumerate().take(2) {
+                    let id = self
+                        .construction
+                        .add_tangent(ids[0], ids[1], k as u8)
+                        .map_err(geo)?;
+                    self.accept(label, id, elements.get(label.as_str()).copied());
+                }
+                return Ok(());
+            }
+            "Translate" => {
+                want(2)?;
+                // Translate(point, Vector(A, B)) is stored as a nested command in newer files; plain vectors are not supported.
+                return Err("translation by a vector object is not supported yet".into());
+            }
+            "Rotate" => {
+                want(3)?;
+                let degrees = parse_angle(&inputs[1])
+                    .or_else(|| {
+                        elements
+                            .get(inputs[1].as_str())
+                            .copied()
+                            .and_then(element_value)
+                            .map(f64::to_degrees)
+                    })
+                    .ok_or("rotation angle is not a plain number")?;
+                let (point, center) = (self.id_of(&inputs[0])?, self.id_of(&inputs[2])?);
+                let id = self
+                    .construction
+                    .add_rotation(point, center, degrees)
+                    .map_err(geo)?;
+                let expected = self.stored_position(outputs, elements, 0);
+                self.accept(first, id, element);
+                self.check_position(first, id, expected);
+                return Ok(());
+            }
+            "Dilate" => {
+                want(3)?;
+                let factor: f64 = inputs[1]
+                    .trim()
+                    .parse()
+                    .ok()
+                    .or_else(|| {
+                        elements
+                            .get(inputs[1].as_str())
+                            .copied()
+                            .and_then(element_value)
+                    })
+                    .ok_or("dilation factor is not a plain number")?;
+                let (point, center) = (self.id_of(&inputs[0])?, self.id_of(&inputs[2])?);
+                let id = self
+                    .construction
+                    .add_dilation(point, center, factor)
+                    .map_err(geo)?;
+                let expected = self.stored_position(outputs, elements, 0);
+                self.accept(first, id, element);
+                self.check_position(first, id, expected);
+                return Ok(());
+            }
+            "Intersect" | "Intersection" | "IntersectPath" if inputs.len() >= 2 => {
+                let ids = [self.id_of(&inputs[0])?, self.id_of(&inputs[1])?];
+                // A circle can meet a line twice; GeoGebra then lists both points as outputs.
+                let numbered = inputs
+                    .get(2)
+                    .and_then(|n| n.trim().parse::<u8>().ok())
+                    .map(|n| n.saturating_sub(1).min(1));
+                for (slot, label) in outputs.iter().enumerate().take(2) {
+                    let expected = self.stored_position(outputs, elements, slot);
+                    let mut chosen = None;
+                    for index in 0..=1u8 {
+                        if let Ok(id) = self.construction.add_intersection(ids[0], ids[1], index) {
+                            let matches = match (expected, self.construction.point_position(id)) {
+                                (Some(e), Some(a)) => {
+                                    e.distance(a) <= POSITION_TOLERANCE * e.length().max(1.0)
+                                }
+                                _ => numbered.unwrap_or(slot as u8) == index,
+                            };
+                            if matches {
+                                chosen = Some(id);
+                                break;
+                            }
+                            let _ = self.construction.remove_object(id);
+                        }
+                    }
+                    match chosen {
+                        Some(id) => self.accept(label, id, elements.get(label.as_str()).copied()),
+                        None if slot == 0 => {
+                            return Err(
+                                "the intersection does not exist with the imported geometry".into(),
+                            )
+                        }
+                        None => {
+                            self.total += 1;
+                            self.failed
+                                .insert(label.clone(), "intersection does not exist".into());
+                            self.note(
+                                Severity::Unsupported,
+                                Some(label),
+                                "the second intersection does not exist with the imported geometry",
+                            );
+                        }
+                    }
+                }
+                return Ok(());
+            }
+            "Polygon"
+                if inputs.len() >= 3
+                    && inputs
+                        .iter()
+                        .all(|l| kind_of(l) == "point" || self.ids.contains_key(l)) =>
+            {
+                let id = self.construction.add_polygon(&ids).map_err(geo)?;
+                self.accept(first, id, element);
+                // Remaining outputs are the polygon's side segments, in vertex order.
+                for (k, label) in outputs.iter().enumerate().skip(1) {
+                    let (a, b) = (ids[(k - 1) % ids.len()], ids[k % ids.len()]);
+                    match self.construction.add_segment(a, b) {
+                        Ok(segment) => {
+                            self.accept(label, segment, elements.get(label.as_str()).copied())
+                        }
+                        Err(error) => {
+                            self.total += 1;
+                            self.failed.insert(label.clone(), error.to_string());
+                            self.note(Severity::Unsupported, Some(label), error.to_string());
+                        }
+                    }
+                }
+                return Ok(());
+            }
+            other => return Err(format!("the {other} command is not supported yet")),
+        };
+        self.accept(first, id, element);
+        if outputs.len() > 1 {
+            for label in &outputs[1..] {
+                self.total += 1;
+                self.failed
+                    .insert(label.clone(), "extra output of a command".into());
+                self.note(
+                    Severity::Unsupported,
+                    Some(label),
+                    format!("extra output of {name} is not imported"),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, file_name: Option<&str>) -> Imported {
+        let skipped = self.total.saturating_sub(self.imported);
+        self.construction.metadata.source = Some(ImportSource {
+            format: "geogebra".into(),
+            format_version: self.version.clone(),
+            file_name: file_name.map(|n| n.chars().take(256).collect()),
+            skipped: std::mem::take(&mut self.skipped),
+        });
+        Imported {
+            report: ImportReport {
+                format: "GeoGebra".into(),
+                format_version: self.version,
+                total: self.total,
+                imported: self.imported,
+                skipped,
+                diagnostics: self.diagnostics,
+            },
+            construction: self.construction,
+        }
+    }
+}
+
+/// `(a, b, c)` of a line element's `<coords x y z/>`, meaning ax + by + c = 0.
+fn line_coords(node: Node) -> Option<(f64, f64, f64)> {
+    let coords = node
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "coords")?;
+    let value = |name: &str| coords.attribute(name)?.parse::<f64>().ok();
+    let (a, b, c) = (value("x")?, value("y")?, value("z")?);
+    ((a != 0.0 || b != 0.0) && [a, b, c].iter().all(|v| v.is_finite())).then_some((a, b, c))
+}
+
+/// `Name[arg, arg]` split into the name and its top-level arguments.
+fn split_inline(text: &str) -> Option<(String, Vec<String>)> {
+    let open = text.find('[')?;
+    let inner = text.strip_suffix(']')?.get(open + 1..)?;
+    let (mut depth, mut start, mut args) = (0usize, 0usize, Vec::new());
+    for (i, c) in inner.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => {
+                args.push(inner[start..i].trim().to_string());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    args.push(inner[start..].trim().to_string());
+    let name = text[..open].trim();
+    (!name.is_empty() && name.chars().all(char::is_alphanumeric) && depth == 0)
+        .then(|| (name.to_string(), args))
+}
+
+/// Position of a point element from its homogeneous `<coords x y z>`, or `None` for points at infinity.
+fn point_coords(node: Node) -> Option<Vec2> {
+    let coords = node
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "coords")?;
+    let number = |name: &str, default: f64| {
+        coords
+            .attribute(name)
+            .map_or(Some(default), |v| v.parse::<f64>().ok())
+    };
+    let (x, y, z) = (number("x", 0.0)?, number("y", 0.0)?, number("z", 1.0)?);
+    if z == 0.0 {
+        return None;
+    }
+    let position = Vec2::new(x / z, y / z);
+    (position.is_finite()
+        && position.x.abs() <= MAX_ABS_COORDINATE
+        && position.y.abs() <= MAX_ABS_COORDINATE)
+        .then_some(position)
+}
+
+/// A rotation angle written as `30°` (degrees) or as a bare number or `1.5708 rad` (radians, as GeoGebra reads it).
+fn parse_angle(text: &str) -> Option<f64> {
+    let text = text.trim();
+    if let Some(number) = text.strip_suffix('°') {
+        return number.trim().parse().ok();
+    }
+    let radians = text.strip_suffix("rad").unwrap_or(text).trim();
+    radians.parse::<f64>().ok().map(f64::to_degrees)
+}
+
+/// The value stored in a `numeric` or `angle` element (`<value val=".."/>`), if any.
+fn element_value(element: Node) -> Option<f64> {
+    element
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "value")?
+        .attribute("val")?
+        .parse()
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pnm_core::ObjectKind;
+
+    const TRIANGLE: &str = include_str!("../tests/fixtures/triangle.xml");
+
+    #[test]
+    fn imports_a_triangle_with_circumcircle_and_reports_the_rest() {
+        let result = import(TRIANGLE, Some("triangle.ggb")).unwrap();
+        let c = &result.construction;
+        assert!(c.validate().is_ok());
+        // A, B, C, segments f g h, midpoint M, circle k, line parallel p.
+        assert!(c
+            .objects
+            .iter()
+            .any(|o| o.label.as_deref() == Some("M")
+                && matches!(o.kind, ObjectKind::Midpoint { .. })));
+        assert!(c
+            .objects
+            .iter()
+            .any(|o| matches!(o.kind, ObjectKind::CircleThroughThree { .. })));
+        assert!(c
+            .objects
+            .iter()
+            .any(|o| matches!(o.kind, ObjectKind::Parallel { .. })));
+        assert_eq!(result.report.skipped, 2, "{:#?}", result.report);
+        let dependants: Vec<_> = result
+            .report
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Unsupported)
+            .collect();
+        assert!(
+            dependants.iter().any(|d| d.label.as_deref() == Some("a")),
+            "{dependants:#?}"
+        );
+        assert!(dependants
+            .iter()
+            .any(|d| d.label.as_deref() == Some("E") && d.message.contains("not imported")));
+        let source = c.metadata.source.as_ref().unwrap();
+        assert_eq!(source.skipped.len(), 2);
+        assert!(source.skipped[0].xml.contains("<command"));
+    }
+
+    #[test]
+    fn imported_document_round_trips_through_native_json() {
+        let result = import(TRIANGLE, None).unwrap();
+        let again = Construction::from_json(&result.construction.to_json().unwrap()).unwrap();
+        assert_eq!(result.construction, again);
+    }
+
+    #[test]
+    fn intersection_index_follows_stored_position() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="O"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="R"><coords x="2" y="0" z="1"/></element>
+          <command name="Circle"><input a0="O" a1="R"/><output a0="c"/></command>
+          <element type="conic" label="c"/>
+          <element type="point" label="P"><coords x="-1" y="0" z="1"/></element>
+          <element type="point" label="Q"><coords x="1" y="0" z="1"/></element>
+          <command name="Line"><input a0="P" a1="Q"/><output a0="l"/></command>
+          <element type="line" label="l"/>
+          <command name="Intersect"><input a0="c" a1="l" a2="1"/><output a0="X"/></command>
+          <element type="point" label="X"><coords x="2" y="0" z="1"/></element>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        let x = r
+            .construction
+            .objects
+            .iter()
+            .find(|o| o.label.as_deref() == Some("X"))
+            .unwrap_or_else(|| panic!("{:#?}", r.report));
+        assert_eq!(r.construction.point_position(x.id).unwrap().x.round(), 2.0);
+        assert_eq!(r.report.skipped, 0);
+    }
+
+    #[test]
+    fn rejects_other_xml_malformed_xml_and_dtds() {
+        assert_eq!(
+            import("<svg/>", None).unwrap_err(),
+            ImportError::NotGeoGebra
+        );
+        assert!(matches!(
+            import("<geogebra", None),
+            Err(ImportError::NotXml(_))
+        ));
+        let bomb =
+            r#"<!DOCTYPE geogebra [<!ENTITY a "aaaa">]><geogebra><construction/></geogebra>"#;
+        assert!(matches!(import(bomb, None), Err(ImportError::NotXml(_))));
+    }
+
+    #[test]
+    fn points_at_infinity_and_unknown_commands_are_reported_not_dropped() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="1" y="1" z="0"/></element>
+          <element type="point" label="B"><coords x="1" y="1" z="1"/></element>
+          <command name="Tangent"><input a0="B" a1="c"/><output a0="t"/></command>
+          <element type="line" label="t"/>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        assert_eq!(
+            (r.report.total, r.report.imported, r.report.skipped),
+            (3, 1, 2)
+        );
+    }
+
+    #[test]
+    fn imports_tangents_fixed_radius_circles_and_hidden_objects() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="O"><coords x="0" y="0" z="1"/></element>
+          <command name="Circle"><input a0="O" a1="3"/><output a0="c"/></command>
+          <element type="conic" label="c"/>
+          <element type="point" label="P"><show object="false" label="true"/><coords x="5" y="0" z="1"/></element>
+          <command name="Tangent"><input a0="P" a1="c"/><output a0="t" a1="u"/></command>
+          <element type="line" label="t"/><element type="line" label="u"/>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        assert_eq!(
+            (r.report.total, r.report.imported, r.report.skipped),
+            (5, 5, 0),
+            "{:#?}",
+            r.report
+        );
+        let p = r
+            .construction
+            .objects
+            .iter()
+            .find(|o| o.label.as_deref() == Some("P"))
+            .unwrap();
+        assert!(p.hidden);
+        assert_eq!(r.construction.straight_geometries().len(), 2);
+    }
+
+    #[test]
+    fn imports_dash_thickness_size_and_light_colours() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="0" y="0" z="1"/><pointSize val="7"/><objColor r="255" g="136" b="0" alpha="0"/></element>
+          <element type="point" label="B"><coords x="2" y="0" z="1"/><objColor r="20" g="20" b="20" alpha="0"/></element>
+          <command name="Segment"><input a0="A" a1="B"/><output a0="f"/></command>
+          <element type="segment" label="f"><lineStyle thickness="8" type="15" typeHidden="1" opacity="178"/></element>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        let find = |l: &str| {
+            r.construction
+                .objects
+                .iter()
+                .find(|o| o.label.as_deref() == Some(l))
+                .unwrap()
+        };
+        let a = find("A").style.clone().unwrap();
+        assert_eq!(a.color.as_deref(), Some("#ff8800"));
+        assert!(a.point_size.is_some());
+        assert!(find("B").style.is_none());
+        let f = find("f").style.clone().unwrap();
+        assert_eq!(f.dash, Dash::Dashed);
+        assert!((f.width.unwrap() - 2.72).abs() < 1e-9);
+        assert!(r
+            .report
+            .diagnostics
+            .iter()
+            .any(|d| d.label.as_deref() == Some("B") && d.message.contains("dark colour")));
+    }
+
+    #[test]
+    fn imports_points_on_paths_arcs_functions_and_aliases() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="O"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="R"><coords x="2" y="0" z="1"/></element>
+          <command name="Circle"><input a0="O" a1="R"/><output a0="c"/></command>
+          <element type="conic" label="c"/>
+          <command name="Point"><input a0="c"/><output a0="P"/></command>
+          <element type="point" label="P"><coords x="0" y="2" z="1"/></element>
+          <command name="Semicircle"><input a0="O" a1="R"/><output a0="s"/></command>
+          <element type="conicpart" label="s"/>
+          <command name="CircleSector"><input a0="O" a1="R" a2="P"/><output a0="w"/></command>
+          <element type="conicpart" label="w"/>
+          <command name="OrthogonalLine"><input a0="P" a1="f"/><output a0="g"/></command>
+          <command name="Line"><input a0="O" a1="R"/><output a0="f"/></command>
+          <element type="line" label="f"/>
+          <expression label="h" exp="h(x) = x^2 - 1"/>
+          <element type="function" label="h"/>
+          <expression label="k" exp="k(x) = a x"/>
+          <element type="function" label="k"/>
+          <element type="point3d" label="Q"><coords x="1" y="2" z="3" w="1"/></element>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        let find = |l: &str| {
+            r.construction
+                .objects
+                .iter()
+                .find(|o| o.label.as_deref() == Some(l))
+        };
+        assert!(matches!(
+            find("P").unwrap().kind,
+            ObjectKind::PointOn { .. }
+        ));
+        assert!(matches!(
+            find("s").unwrap().kind,
+            ObjectKind::Semicircle { .. }
+        ));
+        assert!(matches!(find("w").unwrap().kind, ObjectKind::Sector { .. }));
+        assert!(matches!(
+            find("h").unwrap().kind,
+            ObjectKind::Function { .. }
+        ));
+        let skipped: Vec<_> = r
+            .report
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Unsupported)
+            .map(|d| d.label.clone().unwrap())
+            .collect();
+        // `g` refers to `f` defined later in this file, `k` uses an unknown name, `Q` is 3D.
+        assert_eq!(skipped, ["g", "k", "Q"], "{:#?}", r.report);
+        assert!(r
+            .report
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("3D")));
+    }
+
+    #[test]
+    fn imports_inline_commands_axes_compass_and_two_output_intersections() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="3" y="0" z="1"/></element>
+          <element type="point" label="C"><coords x="0" y="1" z="1"/></element>
+          <command name="Circle"><input a0="A" a1="B"/><output a0="c"/></command>
+          <element type="conic" label="c"/>
+          <command name="Circle"><input a0="C" a1="Segment[A, B]"/><output a0="d"/></command>
+          <element type="conic" label="d"/>
+          <command name="Intersect"><input a0="c" a1="xAxis"/><output a0="P" a1="Q"/></command>
+          <element type="point" label="P"><coords x="-3" y="0" z="1"/></element>
+          <element type="point" label="Q"><coords x="3" y="0" z="1"/></element>
+          <element type="line" label="free"><coords x="1" y="1" z="-2"/></element>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        assert_eq!(
+            (r.report.total, r.report.imported, r.report.skipped),
+            (8, 8, 0),
+            "{:#?}",
+            r.report
+        );
+        let find = |l: &str| {
+            r.construction
+                .objects
+                .iter()
+                .find(|o| o.label.as_deref() == Some(l))
+                .unwrap()
+        };
+        assert!(matches!(find("d").kind, ObjectKind::CircleCompass { .. }));
+        let (p, q) = (
+            r.construction.point_position(find("P").id).unwrap(),
+            r.construction.point_position(find("Q").id).unwrap(),
+        );
+        assert!(
+            p.x < 0.0 && q.x > 0.0,
+            "each output maps to the solution matching its stored coordinates"
+        );
+        assert!(find("xAxis").hidden, "built-in axes are hidden helpers");
+        assert!(r.construction.validate().is_ok());
+    }
+
+    #[test]
+    fn angle_parsing() {
+        assert_eq!(parse_angle("30°"), Some(30.0));
+        assert!(
+            (parse_angle("3.141592653589793").unwrap() - 180.0).abs() < 1e-9,
+            "bare numbers are radians"
+        );
+        assert!((parse_angle("3.141592653589793 rad").unwrap() - 180.0).abs() < 1e-9);
+        assert_eq!(parse_angle("a"), None);
+    }
+}

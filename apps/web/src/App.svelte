@@ -1,9 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { drawConstruction, hitTestCurve, hitTestPoint, type CanvasView } from './lib/renderer';
-  import { isPointObject, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
+  import { drawConstruction, setCircleGeometries, setArcGeometries, setFunctionSampler, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { startCosmos } from './lib/cosmos';
+  import { ICONS } from './lib/icons';
+  import { runBenchmark } from './lib/bench';
+  import { readGeogebraXml } from './lib/ggb';
+  import { pngFromSvg } from './lib/png';
+  import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type ObjectStyle, type DashKind, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
-  const EMPTY_CONSTRUCTION: Construction = { schema_version: 1, next_id: 1, objects: [] };
+  const EMPTY_CONSTRUCTION: Construction = { schema_version: 2, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
   const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
 
@@ -13,40 +18,95 @@
   let snapshot: Construction = EMPTY_CONSTRUCTION;
   let positions: PointPositions = new Map();
   let straights: StraightGeometries = new Map();
+  let circles: CircleGeometries = new Map();
+  let arcs: Map<number, ArcShape> = new Map();
   let selectedId: number | null = null;
   /** Objects picked by a marquee drag; empty unless a marquee selection is active. */
   let marqueeIds: number[] = [];
   let marquee: { x0: number; y0: number; x1: number; y1: number } | null = null;
   let tool: Tool = 'select';
-  const TOOL_META: { id: Tool; label: string; glyph: string; shortcut: string }[] = [
-    { id: 'select', label: 'Select', glyph: '↖', shortcut: 'V' },
-    { id: 'point', label: 'Point', glyph: '•', shortcut: 'P' },
-    { id: 'line', label: 'Line', glyph: '／', shortcut: 'L' },
-    { id: 'circle', label: 'Circle', glyph: '◯', shortcut: 'C' },
-    { id: 'segment', label: 'Segment', glyph: '⎯', shortcut: 'S' },
-    { id: 'ray', label: 'Ray', glyph: '↗', shortcut: 'R' },
-    { id: 'midpoint', label: 'Midpoint', glyph: '◦', shortcut: 'M' },
-    { id: 'intersection', label: 'Intersect', glyph: '×', shortcut: 'X' },
-    { id: 'perpendicular', label: 'Perp.', glyph: '⊥', shortcut: 'N' },
-    { id: 'parallel', label: 'Parallel', glyph: '∥', shortcut: 'A' },
+  type DockItem = Tool | 'pan';
+  const TOOL_META: { id: DockItem; label: string; shortcut: string }[] = [
+    { id: 'select', label: 'Select', shortcut: 'V' },
+    { id: 'pan', label: 'Pan', shortcut: 'H' },
+    { id: 'point', label: 'Point', shortcut: 'P' },
+    { id: 'midpoint', label: 'Midpoint', shortcut: 'M' },
+    { id: 'intersection', label: 'Intersect', shortcut: 'X' },
+    { id: 'line', label: 'Line', shortcut: 'L' },
+    { id: 'segment', label: 'Segment', shortcut: 'S' },
+    { id: 'ray', label: 'Ray', shortcut: 'R' },
+    { id: 'perpendicular', label: 'Perpendicular', shortcut: 'N' },
+    { id: 'parallel', label: 'Parallel', shortcut: 'A' },
+    { id: 'circle', label: 'Circle', shortcut: 'C' },
+    { id: 'circle_three', label: 'Circle through 3 points', shortcut: 'K' },
+    { id: 'perpendicular_bisector', label: 'Perpendicular bisector', shortcut: 'B' },
+    { id: 'angle_bisector', label: 'Angle bisector', shortcut: 'W' },
+    { id: 'polygon', label: 'Polygon', shortcut: 'Y' },
+    { id: 'reflect', label: 'Reflect in line', shortcut: 'E' },
+    { id: 'rotate', label: 'Rotate about point', shortcut: 'T' },
+    { id: 'translate', label: 'Translate by vector', shortcut: 'U' },
+    { id: 'dilate', label: 'Dilate from point', shortcut: 'D' },
+    { id: 'circle_radius', label: 'Circle with radius', shortcut: 'Q' },
+    { id: 'tangent', label: 'Tangent from point', shortcut: 'J' },
+    { id: 'arc', label: 'Arc (centre, start, end)', shortcut: 'N' },
+    { id: 'sector', label: 'Sector (centre, start, end)', shortcut: 'M' },
+    { id: 'semicircle', label: 'Semicircle', shortcut: 'H' },
+    { id: 'function', label: 'Function graph y = f(x)', shortcut: 'F' },
+    { id: 'constrain_fixed', label: 'Fix point', shortcut: '1' },
+    { id: 'constrain_horizontal', label: 'Horizontal', shortcut: '2' },
+    { id: 'constrain_vertical', label: 'Vertical', shortcut: '3' },
+    { id: 'constrain_distance', label: 'Distance', shortcut: '4' },
+    { id: 'constrain_parallel', label: 'Parallel segments', shortcut: '5' },
+    { id: 'constrain_perpendicular', label: 'Perpendicular segments', shortcut: '6' },
+    { id: 'constrain_equal', label: 'Equal length', shortcut: '7' },
   ];
-  let visibleTools: Tool[] = ['select', 'point', 'line', 'circle', 'segment'];
-  let showToolPicker = false;
-  let draggedTool: Tool | null = null;
-  let dropTarget: Tool | null = null;
+  // GeoGebra-style families: one dock button per family, the others live in its flyout.
+  const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
+    { id: 'move', label: 'Move', tools: ['select', 'pan'] },
+    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'intersection'] },
+    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent'] },
+    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'semicircle', 'arc', 'sector'] },
+    { id: 'functions', label: 'Function', tools: ['function'] },
+    { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
+    { id: 'transforms', label: 'Transform', tools: ['reflect', 'rotate', 'translate', 'dilate'] },
+    { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal'] },
+  ];
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', transforms: 'reflect', constraints: 'constrain_horizontal' };
+  let openGroup: string | null = null;
+  let menuOpen = false;
+  const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
+  const groupOf = (id: DockItem) => TOOL_GROUPS.find((group) => group.tools.includes(id))!;
+  const isActive = (id: DockItem) => (id === 'pan' ? panMode : tool === id && !panMode);
+  $: activeGroupId = groupOf(panMode ? 'pan' : tool).id;
   let anchorId: number | null = null;
   let draggingId: number | null = null;
   let canUndo = false;
   let canRedo = false;
-  let dark = true;
-  let reduceMotion = false;
-  let toolAnimations = true;
+  let showGrid = true;
+  let showAxes = true;
   let gridSnap = false;
   let objectSnap = false;
   const GRID_STEP = 0.5;
-  let showSettings = false;
+  let cosmosCanvas: HTMLCanvasElement;
+  let aura: HTMLDivElement;
+  let hoverId: number | null = null;
+  let cursorWorld: Vec2 | null = null;
+  let pulses: Pulse[] = [];
+  /** Where the camera is gliding to; the animation loop eases `view` toward it. */
+  let viewTarget: CanvasView | null = null;
+  let reveals = new Map<number, number>();
+  let fades = new Map<number, Fade>();
+  let ghosts: Ghost[] = [];
+  let raf = 0;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A benchmark scene must never overwrite the user's saved draft. */
+  let benchmarking = false;
+  let lastFrame = 0;
   let panMode = false;
   let spacePressed = false;
+  /** A free point pressed while a construction tool is active: a drag moves it, a plain click runs the tool. */
+  let pendingDrag: { id: number; x: number; y: number; world: Vec2 } | null = null;
   let panStart: { x: number; y: number; viewX: number; viewY: number } | null = null;
   let view: CanvasView = { x: 0, y: 0, zoom: 1 };
   let showInspector = false;
@@ -76,6 +136,7 @@
   onMount(() => {
     let observer: ResizeObserver | undefined;
     let active = true;
+    const stopCosmos = cosmosCanvas ? startCosmos(cosmosCanvas, () => view) : () => {};
 
     const start = async () => {
       try {
@@ -85,24 +146,25 @@
         if (!active) return;
         engine = new wasmModule.PnmEngine();
         try {
-          const savedTheme = window.localStorage.getItem('pnm-theme');
-          const savedTools = window.localStorage.getItem('pnm-toolbar-tools');
-          if (savedTools) {
-            const parsed = JSON.parse(savedTools) as string[];
-            visibleTools = TOOL_META.map((item) => item.id).filter((id) => parsed.includes(id));
-            if (!visibleTools.length) visibleTools = ['select', 'point'];
-          }
-          reduceMotion = window.localStorage.getItem('pnm-reduce-motion') === 'true';
-          toolAnimations = window.localStorage.getItem('pnm-tool-animations') !== 'false';
+          showGrid = window.localStorage.getItem('pnm-show-grid') !== 'false';
+          showAxes = window.localStorage.getItem('pnm-show-axes') !== 'false';
           gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
           objectSnap = window.localStorage.getItem('pnm-object-snap') === 'true';
-          if (savedTheme === 'light' || savedTheme === 'dark') dark = savedTheme === 'dark';
           const draft = window.localStorage.getItem('pnm-autosave');
           if (draft) { engine.load_json(draft); status = 'Restored your latest local draft'; }
           else status = 'Ready · create a point to begin';
         } catch { status = 'Ready · create a point to begin'; }
         ready = true;
         refresh();
+        // `?bench=1000` builds a repeatable scene and times redraws (PLAN.md §9.4).
+        const benchCount = Number(new URLSearchParams(window.location.search).get('bench'));
+        if (benchCount > 0 && engine) {
+          benchmarking = true;
+          status = 'Running benchmark…';
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          status = runBenchmark(engine, canvas, benchCount, readPositions, readStraights);
+          refresh();
+        }
         if (canvas) {
           observer = new ResizeObserver(() => redraw());
           observer.observe(canvas);
@@ -117,13 +179,22 @@
       const target = event.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       const key = event.key.toLowerCase();
-      if ((event.ctrlKey || event.metaKey) && key === 'z') {
-        event.preventDefault();
-        if (event.shiftKey) redo(); else undo();
-      } else if ((event.ctrlKey || event.metaKey) && key === 'y') {
-        event.preventDefault();
-        redo();
-      } else if (key === 'v') setTool('select');
+      if (event.ctrlKey || event.metaKey) {
+        if (key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
+        else if (key === 'y') { event.preventDefault(); redo(); }
+        else if (key === 's') { event.preventDefault(); saveProject(); }
+        else if (key === 'a') { event.preventDefault(); selectAll(); }
+        return;
+      }
+      if (key === 'escape') {
+        openGroup = null; menuOpen = false;
+        if (anchorId !== null || picked.length) { resetPicks(); cursorWorld = null; status = 'Cancelled'; redraw(); }
+        else if (tool !== 'select' || panMode) setTool('select');
+        else { selectedId = null; marqueeIds = []; redraw(); }
+      } else if (event.shiftKey && key === 'g') toggleGrid();
+      else if (event.shiftKey && key === 'a') toggleAxes();
+      else if (key === 'v') setTool('select');
+      else if (key === 'h') activate('pan');
       else if (key === 'p') setTool('point');
       else if (key === 'l') setTool('line');
       else if (key === 'c') setTool('circle');
@@ -133,21 +204,36 @@
       else if (key === 'x') setTool('intersection');
       else if (key === 'n') setTool('perpendicular');
       else if (key === 'a') setTool('parallel');
+      else if (key === 'enter' && tool === 'polygon' && picked.length >= 3) finishMulti();
+      else if (!event.shiftKey && TOOL_META.some((item) => item.shortcut.toLowerCase() === key)) activate(TOOL_META.find((item) => item.shortcut.toLowerCase() === key)!.id);
       else if (key === 'g') toggleGridSnap();
       else if (key === 'o') toggleObjectSnap();
+      else if (key === '0' || key === 'f') fitView();
+      else if (key === '+' || key === '=') zoomBy(1.3);
+      else if (key === '-' || key === '_') zoomBy(1 / 1.3);
       else if (key === 'delete' || key === 'backspace') deleteSelected();
       else if (key === ' ') { event.preventDefault(); spacePressed = true; }
     };
 
+    const handleDocumentPointer = (event: PointerEvent) => {
+      const el = event.target as HTMLElement | null;
+      if (openGroup && !el?.closest('.tool-group')) openGroup = null;
+      if (menuOpen && !el?.closest('.menu-wrap')) menuOpen = false;
+    };
     const handleKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') spacePressed = false; };
     window.addEventListener('keydown', handleKey);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('pointerdown', handleDocumentPointer);
     void start();
     return () => {
       active = false;
       observer?.disconnect();
+      stopCosmos();
+      cancelAnimationFrame(raf);
+      clearTimeout(saveTimer);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('pointerdown', handleDocumentPointer);
     };
   });
 
@@ -155,16 +241,39 @@
     if (!engine) return;
     marqueeIds = [];
     try {
+      oldMaps = { positions, straights, circles };
       snapshot = engine.snapshot();
       positions = readPositions(engine.point_positions());
       straights = readStraights(engine.straight_geometries());
-      try { window.localStorage.setItem('pnm-autosave', engine.to_json()); } catch { /* Storage may be unavailable or full. */ }
+      circles = readCircles(engine.circle_geometries());
+      arcs = readArcs(engine.arc_geometries());
+      scheduleSave();
       canUndo = engine.can_undo();
       canRedo = engine.can_redo();
       redraw();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
+  }
+
+  /** Autosave is debounced: serialising the whole construction on every drag event is wasteful. */
+  function scheduleSave(): void {
+    if (benchmarking) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { if (engine) window.localStorage.setItem('pnm-autosave', engine.to_json()); } catch { /* Storage may be unavailable or full. */ }
+    }, 350);
+  }
+
+  /** Cheap refresh for drags: only positions change, so skip the full snapshot until the gesture ends. */
+  function refreshGeometry(): void {
+    if (!engine) return;
+    positions = readPositions(engine.point_positions());
+    straights = readStraights(engine.straight_geometries());
+    circles = readCircles(engine.circle_geometries());
+      arcs = readArcs(engine.arc_geometries());
+    scheduleSave();
+    kick();
   }
 
   /** Lets a mouse drag scroll an overflowing element (the tool rail); a drag never triggers a click. */
@@ -228,6 +337,18 @@
     return result;
   }
 
+  function readCircles(flat: ArrayLike<number>): CircleGeometries {
+    const result: CircleGeometries = new Map();
+    for (let i = 0; i + 3 < flat.length; i += 4) result.set(flat[i], { center: { x: flat[i + 1], y: flat[i + 2] }, radius: flat[i + 3] });
+    return result;
+  }
+
+  function readArcs(flat: ArrayLike<number>): Map<number, ArcShape> {
+    const result = new Map<number, ArcShape>();
+    for (let i = 0; i + 5 < flat.length; i += 6) result.set(flat[i], { center: { x: flat[i + 1], y: flat[i + 2] }, radius: flat[i + 3], start: flat[i + 4], sweep: flat[i + 5] });
+    return result;
+  }
+
   function readStraights(flat: ArrayLike<number>): StraightGeometries {
     const result: StraightGeometries = new Map();
     for (let i = 0; i + 6 < flat.length; i += 7) {
@@ -254,60 +375,347 @@
     intersection: { picks: ['curve', 'curve'], first: 'Choose two lines, segments, rays or circles', second: 'choose the second curve', noun: 'intersection' },
   };
 
-  function redraw(): void {
-    if (canvas && engine) drawConstruction(canvas, snapshot, positions, straights, selectedId, dark, view, new Set(marqueeIds));
+  // Tools with more steps or a numeric parameter. `picks` lists what each click chooses, in order.
+  interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance'; constraint?: string; build: (e: PnmEngine, ids: number[], param: number) => number; }
+  const MULTI_TOOLS: Record<string, MultiTool> = {
+    perpendicular_bisector: { picks: ['point', 'point'], prompts: ['Choose two points', 'choose the second point'], noun: 'perpendicular bisector', build: (e, i) => e.add_perpendicular_bisector(i[0], i[1]) },
+    angle_bisector: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex', 'choose a point on the second side'], noun: 'angle bisector', build: (e, i) => e.add_angle_bisector(i[0], i[1], i[2]) },
+    circle_three: { picks: ['point', 'point', 'point'], prompts: ['Choose three points on the circle', 'choose the second point', 'choose the third point'], noun: 'circle', build: (e, i) => e.add_circle_three(i[0], i[1], i[2]) },
+    polygon: { picks: [], prompts: ['Choose the first vertex', 'choose the next vertex', 'choose the next vertex, or click the first vertex / press Enter to close'], noun: 'polygon', build: (e, i) => e.add_polygon(i) },
+    reflect: { picks: ['point', 'curve'], prompts: ['Choose the point to reflect', 'choose the mirror line, segment or ray'], noun: 'reflection', build: (e, i) => e.add_reflection(i[0], i[1]) },
+    rotate: { picks: ['point', 'point'], prompts: ['Choose the point to rotate', 'choose the centre of rotation'], noun: 'rotated point', param: 'angle', build: (e, i, p) => e.add_rotation(i[0], i[1], p) },
+    translate: { picks: ['point', 'point', 'point'], prompts: ['Choose the point to move', 'choose the start of the vector', 'choose the end of the vector'], noun: 'translated point', build: (e, i) => e.add_translation(i[0], i[1], i[2]) },
+    circle_radius: { picks: ['point'], prompts: ['Choose the centre'], noun: 'circle', param: 'radius', build: (e, i, p) => e.add_circle_radius(i[0], p) },
+    tangent: { picks: ['point', 'curve'], prompts: ['Choose a point outside a circle', 'choose the circle'], noun: 'tangent', build: (e, i) => { const first = e.add_tangent(i[0], i[1], 0); try { return e.add_tangent(i[0], i[1], 1); } catch { return first; } } },
+    constrain_fixed: { picks: ['point'], prompts: ['Choose a free point to pin where it is'], noun: 'constraint', constraint: 'fixed', build: () => -1 },
+    constrain_horizontal: { picks: ['point', 'point'], prompts: ['Choose two free points', 'choose the second point'], noun: 'constraint', constraint: 'horizontal', build: () => -1 },
+    constrain_vertical: { picks: ['point', 'point'], prompts: ['Choose two free points', 'choose the second point'], noun: 'constraint', constraint: 'vertical', build: () => -1 },
+    constrain_distance: { picks: ['point', 'point'], prompts: ['Choose two free points', 'choose the second point'], noun: 'constraint', constraint: 'distance', param: 'distance', build: () => -1 },
+    constrain_parallel: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the first segment: start', 'its end', 'second segment: start', 'its end'], noun: 'constraint', constraint: 'parallel', build: () => -1 },
+    constrain_perpendicular: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the first segment: start', 'its end', 'second segment: start', 'its end'], noun: 'constraint', constraint: 'perpendicular', build: () => -1 },
+    constrain_equal: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the first segment: start', 'its end', 'second segment: start', 'its end'], noun: 'constraint', constraint: 'equal_length', build: () => -1 },
+    arc: { picks: ['point', 'point', 'point'], prompts: ['Choose the centre', 'choose the start point (sets the radius)', 'choose the end point (sets the direction)'], noun: 'arc', build: (e, i) => e.add_arc(i[0], i[1], i[2]) },
+    sector: { picks: ['point', 'point', 'point'], prompts: ['Choose the centre', 'choose the start point (sets the radius)', 'choose the end point (sets the direction)'], noun: 'sector', build: (e, i) => e.add_sector(i[0], i[1], i[2]) },
+    semicircle: { picks: ['point', 'point'], prompts: ['Choose the first end of the diameter', 'choose the other end'], noun: 'semicircle', build: (e, i) => e.add_semicircle(i[0], i[1]) },
+    dilate: { picks: ['point', 'point'], prompts: ['Choose the point to scale', 'choose the centre of the dilation'], noun: 'dilated point', param: 'factor', build: (e, i, p) => e.add_dilation(i[0], i[1], p) },
+  };
+  // --- Function graphs ---
+  let formula = 'sin(x)';
+  function addFunction(): void {
+    if (!engine) return;
+    try {
+      selectedId = engine.add_function(formula);
+      status = `Graph of ${formula}`;
+      refresh();
+    } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
+  // --- Presentation timeline (deterministic: the frame is a pure function of the time) ---
+  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'camera' | 'wait'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; caption?: string }
+  let presenting = false;
+  let playing = false;
+  let timelineSteps: TimelineStep[] = [];
+  let presentTime = 0;
+  let presentTotal = 0;
+  let presentCaption = '';
+  let timelineAlpha: Map<number, number> | null = null;
+  let timelineHighlight: number[] = [];
+  let baseView: CanvasView = { x: 0, y: 0, zoom: 1 };
+  let playStart = 0;
+  let playHandle = 0;
 
-  function persistTools(): void {
-    try { window.localStorage.setItem('pnm-toolbar-tools', JSON.stringify(visibleTools)); } catch { /* Toolbar remains usable for this session. */ }
+  function syncTimeline(): void {
+    if (!engine) return;
+    try { engine.set_timeline(JSON.stringify(timelineSteps)); timelineSteps = JSON.parse(engine.timeline_json()); scheduleSave(); }
+    catch (error) { status = error instanceof Error ? error.message : String(error); }
+    presentTotal = timelineSteps.reduce((sum, step) => sum + step.duration_ms, 0);
+    if (presenting) showFrame(Math.min(presentTime, presentTotal));
   }
 
-  function addTool(id: Tool): void {
-    if (visibleTools.includes(id)) return;
-    visibleTools = [...visibleTools, id];
-    persistTools();
-    showToolPicker = false;
-    status = `${TOOL_META.find((item) => item.id === id)?.label ?? 'Tool'} added to toolbar`;
-  }
-
-  function removeTool(id: Tool): void {
-    if (visibleTools.length <= 1) return;
-    visibleTools = visibleTools.filter((item) => item !== id);
-    if (tool === id) setTool('select');
-    persistTools();
-  }
-
-  function startToolDrag(event: DragEvent, id: Tool): void {
-    draggedTool = id;
-    event.dataTransfer?.setData('text/plain', id);
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-  }
-
-  function finishToolDrop(target: Tool): void {
-    if (!draggedTool || draggedTool === target) { draggedTool = null; dropTarget = null; return; }
-    const next = [...visibleTools];
-    const from = next.indexOf(draggedTool);
-    const to = next.indexOf(target);
-    if (from >= 0 && to >= 0) {
-      next.splice(from, 1);
-      next.splice(to, 0, draggedTool);
-      visibleTools = next;
-      persistTools();
+  function addStep(action: TimelineStep['action']): void {
+    const step: TimelineStep = { action, duration_ms: action === 'camera' ? 1200 : action === 'wait' ? 800 : 700 };
+    if (action === 'camera') step.camera = { x: view.x, y: view.y, zoom: view.zoom };
+    if (action === 'show' || action === 'hide' || action === 'highlight') {
+      if (selectedId === null) { status = 'Select an object first'; return; }
+      step.targets = [selectedId];
     }
-    draggedTool = null;
-    dropTarget = null;
+    timelineSteps = [...timelineSteps, step];
+    syncTimeline();
+  }
+
+  function removeStep(index: number): void { timelineSteps = timelineSteps.filter((_, i) => i !== index); syncTimeline(); }
+
+  function showFrame(time: number): void {
+    if (!engine) return;
+    const frameData = JSON.parse(engine.timeline_frame(Math.round(time), baseView.x, baseView.y, baseView.zoom));
+    presentTime = frameData.time_ms;
+    timelineAlpha = new Map(Object.entries(frameData.alpha as Record<string, number>).map(([id, a]) => [Number(id), a]));
+    timelineHighlight = frameData.highlight;
+    presentCaption = frameData.caption ?? '';
+    if (frameData.camera) { view = { ...frameData.camera }; viewTarget = null; }
+    kick();
+  }
+
+  function startPresenting(): void {
+    presenting = true;
+    baseView = { ...view };
+    if (engine) timelineSteps = JSON.parse(engine.timeline_json());
+    syncTimeline();
+    showFrame(0);
+  }
+
+  function stopPresenting(): void {
+    cancelAnimationFrame(playHandle);
+    playing = false;
+    presenting = false;
+    timelineAlpha = null;
+    timelineHighlight = [];
+    presentCaption = '';
+    view = { ...baseView };
+    viewTarget = null;
+    kick();
+  }
+
+  function togglePlay(): void {
+    if (playing) { cancelAnimationFrame(playHandle); playing = false; return; }
+    playing = true;
+    const from = presentTime >= presentTotal ? 0 : presentTime;
+    playStart = performance.now() - from;
+    const tick = (now: number) => {
+      const t = now - playStart;
+      showFrame(Math.min(t, presentTotal));
+      if (t >= presentTotal) { playing = false; return; }
+      playHandle = requestAnimationFrame(tick);
+    };
+    playHandle = requestAnimationFrame(tick);
+  }
+
+  function scrub(value: number): void { cancelAnimationFrame(playHandle); playing = false; showFrame(value); }
+
+  let picked: number[] = [];
+  let createdByTool: number[] = [];
+  let angleDegrees = 90;
+  let dilationFactor = 2;
+  let radiusValue = 2;
+  let distanceValue = 3;
+  let solveReport: SolveReport | null = null;
+  $: multi = MULTI_TOOLS[tool] ?? null;
+  const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
+
+  function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; }
+
+  function applyMulti(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
+    if (!engine) return;
+    const spec = MULTI_TOOLS[tool];
+    const expected = spec.picks[picked.length] ?? 'point';
+    let target = expected === 'point'
+      ? pointId
+      : hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+    try {
+      // A polygon is closed by clicking its first vertex again.
+      if (tool === 'polygon' && target !== null && target === picked[0] && picked.length >= 3) { finishMulti(); return; }
+      if (target === null && expected === 'point') {
+        const [x, y] = snapWorld(position.world.x, position.world.y, null);
+        target = engine.add_point(x, y);
+        createdByTool.push(target);
+        refresh();
+        pulseAt({ x, y });
+      }
+      if (target === null) { status = 'Click a line, segment or ray'; return; }
+      if (picked.includes(target)) { status = 'Choose a different object'; return; }
+      picked = [...picked, target];
+      selectedId = target;
+      anchorId = target;
+      if (picked.length >= pickCount(spec)) { finishMulti(); return; }
+      status = `#${target} chosen · ${spec.prompts[Math.min(picked.length, spec.prompts.length - 1)]}`;
+      redraw();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+      resetPicks();
+    }
+  }
+
+  function finishMulti(): void {
+    if (!engine) return;
+    const spec = MULTI_TOOLS[tool];
+    try {
+      const param = spec.param === 'angle' ? angleDegrees : spec.param === 'factor' ? dilationFactor : spec.param === 'radius' ? radiusValue : spec.param === 'distance' ? distanceValue : 0;
+      if (spec.constraint) {
+        const report = JSON.parse(engine.add_constraint(spec.constraint, picked, param)) as SolveReport;
+        solveReport = report;
+        status = report.applied ? report.message : `Not added — ${report.message}`;
+        resetPicks();
+        refresh();
+        return;
+      }
+      selectedId = spec.build(engine, picked, param);
+      status = `Created ${spec.noun} #${selectedId}`;
+      resetPicks();
+      cursorWorld = null;
+      refresh();
+      const created = snapshot.objects.find((object) => object.id === selectedId);
+      if (created && !isPointObject(created)) startReveal(selectedId);
+      else pulseAt(selectedId === null ? undefined : positions.get(selectedId));
+    } catch (error) {
+      // Do not leave points the tool created itself behind when the construction is impossible.
+      for (const id of createdByTool.reverse()) { try { engine.delete_object(id); } catch { /* already gone */ } }
+      status = error instanceof Error ? error.message : String(error);
+      resetPicks();
+      refresh();
+    }
+  }
+
+  function redraw(): void {
+    if (!canvas || !engine) return;
+    let preview: Preview | null = null;
+    const anchor = anchorId === null ? null : positions.get(anchorId);
+    if (anchor && cursorWorld && (tool === 'line' || tool === 'segment' || tool === 'ray' || tool === 'circle')) {
+      preview = { kind: tool, from: anchor, to: (hoverId !== null && positions.get(hoverId)) || cursorWorld };
+    }
+    setCircleGeometries(circles);
+    setArcGeometries(arcs);
+    setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
+    drawConstruction(canvas, snapshot, positions, straights, selectedId, { showGrid, showAxes }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, timeline: timelineAlpha ?? undefined, now: performance.now() });
+  }
+
+  /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
+  function kick(): void {
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+
+  function frame(now: number): void {
+    raf = 0;
+    const dt = Math.min(48, lastFrame ? now - lastFrame : 16);
+    lastFrame = now;
+    let busy = false;
+    if (viewTarget) {
+      const a = 1 - Math.exp(-dt / 90);
+      const next = { x: view.x + (viewTarget.x - view.x) * a, y: view.y + (viewTarget.y - view.y) * a, zoom: view.zoom + (viewTarget.zoom - view.zoom) * a };
+      const settled = Math.abs(viewTarget.x - next.x) < .25 && Math.abs(viewTarget.y - next.y) < .25 && Math.abs(viewTarget.zoom - next.zoom) < .0008;
+      view = settled ? viewTarget : next;
+      if (settled) viewTarget = null; else busy = true;
+    }
+    pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
+    if (pulses.length) busy = true;
+    for (const [id, start] of reveals) if (now - start > REVEAL_MS) reveals.delete(id);
+    if (reveals.size) busy = true;
+    for (const [id, fade] of fades) if (now - fade.t0 > FADE_MS) fades.delete(id);
+    if (fades.size) busy = true;
+    ghosts = ghosts.filter((ghost) => now - ghost.t0 < GHOST_MS);
+    if (ghosts.length) busy = true;
+    redraw();
+    if (busy) kick(); else lastFrame = 0;
+  }
+
+  /** Remembers what is about to disappear so it can fade out instead of vanishing. */
+  function captureGhost(ids: Iterable<number>): void {
+    const wanted = new Set(ids);
+    const objects = snapshot.objects.filter((object) => wanted.has(object.id));
+    if (!objects.length) return;
+    ghosts = [...ghosts, { t0: performance.now(), objects, positions, straights, circles }];
+    kick();
+  }
+
+  /** Ids that deleting `roots` will remove: the roots and everything built from them. */
+  function withDescendants(roots: number[]): number[] {
+    const all = new Set(roots);
+    for (const id of roots) for (const child of engine?.descendants_of(id) ?? []) all.add(child);
+    return [...all];
+  }
+
+  /** Compares the object lists around an undo/redo so what appears fades in and what leaves fades out. */
+  function animateDiff(before: GeometryObject[]): void {
+    const was = new Set(before.map((object) => object.id));
+    const now = new Set(snapshot.objects.map((object) => object.id));
+    captureGhostFrom(before.filter((object) => !now.has(object.id)));
+    for (const object of snapshot.objects) {
+      if (was.has(object.id)) continue;
+      if (isPointObject(object)) pulseAt(positions.get(object.id)); else startReveal(object.id);
+    }
+  }
+
+  function captureGhostFrom(objects: GeometryObject[]): void {
+    if (!objects.length) return;
+    ghosts = [...ghosts, { t0: performance.now(), objects, positions: oldMaps.positions, straights: oldMaps.straights, circles: oldMaps.circles }];
+    kick();
+  }
+  let oldMaps = { positions: positions, straights: straights, circles: circles };
+
+  /** Shows or hides objects with a cross-fade. */
+  function setVisible(ids: number[], visible: boolean): void {
+    if (!engine || !ids.length) return;
+    try {
+      const now = performance.now();
+      engine.set_hidden(ids[0], !visible);
+      for (const id of ids.slice(1)) engine.set_hidden(id, !visible);
+      for (const id of ids) fades.set(id, { t0: now, show: visible });
+      status = visible ? 'Shown' : 'Hidden';
+      refresh();
+      kick();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  const DASH_LABELS: [DashKind, string][] = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['dash_dot', 'Dash-dot']];
+  const SWATCHES = ['#ffffff', '#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dd4e0', '#74a7ff', '#c792ff', '#ff8ad8'];
+  $: styleTargets = marqueeIds.length ? marqueeIds : selectedId !== null ? [selectedId] : [];
+  $: currentStyle = (snapshot.objects.find((object) => object.id === styleTargets[0])?.style ?? {}) as ObjectStyle;
+
+  /** Applies a partial style to the selection (one undo step per object). */
+  function applyStyle(patch: Partial<ObjectStyle> | null): void {
+    if (!engine || !styleTargets.length) return;
+    try {
+      const next = patch === null ? null : { ...currentStyle, ...patch };
+      engine.set_style(styleTargets, next ? JSON.stringify(next) : 'null');
+      refresh();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  function startReveal(id: number | null): void {
+    if (id === null) return;
+    reveals.set(id, performance.now());
+    kick();
+  }
+
+  function pulseAt(point: Vec2 | undefined): void {
+    if (!point) return;
+    pulses = [...pulses, { x: point.x, y: point.y, t0: performance.now() }];
+    kick();
+  }
+
+  /** Dock click: tools switch tool, Pan switches to hand mode. */
+  function activate(item: DockItem): void {
+    if (item !== 'pan') { setTool(item); return; }
+    panMode = true;
+    anchorId = null;
+    groupTool = { ...groupTool, move: 'pan' };
+    openGroup = null;
+    status = 'Drag to move the canvas';
+  }
+
+  function dockClick(group: { id: string; tools: DockItem[] }): void {
+    const current = groupTool[group.id];
+    if (isActive(current) && group.tools.length > 1) openGroup = openGroup === group.id ? null : group.id;
+    else activate(current);
   }
 
   function setTool(next: Tool): void {
     tool = next;
+    groupTool = { ...groupTool, [groupOf(next).id]: next };
+    openGroup = null;
     panMode = false;
-    anchorId = null;
+    resetPicks();
+    cursorWorld = null;
     status = next === 'select'
       ? 'Select or drag a point'
       : next === 'point'
         ? 'Click the canvas to create a point'
-        : TWO_STEP_TOOLS[next].first;
+        : next === 'function'
+          ? 'Type a formula in x and press Enter'
+          : MULTI_TOOLS[next]?.prompts[0] ?? TWO_STEP_TOOLS[next].first;
   }
 
   function pointerPosition(event: PointerEvent): { x: number; y: number; world: Vec2 } | null {
@@ -326,11 +734,26 @@
     };
   }
 
+  /** Light follows the cursor; objects under it brighten; two-click tools show a rubber band. */
+  function trackCursor(event: PointerEvent): void {
+    const position = pointerPosition(event);
+    if (!position) return;
+    if (aura) aura.style.transform = `translate3d(${position.x}px, ${position.y}px, 0)`;
+    if (panStart || marquee || draggingId !== null || pendingDrag || !engine) return;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
+    const changed = hit !== hoverId;
+    hoverId = hit;
+    if (anchorId !== null) { cursorWorld = position.world; kick(); } else if (changed) kick();
+  }
+
   function handlePointerDown(event: PointerEvent): void {
     if (!engine || !ready) return;
     const position = pointerPosition(event);
     if (!position) return;
     if (panMode || spacePressed || event.button === 1) {
+      viewTarget = null;
       panStart = { x: event.clientX, y: event.clientY, viewX: view.x, viewY: view.y };
       canvas.setPointerCapture(event.pointerId);
       canvas.classList.add('is-panning');
@@ -365,29 +788,63 @@
       return;
     }
 
+    // Pressing a free point with a construction tool: wait to see whether it is a drag or a click.
+    const pressed = pointId === null ? null : snapshot.objects.find((object) => object.id === pointId);
+    if (pressed && pressed.kind.type === 'point') {
+      pendingDrag = { id: pressed.id, x: position.x, y: position.y, world: position.world };
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+    applyTool(position, pointId);
+  }
+
+  function applyTool(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
+    if (!engine) return;
     try {
       if (tool === 'point') {
+        // Clicking a line, circle, arc... (not an existing point) puts a point on it that slides along it.
+        const onCurve = pointId === null ? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view) : null;
+        const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
+        if (host && !['polygon', 'sector', 'arc', 'semicircle', 'function'].includes(host.kind.type)) {
+          selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
+          status = `Created point #${selectedId} on #${host.id}`;
+          refresh();
+          pulseAt(positions.get(selectedId) ?? position.world);
+          return;
+        }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
         selectedId = engine.add_point(x, y);
         status = `Created point #${selectedId}`;
         refresh();
+        pulseAt({ x, y });
         return;
       }
 
+      if (MULTI_TOOLS[tool]) { applyMulti(position, pointId); return; }
+      if (tool === 'function') return;
       const step = TWO_STEP_TOOLS[tool];
       const expected = step.picks[anchorId === null ? 0 : 1];
-      const targetId = expected === 'point'
+      let targetId = expected === 'point'
         ? pointId
         : hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+      let madePoint = false;
+      if (targetId === null && expected === 'point') {
+        // Empty space: the tool makes the point itself.
+        const [x, y] = snapWorld(position.world.x, position.world.y, null);
+        targetId = engine.add_point(x, y);
+        madePoint = true;
+        refresh();
+        pulseAt({ x, y });
+      }
       if (targetId === null) {
-        status = expected === 'point' ? 'Click an existing point' : 'Click a line, segment, ray or circle';
+        status = 'Click a line, segment, ray or circle';
         return;
       }
 
       if (anchorId === null) {
         anchorId = targetId;
         selectedId = targetId;
-        status = `#${targetId} selected · ${step.second}`;
+        status = `#${targetId} ${madePoint ? 'created' : 'selected'} · ${step.second}`;
         redraw();
         return;
       }
@@ -397,26 +854,35 @@
         return;
       }
 
-      if (tool === 'intersection') {
-        selectedId = createIntersections(anchorId, targetId);
-      } else {
-        selectedId = tool === 'line'
-          ? engine.add_line(anchorId, targetId)
-          : tool === 'circle'
-            ? engine.add_circle(anchorId, targetId)
-            : tool === 'segment'
-              ? engine.add_segment(anchorId, targetId)
-              : tool === 'ray'
-                ? engine.add_ray(anchorId, targetId)
-                : tool === 'perpendicular'
-                  ? engine.add_perpendicular(anchorId, targetId)
-                  : tool === 'parallel'
-                    ? engine.add_parallel(anchorId, targetId)
-                    : engine.add_midpoint(anchorId, targetId);
-        status = `Created ${step.noun} #${selectedId}`;
+      try {
+        if (tool === 'intersection') {
+          selectedId = createIntersections(anchorId, targetId);
+        } else {
+          selectedId = tool === 'line'
+            ? engine.add_line(anchorId, targetId)
+            : tool === 'circle'
+              ? engine.add_circle(anchorId, targetId)
+              : tool === 'segment'
+                ? engine.add_segment(anchorId, targetId)
+                : tool === 'ray'
+                  ? engine.add_ray(anchorId, targetId)
+                  : tool === 'perpendicular'
+                    ? engine.add_perpendicular(anchorId, targetId)
+                    : tool === 'parallel'
+                      ? engine.add_parallel(anchorId, targetId)
+                      : engine.add_midpoint(anchorId, targetId);
+          status = `Created ${step.noun} #${selectedId}`;
+        }
+      } catch (error) {
+        if (madePoint) { engine.delete_object(targetId); refresh(); } // do not leave a stray point behind
+        throw error;
       }
       anchorId = null;
+      cursorWorld = null;
       refresh();
+      const created = snapshot.objects.find((object) => object.id === selectedId);
+      if (created && !isPointObject(created)) startReveal(selectedId);
+      else pulseAt(selectedId === null ? undefined : positions.get(selectedId));
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
       anchorId = null;
@@ -442,9 +908,18 @@
   }
 
   function handlePointerMove(event: PointerEvent): void {
+    trackCursor(event);
+    if (pendingDrag && engine) {
+      if (Math.hypot(event.clientX - canvas.getBoundingClientRect().left - pendingDrag.x, event.clientY - canvas.getBoundingClientRect().top - pendingDrag.y) < 5) return;
+      engine.begin_action();
+      draggingId = pendingDrag.id;
+      selectedId = pendingDrag.id;
+      anchorId = null;
+      pendingDrag = null;
+    }
     if (panStart) {
       view = { ...view, x: panStart.viewX + event.clientX - panStart.x, y: panStart.viewY + event.clientY - panStart.y };
-      redraw();
+      kick();
       return;
     }
     if (marquee) {
@@ -459,7 +934,7 @@
       const [x, y] = snapWorld(position.world.x, position.world.y, draggingId);
       engine.move_point(draggingId, x, y);
       status = `Point #${draggingId} · (${x.toFixed(2)}, ${y.toFixed(2)})`;
-      refresh();
+      refreshGeometry();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -492,6 +967,11 @@
   }
 
   function finishPointer(): void {
+    if (pendingDrag) {
+      const click = pendingDrag;
+      pendingDrag = null;
+      applyTool({ x: click.x, y: click.y, world: click.world }, click.id);
+    }
     if (marquee) {
       const box = marquee;
       marquee = null;
@@ -503,34 +983,61 @@
       }
       redraw();
     }
+    const wasDragging = draggingId !== null;
     draggingId = null;
     panStart = null;
     canvas?.classList.remove('is-panning');
+    if (wasDragging && engine && snapshot.constraints?.length) {
+      try { solveReport = JSON.parse(engine.solve_constraints()) as SolveReport; status = solveReport.message; } catch { /* keep the dragged position */ }
+    }
+    if (wasDragging) refresh(); // full snapshot once, when the gesture ends
   }
 
   function handleWheel(event: WheelEvent): void {
     event.preventDefault();
     const rect = canvas.getBoundingClientRect();
-    const px = event.clientX - rect.left;
-    const py = event.clientY - rect.top;
-    const nextZoom = Math.min(4, Math.max(0.25, view.zoom * Math.exp(-event.deltaY * 0.001)));
-    const factor = nextZoom / view.zoom;
-    view = { x: px - rect.width / 2 - (px - rect.width / 2 - view.x) * factor, y: py - rect.height / 2 - (py - rect.height / 2 - view.y) * factor, zoom: nextZoom };
-    redraw();
+    zoomAt(event.clientX - rect.left, event.clientY - rect.top, Math.exp(-event.deltaY * 0.0014));
+  }
+
+  /** Zooms about a screen point, gliding there; repeated wheel ticks accumulate on the pending target. */
+  function zoomAt(px: number, py: number, factor: number): void {
+    const rect = canvas.getBoundingClientRect();
+    const base = viewTarget ?? view;
+    const zoom = Math.min(4, Math.max(0.25, base.zoom * factor));
+    const f = zoom / base.zoom;
+    viewTarget = { x: px - rect.width / 2 - (px - rect.width / 2 - base.x) * f, y: py - rect.height / 2 - (py - rect.height / 2 - base.y) * f, zoom };
+    kick();
   }
 
   function zoomBy(factor: number): void {
-    const next = Math.min(4, Math.max(.25, view.zoom * factor));
-    const ratio = next / view.zoom;
-    view = { x: view.x * ratio, y: view.y * ratio, zoom: next };
-    redraw();
+    const rect = canvas.getBoundingClientRect();
+    zoomAt(rect.width / 2, rect.height / 2, factor);
   }
 
-  function resetView(): void { view = { x: 0, y: 0, zoom: 1 }; redraw(); }
+  function glideTo(target: CanvasView): void { viewTarget = target; kick(); }
 
-  function toggleReduceMotion(): void {
-    reduceMotion = !reduceMotion;
-    try { window.localStorage.setItem('pnm-reduce-motion', String(reduceMotion)); } catch {}
+  function resetView(): void { glideTo({ x: 0, y: 0, zoom: 1 }); }
+
+  /** Frames every defined point; an empty construction returns to the origin. */
+  function fitView(): void {
+    const rect = canvas.getBoundingClientRect();
+    const points = [...positions.values()];
+    if (points.length === 0) { resetView(); status = 'View reset'; return; }
+    const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
+    const minY = Math.min(...points.map((p) => p.y)); const maxY = Math.max(...points.map((p) => p.y));
+    const spanX = Math.max(maxX - minX, 2); const spanY = Math.max(maxY - minY, 2);
+    const zoom = Math.min(2.5, Math.max(0.25, Math.min(rect.width / (spanX * WORLD_SCALE * 1.5), rect.height / (spanY * WORLD_SCALE * 1.5))));
+    const scale = WORLD_SCALE * zoom;
+    glideTo({ x: -((minX + maxX) / 2) * scale, y: ((minY + maxY) / 2) * scale, zoom });
+    status = 'Fitted to construction';
+  }
+
+  function selectAll(): void {
+    if (!snapshot.objects.length) return;
+    selectedId = null;
+    marqueeIds = snapshot.objects.map((object) => object.id);
+    status = `Selected ${marqueeIds.length} object${marqueeIds.length === 1 ? '' : 's'}`;
+    redraw();
   }
 
   /** Applies grid snapping (when enabled) to a world position. */
@@ -558,31 +1065,33 @@
     try { window.localStorage.setItem('pnm-grid-snap', String(gridSnap)); } catch {}
   }
 
-  function toggleToolAnimations(): void {
-    toolAnimations = !toolAnimations;
-    try { window.localStorage.setItem('pnm-tool-animations', String(toolAnimations)); } catch {}
-  }
-
   function undo(): void {
-    if (!engine || !engine.undo()) return;
+    if (!engine) return;
+    const before = snapshot.objects;
+    if (!engine.undo()) return;
     selectedId = null;
     anchorId = null;
     status = 'Undo completed';
     refresh();
+    animateDiff(before);
   }
 
   function redo(): void {
-    if (!engine || !engine.redo()) return;
+    if (!engine) return;
+    const before = snapshot.objects;
+    if (!engine.redo()) return;
     selectedId = null;
     anchorId = null;
     status = 'Redo completed';
     refresh();
+    animateDiff(before);
   }
 
   function deleteSelected(): void {
     if (engine && selectedId === null && marqueeIds.length > 0) {
       const count = marqueeIds.length;
       try {
+        captureGhost(withDescendants(marqueeIds));
         engine.delete_objects(marqueeIds);
         status = `Deleted ${count} selected object${count === 1 ? '' : 's'} and their dependants`;
       } catch (error) {
@@ -594,6 +1103,7 @@
     if (!engine || selectedId === null) return;
     try {
       const id = selectedId;
+      captureGhost(withDescendants([id]));
       engine.delete_object(id);
       selectedId = null;
       status = `Deleted object #${id} and its dependants`;
@@ -614,8 +1124,8 @@
     refresh();
   }
 
-  function downloadFile(content: string, mime: string, name: string): void {
-    const blob = new Blob([content], { type: mime });
+  function downloadFile(content: string | Uint8Array, mime: string, name: string): void {
+    const blob = new Blob([content as BlobPart], { type: mime });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -634,12 +1144,34 @@
     }
   }
 
-  function exportSvg(): void {
+  // Publication presets: what a finished figure should look like for its destination.
+  const PRESETS = {
+    paper: { label: 'Paper figure', theme: 'print', grid: false, axes: false, labels: true },
+    worksheet: { label: 'Worksheet', theme: 'print', grid: true, axes: true, labels: true },
+    slide: { label: 'Slide (flat dark)', theme: 'universe', grid: false, axes: false, labels: true },
+  } as const;
+  type PresetId = keyof typeof PRESETS;
+  let exportPreset: PresetId = 'paper';
+
+  function cyclePreset(): void {
+    const ids = Object.keys(PRESETS) as PresetId[];
+    exportPreset = ids[(ids.indexOf(exportPreset) + 1) % ids.length];
+  }
+
+  async function exportAs(format: ExportFormat): Promise<void> {
     if (!engine) return;
     try {
       const name = filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
-      downloadFile(engine.export_svg(), 'image/svg+xml;charset=utf-8', `${name}.svg`);
-      status = 'SVG exported';
+      const { theme, grid, axes, labels } = PRESETS[exportPreset];
+      if (format === 'pdf') {
+        downloadFile(engine.export_pdf(theme, grid, axes, labels), 'application/pdf', `${name}.pdf`);
+      } else if (format === 'png') {
+        downloadFile(await pngFromSvg(engine.export_text('svg', theme, grid, axes, labels), 2), 'image/png', `${name}.png`);
+      } else {
+        const text = engine.export_text(format, theme, grid, axes, labels);
+        downloadFile(text, format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'text/x-tex;charset=utf-8', `${name}.${format === 'svg' ? 'svg' : 'tex'}`);
+      }
+      status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -649,32 +1181,63 @@
     fileInput?.click();
   }
 
+  let importReport: ImportReport | null = null;
+  let dragOver = false;
+
   async function handleFileOpen(event: Event): Promise<void> {
-    if (!engine) return;
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (file) await openFile(file);
+  }
+
+  /** Opens a PnM project (.json) or imports a GeoGebra file (.ggb). */
+  async function openFile(file: File): Promise<void> {
+    if (!engine) return;
     if (file.size > MAX_IMPORT_BYTES) {
       status = `File is too large (maximum ${MAX_IMPORT_BYTES / (1024 * 1024)} MiB)`;
       return;
     }
     try {
-      const text = await file.text();
-      engine.load_json(text);
-      filename = file.name.endsWith('.pnm.json') ? file.name : `${file.name.replace(/\.json$/i, '')}.pnm.json`;
+      const isGgb = /\.ggb$/i.test(file.name);
+      if (isGgb) {
+        const xml = await readGeogebraXml(await file.arrayBuffer());
+        importReport = JSON.parse(engine.import_geogebra(xml, file.name)) as ImportReport;
+        filename = `${file.name.replace(/\.ggb$/i, '')}.pnm.json`;
+        status = importReport.skipped === 0
+          ? `Imported ${importReport.imported} objects from ${file.name}`
+          : `Imported ${importReport.imported} of ${importReport.total} objects — ${importReport.skipped} not supported`;
+      } else {
+        engine.load_json(await file.text());
+        importReport = null;
+        filename = file.name.endsWith('.pnm.json') ? file.name : `${file.name.replace(/\.json$/i, '')}.pnm.json`;
+        status = `Opened ${file.name}`;
+      }
       selectedId = null;
-      anchorId = null;
-      status = `Opened ${file.name}`;
+      resetPicks();
       refresh();
+      fitView();
     } catch (error) {
-      status = `Could not open project: ${error instanceof Error ? error.message : String(error)}`;
+      status = `Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
-  function toggleTheme(): void {
-    dark = !dark;
-    try { window.localStorage.setItem('pnm-theme', dark ? 'dark' : 'light'); } catch { /* Theme still changes for this session. */ }
+  function handleDrop(event: DragEvent): void {
+    event.preventDefault();
+    dragOver = false;
+    const file = event.dataTransfer?.files?.[0];
+    if (file) void openFile(file);
+  }
+
+  function toggleGrid(): void {
+    showGrid = !showGrid;
+    try { window.localStorage.setItem('pnm-show-grid', String(showGrid)); } catch {}
+    redraw();
+  }
+
+  function toggleAxes(): void {
+    showAxes = !showAxes;
+    try { window.localStorage.setItem('pnm-show-axes', String(showAxes)); } catch {}
     redraw();
   }
 
@@ -683,6 +1246,7 @@
   }
 
   function objectTitle(object: GeometryObject): string {
+    if (object.label) return object.label;
     switch (object.kind.type) {
       case 'point': return `Point P${object.id}`;
       case 'midpoint': return `Midpoint P${object.id}`;
@@ -692,6 +1256,22 @@
       case 'ray': return `Ray ${object.id}`;
       case 'perpendicular': return `Perpendicular ${object.id}`;
       case 'parallel': return `Parallel ${object.id}`;
+      case 'perpendicular_bisector': return `Perpendicular bisector ${object.id}`;
+      case 'angle_bisector': return `Angle bisector ${object.id}`;
+      case 'circle_through_three': return `Circle ${object.id}`;
+      case 'polygon': return `Polygon ${object.id}`;
+      case 'circle_radius': return `Circle ${object.id}`;
+      case 'tangent': return `Tangent ${object.id}`;
+      case 'point_on': return `Point P${object.id} on #${object.kind.data.curve}`;
+      case 'arc': return `Arc ${object.id}`;
+      case 'sector': return `Sector ${object.id}`;
+      case 'semicircle': return `Semicircle ${object.id}`;
+      case 'function': return `y = ${object.kind.data.expression}`;
+      case 'circle_compass': return `Circle ${object.id}`;
+      case 'reflect': return `Reflection P${object.id}`;
+      case 'rotate': return `Rotated point P${object.id}`;
+      case 'translate': return `Translated point P${object.id}`;
+      case 'dilate': return `Dilated point P${object.id}`;
       default: return `Circle ${object.id}`;
     }
   }
@@ -706,6 +1286,10 @@
       case 'ray': return '↗';
       case 'perpendicular': return '⊥';
       case 'parallel': return '∥';
+      case 'perpendicular_bisector': return '⊥';
+      case 'angle_bisector': return '∠';
+      case 'polygon': return '▱';
+      case 'reflect': case 'rotate': case 'translate': case 'dilate': return '◦';
       default: return '◯';
     }
   }
@@ -723,6 +1307,21 @@
       case 'ray': return `From P${object.kind.data.start} through P${object.kind.data.through}`;
       case 'perpendicular': return `Through P${object.kind.data.through}, perpendicular to #${object.kind.data.reference}`;
       case 'parallel': return `Through P${object.kind.data.through}, parallel to #${object.kind.data.reference}`;
+      case 'perpendicular_bisector': return `Bisects P${object.kind.data.a}–P${object.kind.data.b}`;
+      case 'angle_bisector': return `Angle P${object.kind.data.a} P${object.kind.data.vertex} P${object.kind.data.b}`;
+      case 'circle_through_three': return `Through P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c}`;
+      case 'circle_radius': return `Centre P${object.kind.data.center} · radius ${object.kind.data.radius}`;
+      case 'point_on': return `On #${object.kind.data.curve}`;
+      case 'arc': case 'sector': return `Centre P${object.kind.data.center} from P${object.kind.data.start} to P${object.kind.data.end}`;
+      case 'semicircle': return `Diameter P${object.kind.data.a}–P${object.kind.data.b}`;
+      case 'function': return `f(x) = ${object.kind.data.expression}`;
+      case 'circle_compass': return `Centre P${object.kind.data.center} · radius |P${object.kind.data.a}P${object.kind.data.b}|`;
+      case 'tangent': return `From P${object.kind.data.point} to circle #${object.kind.data.circle}`;
+      case 'polygon': return `Vertices ${object.kind.data.vertices.map((id) => `P${id}`).join(' ')}`;
+      case 'reflect': return `P${object.kind.data.point} mirrored in #${object.kind.data.mirror}`;
+      case 'rotate': return `P${object.kind.data.point} turned ${object.kind.data.degrees}° about P${object.kind.data.center}`;
+      case 'translate': return `P${object.kind.data.point} moved by P${object.kind.data.from}→P${object.kind.data.to}`;
+      case 'dilate': return `P${object.kind.data.point} scaled ×${object.kind.data.factor} from P${object.kind.data.center}`;
       default: return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;
     }
   }
@@ -735,209 +1334,293 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class:dark class:reduce-motion={reduceMotion} class:tool-animations={toolAnimations} class="app-shell">
-  <header class="topbar">
-    <div class="brand-lockup">
-      <div class="brand-mark">P</div>
-      <div class="brand-copy">
-        <strong>Punctum <span>et</span> Motus</strong>
-        <small>POINT AND MOTION</small>
+<div class="app-shell">
+  <!-- The sky and the construction fill the whole window; everything else floats on top. -->
+  <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
+    <canvas bind:this={cosmosCanvas} class="cosmos" aria-hidden="true"></canvas>
+    <canvas
+      bind:this={canvas}
+      class:pan-active={panMode}
+      class:hovering={hoverId !== null && tool === 'select' && !panMode}
+      class="geometry-canvas"
+      aria-label="Geometry construction canvas"
+      onpointerdown={handlePointerDown}
+      onpointermove={handlePointerMove}
+      onpointerup={finishPointer}
+      onpointercancel={finishPointer}
+      onpointerleave={() => { if (hoverId !== null || cursorWorld) { hoverId = null; cursorWorld = null; redraw(); } }}
+      onwheel={handleWheel}
+      onlostpointercapture={finishPointer}
+    ></canvas>
+    <div bind:this={aura} class="aura" aria-hidden="true"></div>
+    {#if marquee}
+      <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
+    {/if}
+    {#if !ready}
+      <div class="canvas-overlay">
+        {#if engineError}
+          <strong>Geometry engine unavailable</strong>
+          <span>{engineError}</span>
+          <small>Run the WebAssembly build command, then restart the development server.</small>
+        {:else}
+          <span class="loading-orb"></span>
+        {/if}
       </div>
-    </div>
+    {/if}
+  </main>
 
-    <div class="document-title">
-      <span class="document-dot"></span>
-      <span>{filename}</span>
-      <span class="version-label">0.2.0</span>
-    </div>
-
-    <div class="top-actions">
-      <button class="action-button" onclick={newProject} disabled={!ready}>New</button>
-      <button class="action-button" onclick={openProject} disabled={!ready}>Open</button>
-      <button class="action-button" onclick={saveProject} disabled={!ready}>Save</button>
-      <span class="action-divider"></span>
-      <button class="icon-button" title="Undo (Ctrl+Z)" aria-label="Undo" onclick={undo} disabled={!canUndo}>↶</button>
-      <button class="icon-button" title="Redo (Ctrl+Y)" aria-label="Redo" onclick={redo} disabled={!canRedo}>↷</button>
-      <button class="action-button export-button" onclick={exportSvg} disabled={!ready}>Export SVG</button>
-      <button class="icon-button theme-button" title="Toggle appearance" aria-label="Toggle appearance" onclick={toggleTheme}>{dark ? '☼' : '◐'}</button>
-      <button class:active={showSettings} class="icon-button settings-button" title="Settings" aria-label="Settings" onclick={() => showSettings = !showSettings}>⚙</button>
-      <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,application/json" onchange={handleFileOpen} />
-    </div>
-  </header>
-
-  {#if showSettings}
-    <section class="settings-popover" aria-label="Motion settings">
-      <div class="settings-heading"><strong>Motion & interaction</strong><button class="settings-close" onclick={() => showSettings = false} aria-label="Close settings">×</button></div>
-      <label class="setting-row"><span><strong>Reduce motion</strong><small>Minimise interface movement and transitions</small></span><input type="checkbox" checked={reduceMotion} onchange={toggleReduceMotion} /></label>
-      <label class="setting-row"><span><strong>Grid snap</strong><small>Snap new and dragged points to a 0.5 grid (G)</small></span><input type="checkbox" checked={gridSnap} onchange={toggleGridSnap} /></label>
-      <label class="setting-row"><span><strong>Object snap</strong><small>Snap new and dragged points onto lines, segments, rays and circles (O)</small></span><input type="checkbox" checked={objectSnap} onchange={toggleObjectSnap} /></label>
-      <label class="setting-row"><span><strong>Tool animations</strong><small>Animate tool selection and interaction feedback</small></span><input type="checkbox" checked={toolAnimations} onchange={toggleToolAnimations} /></label>
-    </section>
-  {/if}
-
-    <nav class="tool-rail" aria-label="Construction tools">
-      <div class="toolbar-tools">
-        {#each visibleTools as id (id)}
-          {@const item = TOOL_META.find((entry) => entry.id === id)!}
-          <div class="toolbar-tool-wrap" class:drop-target={dropTarget === id} class:dragging={draggedTool === id} ondragover={(event) => { event.preventDefault(); dropTarget = id; }} ondragleave={() => dropTarget = null} ondrop={(event) => { event.preventDefault(); finishToolDrop(id); }}>
-            <button draggable="true" class:active={tool === id} class="tool-button" title={`${item.label} (${item.shortcut}) · Drag to reorder`} ondragstart={(event) => startToolDrag(event, id)} ondragend={() => { draggedTool = null; dropTarget = null; }} onclick={() => setTool(id)}>
-              <span class="tool-glyph">{item.glyph}</span><span>{item.label}</span>
-            </button>
-            {#if id !== 'select'}<button class="tool-remove" aria-label={`Remove ${item.label}`} title={`Remove ${item.label}`} onclick={() => removeTool(id)}>×</button>{/if}
-          </div>
-        {/each}
-        <button class:active={showToolPicker} class="tool-add" title="Add tools" aria-label="Add tools" onclick={() => showToolPicker = !showToolPicker}>＋</button>
-        <span class="toolbar-divider"></span>
-        <button class:active={panMode} class="tool-button utility-tool" title="Pan canvas (Space + drag)" onclick={() => panMode = !panMode}><span class="tool-glyph">✥</span><span>Pan</span></button>
-        <button class="tool-button utility-tool" title="Delete selected object" onclick={deleteSelected} disabled={selectedId === null && marqueeIds.length === 0}><span class="tool-glyph">⌫</span><span>Delete</span></button>
-      </div>
-      {#if showToolPicker}
-        <div class="tool-picker" role="dialog" aria-label="Add a tool">
-          <div class="tool-picker-heading"><strong>Add tool</strong><button onclick={() => showToolPicker = false} aria-label="Close tool picker">×</button></div>
-          <div class="tool-picker-grid">
-            {#each TOOL_META.filter((item) => !visibleTools.includes(item.id)) as item (item.id)}
-              <button class="tool-picker-item" onclick={() => addTool(item.id)}><span>{item.glyph}</span>{item.label}<small>＋</small></button>
-            {/each}
-            {#if visibleTools.length === TOOL_META.length}<p class="tool-picker-empty">All tools are already in your toolbar.</p>{/if}
-          </div>
-          <p class="tool-picker-hint">Drag toolbar tools to rearrange them.</p>
+  <div class="hud hud-left">
+    <div class="menu-wrap">
+      <button class:active={menuOpen} class="glass-button" aria-label="Menu" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => menuOpen = !menuOpen}>
+        <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
+      </button>
+      {#if menuOpen}
+        <div class="menu" role="menu">
+          <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb</small></button>
+          <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
+          <button role="menuitem" onclick={() => { menuOpen = false; exportAs('svg'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export SVG</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; exportAs('pdf'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PDF</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; exportAs('tikz'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export TikZ</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; exportAs('png'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PNG</button>
+          <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
+          <hr />
+          <button role="menuitemcheckbox" aria-checked={gridSnap} onclick={toggleGridSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to grid<kbd>G</kbd><i class:on={gridSnap}></i></button>
+          <button role="menuitemcheckbox" aria-checked={objectSnap} onclick={toggleObjectSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to objects<kbd>O</kbd><i class:on={objectSnap}></i></button>
+          <hr />
+          <p class="menu-keys"><kbd>Space</kbd> drag to pan · <kbd>Scroll</kbd> zoom · <kbd>0</kbd> fit · <kbd>Ctrl A</kbd> select all · <kbd>Esc</kbd> cancel</p>
         </div>
       {/if}
-    </nav>
+    </div>
+    <span class="file-name">{filename.replace(/\.pnm\.json$/i, '')}</span>
+    <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,.ggb,application/json" onchange={handleFileOpen} />
+  </div>
 
-  <main class="workspace">
-    <section class="canvas-column">
-      <div class="canvas-toolbar">
-        <div class="breadcrumbs"><span>Workspace</span><span class="crumb-separator">/</span><strong>Construction</strong></div>
-        <div class="canvas-toolbar-actions">
-          <div class="view-controls" aria-label="Canvas zoom controls">
-            <button class="view-button" title="Zoom out" onclick={() => zoomBy(.85)}>−</button>
-            <span>{Math.round(view.zoom * 100)}%</span>
-            <button class="view-button" title="Zoom in" onclick={() => zoomBy(1.18)}>+</button>
-            <button class="view-button fit-button" title="Reset canvas view" onclick={resetView}>Fit</button>
-          </div>
-          <div class="canvas-hint">{tool === 'select' ? 'Select or drag a point' : tool === 'point' ? 'Click to add a point' : TWO_STEP_TOOLS[tool].first}</div>
-          <button class:active={showInspector} class="inspector-toggle" onclick={toggleInspector} aria-expanded={showInspector}>{showInspector ? 'Hide properties' : 'Properties'}</button>
-        </div>
-      </div>
-      <div class="canvas-wrap">
-        <canvas
-          bind:this={canvas}
-          class:tool-animated={toolAnimations && !reduceMotion}
-          class:pan-active={panMode}
-          class="geometry-canvas"
-          aria-label="Geometry construction canvas"
-          onpointerdown={handlePointerDown}
-          onpointermove={handlePointerMove}
-          onpointerup={finishPointer}
-          onpointercancel={finishPointer}
-          onwheel={handleWheel}
-          onlostpointercapture={finishPointer}
-        ></canvas>
-        {#if marquee}
-          <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
-        {/if}
-        {#if !ready}
-          <div class="canvas-overlay">
-            {#if engineError}
-              <strong>Geometry engine unavailable</strong>
-              <span>{engineError}</span>
-              <small>Run the WebAssembly build command, then restart the development server.</small>
-            {:else}
-              <span class="loading-mark">PnM</span>
-              <span>Loading Rust geometry engine…</span>
-            {/if}
-          </div>
-        {/if}
-        <div class="canvas-watermark">PnM · 2D CONSTRUCTION</div>
-        <div class="canvas-tip">{panMode ? 'Drag to move canvas' : 'Space + drag to pan · Scroll to zoom'}</div>
-      </div>
-      <footer class="statusbar">
-        <span class="status-indicator"></span>
-        <span class="status-text">{status}</span>
-        <span class="status-spacer"></span>
-        <span>{snapshot.objects.length} objects</span>
-        <span class="status-divider">·</span>
-        <span>{tool}</span>
-      </footer>
-    </section>
+  <div class="hud hud-right">
+    <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
+    <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
+    <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
+  </div>
 
-    <aside class:inspector-open={showInspector} class="inspector">
-      <section class="inspector-section">
-        <div class="panel-heading"><strong>Construction</strong><span class="count-pill">{snapshot.objects.length}</span></div>
-        <div class="object-list">
-          {#if snapshot.objects.length === 0}
-            <div class="empty-list">No objects yet. Select the Point tool to begin.</div>
-          {:else}
-            {#each snapshot.objects as object (object.id)}
-              <button class:selected={selectedId === object.id} class="object-row" onclick={() => { selectedId = object.id; redraw(); }}>
-                <span class="object-dot">{objectSymbol(object)}</span>
-                <span class="object-label">{objectTitle(object)}</span>
-                <span class="object-id">#{object.id}</span>
+  <div class="zoom-pill glass" aria-label="View controls">
+    <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}>−</button>
+    <span>{Math.round(view.zoom * 100)}%</span>
+    <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}>+</button>
+    <i></i>
+    <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
+    <button class:on={showGrid} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
+    <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
+    <button class:on={showAxes} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
+  </div>
+
+  {#if presenting}
+    <aside class="present glass" aria-label="Presentation timeline">
+      <header>
+        <strong>Presentation</strong>
+        <button class="pbtn" onclick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
+        <input type="range" min="0" max={Math.max(1, presentTotal)} value={presentTime} aria-label="Timeline position" oninput={(e) => scrub(Number(e.currentTarget.value))} />
+        <button class="pbtn" onclick={stopPresenting}>Exit</button>
+      </header>
+      <div class="steps">
+        <button class="pbtn" onclick={() => addStep('show')}>+ Show selected</button>
+        <button class="pbtn" onclick={() => addStep('hide')}>+ Hide selected</button>
+        <button class="pbtn" onclick={() => addStep('highlight')}>+ Highlight selected</button>
+        <button class="pbtn" onclick={() => addStep('camera')}>+ Camera here</button>
+        <button class="pbtn" onclick={() => addStep('wait')}>+ Pause</button>
+      </div>
+      <ol>
+        {#each timelineSteps as step, index}
+          <li>
+            <span>{step.action}{step.targets ? ` #${step.targets.join(', #')}` : ''} · {step.duration_ms} ms</span>
+            <input type="text" maxlength="200" placeholder="caption" bind:value={step.caption} onchange={syncTimeline} aria-label="Step caption" />
+            <button class="pbtn" aria-label="Remove step" onclick={() => removeStep(index)}>✕</button>
+          </li>
+        {/each}
+      </ol>
+    </aside>
+    {#if presentCaption}<p class="caption">{presentCaption}</p>{/if}
+  {/if}
+
+  <p class="hint" aria-live="polite">
+    {status}
+    {#if tool === 'function'}
+      <label class="param">y = <input type="text" maxlength="256" bind:value={formula} aria-label="Function formula" onkeydown={(e) => { if (e.key === 'Enter') addFunction(); }} /></label>
+      <button class="param-go" onclick={addFunction}>Plot</button>
+    {/if}
+    {#if multi?.param === 'angle'}
+      <label class="param">angle <input type="number" step="any" bind:value={angleDegrees} aria-label="Rotation angle in degrees" />°</label>
+    {:else if multi?.param === 'radius'}
+      <label class="param">radius <input type="number" min="0" step="any" bind:value={radiusValue} aria-label="Circle radius" /></label>
+    {:else if multi?.param === 'distance'}
+      <label class="param">distance <input type="number" min="0" step="any" bind:value={distanceValue} aria-label="Distance" /></label>
+    {:else if multi?.param === 'factor'}
+      <label class="param">factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
+    {/if}
+  </p>
+
+  {#if importReport}
+    <aside class="report glass" aria-label="Import report">
+      <header>
+        <strong>{importReport.format} import</strong>
+        <button class="report-close" aria-label="Close report" onclick={() => importReport = null}>×</button>
+      </header>
+      <p class="report-summary">
+        <b>{importReport.imported}</b> of {importReport.total} objects are editable here{#if importReport.skipped}, <b>{importReport.skipped}</b> could not be imported{/if}.
+      </p>
+      {#if importReport.diagnostics.length}
+        <ul>
+          {#each importReport.diagnostics as item}
+            <li class={item.severity}><span class="tag">{item.severity === 'unsupported' ? 'skipped' : item.severity}</span>{#if item.label}<b>{item.label}</b> {/if}{item.message}</li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="report-summary">Nothing was lost.</p>
+      {/if}
+      <p class="report-note">Skipped content is kept in the saved file under metadata, not discarded.</p>
+    </aside>
+  {/if}
+
+  <nav class="dock glass" aria-label="Construction tools">
+    {#each TOOL_GROUPS as group (group.id)}
+      {@const current = toolMeta(groupTool[group.id])}
+      <div class="tool-group" class:open={openGroup === group.id} class:multi={group.tools.length > 1}>
+        <button
+          class:active={activeGroupId === group.id}
+          class="dock-button"
+          aria-label={current.label}
+          aria-pressed={activeGroupId === group.id}
+          data-tip={`${current.label} · ${current.shortcut}`}
+          onclick={() => dockClick(group)}
+          oncontextmenu={(event) => { if (group.tools.length > 1) { event.preventDefault(); openGroup = openGroup === group.id ? null : group.id; } }}
+        >
+          <svg viewBox="0 0 24 24">{@html ICONS[current.id]}</svg>
+        </button>
+        {#if openGroup === group.id}
+          <div class="flyout glass" role="menu" aria-label={group.label}>
+            {#each group.tools as id (id)}
+              {@const item = toolMeta(id)}
+              <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>
+                <svg viewBox="0 0 24 24">{@html ICONS[id]}</svg><span>{item.label}</span><kbd>{item.shortcut}</kbd>
               </button>
             {/each}
-          {/if}
-        </div>
-      </section>
-
-      <section class="inspector-section properties-section">
-        <div class="panel-heading"><strong>Properties</strong></div>
-        {#if selectedObject}
-          <div class="property-card">
-            <div class="property-type">{objectTitle(selectedObject)}</div>
-            <div class="property-row"><span>Object ID</span><strong>#{selectedObject.id}</strong></div>
-            {#if selectedObject.kind.type === 'point'}
-              <div class="property-row"><span>x coordinate</span><strong>{selectedObject.kind.data.position.x.toFixed(3)}</strong></div>
-              <div class="property-row"><span>y coordinate</span><strong>{selectedObject.kind.data.position.y.toFixed(3)}</strong></div>
-            {:else if isPointObject(selectedObject)}
-              {@const derivedPosition = positions.get(selectedObject.id)}
-              {#if derivedPosition}
-                <div class="property-row"><span>x coordinate</span><strong>{derivedPosition.x.toFixed(3)}</strong></div>
-                <div class="property-row"><span>y coordinate</span><strong>{derivedPosition.y.toFixed(3)}</strong></div>
-              {:else}
-                <div class="property-row"><span>Position</span><strong>undefined</strong></div>
-              {/if}
-              <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
-            {:else}
-              <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
-            {/if}
-            <div class="property-row detail-row dependency-row">
-              <span>Built from</span>
-              <span class="dependency-chips">
-                {#each selectedParents as parentId (parentId)}
-                  <button class="dependency-chip" onclick={() => { selectedId = parentId; redraw(); }}>#{parentId}</button>
-                {:else}
-                  <em>nothing (free object)</em>
-                {/each}
-              </span>
-            </div>
-            <div class="property-row detail-row dependency-row">
-              <span>Used by</span>
-              <span class="dependency-chips">
-                {#each selectedChildren as childId (childId)}
-                  <button class="dependency-chip" onclick={() => { selectedId = childId; redraw(); }}>#{childId}</button>
-                {:else}
-                  <em>nothing</em>
-                {/each}
-              </span>
-            </div>
-            <button class="delete-property" onclick={deleteSelected}>{selectedDescendantCount === 0 ? 'Delete object' : `Delete object and ${selectedDescendantCount} dependant${selectedDescendantCount === 1 ? '' : 's'}`}</button>
           </div>
+        {/if}
+      </div>
+    {/each}
+    {#if selectedId !== null || marqueeIds.length > 0}
+      <span class="dock-divider"></span>
+      <button class="dock-button danger" aria-label="Delete selection" data-tip="Delete · ⌫" onclick={deleteSelected}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
+    {/if}
+  </nav>
+
+  <aside class:inspector-open={showInspector} class="inspector glass" aria-hidden={!showInspector}>
+    <section class="inspector-section">
+      <div class="panel-heading"><strong>Objects</strong><span class="count-pill">{snapshot.objects.length}</span></div>
+      <div class="object-list">
+        {#if snapshot.objects.length === 0}
+          <div class="empty-list">Nothing yet — press <kbd>P</kbd> and click the canvas.</div>
         {:else}
-          <div class="inspector-empty"><div class="empty-icon">⌁</div><strong>Nothing selected</strong><span>Select an object on the canvas or in the construction list to inspect its properties.</span></div>
+          {#each snapshot.objects as object (object.id)}
+            <button class:selected={selectedId === object.id} class="object-row" onclick={() => { selectedId = object.id; redraw(); }}>
+              <span class="object-dot">{objectSymbol(object)}</span>
+              <span class="object-label">{objectTitle(object)}</span>
+              <span class="object-id">#{object.id}</span>
+            </button>
+          {/each}
+        {/if}
+      </div>
+    </section>
+
+    {#if snapshot.constraints?.length || solveReport}
+      <section class="inspector-section">
+        <div class="panel-heading"><strong>Constraints</strong><span class="count-pill">{snapshot.constraints?.length ?? 0}</span></div>
+        {#if solveReport}
+          <p class="solve-note {solveReport.status}">{solveReport.message}</p>
+        {/if}
+        <div class="object-list">
+          {#each snapshot.constraints ?? [] as constraint, index}
+            <div class="object-row constraint-row">
+              <span class="object-label">{constraint.type.replace('_', ' ')} · {Object.values(constraint.data).map((v) => (Number.isInteger(v) ? `P${v}` : v.toFixed(2))).join(' ')}</span>
+              <button class="mini-toggle" aria-label="Remove constraint" onclick={() => { try { engine?.remove_constraint(index); solveReport = null; refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>×</button>
+            </div>
+          {/each}
+        </div>
+        {#if snapshot.constraints?.length}
+          <button class="mini-toggle wide" onclick={() => { try { solveReport = JSON.parse(engine!.solve_constraints()); status = solveReport!.message; refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>Solve again</button>
         {/if}
       </section>
+    {/if}
 
-      <section class="inspector-section help-section">
-        <strong>Quick controls</strong>
-        <p><kbd>V</kbd> Select <kbd>P</kbd> Point</p>
-        <p><kbd>L</kbd> Line <kbd>C</kbd> Circle</p>
-        <p><kbd>S</kbd> Segment <kbd>R</kbd> Ray</p>
-        <p><kbd>M</kbd> Midpoint <kbd>X</kbd> Intersection</p>
-        <p><kbd>N</kbd> Perpendicular <kbd>A</kbd> Parallel</p>
-        <p><kbd>Ctrl Z</kbd> Undo <kbd>Ctrl Y</kbd> Redo</p>
-        <p>Canvas coordinates use mathematical x/y axes.</p>
-      </section>
-    </aside>
-  </main>
+    <section class="inspector-section properties-section">
+      <div class="panel-heading"><strong>Properties</strong></div>
+      {#if selectedObject}
+        <div class="property-card">
+          <div class="property-type">{objectTitle(selectedObject)}</div>
+          <div class="property-row"><span>Object ID</span><strong>#{selectedObject.id}</strong></div>
+          <div class="property-row"><span>Name</span><input class="name-input" type="text" maxlength="64" placeholder="P{selectedObject.id}" value={selectedObject.label ?? ''} aria-label="Object name" onchange={(event) => { try { engine?.set_label(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }} /></div>
+          <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
+          {#if selectedObject.kind.type === 'point'}
+            <div class="property-row"><span>x coordinate</span><strong>{selectedObject.kind.data.position.x.toFixed(3)}</strong></div>
+            <div class="property-row"><span>y coordinate</span><strong>{selectedObject.kind.data.position.y.toFixed(3)}</strong></div>
+          {:else if isPointObject(selectedObject)}
+            {@const derivedPosition = positions.get(selectedObject.id)}
+            {#if derivedPosition}
+              <div class="property-row"><span>x coordinate</span><strong>{derivedPosition.x.toFixed(3)}</strong></div>
+              <div class="property-row"><span>y coordinate</span><strong>{derivedPosition.y.toFixed(3)}</strong></div>
+            {:else}
+              <div class="property-row"><span>Position</span><strong>undefined</strong></div>
+            {/if}
+            <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
+          {:else}
+            <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
+          {/if}
+          <div class="style-box">
+            <div class="style-title">Style{#if styleTargets.length > 1} · {styleTargets.length} objects{/if}</div>
+            <div class="dash-row" role="group" aria-label="Line style">
+              {#each DASH_LABELS as [kind, label]}
+                <button class="dash-chip" class:on={(currentStyle.dash ?? 'solid') === kind} aria-label={label} data-tip={label} onclick={() => applyStyle({ dash: kind })}>
+                  <svg viewBox="0 0 36 8"><line x1="2" y1="4" x2="34" y2="4" stroke-dasharray={kind === 'solid' ? '' : kind === 'dashed' ? '6 4' : kind === 'dotted' ? '0.1 4.5' : '6 3 0.1 3'} /></svg>
+                </button>
+              {/each}
+            </div>
+            <label class="slider-row"><span>Thickness</span><input type="range" min="0.5" max="8" step="0.1" value={currentStyle.width ?? 1.7} oninput={(event) => applyStyle({ width: Number(event.currentTarget.value) })} /></label>
+            <label class="slider-row"><span>Opacity</span><input type="range" min="0.1" max="1" step="0.05" value={currentStyle.opacity ?? 1} oninput={(event) => applyStyle({ opacity: Number(event.currentTarget.value) })} /></label>
+            {#if isPointObject(selectedObject)}
+              <label class="slider-row"><span>Point size</span><input type="range" min="2" max="12" step="0.5" value={currentStyle.point_size ?? 4.4} oninput={(event) => applyStyle({ point_size: Number(event.currentTarget.value) })} /></label>
+            {/if}
+            <div class="swatch-row" role="group" aria-label="Colour">
+              {#each SWATCHES as swatch}
+                <button class="swatch" class:on={(currentStyle.color ?? '#ffffff') === swatch} style="--c: {swatch}" aria-label="Colour {swatch}" onclick={() => applyStyle({ color: swatch === '#ffffff' ? undefined : swatch })}></button>
+              {/each}
+              <input class="swatch-custom" type="color" value={currentStyle.color ?? '#ffffff'} aria-label="Custom colour" oninput={(event) => applyStyle({ color: event.currentTarget.value })} />
+            </div>
+            <button class="mini-toggle wide" onclick={() => applyStyle(null)}>Reset style</button>
+          </div>
+          <div class="property-row detail-row dependency-row">
+            <span>Built from</span>
+            <span class="dependency-chips">
+              {#each selectedParents as parentId (parentId)}
+                <button class="dependency-chip" onclick={() => { selectedId = parentId; redraw(); }}>#{parentId}</button>
+              {:else}
+                <em>nothing (free object)</em>
+              {/each}
+            </span>
+          </div>
+          <div class="property-row detail-row dependency-row">
+            <span>Used by</span>
+            <span class="dependency-chips">
+              {#each selectedChildren as childId (childId)}
+                <button class="dependency-chip" onclick={() => { selectedId = childId; redraw(); }}>#{childId}</button>
+              {:else}
+                <em>nothing</em>
+              {/each}
+            </span>
+          </div>
+          <button class="delete-property" onclick={deleteSelected}>{selectedDescendantCount === 0 ? 'Delete object' : `Delete object and ${selectedDescendantCount} dependant${selectedDescendantCount === 1 ? '' : 's'}`}</button>
+        </div>
+      {:else}
+        <div class="inspector-empty"><strong>Nothing selected</strong><span>Pick an object on the canvas or in the list.</span></div>
+      {/if}
+    </section>
+  </aside>
 </div>

@@ -1,3 +1,7 @@
+export type DashKind = 'solid' | 'dashed' | 'dotted' | 'dash_dot';
+/** Appearance overrides for one object; absent fields use the theme. */
+export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; }
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -5,50 +9,98 @@ export interface Vec2 {
 
 export interface PointObject {
   id: number;
+  label?: string;
+  hidden?: boolean; style?: ObjectStyle;
   kind: { type: 'point'; data: { position: Vec2 } };
 }
 
 export interface LineObject {
   id: number;
+  label?: string;
+  hidden?: boolean; style?: ObjectStyle;
   kind: { type: 'line'; data: { start: number; end: number } };
 }
 
 export interface CircleObject {
   id: number;
+  label?: string;
+  hidden?: boolean; style?: ObjectStyle;
   kind: { type: 'circle'; data: { center: number; through: number } };
 }
 
 export interface SegmentObject {
   id: number;
+  label?: string;
+  hidden?: boolean; style?: ObjectStyle;
   kind: { type: 'segment'; data: { start: number; end: number } };
 }
 
 export interface RayObject {
   id: number;
+  label?: string;
+  hidden?: boolean; style?: ObjectStyle;
   kind: { type: 'ray'; data: { start: number; through: number } };
 }
 
 export interface PerpendicularObject {
   id: number;
+  label?: string;
+  hidden?: boolean; style?: ObjectStyle;
   kind: { type: 'perpendicular'; data: { through: number; reference: number } };
 }
 
 export interface ParallelObject {
   id: number;
+  label?: string;
+  hidden?: boolean; style?: ObjectStyle;
   kind: { type: 'parallel'; data: { through: number; reference: number } };
 }
 
 export interface MidpointObject {
   id: number;
+  label?: string;
+  hidden?: boolean; style?: ObjectStyle;
   kind: { type: 'midpoint'; data: { a: number; b: number } };
 }
 
 export interface IntersectionObject {
   id: number;
+  label?: string;
+  hidden?: boolean; style?: ObjectStyle;
   kind: { type: 'intersection'; data: { first: number; second: number; index: number } };
 }
 
+export interface PerpendicularBisectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'perpendicular_bisector'; data: { a: number; b: number } }; }
+export interface AngleBisectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle_bisector'; data: { a: number; vertex: number; b: number } }; }
+export interface CircleThroughThreeObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_through_three'; data: { a: number; b: number; c: number } }; }
+export interface PolygonObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'polygon'; data: { vertices: number[] } }; }
+export interface ReflectObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'reflect'; data: { point: number; mirror: number } }; }
+export interface RotateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'rotate'; data: { point: number; center: number; degrees: number } }; }
+export interface TranslateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'translate'; data: { point: number; from: number; to: number } }; }
+export interface DilateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'dilate'; data: { point: number; center: number; factor: number } }; }
+
+export interface CircleRadiusObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_radius'; data: { center: number; radius: number } }; }
+export interface TangentObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent'; data: { point: number; circle: number; index: number } }; }
+
+export interface PointOnObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'point_on'; data: { curve: number; parameter: number } }; }
+export interface ArcObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'arc'; data: { center: number; start: number; end: number } }; }
+export interface SectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'sector'; data: { center: number; start: number; end: number } }; }
+export interface SemicircleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'semicircle'; data: { a: number; b: number } }; }
+export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
+export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
+
 export type GeometryObject =
+  | PointOnObject | ArcObject | SectorObject | SemicircleObject | FunctionObject | CircleCompassObject
+  | CircleRadiusObject
+  | TangentObject
+  | PerpendicularBisectorObject
+  | AngleBisectorObject
+  | CircleThroughThreeObject
+  | PolygonObject
+  | ReflectObject
+  | RotateObject
+  | TranslateObject
+  | DilateObject
   | PointObject
   | LineObject
   | CircleObject
@@ -72,9 +124,14 @@ export type StraightGeometries = Map<number, StraightGeometry>;
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
 
+const POINT_KINDS = new Set(['point', 'midpoint', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on']);
+
 export function isPointObject(object: GeometryObject): boolean {
-  return object.kind.type === 'point' || object.kind.type === 'midpoint' || object.kind.type === 'intersection';
+  return POINT_KINDS.has(object.kind.type);
 }
+
+export interface CircleGeometry { center: Vec2; radius: number; }
+export type CircleGeometries = Map<number, CircleGeometry>;
 
 export function isCurveObject(object: GeometryObject): boolean {
   return !isPointObject(object);
@@ -83,10 +140,40 @@ export function isCurveObject(object: GeometryObject): boolean {
 export interface Construction {
   schema_version: number;
   next_id: number;
+  metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
+  constraints?: { type: string; data: Record<string, number> }[];
 }
 
-export type Tool = 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel';
+export type Tool =
+  | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
+  | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function'
+  | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
+  | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate';
+
+/** What an import produced and what it could not represent. */
+export interface ImportReport {
+  format: string;
+  format_version: string | null;
+  total: number;
+  imported: number;
+  skipped: number;
+  diagnostics: { severity: 'info' | 'warning' | 'unsupported'; label: string | null; message: string }[];
+}
+
+export type ExportFormat = 'svg' | 'tikz' | 'pdf' | 'png';
+
+export interface SolveReport {
+  status: 'fully_constrained' | 'under_constrained' | 'over_constrained' | 'inconsistent';
+  degrees_of_freedom: number;
+  redundant: number;
+  iterations: number;
+  residual: number;
+  failing: number[];
+  message: string;
+  applied: boolean;
+}
+export interface ExportOptions { theme: 'print' | 'universe'; grid: boolean; axes: boolean; labels: boolean; }
 
 export interface PnmEngine {
   snapshot(): Construction;
@@ -104,6 +191,35 @@ export interface PnmEngine {
   add_intersection(first: number, second: number, index: number): number;
   add_perpendicular(through: number, reference: number): number;
   add_parallel(through: number, reference: number): number;
+  add_perpendicular_bisector(a: number, b: number): number;
+  add_angle_bisector(a: number, vertex: number, b: number): number;
+  add_circle_three(a: number, b: number, c: number): number;
+  add_polygon(vertices: number[]): number;
+  add_reflection(point: number, mirror: number): number;
+  add_rotation(point: number, center: number, degrees: number): number;
+  add_translation(point: number, from: number, to: number): number;
+  add_dilation(point: number, center: number, factor: number): number;
+  circle_geometries(): Float64Array;
+  arc_geometries(): Float64Array;
+  function_samples(id: number, xMin: number, xMax: number, count: number): Float64Array;
+  add_point_on(curve: number, x: number, y: number): number;
+  add_arc(center: number, start: number, end: number): number;
+  add_sector(center: number, start: number, end: number): number;
+  add_semicircle(a: number, b: number): number;
+  add_compass(center: number, a: number, b: number): number;
+  add_function(expression: string): number;
+  timeline_json(): string;
+  set_timeline(json: string): void;
+  timeline_frame(timeMs: number, x: number, y: number, zoom: number): string;
+  add_circle_radius(center: number, radius: number): number;
+  add_tangent(point: number, circle: number, index: number): number;
+  set_hidden(id: number, hidden: boolean): void;
+  set_style(ids: number[] | Uint32Array, styleJson: string): void;
+  set_label(id: number, label?: string): void;
+  add_constraint(kind: string, ids: number[] | Uint32Array, value: number): string;
+  remove_constraint(index: number): void;
+  solve_constraints(): string;
+  import_geogebra(xml: string, fileName?: string): string;
   parents_of(id: number): Uint32Array;
   children_of(id: number): Uint32Array;
   descendants_of(id: number): Uint32Array;
@@ -118,6 +234,8 @@ export interface PnmEngine {
   can_undo(): boolean;
   can_redo(): boolean;
   export_svg(): string;
+  export_text(format: 'svg' | 'tikz', theme: string, grid: boolean, axes: boolean, labels: boolean): string;
+  export_pdf(theme: string, grid: boolean, axes: boolean, labels: boolean): Uint8Array;
 }
 
 export interface PnmWasmModule {

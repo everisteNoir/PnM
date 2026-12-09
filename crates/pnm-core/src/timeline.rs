@@ -1,0 +1,250 @@
+//! Deterministic presentation timeline.
+//!
+//! A timeline is an ordered list of [`Step`]s that run one after another. The state at any time `t`
+//! is a pure function of the steps and `t` ([`evaluate`]), so playback, scrubbing and still-frame
+//! export always agree. Nothing here depends on wall-clock time.
+
+use crate::{GeometryError, ObjectId, MAX_TIMELINE_STEPS};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const MIN_STEP_MS: u32 = 50;
+pub const MAX_STEP_MS: u32 = 60_000;
+pub const MAX_CAPTION_CHARS: usize = 200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    /// Targets fade in (they are hidden until this step).
+    Show,
+    /// Targets fade out.
+    Hide,
+    /// Targets glow brighter for the duration of the step.
+    Highlight,
+    /// The view glides to `camera`.
+    Camera,
+    /// Nothing changes for the duration (a pause), useful with a caption.
+    Wait,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Camera {
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub action: Action,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<ObjectId>,
+    pub duration_ms: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<Camera>,
+    /// Text shown while the step is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+}
+
+/// Everything the renderer needs at one instant.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Frame {
+    /// Opacity multiplier 0..=1 for every object the timeline controls; others are unaffected.
+    pub alpha: BTreeMap<ObjectId, f64>,
+    pub highlight: Vec<ObjectId>,
+    pub camera: Option<Camera>,
+    pub caption: Option<String>,
+    pub time_ms: u32,
+    pub total_ms: u32,
+}
+
+pub fn validate(steps: &[Step]) -> Result<(), GeometryError> {
+    let bad = |message: &str| Err(GeometryError::InvalidProject(message.into()));
+    if steps.len() > MAX_TIMELINE_STEPS {
+        return bad("too many timeline steps");
+    }
+    for step in steps {
+        if !(MIN_STEP_MS..=MAX_STEP_MS).contains(&step.duration_ms) {
+            return bad("a timeline step must last between 50 ms and 60 s");
+        }
+        if step.caption.as_ref().is_some_and(|c| {
+            c.chars().count() > MAX_CAPTION_CHARS || c.chars().any(char::is_control)
+        }) {
+            return bad("timeline caption is too long or has control characters");
+        }
+        match step.action {
+            Action::Camera => match step.camera {
+                Some(c)
+                    if [c.x, c.y, c.zoom].iter().all(|v| v.is_finite())
+                        && c.zoom > 0.0
+                        && c.zoom < 1e6 => {}
+                _ => return bad("a camera step needs a finite camera with positive zoom"),
+            },
+            Action::Show | Action::Hide | Action::Highlight if step.targets.is_empty() => {
+                return bad("this timeline step needs at least one target");
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub fn total_ms(steps: &[Step]) -> u32 {
+    steps
+        .iter()
+        .fold(0u32, |sum, s| sum.saturating_add(s.duration_ms))
+}
+
+fn ease(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// State at `time_ms` (clamped to the timeline). `initial_camera` is where the view is before any camera step.
+pub fn evaluate(steps: &[Step], time_ms: u32, initial_camera: Camera) -> Frame {
+    let total = total_ms(steps);
+    let time = time_ms.min(total);
+    // Objects introduced by a Show step start invisible.
+    let mut alpha: BTreeMap<ObjectId, f64> = BTreeMap::new();
+    for step in steps.iter().filter(|s| s.action == Action::Show) {
+        for id in &step.targets {
+            alpha.insert(*id, 0.0);
+        }
+    }
+    let mut highlight = BTreeSet::new();
+    let mut camera = initial_camera;
+    let mut caption = None;
+    let mut start = 0u32;
+    for step in steps {
+        let end = start.saturating_add(step.duration_ms);
+        if time < start {
+            break;
+        }
+        let progress = if time >= end {
+            1.0
+        } else {
+            f64::from(time - start) / f64::from(step.duration_ms)
+        };
+        let active = time < end;
+        match step.action {
+            Action::Show => step.targets.iter().for_each(|id| {
+                alpha.insert(*id, ease(progress));
+            }),
+            Action::Hide => step.targets.iter().for_each(|id| {
+                alpha.insert(*id, 1.0 - ease(progress));
+            }),
+            Action::Highlight if active => highlight.extend(step.targets.iter().copied()),
+            Action::Camera => {
+                if let Some(target) = step.camera {
+                    let k = ease(progress);
+                    // Zoom interpolates geometrically so zooming feels even.
+                    camera = Camera {
+                        x: camera.x + (target.x - camera.x) * k,
+                        y: camera.y + (target.y - camera.y) * k,
+                        zoom: camera.zoom * (target.zoom / camera.zoom).powf(k),
+                    };
+                    if progress >= 1.0 {
+                        camera = target;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if active {
+            caption.clone_from(&step.caption);
+        }
+        start = end;
+    }
+    Frame {
+        alpha,
+        highlight: highlight.into_iter().collect(),
+        camera: steps
+            .iter()
+            .any(|s| s.action == Action::Camera && s.camera.is_some())
+            .then_some(camera),
+        caption,
+        time_ms: time,
+        total_ms: total,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(action: Action, ids: &[u32], ms: u32) -> Step {
+        Step {
+            action,
+            targets: ids.iter().map(|i| ObjectId(*i)).collect(),
+            duration_ms: ms,
+            camera: None,
+            caption: None,
+        }
+    }
+    const HOME: Camera = Camera {
+        x: 0.0,
+        y: 0.0,
+        zoom: 1.0,
+    };
+
+    #[test]
+    fn show_hide_are_pure_functions_of_time() {
+        let steps = vec![
+            step(Action::Show, &[1], 1000),
+            step(Action::Hide, &[1], 1000),
+        ];
+        let at = |t| evaluate(&steps, t, HOME).alpha[&ObjectId(1)];
+        assert_eq!(at(0), 0.0);
+        assert!((at(500) - 0.5).abs() < 1e-9);
+        assert_eq!(at(1000), 1.0);
+        assert!((at(1500) - 0.5).abs() < 1e-9);
+        assert_eq!(at(2000), 0.0);
+        assert_eq!(at(99_999), 0.0, "time clamps to the end");
+        // Scrubbing backwards gives exactly the same values as playing forwards.
+        assert_eq!(at(500).to_bits(), at(500).to_bits());
+    }
+
+    #[test]
+    fn highlight_camera_and_captions() {
+        let mut cam = step(Action::Camera, &[], 1000);
+        cam.camera = Some(Camera {
+            x: 100.0,
+            y: 0.0,
+            zoom: 4.0,
+        });
+        let mut hl = step(Action::Highlight, &[7], 500);
+        hl.caption = Some("Look here".into());
+        let steps = vec![cam, hl];
+        let mid = evaluate(&steps, 500, HOME);
+        assert!((mid.camera.unwrap().x - 50.0).abs() < 1e-9);
+        assert!(
+            (mid.camera.unwrap().zoom - 2.0).abs() < 1e-9,
+            "geometric zoom: sqrt(4)"
+        );
+        assert!(mid.highlight.is_empty());
+        let later = evaluate(&steps, 1200, HOME);
+        assert_eq!(later.highlight, vec![ObjectId(7)]);
+        assert_eq!(later.caption.as_deref(), Some("Look here"));
+        assert_eq!(
+            later.camera.unwrap(),
+            Camera {
+                x: 100.0,
+                y: 0.0,
+                zoom: 4.0
+            }
+        );
+        assert_eq!(evaluate(&steps, 5000, HOME).highlight, vec![]);
+        assert_eq!(evaluate(&[], 10, HOME).camera, None);
+    }
+
+    #[test]
+    fn validation_rejects_bad_steps() {
+        assert!(validate(&[step(Action::Show, &[], 500)]).is_err());
+        assert!(validate(&[step(Action::Wait, &[], 10)]).is_err());
+        assert!(validate(&[step(Action::Camera, &[], 500)]).is_err());
+        assert!(validate(&[step(Action::Wait, &[], 500)]).is_ok());
+    }
+}

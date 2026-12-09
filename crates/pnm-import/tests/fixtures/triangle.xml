@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hand-written test fixture in the documented GeoGebra XML structure; original work, MIT-licensed with PnM. -->
+<geogebra format="5.0">
+<construction title="Triangle with circumcircle" author="" date="">
+<element type="point" label="A"><coords x="0" y="0" z="1"/></element>
+<element type="point" label="B"><coords x="4" y="0" z="1"/></element>
+<element type="point" label="C"><coords x="2" y="3" z="1"/></element>
+<command name="Segment"><input a0="A" a1="B"/><output a0="f"/></command>
+<element type="segment" label="f"/>
+<command name="Segment"><input a0="B" a1="C"/><output a0="g"/></command>
+<element type="segment" label="g"/>
+<command name="Segment"><input a0="C" a1="A"/><output a0="h"/></command>
+<element type="segment" label="h"/>
+<command name="Midpoint"><input a0="A" a1="B"/><output a0="M"/></command>
+<element type="point" label="M"><show object="false" label="true"/><coords x="2" y="0" z="1"/></element>
+<command name="Circle"><input a0="A" a1="B" a2="C"/><output a0="k"/></command>
+<element type="conic" label="k"/>
+<command name="Line"><input a0="C" a1="f"/><output a0="p"/></command>
+<element type="line" label="p"/>
+<command name="Ellipse"><input a0="A" a1="B" a2="C"/><output a0="a"/></command>
+<element type="conic" label="a"/>
+<command name="Intersect"><input a0="a" a1="f"/><output a0="E"/></command>
+<element type="point" label="E"><coords x="0" y="0" z="1"/></element>
+</construction>
+</geogebra>

@@ -715,6 +715,8 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 3 — Document model and first import adapter
 
+> Status: mostly done. Schema v2 + migration, metadata, labels, visibility and the GeoGebra adapter with reports and fixtures are implemented. **Open:** colour/line styles, layers, round-trip, fixtures from third-party sample files.
+
 - Expand the native schema with migrations, metadata, styles, and layers.
 - Audit GeoGebra `.ggb` and choose a legal, maintainable import approach.
 - Add the first adapter with recognition, visual import, semantic import, and explicit compatibility diagnostics.
@@ -725,6 +727,8 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 4 — Geometry tools and constraints
 
+> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. **Open:** constraints on derived points, solving while dragging (it runs when the drag ends), constraint visuals on the canvas, conics, vectors, angles, loci and other GeoGebra tools.
+
 - Add intersections, perpendicular/parallel lines, midpoints, polygons, and transformations.
 - Define a constraint representation and a small supported solver subset.
 - Explain under-constrained, over-constrained, and inconsistent constructions in the UI.
@@ -733,6 +737,8 @@ The source package includes native Rust tests, a WASM build path, frontend check
 **Exit criteria:** core construction workflows are mathematically dependable and explain solver outcomes.
 
 ### Phase 5 — Publication exports and visual refinement
+
+> Status: partly done. TikZ, PDF, PNG, SVG, presets and a dark theme exist. **Open:** custom fonts (PDF labels are ASCII Helvetica), per-object styles, verifying desktop-build parity.
 
 - Implement TikZ, PDF, and PNG export.
 - Improve SVG fidelity, labels, fonts, clipping, and styles.
@@ -749,6 +755,8 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Track recognition and semantic support independently for each format/version.
 - Consider round-trip export only after semantic import is stable.
 
+**Status:** only GeoGebra is implemented. `pnm_import::detect` recognises files by content. Angulus and the other catalogue formats are **blocked**: no authorised samples or specifications exist, and inventing a reader from a file extension would be guesswork. They report as unknown. Round-trip export is not started.
+
 **Exit criteria:** every format in the agreed catalog has a documented status and tested recognition/import path; supported subsets and limitations are visible.
 
 ### Phase 7 — Manim-inspired presentation mode
@@ -759,6 +767,8 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Preview at reduced quality if needed and export high-quality still frames.
 - Evaluate animated/video export separately.
 
+**Status:** implemented as a document-level timeline (show, hide, highlight, camera, pause, captions) with deterministic playback and scrubbing in the app. Not done: transform animations, dedicated focus action, still-frame export from a chosen time, animated/video export.
+
 **Exit criteria:** users can build a polished mathematical explanation without leaving the geometry workspace.
 
 ### Phase 8 — 3D exploration
@@ -766,6 +776,8 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Audit 3D use cases, file formats, numerical needs, and renderer options.
 - Extend the internal scene model behind renderer abstractions.
 - Add a limited 3D model only after the 2D editing, import, and export foundations are robust.
+
+**Status:** not started, deliberately. The sample files show 3D is the largest gap, but a 3D model needs a renderer, a scene abstraction and performance measurements that should follow the 2D foundations. Imports of 3D objects are reported as unsupported rather than flattened.
 
 **Exit criteria:** a deliberately scoped 3D prototype with measured performance and clear interoperability limitations.
 
