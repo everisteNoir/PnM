@@ -484,22 +484,39 @@ export class Viewer3D {
     if (!g) return;
     ctx.save();
     if (g.kind === 'plane') {
-      const h = this.extent * 0.7;
-      const corners = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([a, b]) => this.project({ x: g.at.x + a, y: g.at.y + b, z: g.at.z }));
-      if (corners.every(Boolean)) {
-        ctx.beginPath();
-        corners.forEach((p, i) => (i === 0 ? ctx.moveTo(p!.x, p!.y) : ctx.lineTo(p!.x, p!.y)));
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(120,190,255,.10)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(150,205,255,.6)';
-        ctx.lineWidth = 1.2;
-        ctx.setLineDash([5, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
+      // A plane with no visible edge: dashed grid lines that fade out with distance from the point, so it reads as unbounded.
+      const h = this.extent * 2.2;
+      const n = 14;
+      const step = (2 * h) / n;
+      const fadeAt = (u: number, v: number) => Math.max(0, 1 - Math.hypot(u, v) / h);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 5]);
+      for (let i = -n / 2; i <= n / 2; i++) {
+        for (const alongX of [true, false]) {
+          const seg = 8;
+          for (let k = 0; k < seg; k++) {
+            const t0 = -h + (2 * h * k) / seg, t1 = -h + (2 * h * (k + 1)) / seg;
+            const pa = alongX ? [t0, i * step] : [i * step, t0];
+            const pb = alongX ? [t1, i * step] : [i * step, t1];
+            const alpha = Math.min(fadeAt(pa[0], pa[1]), fadeAt(pb[0], pb[1]));
+            if (alpha <= 0.02) continue;
+            const p = this.project({ x: g.at.x + pa[0], y: g.at.y + pa[1], z: g.at.z });
+            const q = this.project({ x: g.at.x + pb[0], y: g.at.y + pb[1], z: g.at.z });
+            if (!p || !q) continue;
+            ctx.strokeStyle = `rgba(150,205,255,${.5 * alpha * alpha})`;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(q.x, q.y);
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.setLineDash([]);
+      const label = this.project({ x: g.at.x + this.extent * 0.5, y: g.at.y + this.extent * 0.5, z: g.at.z });
+      if (label) {
         ctx.fillStyle = 'rgba(170,215,255,.85)';
         ctx.font = '11px system-ui, sans-serif';
-        ctx.fillText(`plane z = ${Math.round(g.at.z * 100) / 100}`, corners[2]!.x - 70, corners[2]!.y + 14);
+        ctx.fillText(`plane z = ${Math.round(g.at.z * 100) / 100}`, label.x, label.y);
       }
     } else {
       const a = this.project({ x: g.at.x, y: g.at.y, z: g.at.z - this.extent * 1.4 });

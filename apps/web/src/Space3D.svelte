@@ -96,7 +96,19 @@
   export function sync(animate = true): void {
     if (!engine || !viewer) return;
     const data = JSON.parse(engine.space_json()) as SpaceData;
-    const solids = JSON.parse(engine.solids_json()) as { id: number; kind: { type: string }; hidden?: boolean }[];
+    const solids = JSON.parse(engine.solids_json()) as { id: number; kind: { type: string; data?: unknown }; hidden?: boolean }[];
+    refs = new Map(solids.map((s) => [s.id, new Set(Object.values((s.kind.data ?? {}) as Record<string, unknown>).flat().filter((v): v is number => typeof v === 'number'))]));
+    planes = data.items.flatMap((item) => {
+      if (item.id === undefined || item.id < 0 || item.kind.type !== 'polygon') return [];
+      const t = solids.find((s) => s.id === item.id)?.kind.type ?? '';
+      if (!/plane/.test(t) || t === 'plane_sphere' || t === 'plane_plane') return [];
+      const [a, b, c] = item.kind.data.ring;
+      if (!a || !b || !c) return [];
+      const u = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }, v = { x: c.x - a.x, y: c.y - a.y, z: c.z - a.z };
+      const n = { x: u.y * v.z - u.z * v.y, y: u.z * v.x - u.x * v.z, z: u.x * v.y - u.y * v.x };
+      const len = Math.hypot(n.x, n.y, n.z);
+      return len > 1e-9 ? [{ id: item.id, n: { x: n.x / len, y: n.y / len, z: n.z / len }, c: a }] : [];
+    });
     kinds = new Map(solids.map((s) => [s.id, s.kind.type]));
     free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
     hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
@@ -251,6 +263,29 @@
   // --- dragging free points ---
   // One press drags a point in the plane parallel to Oxy (z kept). Clicking an already selected
   // point arms Oz mode: the next drag moves it up and down along the vertical axis.
+  // Snapping: planes and heights a dragged point is drawn to when it comes close.
+  let planes: { id: number; n: { x: number; y: number; z: number }; c: { x: number; y: number; z: number } }[] = [];
+  let refs = new Map<number, Set<number>>();
+
+  /** Pulls a point onto a nearby plane (or, going up and down, onto a nearby height) so it lands exactly instead of near. */
+  function snapPoint(id: number, p: { x: number; y: number; z: number }, verticalOnly: boolean): { p: { x: number; y: number; z: number }; note: string } {
+    const tol = (viewer?.unitsPerPixel ?? 0.05) * 9;
+    if (verticalOnly) {
+      const heights: [number, string][] = [[0, 'the Oxy plane']];
+      for (const pl of planes) if (Math.abs(pl.n.z) > 0.999 && !refs.get(pl.id)?.has(id)) heights.push([pl.c.z, `plane #${pl.id}`]);
+      for (const [other, set] of kinds) if (other !== id && set === 'point') { const q = pointPosition(other); if (q) heights.push([q.z, `the height of P${other}`]); }
+      const best = heights.filter(([z]) => Math.abs(z - p.z) < tol).sort((a, b) => Math.abs(a[0] - p.z) - Math.abs(b[0] - p.z))[0];
+      return best ? { p: { ...p, z: best[0] }, note: `Snapped to ${best[1]}` } : { p, note: '' };
+    }
+    let best: { p: { x: number; y: number; z: number }; d: number; id: number } | null = null;
+    for (const pl of planes) {
+      if (refs.get(pl.id)?.has(id)) continue;
+      const d = (p.x - pl.c.x) * pl.n.x + (p.y - pl.c.y) * pl.n.y + (p.z - pl.c.z) * pl.n.z;
+      if (Math.abs(d) < tol && (!best || Math.abs(d) < best.d)) best = { p: { x: p.x - d * pl.n.x, y: p.y - d * pl.n.y, z: p.z - d * pl.n.z }, d: Math.abs(d), id: pl.id };
+    }
+    return best ? { p: best.p, note: `Snapped onto plane #${best.id}` } : { p, note: '' };
+  }
+
   let drag: { id: number; mode: 'xy' | 'z'; z: number; moved: boolean; wasSelected: boolean; lastY: number } | null = null;
   /** A point of the 2D construction (negative id) being slid across the Oxy plane. */
   let planeDrag: { id: number; moved: boolean } | null = null;
@@ -299,11 +334,18 @@
       if (!drag.moved) { engine.solid_checkpoint(); drag.moved = true; }
       if (drag.mode === 'z' || e.shiftKey) {
         const z = viewer.solveZ(x, y, p.x, p.y, p.z);
-        if (z !== null) engine.move_solid_point(drag.id, p.x, p.y, round(z));
-        viewer.setGuide({ kind: 'axis', at: { x: p.x, y: p.y, z: z ?? p.z } });
+        const s = z !== null ? snapPoint(drag.id, { x: p.x, y: p.y, z }, true) : null;
+        const zz = s ? s.p.z : null;
+        if (zz !== null) engine.move_solid_point(drag.id, p.x, p.y, round(zz));
+        if (s?.note) say(s.note);
+        viewer.setGuide({ kind: 'axis', at: { x: p.x, y: p.y, z: zz ?? p.z } });
       } else {
         const world = viewer.unproject(x, y, drag.z);
-        if (world) engine.move_solid_point(drag.id, round(world.x), round(world.y), drag.z);
+        if (world) {
+          const s = snapPoint(drag.id, world, false);
+          engine.move_solid_point(drag.id, round(s.p.x), round(s.p.y), round(s.p.z));
+          if (s.note) say(s.note);
+        }
         viewer.setGuide({ kind: 'plane', at: { x: p.x, y: p.y, z: drag.z } });
       }
       drag.lastY = y;

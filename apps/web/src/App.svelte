@@ -123,7 +123,7 @@
   let gridP = 1;
   let axesP = 1;
   let gridSnap = false;
-  let objectSnap = false;
+  let objectSnap = true;
   const GRID_STEP = 0.5;
   let cosmosCanvas: HTMLCanvasElement;
   let aura: HTMLDivElement;
@@ -188,7 +188,7 @@
           gridP = showGrid ? 1 : 0; // start in the saved state; only later toggles animate
           axesP = showAxes ? 1 : 0;
           gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
-          objectSnap = window.localStorage.getItem('pnm-object-snap') === 'true';
+          objectSnap = window.localStorage.getItem('pnm-object-snap') !== 'false';
           const draft = window.localStorage.getItem('pnm-autosave');
           if (draft) { engine.load_json(draft); status = 'Restored your latest local draft'; }
           else status = 'Ready · create a point to begin';
