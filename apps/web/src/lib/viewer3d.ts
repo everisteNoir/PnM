@@ -19,7 +19,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; id?: number; color?: string; opacity: number; label?: string; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -320,7 +320,7 @@ export class Viewer3D {
     let k = 1;
     if (c.perspective) {
       const toward = c.distance + depth;
-      if (toward < c.distance * 0.08) return null;
+      if (toward < c.distance * 0.01) return null;
       k = c.distance / toward;
     }
     return { x: c.width / 2 + x1 * c.unit * k, y: c.height / 2 - up * c.unit * k, depth };
@@ -331,18 +331,21 @@ export class Viewer3D {
     const c = this.pc;
     if (!c.perspective) return 1;
     const depth = (-p.x * c.sy + p.y * c.cy) * c.cp - p.z * c.sp;
-    return c.distance + depth - c.distance * 0.08 - 1e-6;
+    return c.distance + depth - c.distance * 0.01 - 1e-6;
   }
 
   /** Cuts a world segment to what the camera can see: in front of it, and within the screen plus a margin. */
-  private visibleSegment(a: Vec3, b: Vec3, margin = 160): Screen[] | null {
+  private visibleSegment(a: Vec3, b: Vec3, margin = 160): { pts: Screen[]; open: [boolean, boolean] } | null {
     let pa = a, pb = b;
+    // An end that is astronomically far (an unbounded line) or cut by the camera has no real end: it should fade, not stop.
+    const far = (v: Vec3) => Math.hypot(v.x, v.y, v.z) > 5e4;
+    const open: [boolean, boolean] = [far(a), far(b)];
     const fa = this.ahead(pa), fb = this.ahead(pb);
     if (fa < 0 && fb < 0) return null;
     if (fa < 0 || fb < 0) {
       const t = fa / (fa - fb);
       const cut = { x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t, z: pa.z + (pb.z - pa.z) * t };
-      if (fa < 0) pa = cut; else pb = cut;
+      if (fa < 0) { pa = cut; open[0] = true; } else { pb = cut; open[1] = true; }
     }
     const p = this.project(pa), q = this.project(pb);
     if (!p || !q) return null;
@@ -356,7 +359,7 @@ export class Viewer3D {
       if (pp < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
     }
     const at = (t: number): Screen => ({ x: p.x + dx * t, y: p.y + dy * t, depth: p.depth + (q.depth - p.depth) * t });
-    return [at(t0), at(t1)];
+    return { pts: [at(t0), at(t1)], open };
   }
 
   /** A polygon with the part behind the camera removed. */
@@ -398,7 +401,7 @@ export class Viewer3D {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
             if (!cut) continue;
-            list.push({ kind: 'line', pts: t < 1 ? truncate(cut, t) : cut, depth: (cut[0].depth + cut[1].depth) / 2, fade, id: item.id, color: item.color, opacity: item.opacity });
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade, id: item.id, color: item.color, opacity: item.opacity });
             continue;
           }
           const pts = run.map((v) => this.project(v));
@@ -470,12 +473,25 @@ export class Viewer3D {
       } else if (d.kind === 'line') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        // Ends with no real end (unbounded, or cut at the camera) dissolve over their last stretch.
+        const ink = (alpha: number): string | CanvasGradient => {
+          if (!d.open || d.pts.length !== 2 || (!d.open[0] && !d.open[1])) return `rgba(${rgb},${alpha})`;
+          const [a, b] = d.pts;
+          const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          const reach = Math.min(0.5, 220 / len);
+          const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+          g.addColorStop(0, `rgba(${rgb},${d.open[0] ? 0 : alpha})`);
+          if (d.open[0]) g.addColorStop(reach, `rgba(${rgb},${alpha})`);
+          if (d.open[1]) g.addColorStop(1 - reach, `rgba(${rgb},${alpha})`);
+          g.addColorStop(1, `rgba(${rgb},${d.open[1] ? 0 : alpha})`);
+          return g;
+        };
         if (!crowded || lit) {
-          ctx.strokeStyle = `rgba(${rgb},${(lit ? .3 : .12) * Math.max(.4, d.opacity)})`;
+          ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.4, d.opacity));
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
         }
-        ctx.strokeStyle = `rgba(${rgb},${Math.max(.35, d.opacity)})`;
+        ctx.strokeStyle = ink(Math.max(.35, d.opacity));
         ctx.lineWidth = lit ? 2.2 : 1.4;
         ctx.stroke();
       } else {
