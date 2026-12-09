@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- 3D points given by a formula or by `Rotate` in a `.ggb` import as live points driven by sliders, with the path of a traced point drawn; the parameter sliders now also show in the 3D view. Opens `Magnus.ggb`-style files that were empty before.
 - Constraints can name derived points as well as free ones (the free points they depend on move), and a new constraint keeps a point on the conic through five points.
 - Angle between two lines (tool, and import of `Angle[line, line]`), and free vectors from GeoGebra files (drawn from their start to a movable end point).
 - Drawing layers 0–9 per object (Layer in the inspector; imported from GeoGebra), drawn back to front.

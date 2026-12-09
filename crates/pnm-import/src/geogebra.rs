@@ -1493,3 +1493,40 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod live_space_tests {
+    use super::*;
+    use pnm_core::space::{ItemKind, Vec3};
+
+    const XML: &str = r#"<geogebra format="5.0"><construction>
+<element type="numeric" label="t"><value val="0.5"/><slider min="0" max="1"/></element>
+<element type="point3d" label="A"><show object="true" label="true"/><coords x="0" y="0" z="0" w="1"/></element>
+<element type="point3d" label="B"><show object="true" label="true"/><coords x="4" y="0" z="0" w="1"/></element>
+<expression label="D" exp="(t * B) + ((1 - t) * A) + (0, 0, t)" type="point" />
+<element type="point3d" label="D"><show object="true" label="true"/><trace val="true"/><coords x="2" y="0" z="0.5" w="1"/></element>
+</construction></geogebra>"#;
+
+    #[test]
+    fn formula_points_import_live_and_follow_sliders() {
+        let report = import(XML, Some("live.ggb")).expect("imports");
+        let c = &report.construction;
+        assert_eq!(c.solids.len(), 3, "{:?}", report.report.diagnostics);
+        let d = c.solids[2].id;
+        assert_eq!(c.solid_point(d), Some(Vec3::new(2.0, 0.0, 0.5)));
+        assert_eq!(c.traced_solids(), vec![d]);
+        let mut c = c.clone();
+        c.set_parameter(pnm_core::Parameter {
+            name: "t".into(),
+            value: 1.0,
+            min: 0.0,
+            max: 1.0,
+        })
+        .unwrap();
+        assert_eq!(c.solid_point(d), Some(Vec3::new(4.0, 0.0, 1.0)));
+        assert!(c
+            .solid_items(10.0)
+            .iter()
+            .any(|i| i.id.is_none() && matches!(i.kind, ItemKind::Polyline { .. })));
+    }
+}

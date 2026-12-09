@@ -13,6 +13,7 @@ pub mod solid;
 pub mod space;
 pub mod style;
 pub mod timeline;
+pub mod vecexpr;
 
 pub use constraints::{Constraint, SolveReport, SolveStatus};
 pub use history::History;

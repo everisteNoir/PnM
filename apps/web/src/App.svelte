@@ -636,6 +636,7 @@
       readParameters();
       scheduleSave();
       kick();
+      if (mode === '3d') space3d?.sync(false);
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
@@ -1982,7 +1983,7 @@
   </div>
 
 
-  {#if parameters.length && mode === '2d'}
+  {#if parameters.length}
     <aside class="params glass" aria-label="Parameters">
       {#each parameters as parameter (parameter.name)}
         <label>
