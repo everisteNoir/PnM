@@ -492,7 +492,7 @@
       const line = straights.get(object.id);
       const circle = circles.get(object.id);
       const curve = conics.get(object.id);
-      if (isPointObject(object) && at) out.push({ ...look, id: object.kind.type === 'point' ? -(object.id + 1) : undefined, label: object.label, kind: { type: 'point', data: { position: flat(at) } } });
+      if (isPointObject(object) && at) out.push({ ...look, id: -(object.id + 1), label: object.label, kind: { type: 'point', data: { position: flat(at) } } });
       else if (line) {
         const lo = clamp(line.min), hi = clamp(line.max);
         const run = [lo, hi].map((t) => flat({ x: line.origin.x + line.direction.x * t, y: line.origin.y + line.direction.y * t }));
@@ -511,11 +511,31 @@
   }
 
   /** Dragging a 2D point in the 3D view slides it in the Oxy plane; `first` opens one undo step. */
+  let planeGrab: { anchor: { x: number; y: number }; starts: Map<number, { x: number; y: number }> } | null = null;
+
+  /** The free points an object is built from (itself, if it is one), found through the ids in its definition. */
+  function freeParents(id: number, seen = new Set<number>()): number[] {
+    if (seen.has(id)) return [];
+    seen.add(id);
+    const object = snapshot.objects.find((o) => o.id === id);
+    if (!object) return [];
+    if (object.kind.type === 'point') return [id];
+    const refs = Object.values(object.kind.data as Record<string, unknown>).flat().filter((v): v is number => typeof v === 'number');
+    return refs.flatMap((ref) => freeParents(ref, seen));
+  }
+
   function movePlanePoint(id: number, x: number, y: number, first: boolean): void {
     if (!engine) return;
     try {
-      if (first) engine.begin_action();
-      engine.move_point(id, x, y);
+      if (first) {
+        engine.begin_action();
+        const parents = [...new Set(freeParents(id))];
+        planeGrab = { anchor: { x, y }, starts: new Map(parents.flatMap((p) => { const at = positions.get(p); return at ? [[p, { ...at }] as const] : []; })) };
+      }
+      const grab = planeGrab;
+      const direct = snapshot.objects.find((o) => o.id === id)?.kind.type === 'point';
+      if (direct) engine.move_point(id, x, y);
+      else if (grab) for (const [p, start] of grab.starts) engine.move_point(p, start.x + x - grab.anchor.x, start.y + y - grab.anchor.y);
       if (snapshot.constraints?.length) engine.live_solve();
       refreshGeometry();
       plane3d = planeItems();
@@ -526,8 +546,9 @@
 
   function planePointDone(id: number): void {
     if (!engine) return;
-    const p = positions.get(id);
-    if (p) engine.end_live_solve(id, p.x, p.y);
+    const grab = planeGrab;
+    planeGrab = null;
+    for (const p of grab?.starts.keys() ?? []) { const at = positions.get(p); if (at) engine.end_live_solve(p, at.x, at.y); }
     refresh();
     plane3d = planeItems();
     space3d?.sync(false);
