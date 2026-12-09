@@ -310,7 +310,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .space3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; display: none; cursor: grab; touch-action: none; }
 .space3d.visible { display: block; }
 .space3d:active { cursor: grabbing; }
-.mode-3d .geometry-canvas, .mode-3d .hint, .mode-3d .zoom-pill, .mode-3d .present { display: none; }
+.mode-3d .geometry-canvas, .mode-3d .hint, .mode-3d .zoom-pill:not(.pill3d), .mode-3d .present { display: none; }
 .mode-toggle { font: 650 12px/1 system-ui, sans-serif; min-width: 40px; }
 .view3d-bar { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; }
 .view3d-bar .count { color: rgba(255,255,255,.55); font-size: 11.5px; padding-left: 4px; }
@@ -337,4 +337,12 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .view3d-bar .zfield { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: rgba(255,255,255,.7); }
 .view3d-bar .zfield input { width: 56px; padding: 3px 6px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 8px; font: inherit; }
 .view3d-bar .pbtn:disabled { opacity: .4; cursor: default; }
-.hint3d { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 6; margin: 0; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; color: rgba(255,255,255,.8); }
+.hint3d { position: absolute; left: 400px; right: 16px; width: fit-content; max-width: calc(100% - 416px); bottom: 28px; z-index: 6; margin: 0; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; color: rgba(255,255,255,.8); }
+
+/* 3D controls live in the same bottom-left pill as the 2D view controls */
+.pill3d { padding: 0 8px; gap: 3px; }
+.pill3d button.icon { font: 650 12px/1 system-ui, sans-serif; }
+.pill3d button.icon.txt { width: auto; padding: 0 7px; font-size: 10.5px; letter-spacing: .02em; }
+.pill3d .zfield { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--subtle); }
+.pill3d .zfield input { width: 46px; padding: 3px 5px; color: #fff; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; font: inherit; }
+.pill3d .count { min-width: 22px; font-size: 11px; color: var(--muted); text-align: center; }

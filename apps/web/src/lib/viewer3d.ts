@@ -117,6 +117,7 @@ export class Viewer3D {
       else if (item.id === undefined) item.kind.data.runs.forEach((run) => run.forEach(see));
     }
     this.known = live;
+    if (live.size) this.spin = false; // never orbit by itself while someone is building
     if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, 3);
     this.kick();
   }
@@ -124,6 +125,17 @@ export class Viewer3D {
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
   setSelected(id: number | null): void { if (id !== this.selected) { this.selected = id; this.kick(); } }
   setHover(id: number | null): void { if (id !== this.hover) { this.hover = id; this.kick(); } }
+  /** Hover picking at most once per frame, however fast the pointer moves. */
+  private hoverAt: { x: number; y: number } | null = null;
+  private hoverTimer = 0;
+  hoverLater(x: number, y: number): void {
+    this.hoverAt = { x, y };
+    if (this.hoverTimer) return;
+    this.hoverTimer = requestAnimationFrame(() => {
+      this.hoverTimer = 0;
+      if (this.hoverAt) this.setHover(this.pick(this.hoverAt.x, this.hoverAt.y));
+    });
+  }
   setGuide(guide: { kind: 'plane' | 'axis'; at: Vec3 } | null): void { this.guide = guide; this.kick(); }
   setSpin(on: boolean): void { this.spin = on; this.kick(); }
   togglePerspective(): boolean { this.camera.perspective = !this.camera.perspective; this.kick(); return this.camera.perspective; }
@@ -138,6 +150,7 @@ export class Viewer3D {
 
   /** The point of the horizontal plane `z = z0` under the screen position, or null when the view cannot see it. */
   unproject(px: number, py: number, z0: number): Vec3 | null {
+    this.prepare();
     let x = 0, y = 0;
     const f = (a: number, b: number) => this.project({ x: a, y: b, z: z0 });
     for (let i = 0; i < 12; i++) {
@@ -156,6 +169,7 @@ export class Viewer3D {
 
   /** The height z at which the point above `(x, y)` appears under the screen position (vertical drag). */
   solveZ(px: number, py: number, x: number, y: number, z0: number): number | null {
+    this.prepare();
     let z = z0;
     for (let i = 0; i < 10; i++) {
       const c = this.project({ x, y, z }), d = this.project({ x, y, z: z + 1e-3 });
@@ -228,26 +242,35 @@ export class Viewer3D {
     return { width: this.canvas.clientWidth || 800, height: this.canvas.clientHeight || 600 };
   }
 
-  private project(p: Vec3): Screen | null {
+  /** Camera constants for one frame, so projecting thousands of points does no trig or layout reads. */
+  private pc = { width: 800, height: 600, sy: 0, cy: 1, sp: 0, cp: 1, unit: 1, distance: 1, perspective: true };
+
+  private prepare(): void {
     const { width, height } = this.size();
     const { yaw, pitch, zoom, perspective } = this.camera;
-    const [sy, cy, sp, cp] = [Math.sin(yaw), Math.cos(yaw), Math.sin(pitch), Math.cos(pitch)];
-    const x1 = p.x * cy + p.y * sy;
-    const y1 = -p.x * sy + p.y * cy;
-    const depth = y1 * cp - p.z * sp;
-    const up = y1 * sp + p.z * cp;
-    const unit = (Math.min(width, height) * 0.42 / this.extent) * zoom;
+    this.pc = {
+      width, height, sy: Math.sin(yaw), cy: Math.cos(yaw), sp: Math.sin(pitch), cp: Math.cos(pitch),
+      unit: (Math.min(width, height) * 0.42 / this.extent) * zoom, distance: this.extent * 3.2, perspective,
+    };
+  }
+
+  private project(p: Vec3): Screen | null {
+    const c = this.pc;
+    const x1 = p.x * c.cy + p.y * c.sy;
+    const y1 = -p.x * c.sy + p.y * c.cy;
+    const depth = y1 * c.cp - p.z * c.sp;
+    const up = y1 * c.sp + p.z * c.cp;
     let k = 1;
-    if (perspective) {
-      const distance = this.extent * 3.2;
-      const toward = distance + depth;
-      if (toward < distance * 0.08) return null;
-      k = distance / toward;
+    if (c.perspective) {
+      const toward = c.distance + depth;
+      if (toward < c.distance * 0.08) return null;
+      k = c.distance / toward;
     }
-    return { x: width / 2 + x1 * unit * k, y: height / 2 - up * unit * k, depth };
+    return { x: c.width / 2 + x1 * c.unit * k, y: c.height / 2 - up * c.unit * k, depth };
   }
 
   private forEachDrawable(visit: (d: Drawable) => void, animated = true): void {
+    this.prepare();
     const list: Drawable[] = [];
     const now = performance.now();
     for (const item of this.data.items) {
@@ -283,12 +306,13 @@ export class Viewer3D {
   private draw(now: number): void {
     this.frame = 0;
     const { width, height } = this.size();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     if (this.canvas.width !== Math.round(width * dpr) || this.canvas.height !== Math.round(height * dpr)) {
       this.canvas.width = Math.round(width * dpr);
       this.canvas.height = Math.round(height * dpr);
     }
     const ctx = this.ctx;
+    this.prepare();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     if (this.spin) this.camera.yaw += Math.min(48, this.last ? now - this.last : 16) * 0.00035;
@@ -299,6 +323,7 @@ export class Viewer3D {
     this.drawGuide(ctx);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
+    const crowded = this.data.items.length > 200;
     this.forEachDrawable((d) => {
       const rgb = hexToRgb(d.color) ?? '255,255,255';
       const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover);
@@ -315,19 +340,20 @@ export class Viewer3D {
       } else if (d.kind === 'line') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        ctx.strokeStyle = `rgba(${rgb},${(lit ? .3 : .12) * Math.max(.4, d.opacity)})`;
-        ctx.lineWidth = lit ? 9 : 6;
-        ctx.stroke();
+        if (!crowded || lit) {
+          ctx.strokeStyle = `rgba(${rgb},${(lit ? .3 : .12) * Math.max(.4, d.opacity)})`;
+          ctx.lineWidth = lit ? 9 : 6;
+          ctx.stroke();
+        }
         ctx.strokeStyle = `rgba(${rgb},${Math.max(.35, d.opacity)})`;
         ctx.lineWidth = lit ? 2.2 : 1.4;
         ctx.stroke();
       } else {
         const p = d.pts[0];
-        const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, lit ? 24 : 16);
-        halo.addColorStop(0, `rgba(${rgb},${.55 * Math.max(0, d.opacity)})`);
-        halo.addColorStop(1, `rgba(${rgb},0)`);
-        ctx.fillStyle = halo;
-        ctx.fillRect(p.x - 24, p.y - 24, 48, 48);
+        const size = lit ? 48 : 32;
+        ctx.globalAlpha = Math.min(1, Math.max(0, d.opacity));
+        ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
+        ctx.globalAlpha = 1;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
@@ -349,16 +375,40 @@ export class Viewer3D {
     if (this.spin || this.born.size) this.kick();
   }
 
+  private halos = new Map<string, HTMLCanvasElement>();
+  /** One soft glow sprite per colour, drawn with drawImage instead of building a gradient per point per frame. */
+  private halo(rgb: string): HTMLCanvasElement {
+    let sprite = this.halos.get(rgb);
+    if (!sprite) {
+      sprite = document.createElement('canvas');
+      sprite.width = sprite.height = 48;
+      const g = sprite.getContext('2d')!;
+      const gradient = g.createRadialGradient(24, 24, 0, 24, 24, 24);
+      gradient.addColorStop(0, `rgba(${rgb},.55)`);
+      gradient.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = gradient;
+      g.fillRect(0, 0, 48, 48);
+      this.halos.set(rgb, sprite);
+    }
+    return sprite;
+  }
+
   /** A faint grid on the plane z = 0, so heights read at a glance. */
   private drawGround(ctx: CanvasRenderingContext2D): void {
-    const n = Math.max(1, Math.round(this.extent));
-    const half = n * 1.2;
+    // At most about thirty lines each way, whatever the size of the scene.
+    const half = Math.max(1, this.extent) * 1.2;
+    const raw = (half * 2) / 30;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw) ?? raw;
+    const last = Math.floor(half / step);
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,.07)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let i = -Math.ceil(half); i <= Math.ceil(half); i++) {
-      for (const [a, b] of [[{ x: i, y: -half, z: 0 }, { x: i, y: half, z: 0 }], [{ x: -half, y: i, z: 0 }, { x: half, y: i, z: 0 }]]) {
+    for (let i = -last; i <= last; i++) {
+      const v = i * step;
+      const lines: [Vec3, Vec3][] = [[{ x: v, y: -half, z: 0 }, { x: v, y: half, z: 0 }], [{ x: -half, y: v, z: 0 }, { x: half, y: v, z: 0 }]];
+      for (const [a, b] of lines) {
         const p = this.project(a), q = this.project(b);
         if (p && q) { ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); }
       }

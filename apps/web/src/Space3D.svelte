@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ICONS } from './lib/icons';
   import { onDestroy, onMount } from 'svelte';
   import { Viewer3D, type SpaceData } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
@@ -274,7 +275,7 @@
 
   function onMove(e: PointerEvent, x: number, y: number): void {
     if (!viewer || !engine) return;
-    if (!drag) { viewer.setHover(hit(x, y)); return; }
+    if (!drag) { viewer.hoverLater(x, y); return; }
     try {
       const p = pointPosition(drag.id);
       if (!p) return;
@@ -348,18 +349,21 @@
 <canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view"></canvas>
 
 {#if visible}
-  <div class="view3d-bar glass" aria-label="3D view controls">
-    <button class="pbtn" disabled={!canUndo} onclick={undo}>Undo</button>
-    <button class="pbtn" disabled={!canRedo} onclick={redo}>Redo</button>
-    <button class="pbtn" disabled={selected === null} onclick={toggleSelectedHidden}>{selectedHidden ? 'Show' : 'Hide'}</button>
-    <button class="pbtn" disabled={selected === null} onclick={removeSelected}>Delete</button>
-    <label class="zfield" title="Height of the plane new points are placed on">z <input type="number" step="0.5" bind:value={workZ} aria-label="Work plane height" /></label>
-    <button class="pbtn" onclick={() => (perspective = viewer?.togglePerspective() ?? perspective)}>{perspective ? 'Perspective' : 'Orthographic'}</button>
-    <button class="pbtn" onclick={() => viewer?.reset()}>Reset view</button>
-    <button class="pbtn" onclick={() => { showHidden = !showHidden; viewer?.setShowHidden(showHidden); }}>{showHidden ? 'Hide' : 'Show'} hidden</button>
-    <button class="pbtn" onclick={exportSvg}>SVG</button>
-    <button class="pbtn" onclick={exportPng}>PNG</button>
-    <span class="count">{count} items</span>
+  <div class="zoom-pill pill3d glass" aria-label="3D view controls">
+    <button class="icon" aria-label="Reset view" data-tip="Reset view" onclick={() => viewer?.reset()}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
+    <button class="icon" class:on={perspective} aria-label="Perspective or orthographic" data-tip={perspective ? 'Perspective · click for orthographic' : 'Orthographic · click for perspective'} onclick={() => (perspective = viewer?.togglePerspective() ?? perspective)}>{perspective ? 'P' : 'O'}</button>
+    <button class="icon" class:on={showHidden} aria-label="Show hidden objects" aria-pressed={showHidden} data-tip="Show hidden" onclick={() => { showHidden = !showHidden; viewer?.setShowHidden(showHidden); }}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg></button>
+    <i></i>
+    <label class="zfield" data-tip="Height of the plane new points are placed on">z<input type="number" step="0.5" bind:value={workZ} aria-label="Work plane height" /></label>
+    {#if selected !== null}
+      <i></i>
+      <button class="icon" aria-label={selectedHidden ? 'Show selected' : 'Hide selected'} data-tip={selectedHidden ? 'Show selected' : 'Hide selected'} onclick={toggleSelectedHidden}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg></button>
+      <button class="icon" aria-label="Delete selected" data-tip="Delete selected · Del" onclick={removeSelected}>×</button>
+    {/if}
+    <i></i>
+    <button class="icon txt" aria-label="Export SVG" data-tip="Export SVG" onclick={exportSvg}>SVG</button>
+    <button class="icon txt" aria-label="Export PNG" data-tip="Export PNG" onclick={exportPng}>PNG</button>
+    <span class="count" data-tip="Objects">{count}</span>
   </div>
   {#if message}<p class="hint3d glass" aria-live="polite">{message}</p>{/if}
 {/if}
