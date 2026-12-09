@@ -43,7 +43,10 @@ pub struct ImportReport {
 
 impl ImportReport {
     pub fn count(&self, severity: Severity) -> usize {
-        self.diagnostics.iter().filter(|d| d.severity == severity).count()
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == severity)
+            .count()
     }
 }
 
@@ -58,7 +61,11 @@ pub enum ImportError {
 impl std::fmt::Display for ImportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TooLarge(limit) => write!(f, "the file exceeds the {} MiB import limit", limit / (1024 * 1024)),
+            Self::TooLarge(limit) => write!(
+                f,
+                "the file exceeds the {} MiB import limit",
+                limit / (1024 * 1024)
+            ),
             Self::NotXml(message) => write!(f, "the file is not valid XML: {message}"),
             Self::NotGeoGebra => write!(f, "the XML is not a GeoGebra construction"),
             Self::Geometry(error) => write!(f, "{error}"),
@@ -101,7 +108,11 @@ pub enum Format {
 pub fn detect(bytes: &[u8]) -> Format {
     if bytes.starts_with(b"PK\x03\x04") {
         let window = &bytes[..bytes.len().min(1 << 20)];
-        return if window.windows(12).any(|w| w == b"geogebra.xml") { Format::GeoGebraArchive } else { Format::Unknown };
+        return if window.windows(12).any(|w| w == b"geogebra.xml") {
+            Format::GeoGebraArchive
+        } else {
+            Format::Unknown
+        };
     }
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
     let head = head.trim_start_matches('\u{feff}').trim_start();
@@ -120,10 +131,23 @@ mod detect_tests {
 
     #[test]
     fn recognises_by_content_not_extension() {
-        assert_eq!(detect(b"{\"schema_version\":2,\"objects\":[]}"), Format::PnmProject);
-        assert_eq!(detect(b"\xef\xbb\xbf<?xml version=\"1.0\"?><geogebra format=\"5\">"), Format::GeoGebraXml);
-        assert_eq!(detect(b"PK\x03\x04....geogebra.xml...."), Format::GeoGebraArchive);
-        assert_eq!(detect(b"PK\x03\x04....other.txt...."), Format::Unknown, "an arbitrary zip is not GeoGebra");
+        assert_eq!(
+            detect(b"{\"schema_version\":2,\"objects\":[]}"),
+            Format::PnmProject
+        );
+        assert_eq!(
+            detect(b"\xef\xbb\xbf<?xml version=\"1.0\"?><geogebra format=\"5\">"),
+            Format::GeoGebraXml
+        );
+        assert_eq!(
+            detect(b"PK\x03\x04....geogebra.xml...."),
+            Format::GeoGebraArchive
+        );
+        assert_eq!(
+            detect(b"PK\x03\x04....other.txt...."),
+            Format::Unknown,
+            "an arbitrary zip is not GeoGebra"
+        );
         assert_eq!(detect(b"<svg/>"), Format::Unknown);
         assert_eq!(detect(b""), Format::Unknown);
     }

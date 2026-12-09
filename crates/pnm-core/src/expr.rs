@@ -89,7 +89,11 @@ impl Expr {
         if source.chars().count() > MAX_EXPRESSION_CHARS {
             return Err(fail("too long"));
         }
-        let mut parser = Parser { chars: source.chars().filter(|c| !c.is_whitespace()).collect(), at: 0, depth: 0 };
+        let mut parser = Parser {
+            chars: source.chars().filter(|c| !c.is_whitespace()).collect(),
+            at: 0,
+            depth: 0,
+        };
         if parser.chars.is_empty() {
             return Err(fail("empty"));
         }
@@ -219,14 +223,19 @@ impl Parser {
                     self.at += 1;
                 }
                 let text: String = self.chars[start..self.at].iter().collect();
-                text.parse::<f64>().map(Expr::Number).map_err(|_| format!("bad number '{text}'"))
+                text.parse::<f64>()
+                    .map(Expr::Number)
+                    .map_err(|_| format!("bad number '{text}'"))
             }
             Some(c) if c.is_alphabetic() => {
                 let start = self.at;
                 while self.peek().is_some_and(char::is_alphabetic) {
                     self.at += 1;
                 }
-                let name: String = self.chars[start..self.at].iter().collect::<String>().to_lowercase();
+                let name: String = self.chars[start..self.at]
+                    .iter()
+                    .collect::<String>()
+                    .to_lowercase();
                 if let Some(func) = Func::from_name(&name) {
                     if self.peek() != Some('(') {
                         return Err(format!("{name} needs parentheses"));

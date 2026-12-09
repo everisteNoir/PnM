@@ -3,8 +3,8 @@
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
 pub mod constraints;
-pub mod expr;
 pub mod export;
+pub mod expr;
 pub mod history;
 pub mod metadata;
 pub mod style;
@@ -12,8 +12,8 @@ pub mod timeline;
 
 pub use constraints::{Constraint, SolveReport, SolveStatus};
 pub use history::History;
-pub use style::{Dash, Style};
 pub use metadata::{ImportSource, Metadata, SkippedItem};
+pub use style::{Dash, Style};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -301,7 +301,9 @@ impl ObjectKind {
             Self::CircleThroughThree { a, b, c } => vec![*a, *b, *c],
             Self::Polygon { vertices } => vertices.clone(),
             Self::PointOn { curve, .. } => vec![*curve],
-            Self::Arc { center, start, end } | Self::Sector { center, start, end } => vec![*center, *start, *end],
+            Self::Arc { center, start, end } | Self::Sector { center, start, end } => {
+                vec![*center, *start, *end]
+            }
             Self::Semicircle { a, b } => vec![*a, *b],
             Self::Function { .. } => Vec::new(),
             Self::CircleRadius { center, .. } => vec![*center],
@@ -337,7 +339,13 @@ impl ObjectKind {
 
     /// True for circles however they are defined.
     pub fn is_circle(&self) -> bool {
-        matches!(self, Self::Circle { .. } | Self::CircleThroughThree { .. } | Self::CircleRadius { .. } | Self::CircleCompass { .. })
+        matches!(
+            self,
+            Self::Circle { .. }
+                | Self::CircleThroughThree { .. }
+                | Self::CircleRadius { .. }
+                | Self::CircleCompass { .. }
+        )
     }
 
     /// True for objects that are points (free or derived).
@@ -616,7 +624,10 @@ impl fmt::Display for GeometryError {
             Self::InvalidIntersectionIndex => write!(f, "intersection index must be 0 or 1"),
             Self::IdenticalPoints => write!(f, "choose two different points"),
             Self::DegenerateDefinition => {
-                write!(f, "these objects cannot define a valid result (collinear or coincident)")
+                write!(
+                    f,
+                    "these objects cannot define a valid result (collinear or coincident)"
+                )
             }
             Self::UnsupportedFormatVersion(version) => {
                 write!(f, "project format version {version} is not supported")
@@ -864,21 +875,37 @@ impl Construction {
         }
         let positions = self.positions();
         let shape = self.curve(curve, &positions)?;
-        let parameter = project_parameter(shape, near).ok_or(GeometryError::DegenerateDefinition)?;
+        let parameter =
+            project_parameter(shape, near).ok_or(GeometryError::DegenerateDefinition)?;
         self.push_derived_point(ObjectKind::PointOn { curve, parameter })
     }
 
-    pub fn add_arc(&mut self, center: ObjectId, start: ObjectId, end: ObjectId) -> Result<ObjectId, GeometryError> {
+    pub fn add_arc(
+        &mut self,
+        center: ObjectId,
+        start: ObjectId,
+        end: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
         self.check_arc_points(center, start, end)?;
         self.push_object(ObjectKind::Arc { center, start, end })
     }
 
-    pub fn add_sector(&mut self, center: ObjectId, start: ObjectId, end: ObjectId) -> Result<ObjectId, GeometryError> {
+    pub fn add_sector(
+        &mut self,
+        center: ObjectId,
+        start: ObjectId,
+        end: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
         self.check_arc_points(center, start, end)?;
         self.push_object(ObjectKind::Sector { center, start, end })
     }
 
-    fn check_arc_points(&self, center: ObjectId, start: ObjectId, end: ObjectId) -> Result<(), GeometryError> {
+    fn check_arc_points(
+        &self,
+        center: ObjectId,
+        start: ObjectId,
+        end: ObjectId,
+    ) -> Result<(), GeometryError> {
         let (c, s) = (self.defined_point(center)?, self.defined_point(start)?);
         self.defined_point(end)?;
         ensure_distinct(&[center, start, end])?;
@@ -899,7 +926,9 @@ impl Construction {
     /// Graph of `y = f(x)`. The expression is parsed and checked now.
     pub fn add_function(&mut self, expression: &str) -> Result<ObjectId, GeometryError> {
         expr::Expr::parse(expression)?;
-        self.push_object(ObjectKind::Function { expression: expression.trim().to_string() })
+        self.push_object(ObjectKind::Function {
+            expression: expression.trim().to_string(),
+        })
     }
 
     /// Replaces the presentation timeline.
@@ -926,12 +955,20 @@ impl Construction {
     }
 
     /// `(x, y)` samples of a function over `[x_min, x_max]`; `y` is NaN where undefined.
-    pub fn function_samples(&self, id: ObjectId, x_min: f64, x_max: f64, count: usize) -> Result<Vec<(f64, f64)>, GeometryError> {
+    pub fn function_samples(
+        &self,
+        id: ObjectId,
+        x_min: f64,
+        x_max: f64,
+        count: usize,
+    ) -> Result<Vec<(f64, f64)>, GeometryError> {
         let object = self.get(id).ok_or(GeometryError::UnknownObject(id))?;
         let ObjectKind::Function { expression } = &object.kind else {
             return Err(GeometryError::ExpectedCurve(id));
         };
-        if !(x_min.is_finite() && x_max.is_finite() && x_max > x_min) || !(2..=20_000).contains(&count) {
+        if !(x_min.is_finite() && x_max.is_finite() && x_max > x_min)
+            || !(2..=20_000).contains(&count)
+        {
             return Err(GeometryError::InvalidCoordinate);
         }
         let compiled = expr::Expr::parse(expression)?;
@@ -939,13 +976,25 @@ impl Construction {
             .map(|i| {
                 let x = x_min + (x_max - x_min) * i as f64 / (count - 1) as f64;
                 let y = compiled.eval(x);
-                (x, if y.is_finite() && y.abs() <= MAX_ABS_COORDINATE { y } else { f64::NAN })
+                (
+                    x,
+                    if y.is_finite() && y.abs() <= MAX_ABS_COORDINATE {
+                        y
+                    } else {
+                        f64::NAN
+                    },
+                )
             })
             .collect())
     }
 
     /// Circle around `center` with radius equal to the distance between `a` and `b`.
-    pub fn add_compass(&mut self, center: ObjectId, a: ObjectId, b: ObjectId) -> Result<ObjectId, GeometryError> {
+    pub fn add_compass(
+        &mut self,
+        center: ObjectId,
+        a: ObjectId,
+        b: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
         self.defined_point(center)?;
         let (pa, pb) = (self.defined_point(a)?, self.defined_point(b)?);
         if a == b || pa == pb {
@@ -954,7 +1003,11 @@ impl Construction {
         self.push_object(ObjectKind::CircleCompass { center, a, b })
     }
 
-    pub fn add_circle_radius(&mut self, center: ObjectId, radius: f64) -> Result<ObjectId, GeometryError> {
+    pub fn add_circle_radius(
+        &mut self,
+        center: ObjectId,
+        radius: f64,
+    ) -> Result<ObjectId, GeometryError> {
         self.defined_point(center)?;
         if !radius.is_finite() || radius <= 0.0 || radius > MAX_ABS_COORDINATE {
             return Err(GeometryError::InvalidCoordinate);
@@ -963,15 +1016,29 @@ impl Construction {
     }
 
     /// Tangent line from `point` to `circle`; `index` picks one of the two tangents.
-    pub fn add_tangent(&mut self, point: ObjectId, circle: ObjectId, index: u8) -> Result<ObjectId, GeometryError> {
+    pub fn add_tangent(
+        &mut self,
+        point: ObjectId,
+        circle: ObjectId,
+        index: u8,
+    ) -> Result<ObjectId, GeometryError> {
         if index > 1 {
             return Err(GeometryError::InvalidIntersectionIndex);
         }
         self.defined_point(point)?;
-        if !self.get(circle).ok_or(GeometryError::UnknownObject(circle))?.kind.is_circle() {
+        if !self
+            .get(circle)
+            .ok_or(GeometryError::UnknownObject(circle))?
+            .kind
+            .is_circle()
+        {
             return Err(GeometryError::ExpectedCurve(circle));
         }
-        let id = self.push_object(ObjectKind::Tangent { point, circle, index })?;
+        let id = self.push_object(ObjectKind::Tangent {
+            point,
+            circle,
+            index,
+        })?;
         if self.straight_geometries().contains_key(&id) {
             Ok(id)
         } else {
@@ -1128,7 +1195,8 @@ impl Construction {
                 // A point on an object slides along it: the target is projected onto the curve.
                 let positions = self.positions();
                 let shape = self.curve(curve, &positions)?;
-                let parameter = project_parameter(shape, position).ok_or(GeometryError::DegenerateDefinition)?;
+                let parameter = project_parameter(shape, position)
+                    .ok_or(GeometryError::DegenerateDefinition)?;
                 ObjectKind::PointOn { curve, parameter }
             }
             _ => return Err(GeometryError::ExpectedPoint(id)),
@@ -1241,7 +1309,11 @@ impl Construction {
             step.targets.retain(|id| !removed.contains(id));
         }
         self.timeline.retain(|step| {
-            !step.targets.is_empty() || matches!(step.action, timeline::Action::Camera | timeline::Action::Wait)
+            !step.targets.is_empty()
+                || matches!(
+                    step.action,
+                    timeline::Action::Camera | timeline::Action::Wait
+                )
         });
         Ok(removed.into_iter().collect())
     }
@@ -1334,20 +1406,28 @@ impl Construction {
                     (Some(a), Some(b)) => intersect_curves(a, b, *which),
                     _ => None,
                 },
-                ObjectKind::PointOn { curve, parameter } => match curve_of(&index, *curve, &positions) {
-                    Some(Curve::Straight { origin, direction, min, max }) => {
-                        Some(origin + direction * parameter.clamp(min, max))
+                ObjectKind::PointOn { curve, parameter } => {
+                    match curve_of(&index, *curve, &positions) {
+                        Some(Curve::Straight {
+                            origin,
+                            direction,
+                            min,
+                            max,
+                        }) => Some(origin + direction * parameter.clamp(min, max)),
+                        Some(Curve::Circle { center, radius }) => {
+                            Some(center + Vec2::new(parameter.cos(), parameter.sin()) * radius)
+                        }
+                        None => None,
                     }
-                    Some(Curve::Circle { center, radius }) => {
-                        Some(center + Vec2::new(parameter.cos(), parameter.sin()) * radius)
-                    }
-                    None => None,
-                },
+                }
                 ObjectKind::Reflect { point, mirror } => {
                     match (positions.get(point), curve_of(&index, *mirror, &positions)) {
-                        (Some(p), Some(Curve::Straight {
-                            origin, direction, ..
-                        })) => unit(direction).map(|d| {
+                        (
+                            Some(p),
+                            Some(Curve::Straight {
+                                origin, direction, ..
+                            }),
+                        ) => unit(direction).map(|d| {
                             let v = *p - origin;
                             origin + d * (2.0 * dot(v, d)) - v
                         }),
@@ -1553,17 +1633,23 @@ impl Construction {
                 }
                 ObjectKind::Arc { .. } | ObjectKind::Sector { .. } => {
                     if dependencies.iter().collect::<BTreeSet<_>>().len() != 3 {
-                        return Err(GeometryError::InvalidProject("an arc needs three different points".into()));
+                        return Err(GeometryError::InvalidProject(
+                            "an arc needs three different points".into(),
+                        ));
                     }
                 }
                 ObjectKind::CircleCompass { a, b, .. } => {
                     if a == b {
-                        return Err(GeometryError::InvalidProject("a compass needs two different points for its radius".into()));
+                        return Err(GeometryError::InvalidProject(
+                            "a compass needs two different points for its radius".into(),
+                        ));
                     }
                 }
                 ObjectKind::Semicircle { .. } => {
                     if dependencies[0] == dependencies[1] {
-                        return Err(GeometryError::InvalidProject("a semicircle needs two different points".into()));
+                        return Err(GeometryError::InvalidProject(
+                            "a semicircle needs two different points".into(),
+                        ));
                     }
                 }
                 ObjectKind::Function { expression } => {
@@ -1735,18 +1821,22 @@ fn migrate(value: &mut serde_json::Value) -> Result<(), GeometryError> {
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| GeometryError::InvalidProject("missing schema_version".into()))?;
-    let mut version = u32::try_from(version).map_err(|_| GeometryError::UnsupportedFormatVersion(u32::MAX))?;
+    let mut version =
+        u32::try_from(version).map_err(|_| GeometryError::UnsupportedFormatVersion(u32::MAX))?;
     if version == 0 || version > PROJECT_FORMAT_VERSION {
         return Err(GeometryError::UnsupportedFormatVersion(version));
     }
     let Some(root) = value.as_object_mut() else {
-        return Err(GeometryError::InvalidProject("a project must be a JSON object".into()));
+        return Err(GeometryError::InvalidProject(
+            "a project must be a JSON object".into(),
+        ));
     };
     while version < PROJECT_FORMAT_VERSION {
         match version {
             // v1 -> v2: adds document metadata and optional object labels; objects are unchanged.
             1 => {
-                root.entry("metadata").or_insert_with(|| serde_json::json!({}));
+                root.entry("metadata")
+                    .or_insert_with(|| serde_json::json!({}));
             }
             other => return Err(GeometryError::UnsupportedFormatVersion(other)),
         }
@@ -1763,7 +1853,11 @@ fn arc_of(kind: &ObjectKind, positions: &HashMap<ObjectId, Vec2>) -> Option<ArcG
     let tau = std::f64::consts::TAU;
     match kind {
         ObjectKind::Arc { center, start, end } | ObjectKind::Sector { center, start, end } => {
-            let (c, s, e) = (*positions.get(center)?, *positions.get(start)?, *positions.get(end)?);
+            let (c, s, e) = (
+                *positions.get(center)?,
+                *positions.get(start)?,
+                *positions.get(end)?,
+            );
             let radius = c.distance(s);
             if radius <= 0.0 || e == c {
                 return None;
@@ -1777,7 +1871,14 @@ fn arc_of(kind: &ObjectKind, positions: &HashMap<ObjectId, Vec2>) -> Option<ArcG
             let (pa, pb) = (*positions.get(a)?, *positions.get(b)?);
             let center = (pa + pb) * 0.5;
             let radius = pa.distance(pb) / 2.0;
-            (radius > 0.0).then(|| (center, radius, (pb.y - center.y).atan2(pb.x - center.x), std::f64::consts::PI))
+            (radius > 0.0).then(|| {
+                (
+                    center,
+                    radius,
+                    (pb.y - center.y).atan2(pb.x - center.x),
+                    std::f64::consts::PI,
+                )
+            })
         }
         _ => None,
     }
@@ -1787,7 +1888,12 @@ fn arc_of(kind: &ObjectKind, positions: &HashMap<ObjectId, Vec2>) -> Option<ArcG
 /// extent), the angle on a circle.
 fn project_parameter(curve: Curve, near: Vec2) -> Option<f64> {
     let parameter = match curve {
-        Curve::Straight { origin, direction, min, max } => {
+        Curve::Straight {
+            origin,
+            direction,
+            min,
+            max,
+        } => {
             let length_squared = dot(direction, direction);
             if length_squared <= 0.0 {
                 return None;
@@ -1899,7 +2005,11 @@ fn curve_of(
             center: *positions.get(center)?,
             radius: *radius,
         }),
-        ObjectKind::Tangent { point, circle, index: which } => {
+        ObjectKind::Tangent {
+            point,
+            circle,
+            index: which,
+        } => {
             let origin = *positions.get(point)?;
             let Curve::Circle { center, radius } = curve_of(index, *circle, positions)? else {
                 return None;
@@ -1924,7 +2034,8 @@ fn curve_of(
         }
         ObjectKind::AngleBisector { a, vertex, b } => {
             let origin = *positions.get(vertex)?;
-            let direction = angle_bisector_direction(*positions.get(a)?, origin, *positions.get(b)?)?;
+            let direction =
+                angle_bisector_direction(*positions.get(a)?, origin, *positions.get(b)?)?;
             Some(Curve::Straight {
                 origin,
                 direction,
@@ -2004,11 +2115,18 @@ fn straight_direction(
                     quarter_turns,
                 );
             }
-            ObjectKind::Tangent { point, circle, index: which } => {
+            ObjectKind::Tangent {
+                point,
+                circle,
+                index: which,
+            } => {
                 let Curve::Circle { center, radius } = curve_of(index, *circle, positions)? else {
                     return None;
                 };
-                return rotate(tangent_direction(*positions.get(point)?, center, radius, *which)?, quarter_turns);
+                return rotate(
+                    tangent_direction(*positions.get(point)?, center, radius, *which)?,
+                    quarter_turns,
+                );
             }
             ObjectKind::Parallel { reference, .. } => id = *reference,
             ObjectKind::Perpendicular { reference, .. } => {
@@ -2444,7 +2562,10 @@ mod tests {
         assert_eq!(c.object_count(), 2);
         assert!(c.to_json().unwrap().contains("\"schema_version\": 2"));
         let future = v1.replace("\"schema_version\":1", "\"schema_version\":99");
-        assert_eq!(Construction::from_json(&future).unwrap_err(), GeometryError::UnsupportedFormatVersion(99));
+        assert_eq!(
+            Construction::from_json(&future).unwrap_err(),
+            GeometryError::UnsupportedFormatVersion(99)
+        );
         let zero = v1.replace("\"schema_version\":1", "\"schema_version\":0");
         assert!(Construction::from_json(&zero).is_err());
     }
@@ -2458,9 +2579,16 @@ mod tests {
         // Circumcircle of a right triangle is centred on the hypotenuse midpoint.
         let circle = c.add_circle_three(a, b, t).unwrap();
         let (center, radius) = c.circle_geometries()[&circle];
-        assert!((center.x - 2.0).abs() < 1e-12 && (center.y - 1.5).abs() < 1e-12 && (radius - 2.5).abs() < 1e-12);
+        assert!(
+            (center.x - 2.0).abs() < 1e-12
+                && (center.y - 1.5).abs() < 1e-12
+                && (radius - 2.5).abs() < 1e-12
+        );
         let far = c.add_point(Vec2::new(8.0, 0.0)).unwrap();
-        assert_eq!(c.add_circle_three(a, b, far), Err(GeometryError::DegenerateDefinition));
+        assert_eq!(
+            c.add_circle_three(a, b, far),
+            Err(GeometryError::DegenerateDefinition)
+        );
         // Reflection of (0,3) in the x axis, rotation by 90 degrees, translation and dilation.
         let axis = c.add_line(a, b).unwrap();
         let r = c.add_reflection(t, axis).unwrap();
@@ -2481,7 +2609,12 @@ mod tests {
         let g = c.straight_geometries()[&angle];
         assert!((g.direction.x - g.direction.y).abs() < 1e-12);
         c.add_polygon(&[a, b, t]).unwrap();
-        assert_eq!(c.add_polygon(&[a, b]), Err(GeometryError::InvalidProject("a polygon needs between 3 and 1000 vertices".into())));
+        assert_eq!(
+            c.add_polygon(&[a, b]),
+            Err(GeometryError::InvalidProject(
+                "a polygon needs between 3 and 1000 vertices".into()
+            ))
+        );
         let decoded = Construction::from_json(&c.to_json().unwrap()).unwrap();
         assert_eq!(c, decoded);
     }
@@ -2493,11 +2626,25 @@ mod tests {
         let b = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
         let line = c.add_line(a, b).unwrap();
         let before = c.clone();
-        assert_eq!(c.add_reflection(a, ObjectId(99)), Err(GeometryError::UnknownObject(ObjectId(99))));
-        assert_eq!(c.add_rotation(a, b, f64::NAN), Err(GeometryError::InvalidCoordinate));
+        assert_eq!(
+            c.add_reflection(a, ObjectId(99)),
+            Err(GeometryError::UnknownObject(ObjectId(99)))
+        );
+        assert_eq!(
+            c.add_rotation(a, b, f64::NAN),
+            Err(GeometryError::InvalidCoordinate)
+        );
         assert_eq!(c, before);
-        assert!(c.set_label(line, Some("x
-y".into())).is_err());
+        assert!(c
+            .set_label(
+                line,
+                Some(
+                    "x
+y"
+                    .into()
+                )
+            )
+            .is_err());
         assert!(c.set_label(line, Some("l".into())).is_ok());
         assert!(c.set_label(line, Some("é".repeat(65))).is_err());
     }
@@ -2514,14 +2661,27 @@ y".into())).is_err());
         for t in [t0, t1] {
             let g = c.straight_geometries()[&t];
             // Distance from the centre to the tangent line equals the radius.
-            let d = (g.direction.x * (0.0 - g.origin.y) - g.direction.y * (0.0 - g.origin.x)).abs() / g.direction.length();
+            let d = (g.direction.x * (0.0 - g.origin.y) - g.direction.y * (0.0 - g.origin.x)).abs()
+                / g.direction.length();
             assert!((d - 3.0).abs() < 1e-9, "{d}");
         }
-        assert_ne!(c.straight_geometries()[&t0].direction, c.straight_geometries()[&t1].direction);
+        assert_ne!(
+            c.straight_geometries()[&t0].direction,
+            c.straight_geometries()[&t1].direction
+        );
         let inside = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
-        assert_eq!(c.add_tangent(inside, circle, 0), Err(GeometryError::DegenerateDefinition));
-        assert_eq!(c.add_tangent(p, t0, 0), Err(GeometryError::ExpectedCurve(t0)));
-        assert_eq!(c.add_circle_radius(o, 0.0), Err(GeometryError::InvalidCoordinate));
+        assert_eq!(
+            c.add_tangent(inside, circle, 0),
+            Err(GeometryError::DegenerateDefinition)
+        );
+        assert_eq!(
+            c.add_tangent(p, t0, 0),
+            Err(GeometryError::ExpectedCurve(t0))
+        );
+        assert_eq!(
+            c.add_circle_radius(o, 0.0),
+            Err(GeometryError::InvalidCoordinate)
+        );
         let decoded = Construction::from_json(&c.to_json().unwrap()).unwrap();
         assert_eq!(c, decoded);
     }
@@ -2547,7 +2707,10 @@ y".into())).is_err());
         let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
         let b = c.add_point(Vec2::new(3.0, 1.0)).unwrap();
         let start = c.clone();
-        h.record_constraints(&mut c, |c| c.add_constraint(Constraint::Horizontal { a, b })).unwrap();
+        h.record_constraints(&mut c, |c| {
+            c.add_constraint(Constraint::Horizontal { a, b })
+        })
+        .unwrap();
         assert!((c.point_position(b).unwrap().y - c.point_position(a).unwrap().y).abs() < 1e-9);
         let solved = c.clone();
         assert!(h.undo(&mut c));
@@ -2570,17 +2733,32 @@ y".into())).is_err());
         let on = c.add_point_on(seg, Vec2::new(1.0, 3.0)).unwrap();
         assert_eq!(c.point_position(on).unwrap(), Vec2::new(1.0, 0.0));
         h.move_point(&mut c, on, Vec2::new(99.0, 2.0)).unwrap();
-        assert_eq!(c.point_position(on).unwrap(), Vec2::new(4.0, 0.0), "clamped to the segment");
+        assert_eq!(
+            c.point_position(on).unwrap(),
+            Vec2::new(4.0, 0.0),
+            "clamped to the segment"
+        );
         c.move_point(a, Vec2::new(0.0, 4.0)).unwrap();
-        assert_eq!(c.point_position(on).unwrap(), Vec2::new(4.0, 0.0), "still on the (moved) segment's end");
+        assert_eq!(
+            c.point_position(on).unwrap(),
+            Vec2::new(4.0, 0.0),
+            "still on the (moved) segment's end"
+        );
         let circle = c.add_circle(a, b).unwrap();
         let on_circle = c.add_point_on(circle, Vec2::new(0.0, 100.0)).unwrap();
         let p = c.point_position(on_circle).unwrap();
         assert!((p.distance(Vec2::new(0.0, 4.0)) - 32f64.sqrt()).abs() < 1e-9);
         assert!(h.undo(&mut c));
-        assert_ne!(c.point_position(on).unwrap(), Vec2::new(4.0, 0.0), "the slide was undone");
+        assert_ne!(
+            c.point_position(on).unwrap(),
+            Vec2::new(4.0, 0.0),
+            "the slide was undone"
+        );
         assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
-        assert_eq!(c.add_point_on(a, Vec2::ZERO), Err(GeometryError::ExpectedCurve(a)));
+        assert_eq!(
+            c.add_point_on(a, Vec2::ZERO),
+            Err(GeometryError::ExpectedCurve(a))
+        );
     }
 
     #[test]
@@ -2604,7 +2782,9 @@ y".into())).is_err());
         assert_eq!(samples[0], (-2.0, 3.0));
         assert_eq!(samples[2], (0.0, -1.0));
         let broken = c.add_function("sqrt(x)").unwrap();
-        assert!(c.function_samples(broken, -1.0, 1.0, 3).unwrap()[0].1.is_nan());
+        assert!(c.function_samples(broken, -1.0, 1.0, 3).unwrap()[0]
+            .1
+            .is_nan());
         assert!(c.add_function("1 +").is_err());
         assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
     }
@@ -2614,12 +2794,28 @@ y".into())).is_err());
         use timeline::{Action, Step};
         let mut c = Construction::new();
         let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
-        let step = |action, ids: Vec<ObjectId>| Step { action, targets: ids, duration_ms: 500, camera: None, caption: None };
-        c.set_timeline(vec![step(Action::Show, vec![a]), step(Action::Wait, vec![])]).unwrap();
+        let step = |action, ids: Vec<ObjectId>| Step {
+            action,
+            targets: ids,
+            duration_ms: 500,
+            camera: None,
+            caption: None,
+        };
+        c.set_timeline(vec![
+            step(Action::Show, vec![a]),
+            step(Action::Wait, vec![]),
+        ])
+        .unwrap();
         assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
-        assert!(c.set_timeline(vec![step(Action::Show, vec![ObjectId(99)])]).is_err());
+        assert!(c
+            .set_timeline(vec![step(Action::Show, vec![ObjectId(99)])])
+            .is_err());
         c.remove_object(a).unwrap();
-        assert_eq!(c.timeline.len(), 1, "steps that lost every target are dropped, pauses stay");
+        assert_eq!(
+            c.timeline.len(),
+            1,
+            "steps that lost every target are dropped, pauses stay"
+        );
     }
 
     #[test]
@@ -2634,7 +2830,11 @@ y".into())).is_err());
         assert_eq!(
             export::to_svg(
                 &decoded,
-                &export::ExportOptions { grid: false, axes: false, ..Default::default() }
+                &export::ExportOptions {
+                    grid: false,
+                    axes: false,
+                    ..Default::default()
+                }
             )
             .unwrap()
             .matches("<line")
@@ -2651,7 +2851,6 @@ y".into())).is_err());
             GeometryError::ExpectedStraight(ObjectId(3))
         );
     }
-
 
     #[test]
     fn dependency_graph_reports_parents_children_and_closures() {
@@ -2705,8 +2904,8 @@ y".into())).is_err());
                 id,
                 kind: ObjectKind::Midpoint { a, b: previous },
                 label: None,
-            hidden: false,
-            style: None,
+                hidden: false,
+                style: None,
             });
             previous = id;
         }

@@ -51,12 +51,19 @@ pub struct SkippedItem {
 impl Metadata {
     pub fn validate(&self) -> Result<(), GeometryError> {
         let bad = |message: &str| Err(GeometryError::InvalidProject(message.into()));
-        if self.title.as_ref().is_some_and(|t| t.chars().count() > MAX_TITLE_CHARS) {
+        if self
+            .title
+            .as_ref()
+            .is_some_and(|t| t.chars().count() > MAX_TITLE_CHARS)
+        {
             return bad("document title is too long");
         }
         if let Some(source) = &self.source {
             if source.skipped.len() > MAX_SKIPPED_ITEMS
-                || source.skipped.iter().any(|item| item.xml.len() > MAX_SKIPPED_XML_BYTES)
+                || source
+                    .skipped
+                    .iter()
+                    .any(|item| item.xml.len() > MAX_SKIPPED_XML_BYTES)
             {
                 return bad("import record exceeds its size limits");
             }

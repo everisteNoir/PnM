@@ -144,8 +144,12 @@ impl History {
             }
         }
         if !removed.is_empty() {
-            let constraints = (construction.constraints != constraints_before).then_some(constraints_before);
-            self.push(Operation::Remove { removed, constraints });
+            let constraints =
+                (construction.constraints != constraints_before).then_some(constraints_before);
+            self.push(Operation::Remove {
+                removed,
+                constraints,
+            });
         }
         Ok(doomed.into_iter().collect())
     }
@@ -157,11 +161,20 @@ impl History {
         id: ObjectId,
         edit: impl FnOnce(&mut Construction) -> Result<(), GeometryError>,
     ) -> Result<(), GeometryError> {
-        let before = construction.get(id).cloned().ok_or(GeometryError::UnknownObject(id))?;
+        let before = construction
+            .get(id)
+            .cloned()
+            .ok_or(GeometryError::UnknownObject(id))?;
         edit(construction)?;
-        let after = construction.get(id).cloned().ok_or(GeometryError::UnknownObject(id))?;
+        let after = construction
+            .get(id)
+            .cloned()
+            .ok_or(GeometryError::UnknownObject(id))?;
         if before != after {
-            self.push(Operation::Replace { before: Box::new(before), after: Box::new(after) });
+            self.push(Operation::Replace {
+                before: Box::new(before),
+                after: Box::new(after),
+            });
         }
         Ok(())
     }
@@ -194,7 +207,11 @@ impl History {
         if moves.is_empty() && before == construction.constraints {
             return Ok(result);
         }
-        self.push(Operation::Constraints { before, after: construction.constraints.clone(), moves });
+        self.push(Operation::Constraints {
+            before,
+            after: construction.constraints.clone(),
+            moves,
+        });
         Ok(result)
     }
 
@@ -214,7 +231,9 @@ impl History {
         let from = match construction.get(id).map(|object| &object.kind) {
             Some(ObjectKind::Point { position }) => *position,
             // A point on an object is restored by position: projecting it again gives its parameter.
-            Some(ObjectKind::PointOn { .. }) => construction.point_position(id).ok_or(GeometryError::UndefinedPoint(id))?,
+            Some(ObjectKind::PointOn { .. }) => construction
+                .point_position(id)
+                .ok_or(GeometryError::UndefinedPoint(id))?,
             Some(_) => return Err(GeometryError::ExpectedPoint(id)),
             None => return Err(GeometryError::UnknownObject(id)),
         };
@@ -251,7 +270,10 @@ impl History {
                 construction.objects.retain(|other| other.id != object.id);
                 construction.next_id = *next_id_before;
             }
-            Operation::Remove { removed, constraints } => {
+            Operation::Remove {
+                removed,
+                constraints,
+            } => {
                 for (index, object) in removed {
                     let at = (*index).min(construction.objects.len());
                     construction.objects.insert(at, object.clone());

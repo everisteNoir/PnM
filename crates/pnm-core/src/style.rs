@@ -61,12 +61,16 @@ impl Style {
     pub fn validate(&self) -> Result<(), GeometryError> {
         let bad = |message: &str| Err(GeometryError::InvalidProject(message.into()));
         if let Some(color) = &self.color {
-            let ok = color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+            let ok = color.len() == 7
+                && color.starts_with('#')
+                && color[1..].chars().all(|c| c.is_ascii_hexdigit());
             if !ok {
                 return bad("style colour must look like #rrggbb");
             }
         }
-        let in_range = |value: Option<f64>, lo: f64, hi: f64| value.is_none_or(|v| v.is_finite() && (lo..=hi).contains(&v));
+        let in_range = |value: Option<f64>, lo: f64, hi: f64| {
+            value.is_none_or(|v| v.is_finite() && (lo..=hi).contains(&v))
+        };
         if !in_range(self.width, MIN_WIDTH, MAX_WIDTH) {
             return bad("style width is out of range");
         }
@@ -82,7 +86,8 @@ impl Style {
     /// Channels 0..=1 of the colour, if set.
     pub fn rgb(&self) -> Option<[f64; 3]> {
         let hex = self.color.as_deref()?;
-        let channel = |i: usize| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(255)) / 255.0;
+        let channel =
+            |i: usize| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(255)) / 255.0;
         Some([channel(1), channel(3), channel(5)])
     }
 }
