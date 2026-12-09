@@ -1,7 +1,9 @@
-/** A small orbit viewer for the 3D items of a document (Canvas 2D, no extra dependencies). */
+/** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
 
 export interface Vec3 { x: number; y: number; z: number; }
 export type SpaceItem = {
+  /** Live 3D object this was drawn from; imported static geometry has none. */
+  id?: number;
   label?: string;
   hidden?: boolean;
   color?: string;
@@ -14,6 +16,18 @@ export type SpaceItem = {
 export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
+interface Screen { x: number; y: number; depth: number; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; id?: number; color?: string; opacity: number; label?: string; }
+
+/** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
+export interface PointerHandler {
+  down?(event: PointerEvent, x: number, y: number): boolean;
+  move?(event: PointerEvent, x: number, y: number): void;
+  up?(event: PointerEvent, x: number, y: number): void;
+}
+
+const BORN_MS = 750;
+const smooth = (t: number) => t * t * (3 - 2 * t);
 
 export class Viewer3D {
   private ctx: CanvasRenderingContext2D;
@@ -25,21 +39,44 @@ export class Viewer3D {
   private showHidden = false;
   private spin = true;
   private last = 0;
+  private selected: number | null = null;
+  private hover: number | null = null;
+  private known = new Set<number>();
+  private born = new Map<number, number>();
   private readonly disposers: Array<() => void> = [];
+  handler: PointerHandler | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not available');
     this.ctx = ctx;
-    const down = (e: PointerEvent) => { this.dragging = { x: e.clientX, y: e.clientY }; this.spin = false; canvas.setPointerCapture(e.pointerId); };
+    const local = (e: PointerEvent | WheelEvent) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    let tool = false;
+    const down = (e: PointerEvent) => {
+      const { x, y } = local(e);
+      this.spin = false;
+      canvas.setPointerCapture(e.pointerId);
+      tool = e.button === 0 && !!this.handler?.down?.(e, x, y);
+      if (!tool) this.dragging = { x: e.clientX, y: e.clientY };
+    };
     const move = (e: PointerEvent) => {
-      if (!this.dragging) return;
+      const { x, y } = local(e);
+      if (tool) { this.handler?.move?.(e, x, y); return; }
+      if (!this.dragging) { this.handler?.move?.(e, x, y); return; }
       this.camera.yaw -= (e.clientX - this.dragging.x) * 0.008;
       this.camera.pitch = Math.max(-1.5, Math.min(1.5, this.camera.pitch + (e.clientY - this.dragging.y) * 0.008));
       this.dragging = { x: e.clientX, y: e.clientY };
       this.kick();
     };
-    const up = () => { this.dragging = null; };
+    const up = (e: PointerEvent) => {
+      const { x, y } = local(e);
+      if (tool) this.handler?.up?.(e, x, y);
+      tool = false;
+      this.dragging = null;
+    };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       this.camera.zoom = Math.max(0.2, Math.min(8, this.camera.zoom * Math.exp(-e.deltaY * 0.0012)));
@@ -48,46 +85,121 @@ export class Viewer3D {
     canvas.addEventListener('pointerdown', down);
     canvas.addEventListener('pointermove', move);
     canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('wheel', wheel, { passive: false });
     this.disposers.push(
       () => canvas.removeEventListener('pointerdown', down),
       () => canvas.removeEventListener('pointermove', move),
       () => canvas.removeEventListener('pointerup', up),
+      () => canvas.removeEventListener('pointercancel', up),
       () => canvas.removeEventListener('wheel', wheel),
     );
   }
 
-  setData(data: SpaceData): void {
+  /** `animate` false (a freshly opened document) shows everything at once; otherwise new objects draw themselves in. */
+  setData(data: SpaceData, animate = true): void {
     this.data = data;
+    const now = performance.now();
+    const live = new Set<number>();
     let far = 1;
     const see = (p: Vec3) => { far = Math.max(far, Math.hypot(p.x, p.y, p.z)); };
     for (const item of data.items) {
+      if (item.id !== undefined) {
+        live.add(item.id);
+        if (animate && !this.known.has(item.id)) this.born.set(item.id, now);
+      }
       if (item.hidden) continue;
+      // Lines and planes reach far beyond the points; fit to the points and finite shapes only.
       if (item.kind.type === 'point') see(item.kind.data.position);
-      else if (item.kind.type === 'polyline') item.kind.data.runs.forEach((run) => run.forEach(see));
-      else item.kind.data.ring.forEach(see);
+      else if (item.kind.type === 'polygon') item.kind.data.ring.forEach(see);
+      else if (item.id === undefined) item.kind.data.runs.forEach((run) => run.forEach(see));
     }
-    // Lines and planes reach far beyond the points; fit to the points only.
-    this.extent = far;
+    this.known = live;
+    if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, 3);
     this.kick();
   }
 
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
-  get hiddenShown(): boolean { return this.showHidden; }
+  setSelected(id: number | null): void { if (id !== this.selected) { this.selected = id; this.kick(); } }
+  setHover(id: number | null): void { if (id !== this.hover) { this.hover = id; this.kick(); } }
+  setSpin(on: boolean): void { this.spin = on; this.kick(); }
   togglePerspective(): boolean { this.camera.perspective = !this.camera.perspective; this.kick(); return this.camera.perspective; }
   reset(): void { this.camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: this.camera.perspective }; this.spin = false; this.kick(); }
 
-  /** Flat PNG-free export: the current view as SVG text with a white background (no glow). */
+  /** World units per screen pixel on the ground plane near the origin (for drag speeds). */
+  get unitsPerPixel(): number {
+    const { width, height } = this.size();
+    return this.extent / (Math.min(width, height) * 0.42 * this.camera.zoom);
+  }
+  get pitch(): number { return this.camera.pitch; }
+
+  /** The point of the horizontal plane `z = z0` under the screen position, or null when the view cannot see it. */
+  unproject(px: number, py: number, z0: number): Vec3 | null {
+    let x = 0, y = 0;
+    const f = (a: number, b: number) => this.project({ x: a, y: b, z: z0 });
+    for (let i = 0; i < 12; i++) {
+      const c = f(x, y), cx = f(x + 1e-3, y), cy = f(x, y + 1e-3);
+      if (!c || !cx || !cy) return null;
+      const j11 = (cx.x - c.x) / 1e-3, j21 = (cx.y - c.y) / 1e-3, j12 = (cy.x - c.x) / 1e-3, j22 = (cy.y - c.y) / 1e-3;
+      const det = j11 * j22 - j12 * j21;
+      if (Math.abs(det) < 1e-9) return null;
+      const ex = px - c.x, ey = py - c.y;
+      x += (ex * j22 - ey * j12) / det;
+      y += (ey * j11 - ex * j21) / det;
+      if (Math.abs(ex) + Math.abs(ey) < 1e-4) break;
+    }
+    return Number.isFinite(x) && Number.isFinite(y) && Math.hypot(x, y) < this.extent * 60 ? { x, y, z: z0 } : null;
+  }
+
+  /** The live object nearest the screen position: points win over curves and faces. */
+  pick(px: number, py: number, tolerance = 10): number | null {
+    let best: { id: number; d: number; rank: number } | null = null;
+    this.forEachDrawable((d) => {
+      if (d.id === undefined) return;
+      let dist = Infinity;
+      if (d.kind === 'point') dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
+      else {
+        const pts = d.kind === 'polygon' ? [...d.pts, d.pts[0]] : d.pts;
+        for (let i = 1; i < pts.length; i++) dist = Math.min(dist, segDistance(px, py, pts[i - 1], pts[i]));
+      }
+      if (dist > tolerance) return;
+      const rank = d.kind === 'point' ? 0 : d.kind === 'line' ? 1 : 2;
+      if (!best || rank < best.rank || (rank === best.rank && dist < best.d)) best = { id: d.id, d: dist, rank };
+    });
+    return (best as { id: number } | null)?.id ?? null;
+  }
+
+  /** Flat export of the current view as SVG: white background, dark ink, no glow. */
   toSvg(): string {
     const { width, height } = this.size();
     const body: string[] = [];
+    const pts = (a: Screen[]) => a.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
     this.forEachDrawable((d) => {
-      const color = d.color ?? '#111111';
-      if (d.kind === 'polygon') body.push(`<polygon points="${d.pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" fill="${color}" fill-opacity="${Math.min(.35, d.opacity)}" stroke="${color}"/>`);
-      else if (d.kind === 'line') body.push(`<polyline points="${d.pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.3, d.opacity)}"/>`);
+      const color = ink(d.color);
+      if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${color}" stroke-opacity=".5"/>`);
+      else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.35, d.opacity)}"/>`);
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
-    }, true);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
+    }, false);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
+  }
+
+  /** The same flat picture as a PNG (twice the canvas size). */
+  toPng(): Promise<Blob> {
+    const svg = this.toSvg();
+    const { width, height } = this.size();
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = width * 2; c.height = height * 2;
+        const g = c.getContext('2d');
+        if (!g) { reject(new Error('Canvas 2D is not available')); return; }
+        g.drawImage(image, 0, 0, c.width, c.height);
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png');
+      };
+      image.onerror = () => reject(new Error('PNG export failed'));
+      image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    });
   }
 
   dispose(): void { cancelAnimationFrame(this.frame); this.disposers.forEach((d) => d()); }
@@ -98,7 +210,7 @@ export class Viewer3D {
     return { width: this.canvas.clientWidth || 800, height: this.canvas.clientHeight || 600 };
   }
 
-  private project(p: Vec3): { x: number; y: number; depth: number } | null {
+  private project(p: Vec3): Screen | null {
     const { width, height } = this.size();
     const { yaw, pitch, zoom, perspective } = this.camera;
     const [sy, cy, sp, cp] = [Math.sin(yaw), Math.cos(yaw), Math.sin(pitch), Math.cos(pitch)];
@@ -117,35 +229,36 @@ export class Viewer3D {
     return { x: width / 2 + x1 * unit * k, y: height / 2 - up * unit * k, depth };
   }
 
-  private forEachDrawable(
-    visit: (d: { kind: 'point' | 'line' | 'polygon'; pts: { x: number; y: number }[]; depth: number; color?: string; opacity: number; label?: string }) => void,
-    flat = false,
-  ): void {
-    const list: Parameters<typeof visit>[0][] = [];
+  private forEachDrawable(visit: (d: Drawable) => void, animated = true): void {
+    const list: Drawable[] = [];
+    const now = performance.now();
     for (const item of this.data.items) {
       if (item.hidden && !this.showHidden) continue;
+      let t = 1;
+      if (animated && item.id !== undefined && this.born.has(item.id)) t = smooth(Math.min(1, (now - this.born.get(item.id)!) / BORN_MS));
       const k = item.kind;
       if (k.type === 'point') {
         const p = this.project(k.data.position);
-        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, color: item.color, opacity: item.opacity, label: item.label });
+        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
       } else if (k.type === 'polyline') {
         for (const run of k.data.runs) {
           const pts = run.map((v) => this.project(v));
           if (pts.some((p) => !p)) continue;
-          const ok = pts as { x: number; y: number; depth: number }[];
-          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, color: item.color, opacity: item.opacity });
+          let ok = pts as Screen[];
+          if (t < 1) ok = truncate(ok, t);
+          if (ok.length < 2) continue;
+          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, id: item.id, color: item.color, opacity: item.opacity });
         }
       } else {
         const pts = k.data.ring.map((v) => this.project(v));
         if (pts.some((p) => !p)) continue;
-        const ok = pts as { x: number; y: number; depth: number }[];
-        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, color: item.color, opacity: item.opacity });
+        const ok = pts as Screen[];
+        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, id: item.id, color: item.color, opacity: item.opacity * t });
       }
     }
-    // Painter's order: far first, so near surfaces cover far ones and points stay on top.
-    const rank = (d: Parameters<typeof visit>[0]) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    // Painter's order: far first, so near faces cover far ones and points stay on top.
+    const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
-    void flat;
     list.forEach(visit);
   }
 
@@ -160,52 +273,79 @@ export class Viewer3D {
     const ctx = this.ctx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    if (this.spin) {
-      this.camera.yaw += Math.min(48, this.last ? now - this.last : 16) * 0.00035;
-    }
+    if (this.spin) this.camera.yaw += Math.min(48, this.last ? now - this.last : 16) * 0.00035;
     this.last = now;
+    for (const [id, t0] of this.born) if (now - t0 > BORN_MS) this.born.delete(id);
+    this.drawGround(ctx);
     this.drawAxes(ctx);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     this.forEachDrawable((d) => {
       const rgb = hexToRgb(d.color) ?? '255,255,255';
+      const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover);
+      const strong = d.id !== undefined && d.id === this.selected;
       if (d.kind === 'polygon') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
         ctx.closePath();
-        ctx.fillStyle = `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5)})`;
+        ctx.fillStyle = `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
         ctx.fill();
-        ctx.strokeStyle = `rgba(${rgb},.35)`;
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : .35})`;
+        ctx.lineWidth = lit ? 1.8 : 1;
         ctx.stroke();
       } else if (d.kind === 'line') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        ctx.strokeStyle = `rgba(${rgb},${.12 * Math.max(.4, d.opacity)})`;
-        ctx.lineWidth = 6;
+        ctx.strokeStyle = `rgba(${rgb},${(lit ? .3 : .12) * Math.max(.4, d.opacity)})`;
+        ctx.lineWidth = lit ? 9 : 6;
         ctx.stroke();
         ctx.strokeStyle = `rgba(${rgb},${Math.max(.35, d.opacity)})`;
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = lit ? 2.2 : 1.4;
         ctx.stroke();
       } else {
         const p = d.pts[0];
-        const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 16);
-        halo.addColorStop(0, `rgba(${rgb},.55)`);
+        const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, lit ? 24 : 16);
+        halo.addColorStop(0, `rgba(${rgb},${.55 * Math.max(0, d.opacity)})`);
         halo.addColorStop(1, `rgba(${rgb},0)`);
         ctx.fillStyle = halo;
-        ctx.fillRect(p.x - 16, p.y - 16, 32, 32);
+        ctx.fillRect(p.x - 24, p.y - 24, 48, 48);
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 3.8, 0, Math.PI * 2);
-        ctx.fillStyle = `rgb(${rgb})`;
+        ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
         ctx.fill();
+        if (lit) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255,255,255,.8)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
         if (d.label) {
-          ctx.fillStyle = 'rgba(255,255,255,.7)';
+          ctx.fillStyle = `rgba(255,255,255,${.7 * Math.min(1, d.opacity)})`;
           ctx.font = '11px system-ui, sans-serif';
           ctx.fillText(d.label, p.x + 9, p.y - 9);
         }
       }
     });
-    if (this.spin) this.kick();
+    if (this.spin || this.born.size) this.kick();
+  }
+
+  /** A faint grid on the plane z = 0, so heights read at a glance. */
+  private drawGround(ctx: CanvasRenderingContext2D): void {
+    const n = Math.max(1, Math.round(this.extent));
+    const half = n * 1.2;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,.07)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = -Math.ceil(half); i <= Math.ceil(half); i++) {
+      for (const [a, b] of [[{ x: i, y: -half, z: 0 }, { x: i, y: half, z: 0 }], [{ x: -half, y: i, z: 0 }, { x: half, y: i, z: 0 }]]) {
+        const p = this.project(a), q = this.project(b);
+        if (p && q) { ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); }
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawAxes(ctx: CanvasRenderingContext2D): void {
@@ -222,13 +362,41 @@ export class Viewer3D {
       ctx.beginPath();
       ctx.moveTo(origin.x, origin.y);
       ctx.lineTo(p.x, p.y);
-      ctx.strokeStyle = 'rgba(255,255,255,.22)';
+      ctx.strokeStyle = 'rgba(255,255,255,.28)';
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,.4)';
+      ctx.fillStyle = 'rgba(255,255,255,.45)';
       ctx.fillText(name, p.x + 4, p.y - 4);
     }
     ctx.restore();
   }
+}
+
+function segDistance(px: number, py: number, a: Screen, b: Screen): number {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+  const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((px - a.x) * dx + (py - a.y) * dy) / l2));
+  return Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t));
+}
+
+/** The first `fraction` of a polyline by length. */
+function truncate(pts: Screen[], fraction: number): Screen[] {
+  if (fraction >= 1) return pts;
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  let left = total * fraction;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length && left > 0; i++) {
+    const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    if (seg <= left) { out.push(pts[i]); left -= seg; continue; }
+    const t = left / seg;
+    out.push({ x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t, depth: pts[i].depth });
+    break;
+  }
+  return out;
+}
+
+/** Light-background ink: the item's colour, or near-black when it is white (the dark theme default). */
+function ink(color?: string): string {
+  return color && /^#[0-9a-f]{6}$/i.test(color) && color.toLowerCase() !== '#ffffff' ? color : '#111111';
 }
 
 function hexToRgb(hex?: string): string | null {

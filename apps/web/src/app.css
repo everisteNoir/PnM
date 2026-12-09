@@ -328,3 +328,13 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .hint .formula input[type=text] { width: 260px; }
 .params { left: auto; right: 16px; top: 76px; }
 .params { top: auto; bottom: 76px; max-height: 32vh; }
+
+/* ── 3D tools ── */
+.tools3d { position: absolute; left: 16px; top: 76px; z-index: 6; display: grid; gap: 4px; padding: 8px; border-radius: 16px; max-height: calc(100vh - 150px); overflow: auto; }
+.tools3d .pbtn { text-align: left; white-space: nowrap; }
+.tools3d .pbtn.on { background: rgba(255,255,255,.2); border-color: rgba(255,255,255,.55); }
+.view3d-bar { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 260px); border-radius: 22px; }
+.view3d-bar .zfield { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: rgba(255,255,255,.7); }
+.view3d-bar .zfield input { width: 56px; padding: 3px 6px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 8px; font: inherit; }
+.view3d-bar .pbtn:disabled { opacity: .4; cursor: default; }
+.hint3d { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 6; margin: 0; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; color: rgba(255,255,255,.8); }

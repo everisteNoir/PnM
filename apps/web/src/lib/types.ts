@@ -86,7 +86,7 @@ export interface PointOnObject { id: number; label?: string; hidden?: boolean; s
 export interface ArcObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'arc'; data: { center: number; start: number; end: number } }; }
 export interface SectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'sector'; data: { center: number; start: number; end: number } }; }
 export interface SemicircleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'semicircle'; data: { a: number; b: number } }; }
-export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } }; }
+export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
@@ -149,7 +149,7 @@ export interface Construction {
 
 export type Tool =
   | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
-  | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'tangent_at'
+  | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'tangent_at'
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate';
@@ -212,8 +212,20 @@ export interface PnmEngine {
   add_ellipse(f1: number, f2: number, through: number): number;
   add_hyperbola(f1: number, f2: number, through: number): number;
   add_parabola(focus: number, directrix: number): number;
+  add_conic_five(ids: number[] | Uint32Array): number;
   add_tangent_at(point: number): number;
   conic_geometries(): Float64Array;
+  solids_json(): string;
+  solid_checkpoint(): void;
+  add_solid(kindJson: string): number;
+  add_solid_point(x: number, y: number, z: number): number;
+  move_solid_point(id: number, x: number, y: number, z: number): void;
+  delete_solid(id: number): Uint32Array;
+  set_solid_hidden(id: number, hidden: boolean): void;
+  can_undo_solid(): boolean;
+  can_redo_solid(): boolean;
+  undo_solid(): boolean;
+  redo_solid(): boolean;
   add_compass(center: number, a: number, b: number): number;
   add_function(expression: string): number;
   timeline_json(): string;

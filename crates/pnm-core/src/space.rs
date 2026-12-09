@@ -84,6 +84,9 @@ pub enum ItemKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
+    /// Id of the live 3D object this was drawn from (none for imported static geometry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default)]
@@ -234,6 +237,7 @@ impl Space {
 impl Item {
     pub fn point(label: Option<String>, position: Vec3) -> Self {
         Self {
+            id: None,
             label,
             hidden: false,
             color: None,
@@ -244,6 +248,7 @@ impl Item {
 
     pub fn polyline(label: Option<String>, runs: Vec<Vec<Vec3>>) -> Self {
         Self {
+            id: None,
             label,
             hidden: false,
             color: None,

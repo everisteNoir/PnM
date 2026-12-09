@@ -14,7 +14,16 @@ let conicShapes: Map<number, Vec2[]> = new Map();
 export function setConicGeometries(conics: Map<number, Vec2[]>): void { conicShapes = conics; }
 /** Screen polyline of a conic. */
 function conicRun(id: number, width: number, height: number, view: CanvasView): Vec2[] {
-  return (conicShapes.get(id) ?? []).map((p) => screenPoint(p, width, height, view));
+  return (conicShapes.get(id) ?? []).map((p) => (Number.isFinite(p.x) ? screenPoint(p, width, height, view) : p));
+}
+/** The separate pieces of a conic (a hyperbola has two), split at NaN points. */
+function conicPieces(run: Vec2[]): Vec2[][] {
+  const pieces: Vec2[][] = [[]];
+  for (const p of run) {
+    if (Number.isFinite(p.x)) pieces[pieces.length - 1].push(p);
+    else pieces.push([]);
+  }
+  return pieces.filter((piece) => piece.length > 1);
 }
 /** Returns flat [x, y, x, y...] samples of a function over a world x range. Set by the app. */
 type FunctionSampler = (id: number, xMin: number, xMax: number, count: number) => Float64Array | null;
@@ -124,9 +133,8 @@ export function hitTestCurve(
       if (angle <= arc.sweep) distance = Math.abs(Math.hypot(x - pc.x, y - pc.y) - arc.radius * WORLD_SCALE * view.zoom);
       else continue;
     } else if (conicShapes.has(object.id)) {
-      const run = conicRun(object.id, width, height, view);
-      for (let i = 1; i < run.length; i++) {
-        const a = run[i - 1], b = run[i];
+      for (const piece of conicPieces(conicRun(object.id, width, height, view))) for (let i = 1; i < piece.length; i++) {
+        const a = piece[i - 1], b = piece[i];
         const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
         const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
         distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
@@ -572,20 +580,21 @@ function traceCurve(
       }
     }
   } else if (conicShapes.has(object.id)) {
-    // A new conic grows from the middle of its outline (its vertex) in both directions.
-    const run = conicRun(object.id, width, height, view);
-    const n = run.length, mid = Math.floor(n / 2), reach = Math.ceil(mid * (animating ? progress : 1));
-    const from = Math.max(0, mid - reach), to = Math.min(n - 1, mid + reach);
-    let drawing = false;
-    for (let i = from; i <= to; i++) {
-      const p = run[i];
-      const far = Math.abs(p.x - width / 2) > width * 4 || Math.abs(p.y - height / 2) > height * 4; // off in the distance
-      if (far) { drawing = false; continue; }
-      if (drawing) context.lineTo(p.x, p.y); else { context.moveTo(p.x, p.y); drawing = true; }
-    }
-    if (animating && tips && n) {
-      tips.push(run[from].x, run[from].y);
-      if (to !== from) tips.push(run[to].x, run[to].y);
+    // A new conic grows from the middle of each of its pieces (the vertex) in both directions.
+    for (const run of conicPieces(conicRun(object.id, width, height, view))) {
+      const n = run.length, mid = Math.floor(n / 2), reach = Math.ceil(mid * (animating ? progress : 1));
+      const from = Math.max(0, mid - reach), to = Math.min(n - 1, mid + reach);
+      let drawing = false;
+      for (let i = from; i <= to; i++) {
+        const p = run[i];
+        const far = Math.abs(p.x - width / 2) > width * 4 || Math.abs(p.y - height / 2) > height * 4; // off in the distance
+        if (far) { drawing = false; continue; }
+        if (drawing) context.lineTo(p.x, p.y); else { context.moveTo(p.x, p.y); drawing = true; }
+      }
+      if (animating && tips) {
+        tips.push(run[from].x, run[from].y);
+        if (to !== from) tips.push(run[to].x, run[to].y);
+      }
     }
   } else if (maps.circles.has(object.id)) {
     const circle = maps.circles.get(object.id)!;

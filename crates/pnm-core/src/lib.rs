@@ -8,6 +8,7 @@ pub mod export;
 pub mod expr;
 pub mod history;
 pub mod metadata;
+pub mod solid;
 pub mod space;
 pub mod style;
 pub mod timeline;
@@ -250,6 +251,15 @@ pub enum ObjectKind {
         f2: ObjectId,
         through: ObjectId,
     },
+    /// The conic through five points.
+    ConicFive {
+        points: Vec<ObjectId>,
+    },
+    /// A conic given by its equation `A x² + B xy + C y² + D x + E y + F = 0`
+    /// (`coefficients` in that order); a free object.
+    ConicMatrix {
+        coefficients: [f64; 6],
+    },
     /// Parabola with a `focus` and a straight `directrix`.
     Parabola {
         focus: ObjectId,
@@ -333,6 +343,8 @@ impl ObjectKind {
                 vec![*f1, *f2, *through]
             }
             Self::Parabola { focus, directrix } => vec![*focus, *directrix],
+            Self::ConicFive { points } => points.clone(),
+            Self::ConicMatrix { .. } => Vec::new(),
             Self::TangentAt { point } => vec![*point],
             Self::CircleRadius { center, .. } => vec![*center],
             Self::CircleCompass { center, a, b } => vec![*center, *a, *b],
@@ -370,7 +382,11 @@ impl ObjectKind {
     pub fn is_conic(&self) -> bool {
         matches!(
             self,
-            Self::Ellipse { .. } | Self::Hyperbola { .. } | Self::Parabola { .. }
+            Self::Ellipse { .. }
+                | Self::Hyperbola { .. }
+                | Self::Parabola { .. }
+                | Self::ConicFive { .. }
+                | Self::ConicMatrix { .. }
         )
     }
 
@@ -594,7 +610,7 @@ fn intersect_curves(first: Curve, second: Curve, index: u8) -> Option<Vec2> {
             origin + direction * t
         }
         (Curve::Conic(a), Curve::Conic(b)) => {
-            let hits = a.cross(&|p| b.value(p), &|p| b.on_branch(p));
+            let hits = a.cross(&|p| b.value(p), &|_| true);
             *hits.get(usize::from(index))?
         }
         (Curve::Conic(c), Curve::Circle { center, radius })
@@ -698,6 +714,19 @@ pub struct Construction {
     /// 3D items (imported or created); empty for a purely 2D document.
     #[serde(default, skip_serializing_if = "space::Space::is_empty")]
     pub space: space::Space,
+    /// Live 3D constructions (see [`solid`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub solids: Vec<solid::Solid>,
+    #[serde(default = "one_u32", skip_serializing_if = "is_one")]
+    pub next_solid_id: u32,
+}
+
+fn one_u32() -> u32 {
+    1
+}
+
+fn is_one(n: &u32) -> bool {
+    *n <= 1
 }
 
 impl Default for Construction {
@@ -774,6 +803,8 @@ impl Construction {
             timeline: Vec::new(),
             parameters: Vec::new(),
             space: space::Space::default(),
+            solids: Vec::new(),
+            next_solid_id: 1,
         }
     }
 
@@ -1094,6 +1125,36 @@ impl Construction {
         } else {
             ObjectKind::Ellipse { f1, f2, through }
         })
+    }
+
+    /// The conic through five points.
+    pub fn add_conic_through(&mut self, points: &[ObjectId]) -> Result<ObjectId, GeometryError> {
+        ensure_distinct(points)?;
+        for p in points {
+            self.defined_point(*p)?;
+        }
+        self.push_conic(ObjectKind::ConicFive {
+            points: points.to_vec(),
+        })
+    }
+
+    /// A conic from its equation `A x² + B xy + C y² + D x + E y + F = 0`.
+    pub fn add_conic_equation(
+        &mut self,
+        coefficients: [f64; 6],
+    ) -> Result<ObjectId, GeometryError> {
+        self.push_conic(ObjectKind::ConicMatrix { coefficients })
+    }
+
+    fn push_conic(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
+        let id = self.push_object(kind)?;
+        if self.conic_geometries().contains_key(&id) {
+            Ok(id)
+        } else {
+            self.objects.pop();
+            self.next_id -= 1;
+            Err(GeometryError::DegenerateDefinition)
+        }
     }
 
     /// Parabola with `focus` and a straight `directrix`.
@@ -1856,6 +1917,7 @@ impl Construction {
 
         self.metadata.validate()?;
         self.space.validate()?;
+        solid::validate(&self.solids)?;
         if self.parameters.len() > MAX_PARAMETERS {
             return Err(GeometryError::InvalidProject("too many parameters".into()));
         }
@@ -2009,6 +2071,21 @@ impl Construction {
                         ));
                     }
                 }
+                ObjectKind::ConicFive { points } => {
+                    if points.len() != 5 || points.iter().collect::<BTreeSet<_>>().len() != 5 {
+                        return Err(GeometryError::InvalidProject(
+                            "a conic through points needs five different points".into(),
+                        ));
+                    }
+                }
+                ObjectKind::ConicMatrix { coefficients } => {
+                    if !coefficients
+                        .iter()
+                        .all(|v| v.is_finite() && v.abs() <= MAX_ABS_COORDINATE)
+                    {
+                        return Err(GeometryError::InvalidCoordinate);
+                    }
+                }
                 ObjectKind::Parabola { .. } | ObjectKind::TangentAt { .. } => {}
                 ObjectKind::Tangent { index, .. } => {
                     if *index > 1 {
@@ -2153,7 +2230,9 @@ impl Construction {
                         | ObjectKind::TangentAt { .. }
                         | ObjectKind::Ellipse { .. }
                         | ObjectKind::Hyperbola { .. }
-                        | ObjectKind::Parabola { .. },
+                        | ObjectKind::Parabola { .. }
+                        | ObjectKind::ConicFive { .. }
+                        | ObjectKind::ConicMatrix { .. },
                     ) => Err(GeometryError::UndefinedPoint(id)),
                     _ => Err(GeometryError::ExpectedCurve(id)),
                 }
@@ -2389,6 +2468,13 @@ fn curve_of(
             };
             conic::Conic::parabola(*positions.get(focus)?, origin, origin + direction)
                 .map(Curve::Conic)
+        }
+        ObjectKind::ConicFive { points } => {
+            let pts: Option<Vec<Vec2>> = points.iter().map(|p| positions.get(p).copied()).collect();
+            conic::Conic::through_points(&pts?).map(Curve::Conic)
+        }
+        ObjectKind::ConicMatrix { coefficients } => {
+            conic::Conic::from_coefficients(*coefficients).map(Curve::Conic)
         }
         ObjectKind::TangentAt { point } => {
             let (origin, direction) = tangent_at(index, *point, positions)?;
@@ -3594,12 +3680,14 @@ y"
         let h = c.add_hyperbola(g1, g2, v).unwrap();
         let first = c.add_intersection(e, h, 0).unwrap();
         let second = c.add_intersection(e, h, 1).unwrap();
-        assert!(c.point_position(first).unwrap().x > 0.0);
-        assert!(c.point_position(first).unwrap().y * c.point_position(second).unwrap().y < 0.0);
-        assert_eq!(
-            c.add_intersection(e, h, 2),
-            Err(GeometryError::NoIntersection)
+        assert!(
+            c.point_position(first)
+                .unwrap()
+                .distance(c.point_position(second).unwrap())
+                > 1.0
         );
+        // Both branches of the hyperbola meet the ellipse: four points in all.
+        assert!(c.add_intersection(e, h, 3).is_ok());
         let o = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
         let r = c.add_point(Vec2::new(0.0, 4.5)).unwrap();
         let circle = c.add_circle(o, r).unwrap();
@@ -3609,5 +3697,33 @@ y"
             Err(GeometryError::InvalidIntersectionIndex)
         );
         c.validate().unwrap();
+    }
+
+    #[test]
+    fn conics_from_five_points_and_from_equations() {
+        let mut c = Construction::new();
+        let pts: Vec<ObjectId> = [(5.0, 0.0), (0.0, 4.0), (-5.0, 0.0), (0.0, -4.0), (3.0, 3.2)]
+            .iter()
+            .map(|(x, y)| c.add_point(Vec2::new(*x, *y)).unwrap())
+            .collect();
+        let five = c.add_conic_through(&pts).unwrap();
+        // A point slides on it and a line meets it.
+        let p = c.add_point_on(five, Vec2::new(9.0, 0.1)).unwrap();
+        assert!((c.point_position(p).unwrap().x - 5.0).abs() < 0.05);
+        let axis = c.add_line(pts[0], pts[2]).unwrap();
+        assert!(c.add_intersection(axis, five, 1).is_ok());
+        let eq = c
+            .add_conic_equation([1.0, 0.0, -1.0, 0.0, 0.0, -1.0])
+            .unwrap();
+        assert!(c.add_intersection(five, eq, 0).is_ok());
+        assert!(c
+            .add_conic_equation([1.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+            .is_err());
+        let collinear: Vec<ObjectId> = (0..5)
+            .map(|i| c.add_point(Vec2::new(f64::from(i), f64::from(i))).unwrap())
+            .collect();
+        assert!(c.add_conic_through(&collinear).is_err());
+        c.validate().unwrap();
+        assert!(Construction::from_json(&c.to_json().unwrap()).is_ok());
     }
 }

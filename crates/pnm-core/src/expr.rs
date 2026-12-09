@@ -120,6 +120,29 @@ pub static FUNCTIONS: &[FuncInfo] = &[
         &["cosec"],
     ),
     one("cot", "cot(x)", "cotangent", |a| 1.0 / a[0].tan()),
+    one("asec", "asec(x)", "inverse secant", |a| (1.0 / a[0]).acos()),
+    one("acsc", "acsc(x)", "inverse cosecant", |a| {
+        (1.0 / a[0]).asin()
+    }),
+    one("acot", "acot(x)", "inverse cotangent", |a| {
+        std::f64::consts::FRAC_PI_2 - a[0].atan()
+    }),
+    one("sech", "sech(x)", "hyperbolic secant", |a| {
+        1.0 / a[0].cosh()
+    }),
+    one("csch", "csch(x)", "hyperbolic cosecant", |a| {
+        1.0 / a[0].sinh()
+    }),
+    one("coth", "coth(x)", "hyperbolic cotangent", |a| {
+        1.0 / a[0].tanh()
+    }),
+    one("fact", "fact(n)", "factorial n!", |a| {
+        if a[0] >= 0.0 && a[0].fract() == 0.0 && a[0] <= 170.0 {
+            gamma(a[0] + 1.0).round()
+        } else {
+            f64::NAN
+        }
+    }),
     alias(
         one("asin", "asin(x)", "inverse sine", |a| a[0].asin()),
         &["arcsin"],

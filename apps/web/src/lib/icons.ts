@@ -28,6 +28,7 @@ export const ICONS: Record<string, string> = {
   ellipse: `<ellipse cx="12" cy="12" rx="9" ry="5.5"/>${dot(7, 12, 1.5)}${dot(17, 12, 1.5)}`,
   hyperbola: `<path d="M4 4c3 5 3 11 0 16M20 4c-3 5-3 11 0 16"/>${dot(9, 12, 1.5)}${dot(15, 12, 1.5)}`,
   parabola: `<path d="M5 4c1 14 4 14 7 14s6 0 7-14"/>${dot(12, 11, 1.6)}<path d="M3 21h18" stroke-dasharray="2.5 2.5"/>`,
+  conic_five: `<ellipse cx="12" cy="12" rx="9" ry="5.5" transform="rotate(-25 12 12)"/>${dot(5, 15, 1.4)}${dot(19, 9, 1.4)}${dot(12, 6.7, 1.4)}${dot(12, 17.3, 1.4)}${dot(18, 15, 1.4)}`,
   tangent_at: `<ellipse cx="12" cy="14" rx="8" ry="5"/><path d="M3 6l18 0" />${dot(12, 9, 1.7)}`,
   constrain_on_ellipse: `<ellipse cx="12" cy="12" rx="9" ry="5.5" opacity=".6"/>${dot(12, 6.5, 2)}`,
   constrain_on_hyperbola: `<path d="M4 4c3 5 3 11 0 16M20 4c-3 5-3 11 0 16" opacity=".6"/>${dot(20, 12, 2)}`,

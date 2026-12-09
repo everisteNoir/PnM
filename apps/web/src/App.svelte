@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Viewer3D, type SpaceData } from './lib/viewer3d';
+  import Space3D from './Space3D.svelte';
+  import type { SpaceData } from './lib/viewer3d';
   import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { ICONS } from './lib/icons';
@@ -57,6 +58,7 @@
     { id: 'ellipse', label: 'Ellipse (2 foci, point)', shortcut: 'L' },
     { id: 'hyperbola', label: 'Hyperbola (2 foci, point)', shortcut: 'I' },
     { id: 'parabola', label: 'Parabola (focus, directrix)', shortcut: 'R' },
+    { id: 'conic_five', label: 'Conic through 5 points', shortcut: 'X' },
     { id: 'tangent_at', label: 'Tangent at a point on a curve', shortcut: 'Z' },
     { id: 'constrain_on_ellipse', label: 'Point on ellipse (point, foci, through)', shortcut: '8' },
     { id: 'constrain_on_hyperbola', label: 'Point on hyperbola (point, foci, through)', shortcut: '9' },
@@ -76,11 +78,11 @@
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'semicircle', 'arc', 'sector'] },
-    { id: 'functions', label: 'Function', tools: ['function'] },
-    { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'tangent_at'] },
+    { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'rotate', 'translate', 'dilate'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola'] },
+    { id: 'functions', label: 'Function', tools: ['function'] },
   ];
   let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', transforms: 'reflect', constraints: 'constrain_horizontal' };
   let openGroup: string | null = null;
@@ -265,7 +267,7 @@
       conics = readConics(engine.conic_geometries());
       scheduleSave();
       readParameters();
-      if (mode === '3d') refreshSpace(); else spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length;
+      spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length;
       canUndo = engine.can_undo();
       canRedo = engine.can_redo();
       redraw();
@@ -431,6 +433,7 @@
     ellipse: { picks: ['point', 'point', 'point'], prompts: ['Choose the first focus', 'choose the second focus', 'choose a point on the ellipse'], noun: 'ellipse', build: (e, i) => e.add_ellipse(i[0], i[1], i[2]) },
     hyperbola: { picks: ['point', 'point', 'point'], prompts: ['Choose the first focus', 'choose the second focus', 'choose a point on the hyperbola'], noun: 'hyperbola', build: (e, i) => e.add_hyperbola(i[0], i[1], i[2]) },
     parabola: { picks: ['point', 'curve'], prompts: ['Choose the focus', 'choose the directrix (a line)'], noun: 'parabola', build: (e, i) => e.add_parabola(i[0], i[1]) },
+    conic_five: { picks: ['point', 'point', 'point', 'point', 'point'], prompts: ['Choose the first point', 'second point', 'third point', 'fourth point', 'fifth point'], noun: 'conic', build: (e, i) => e.add_conic_five(i) },
     tangent_at: { picks: ['point'], prompts: ['Choose a point that lies on a conic or circle'], noun: 'tangent', build: (e, i) => e.add_tangent_at(i[0]) },
     constrain_on_ellipse: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the ellipse', 'first focus', 'second focus', 'a point the ellipse passes through'], noun: 'constraint', constraint: 'on_ellipse', build: () => -1 },
     constrain_on_hyperbola: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the hyperbola', 'first focus', 'second focus', 'a point the hyperbola passes through'], noun: 'constraint', constraint: 'on_hyperbola', build: () => -1 },
@@ -439,37 +442,25 @@
   };
   // --- 3D view ---
   let mode: '2d' | '3d' = '2d';
-  let canvas3d: HTMLCanvasElement;
-  let viewer: Viewer3D | null = null;
+  let space3d: Space3D | undefined;
   let spaceItems = 0;
-  let perspective = true;
-  let showHidden3d = false;
 
   function refreshSpace(): void {
     if (!engine) return;
-    const data = JSON.parse(engine.space_json()) as SpaceData;
-    spaceItems = data.items.length;
-    viewer?.setData(data);
+    spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length;
+    space3d?.sync();
   }
 
   function setMode(next: '2d' | '3d'): void {
     if (next === '3d') {
-      if (!viewer && canvas3d) viewer = new Viewer3D(canvas3d);
       mode = '3d';
       refreshSpace();
-      status = spaceItems ? 'Drag to orbit · scroll to zoom' : 'No 3D objects in this document — open a file with 3D content';
+      status = spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
     } else {
       mode = '2d';
       status = 'Back to the 2D construction';
       kick();
     }
-  }
-
-  function export3dSvg(): void {
-    if (!viewer) return;
-    const name = filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
-    downloadFile(viewer.toSvg(), 'image/svg+xml;charset=utf-8', `${name}-3d.svg`);
-    status = '3D view exported as SVG';
   }
 
   // --- Parameters (sliders) ---
@@ -1224,6 +1215,7 @@
   }
 
   function undo(): void {
+    if (mode === '3d') { space3d?.undo(); return; }
     if (!engine) return;
     const before = snapshot.objects;
     if (!engine.undo()) return;
@@ -1235,6 +1227,7 @@
   }
 
   function redo(): void {
+    if (mode === '3d') { space3d?.redo(); return; }
     if (!engine) return;
     const before = snapshot.objects;
     if (!engine.redo()) return;
@@ -1280,6 +1273,7 @@
     filename = 'untitled.pnm.json';
     status = 'New empty construction';
     refresh();
+    space3d?.reloaded();
   }
 
   function downloadFile(content: string | Uint8Array, mime: string, name: string): void {
@@ -1378,7 +1372,7 @@
       refresh();
       fitView();
       if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
-      else if (mode === '3d') { if (spaceItems === 0) { mode = '2d'; kick(); } else refreshSpace(); }
+      else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; kick(); } else space3d?.reloaded(); }
     } catch (error) {
       status = `Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -1433,6 +1427,7 @@
       case 'hyperbola': return `Hyperbola ${object.id}`;
       case 'parabola': return `Parabola ${object.id}`;
       case 'tangent_at': return `Tangent ${object.id}`;
+      case 'conic_five': case 'conic_matrix': return `Conic ${object.id}`;
       case 'circle_compass': return `Circle ${object.id}`;
       case 'reflect': return `Reflection P${object.id}`;
       case 'rotate': return `Rotated point P${object.id}`;
@@ -1484,6 +1479,8 @@
       case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
       case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
       case 'tangent_at': return `At P${object.kind.data.point}`;
+      case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;
+      case 'conic_matrix': return 'Given by its equation';
       case 'circle_compass': return `Centre P${object.kind.data.center} · radius |P${object.kind.data.a}P${object.kind.data.b}|`;
       case 'tangent': return `From P${object.kind.data.point} to circle #${object.kind.data.circle}`;
       case 'polygon': return `Vertices ${object.kind.data.vertices.map((id) => `P${id}`).join(' ')}`;
@@ -1521,7 +1518,7 @@
       onwheel={handleWheel}
       onlostpointercapture={finishPointer}
     ></canvas>
-    <canvas bind:this={canvas3d} class="space3d" class:visible={mode === '3d'} aria-label="3D view"></canvas>
+    <Space3D bind:this={space3d} {engine} visible={mode === '3d'} {filename} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -1584,15 +1581,6 @@
     <button class:on={showAxes} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
   </div>
 
-  {#if mode === '3d'}
-    <div class="view3d-bar glass" aria-label="3D view controls">
-      <button class="pbtn" onclick={() => (perspective = viewer?.togglePerspective() ?? perspective)}>{perspective ? 'Perspective' : 'Orthographic'}</button>
-      <button class="pbtn" onclick={() => viewer?.reset()}>Reset view</button>
-      <button class="pbtn" onclick={() => { showHidden3d = !showHidden3d; viewer?.setShowHidden(showHidden3d); }}>{showHidden3d ? 'Hide' : 'Show'} hidden</button>
-      <button class="pbtn" onclick={export3dSvg}>Export SVG</button>
-      <span class="count">{spaceItems} objects</span>
-    </div>
-  {/if}
 
   {#if parameters.length && mode === '2d'}
     <aside class="params glass" aria-label="Parameters">

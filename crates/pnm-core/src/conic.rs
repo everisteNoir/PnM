@@ -111,6 +111,156 @@ impl Conic {
         })
     }
 
+    /// The conic `A x² + B xy + C y² + D x + E y + F = 0`; `None` for degenerate or empty ones
+    /// (line pairs, single points, no real points).
+    pub fn from_coefficients(co: [f64; 6]) -> Option<Self> {
+        let [a, b, c, d, e, f] = co;
+        if !co.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let big = co.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        if big == 0.0 {
+            return None;
+        }
+        let (a, b, c, d, e, f) = (a / big, b / big, c / big, d / big, e / big, f / big);
+        let delta = a * c - b * b / 4.0;
+        let det = a * (c * f - e * e / 4.0) - (b / 2.0) * (b / 2.0 * f - e * d / 4.0)
+            + (d / 2.0) * (b * e / 4.0 - c * d / 2.0);
+        if det.abs() <= 1e-12 {
+            return None;
+        }
+        // Principal axes of the quadratic part: l1 >= l2 along u1, u2.
+        let mean = (a + c) / 2.0;
+        let spread = (((a - c) / 2.0).powi(2) + (b / 2.0).powi(2)).sqrt();
+        let (l1, l2) = (mean + spread, mean - spread);
+        let theta = 0.5 * b.atan2(a - c);
+        let u1 = Vec2::new(theta.cos(), theta.sin());
+        let u2 = perp(u1);
+        if delta.abs() <= 1e-12 {
+            // Parabola: the quadratic part has rank one.
+            let (lam, w, axis) = if l1.abs() >= l2.abs() {
+                (l1, u1, u2)
+            } else {
+                (l2, u2, u1)
+            };
+            let (dw, dv) = (d * w.x + e * w.y, d * axis.x + e * axis.y);
+            if dv.abs() <= 1e-12 {
+                return None;
+            }
+            let w0 = -dw / (2.0 * lam);
+            let v0 = (dw * dw / (4.0 * lam) - f) / dv;
+            let k = -dv / lam;
+            let opens = if k > 0.0 { axis } else { axis * -1.0 };
+            return Some(Self {
+                kind: ConicKind::Parabola,
+                center: w * w0 + axis * v0,
+                u: opens,
+                a: k.abs() / 4.0,
+                b: 0.0,
+                side: 1.0,
+            });
+        }
+        // Central conic: move to the centre, where it reads l1 X² + l2 Y² + F' = 0.
+        let center = Vec2::new(
+            (-d * c + e * b / 2.0) / (2.0 * delta),
+            (-e * a + d * b / 2.0) / (2.0 * delta),
+        );
+        let f0 = f + (d * center.x + e * center.y) / 2.0;
+        let (n1, n2) = (-f0 / l1, -f0 / l2); // X²/n1 + Y²/n2 = 1
+        if n1 > 0.0 && n2 > 0.0 {
+            let (major, minor, u) = if n1 >= n2 { (n1, n2, u1) } else { (n2, n1, u2) };
+            return Some(Self {
+                kind: ConicKind::Ellipse,
+                center,
+                u,
+                a: major.sqrt(),
+                b: minor.sqrt(),
+                side: 1.0,
+            });
+        }
+        if n1 > 0.0 && n2 < 0.0 || n1 < 0.0 && n2 > 0.0 {
+            let (pos, neg, u) = if n1 > 0.0 { (n1, n2, u1) } else { (n2, n1, u2) };
+            return Some(Self {
+                kind: ConicKind::Hyperbola,
+                center,
+                u,
+                a: pos.sqrt(),
+                b: (-neg).sqrt(),
+                side: 1.0,
+            });
+        }
+        None
+    }
+
+    /// The conic through five points (no three in line, so it is not degenerate).
+    pub fn through_points(points: &[Vec2]) -> Option<Self> {
+        if points.len() != 5 {
+            return None;
+        }
+        // Scale the coordinates so the equations are well conditioned.
+        let scale = points
+            .iter()
+            .fold(0.0f64, |m, p| m.max(p.x.abs()).max(p.y.abs()));
+        if scale == 0.0 {
+            return None;
+        }
+        let mut rows: Vec<[f64; 6]> = points
+            .iter()
+            .map(|p| {
+                let (x, y) = (p.x / scale, p.y / scale);
+                [x * x, x * y, y * y, x, y, 1.0]
+            })
+            .collect();
+        // Gauss–Jordan with partial pivoting; five independent rows leave one free column.
+        let mut pivots = Vec::new();
+        let mut row = 0;
+        for col in 0..6 {
+            if row == 5 {
+                break;
+            }
+            let best =
+                (row..5).max_by(|&i, &j| rows[i][col].abs().total_cmp(&rows[j][col].abs()))?;
+            if rows[best][col].abs() < 1e-10 {
+                continue;
+            }
+            rows.swap(row, best);
+            let pivot = rows[row][col];
+            for v in rows[row].iter_mut() {
+                *v /= pivot;
+            }
+            for other in 0..5 {
+                if other != row {
+                    let factor = rows[other][col];
+                    for k in 0..6 {
+                        let delta = factor * rows[row][k];
+                        rows[other][k] -= delta;
+                    }
+                }
+            }
+            pivots.push(col);
+            row += 1;
+        }
+        if pivots.len() != 5 {
+            return None;
+        }
+        let free = (0..6).find(|c| !pivots.contains(c))?;
+        let mut co = [0.0; 6];
+        co[free] = 1.0;
+        for (r, &col) in pivots.iter().enumerate() {
+            co[col] = -rows[r][free];
+        }
+        // Undo the scaling: x -> x / scale.
+        let [a, b, c, d, e, f] = co;
+        Self::from_coefficients([
+            a / (scale * scale),
+            b / (scale * scale),
+            c / (scale * scale),
+            d / scale,
+            e / scale,
+            f,
+        ])
+    }
+
     /// Local coordinates of a world point.
     pub fn local(&self, p: Vec2) -> Vec2 {
         let d = p - self.center;
@@ -136,11 +286,34 @@ impl Conic {
         }
     }
 
+    /// Hyperbola parameters beyond this refer to the other branch (`t + OTHER_BRANCH`).
+    const OTHER_BRANCH: f64 = 100.0;
+
+    fn branch(&self, p: f64) -> (f64, f64) {
+        if self.kind == ConicKind::Hyperbola && p > Self::OTHER_BRANCH / 2.0 {
+            (p - Self::OTHER_BRANCH, -self.side)
+        } else {
+            (p, self.side)
+        }
+    }
+
+    /// Parameter offsets of the separate pieces of the curve.
+    fn offsets(&self) -> &'static [f64] {
+        if self.kind == ConicKind::Hyperbola {
+            &[0.0, Self::OTHER_BRANCH]
+        } else {
+            &[0.0]
+        }
+    }
+
     /// The point at parameter `t`.
     pub fn point(&self, t: f64) -> Vec2 {
         let l = match self.kind {
             ConicKind::Ellipse => Vec2::new(self.a * t.cos(), self.b * t.sin()),
-            ConicKind::Hyperbola => Vec2::new(self.side * self.a * t.cosh(), self.b * t.sinh()),
+            ConicKind::Hyperbola => {
+                let (t, side) = self.branch(t);
+                Vec2::new(side * self.a * t.cosh(), self.b * t.sinh())
+            }
             ConicKind::Parabola => Vec2::new(t, t * t / (4.0 * self.a)),
         };
         self.world(l)
@@ -151,12 +324,19 @@ impl Conic {
         let l = self.local(near);
         match self.kind {
             ConicKind::Ellipse => (l.y / self.b).atan2(l.x / self.a),
-            ConicKind::Hyperbola => (l.y / self.b).asinh(),
+            ConicKind::Hyperbola => {
+                let t = (l.y / self.b).asinh();
+                if self.side * l.x < 0.0 {
+                    t + Self::OTHER_BRANCH
+                } else {
+                    t
+                }
+            }
             ConicKind::Parabola => l.x,
         }
     }
 
-    /// Parameter range used for drawing and nearest-point searches.
+    /// Parameter range of one piece of the curve, used for drawing and searches.
     fn range(&self, extra: f64) -> (f64, f64) {
         match self.kind {
             ConicKind::Ellipse => (-std::f64::consts::PI, std::f64::consts::PI),
@@ -170,46 +350,55 @@ impl Conic {
 
     /// The closest point on the curve to `near`: a coarse search then local refinement.
     pub fn nearest_param(&self, near: Vec2) -> f64 {
-        let guess = self.param_of(near);
         let (lo, hi) = self.range(if self.kind == ConicKind::Parabola {
             self.local(near).x.abs() * 1.2
         } else {
             0.0
         });
-        let dist = |t: f64| self.point(t).distance(near);
-        let mut best = guess.clamp(lo, hi);
-        let mut best_d = dist(best);
-        for i in 0..=SAMPLES {
-            let t = lo + (hi - lo) * i as f64 / SAMPLES as f64;
-            let d = dist(t);
-            if d < best_d {
-                best = t;
-                best_d = d;
+        let mut best = (f64::INFINITY, 0.0);
+        for offset in self.offsets() {
+            let dist = |t: f64| self.point(t + offset).distance(near);
+            let mut at = lo;
+            let mut at_d = f64::INFINITY;
+            for i in 0..=SAMPLES {
+                let t = lo + (hi - lo) * i as f64 / SAMPLES as f64;
+                let d = dist(t);
+                if d < at_d {
+                    at = t;
+                    at_d = d;
+                }
+            }
+            let step0 = (hi - lo) / SAMPLES as f64;
+            let (mut left, mut right) = (at - step0, at + step0);
+            if self.kind != ConicKind::Ellipse {
+                left = left.max(lo);
+                right = right.min(hi);
+            }
+            for _ in 0..60 {
+                let m1 = left + (right - left) / 3.0;
+                let m2 = right - (right - left) / 3.0;
+                if dist(m1) < dist(m2) {
+                    right = m2;
+                } else {
+                    left = m1;
+                }
+            }
+            let t = (left + right) / 2.0;
+            if dist(t) < best.0 {
+                best = (dist(t), t + offset);
             }
         }
-        let step0 = (hi - lo) / SAMPLES as f64;
-        let (mut left, mut right) = (best - step0, best + step0);
-        if self.kind != ConicKind::Ellipse {
-            left = left.max(lo);
-            right = right.min(hi);
-        }
-        for _ in 0..60 {
-            let m1 = left + (right - left) / 3.0;
-            let m2 = right - (right - left) / 3.0;
-            if dist(m1) < dist(m2) {
-                right = m2;
-            } else {
-                left = m1;
-            }
-        }
-        (left + right) / 2.0
+        best.1
     }
 
     /// Direction of the tangent at parameter `t` (not normalised).
     pub fn tangent(&self, t: f64) -> Vec2 {
         let l = match self.kind {
             ConicKind::Ellipse => Vec2::new(-self.a * t.sin(), self.b * t.cos()),
-            ConicKind::Hyperbola => Vec2::new(self.side * self.a * t.sinh(), self.b * t.cosh()),
+            ConicKind::Hyperbola => {
+                let (t, side) = self.branch(t);
+                Vec2::new(side * self.a * t.sinh(), self.b * t.cosh())
+            }
             ConicKind::Parabola => Vec2::new(1.0, t / (2.0 * self.a)),
         };
         match self.kind {
@@ -218,20 +407,26 @@ impl Conic {
         }
     }
 
-    /// The curve as a polyline (a closed loop for an ellipse, the drawn branch otherwise).
+    /// The curve as a polyline: a closed loop for an ellipse, one open run for a parabola and two
+    /// runs for a hyperbola, separated by a NaN point.
     pub fn samples(&self) -> Vec<Vec2> {
         let (lo, hi) = self.range(0.0);
-        (0..=SAMPLES)
-            .map(|i| {
+        let mut out = Vec::new();
+        for (piece, offset) in self.offsets().iter().enumerate() {
+            if piece > 0 {
+                out.push(Vec2::new(f64::NAN, f64::NAN));
+            }
+            for i in 0..=SAMPLES {
                 let s = 2.0 * i as f64 / SAMPLES as f64 - 1.0;
                 // Denser near the vertex for the open conics.
                 let t = match self.kind {
                     ConicKind::Ellipse => lo + (hi - lo) * (i as f64 / SAMPLES as f64),
                     _ => hi * s * s.abs(),
                 };
-                self.point(t)
-            })
-            .collect()
+                out.push(self.point(t + offset));
+            }
+        }
+        out
     }
 
     /// Intersections with the line `origin + t·direction`, sorted by `t`.
@@ -258,53 +453,64 @@ impl Conic {
                 vec![(-qb - root) / (2.0 * qa), (-qb + root) / (2.0 * qa)]
             }
         };
-        if self.kind == ConicKind::Hyperbola {
-            roots.retain(|t| self.side * (o.x + t * d.x) > 0.0);
-        }
         roots.sort_by(f64::total_cmp);
         roots
     }
 
-    /// True when `p` is on the drawn part (always, except for the far branch of a hyperbola).
-    pub fn on_branch(&self, p: Vec2) -> bool {
-        self.kind != ConicKind::Hyperbola || self.side * self.local(p).x > 0.0
-    }
-
     /// Points where this conic meets the zero set of `other` (a continuous implicit function),
     /// ordered along this conic. Crossings are found by sign changes along a fine sampling and
-    /// refined by bisection, so a curve that only touches this one is not detected.
+    /// refined by bisection; places where `other` only touches this conic (a double root) are
+    /// found as local minima of `|other|` that reach zero.
     pub fn cross(&self, other: &dyn Fn(Vec2) -> f64, accept: &dyn Fn(Vec2) -> bool) -> Vec<Vec2> {
         const STEPS: usize = 2000;
         let (lo, hi) = self.range(0.0);
         let at = |i: usize| lo + (hi - lo) * i as f64 / STEPS as f64;
-        let mut out = Vec::new();
-        let mut prev = other(self.point(lo));
-        for i in 1..=STEPS {
-            let next = other(self.point(at(i)));
-            if prev == 0.0 && i == 1 || (prev < 0.0) != (next < 0.0) && prev != 0.0 {
-                let (mut a, mut b) = (at(i - 1), at(i));
-                let sign = prev < 0.0;
-                for _ in 0..80 {
-                    let m = (a + b) / 2.0;
-                    if (other(self.point(m)) < 0.0) == sign {
-                        a = m;
-                    } else {
-                        b = m;
+        let mut out: Vec<Vec2> = Vec::new();
+        let push = |p: Vec2, out: &mut Vec<Vec2>| {
+            if accept(p) && out.iter().all(|q| q.distance(p) > 1e-7) {
+                out.push(p);
+            }
+        };
+        for offset in self.offsets() {
+            let f = |t: f64| other(self.point(t + offset));
+            let values: Vec<f64> = (0..=STEPS).map(|i| f(at(i))).collect();
+            for i in 1..=STEPS {
+                let (prev, next) = (values[i - 1], values[i]);
+                if prev == 0.0 && i == 1 || (prev < 0.0) != (next < 0.0) && prev != 0.0 {
+                    let (mut a, mut b) = (at(i - 1), at(i));
+                    let sign = prev < 0.0;
+                    for _ in 0..80 {
+                        let m = (a + b) / 2.0;
+                        if (f(m) < 0.0) == sign {
+                            a = m;
+                        } else {
+                            b = m;
+                        }
                     }
-                }
-                let p = self.point((a + b) / 2.0);
-                if accept(p) && out.last().is_none_or(|q: &Vec2| q.distance(p) > 1e-9) {
-                    out.push(p);
+                    push(self.point((a + b) / 2.0 + offset), &mut out);
                 }
             }
-            prev = next;
-        }
-        // A closed curve's seam would report its start twice.
-        if self.kind == ConicKind::Ellipse
-            && out.len() > 1
-            && out[0].distance(out[out.len() - 1]) < 1e-9
-        {
-            out.pop();
+            // Touching points: no sign change, but |f| dips to zero.
+            for i in 1..STEPS {
+                let (p, c, n) = (values[i - 1], values[i], values[i + 1]);
+                let same_sign = (p < 0.0) == (c < 0.0) && (c < 0.0) == (n < 0.0);
+                if same_sign && c.abs() <= p.abs() && c.abs() <= n.abs() {
+                    let (mut a, mut b) = (at(i - 1), at(i + 1));
+                    for _ in 0..100 {
+                        let m1 = a + (b - a) / 3.0;
+                        let m2 = b - (b - a) / 3.0;
+                        if f(m1).abs() < f(m2).abs() {
+                            b = m2;
+                        } else {
+                            a = m1;
+                        }
+                    }
+                    let t = (a + b) / 2.0;
+                    if f(t).abs() < 1e-9 {
+                        push(self.point(t + offset), &mut out);
+                    }
+                }
+            }
         }
         out
     }
@@ -349,10 +555,14 @@ mod tests {
             Vec2::new(4.0, 0.0),
         );
         let h = Conic::hyperbola(f1, f2, t).unwrap();
-        for p in h.samples() {
+        let samples = h.samples();
+        assert!(samples.iter().any(|p| p.x.is_nan()), "two branches");
+        for p in samples.iter().filter(|p| p.x.is_finite()) {
             assert!(((p.distance(f1) - p.distance(f2)).abs() - 8.0).abs() < 1e-6);
-            assert!(p.x > 0.0);
         }
+        // Points can be put on either branch.
+        let far = h.nearest_param(Vec2::new(-4.5, 1.0));
+        assert!(h.point(far).x < 0.0 && h.value(h.point(far)).abs() < 1e-9);
         let focus = Vec2::new(0.0, 1.0);
         let (d1, d2) = (Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0));
         let p = Conic::parabola(focus, d1, d2).unwrap();
@@ -376,13 +586,75 @@ mod tests {
             Vec2::new(4.0, 0.0),
         )
         .unwrap();
-        let hits = e.cross(&|p| h.value(p), &|p| h.on_branch(p));
-        assert_eq!(hits.len(), 2, "{hits:?}");
+        let hits = e.cross(&|p| h.value(p), &|_| true);
+        assert_eq!(hits.len(), 4, "{hits:?}");
         for p in &hits {
-            assert!(p.x > 0.0 && e.value(*p).abs() < 1e-9 && h.value(*p).abs() < 1e-9);
+            assert!(e.value(*p).abs() < 1e-9 && h.value(*p).abs() < 1e-9);
         }
         let circle = |p: Vec2| p.distance(Vec2::new(0.0, 0.0)) - 4.5;
         assert_eq!(e.cross(&circle, &|_| true).len(), 4);
+    }
+
+    #[test]
+    fn general_conics_are_classified_and_fitted() {
+        // x²/25 + y²/16 = 1, scaled by 400.
+        let e = Conic::from_coefficients([16.0, 0.0, 25.0, 0.0, 0.0, -400.0]).unwrap();
+        assert_eq!(e.kind, ConicKind::Ellipse);
+        assert!((e.a - 5.0).abs() < 1e-9 && (e.b - 4.0).abs() < 1e-9);
+        // x² − y² = 1 is a hyperbola; y = x² a parabola; x² + y² = −1 is empty; xy = 0 degenerate.
+        assert_eq!(
+            Conic::from_coefficients([1.0, 0.0, -1.0, 0.0, 0.0, -1.0])
+                .unwrap()
+                .kind,
+            ConicKind::Hyperbola
+        );
+        let p = Conic::from_coefficients([1.0, 0.0, 0.0, 0.0, -1.0, 0.0]).unwrap();
+        assert_eq!(p.kind, ConicKind::Parabola);
+        assert!((p.a - 0.25).abs() < 1e-9 && p.u.y > 0.9);
+        assert!(Conic::from_coefficients([1.0, 0.0, 1.0, 0.0, 0.0, 1.0]).is_none());
+        assert!(Conic::from_coefficients([0.0, 1.0, 0.0, 0.0, 0.0, 0.0]).is_none());
+        // Five points of a rotated ellipse are reproduced.
+        let src = Conic::ellipse(
+            Vec2::new(-1.0, -2.0),
+            Vec2::new(3.0, 1.0),
+            Vec2::new(0.0, 4.0),
+        )
+        .unwrap();
+        let pts: Vec<Vec2> = [0.3, 1.4, 2.5, 3.9, 5.2]
+            .iter()
+            .map(|t| src.point(*t))
+            .collect();
+        let fit = Conic::through_points(&pts).unwrap();
+        assert_eq!(fit.kind, ConicKind::Ellipse);
+        assert!((fit.a - src.a).abs() < 1e-6 && (fit.b - src.b).abs() < 1e-6);
+        for q in &pts {
+            assert!(fit.value(*q).abs() < 1e-8);
+        }
+        // Three collinear points give no conic.
+        let line = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(1.0, 5.0),
+        ];
+        assert!(Conic::through_points(&line).is_none());
+    }
+
+    #[test]
+    fn touching_curves_are_found_as_double_roots() {
+        let e = Conic::ellipse(
+            Vec2::new(-3.0, 0.0),
+            Vec2::new(3.0, 0.0),
+            Vec2::new(0.0, 4.0),
+        )
+        .unwrap();
+        // The circle of radius 4 touches the ellipse at its two co-vertices.
+        let hits = e.cross(&|p| p.distance(Vec2::new(0.0, 0.0)) - 4.0, &|_| true);
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert!(hits
+            .iter()
+            .all(|p| p.x.abs() < 1e-3 && (p.y.abs() - 4.0).abs() < 1e-6));
     }
 
     #[test]
@@ -410,7 +682,7 @@ mod tests {
         assert_eq!(
             h.line_hits(Vec2::new(-10.0, 0.0), Vec2::new(1.0, 0.0))
                 .len(),
-            1
+            2
         );
     }
 }

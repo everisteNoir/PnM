@@ -9,6 +9,9 @@ pub struct PnmEngine {
     live_base: Option<Vec<(pnm_core::ObjectId, Vec2)>>,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
+    /// Undo and redo for live 3D objects: snapshots of the object list.
+    solid_undo: Vec<(Vec<pnm_core::solid::Solid>, u32)>,
+    solid_redo: Vec<(Vec<pnm_core::solid::Solid>, u32)>,
 }
 
 #[wasm_bindgen]
@@ -20,6 +23,8 @@ impl PnmEngine {
             history: History::new(),
             live_base: None,
             export_time: None,
+            solid_undo: Vec::new(),
+            solid_redo: Vec::new(),
         }
     }
 
@@ -35,12 +40,16 @@ impl PnmEngine {
         let loaded = Construction::from_json(source).map_err(js_error)?;
         self.construction = loaded;
         self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
         Ok(())
     }
 
     pub fn reset(&mut self) {
         self.construction = Construction::new();
         self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
     }
 
     pub fn add_point(&mut self, x: f64, y: f64) -> Result<u32, JsValue> {
@@ -262,6 +271,8 @@ impl PnmEngine {
         let report = serde_json::to_string(&imported.report).map_err(js_error)?;
         self.construction = imported.construction;
         self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
         Ok(report)
     }
 
@@ -300,6 +311,11 @@ impl PnmEngine {
 
     pub fn add_parabola(&mut self, focus: u32, directrix: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_parabola(oid(focus), oid(directrix)))
+    }
+
+    pub fn add_conic_five(&mut self, ids: Vec<u32>) -> Result<u32, JsValue> {
+        let points: Vec<pnm_core::ObjectId> = ids.into_iter().map(oid).collect();
+        self.create(|c| c.add_conic_through(&points))
     }
 
     pub fn add_tangent_at(&mut self, point: u32) -> Result<u32, JsValue> {
@@ -394,9 +410,106 @@ impl PnmEngine {
         self.construction.remove_parameter(name);
     }
 
-    /// The 3D items of the document as JSON.
+    /// The 3D items of the document as JSON: imported static geometry plus the live objects
+    /// (those carry an `id`).
     pub fn space_json(&self) -> Result<String, JsValue> {
-        serde_json::to_string(&self.construction.space).map_err(js_error)
+        let mut space = self.construction.space.clone();
+        let reach = (space.extent() * 4.0).max(24.0);
+        space.items.extend(self.construction.solid_items(reach));
+        serde_json::to_string(&space).map_err(js_error)
+    }
+
+    /// The live 3D objects with their definitions, as JSON.
+    pub fn solids_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.solids).map_err(js_error)
+    }
+
+    /// Remembers the live 3D objects so the next edit can be undone (call before a drag starts).
+    pub fn solid_checkpoint(&mut self) {
+        self.solid_undo.push((
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        ));
+        if self.solid_undo.len() > 500 {
+            self.solid_undo.remove(0);
+        }
+        self.solid_redo.clear();
+    }
+
+    /// Adds a live 3D object given as JSON (`{"type":"segment","data":{"a":1,"b":2}}`).
+    pub fn add_solid(&mut self, kind_json: &str) -> Result<u32, JsValue> {
+        let kind: pnm_core::solid::SolidKind = serde_json::from_str(kind_json).map_err(js_error)?;
+        self.solid_edit(|c| c.add_solid(kind))
+    }
+
+    pub fn add_solid_point(&mut self, x: f64, y: f64, z: f64) -> Result<u32, JsValue> {
+        self.solid_edit(|c| c.add_solid_point(pnm_core::space::Vec3::new(x, y, z)))
+    }
+
+    /// Moves a free 3D point; call `solid_checkpoint` once when the drag starts.
+    pub fn move_solid_point(&mut self, id: u32, x: f64, y: f64, z: f64) -> Result<(), JsValue> {
+        self.construction
+            .move_solid_point(id, pnm_core::space::Vec3::new(x, y, z))
+            .map_err(js_error)
+    }
+
+    /// Deletes a live 3D object and what depends on it; returns the removed ids.
+    pub fn delete_solid(&mut self, id: u32) -> Result<Vec<u32>, JsValue> {
+        let before = (
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        );
+        let removed = self.construction.delete_solid(id).map_err(js_error)?;
+        self.solid_undo.push(before);
+        self.solid_redo.clear();
+        Ok(removed)
+    }
+
+    pub fn set_solid_hidden(&mut self, id: u32, hidden: bool) -> Result<(), JsValue> {
+        let before = (
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        );
+        self.construction
+            .set_solid_hidden(id, hidden)
+            .map_err(js_error)?;
+        self.solid_undo.push(before);
+        self.solid_redo.clear();
+        Ok(())
+    }
+
+    pub fn can_undo_solid(&self) -> bool {
+        !self.solid_undo.is_empty()
+    }
+
+    pub fn can_redo_solid(&self) -> bool {
+        !self.solid_redo.is_empty()
+    }
+
+    pub fn undo_solid(&mut self) -> bool {
+        let Some((solids, next)) = self.solid_undo.pop() else {
+            return false;
+        };
+        let now = (
+            std::mem::replace(&mut self.construction.solids, solids),
+            self.construction.next_solid_id,
+        );
+        self.construction.next_solid_id = next;
+        self.solid_redo.push(now);
+        true
+    }
+
+    pub fn redo_solid(&mut self) -> bool {
+        let Some((solids, next)) = self.solid_redo.pop() else {
+            return false;
+        };
+        let now = (
+            std::mem::replace(&mut self.construction.solids, solids),
+            self.construction.next_solid_id,
+        );
+        self.construction.next_solid_id = next;
+        self.solid_undo.push(now);
+        true
     }
 
     /// The presentation timeline as JSON.
@@ -705,6 +818,20 @@ impl PnmEngine {
             Some(time) => self.construction.at_time(time),
             None => self.construction.clone(),
         }
+    }
+
+    fn solid_edit(
+        &mut self,
+        build: impl FnOnce(&mut Construction) -> Result<u32, GeometryError>,
+    ) -> Result<u32, JsValue> {
+        let before = (
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        );
+        let id = build(&mut self.construction).map_err(js_error)?;
+        self.solid_undo.push(before);
+        self.solid_redo.clear();
+        Ok(id)
     }
 
     fn create(

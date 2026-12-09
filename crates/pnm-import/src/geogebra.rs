@@ -350,6 +350,7 @@ impl<'x> Run<'x> {
             }
             // Plain numbers and angles are parameters used by other commands; they carry no drawing.
             "numeric" if self.import_parameter(node, label) => {}
+            "conic" if self.import_conic_equation(node, label) => {}
             "numeric" | "angle" | "boolean" | "text" => {
                 self.total += 1;
                 self.note(
@@ -369,6 +370,41 @@ impl<'x> Run<'x> {
                 format!("free {other} objects are not supported"),
             ),
         }
+    }
+
+    /// A free conic given by its matrix: `A0 x² + A1 y² + A2 + 2 A3 xy + 2 A4 x + 2 A5 y = 0`.
+    fn import_conic_equation(&mut self, node: Node, label: &str) -> bool {
+        let Some(matrix) = node
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "matrix")
+        else {
+            return false;
+        };
+        let read = |name: &str| matrix.attribute(name).and_then(|v| v.parse::<f64>().ok());
+        let (Some(a0), Some(a1), Some(a2), Some(a3), Some(a4), Some(a5)) = (
+            read("A0"),
+            read("A1"),
+            read("A2"),
+            read("A3"),
+            read("A4"),
+            read("A5"),
+        ) else {
+            return false;
+        };
+        let Ok(id) =
+            self.construction
+                .add_conic_equation([a0, 2.0 * a3, a1, 2.0 * a4, 2.0 * a5, a2])
+        else {
+            self.skip(
+                node,
+                &[label.to_string()],
+                None,
+                "this conic is degenerate (a line pair, a point or empty)".into(),
+            );
+            return true;
+        };
+        self.accept(label, id, Some(node));
+        true
     }
 
     /// A numeric element becomes a named parameter (slider) that formulas can use.
@@ -685,6 +721,12 @@ impl<'x> Run<'x> {
                 want(2)?;
                 self.construction
                     .add_parabola(ids[0], ids[1])
+                    .map_err(geo)?
+            }
+            "Conic" => {
+                want(5)?;
+                self.construction
+                    .add_conic_through(&ids[..5])
                     .map_err(geo)?
             }
             "Semicircle" => {
@@ -1224,5 +1266,32 @@ mod tests {
         );
         assert!((parse_angle("3.141592653589793 rad").unwrap() - 180.0).abs() < 1e-9);
         assert_eq!(parse_angle("a"), None);
+    }
+
+    #[test]
+    fn imports_conics_from_matrices_and_five_points() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="5" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="0" y="4" z="1"/></element>
+          <element type="point" label="C"><coords x="-5" y="0" z="1"/></element>
+          <element type="point" label="D"><coords x="0" y="-4" z="1"/></element>
+          <element type="point" label="E"><coords x="3" y="3.2" z="1"/></element>
+          <command name="Conic"><input a0="A" a1="B" a2="C" a3="D" a4="E"/><output a0="c"/></command>
+          <element type="conic" label="c"/>
+          <element type="conic" label="h"><matrix A0="1" A1="-1" A2="-1" A3="0" A4="0" A5="0"/></element>
+          <element type="conic" label="bad"><matrix A0="1" A1="1" A2="1" A3="0" A4="0" A5="0"/></element>
+        </construction></geogebra>"#;
+        let result = import(xml, None).unwrap();
+        assert!(result.construction.validate().is_ok());
+        assert_eq!(result.report.skipped, 1, "{:#?}", result.report);
+        assert_eq!(
+            result
+                .construction
+                .objects
+                .iter()
+                .filter(|o| o.kind.is_conic())
+                .count(),
+            2
+        );
     }
 }
