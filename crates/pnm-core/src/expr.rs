@@ -102,6 +102,103 @@ fn erf(x: f64) -> f64 {
     (1.0 - poly * t * (-x * x).exp()).copysign(x)
 }
 
+/// Natural log of |gamma(x)|, stable for large x.
+fn lgamma(x: f64) -> f64 {
+    if x < 0.5 {
+        return (std::f64::consts::PI / (std::f64::consts::PI * x).sin().abs()).ln()
+            - lgamma(1.0 - x);
+    }
+    let c = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    let x = x - 1.0;
+    let mut a = c[0];
+    let t = x + 7.5;
+    for (i, ci) in c.iter().enumerate().skip(1) {
+        a += ci / (x + i as f64);
+    }
+    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
+}
+
+/// Principal branch of the Lambert W function.
+fn lambert_w(x: f64) -> f64 {
+    let limit = -(-1.0f64).exp();
+    if x.is_nan() || x < limit - 1e-12 {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return 0.0;
+    }
+    let mut w = if x < 1.0 {
+        let p = (2.0 * (std::f64::consts::E * x + 1.0)).max(0.0).sqrt();
+        -1.0 + p - p * p / 3.0
+    } else {
+        let l = x.ln();
+        l - l.ln().max(0.0)
+    };
+    for _ in 0..40 {
+        let e = w.exp();
+        let f = w * e - x;
+        let step = f / (e * (w + 1.0) - (w + 2.0) * f / (2.0 * w + 2.0));
+        if !step.is_finite() {
+            break;
+        }
+        w -= step;
+        if step.abs() < 1e-14 * w.abs().max(1.0) {
+            break;
+        }
+    }
+    w
+}
+
+fn is_prime(n: f64) -> f64 {
+    if n.fract() != 0.0 || !(0.0..=1e12).contains(&n) {
+        return f64::NAN;
+    }
+    let n = n as u64;
+    if n < 2 {
+        return 0.0;
+    }
+    let mut d = 2u64;
+    while d * d <= n {
+        if n.is_multiple_of(d) {
+            return 0.0;
+        }
+        d += if d == 2 { 1 } else { 2 };
+    }
+    1.0
+}
+
+fn totient(n: f64) -> f64 {
+    if n.fract() != 0.0 || !(1.0..=1e12).contains(&n) {
+        return f64::NAN;
+    }
+    let mut n = n as u64;
+    let mut result = n;
+    let mut d = 2u64;
+    while d * d <= n {
+        if n.is_multiple_of(d) {
+            while n.is_multiple_of(d) {
+                n /= d;
+            }
+            result -= result / d;
+        }
+        d += 1;
+    }
+    if n > 1 {
+        result -= result / n;
+    }
+    result as f64
+}
+
 fn gcd(a: f64, b: f64) -> f64 {
     let (mut a, mut b) = (a.abs().round(), b.abs().round());
     while b > 0.0 {
@@ -191,14 +288,40 @@ pub static FUNCTIONS: &[FuncInfo] = &[
     ),
     one("ln", "ln(x)", "natural logarithm", |a| a[0].ln()),
     one("exp", "exp(x)", "e to the power x", |a| a[0].exp()),
-    one("lg", "lg(x)", "base-10 logarithm", |a| a[0].log10()),
-    one("ld", "ld(x)", "base-2 logarithm", |a| a[0].log2()),
+    alias(
+        one("lg", "lg(x)", "base-10 logarithm", |a| a[0].log10()),
+        &["log10"],
+    ),
+    alias(
+        one("ld", "ld(x)", "base-2 logarithm", |a| a[0].log2()),
+        &["log2"],
+    ),
     one("floor", "floor(x)", "round down", |a| a[0].floor()),
-    one("ceil", "ceil(x)", "round up", |a| a[0].ceil()),
-    one("round", "round(x)", "round to nearest", |a| a[0].round()),
-    one("trunc", "trunc(x)", "drop the fractional part", |a| {
-        a[0].trunc()
-    }),
+    alias(
+        one("ceil", "ceil(x)", "round up", |a| a[0].ceil()),
+        &["ceiling"],
+    ),
+    many(
+        "round",
+        1,
+        2,
+        "round(x) or round(x, digits)",
+        "round to the nearest integer, or to a number of decimals",
+        |a| {
+            if a.len() == 1 {
+                a[0].round()
+            } else {
+                let k = 10f64.powf(a[1].round().clamp(-300.0, 300.0));
+                (a[0] * k).round() / k
+            }
+        },
+    ),
+    alias(
+        one("trunc", "trunc(x)", "drop the fractional part", |a| {
+            a[0].trunc()
+        }),
+        &["integerPart"],
+    ),
     alias(
         one(
             "fractionalPart",
@@ -288,6 +411,341 @@ pub static FUNCTIONS: &[FuncInfo] = &[
             |a| (gamma(a[0] + 1.0) / (gamma(a[1] + 1.0) * gamma(a[0] - a[1] + 1.0))).round(),
         ),
         &["binomial"],
+    ),
+    // --- Added: more trigonometry ---
+    one("sinc", "sinc(x)", "sin(x) / x, equal to 1 at 0", |a| {
+        if a[0] == 0.0 {
+            1.0
+        } else {
+            a[0].sin() / a[0]
+        }
+    }),
+    one("sind", "sind(x)", "sine of an angle in degrees", |a| {
+        a[0].to_radians().sin()
+    }),
+    one("cosd", "cosd(x)", "cosine of an angle in degrees", |a| {
+        a[0].to_radians().cos()
+    }),
+    one("tand", "tand(x)", "tangent of an angle in degrees", |a| {
+        a[0].to_radians().tan()
+    }),
+    one("haversin", "haversin(x)", "half versine, sin²(x/2)", |a| {
+        (a[0] / 2.0).sin().powi(2)
+    }),
+    one("versin", "versin(x)", "versine, 1 − cos(x)", |a| {
+        1.0 - a[0].cos()
+    }),
+    // --- Added: exponentials, roots and rounding ---
+    one("exp2", "exp2(x)", "2 to the power x", |a| a[0].exp2()),
+    one("expm1", "expm1(x)", "e^x − 1, exact near 0", |a| {
+        a[0].exp_m1()
+    }),
+    alias(
+        one("ln1p", "ln1p(x)", "ln(1 + x), exact near 0", |a| {
+            a[0].ln_1p()
+        }),
+        &["log1p"],
+    ),
+    one("cube", "cube(x)", "x cubed", |a| a[0] * a[0] * a[0]),
+    one("recip", "recip(x)", "reciprocal 1/x", |a| 1.0 / a[0]),
+    many("pow", 2, 2, "pow(a, b)", "a to the power b", |a| {
+        pow(a[0], a[1])
+    }),
+    many(
+        "quotient",
+        2,
+        2,
+        "quotient(a, b)",
+        "whole number of times b fits in a (rounded down)",
+        |a| (a[0] / a[1]).floor(),
+    ),
+    many(
+        "copysign",
+        2,
+        2,
+        "copysign(a, b)",
+        "the size of a with the sign of b",
+        |a| a[0].abs().copysign(a[1]),
+    ),
+    one(
+        "heaviside",
+        "heaviside(x)",
+        "0 for x < 0, 1 for x ≥ 0",
+        |a| {
+            if a[0].is_nan() {
+                f64::NAN
+            } else if a[0] >= 0.0 {
+                1.0
+            } else {
+                0.0
+            }
+        },
+    ),
+    one(
+        "sawtooth",
+        "sawtooth(x)",
+        "repeats 0 to 1 with period 1",
+        |a| a[0].rem_euclid(1.0),
+    ),
+    one(
+        "triangle",
+        "triangle(x)",
+        "wave between 0 and 1 with period 2",
+        |a| 1.0 - (a[0].rem_euclid(2.0) - 1.0).abs(),
+    ),
+    alias(
+        one(
+            "logistic",
+            "logistic(x)",
+            "S-shaped curve 1 / (1 + e^−x)",
+            |a| 1.0 / (1.0 + (-a[0]).exp()),
+        ),
+        &["sigmoid"],
+    ),
+    one("relu", "relu(x)", "x for x > 0, otherwise 0", |a| {
+        a[0].max(0.0)
+    }),
+    many(
+        "clamp",
+        3,
+        3,
+        "clamp(x, low, high)",
+        "x limited to the range low..high",
+        |a| a[0].max(a[1]).min(a[2]),
+    ),
+    many(
+        "lerp",
+        3,
+        3,
+        "lerp(a, b, t)",
+        "a + (b − a)·t: the point a fraction t of the way from a to b",
+        |a| a[0] + (a[1] - a[0]) * a[2],
+    ),
+    many(
+        "smoothstep",
+        3,
+        3,
+        "smoothstep(low, high, x)",
+        "smooth 0 to 1 transition between low and high",
+        |a| {
+            let t = ((a[2] - a[0]) / (a[1] - a[0])).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        },
+    ),
+    many(
+        "distance",
+        4,
+        4,
+        "distance(x1, y1, x2, y2)",
+        "distance between two points",
+        |a| (a[2] - a[0]).hypot(a[3] - a[1]),
+    ),
+    // --- Added: special functions ---
+    one(
+        "lgamma",
+        "lgamma(x)",
+        "natural log of the gamma function",
+        |a| lgamma(a[0]),
+    ),
+    one(
+        "erfc",
+        "erfc(x)",
+        "complementary error function 1 − erf(x)",
+        |a| 1.0 - erf(a[0]),
+    ),
+    alias(
+        one(
+            "lambertW",
+            "lambertW(x)",
+            "Lambert W: the w with w·e^w = x (x ≥ −1/e)",
+            |a| lambert_w(a[0]),
+        ),
+        &["productLog"],
+    ),
+    // --- Added: number theory and counting ---
+    many(
+        "nPr",
+        2,
+        2,
+        "nPr(n, r)",
+        "number of ordered ways to pick r of n",
+        |a| {
+            if a[1] < 0.0 || a[1] > a[0] || a[0].fract() != 0.0 || a[1].fract() != 0.0 {
+                f64::NAN
+            } else {
+                (lgamma(a[0] + 1.0) - lgamma(a[0] - a[1] + 1.0))
+                    .exp()
+                    .round()
+            }
+        },
+    ),
+    one(
+        "fib",
+        "fib(n)",
+        "n-th Fibonacci number (0 ≤ n ≤ 78)",
+        |a| {
+            if a[0].fract() == 0.0 && (0.0..=78.0).contains(&a[0]) {
+                let phi = (1.0 + 5f64.sqrt()) / 2.0;
+                (phi.powf(a[0]) / 5f64.sqrt()).round()
+            } else {
+                f64::NAN
+            }
+        },
+    ),
+    one(
+        "isPrime",
+        "isPrime(n)",
+        "1 if n is prime, otherwise 0",
+        |a| is_prime(a[0]),
+    ),
+    one(
+        "totient",
+        "totient(n)",
+        "how many of 1..n share no factor with n",
+        |a| totient(a[0]),
+    ),
+    one(
+        "sumDigits",
+        "sumDigits(n)",
+        "sum of the decimal digits of n",
+        |a| {
+            if a[0].fract() == 0.0 && a[0].abs() < 1e15 {
+                let mut n = a[0].abs() as u64;
+                let mut sum = 0u64;
+                while n > 0 {
+                    sum += n % 10;
+                    n /= 10;
+                }
+                sum as f64
+            } else {
+                f64::NAN
+            }
+        },
+    ),
+    // --- Added: statistics and probability ---
+    alias(
+        many(
+            "mean",
+            2,
+            8,
+            "mean(a, b, ...)",
+            "average of the values",
+            |a| a.iter().sum::<f64>() / a.len() as f64,
+        ),
+        &["avg"],
+    ),
+    many("median", 2, 8, "median(a, b, ...)", "middle value", |a| {
+        let mut v = a.to_vec();
+        v.sort_by(f64::total_cmp);
+        let n = v.len();
+        if n % 2 == 1 {
+            v[n / 2]
+        } else {
+            (v[n / 2 - 1] + v[n / 2]) / 2.0
+        }
+    }),
+    many(
+        "stdev",
+        2,
+        8,
+        "stdev(a, b, ...)",
+        "population standard deviation",
+        |a| {
+            let m = a.iter().sum::<f64>() / a.len() as f64;
+            (a.iter().map(|v| (v - m).powi(2)).sum::<f64>() / a.len() as f64).sqrt()
+        },
+    ),
+    many(
+        "normalPDF",
+        1,
+        3,
+        "normalPDF(x) or normalPDF(x, mean, sd)",
+        "bell curve (standard normal when only x is given)",
+        |a| {
+            let (m, sd) = (
+                a.get(1).copied().unwrap_or(0.0),
+                a.get(2).copied().unwrap_or(1.0),
+            );
+            let z = (a[0] - m) / sd;
+            (-0.5 * z * z).exp() / (sd * (2.0 * std::f64::consts::PI).sqrt())
+        },
+    ),
+    many(
+        "normalCDF",
+        1,
+        3,
+        "normalCDF(x) or normalCDF(x, mean, sd)",
+        "probability of a normal value being at most x",
+        |a| {
+            let (m, sd) = (
+                a.get(1).copied().unwrap_or(0.0),
+                a.get(2).copied().unwrap_or(1.0),
+            );
+            0.5 * (1.0 + erf((a[0] - m) / (sd * std::f64::consts::SQRT_2)))
+        },
+    ),
+    many(
+        "binomialPMF",
+        3,
+        3,
+        "binomialPMF(n, k, p)",
+        "chance of exactly k successes in n tries with chance p",
+        |a| {
+            let (n, k, p) = (a[0], a[1], a[2]);
+            if n < 0.0
+                || k < 0.0
+                || k > n
+                || n.fract() != 0.0
+                || k.fract() != 0.0
+                || !(0.0..=1.0).contains(&p)
+            {
+                return f64::NAN;
+            }
+            if p == 0.0 {
+                return if k == 0.0 { 1.0 } else { 0.0 };
+            }
+            if p == 1.0 {
+                return if k == n { 1.0 } else { 0.0 };
+            }
+            (lgamma(n + 1.0) - lgamma(k + 1.0) - lgamma(n - k + 1.0)
+                + k * p.ln()
+                + (n - k) * (1.0 - p).ln())
+            .exp()
+        },
+    ),
+    many(
+        "poissonPMF",
+        2,
+        2,
+        "poissonPMF(k, rate)",
+        "chance of exactly k events when the average is rate",
+        |a| {
+            if a[0] < 0.0 || a[0].fract() != 0.0 || a[1] < 0.0 {
+                f64::NAN
+            } else if a[1] == 0.0 {
+                if a[0] == 0.0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            } else {
+                (a[0] * a[1].ln() - a[1] - lgamma(a[0] + 1.0)).exp()
+            }
+        },
+    ),
+    many(
+        "exponentialPDF",
+        2,
+        2,
+        "exponentialPDF(x, rate)",
+        "waiting-time curve rate·e^(−rate·x) for x ≥ 0",
+        |a| {
+            if a[0] < 0.0 || a[1] <= 0.0 {
+                0.0
+            } else {
+                a[1] * (-a[1] * a[0]).exp()
+            }
+        },
     ),
 ];
 
@@ -1426,5 +1884,55 @@ mod tests {
         assert_eq!(r.functions.len(), FUNCTIONS.len());
         assert!(r.functions.iter().any(|f| f.name == "sin"));
         assert!(r.constants.iter().any(|c| c.0 == "pi"));
+    }
+
+    #[test]
+    fn the_added_functions_give_known_values() {
+        let near = |source: &str, want: f64| {
+            let got = at(source, 0.5);
+            assert!(
+                (got - want).abs() < 1e-6 * want.abs().max(1.0),
+                "{source} = {got}, want {want}"
+            );
+        };
+        near("sinc(0)", 1.0);
+        near("sind(30)", 0.5);
+        near("round(2.71828, 2)", 2.72);
+        near("round(2.5)", 3.0);
+        near("clamp(5, 0, 3)", 3.0);
+        near("lerp(10, 20, 0.25)", 12.5);
+        near("lgamma(5)", 24f64.ln());
+        near("lambertW(0)", 0.0);
+        near("lambertW(e)", 1.0);
+        near("lambertW(-1/e)", -1.0);
+        near("nPr(5, 2)", 20.0);
+        near("fib(10)", 55.0);
+        near("isPrime(97)", 1.0);
+        near("isPrime(91)", 0.0);
+        near("totient(36)", 12.0);
+        near("sumDigits(12345)", 15.0);
+        near("mean(1, 2, 6)", 3.0);
+        near("median(9, 1, 5, 3)", 4.0);
+        near("stdev(2, 4, 4, 4, 5, 5, 7, 9)", 2.0);
+        near("normalCDF(0)", 0.5);
+        near("normalPDF(0)", 0.398_942_28);
+        near("binomialPMF(4, 2, 0.5)", 0.375);
+        near("poissonPMF(0, 2)", (-2f64).exp());
+        near("quotient(7, 2)", 3.0);
+        near("heaviside(-1)", 0.0);
+        near("triangle(1)", 1.0);
+        near("distance(0, 0, 3, 4)", 5.0);
+        near("log2(8) + log10(1000)", 6.0);
+        assert!(at("lambertW(-1)", 0.0).is_nan());
+    }
+
+    #[test]
+    fn every_function_name_is_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for f in FUNCTIONS {
+            for name in std::iter::once(&f.name).chain(f.aliases) {
+                assert!(seen.insert(*name), "duplicate function name {name}");
+            }
+        }
     }
 }

@@ -1963,7 +1963,7 @@
           <button role="menuitem" onclick={() => { menuOpen = false; exportGeogebra(); }} disabled={!ready || mode === '3d'}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export GeoGebra (.ggb)</button>
           <button role="menuitem" onclick={cycleFace}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>PDF font: {pdfFace === 'custom' ? customFontName : pdfFace[0].toUpperCase() + pdfFace.slice(1)}</button>
           <button role="menuitem" onclick={() => fontInput?.click()}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Choose PDF font file (.ttf)…</button>
-          <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Functions &amp; equations…</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>
           <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
           <hr />
           {#if mode === '3d'}
@@ -2022,7 +2022,7 @@
   {#if referenceOpen}
     <aside class="reference glass" aria-label="Functions and equations" out:glide={{ y: -8, duration: 200 }}>
       <header>
-        <strong>Functions &amp; equations</strong>
+        <strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions &amp; equations</strong>
         <button class="report-close" aria-label="Close" onclick={() => (referenceOpen = false)}>×</button>
       </header>
       <section class="ref-intro">

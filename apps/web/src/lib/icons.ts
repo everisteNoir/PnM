@@ -60,6 +60,7 @@ export const ICONS: Record<string, string> = {
   axes: '<path d="M4 12h16M12 20V4M17.5 8.5L20 12l-2.5 3.5"/>',
   trash: '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7"/>',
   file: '<path d="M7 3.5h7l4 4V20.5H7z"/><path d="M14 3.5V8h4"/>',
+  docs: '<path d="M6.5 3.5h8l3.5 3.5v13.5h-11.5z"/><path d="M14.5 3.5V7H18"/><path d="M9 11.5h6M9 14.5h6M9 17.5h3.5"/>',
   open: '<path d="M3.5 7.5h6l2 2.5h9v8.5h-17z"/>',
   save: '<path d="M5 4.5h11l3 3V19.5H5z"/><path d="M8 4.5v5h7v-5M8 19.5v-6h8v6"/>',
   export: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/>',

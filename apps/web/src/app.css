@@ -393,3 +393,6 @@ html, body { overscroll-behavior: none; }
 .reference .ref-consts { margin: 8px 0 0; color: rgba(255,255,255,.65); }
 
 @keyframes fade-up { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+
+.reference .ref-title { display: inline-flex; align-items: center; gap: 8px; }
+.reference .ref-title svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
