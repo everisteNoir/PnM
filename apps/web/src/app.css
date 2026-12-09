@@ -310,9 +310,9 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .space3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; display: none; cursor: grab; touch-action: none; }
 .space3d.visible { display: block; }
 .space3d:active { cursor: grabbing; }
-.mode-3d .geometry-canvas, .mode-3d .dock, .mode-3d .hint, .mode-3d .zoom-pill, .mode-3d .present { display: none; }
+.mode-3d .geometry-canvas, .mode-3d .hint, .mode-3d .zoom-pill, .mode-3d .present { display: none; }
 .mode-toggle { font: 650 12px/1 system-ui, sans-serif; min-width: 40px; }
-.view3d-bar { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; }
+.view3d-bar { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; }
 .view3d-bar .count { color: rgba(255,255,255,.55); font-size: 11.5px; padding-left: 4px; }
 .params { position: absolute; left: 16px; top: 76px; z-index: 6; width: 250px; max-height: 40vh; overflow: auto; padding: 10px 12px; border-radius: 16px; display: grid; gap: 8px; }
 .params label { display: grid; grid-template-columns: 38px 1fr 62px; align-items: center; gap: 8px; font-size: 12px; }

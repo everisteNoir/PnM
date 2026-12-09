@@ -45,6 +45,8 @@ export class Viewer3D {
   private born = new Map<number, number>();
   private readonly disposers: Array<() => void> = [];
   handler: PointerHandler | null = null;
+  /** On-screen cue for point dragging: the horizontal plane it slides in, or the vertical axis it moves along. */
+  private guide: { kind: 'plane' | 'axis'; at: Vec3 } | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -122,6 +124,7 @@ export class Viewer3D {
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
   setSelected(id: number | null): void { if (id !== this.selected) { this.selected = id; this.kick(); } }
   setHover(id: number | null): void { if (id !== this.hover) { this.hover = id; this.kick(); } }
+  setGuide(guide: { kind: 'plane' | 'axis'; at: Vec3 } | null): void { this.guide = guide; this.kick(); }
   setSpin(on: boolean): void { this.spin = on; this.kick(); }
   togglePerspective(): boolean { this.camera.perspective = !this.camera.perspective; this.kick(); return this.camera.perspective; }
   reset(): void { this.camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: this.camera.perspective }; this.spin = false; this.kick(); }
@@ -149,6 +152,21 @@ export class Viewer3D {
       if (Math.abs(ex) + Math.abs(ey) < 1e-4) break;
     }
     return Number.isFinite(x) && Number.isFinite(y) && Math.hypot(x, y) < this.extent * 60 ? { x, y, z: z0 } : null;
+  }
+
+  /** The height z at which the point above `(x, y)` appears under the screen position (vertical drag). */
+  solveZ(px: number, py: number, x: number, y: number, z0: number): number | null {
+    let z = z0;
+    for (let i = 0; i < 10; i++) {
+      const c = this.project({ x, y, z }), d = this.project({ x, y, z: z + 1e-3 });
+      if (!c || !d) return null;
+      const slope = (d.y - c.y) / 1e-3;
+      if (Math.abs(slope) < 1e-6) return null;
+      const step = (py - c.y) / slope;
+      z += step;
+      if (Math.abs(step) < 1e-6) break;
+    }
+    return Number.isFinite(z) && Math.abs(z) < this.extent * 60 ? z : null;
   }
 
   /** The live object nearest the screen position: points win over curves and faces. */
@@ -278,6 +296,7 @@ export class Viewer3D {
     for (const [id, t0] of this.born) if (now - t0 > BORN_MS) this.born.delete(id);
     this.drawGround(ctx);
     this.drawAxes(ctx);
+    this.drawGuide(ctx);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     this.forEachDrawable((d) => {
@@ -345,6 +364,48 @@ export class Viewer3D {
       }
     }
     ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawGuide(ctx: CanvasRenderingContext2D): void {
+    const g = this.guide;
+    if (!g) return;
+    ctx.save();
+    if (g.kind === 'plane') {
+      const h = this.extent * 0.7;
+      const corners = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([a, b]) => this.project({ x: g.at.x + a, y: g.at.y + b, z: g.at.z }));
+      if (corners.every(Boolean)) {
+        ctx.beginPath();
+        corners.forEach((p, i) => (i === 0 ? ctx.moveTo(p!.x, p!.y) : ctx.lineTo(p!.x, p!.y)));
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(120,190,255,.10)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(150,205,255,.6)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(170,215,255,.85)';
+        ctx.font = '11px system-ui, sans-serif';
+        ctx.fillText(`plane z = ${Math.round(g.at.z * 100) / 100}`, corners[2]!.x - 70, corners[2]!.y + 14);
+      }
+    } else {
+      const a = this.project({ x: g.at.x, y: g.at.y, z: g.at.z - this.extent * 1.4 });
+      const b = this.project({ x: g.at.x, y: g.at.y, z: g.at.z + this.extent * 1.4 });
+      if (a && b) {
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = 'rgba(255,200,120,.85)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255,215,150,.95)';
+        ctx.font = '11px system-ui, sans-serif';
+        ctx.fillText(`Oz · z = ${Math.round(g.at.z * 100) / 100}`, b.x + 6, b.y + 4);
+      }
+    }
     ctx.restore();
   }
 

@@ -109,7 +109,23 @@
   function changed(text?: string): void { sync(); onchange(); if (text) say(text); }
   function fail(error: unknown): void { say(error instanceof Error ? error.message : String(error)); }
 
+  /** The shared dock's tool ids and what they do in space. */
+  const FROM_DOCK: Record<string, string> = {
+    select: 'select', point: 'point', midpoint: 'midpoint', intersection: 'intersect', line: 'line', segment: 'segment', ray: 'ray',
+    perpendicular: 'perp_line', parallel: 'parallel_line', circle: 'sphere', circle_three: 'circle', polygon: 'polygon',
+    plane: 'plane', perp_plane: 'perp_plane', parallel_plane: 'parallel_plane', cube: 'cube', pyramid: 'pyramid', prism: 'prism',
+  };
+
+  /** Called by the dock; returns the prompt to show. */
+  export function useTool(dockId: string): string {
+    const mapped = FROM_DOCK[dockId];
+    if (!mapped) { selectTool('select'); return dockId === 'function' ? 'Function graphs are 2D: switch back to 2D to plot one' : 'This tool is not available in 3D yet'; }
+    selectTool(mapped);
+    return message;
+  }
+
   function selectTool(id: string): void {
+    disarm();
     tool = id;
     picked = [];
     const t = TOOLS.find((x) => x.id === id)!;
@@ -223,19 +239,29 @@
   }
 
   // --- dragging free points ---
-  let drag: { id: number; z: number; lastY: number } | null = null;
+  // One press drags a point in the plane parallel to Oxy (z kept). Clicking an already selected
+  // point arms Oz mode: the next drag moves it up and down along the vertical axis.
+  let drag: { id: number; mode: 'xy' | 'z'; z: number; moved: boolean; wasSelected: boolean; lastY: number } | null = null;
+  let zArmed: number | null = null;
+
+  function disarm(): void {
+    if (zArmed !== null) { zArmed = null; viewer?.setGuide(null); }
+  }
 
   function onDown(e: PointerEvent, x: number, y: number): boolean {
     if (!viewer || !engine || tool !== 'select') return false;
     const id = hit(x, y);
+    const wasSelected = id !== null && id === selected;
+    if (id !== zArmed) disarm();
     selected = id;
     viewer.setSelected(id);
     if (id === null) return false;
     if (free.has(id)) {
       const p = pointPosition(id);
       if (!p) return true;
-      engine.solid_checkpoint();
-      drag = { id, z: p.z, lastY: y };
+      const mode = zArmed === id || e.shiftKey ? 'z' : 'xy';
+      drag = { id, mode, z: p.z, moved: false, wasSelected, lastY: y };
+      viewer.setGuide(mode === 'z' ? { kind: 'axis', at: p } : { kind: 'plane', at: p });
     }
     return true;
   }
@@ -250,13 +276,17 @@
     if (!viewer || !engine) return;
     if (!drag) { viewer.setHover(hit(x, y)); return; }
     try {
-      if (e.shiftKey) {
-        const dz = -(y - drag.lastY) * viewer.unitsPerPixel / Math.max(0.35, Math.cos(viewer.pitch));
-        const p = pointPosition(drag.id);
-        if (p) { drag.z = round(p.z + dz); engine.move_solid_point(drag.id, p.x, p.y, drag.z); }
+      const p = pointPosition(drag.id);
+      if (!p) return;
+      if (!drag.moved) { engine.solid_checkpoint(); drag.moved = true; }
+      if (drag.mode === 'z' || e.shiftKey) {
+        const z = viewer.solveZ(x, y, p.x, p.y, p.z);
+        if (z !== null) engine.move_solid_point(drag.id, p.x, p.y, round(z));
+        viewer.setGuide({ kind: 'axis', at: { x: p.x, y: p.y, z: z ?? p.z } });
       } else {
         const world = viewer.unproject(x, y, drag.z);
         if (world) engine.move_solid_point(drag.id, round(world.x), round(world.y), drag.z);
+        viewer.setGuide({ kind: 'plane', at: { x: p.x, y: p.y, z: drag.z } });
       }
       drag.lastY = y;
       sync();
@@ -264,17 +294,28 @@
   }
 
   function onUp(): void {
-    if (drag) { drag = null; onchange(); }
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (d.moved) { onchange(); }
+    if (!d.moved && d.wasSelected && free.has(d.id) && d.mode === 'xy') {
+      // A second click on the same point: switch to dragging along Oz.
+      zArmed = d.id;
+      const p = pointPosition(d.id);
+      if (p) viewer?.setGuide({ kind: 'axis', at: p });
+      say('Oz mode: drag the point up or down · Esc to leave');
+      return;
+    }
+    if (zArmed === d.id) { const p = pointPosition(d.id); if (p) viewer?.setGuide({ kind: 'axis', at: p }); }
+    else viewer?.setGuide(null);
   }
 
   function onKey(e: KeyboardEvent): void {
     const target = e.target as HTMLElement | null;
     if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
-    if (e.key === 'Escape') { picked = []; waitingForTop = false; selected = null; viewer?.setSelected(null); sync(); say('Cancelled'); }
+    if (e.key === 'Escape') { disarm(); drag = null; picked = []; waitingForTop = false; selected = null; viewer?.setSelected(null); sync(); say('Cancelled'); }
     else if (e.key === 'Enter' && current.variable) { e.preventDefault(); finishVariable(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected !== null) { e.preventDefault(); removeSelected(); }
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopPropagation(); e.shiftKey ? redo() : undo(); }
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
   }
 
   function removeSelected(): void {
@@ -307,11 +348,6 @@
 <canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view"></canvas>
 
 {#if visible}
-  <nav class="tools3d glass" aria-label="3D tools">
-    {#each TOOLS as t}
-      <button class="pbtn" class:on={tool === t.id} title={t.title} onclick={() => selectTool(t.id)}>{t.label}</button>
-    {/each}
-  </nav>
   <div class="view3d-bar glass" aria-label="3D view controls">
     <button class="pbtn" disabled={!canUndo} onclick={undo}>Undo</button>
     <button class="pbtn" disabled={!canRedo} onclick={redo}>Redo</button>

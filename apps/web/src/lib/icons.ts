@@ -59,3 +59,20 @@ export const ICONS: Record<string, string> = {
   magnet: '<path d="M6 4v8a6 6 0 0012 0V4h-4v8a2 2 0 01-4 0V4z"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
 };
+
+/** 3D variants of the dock icons: the 2D drawing plus a small x/y/z corner, or a bespoke solid. */
+const corner = '<path d="M3 21v-5M3 21h5M3 21l3.2-2.4" opacity=".45"/>';
+const plain3d = ['point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'parallel', 'polygon', 'select'];
+export const ICONS3D: Record<string, string> = {
+  ...Object.fromEntries(plain3d.map((id) => [id, ICONS[id] + (id === 'select' ? '' : corner)])),
+  // The 2D "circle" becomes a sphere, "circle through 3 points" a circle seen in perspective.
+  circle: `<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3" opacity=".6"/><path d="M12 4v16" opacity=".35"/>${dot(12, 12, 1.5)}`,
+  circle_three: `<ellipse cx="12" cy="12" rx="9" ry="4.5"/>${dot(4, 13, 1.6)}${dot(15, 16, 1.6)}${dot(17, 8.4, 1.6)}`,
+  perpendicular: '<path d="M3 17l7-4h11l-7 4z" stroke-linejoin="round"/><path d="M12 15V3M12 8.5h3.5" stroke-linejoin="round"/>',
+  plane: '<path d="M3 16l6-9h12l-6 9z" stroke-linejoin="round"/>' + `${dot(3, 16, 1.5)}${dot(9, 7, 1.5)}${dot(15, 16, 1.5)}`,
+  perp_plane: '<path d="M4 17l6-4h10l-6 4z" stroke-linejoin="round"/><path d="M12 15.5V3M12 8h3.5"/>' + dot(12, 3, 1.5),
+  parallel_plane: '<path d="M3 11l6-4h12l-6 4z" stroke-linejoin="round"/><path d="M3 19l6-4h12l-6 4z" stroke-linejoin="round"/>',
+  cube: '<path d="M4 8l8-4 8 4v9l-8 4-8-4z" stroke-linejoin="round"/><path d="M4 8l8 4 8-4M12 12v9" stroke-linejoin="round" opacity=".6"/>',
+  pyramid: '<path d="M3 17l9 4 9-4-9-3z M12 3L3 17M12 3l9 14M12 3v18" stroke-linejoin="round"/>',
+  prism: '<path d="M4 9l8-4 8 4M4 9v8l8 4 8-4V9M12 13v8M4 9l8 4 8-4" stroke-linejoin="round"/>',
+};

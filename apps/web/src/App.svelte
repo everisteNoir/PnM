@@ -4,7 +4,7 @@
   import type { SpaceData } from './lib/viewer3d';
   import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
-  import { ICONS } from './lib/icons';
+  import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
   import { readGeogebraXml } from './lib/ggb';
   import { pngFromSvg } from './lib/png';
@@ -70,7 +70,21 @@
     { id: 'constrain_parallel', label: 'Parallel segments', shortcut: '5' },
     { id: 'constrain_perpendicular', label: 'Perpendicular segments', shortcut: '6' },
     { id: 'constrain_equal', label: 'Equal length', shortcut: '7' },
+    // 3D only
+    { id: 'plane', label: 'Plane through 3 points', shortcut: '=' },
+    { id: 'perp_plane', label: 'Plane perpendicular to a direction', shortcut: ',' },
+    { id: 'parallel_plane', label: 'Plane parallel to a plane', shortcut: '.' },
+    { id: 'cube', label: 'Cube', shortcut: '/' },
+    { id: 'pyramid', label: 'Pyramid', shortcut: ';' },
+    { id: 'prism', label: 'Prism', shortcut: "'" },
   ];
+  /** Tools that exist only in the 3D view, and the 2D tools that have a 3D behaviour. */
+  const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'];
+  const IN_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'perpendicular', 'parallel', 'circle', 'circle_three', 'polygon', 'function', ...SPACE_ONLY]);
+  const LABELS_3D: Record<string, string> = {
+    intersection: 'Intersect (line, plane, sphere)', perpendicular: 'Line perpendicular to a plane', parallel: 'Line parallel to a line',
+    circle: 'Sphere (centre, point)', circle_three: 'Circle through 3 points', polygon: 'Polygon', select: 'Select / move point',
+  };
   // GeoGebra-style families: one dock button per family, the others live in its flyout.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select', 'pan'] },
@@ -82,12 +96,20 @@
     { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'rotate', 'translate', 'dilate'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola'] },
+    { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
   ];
-  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', transforms: 'reflect', constraints: 'constrain_horizontal' };
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal' };
   let openGroup: string | null = null;
   let menuOpen = false;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
+  /** The dock for the current view: 3D hides what has no 3D behaviour, 2D hides the solids. */
+  $: groups = TOOL_GROUPS
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (mode === '3d' ? IN_3D.has(id) : !SPACE_ONLY.includes(id))) }))
+    .filter((group) => group.tools.length > 0);
+  const shownTool = (group: { id: string; tools: DockItem[] }) => (group.tools.includes(groupTool[group.id]) ? groupTool[group.id] : group.tools[0]);
+  const labelOf = (id: DockItem, view: string) => (view === '3d' ? LABELS_3D[id] ?? toolMeta(id).label : toolMeta(id).label);
+  const iconOf = (id: DockItem, view: string) => (view === '3d' && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
   const groupOf = (id: DockItem) => TOOL_GROUPS.find((group) => group.tools.includes(id))!;
   const isActive = (id: DockItem) => (id === 'pan' ? panMode : tool === id && !panMode);
   $: activeGroupId = groupOf(panMode ? 'pan' : tool).id;
@@ -201,6 +223,12 @@
         else if (key === 'y') { event.preventDefault(); redo(); }
         else if (key === 's') { event.preventDefault(); saveProject(); }
         else if (key === 'a') { event.preventDefault(); selectAll(); }
+        return;
+      }
+      if (mode === '3d') {
+        if (key === 'escape') { openGroup = null; menuOpen = false; return; }
+        const item = TOOL_META.find((entry) => entry.shortcut.toLowerCase() === key);
+        if (item && !event.shiftKey && IN_3D.has(item.id) && item.id !== 'function') { event.preventDefault(); setTool(item.id as Tool); }
         return;
       }
       if (key === 'escape') {
@@ -454,10 +482,12 @@
   function setMode(next: '2d' | '3d'): void {
     if (next === '3d') {
       mode = '3d';
+      setTool('select');
       refreshSpace();
       status = spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
     } else {
       mode = '2d';
+      setTool('select');
       status = 'Back to the 2D construction';
       kick();
     }
@@ -848,6 +878,14 @@
   }
 
   function setTool(next: Tool): void {
+    if (mode === '3d') {
+      tool = next;
+      groupTool = { ...groupTool, [groupOf(next).id]: next };
+      openGroup = null;
+      panMode = false;
+      status = space3d?.useTool(next) ?? '';
+      return;
+    }
     tool = next;
     groupTool = { ...groupTool, [groupOf(next).id]: next };
     openGroup = null;
@@ -1677,26 +1715,26 @@
   {/if}
 
   <nav class="dock glass" aria-label="Construction tools">
-    {#each TOOL_GROUPS as group (group.id)}
-      {@const current = toolMeta(groupTool[group.id])}
+    {#each groups as group (group.id)}
+      {@const current = toolMeta(shownTool(group))}
       <div class="tool-group" class:open={openGroup === group.id} class:multi={group.tools.length > 1}>
         <button
           class:active={activeGroupId === group.id}
           class="dock-button"
-          aria-label={current.label}
+          aria-label={labelOf(current.id, mode)}
           aria-pressed={activeGroupId === group.id}
-          data-tip={`${current.label} · ${current.shortcut}`}
+          data-tip={`${labelOf(current.id, mode)} · ${current.shortcut}`}
           onclick={() => dockClick(group)}
           oncontextmenu={(event) => { if (group.tools.length > 1) { event.preventDefault(); openGroup = openGroup === group.id ? null : group.id; } }}
         >
-          <svg viewBox="0 0 24 24">{@html ICONS[current.id]}</svg>
+          <svg viewBox="0 0 24 24">{@html iconOf(current.id, mode)}</svg>
         </button>
         {#if openGroup === group.id}
           <div class="flyout glass" role="menu" aria-label={group.label}>
             {#each group.tools as id (id)}
               {@const item = toolMeta(id)}
               <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>
-                <svg viewBox="0 0 24 24">{@html ICONS[id]}</svg><span>{item.label}</span><kbd>{item.shortcut}</kbd>
+                <svg viewBox="0 0 24 24">{@html iconOf(id, mode)}</svg><span>{labelOf(id, mode)}</span><kbd>{item.shortcut}</kbd>
               </button>
             {/each}
           </div>

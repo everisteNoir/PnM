@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- The 3D view shares the 2D toolbar (same groups, icons and shortcuts; tools without a 3D behaviour are hidden and a Space group adds planes and solids). Points move in the Oxy-parallel plane on a drag; clicking a selected point again switches to dragging along Oz, with an on-screen plane or axis guide.
 - Conics, continued: hyperbolas draw and accept points on both branches, touching curves are found as intersections, conics through five points and conics given by an equation (also imported from `.ggb` `Conic[...]` commands and conic matrices), more formula functions (asec, acsc, acot, sech, csch, coth, fact). The toolbar groups are reordered with the function graph last.
 - 3D construction like the 2D tools: live 3D points, lines, planes, spheres, circles, polygons, pyramids, prisms, cubes and their intersections, dragging, undo/redo, hiding, deleting, draw-in animation, SVG and PNG export of the 3D view (see `docs/3D_PROTOTYPE.md`).
 - Conics: ellipse and hyperbola (two foci and a point), parabola (focus and directrix) with draw-in animation, points that slide on them, tangent at a point, line, conic and circle intersections (up to four points), export to every format, and three constraints that keep a free point on a conic.
