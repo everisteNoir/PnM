@@ -159,6 +159,15 @@ impl PnmEngine {
             .collect()
     }
 
+    /// Flat `[object, parent, object, parent, ...]`: what each object is built from.
+    pub fn dependency_pairs(&self) -> Vec<u32> {
+        self.construction
+            .dependency_pairs()
+            .into_iter()
+            .flat_map(|(object, parent)| [object.0, parent.0])
+            .collect()
+    }
+
     /// IDs of every object that would be deleted together with `id`
     /// (its direct and indirect dependants), excluding `id` itself.
     pub fn descendants_of(&self, id: u32) -> Vec<u32> {

@@ -51,6 +51,8 @@ export const ICONS: Record<string, string> = {
   constrain_perpendicular: '<path d="M4 20h16M12 20V5M12 15h5v5"/>',
   constrain_equal: '<path d="M4 9h16M4 15h16"/><path d="M4 5v8M20 11v8" opacity=".5"/>',
   hide: '<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/>',
+  eye: '<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/>',
+  eyeOff: '<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" opacity=".45"/><path d="M4.5 19.5l15-15"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h9.5a6 6 0 010 12H11"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9h-9.5a6 6 0 000 12H13"/>',
   menu: '<path d="M4 8h16M4 16h16"/>',

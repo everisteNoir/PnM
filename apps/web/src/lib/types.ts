@@ -268,6 +268,7 @@ export interface PnmEngine {
   parents_of(id: number): Uint32Array;
   children_of(id: number): Uint32Array;
   descendants_of(id: number): Uint32Array;
+  dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
   begin_action(): void;

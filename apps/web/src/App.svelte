@@ -1,5 +1,7 @@
 <script lang="ts">
   import { glide } from './lib/motion';
+  import { flip } from 'svelte/animate';
+  import { groupObjects, parentMap, isFunctionObject, GROUP_MODES, type GroupMode } from './lib/objectGroups';
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
@@ -1803,6 +1805,48 @@
     showInspector = !showInspector;
   }
 
+  // --- Objects list: grouping modes and the function list ---
+  function savedGroupMode(): GroupMode {
+    try {
+      const saved = window.localStorage.getItem('pnm-object-group');
+      return GROUP_MODES.some((m) => m.id === saved) ? (saved as GroupMode) : 'type';
+    } catch { return 'type'; }
+  }
+  let groupMode: GroupMode = savedGroupMode();
+  let collapsedGroups = new Set<string>();
+  let functionDockHeight = 0;
+  function setGroupMode(mode: GroupMode): void {
+    groupMode = mode;
+    try { window.localStorage.setItem('pnm-object-group', mode); } catch { /* Storage may be unavailable. */ }
+  }
+  function toggleGroup(key: string): void {
+    const next = new Set(collapsedGroups);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    collapsedGroups = next;
+  }
+  function parentsFor(_snapshot: unknown, mode: GroupMode): Map<number, number[]> {
+    return mode === 'dependency' && engine ? parentMap(engine.dependency_pairs()) : new Map<number, number[]>();
+  }
+  function formulaOf(object: GeometryObject): string {
+    if (object.kind.type === 'function') return `y = ${object.kind.data.expression}`;
+    return object.kind.type === 'implicit' ? object.kind.data.expression : '';
+  }
+  $: objectParents = parentsFor(snapshot, groupMode);
+  $: objectGroups = groupObjects(snapshot.objects, groupMode, objectParents);
+  $: functionObjects = snapshot.objects.filter(isFunctionObject);
+  function deleteById(id: number): void {
+    if (!engine) return;
+    try {
+      captureGhost(withDescendants([id]));
+      engine.delete_object(id);
+      if (selectedId === id) selectedId = null;
+      status = `Deleted object #${id} and its dependants`;
+      refresh();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
   function objectTitle(object: GeometryObject): string {
     if (object.label) return object.label;
     switch (object.kind.type) {
@@ -1994,7 +2038,7 @@
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
-  <div class="zoom-pill glass" aria-label="View controls">
+  <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 12}px)` : null}>
     <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}>−</button>
     <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
     <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}>+</button>
@@ -2173,23 +2217,68 @@
     {/if}
   </nav>
 
+  {#if tool === 'function'}
+    <aside class="function-dock glass" aria-label="Functions" bind:clientHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
+      <header><strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions</strong><span class="count-pill">{functionObjects.length}</span></header>
+      {#if functionObjects.length === 0}
+        <p class="function-empty">Type a formula in the bar and press Enter.</p>
+      {:else}
+        <ul>
+          {#each functionObjects as object (object.id)}
+            <li class:selected={selectedId === object.id} class:dim={object.hidden} animate:flip={{ duration: 220 }} in:glide={{ y: 6, duration: 200 }} out:glide={{ y: 0, duration: 150 }}>
+              <button class="function-pick" onclick={() => { selectedId = object.id; redraw(); }}>
+                <i style:background={object.style?.color ?? '#fff'}></i>
+                <span><b>{object.label ?? `#${object.id}`}</b><small>{formulaOf(object)}</small></span>
+              </button>
+              <button class="row-action" aria-label={object.hidden ? 'Show' : 'Hide'} aria-pressed={!object.hidden} data-tip={object.hidden ? 'Show' : 'Hide'} onclick={() => setVisible([object.id], !!object.hidden)}><svg viewBox="0 0 24 24">{@html object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
+              <button class="row-action danger" aria-label="Delete" data-tip="Delete" onclick={() => deleteById(object.id)}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </aside>
+  {/if}
+
   <aside class:inspector-open={showInspector} class="inspector glass" aria-hidden={!showInspector}>
-    <section class="inspector-section">
+    {#if tool !== 'function'}
+    <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
       <div class="panel-heading"><strong>Objects</strong><span class="count-pill">{snapshot.objects.length}</span></div>
+      <div class="group-switch" role="tablist" aria-label="Group objects by">
+        {#each GROUP_MODES as mode (mode.id)}
+          <button role="tab" class:on={groupMode === mode.id} aria-selected={groupMode === mode.id} data-tip={mode.hint} onclick={() => setGroupMode(mode.id)}>{mode.label}</button>
+        {/each}
+      </div>
       <div class="object-list">
         {#if snapshot.objects.length === 0}
           <div class="empty-list">Nothing yet — press <kbd>P</kbd> and click the canvas.</div>
         {:else}
-          {#each snapshot.objects as object (object.id)}
-            <button class:selected={selectedId === object.id} class="object-row" onclick={() => { selectedId = object.id; redraw(); }}>
-              <span class="object-dot">{objectSymbol(object)}</span>
-              <span class="object-label">{objectTitle(object)}</span>
-              <span class="object-id">#{object.id}</span>
-            </button>
+          {#each objectGroups as group (group.key)}
+            <div class="object-group">
+              {#if group.title}
+                <button class="group-head" class:closed={collapsedGroups.has(group.key)} aria-expanded={!collapsedGroups.has(group.key)} onclick={() => toggleGroup(group.key)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+                  <span>{group.title}</span><em>{group.rows.length}</em>
+                </button>
+              {/if}
+              <div class="group-body" class:closed={collapsedGroups.has(group.key)}>
+                <div class="group-inner">
+                  {#each group.rows as row (row.object.id)}
+                    <div class="object-row" class:selected={selectedId === row.object.id} class:dim={row.object.hidden} role="button" tabindex="0" style:padding-left="{9 + row.depth * 14}px" animate:flip={{ duration: 220 }} in:glide={{ y: 4, duration: 180 }} out:glide={{ y: 0, duration: 140 }}
+                      onclick={() => { selectedId = row.object.id; redraw(); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedId = row.object.id; redraw(); } }}>
+                      <span class="object-dot" style:color={row.object.style?.color}>{objectSymbol(row.object)}</span>
+                      <span class="object-text"><span class="object-label">{objectTitle(row.object)}</span><small>{objectDetails(row.object)}</small></span>
+                      <button class="row-action" aria-label={row.object.hidden ? 'Show object' : 'Hide object'} aria-pressed={!row.object.hidden} data-tip={row.object.hidden ? 'Show' : 'Hide'} onclick={(e) => { e.stopPropagation(); setVisible([row.object.id], !!row.object.hidden); }}><svg viewBox="0 0 24 24">{@html row.object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
+                      <button class="row-action danger" aria-label="Delete object" data-tip="Delete" onclick={(e) => { e.stopPropagation(); deleteById(row.object.id); }}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            </div>
           {/each}
         {/if}
       </div>
     </section>
+    {/if}
 
     {#if snapshot.constraints?.length || solveReport}
       <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>

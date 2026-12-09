@@ -1542,6 +1542,15 @@ impl Construction {
         Ok(out)
     }
 
+    /// Every `(object, parent)` pair: each object with the objects it is defined from, in
+    /// object order. Lets a view draw the construction as a tree.
+    pub fn dependency_pairs(&self) -> Vec<(ObjectId, ObjectId)> {
+        self.objects
+            .iter()
+            .flat_map(|o| o.kind.dependencies().into_iter().map(move |p| (o.id, p)))
+            .collect()
+    }
+
     /// Graph of `y = f(x)`. The expression is parsed and checked now.
     pub fn add_function(&mut self, expression: &str) -> Result<ObjectId, GeometryError> {
         let (scope, _) = self.expr_context(None);
@@ -4256,5 +4265,16 @@ y"
             .unwrap()
             .is_empty());
         assert!(c.add_formula("x^2 + y^2 = q").is_err());
+    }
+
+    #[test]
+    fn dependency_pairs_list_each_parent_of_each_object() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let mid = c.add_midpoint(a, b).unwrap();
+        let pairs = c.dependency_pairs();
+        assert_eq!(pairs, vec![(line, a), (line, b), (mid, a), (mid, b)]);
     }
 }
