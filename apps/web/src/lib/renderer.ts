@@ -226,9 +226,10 @@ function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radi
     g.fillStyle = gradient;
     g.fillRect(0, 0, 64, 64);
   }
-  context.globalAlpha = alpha;
+  const outer = context.globalAlpha; // keep any fade the caller set
+  context.globalAlpha = outer * alpha;
   context.drawImage(glowSprite, x - radius, y - radius, radius * 2, radius * 2);
-  context.globalAlpha = 1;
+  context.globalAlpha = outer;
 }
 
 const WHITE = '255,255,255';
