@@ -472,6 +472,10 @@
   let mode: '2d' | '3d' = '2d';
   let space3d: Space3D | undefined;
   let spaceItems = 0;
+  let zoom3d = 1;
+  let perspective3d = true;
+  let showHidden3d = false;
+  let workZ3d = 0;
 
   function refreshSpace(): void {
     if (!engine) return;
@@ -1197,6 +1201,7 @@
   }
 
   function zoomBy(factor: number): void {
+    if (mode === '3d') { space3d?.zoomBy(factor); return; }
     const rect = canvas.getBoundingClientRect();
     zoomAt(rect.width / 2, rect.height / 2, factor);
   }
@@ -1207,6 +1212,7 @@
 
   /** Frames every defined point; an empty construction returns to the origin. */
   function fitView(): void {
+    if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
     const points = [...positions.values()];
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
@@ -1350,6 +1356,12 @@
 
   async function exportAs(format: ExportFormat): Promise<void> {
     if (!engine) return;
+    if (mode === '3d') {
+      if (format === 'svg') space3d?.exportSvg();
+      else if (format === 'png') void space3d?.exportPng();
+      else status = 'PDF and TikZ export are for the 2D view';
+      return;
+    }
     try {
       const name = filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
       const { theme, grid, axes, labels } = PRESETS[exportPreset];
@@ -1556,7 +1568,7 @@
       onwheel={handleWheel}
       onlostpointercapture={finishPointer}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} visible={mode === '3d'} {filename} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -1590,6 +1602,11 @@
           <button role="menuitem" onclick={() => { menuOpen = false; exportAs('png'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PNG</button>
           <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
           <hr />
+          {#if mode === '3d'}
+            <button role="menuitemcheckbox" aria-checked={perspective3d} onclick={() => (perspective3d = !perspective3d)}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg>Perspective view<i class:on={perspective3d}></i></button>
+            <button role="menuitemcheckbox" aria-checked={showHidden3d} onclick={() => (showHidden3d = !showHidden3d)}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg>Show hidden objects<i class:on={showHidden3d}></i></button>
+            <hr />
+          {/if}
           <button role="menuitemcheckbox" aria-checked={gridSnap} onclick={toggleGridSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to grid<kbd>G</kbd><i class:on={gridSnap}></i></button>
           <button role="menuitemcheckbox" aria-checked={objectSnap} onclick={toggleObjectSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to objects<kbd>O</kbd><i class:on={objectSnap}></i></button>
           <hr />
@@ -1598,6 +1615,10 @@
       {/if}
     </div>
     <span class="file-name">{filename.replace(/\.pnm\.json$/i, '')}</span>
+    {#if mode === '3d'}
+      <span class="file-name tag3d">{spaceItems} {spaceItems === 1 ? 'object' : 'objects'}</span>
+      <label class="zchip" data-tip="Height of the plane new points are placed on">z <input type="number" step="0.5" bind:value={workZ3d} aria-label="Work plane height" /></label>
+    {/if}
     <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,.ggb,application/json" onchange={handleFileOpen} />
   </div>
 
@@ -1610,12 +1631,12 @@
 
   <div class="zoom-pill glass" aria-label="View controls">
     <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}>−</button>
-    <span>{Math.round(view.zoom * 100)}%</span>
+    <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
     <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}>+</button>
     <i></i>
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
     <button class:on={showGrid} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
-    <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
+    {#if mode === '2d'}<button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>{/if}
     <button class:on={showAxes} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
   </div>
 

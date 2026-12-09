@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { ICONS } from './lib/icons';
   import { onDestroy, onMount } from 'svelte';
   import { Viewer3D, type SpaceData } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
@@ -10,6 +9,14 @@
   export let filename = 'construction';
   export let onstatus: (text: string) => void = () => {};
   export let onchange: () => void = () => {};
+  /** View switches owned by the shared bars in App. */
+  export let perspective = true;
+  export let showHidden = false;
+  export let workZ = 0;
+  export let count = 0;
+  export let grid = true;
+  export let axes = true;
+  export let onzoom: (zoom: number) => void = () => {};
 
   type Cat = 'point' | 'straight' | 'plane' | 'sphere';
   interface Tool { id: string; label: string; title: string; picks: Cat[]; hints: string[]; variable?: boolean; build: (ids: number[]) => object[]; }
@@ -52,10 +59,6 @@
   let tool = 'select';
   let picked: number[] = [];
   let selected: number | null = null;
-  let perspective = true;
-  let showHidden = false;
-  let workZ = 0;
-  let count = 0;
   let canUndo = false;
   let canRedo = false;
   let first = true;
@@ -67,6 +70,7 @@
   onMount(() => {
     viewer = new Viewer3D(canvas);
     viewer.handler = { down: onDown, move: onMove, up: onUp };
+    viewer.onview = (z) => onzoom(z);
     const key = (e: KeyboardEvent) => { if (visible) onKey(e); };
     window.addEventListener('keydown', key);
     let start: { x: number; y: number; t: number } | null = null;
@@ -340,30 +344,20 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const base = () => filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
-  function exportSvg(): void { if (viewer) { save(new Blob([viewer.toSvg()], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } }
-  async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
+  export function zoomBy(factor: number): void { viewer?.zoomBy(factor); }
+  export function fit(): void { viewer?.reset(); }
+  export function exportSvg(): void { if (viewer) { save(new Blob([viewer.toSvg()], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } }
+  export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
 
   $: if (viewer && visible) { sync(false); viewer.kick(); }
+  $: viewer?.setPerspective(perspective);
+  $: viewer?.setShowHidden(showHidden);
+  $: viewer?.setGround(grid);
+  $: viewer?.setAxes(axes);
 </script>
 
 <canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view"></canvas>
 
 {#if visible}
-  <div class="zoom-pill pill3d glass" aria-label="3D view controls">
-    <button class="icon" aria-label="Reset view" data-tip="Reset view" onclick={() => viewer?.reset()}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
-    <button class="icon" class:on={perspective} aria-label="Perspective or orthographic" data-tip={perspective ? 'Perspective · click for orthographic' : 'Orthographic · click for perspective'} onclick={() => (perspective = viewer?.togglePerspective() ?? perspective)}>{perspective ? 'P' : 'O'}</button>
-    <button class="icon" class:on={showHidden} aria-label="Show hidden objects" aria-pressed={showHidden} data-tip="Show hidden" onclick={() => { showHidden = !showHidden; viewer?.setShowHidden(showHidden); }}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg></button>
-    <i></i>
-    <label class="zfield" data-tip="Height of the plane new points are placed on">z<input type="number" step="0.5" bind:value={workZ} aria-label="Work plane height" /></label>
-    {#if selected !== null}
-      <i></i>
-      <button class="icon" aria-label={selectedHidden ? 'Show selected' : 'Hide selected'} data-tip={selectedHidden ? 'Show selected' : 'Hide selected'} onclick={toggleSelectedHidden}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg></button>
-      <button class="icon" aria-label="Delete selected" data-tip="Delete selected · Del" onclick={removeSelected}>×</button>
-    {/if}
-    <i></i>
-    <button class="icon txt" aria-label="Export SVG" data-tip="Export SVG" onclick={exportSvg}>SVG</button>
-    <button class="icon txt" aria-label="Export PNG" data-tip="Export PNG" onclick={exportPng}>PNG</button>
-    <span class="count" data-tip="Objects">{count}</span>
-  </div>
   {#if message}<p class="hint3d glass" aria-live="polite">{message}</p>{/if}
 {/if}

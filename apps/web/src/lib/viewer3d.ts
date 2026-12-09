@@ -81,8 +81,7 @@ export class Viewer3D {
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      this.camera.zoom = Math.max(0.2, Math.min(8, this.camera.zoom * Math.exp(-e.deltaY * 0.0012)));
-      this.kick();
+      this.zoomBy(Math.exp(-e.deltaY * 0.0012));
     };
     canvas.addEventListener('pointerdown', down);
     canvas.addEventListener('pointermove', move);
@@ -123,6 +122,19 @@ export class Viewer3D {
   }
 
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
+  private ground = true;
+  private axes = true;
+  /** Called whenever the zoom changes, so the shared zoom pill can show it. */
+  onview: (zoom: number) => void = () => {};
+  setGround(on: boolean): void { this.ground = on; this.kick(); }
+  setAxes(on: boolean): void { this.axes = on; this.kick(); }
+  setPerspective(on: boolean): void { this.camera.perspective = on; this.kick(); }
+  get zoom(): number { return this.camera.zoom; }
+  zoomBy(factor: number): void {
+    this.camera.zoom = Math.max(0.2, Math.min(8, this.camera.zoom * factor));
+    this.onview(this.camera.zoom);
+    this.kick();
+  }
   setSelected(id: number | null): void { if (id !== this.selected) { this.selected = id; this.kick(); } }
   setHover(id: number | null): void { if (id !== this.hover) { this.hover = id; this.kick(); } }
   /** Hover picking at most once per frame, however fast the pointer moves. */
@@ -139,7 +151,7 @@ export class Viewer3D {
   setGuide(guide: { kind: 'plane' | 'axis'; at: Vec3 } | null): void { this.guide = guide; this.kick(); }
   setSpin(on: boolean): void { this.spin = on; this.kick(); }
   togglePerspective(): boolean { this.camera.perspective = !this.camera.perspective; this.kick(); return this.camera.perspective; }
-  reset(): void { this.camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: this.camera.perspective }; this.spin = false; this.kick(); }
+  reset(): void { this.camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: this.camera.perspective }; this.spin = false; this.onview(1); this.kick(); }
 
   /** World units per screen pixel on the ground plane near the origin (for drag speeds). */
   get unitsPerPixel(): number {
@@ -318,8 +330,8 @@ export class Viewer3D {
     if (this.spin) this.camera.yaw += Math.min(48, this.last ? now - this.last : 16) * 0.00035;
     this.last = now;
     for (const [id, t0] of this.born) if (now - t0 > BORN_MS) this.born.delete(id);
-    this.drawGround(ctx);
-    this.drawAxes(ctx);
+    if (this.ground) this.drawGround(ctx);
+    if (this.axes) this.drawAxes(ctx);
     this.drawGuide(ctx);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';

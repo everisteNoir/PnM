@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- The bottom-left pill is the same in 2D and 3D (zoom, fit, grid, axes; presentation stays 2D-only). In 3D the perspective switch and show-hidden live in the menu, the object count and work-plane height next to the file name, and exports use the menu. The starry sky has fewer, steady stars with an occasional single pulse.
 - 3D performance: the ground grid is capped at about thirty lines however large the scene, projection constants are computed once per frame, point glows use one cached sprite per colour, hover picking runs once per frame, and the view no longer spins by itself while objects exist. The 3D controls moved into the bottom-left pill shared with 2D. The starry sky is drawn at a quarter of the resolution at 24 fps.
 - The 3D view shares the 2D toolbar (same groups, icons and shortcuts; tools without a 3D behaviour are hidden and a Space group adds planes and solids). Points move in the Oxy-parallel plane on a drag; clicking a selected point again switches to dragging along Oz, with an on-screen plane or axis guide.
 - Conics, continued: hyperbolas draw and accept points on both branches, touching curves are found as intersections, conics through five points and conics given by an equation (also imported from `.ggb` `Conic[...]` commands and conic matrices), more formula functions (asec, acsc, acot, sech, csch, coth, fact). The toolbar groups are reordered with the function graph last.
