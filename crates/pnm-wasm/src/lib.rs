@@ -478,6 +478,11 @@ impl PnmEngine {
         Ok(())
     }
 
+    /// How many steps each undo stack holds: `[2D, 3D]`, so the page can interleave them in time order.
+    pub fn history_depths(&self) -> Vec<u32> {
+        vec![self.history.undo_len() as u32, self.solid_undo.len() as u32]
+    }
+
     pub fn can_undo_solid(&self) -> bool {
         !self.solid_undo.is_empty()
     }

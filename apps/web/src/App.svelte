@@ -296,8 +296,7 @@
       scheduleSave();
       readParameters();
       spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length;
-      canUndo = engine.can_undo();
-      canRedo = engine.can_redo();
+      trackHistory();
       redraw();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -306,6 +305,7 @@
 
   /** Autosave is debounced: serialising the whole construction on every drag event is wasteful. */
   function scheduleSave(): void {
+    trackHistory();
     if (benchmarking) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -1348,28 +1348,72 @@
     try { window.localStorage.setItem('pnm-grid-snap', String(gridSnap)); } catch {}
   }
 
-  function undo(): void {
-    if (mode === '3d') { space3d?.undo(); return; }
+  // One undo timeline for 2D and 3D: the order in which the two engines' stacks grew.
+  let order: ('2d' | '3d')[] = [];
+  let redoOrder: ('2d' | '3d')[] = [];
+  let lastDepths = [0, 0];
+
+  function trackHistory(): void {
     if (!engine) return;
-    const before = snapshot.objects;
-    if (!engine.undo()) return;
-    selectedId = null;
-    anchorId = null;
-    status = 'Undo completed';
-    refresh();
-    animateDiff(before);
+    const now = Array.from(engine.history_depths());
+    if (now[0] < lastDepths[0] || now[1] < lastDepths[1]) order = []; // a document was loaded or a stack was capped
+    else {
+      const grew2 = now[0] - lastDepths[0], grew3 = now[1] - lastDepths[1];
+      if (grew2 + grew3 > 0) redoOrder = [];
+      for (let i = 0; i < grew2; i++) order.push('2d');
+      for (let i = 0; i < grew3; i++) order.push('3d');
+    }
+    lastDepths = now;
+    canUndo = order.length > 0;
+    canRedo = redoOrder.length > 0;
+  }
+
+  function undo(): void {
+    trackHistory();
+    const side = order[order.length - 1];
+    if (!side || !engine) return;
+    lastDepths[side === '2d' ? 0 : 1] -= 1; // expected, so the refresh inside does not read it as a reset
+    if (side === '3d') {
+      space3d?.undo();
+      order.pop(); redoOrder.push('3d');
+    } else {
+      const before = snapshot.objects;
+      if (!engine.undo()) { lastDepths[0] += 1; return; }
+      order.pop(); redoOrder.push('2d');
+      selectedId = null;
+      anchorId = null;
+      status = 'Undo completed';
+      refresh();
+      animateDiff(before);
+      if (mode === '3d') refreshSpace();
+    }
+    lastDepths = Array.from(engine.history_depths());
+    canUndo = order.length > 0;
+    canRedo = redoOrder.length > 0;
   }
 
   function redo(): void {
-    if (mode === '3d') { space3d?.redo(); return; }
-    if (!engine) return;
-    const before = snapshot.objects;
-    if (!engine.redo()) return;
-    selectedId = null;
-    anchorId = null;
-    status = 'Redo completed';
-    refresh();
-    animateDiff(before);
+    trackHistory();
+    const side = redoOrder[redoOrder.length - 1];
+    if (!side || !engine) return;
+    lastDepths[side === '2d' ? 0 : 1] += 1;
+    if (side === '3d') {
+      space3d?.redo();
+      redoOrder.pop(); order.push('3d');
+    } else {
+      const before = snapshot.objects;
+      if (!engine.redo()) { lastDepths[0] -= 1; return; }
+      redoOrder.pop(); order.push('2d');
+      selectedId = null;
+      anchorId = null;
+      status = 'Redo completed';
+      refresh();
+      animateDiff(before);
+      if (mode === '3d') refreshSpace();
+    }
+    lastDepths = Array.from(engine.history_depths());
+    canUndo = order.length > 0;
+    canRedo = redoOrder.length > 0;
   }
 
   function deleteSelected(): void {

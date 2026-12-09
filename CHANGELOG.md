@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- One undo/redo timeline for 2D and 3D: Undo steps back through edits in the order they were made, whichever view they were made in (3D point, then 2D point, and so on).
 - 3D polish and 2D↔3D link: deleted 3D objects fade out, the 3D grid and axes fade and grow when toggled like in 2D, switching 2D/3D cross-fades with the camera swinging in, and the 2D construction (points, lines, circles, conics, polygons) now appears flat on the Oxy plane in the 3D view. Every 2D object can be selected and dragged across the Oxy plane from 3D (a line, circle or polygon moves its free points together) (one undo step, constraints re-solve), and 3D points show in 2D as faint dashed rings with their height. Points deleted in 2D now really fade out (the glow was resetting the fade).
 - The bottom-left pill is the same in 2D and 3D (zoom, fit, grid, axes; presentation stays 2D-only). In 3D the perspective switch and show-hidden live in the menu, the object count and work-plane height next to the file name, and exports use the menu. The starry sky has fewer, steady stars with an occasional single pulse.
 - 3D performance: the ground grid is capped at about thirty lines however large the scene, projection constants are computed once per frame, point glows use one cached sprite per colour, hover picking runs once per frame, and the view no longer spins by itself while objects exist. The 3D controls moved into the bottom-left pill shared with 2D. The starry sky is drawn at a quarter of the resolution at 24 fps.

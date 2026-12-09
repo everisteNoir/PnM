@@ -223,6 +223,7 @@ export interface PnmEngine {
   move_solid_point(id: number, x: number, y: number, z: number): void;
   delete_solid(id: number): Uint32Array;
   set_solid_hidden(id: number, hidden: boolean): void;
+  history_depths(): Uint32Array;
   can_undo_solid(): boolean;
   can_redo_solid(): boolean;
   undo_solid(): boolean;
