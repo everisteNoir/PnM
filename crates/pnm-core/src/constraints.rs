@@ -1,7 +1,8 @@
 #![allow(clippy::needless_range_loop)]
 //! A small, deterministic geometric constraint solver.
 //!
-//! Constraints act on **free points** only. Solving moves those points (Levenberg–Marquardt with
+//! Constraints name points, which may be free or derived (a midpoint, an intersection, a point on a
+//! curve...). Solving moves the **free points** they depend on (Levenberg–Marquardt with
 //! central finite differences, fixed iteration limits, no randomness) to the nearest configuration
 //! that satisfies every constraint, and then *explains* the outcome from the rank of the Jacobian:
 //!
@@ -15,7 +16,8 @@
 
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Most constraints in one document.
 pub const MAX_CONSTRAINTS: usize = 2_000;
@@ -85,6 +87,11 @@ pub enum Constraint {
         a: ObjectId,
         b: ObjectId,
     },
+    /// `point` lies on the conic through the five points `through`.
+    OnConic5 {
+        point: ObjectId,
+        through: [ObjectId; 5],
+    },
 }
 
 impl Constraint {
@@ -112,6 +119,11 @@ impl Constraint {
                 through,
             } => vec![*point, *f1, *f2, *through],
             Self::OnParabola { point, focus, a, b } => vec![*point, *focus, *a, *b],
+            Self::OnConic5 { point, through } => {
+                let mut all = vec![*point];
+                all.extend(through);
+                all
+            }
         }
     }
 
@@ -134,13 +146,14 @@ impl Constraint {
             Self::OnParabola { point, focus, .. } => {
                 format!("P{point} on the parabola with focus P{focus}")
             }
+            Self::OnConic5 { point, .. } => format!("P{point} on the five-point conic"),
         }
     }
 
     pub fn validate(&self, construction: &Construction) -> Result<(), GeometryError> {
         for id in self.points() {
             match construction.get(id).map(|o| &o.kind) {
-                Some(ObjectKind::Point { .. }) => {}
+                Some(kind) if kind.is_point() => {}
                 Some(_) => return Err(GeometryError::ExpectedPoint(id)),
                 None => return Err(GeometryError::UnknownObject(id)),
             }
@@ -158,7 +171,7 @@ impl Constraint {
             Self::Parallel { .. } | Self::Perpendicular { .. } | Self::EqualLength { .. } => {
                 pts[0] != pts[1] && pts[2] != pts[3] && !(pts[0] == pts[2] && pts[1] == pts[3])
             }
-            Self::OnParabola { .. } => distinct(&pts),
+            Self::OnParabola { .. } | Self::OnConic5 { .. } => distinct(&pts),
             Self::OnEllipse {
                 f1,
                 f2,
@@ -234,6 +247,13 @@ impl Constraint {
                     ((p - at(*a)).x * d.y - (p - at(*a)).y * d.x).abs() / d.length().max(1e-12);
                 out.push(to_focus - to_line);
             }
+            Self::OnConic5 { point, through } => {
+                let corners: Vec<Vec2> = through.iter().map(|id| at(*id)).collect();
+                out.push(
+                    crate::conic::Conic::through_points(&corners)
+                        .map_or(1.0, |conic| conic.value(at(*point))),
+                );
+            }
         }
     }
 }
@@ -269,14 +289,14 @@ pub struct SolveReport {
 /// Solves the construction's constraints and moves points accordingly. The construction is left
 /// untouched when the system is inconsistent.
 pub fn solve(construction: &mut Construction) -> SolveReport {
-    let mut ids: Vec<ObjectId> = construction
+    let mut named: Vec<ObjectId> = construction
         .constraints
         .iter()
         .flat_map(Constraint::points)
         .collect();
-    ids.sort();
-    ids.dedup();
-    if construction.constraints.is_empty() || ids.is_empty() {
+    named.sort();
+    named.dedup();
+    if construction.constraints.is_empty() || named.is_empty() {
         return SolveReport {
             status: SolveStatus::UnderConstrained,
             degrees_of_freedom: 0,
@@ -288,6 +308,27 @@ pub fn solve(construction: &mut Construction) -> SolveReport {
             moved: Vec::new(),
         };
     }
+    // The unknowns are the free points the named points depend on.
+    let mut free: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut stack = named.clone();
+    let mut derived = false;
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        match construction.get(id).map(|o| &o.kind) {
+            Some(ObjectKind::Point { .. }) => {
+                free.insert(id);
+            }
+            Some(kind) => {
+                derived = true;
+                stack.extend(kind.dependencies());
+            }
+            None => {}
+        }
+    }
+    let ids: Vec<ObjectId> = free.into_iter().collect();
     let start: Vec<Vec2> = ids
         .iter()
         .map(|id| match construction.get(*id).map(|o| &o.kind) {
@@ -296,14 +337,37 @@ pub fn solve(construction: &mut Construction) -> SolveReport {
         })
         .collect();
     let index: BTreeMap<ObjectId, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let work = RefCell::new(if derived {
+        Some(construction.clone())
+    } else {
+        None
+    });
+    // Where every named point lies for the given unknowns.
+    let lookup = |x: &[f64]| -> BTreeMap<ObjectId, Vec2> {
+        let mut out = BTreeMap::new();
+        let mut guard = work.borrow_mut();
+        let derived_positions = guard.as_mut().map(|w| {
+            for (id, i) in &index {
+                let _ = w.move_point(*id, Vec2::new(x[2 * i], x[2 * i + 1]));
+            }
+            w.positions()
+        });
+        for id in &named {
+            let position = match (index.get(id), &derived_positions) {
+                (Some(i), _) => Vec2::new(x[2 * i], x[2 * i + 1]),
+                (None, Some(map)) => map.get(id).copied().unwrap_or(Vec2::ZERO),
+                (None, None) => Vec2::ZERO,
+            };
+            out.insert(*id, position);
+        }
+        out
+    };
     let constraints = construction.constraints.clone();
     let n = ids.len() * 2;
 
     let evaluate = |x: &[f64]| -> Vec<f64> {
-        let at = |id: ObjectId| {
-            let i = index[&id];
-            Vec2::new(x[2 * i], x[2 * i + 1])
-        };
+        let map = lookup(x);
+        let at = |id: ObjectId| map[&id];
         let mut out = Vec::new();
         for constraint in &constraints {
             constraint.residuals(&at, &mut out);
@@ -379,10 +443,8 @@ pub fn solve(construction: &mut Construction) -> SolveReport {
         let mut bad = Vec::new();
         for (i, constraint) in constraints.iter().enumerate() {
             let mut local = Vec::new();
-            let at = |id: ObjectId| {
-                let k = index[&id];
-                Vec2::new(x[2 * k], x[2 * k + 1])
-            };
+            let map = lookup(&x);
+            let at = |id: ObjectId| map[&id];
             constraint.residuals(&at, &mut local);
             if local.iter().any(|v| v.abs() > SOLVE_TOLERANCE) {
                 bad.push(i);
@@ -635,13 +697,13 @@ mod tests {
     }
 
     #[test]
-    fn constraints_only_accept_free_points() {
+    fn constraints_only_accept_points() {
         let (mut c, [a, b, ..]) = square_setup();
-        let mid = c.add_midpoint(a, b).unwrap();
+        let line = c.add_line(a, b).unwrap();
         assert_eq!(
-            c.add_constraint(Constraint::Horizontal { a, b: mid })
+            c.add_constraint(Constraint::Horizontal { a, b: line })
                 .unwrap_err(),
-            GeometryError::ExpectedPoint(mid)
+            GeometryError::ExpectedPoint(line)
         );
         assert!(c
             .add_constraint(Constraint::Distance { a, b, value: -1.0 })
@@ -658,6 +720,50 @@ mod tests {
         assert_eq!(c, decoded);
         c.remove_object(d).unwrap();
         assert_eq!(c.constraints.len(), 1);
+    }
+
+    #[test]
+    fn constraints_reach_derived_points_and_five_point_conics() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let m = c.add_midpoint(a, b).unwrap();
+        let t = c.add_point(Vec2::new(2.0, 3.0)).unwrap();
+        // The midpoint is pinned: the free points it depends on must move to keep it there.
+        c.add_constraint(Constraint::Fixed {
+            point: m,
+            x: 1.0,
+            y: 1.0,
+        })
+        .unwrap();
+        let mid = c.point_position(m).unwrap();
+        assert!(
+            (mid.x - 1.0).abs() < 1e-6 && (mid.y - 1.0).abs() < 1e-6,
+            "{mid:?}"
+        );
+        // Five points on the unit circle; a free point is pulled onto that conic.
+        let ring: Vec<ObjectId> = [0.0f64, 1.2, 2.5, 3.9, 5.1]
+            .iter()
+            .map(|angle| {
+                c.add_point(Vec2::new(angle.cos() * 5.0, angle.sin() * 5.0))
+                    .unwrap()
+            })
+            .collect();
+        let p = c.add_point(Vec2::new(7.0, 1.0)).unwrap();
+        c.add_constraint(Constraint::OnConic5 {
+            point: p,
+            through: [ring[0], ring[1], ring[2], ring[3], ring[4]],
+        })
+        .unwrap();
+        let q = c.point_position(p).unwrap();
+        // The ring points move too, so test against the conic they define now.
+        let corners: Vec<Vec2> = ring
+            .iter()
+            .map(|id| c.point_position(*id).unwrap())
+            .collect();
+        let conic = crate::conic::Conic::through_points(&corners).unwrap();
+        assert!(conic.value(q).abs() < 1e-6, "{q:?}");
+        assert!(c.point_position(t).is_some());
     }
 
     #[test]

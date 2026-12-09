@@ -37,7 +37,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Animation:** objects draw themselves in and fade out when deleted or hidden, grid and axes toggles animate, and 2D/3D switch with a cross-fade.
 - **Presentation mode:** a document-level timeline with steps (show, hide, highlight, camera, pause, captions) and deterministic playback.
 - **Import:** GeoGebra `.ggb` files (points, lines, circles, conics, loci, envelopes, vectors, angles, polygons, transformations, styles) with an honest report of what could not be imported. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-- **Export:** SVG, PDF, TikZ and PNG for 2D (publication presets, light and dark), SVG and PNG for 3D.
+- **Export:** `.ggb` (GeoGebra), SVG, PDF (built-in or embedded TrueType font), TikZ and PNG for 2D (publication presets, light and dark), SVG and PNG for 3D.
 - Per-object styles (colour, width, dash, opacity, point size), visibility, labels and an inspector.
 - Local autosave and restoration without accounts or a server; open `.pnm.json` and `.ggb` by file picker or drag-and-drop.
 - Initial Tauri 2 desktop shell using the same web/WASM frontend.
@@ -46,9 +46,9 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 ## Deliberately not included yet
 
 - Cloud accounts, synchronization, collaboration, sharing links, or server-side storage.
-- Angulus and other external formats (no authorised samples or specifications yet); round-trip export back to `.ggb`.
+- Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer skips tangents at a point, compass circles, conic equations and translations.
 - Lists, statistics, spreadsheet, CAS and scripting from GeoGebra files.
-- Layers; custom fonts in PDF labels (labels are ASCII Helvetica).
+- Layer visibility toggles (layers here only set the drawing order, as in GeoGebra).
 - Attaching a 3D point to a plane as a lasting constraint (snapping only lands it there).
 - WebGL 2 / WebGPU rendering and video export.
 - Published performance results or a universal 60 FPS guarantee.

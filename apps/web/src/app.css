@@ -376,3 +376,6 @@ html, body { overscroll-behavior: none; }
   .present { width: calc(100vw - 20px); min-width: 0; right: 10px; bottom: 70px; }
   .view3d-bar { top: auto; }
 }
+/* Tooltip shown by holding a finger on a control (touch has no hover). */
+[data-tip].tip-show::after, .dock [data-tip].tip-show::after, .hud [data-tip].tip-show::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 0s; }
+.hud-right [data-tip]:last-child.tip-show::after { transform: none; }

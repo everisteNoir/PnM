@@ -371,10 +371,15 @@
     else viewer?.setGuide(null);
   }
 
+  /** Esc, or the Cancel chip on touch screens: drop whatever is half-built. */
+  function cancel(): void {
+    disarm(); drag = null; picked = []; waitingForTop = false; selected = null; viewer?.setSelected(null); sync(); say('Cancelled');
+  }
+
   function onKey(e: KeyboardEvent): void {
     const target = e.target as HTMLElement | null;
     if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
-    if (e.key === 'Escape') { disarm(); drag = null; picked = []; waitingForTop = false; selected = null; viewer?.setSelected(null); sync(); say('Cancelled'); }
+    if (e.key === 'Escape') cancel();
     else if (e.key === 'Enter' && current.variable) { e.preventDefault(); finishVariable(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected !== null) { e.preventDefault(); removeSelected(); }
   }
@@ -417,5 +422,11 @@
 <canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view"></canvas>
 
 {#if visible}
+  {#if picked.length > 0 || zArmed !== null}
+    <div class="finish-chip glass">
+      {#if current.variable && picked.length >= 3}<button onclick={finishVariable}>Done</button>{/if}
+      <button onclick={cancel}>Cancel</button>
+    </div>
+  {/if}
   {#if message}<p class="hint3d glass" aria-live="polite">{message}</p>{/if}
 {/if}

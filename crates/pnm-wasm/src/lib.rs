@@ -94,6 +94,11 @@ impl PnmEngine {
         })
     }
 
+    /// The angle between two lines, from the first one's direction to the second's.
+    pub fn add_line_angle(&mut self, first: u32, second: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_line_angle(pnm_core::ObjectId(first), pnm_core::ObjectId(second)))
+    }
+
     pub fn add_segment(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_segment(pnm_core::ObjectId(start), pnm_core::ObjectId(end)))
     }
@@ -261,16 +266,38 @@ impl PnmEngine {
         .map_err(js_error)
     }
 
+    /// `face` is `helvetica`, `times` or `courier`.
     pub fn export_pdf(
         &self,
         theme: &str,
         grid: bool,
         axes: bool,
         labels: bool,
+        face: &str,
     ) -> Result<Vec<u8>, JsValue> {
-        pnm_core::export::to_pdf(
+        let mut options = export_options(theme, grid, axes, labels);
+        options.face = match face {
+            "times" => pnm_core::export::PdfFace::Times,
+            "courier" => pnm_core::export::PdfFace::Courier,
+            _ => pnm_core::export::PdfFace::Helvetica,
+        };
+        pnm_core::export::to_pdf(&self.export_source(), &options).map_err(js_error)
+    }
+
+    /// A PDF whose labels use the given TrueType font file, embedded in the document.
+    pub fn export_pdf_with_font(
+        &self,
+        theme: &str,
+        grid: bool,
+        axes: bool,
+        labels: bool,
+        font: Vec<u8>,
+    ) -> Result<Vec<u8>, JsValue> {
+        let font = pnm_core::pdf_font::TrueType::parse(font).map_err(|e| JsValue::from_str(&e))?;
+        pnm_core::export::to_pdf_embedded(
             &self.export_source(),
             &export_options(theme, grid, axes, labels),
+            &font,
         )
         .map_err(js_error)
     }
@@ -604,6 +631,20 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// The construction as GeoGebra's `geogebra.xml`, with the list of what could not be written.
+    pub fn export_geogebra(&self) -> String {
+        let out = pnm_import::ggb_export::export_geogebra(&self.construction);
+        serde_json::json!({ "xml": out.xml, "skipped": out.skipped }).to_string()
+    }
+
+    pub fn set_layer(&mut self, id: u32, layer: u8) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| {
+                c.set_layer(oid(id), layer)
+            })
+            .map_err(js_error)
+    }
+
     pub fn set_label(&mut self, id: u32, label: Option<String>) -> Result<(), JsValue> {
         let label = label.filter(|text| !text.is_empty());
         self.history
@@ -805,6 +846,13 @@ fn build_constraint(
                 }
             }
         }
+        "on_conic5" => {
+            need(6)?;
+            C::OnConic5 {
+                point: p(0),
+                through: [p(1), p(2), p(3), p(4), p(5)],
+            }
+        }
         "on_parabola" => {
             need(4)?;
             C::OnParabola {
@@ -838,6 +886,7 @@ fn export_options(
         } else {
             pnm_core::export::Theme::Print
         },
+        face: pnm_core::export::PdfFace::Helvetica,
         grid,
         axes,
         labels,

@@ -248,6 +248,8 @@ export function drawConstruction(
   highlightIds: ReadonlySet<number> = new Set(),
   extras: Extras = NO_EXTRAS,
 ): void {
+  // Layers: higher ones are drawn later (in front); the sort is stable, so equal layers keep their order.
+  if (construction.objects.some((o) => o.layer)) construction = { ...construction, objects: [...construction.objects].sort((p, q) => (p.layer ?? 0) - (q.layer ?? 0)) };
   const rect = canvas.getBoundingClientRect();
   if (rect.width < 1 || rect.height < 1) return;
 
@@ -335,7 +337,7 @@ export function drawConstruction(
     const alpha = visibility(object, extras, lit(object.id));
     if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha);
   }
-  drawAngles(context, construction, pointPositions, width, height, view, lit);
+  drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
   drawGhosts(context, extras, width, height, view, margin);
   drawShadows(context, extras, width, height, view);
   drawPulses(context, extras.pulses, extras.now, width, height, view);
@@ -389,16 +391,32 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
 }
 
 /** Angles: an arc at the vertex from the first ray anticlockwise to the second, with its size in degrees. */
-function drawAngles(context: CanvasRenderingContext2D, construction: Construction, positions: PointPositions, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+function drawAngles(context: CanvasRenderingContext2D, construction: Construction, positions: PointPositions, straights: StraightGeometries, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
   for (const object of construction.objects) {
-    if (object.kind.type !== 'angle' || object.hidden) continue;
-    const { a, vertex, b } = object.kind.data;
-    const pa = positions.get(a), pv = positions.get(vertex), pb = positions.get(b);
-    if (!pa || !pv || !pb) continue;
-    const v = screenPoint(pv, width, height, view);
-    const first = Math.atan2(pa.y - pv.y, pa.x - pv.x);
-    let sweep = Math.atan2(pb.y - pv.y, pb.x - pv.x) - first;
+    if (object.hidden) continue;
+    let vertex: Vec2 | null = null;
+    let first = 0;
+    let sweep = 0;
+    if (object.kind.type === 'angle') {
+      const { a, vertex: v, b } = object.kind.data;
+      const pa = positions.get(a), pv = positions.get(v), pb = positions.get(b);
+      if (!pa || !pv || !pb) continue;
+      vertex = pv;
+      first = Math.atan2(pa.y - pv.y, pa.x - pv.x);
+      sweep = Math.atan2(pb.y - pv.y, pb.x - pv.x) - first;
+    } else if (object.kind.type === 'line_angle') {
+      const f = straights.get(object.kind.data.first), g = straights.get(object.kind.data.second);
+      if (!f || !g) continue;
+      // Where the two lines cross; parallel lines have no vertex to draw at.
+      const det = f.direction.x * g.direction.y - f.direction.y * g.direction.x;
+      if (Math.abs(det) < 1e-12) continue;
+      const t = ((g.origin.x - f.origin.x) * g.direction.y - (g.origin.y - f.origin.y) * g.direction.x) / det;
+      vertex = { x: f.origin.x + f.direction.x * t, y: f.origin.y + f.direction.y * t };
+      first = Math.atan2(f.direction.y, f.direction.x);
+      sweep = Math.atan2(g.direction.y, g.direction.x) - first;
+    } else continue;
     sweep = ((sweep % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const v = screenPoint(vertex, width, height, view);
     const radius = 26;
     context.save();
     context.beginPath();
@@ -788,7 +806,7 @@ function drawConstraintMarks(context: CanvasRenderingContext2D, construction: Co
       case 'horizontal': { const m = mid(d.a, d.b); if (m) badge(m, 'H'); break; }
       case 'vertical': { const m = mid(d.a, d.b); if (m) badge(m, 'V', 16, 0); break; }
       case 'distance': { const m = mid(d.a, d.b); if (m) badge(m, `${Math.round(d.value * 1000) / 1000}`); break; }
-      case 'on_ellipse': case 'on_hyperbola': case 'on_parabola': { const q = positions.get(d.point); if (q) badge(q, '∈', 14, -14); break; }
+      case 'on_ellipse': case 'on_hyperbola': case 'on_parabola': case 'on_conic5': { const q = positions.get(d.point); if (q) badge(q, '∈', 14, -14); break; }
       case 'parallel': case 'perpendicular': case 'equal_length': {
         const text = constraint.type === 'parallel' ? '∥' : constraint.type === 'perpendicular' ? '⊥' : '=';
         const first = mid(d.a, d.b), second = mid(d.c, d.d);

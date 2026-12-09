@@ -6,7 +6,7 @@
   import { startCosmos } from './lib/cosmos';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
-  import { readGeogebraXml } from './lib/ggb';
+  import { readGeogebraXml, writeGgb } from './lib/ggb';
   import { pngFromSvg } from './lib/png';
   import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type ObjectStyle, type DashKind, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
@@ -61,8 +61,10 @@
     { id: 'tangent_at', label: 'Tangent at a point on a curve', shortcut: 'Z' },
     { id: 'vector', label: 'Vector (two points)', shortcut: '' },
     { id: 'angle', label: 'Angle (point, vertex, point)', shortcut: '' },
+    { id: 'angle_lines', label: 'Angle between two lines', shortcut: '' },
     { id: 'locus', label: 'Locus (traced point, moving point)', shortcut: 'O' },
     { id: 'envelope', label: 'Envelope (line or circle, moving point)', shortcut: '' },
+    { id: 'constrain_on_conic', label: 'Point on conic through five points', shortcut: '' },
     { id: 'constrain_on_ellipse', label: 'Point on ellipse (point, foci, through)', shortcut: '8' },
     { id: 'constrain_on_hyperbola', label: 'Point on hyperbola (point, foci, through)', shortcut: '9' },
     { id: 'constrain_on_parabola', label: 'Point on parabola (point, focus, directrix points)', shortcut: '-' },
@@ -93,12 +95,12 @@
     { id: 'move', label: 'Move', tools: ['select'] },
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'intersection'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray', 'vector'] },
-    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_lines'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'rotate', 'translate', 'dilate'] },
-    { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola'] },
+    { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
   ];
@@ -110,7 +112,8 @@
   $: groups = TOOL_GROUPS
     .map((group) => ({ ...group, tools: group.tools.filter((id) => (mode === '3d' ? IN_3D.has(id) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
-  const shownTool = (group: { id: string; tools: DockItem[] }) => (group.tools.includes(groupTool[group.id]) ? groupTool[group.id] : group.tools[0]);
+  // Takes the map as an argument so the template re-runs when it changes.
+  const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
   const labelOf = (id: DockItem, view: string) => (view === '3d' ? LABELS_3D[id] ?? toolMeta(id).label : toolMeta(id).label);
   const iconOf = (id: DockItem, view: string) => (view === '3d' && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
   const groupOf = (id: DockItem) => TOOL_GROUPS.find((group) => group.tools.includes(id))!;
@@ -275,6 +278,20 @@
     window.addEventListener('keydown', handleKey);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('pointerdown', handleDocumentPointer);
+    // Touch has no hover: holding a finger on a labelled control shows its tooltip for a moment.
+    let tipTimer: ReturnType<typeof setTimeout> | undefined;
+    let tipShown: Element | null = null;
+    const hideTip = () => { clearTimeout(tipTimer); if (tipShown) { const el = tipShown; tipShown = null; setTimeout(() => el.classList.remove('tip-show'), 1400); } };
+    const holdTip = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+      const el = (event.target as HTMLElement | null)?.closest('[data-tip]');
+      if (!el) return;
+      clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => { el.classList.add('tip-show'); tipShown = el; }, 500);
+    };
+    window.addEventListener('pointerdown', holdTip);
+    window.addEventListener('pointerup', hideTip);
+    window.addEventListener('pointercancel', hideTip);
     void start();
     return () => {
       active = false;
@@ -285,6 +302,10 @@
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('pointerdown', handleDocumentPointer);
+      window.removeEventListener('pointerdown', holdTip);
+      window.removeEventListener('pointerup', hideTip);
+      window.removeEventListener('pointercancel', hideTip);
+      clearTimeout(tipTimer);
     };
   });
 
@@ -469,10 +490,12 @@
     parabola: { picks: ['point', 'curve'], prompts: ['Choose the focus', 'choose the directrix (a line)'], noun: 'parabola', build: (e, i) => e.add_parabola(i[0], i[1]) },
     conic_five: { picks: ['point', 'point', 'point', 'point', 'point'], prompts: ['Choose the first point', 'second point', 'third point', 'fourth point', 'fifth point'], noun: 'conic', build: (e, i) => e.add_conic_five(i) },
     vector: { picks: ['point', 'point'], prompts: ['Choose the start of the vector', 'choose its end'], noun: 'vector', build: (e, i) => e.add_vector(i[0], i[1]) },
+    angle_lines: { picks: ['curve', 'curve'], prompts: ['Choose the first line, ray or segment', 'choose the second one (measured anticlockwise from the first)'], noun: 'angle', build: (e, i) => e.add_line_angle(i[0], i[1]) },
     angle: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side (measured anticlockwise)'], noun: 'angle', build: (e, i) => e.add_angle(i[0], i[1], i[2]) },
     locus: { picks: ['point', 'point'], prompts: ['Choose the point that leaves the trace', 'choose the point that moves along a curve'], noun: 'locus', build: (e, i) => e.add_locus(i[0], i[1]) },
     envelope: { picks: ['curve', 'point'], prompts: ['Choose the line or circle that sweeps', 'choose the point that moves along a curve'], noun: 'envelope', build: (e, i) => e.add_envelope(i[0], i[1]) },
     tangent_at: { picks: ['point'], prompts: ['Choose a point that lies on a conic or circle'], noun: 'tangent', build: (e, i) => e.add_tangent_at(i[0]) },
+    constrain_on_conic: { picks: ['point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the conic', 'first of the five points', 'second', 'third', 'fourth', 'fifth'], noun: 'constraint', constraint: 'on_conic5', build: () => -1 },
     constrain_on_ellipse: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the ellipse', 'first focus', 'second focus', 'a point the ellipse passes through'], noun: 'constraint', constraint: 'on_ellipse', build: () => -1 },
     constrain_on_hyperbola: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the hyperbola', 'first focus', 'second focus', 'a point the hyperbola passes through'], noun: 'constraint', constraint: 'on_hyperbola', build: () => -1 },
     constrain_on_parabola: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the parabola', 'the focus', 'directrix: first point', 'directrix: second point'], noun: 'constraint', constraint: 'on_parabola', build: () => -1 },
@@ -831,6 +854,7 @@
       const created = snapshot.objects.find((object) => object.id === selectedId);
       if (created && !isPointObject(created)) startReveal(selectedId);
       else pulseAt(selectedId === null ? undefined : positions.get(selectedId));
+      if (isTransform(created)) startMorph(selectedId);
     } catch (error) {
       // Do not leave points the tool created itself behind when the construction is impossible.
       for (const id of createdByTool.reverse()) { try { engine.delete_object(id); } catch { /* already gone */ } }
@@ -851,7 +875,7 @@
     setArcGeometries(arcs);
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
-    drawConstruction(canvas, snapshot, positions, straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, now: performance.now() });
   }
 
   /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
@@ -878,6 +902,8 @@
     if (pulses.length) busy = true;
     for (const [id, start] of reveals) if (now - start > REVEAL_MS) reveals.delete(id);
     if (reveals.size) busy = true;
+    for (const [id, start] of morphs) if (now - start > MORPH_MS) morphs.delete(id);
+    if (morphs.size) busy = true;
     for (const [id, fade] of fades) if (now - fade.t0 > FADE_MS) fades.delete(id);
     if (fades.size) busy = true;
     ghosts = ghosts.filter((ghost) => now - ghost.t0 < GHOST_MS);
@@ -951,6 +977,63 @@
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
+  }
+
+  /** Transformed points travel from their source to their image: a turn, a stretch, a flip or a slide. */
+  const MORPH_MS = 1100;
+  let morphs = new Map<number, number>();
+
+  const isTransform = (object: GeometryObject | undefined) => !!object && ['reflect', 'rotate', 'dilate', 'translate'].includes(object.kind.type);
+
+  function startMorph(id: number | null): void {
+    if (id === null) return;
+    morphs.set(id, performance.now());
+    kick();
+  }
+
+  /** Where the image of a transformation is partway (`e` from 0 at the source to 1 at the image). */
+  function morphPosition(object: GeometryObject, e: number): Vec2 | null {
+    const kind = object.kind as { type: string; data: Record<string, number> };
+    const d = kind.data;
+    const src = positions.get(d.point);
+    if (!src) return null;
+    if (kind.type === 'translate') {
+      const a = positions.get(d.from), b = positions.get(d.to);
+      return a && b ? { x: src.x + (b.x - a.x) * e, y: src.y + (b.y - a.y) * e } : null;
+    }
+    if (kind.type === 'reflect') {
+      const line = straights.get(d.mirror);
+      let foot = positions.get(d.mirror) ?? null;
+      if (line) {
+        const len = line.direction.x ** 2 + line.direction.y ** 2;
+        const t = len ? ((src.x - line.origin.x) * line.direction.x + (src.y - line.origin.y) * line.direction.y) / len : 0;
+        foot = { x: line.origin.x + line.direction.x * t, y: line.origin.y + line.direction.y * t };
+      }
+      return foot ? { x: foot.x + (src.x - foot.x) * (1 - 2 * e), y: foot.y + (src.y - foot.y) * (1 - 2 * e) } : null;
+    }
+    const c = positions.get(d.center);
+    if (!c) return null;
+    if (kind.type === 'dilate') {
+      const k = 1 + (d.factor - 1) * e;
+      return { x: c.x + (src.x - c.x) * k, y: c.y + (src.y - c.y) * k };
+    }
+    const angle = (d.degrees * Math.PI / 180) * e;
+    const dx = src.x - c.x, dy = src.y - c.y;
+    return { x: c.x + dx * Math.cos(angle) - dy * Math.sin(angle), y: c.y + dx * Math.sin(angle) + dy * Math.cos(angle) };
+  }
+
+  /** The point positions to draw this frame: the real ones, with transformed points mid-flight. */
+  function morphedPositions(now: number): PointPositions {
+    if (!morphs.size) return positions;
+    const out = new Map(positions);
+    for (const [id, start] of morphs) {
+      const object = snapshot.objects.find((o) => o.id === id);
+      const t = Math.min(1, (now - start) / MORPH_MS);
+      const e = t * t * (3 - 2 * t);
+      const at = object && t < 1 ? morphPosition(object, e) : null;
+      if (at) out.set(id, at);
+    }
+    return out;
   }
 
   function startReveal(id: number | null): void {
@@ -1563,6 +1646,30 @@
     exportPreset = ids[(ids.indexOf(exportPreset) + 1) % ids.length];
   }
 
+  /** Font for PDF labels: a built-in face, or a TrueType file the user picked (embedded in the PDF). */
+  type PdfFace = 'helvetica' | 'times' | 'courier' | 'custom';
+  let pdfFace: PdfFace = 'helvetica';
+  let customFont: Uint8Array | null = null;
+  let customFontName = '';
+  let fontInput: HTMLInputElement | undefined;
+
+  function cycleFace(): void {
+    const order: PdfFace[] = customFont ? ['helvetica', 'times', 'courier', 'custom'] : ['helvetica', 'times', 'courier'];
+    pdfFace = order[(order.indexOf(pdfFace) + 1) % order.length];
+  }
+
+  async function handleFontFile(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) { status = 'That font file is too large to embed (8 MB at most)'; return; }
+    customFont = new Uint8Array(await file.arrayBuffer());
+    customFontName = file.name;
+    pdfFace = 'custom';
+    status = `PDF labels will use ${file.name}`;
+  }
+
   async function exportAs(format: ExportFormat): Promise<void> {
     if (!engine) return;
     if (mode === '3d') {
@@ -1577,7 +1684,8 @@
       // While presenting, exports are still frames of the current timeline position.
       engine.set_export_time(presenting ? presentTime : -1);
       if (format === 'pdf') {
-        downloadFile(engine.export_pdf(theme, grid, axes, labels), 'application/pdf', `${name}.pdf`);
+        const bytes = pdfFace === 'custom' && customFont ? engine.export_pdf_with_font(theme, grid, axes, labels, customFont) : engine.export_pdf(theme, grid, axes, labels, pdfFace === 'custom' ? 'helvetica' : pdfFace);
+        downloadFile(bytes, 'application/pdf', `${name}.pdf`);
       } else if (format === 'png') {
         downloadFile(await pngFromSvg(engine.export_text('svg', theme, grid, axes, labels), 2), 'image/png', `${name}.png`);
       } else {
@@ -1585,6 +1693,19 @@
         downloadFile(text, format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'text/x-tex;charset=utf-8', `${name}.${format === 'svg' ? 'svg' : 'tex'}`);
       }
       status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}${presenting ? ` · frame at ${(presentTime / 1000).toFixed(1)} s` : ''}`;
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  /** Saves the construction as a GeoGebra `.ggb` file and says what could not be written. */
+  function exportGeogebra(): void {
+    if (!engine) return;
+    try {
+      const { xml, skipped } = JSON.parse(engine.export_geogebra()) as { xml: string; skipped: string[] };
+      const name = filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
+      downloadFile(writeGgb(xml), 'application/vnd.geogebra.file', `${name}.ggb`);
+      status = skipped.length ? `GeoGebra file saved · ${skipped.length} item${skipped.length === 1 ? '' : 's'} could not be written (${skipped[0]})` : 'GeoGebra file saved';
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -1686,7 +1807,7 @@
       case 'hyperbola': return `Hyperbola ${object.id}`;
       case 'parabola': return `Parabola ${object.id}`;
       case 'tangent_at': return `Tangent ${object.id}`;
-      case 'angle': return `Angle ${object.id}`;
+      case 'angle': case 'line_angle': return `Angle ${object.id}`;
       case 'locus': return `Locus ${object.id}`;
       case 'envelope': return `Envelope ${object.id}`;
       case 'conic_five': case 'conic_matrix': return `Conic ${object.id}`;
@@ -1741,6 +1862,7 @@
       case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
       case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
       case 'tangent_at': return `At P${object.kind.data.point}`;
+      case 'line_angle': return `#${object.kind.data.first}, #${object.kind.data.second}`;
       case 'angle': return `P${object.kind.data.a}, P${object.kind.data.vertex}, P${object.kind.data.b}`;
       case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
       case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
@@ -1814,6 +1936,9 @@
           <button role="menuitem" onclick={() => { menuOpen = false; exportAs('pdf'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PDF</button>
           <button role="menuitem" onclick={() => { menuOpen = false; exportAs('tikz'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export TikZ</button>
           <button role="menuitem" onclick={() => { menuOpen = false; exportAs('png'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PNG</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; exportGeogebra(); }} disabled={!ready || mode === '3d'}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export GeoGebra (.ggb)</button>
+          <button role="menuitem" onclick={cycleFace}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>PDF font: {pdfFace === 'custom' ? customFontName : pdfFace[0].toUpperCase() + pdfFace.slice(1)}</button>
+          <button role="menuitem" onclick={() => fontInput?.click()}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Choose PDF font file (.ttf)…</button>
           <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
           <hr />
           {#if mode === '3d'}
@@ -1833,6 +1958,7 @@
       <span class="file-name tag3d">{spaceItems} {spaceItems === 1 ? 'object' : 'objects'}</span>
       <label class="zchip" data-tip="Height of the plane new points are placed on">z <input type="number" step="0.5" bind:value={workZ3d} aria-label="Work plane height" /></label>
     {/if}
+    <input bind:this={fontInput} class="visually-hidden" type="file" accept=".ttf,font/ttf" onchange={handleFontFile} />
     <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,.ggb,application/json" onchange={handleFileOpen} />
   </div>
 
@@ -1959,7 +2085,7 @@
 
   <nav class="dock glass" aria-label="Construction tools">
     {#each groups as group (group.id)}
-      {@const current = toolMeta(shownTool(group))}
+      {@const current = toolMeta(shownTool(group, groupTool))}
       <div class="tool-group" class:open={openGroup === group.id} class:multi={group.tools.length > 1}>
         <button
           class:active={activeGroupId === group.id}
@@ -2038,6 +2164,7 @@
         <div class="property-card">
           <div class="property-type">{objectTitle(selectedObject)}</div>
           <div class="property-row"><span>Object ID</span><strong>#{selectedObject.id}</strong></div>
+          <div class="property-row"><span>Layer</span><select class="name-input" aria-label="Drawing layer" value={String(selectedObject.layer ?? 0)} onchange={(event) => { try { engine?.set_layer(selectedObject!.id, Number(event.currentTarget.value)); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>{#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as n}<option value={String(n)}>{n}</option>{/each}</select></div>
           <div class="property-row"><span>Name</span><input class="name-input" type="text" maxlength="64" placeholder="P{selectedObject.id}" value={selectedObject.label ?? ''} aria-label="Object name" onchange={(event) => { try { engine?.set_label(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }} /></div>
           <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
           {#if selectedObject.kind.type === 'point'}
@@ -2066,6 +2193,9 @@
             </div>
             <label class="slider-row"><span>Thickness</span><input type="range" min="0.5" max="8" step="0.1" value={currentStyle.width ?? 1.7} oninput={(event) => applyStyle({ width: Number(event.currentTarget.value) })} /></label>
             <label class="slider-row"><span>Opacity</span><input type="range" min="0.1" max="1" step="0.05" value={currentStyle.opacity ?? 1} oninput={(event) => applyStyle({ opacity: Number(event.currentTarget.value) })} /></label>
+            {#if isTransform(selectedObject)}
+              <button class="mini-toggle" onclick={() => startMorph(selectedObject!.id)}>Replay the transformation</button>
+            {/if}
             {#if isPointObject(selectedObject)}
               <label class="slider-row"><span>Point size</span><input type="range" min="2" max="12" step="0.5" value={currentStyle.point_size ?? 4.4} oninput={(event) => applyStyle({ point_size: Number(event.currentTarget.value) })} /></label>
             {/if}

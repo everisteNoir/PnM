@@ -6,6 +6,13 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Constraints can name derived points as well as free ones (the free points they depend on move), and a new constraint keeps a point on the conic through five points.
+- Angle between two lines (tool, and import of `Angle[line, line]`), and free vectors from GeoGebra files (drawn from their start to a movable end point).
+- Drawing layers 0–9 per object (Layer in the inspector; imported from GeoGebra), drawn back to front.
+- *Export GeoGebra (.ggb)* in the menu. Objects with no GeoGebra command, and constraints, are listed rather than dropped silently.
+- PDF export: choose Helvetica, Times or Courier (Latin-1 accents now work), or embed your own TrueType font so labels can use any glyph it has.
+- Transformed points (reflection, rotation, dilation, translation) travel from source to image when created, and can be replayed from the inspector.
+- 3D: a Done/Cancel chip while a shape is half-built; hold a finger on a control to see its tooltip. The dock icon of a tool group now follows the tool you picked.
 - 3D lines no longer stop short when seen along their length: the camera's near cut is much closer, and an end that is cut by the camera or runs to infinity fades out instead of ending.
 - Select and Pan are one **Move** tool: drag a point to move it, drag the empty canvas to pan, and a new *Select area* button in the bottom-left pill (or Shift-drag) draws a selection box. Touch: pinch to zoom and two fingers to pan in 2D, pinch and two-finger orbit in 3D, larger touch targets, a dock that wraps instead of overflowing, long-press to open a tool group, Done/Cancel chip for multi-point tools, and the object list as a bottom sheet on phones. 2D lines and rays are clipped to the canvas rather than at a fixed distance from their origin, so they never visibly end.
 - 3D lines, rays and planes are now cut against the camera and the screen instead of at a fixed distance: they run on indefinitely, no longer vanish when the camera looks along them, and dissolve at the screen border. README rewritten to match what the app does today.

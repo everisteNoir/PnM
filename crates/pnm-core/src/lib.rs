@@ -8,6 +8,7 @@ pub mod export;
 pub mod expr;
 pub mod history;
 pub mod metadata;
+pub mod pdf_font;
 pub mod solid;
 pub mod space;
 pub mod style;
@@ -131,6 +132,9 @@ pub struct GeometryObject {
     /// Hidden objects stay in the construction (and keep working as parents) but are not drawn or exported.
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
+    /// Drawing order, 0 (back) to 9 (front), as in GeoGebra's layers.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub layer: u8,
     /// Appearance overrides; `None` uses the theme.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
@@ -139,6 +143,13 @@ pub struct GeometryObject {
 fn is_false(value: &bool) -> bool {
     !*value
 }
+
+fn is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
+/// Highest drawing layer.
+pub const MAX_LAYER: u8 = 9;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -257,6 +268,11 @@ pub enum ObjectKind {
         vertex: ObjectId,
         b: ObjectId,
     },
+    /// The angle from the direction of line `first` anticlockwise to the direction of line `second`, at their crossing.
+    LineAngle {
+        first: ObjectId,
+        second: ObjectId,
+    },
     /// The path of `tracer` while the point `mover` (a point on a curve) runs once along its curve.
     Locus {
         tracer: ObjectId,
@@ -351,6 +367,7 @@ impl ObjectKind {
             Self::Polygon { vertices } => vertices.clone(),
             Self::PointOn { curve, .. } => vec![*curve],
             Self::Angle { a, vertex, b } => vec![*a, *vertex, *b],
+            Self::LineAngle { first, second } => vec![*first, *second],
             Self::Locus { tracer, mover } => vec![*tracer, *mover],
             Self::Envelope { path, mover } => vec![*path, *mover],
             Self::Arc { center, start, end } | Self::Sector { center, start, end } => {
@@ -849,6 +866,7 @@ impl Construction {
             kind: ObjectKind::Point { position },
             label: None,
             hidden: false,
+            layer: 0,
             style: None,
         });
         Ok(id)
@@ -908,6 +926,7 @@ impl Construction {
             kind: ObjectKind::Midpoint { a, b },
             label: None,
             hidden: false,
+            layer: 0,
             style: None,
         });
         Ok(id)
@@ -1125,6 +1144,23 @@ impl Construction {
             return Err(GeometryError::IdenticalPoints);
         }
         self.push_object(ObjectKind::Angle { a, vertex, b })
+    }
+
+    /// The angle between two lines (or rays or segments), measured from the first one's direction to the second's.
+    pub fn add_line_angle(
+        &mut self,
+        first: ObjectId,
+        second: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        for id in [first, second] {
+            match self.get(id) {
+                Some(object) if object.kind.is_straight() => {}
+                Some(_) => return Err(GeometryError::ExpectedStraight(id)),
+                None => return Err(GeometryError::UnknownObject(id)),
+            }
+        }
+        ensure_distinct(&[first, second])?;
+        self.push_object(ObjectKind::LineAngle { first, second })
     }
 
     /// The path of the point `tracer` as `mover` (a point on a curve) goes round its curve.
@@ -1627,6 +1663,21 @@ impl Construction {
         Ok(())
     }
 
+    /// Moves an object to a drawing layer (0 back … 9 front).
+    pub fn set_layer(&mut self, id: ObjectId, layer: u8) -> Result<(), GeometryError> {
+        if layer > MAX_LAYER {
+            return Err(GeometryError::InvalidProject(format!(
+                "layers go from 0 to {MAX_LAYER}"
+            )));
+        }
+        self.objects
+            .iter_mut()
+            .find(|object| object.id == id)
+            .ok_or(GeometryError::UnknownObject(id))?
+            .layer = layer;
+        Ok(())
+    }
+
     pub fn set_hidden(&mut self, id: ObjectId, hidden: bool) -> Result<(), GeometryError> {
         self.objects
             .iter_mut()
@@ -1685,6 +1736,7 @@ impl Construction {
             kind,
             label: None,
             hidden: false,
+            layer: 0,
             style: None,
         });
         Ok(id)
@@ -1735,6 +1787,7 @@ impl Construction {
             },
             label: None,
             hidden: false,
+            layer: 0,
             style: None,
         });
         Ok(id)
@@ -2342,6 +2395,13 @@ impl Construction {
                     }
                 }
                 ObjectKind::Envelope { .. } => {}
+                ObjectKind::LineAngle { first, second } => {
+                    if first == second {
+                        return Err(GeometryError::InvalidProject(
+                            "an angle between lines needs two different lines".into(),
+                        ));
+                    }
+                }
                 ObjectKind::Angle { a, vertex, b } => {
                     if [a, vertex, b].iter().collect::<BTreeSet<_>>().len() != 3 {
                         return Err(GeometryError::InvalidProject(
@@ -2371,6 +2431,7 @@ impl Construction {
             kind,
             label: None,
             hidden: false,
+            layer: 0,
             style: None,
         });
         Ok(id)
@@ -2396,6 +2457,7 @@ impl Construction {
             kind: make(through, reference),
             label: None,
             hidden: false,
+            layer: 0,
             style: None,
         });
         Ok(id)
@@ -3762,6 +3824,7 @@ y"
                 kind: ObjectKind::Midpoint { a, b: previous },
                 label: None,
                 hidden: false,
+                layer: 0,
                 style: None,
             });
             previous = id;

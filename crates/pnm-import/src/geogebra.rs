@@ -253,6 +253,15 @@ impl<'x> Run<'x> {
                 }
             }
         }
+        if let Some(layer) = tag("layer")
+            .and_then(|n| n.attribute("val"))
+            .and_then(|v| v.parse::<u8>().ok())
+            .filter(|l| *l > 0)
+        {
+            let _ = self
+                .construction
+                .set_layer(id, layer.min(pnm_core::MAX_LAYER));
+        }
         if !style.is_default() {
             let _ = self.construction.set_style(id, Some(style));
         }
@@ -314,6 +323,48 @@ impl<'x> Run<'x> {
                     &[label.to_string()],
                     None,
                     "free line without coordinates".into(),
+                ),
+            },
+            // A free vector: drawn from its start point (the origin unless given) to start + coordinates.
+            "vector" => match point_coords_free(node) {
+                Some((x, y)) => {
+                    let (sx, sy) = start_point(node).unwrap_or((0.0, 0.0));
+                    let made = (|| -> Result<ObjectId, String> {
+                        let start = self.helper_point(sx, sy)?;
+                        let tip = self
+                            .construction
+                            .add_point(Vec2::new(sx + x, sy + y))
+                            .map_err(|e| e.to_string())?;
+                        let id = self
+                            .construction
+                            .add_segment(start, tip)
+                            .map_err(|e| e.to_string())?;
+                        let mut style = self
+                            .construction
+                            .get(id)
+                            .and_then(|o| o.style.clone())
+                            .unwrap_or_default();
+                        style.arrow = true;
+                        let _ = self.construction.set_style(id, Some(style));
+                        Ok(id)
+                    })();
+                    match made {
+                        Ok(id) => {
+                            self.accept(label, id, Some(node));
+                            self.note(
+                                Severity::Info,
+                                Some(label),
+                                "free vector drawn between its start and a movable end point",
+                            );
+                        }
+                        Err(reason) => self.skip(node, &[label.to_string()], None, reason),
+                    }
+                }
+                None => self.skip(
+                    node,
+                    &[label.to_string()],
+                    None,
+                    "vector without usable coordinates".into(),
                 ),
             },
             "function" => {
@@ -705,6 +756,10 @@ impl<'x> Run<'x> {
                 self.accept(first, id, element);
                 return Ok(());
             }
+            "Angle" if ids.len() == 2 => self
+                .construction
+                .add_line_angle(ids[0], ids[1])
+                .map_err(geo)?,
             "Angle" => {
                 want(3)?;
                 self.construction
@@ -982,6 +1037,35 @@ fn split_inline(text: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// Position of a point element from its homogeneous `<coords x y z>`, or `None` for points at infinity.
+/// The `x`, `y` of an element's `<coords>` (a vector has no `z` weight).
+fn point_coords_free(node: Node) -> Option<(f64, f64)> {
+    let coords = node
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "coords")?;
+    let number = |name: &str| coords.attribute(name)?.parse::<f64>().ok();
+    let (x, y) = (number("x")?, number("y")?);
+    (x.is_finite()
+        && y.is_finite()
+        && x.abs() <= MAX_ABS_COORDINATE
+        && y.abs() <= MAX_ABS_COORDINATE)
+        .then_some((x, y))
+}
+
+/// The `<startPoint x y>` of a vector, if it has one.
+fn start_point(node: Node) -> Option<(f64, f64)> {
+    let start = node
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "startPoint")?;
+    let number = |name: &str| start.attribute(name)?.parse::<f64>().ok();
+    let z = number("z").unwrap_or(1.0);
+    (z != 0.0).then(|| {
+        (
+            number("x").unwrap_or(0.0) / z,
+            number("y").unwrap_or(0.0) / z,
+        )
+    })
+}
+
 fn point_coords(node: Node) -> Option<Vec2> {
     let coords = node
         .children()
@@ -1112,6 +1196,34 @@ mod tests {
         let bomb =
             r#"<!DOCTYPE geogebra [<!ENTITY a "aaaa">]><geogebra><construction/></geogebra>"#;
         assert!(matches!(import(bomb, None), Err(ImportError::NotXml(_))));
+    }
+
+    #[test]
+    fn imports_free_vectors_and_angles_between_lines() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="vector" label="u"><coords x="3" y="2" z="0"/></element>
+          <element type="point" label="A"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="1" y="0" z="1"/></element>
+          <element type="point" label="C"><coords x="0" y="1" z="1"/></element>
+          <command name="Line"><input a0="A" a1="B"/><output a0="f"/></command>
+          <element type="line" label="f"/>
+          <command name="Line"><input a0="A" a1="C"/><output a0="g"/></command>
+          <element type="line" label="g"/>
+          <command name="Angle"><input a0="f" a1="g"/><output a0="alpha"/></command>
+          <element type="angle" label="alpha"/>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        assert_eq!(r.report.skipped, 0, "{:#?}", r.report);
+        assert!(r
+            .construction
+            .objects()
+            .iter()
+            .any(|o| matches!(o.kind, pnm_core::ObjectKind::LineAngle { .. })));
+        assert!(r
+            .construction
+            .objects()
+            .iter()
+            .any(|o| o.style.as_ref().is_some_and(|s| s.arrow)));
     }
 
     #[test]
