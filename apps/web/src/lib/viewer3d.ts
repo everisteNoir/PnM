@@ -8,8 +8,6 @@ export type SpaceItem = {
   id?: number;
   label?: string;
   hidden?: boolean;
-  /** Which ends of a two-point line are cut off artificially (an unbounded line or ray), so they should fade out. */
-  open?: [boolean, boolean];
   color?: string;
   opacity: number;
   kind:
@@ -21,7 +19,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; far?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; id?: number; color?: string; opacity: number; label?: string; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -297,6 +295,56 @@ export class Viewer3D {
     return { x: c.width / 2 + x1 * c.unit * k, y: c.height / 2 - up * c.unit * k, depth };
   }
 
+  /** Distance in front of the camera (perspective) minus the nearest distance that is still drawn; linear in the point. */
+  private ahead(p: Vec3): number {
+    const c = this.pc;
+    if (!c.perspective) return 1;
+    const depth = (-p.x * c.sy + p.y * c.cy) * c.cp - p.z * c.sp;
+    return c.distance + depth - c.distance * 0.08 - 1e-6;
+  }
+
+  /** Cuts a world segment to what the camera can see: in front of it, and within the screen plus a margin. */
+  private visibleSegment(a: Vec3, b: Vec3, margin = 160): Screen[] | null {
+    let pa = a, pb = b;
+    const fa = this.ahead(pa), fb = this.ahead(pb);
+    if (fa < 0 && fb < 0) return null;
+    if (fa < 0 || fb < 0) {
+      const t = fa / (fa - fb);
+      const cut = { x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t, z: pa.z + (pb.z - pa.z) * t };
+      if (fa < 0) pa = cut; else pb = cut;
+    }
+    const p = this.project(pa), q = this.project(pb);
+    if (!p || !q) return null;
+    // Liang–Barsky against the expanded screen rectangle.
+    const { width, height } = this.pc;
+    const dx = q.x - p.x, dy = q.y - p.y;
+    let t0 = 0, t1 = 1;
+    for (const [pp, qq] of [[-dx, p.x + margin], [dx, width + margin - p.x], [-dy, p.y + margin], [dy, height + margin - p.y]]) {
+      if (Math.abs(pp) < 1e-12) { if (qq < 0) return null; continue; }
+      const r = qq / pp;
+      if (pp < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
+    }
+    const at = (t: number): Screen => ({ x: p.x + dx * t, y: p.y + dy * t, depth: p.depth + (q.depth - p.depth) * t });
+    return [at(t0), at(t1)];
+  }
+
+  /** A polygon with the part behind the camera removed. */
+  private visibleRing(ring: Vec3[]): Screen[] | null {
+    const out: Vec3[] = [];
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      const fa = this.ahead(a), fb = this.ahead(b);
+      if (fa >= 0) out.push(a);
+      if ((fa >= 0) !== (fb >= 0)) {
+        const t = fa / (fa - fb);
+        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+      }
+    }
+    if (out.length < 3) return null;
+    const pts = out.map((v) => this.project(v));
+    return pts.some((p) => !p) ? null : (pts as Screen[]);
+  }
+
   private forEachDrawable(visit: (d: Drawable) => void, animated = true): void {
     this.prepare();
     const list: Drawable[] = [];
@@ -315,20 +363,23 @@ export class Viewer3D {
         if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
       } else if (k.type === 'polyline') {
         for (const run of k.data.runs) {
+          if (run.length === 2) {
+            // Lines, rays and segments are cut to the screen, so they can be as long as they like.
+            const cut = this.visibleSegment(run[0], run[1]);
+            if (!cut) continue;
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut, t) : cut, depth: (cut[0].depth + cut[1].depth) / 2, fade, id: item.id, color: item.color, opacity: item.opacity });
+            continue;
+          }
           const pts = run.map((v) => this.project(v));
           if (pts.some((p) => !p)) continue;
           let ok = pts as Screen[];
           if (t < 1) ok = truncate(ok, t);
           if (ok.length < 2) continue;
-          const farEnd = (v: Vec3) => Math.hypot(v.x, v.y, v.z) > this.extent * 3.2;
-          const guess: [boolean, boolean] = item.open ?? [farEnd(run[0]), farEnd(run[1])];
-          const far: [boolean, boolean] | undefined = run.length === 2 && t >= 1 && (guess[0] || guess[1]) ? guess : undefined;
-          list.push({ kind: 'line', pts: ok, far, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity });
+          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity });
         }
       } else {
-        const pts = k.data.ring.map((v) => this.project(v));
-        if (pts.some((p) => !p)) continue;
-        const ok = pts as Screen[];
+        const ok = this.visibleRing(k.data.ring);
+        if (!ok) continue;
         list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity * t });
       }
     }
@@ -388,12 +439,12 @@ export class Viewer3D {
       } else if (d.kind === 'line') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        if ((!crowded || lit) && !d.far) {
+        if (!crowded || lit) {
           ctx.strokeStyle = `rgba(${rgb},${(lit ? .3 : .12) * Math.max(.4, d.opacity)})`;
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
         }
-        ctx.strokeStyle = this.fadedEnds(ctx, d, `rgba(${rgb},${Math.max(.35, d.opacity)})`, rgb);
+        ctx.strokeStyle = `rgba(${rgb},${Math.max(.35, d.opacity)})`;
         ctx.lineWidth = lit ? 2.2 : 1.4;
         ctx.stroke();
       } else {
@@ -444,21 +495,6 @@ export class Viewer3D {
     for (const id of this.known) this.born.set(id, now);
     this.kick();
   }
-  /** Lines and rays are cut off far away; the far ends dissolve instead of stopping short. */
-  private fadedEnds(ctx: CanvasRenderingContext2D, d: Drawable, plain: string, rgb: string): string | CanvasGradient {
-    if (d.pts.length !== 2 || d.far === undefined) return plain;
-    const [a, b] = d.pts;
-    if (Math.hypot(b.x - a.x, b.y - a.y) < 1) return plain;
-    const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-    const alpha = Math.max(.35, d.opacity);
-    const on = `rgba(${rgb},${alpha})`, off = `rgba(${rgb},0)`;
-    g.addColorStop(0, d.far[0] ? off : on);
-    if (d.far[0]) g.addColorStop(.3, on);
-    if (d.far[1]) g.addColorStop(.7, on);
-    g.addColorStop(1, d.far[1] ? off : on);
-    return g;
-  }
-
   private halos = new Map<string, HTMLCanvasElement>();
   /** One soft glow sprite per colour, drawn with drawImage instead of building a gradient per point per frame. */
   private halo(rgb: string): HTMLCanvasElement {

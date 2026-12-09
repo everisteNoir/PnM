@@ -441,7 +441,7 @@ impl PnmEngine {
     /// (those carry an `id`).
     pub fn space_json(&self) -> Result<String, JsValue> {
         let mut space = self.construction.space.clone();
-        let reach = (space.extent() * 4.0).max(24.0);
+        let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
         space.items.extend(self.construction.solid_items(reach));
         serde_json::to_string(&space).map_err(js_error)
     }

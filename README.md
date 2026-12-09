@@ -22,33 +22,34 @@ PnM is a **web-first, local-first geometry workspace**. Open the website and sta
 
 Local autosave is convenience storage, not a backup service. It belongs to the browser profile and origin, may be cleared by browser settings, is not encrypted by PnM, and is not automatically synchronized to another device. Do not store secrets in projects. Use **Save** to download a portable project file.
 
-## Included in 0.3.0
+## What is in it today
 
-- Independent Rust `pnm-core` geometry engine and `pnm-wasm` browser bridge.
-- Svelte 5 + TypeScript + Vite web application.
-- Canvas 2D rendering for points, infinite lines, and circles.
-- Select/drag, point, line, and circle tools.
-- Pointer-centered wheel zoom, pan with Space-drag or middle/right mouse drag, zoom buttons, reset, and fit-to-construction.
-- Keyboard shortcuts: Ctrl+N/Open/Save, Ctrl+Z/Y, V/P/L/C, +/-, F, and 0.
-- First-run welcome state with a one-click sample triangle.
-- Local autosave and restoration without accounts or a server.
-- Open projects through the file picker or drag-and-drop.
-- New, download/save `.pnm.json`, and Rust-generated SVG export.
-- Undo/redo snapshot history with entry and retained-object budgets.
-- Light/dark appearance saved locally.
-- Browser-only runtime with no required remote font, analytics, authentication, or API service.
+- Independent Rust `pnm-core` geometry engine, `pnm-import` file adapters and `pnm-wasm` browser bridge.
+- Svelte 5 + TypeScript + Vite web application drawn on Canvas 2D, over a calm starry background.
+- **2D constructions:** points, lines, segments, rays, vectors, circles (centre and point, three points, compass, radius), arcs, sectors, semicircles, polygons, midpoints, intersections, perpendicular and parallel lines, bisectors, tangents, angles, reflections, rotations, translations and dilations.
+- **Conics:** ellipse, hyperbola (both branches), parabola, conic through five points or from its equation, tangent at a point, conic–conic and conic–circle intersections.
+- **Loci and envelopes** that follow the construction live as you drag.
+- **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (parameters).
+- **Constraints** solved live while dragging, with explanations for under- and over-constrained constructions; smart snapping to objects and the grid.
+- **3D view** (GeoGebra-style): points, lines, planes, spheres, circles, polygons, cubes, pyramids, prisms and intersections; drag a point across the Oxy plane, click it again to move it along Oz, and it snaps onto nearby planes. The 2D construction appears on the Oxy plane and can be dragged from there. 2D and 3D share one toolbar, one bottom-left view pill and one undo timeline.
+- **Infinite feel:** lines, grids and curves dissolve towards the edges of the view instead of stopping; 3D lines are cut to the screen so they never end short.
+- **Animation:** objects draw themselves in and fade out when deleted or hidden, grid and axes toggles animate, and 2D/3D switch with a cross-fade.
+- **Presentation mode:** a document-level timeline with steps (show, hide, highlight, camera, pause, captions) and deterministic playback.
+- **Import:** GeoGebra `.ggb` files (points, lines, circles, conics, loci, envelopes, vectors, angles, polygons, transformations, styles) with an honest report of what could not be imported. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+- **Export:** SVG, PDF, TikZ and PNG for 2D (publication presets, light and dark), SVG and PNG for 3D.
+- Per-object styles (colour, width, dash, opacity, point size), visibility, labels and an inspector.
+- Local autosave and restoration without accounts or a server; open `.pnm.json` and `.ggb` by file picker or drag-and-drop.
 - Initial Tauri 2 desktop shell using the same web/WASM frontend.
 - GitHub Actions workflows for checks and GitHub Pages deployment.
 
 ## Deliberately not included yet
 
 - Cloud accounts, synchronization, collaboration, sharing links, or server-side storage.
-- GeoGebra, Angulus, or other external-format import.
-- General dependency DAG and incremental recomputation engine.
-- Intersections, conics, transformations, snapping, or a general constraint solver.
-- TikZ, PDF, or PNG export.
-- WebGL 2, WebGPU, or 3D rendering.
-- Presentation timeline or video export.
+- Angulus and other external formats (no authorised samples or specifications yet); round-trip export back to `.ggb`.
+- Lists, statistics, spreadsheet, CAS and scripting from GeoGebra files.
+- Layers; custom fonts in PDF labels (labels are ASCII Helvetica).
+- Attaching a 3D point to a plane as a lasting constraint (snapping only lands it there).
+- WebGL 2 / WebGPU rendering and video export.
 - Published performance results or a universal 60 FPS guarantee.
 
 See [PLAN.md](PLAN.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).

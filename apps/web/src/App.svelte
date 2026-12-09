@@ -490,7 +490,7 @@
   /** The 2D construction as flat items on the Oxy plane, so the 3D view shows (and follows) what was drawn in 2D, as in GeoGebra. */
   function planeItems(): SpaceItem[] {
     const flat = (p: { x: number; y: number }) => ({ x: p.x, y: p.y, z: 0 });
-    const clamp = (v: number) => Math.max(-60, Math.min(60, v));
+    const clamp = (v: number) => Math.max(-1e5, Math.min(1e5, v));
     const out: SpaceItem[] = [];
     const base = (o: { style?: { color?: string } }) => ({ color: o.style?.color, opacity: 1 });
     for (const object of snapshot.objects) {
@@ -504,7 +504,7 @@
       else if (line) {
         const lo = clamp(line.min), hi = clamp(line.max);
         const run = [lo, hi].map((t) => flat({ x: line.origin.x + line.direction.x * t, y: line.origin.y + line.direction.y * t }));
-        out.push({ ...look, id: -(object.id + 1), open: [!Number.isFinite(line.min) || line.min < -1e3, !Number.isFinite(line.max) || line.max > 1e3], kind: { type: 'polyline', data: { runs: [run] } } });
+        out.push({ ...look, id: -(object.id + 1), kind: { type: 'polyline', data: { runs: [run] } } });
       } else if (circle) {
         const run = Array.from({ length: 97 }, (_, i) => { const a = (i / 96) * Math.PI * 2; return flat({ x: circle.center.x + circle.radius * Math.cos(a), y: circle.center.y + circle.radius * Math.sin(a) }); });
         out.push({ ...look, id: -(object.id + 1), kind: { type: 'polyline', data: { runs: [run] } } });
