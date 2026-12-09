@@ -391,6 +391,24 @@ impl<'x> Run<'x> {
                     ),
                 }
             }
+            // A curve given by an equation in x and y, such as `x^2 + y^2 = 1`.
+            "implicitpoly" => match self.expressions.get(label).cloned() {
+                Some(formula) => match self.construction.add_formula(&formula) {
+                    Ok(id) => self.accept(label, id, Some(node)),
+                    Err(error) => self.skip(
+                        node,
+                        &[label.to_string()],
+                        None,
+                        format!("equation not supported: {error}"),
+                    ),
+                },
+                None => self.skip(
+                    node,
+                    &[label.to_string()],
+                    None,
+                    "implicit curve without an equation".into(),
+                ),
+            },
             other if other.ends_with("3d") || other == "quadric" || other == "plane3d" => {
                 self.skip(
                     node,
@@ -1323,6 +1341,20 @@ mod tests {
         };
         assert!(has("loc") && has("env"), "{:?}", r.report.diagnostics);
         assert_eq!(r.report.skipped, 0, "{:?}", r.report.diagnostics);
+    }
+
+    #[test]
+    fn imports_a_free_equation_as_a_live_curve() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <expression label="a" exp="x^2 + y^2 = 1"/>
+          <element type="implicitpoly" label="a"/>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        assert!(
+            matches!(r.construction.objects[0].kind, ObjectKind::Implicit { .. }),
+            "{:?}",
+            r.report.diagnostics
+        );
     }
 
     #[test]

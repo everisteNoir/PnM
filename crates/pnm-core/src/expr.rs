@@ -339,6 +339,8 @@ pub enum Op {
 pub enum Expr {
     Number(f64),
     X,
+    /// The second variable of an equation in `x` and `y`.
+    Y,
     /// A named parameter (slider value).
     Var(String),
     Neg(Box<Expr>),
@@ -356,11 +358,15 @@ pub enum Expr {
 pub struct Scope {
     pub params: Vec<String>,
     pub functions: Vec<String>,
+    /// Accept `y` as a variable (equations such as `x^2 + y^2 = 1`).
+    pub allow_y: bool,
 }
 
 /// Values the evaluator needs for [`Expr::Var`] and [`Expr::User`].
 #[derive(Default)]
 pub struct Env<'a> {
+    /// Value of `y` for [`Expr::Y`].
+    pub y: f64,
     pub params: HashMap<&'a str, f64>,
     pub functions: HashMap<&'a str, &'a Expr>,
 }
@@ -420,6 +426,56 @@ impl Expr {
         Ok(expr)
     }
 
+    /// Parses `left = right` as the function `left - right`, whose zero set is the curve. `y`
+    /// is a variable here.
+    pub fn parse_equation(source: &str, scope: &Scope) -> Result<Self, ExprError> {
+        let mut scope = scope.clone();
+        scope.allow_y = true;
+        let Some((left, right)) = split_equation(source) else {
+            return Err(ExprError {
+                message: "an equation needs one '=' sign, for example x^2 + y^2 = 1".into(),
+                position: 0,
+                suggestion: None,
+            });
+        };
+        let cut = left.chars().count() + 1;
+        // Each side is parsed alone, so a side such as `y` is not taken for a function definition.
+        let side = |text: &str, offset: usize| -> Result<Expr, ExprError> {
+            if text.chars().all(char::is_whitespace) {
+                return Err(ExprError {
+                    message: "write something on both sides of '='".into(),
+                    position: offset,
+                    suggestion: None,
+                });
+            }
+            let mut parser = Parser {
+                chars: text.chars().collect(),
+                at: 0,
+                depth: 0,
+                scope: &scope,
+                offset,
+            };
+            let expr = parser.or()?;
+            parser.skip_space();
+            if parser.at != parser.chars.len() {
+                return Err(parser.error(&format!("unexpected '{}'", parser.chars[parser.at])));
+            }
+            Ok(expr)
+        };
+        if source.chars().count() > MAX_EXPRESSION_CHARS {
+            return Err(ExprError {
+                message: "too long".into(),
+                position: 0,
+                suggestion: None,
+            });
+        }
+        Ok(Expr::Binary(
+            Op::Sub,
+            Box::new(side(&left, 0)?),
+            Box::new(side(&right, cut)?),
+        ))
+    }
+
     /// Value at `x` with no parameters or other functions; NaN where undefined.
     pub fn eval(&self, x: f64) -> f64 {
         self.eval_in(x, &Env::default())
@@ -434,6 +490,7 @@ impl Expr {
         match self {
             Self::Number(v) => *v,
             Self::X => x,
+            Self::Y => env.y,
             Self::Var(name) => env.params.get(name.as_str()).copied().unwrap_or(f64::NAN),
             Self::Neg(inner) => -inner.go(x, env, depth),
             Self::Not(inner) => b(inner.go(x, env, depth) == 0.0),
@@ -480,6 +537,50 @@ impl Expr {
             }
         }
     }
+}
+
+/// Splits `left = right` at its single `=` (not part of `<=`, `>=`, `!=` or `==`).
+pub fn split_equation(source: &str) -> Option<(String, String)> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut found = None;
+    for (i, c) in chars.iter().enumerate() {
+        if *c != '=' {
+            continue;
+        }
+        let before = i.checked_sub(1).map(|j| chars[j]);
+        let after = chars.get(i + 1).copied();
+        if after == Some('=') || matches!(before, Some('<' | '>' | '!' | '=')) {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(i);
+    }
+    let i = found?;
+    Some((chars[..i].iter().collect(), chars[i + 1..].iter().collect()))
+}
+
+/// True when `source` is an equation of a curve rather than a function: it has an `=` and the
+/// left side is not a plain `y` or `f(x)` heading.
+pub fn is_curve_equation(source: &str) -> bool {
+    let Some((left, _)) = split_equation(source) else {
+        return false;
+    };
+    let head: String = left.chars().filter(|c| !c.is_whitespace()).collect();
+    if head.is_empty() {
+        return false;
+    }
+    let definition = head == "y"
+        || (head.ends_with("(x)") && {
+            let name = &head[..head.len() - 3];
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '\'')
+                && !is_reserved(name)
+        });
+    !definition
 }
 
 /// Splits off an `f(x) =` / `y =` prefix; returns the body and how many characters were dropped.
@@ -984,6 +1085,9 @@ impl Parser<'_> {
         if name == "x" {
             return Ok(Expr::X);
         }
+        if name == "y" && self.scope.allow_y {
+            return Ok(Expr::Y);
+        }
         if self.scope.params.contains(&name) {
             return Ok(Expr::Var(name));
         }
@@ -1024,6 +1128,8 @@ impl Parser<'_> {
                 let word: String = chars[at..end].iter().collect();
                 let part = if word == "x" {
                     Some(Expr::X)
+                } else if word == "y" && self.scope.allow_y {
+                    Some(Expr::Y)
                 } else if self.scope.params.contains(&word) {
                     Some(Expr::Var(word.clone()))
                 } else {
@@ -1075,8 +1181,46 @@ fn arity_text(f: &FuncInfo) -> String {
     }
 }
 
+/// One entry of the built-in function reference.
+#[derive(Debug, Clone, Serialize)]
+pub struct DocEntry {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub signature: &'static str,
+    pub doc: &'static str,
+}
+
+/// Everything the formula language offers, for the in-app reference: functions with their other
+/// names, and constants.
+#[derive(Debug, Clone, Serialize)]
+pub struct Reference {
+    pub functions: Vec<DocEntry>,
+    pub constants: Vec<(&'static str, String, &'static str)>,
+}
+
+pub fn reference() -> Reference {
+    Reference {
+        functions: FUNCTIONS
+            .iter()
+            .map(|f| DocEntry {
+                name: f.name,
+                aliases: f.aliases,
+                signature: f.signature,
+                doc: f.doc,
+            })
+            .collect(),
+        constants: CONSTANTS
+            .iter()
+            .map(|(name, value, doc)| (*name, format!("{value}"), *doc))
+            .collect(),
+    }
+}
+
 /// Checks a formula without keeping the result; the error carries a position and a suggestion.
 pub fn check(source: &str, scope: &Scope) -> Result<(), ExprError> {
+    if is_curve_equation(source) {
+        return Expr::parse_equation(source, scope).map(|_| ());
+    }
     Expr::parse_in(source, scope).map(|_| ())
 }
 
@@ -1093,6 +1237,7 @@ mod tests {
         let env = Env {
             params: params.iter().copied().collect(),
             functions: HashMap::new(),
+            ..Env::default()
         };
         e.eval_in(x, &env)
     }
@@ -1156,6 +1301,7 @@ mod tests {
         let scope = Scope {
             params: vec!["a".into(), "sigma".into()],
             functions: vec!["g".into()],
+            ..Scope::default()
         };
         assert_eq!(with("a x + 1", &scope, &[("a", 3.0)], 2.0), 7.0);
         assert_eq!(with("ax", &scope, &[("a", 3.0)], 2.0), 6.0);
@@ -1169,6 +1315,7 @@ mod tests {
         let env = Env {
             params: HashMap::new(),
             functions: HashMap::from([("g", &body)]),
+            ..Env::default()
         };
         assert_eq!(e.eval_in(1.0, &env), 22.0);
     }
@@ -1178,6 +1325,7 @@ mod tests {
         let scope = Scope {
             params: vec!["radius".into()],
             functions: vec![],
+            ..Scope::default()
         };
         let e = Expr::parse_in("2 + sinn(x)", &scope).unwrap_err();
         assert_eq!(e.position, 4);
@@ -1203,6 +1351,7 @@ mod tests {
         let scope = Scope {
             params: vec!["slider".into()],
             functions: vec!["gauss".into()],
+            ..Scope::default()
         };
         let s = suggest("si", &scope, 10);
         assert_eq!(s[0].name, "sin", "{s:?}");
@@ -1239,5 +1388,43 @@ mod tests {
             Expr::parse("random()").is_err(),
             "random values are not reproducible"
         );
+    }
+
+    #[test]
+    fn equations_are_told_from_function_definitions() {
+        for equation in ["x^2+y^2=1", "x = 2", "y^2 = x", "sin(x) = y^2", "x*y=1"] {
+            assert!(is_curve_equation(equation), "{equation}");
+        }
+        for function in ["y = x^2", "f(x) = sin(x)", "sin(x)", "x^2", "x <= 2"] {
+            assert!(!is_curve_equation(function), "{function}");
+        }
+    }
+
+    #[test]
+    fn an_equation_is_left_minus_right_in_x_and_y() {
+        let e = Expr::parse_equation("x^2 + y^2 = 1", &Scope::default()).unwrap();
+        let at = |x: f64, y: f64| {
+            e.eval_in(
+                x,
+                &Env {
+                    y,
+                    ..Env::default()
+                },
+            )
+        };
+        assert_eq!(at(1.0, 0.0), 0.0);
+        assert_eq!(at(0.0, 2.0), 3.0);
+        assert!(Expr::parse_equation("x^2 + y^2", &Scope::default()).is_err());
+        assert!(Expr::parse_equation("x = ", &Scope::default()).is_err());
+        // `y` is not a variable of an ordinary function.
+        assert!(Expr::parse("x + y").is_err());
+    }
+
+    #[test]
+    fn the_reference_lists_every_function() {
+        let r = reference();
+        assert_eq!(r.functions.len(), FUNCTIONS.len());
+        assert!(r.functions.iter().any(|f| f.name == "sin"));
+        assert!(r.constants.iter().any(|c| c.0 == "pi"));
     }
 }

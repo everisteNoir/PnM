@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
@@ -312,6 +312,7 @@
   function refresh(): void {
     if (!engine) return;
     marqueeIds = [];
+    invalidateImplicit();
     try {
       oldMaps = { positions, straights, circles };
       snapshot = engine.snapshot();
@@ -634,11 +635,28 @@
     try {
       engine.set_parameter(parameter.name, value, Math.min(parameter.min, value), Math.max(parameter.max, value));
       readParameters();
+      invalidateImplicit();
       scheduleSave();
       kick();
       if (mode === '3d') space3d?.sync(false);
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
+
+  // --- Reference of the formula language ---
+  interface DocEntry { name: string; aliases: string[]; signature: string; doc: string; }
+  let referenceOpen = false;
+  let reference: { functions: DocEntry[]; constants: [string, string, string][] } | null = null;
+  let referenceFilter = '';
+  function openReference(): void {
+    if (engine && !reference) {
+      try { reference = JSON.parse(engine.function_reference()); } catch { reference = null; }
+    }
+    referenceOpen = true;
+  }
+  $: referenceRows = (reference?.functions ?? []).filter((f) => {
+    const q = referenceFilter.trim().toLowerCase();
+    return !q || f.name.includes(q) || f.aliases.some((a) => a.includes(q)) || f.doc.toLowerCase().includes(q);
+  });
 
   // --- Function graphs ---
   interface Suggestion { name: string; kind: string; signature: string; doc: string; insert: string; }
@@ -687,10 +705,10 @@
   function addFunction(): void {
     if (!engine) return;
     try {
-      selectedId = engine.add_function(formula);
+      selectedId = engine.add_formula(formula);
       suggestions = [];
       formulaError = '';
-      status = `Graph of ${formula}`;
+      status = formula.includes('=') && !/^\s*(y|\w+\(x\))\s*=/.test(formula) ? `Curve ${formula}` : `Graph of ${formula}`;
       refresh();
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
@@ -876,6 +894,7 @@
     setArcGeometries(arcs);
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
+    setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
     drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, now: performance.now() });
   }
 
@@ -1804,6 +1823,7 @@
       case 'sector': return `Sector ${object.id}`;
       case 'semicircle': return `Semicircle ${object.id}`;
       case 'function': return `y = ${object.kind.data.expression}`;
+      case 'implicit': return object.kind.data.expression;
       case 'ellipse': return `Ellipse ${object.id}`;
       case 'hyperbola': return `Hyperbola ${object.id}`;
       case 'parabola': return `Parabola ${object.id}`;
@@ -1860,6 +1880,7 @@
       case 'arc': case 'sector': return `Centre P${object.kind.data.center} from P${object.kind.data.start} to P${object.kind.data.end}`;
       case 'semicircle': return `Diameter P${object.kind.data.a}–P${object.kind.data.b}`;
       case 'function': return `f(x) = ${object.kind.data.expression}`;
+      case 'implicit': return `Curve ${object.kind.data.expression}`;
       case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
       case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
       case 'tangent_at': return `At P${object.kind.data.point}`;
@@ -1940,6 +1961,7 @@
           <button role="menuitem" onclick={() => { menuOpen = false; exportGeogebra(); }} disabled={!ready || mode === '3d'}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export GeoGebra (.ggb)</button>
           <button role="menuitem" onclick={cycleFace}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>PDF font: {pdfFace === 'custom' ? customFontName : pdfFace[0].toUpperCase() + pdfFace.slice(1)}</button>
           <button role="menuitem" onclick={() => fontInput?.click()}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Choose PDF font file (.ttf)…</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Functions &amp; equations…</button>
           <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
           <hr />
           {#if mode === '3d'}
@@ -1995,6 +2017,34 @@
     </aside>
   {/if}
 
+  {#if referenceOpen}
+    <aside class="reference glass" aria-label="Functions and equations">
+      <header>
+        <strong>Functions &amp; equations</strong>
+        <button class="report-close" aria-label="Close" onclick={() => (referenceOpen = false)}>×</button>
+      </header>
+      <section class="ref-intro">
+        <p>Pick <b>Function graph</b> and type a formula. Write <code>sin(x)</code> or <code>y = x^2</code> for a graph, or an equation in <code>x</code> and <code>y</code> for any curve:</p>
+        <ul>
+          <li><code>x^2 + y^2 = 1</code> circle · <code>x^2/4 + y^2 = 1</code> ellipse · <code>x*y = 1</code> hyperbola</li>
+          <li><code>y^2 = x^3</code>, <code>sin(x) = y^2</code>, <code>x = 2</code> (vertical line)</li>
+          <li>Names of sliders can be used too: <code>(x - a)^2 + y^2 = r^2</code>.</li>
+        </ul>
+        <p>Operators: <code>+ − * / ^</code>, <code>x²</code>, <code>2x</code>, <code>|x|</code>, <code>x!</code>, <code>30°</code>, comparisons <code>&lt; ≤ == ≠ &amp;&amp; ||</code>, <code>if(cond, a, b)</code>. Equations take <code>y</code> only on a curve; inequalities are not drawn.</p>
+      </section>
+      {#if reference}
+        <input type="search" class="ref-search" placeholder="Search functions" bind:value={referenceFilter} aria-label="Search functions" />
+        <ul class="ref-list">
+          {#each referenceRows as f (f.name)}
+            <li><b>{f.signature}</b>{#if f.aliases.length}<small> also {f.aliases.join(', ')}</small>{/if}<span>{f.doc}</span></li>
+          {/each}
+          {#if !referenceRows.length}<li><span>Nothing matches.</span></li>{/if}
+        </ul>
+        <p class="ref-consts"><b>Constants:</b> {#each reference.constants as c}<code>{c[0]}</code> {c[2]}; {/each}<code>π</code>, <code>ℯ</code></p>
+      {/if}
+    </aside>
+  {/if}
+
   {#if presenting}
     <aside class="present glass" aria-label="Presentation timeline">
       <header>
@@ -2035,7 +2085,7 @@
     {status}
     {#if tool === 'function'}
       <span class="formula">
-        <label class="param">y = <input bind:this={formulaInput} type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
+        <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
         <button class="param-go" onclick={addFunction}>Plot</button>
         {#if formulaError}<span class="formula-error">{formulaError}</span>{/if}
         {#if suggestions.length}

@@ -379,3 +379,15 @@ html, body { overscroll-behavior: none; }
 /* Tooltip shown by holding a finger on a control (touch has no hover). */
 [data-tip].tip-show::after, .dock [data-tip].tip-show::after, .hud [data-tip].tip-show::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 0s; }
 .hud-right [data-tip]:last-child.tip-show::after { transform: none; }
+
+.reference { position: absolute; left: 14px; top: 76px; width: min(460px, calc(100vw - 28px)); max-height: calc(100vh - 160px); overflow: auto; padding: 14px 16px; z-index: 16; font-size: 12.5px; line-height: 1.45; animation: fade-up .5s var(--ease) both; }
+.reference header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.reference code { padding: 0 4px; border-radius: 5px; background: rgba(255,255,255,.1); font-size: 11.5px; }
+.reference ul { margin: 6px 0; padding-left: 16px; }
+.reference .ref-list { padding: 0; list-style: none; display: grid; gap: 6px; }
+.reference .ref-list li { display: grid; gap: 1px; }
+.reference .ref-list b { color: #fff; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.reference .ref-list small { color: rgba(255,255,255,.5); font-weight: 400; }
+.reference .ref-list span { color: rgba(255,255,255,.7); }
+.reference .ref-search { width: 100%; margin: 6px 0; padding: 6px 10px; box-sizing: border-box; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 10px; font: inherit; }
+.reference .ref-consts { margin: 8px 0 0; color: rgba(255,255,255,.65); }

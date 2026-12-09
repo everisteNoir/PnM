@@ -251,6 +251,10 @@ pub enum ObjectKind {
     Function {
         expression: String,
     },
+    /// Curve given by an equation in `x` and `y`, such as `x^2 + y^2 = 1`; stored as written.
+    Implicit {
+        expression: String,
+    },
     /// Ellipse with foci `f1`, `f2` passing through `through`.
     Ellipse {
         f1: ObjectId,
@@ -375,7 +379,7 @@ impl ObjectKind {
                 vec![*center, *start, *end]
             }
             Self::Semicircle { a, b } => vec![*a, *b],
-            Self::Function { .. } => Vec::new(),
+            Self::Function { .. } | Self::Implicit { .. } => Vec::new(),
             Self::Ellipse { f1, f2, through } | Self::Hyperbola { f1, f2, through } => {
                 vec![*f1, *f2, *through]
             }
@@ -1431,6 +1435,113 @@ impl Construction {
             .collect()
     }
 
+    fn expr_env<'a>(&'a self, earlier: &'a [(String, expr::Expr)]) -> expr::Env<'a> {
+        expr::Env {
+            y: 0.0,
+            params: self
+                .parameters
+                .iter()
+                .map(|p| (p.name.as_str(), p.value))
+                .collect(),
+            functions: earlier
+                .iter()
+                .map(|(name, body)| (name.as_str(), body))
+                .collect(),
+        }
+    }
+
+    /// Adds what the user typed: a function `y = f(x)` or an equation of a curve such as
+    /// `x^2 + y^2 = 1`.
+    pub fn add_formula(&mut self, text: &str) -> Result<ObjectId, GeometryError> {
+        if expr::is_curve_equation(text) {
+            let (scope, _) = self.expr_context(None);
+            expr::Expr::parse_equation(text, &scope)?;
+            self.push_object(ObjectKind::Implicit {
+                expression: text.trim().to_string(),
+            })
+        } else {
+            self.add_function(text)
+        }
+    }
+
+    /// Line segments `[x0, y0, x1, y1, ...]` approximating the curve `left = right` inside the
+    /// box, found on a `cols` by `rows` grid of cells (marching squares). Cells touching an
+    /// undefined value or a pole are left empty.
+    pub fn implicit_segments(
+        &self,
+        id: ObjectId,
+        min: (f64, f64),
+        max: (f64, f64),
+        cols: usize,
+        rows: usize,
+    ) -> Result<Vec<f64>, GeometryError> {
+        let object = self.get(id).ok_or(GeometryError::UnknownObject(id))?;
+        let ObjectKind::Implicit { expression } = &object.kind else {
+            return Err(GeometryError::ExpectedCurve(id));
+        };
+        if !(min.0.is_finite() && min.1.is_finite() && max.0 > min.0 && max.1 > min.1)
+            || !(2..=1_000).contains(&cols)
+            || !(2..=1_000).contains(&rows)
+        {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        let (scope, earlier) = self.expr_context(Some(id));
+        let compiled = expr::Expr::parse_equation(expression, &scope)?;
+        let mut env = self.expr_env(&earlier);
+        let (dx, dy) = ((max.0 - min.0) / cols as f64, (max.1 - min.1) / rows as f64);
+        let mut grid = Vec::with_capacity((cols + 1) * (rows + 1));
+        for j in 0..=rows {
+            env.y = min.1 + dy * j as f64;
+            for i in 0..=cols {
+                let v = compiled.eval_in(min.0 + dx * i as f64, &env);
+                grid.push(if v.is_finite() { v } else { f64::NAN });
+            }
+        }
+        let at = |i: usize, j: usize| grid[j * (cols + 1) + i];
+        // Beyond this a sign change is a pole, not a crossing.
+        const POLE: f64 = 1e9;
+        let mut out = Vec::new();
+        for j in 0..rows {
+            for i in 0..cols {
+                // Corners anticlockwise from the lower left, with their world positions.
+                let corner = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+                let v = corner.map(|(a, b)| at(a, b));
+                if v.iter().any(|x| x.is_nan() || x.abs() > POLE) {
+                    continue;
+                }
+                let pos = corner.map(|(a, b)| (min.0 + dx * a as f64, min.1 + dy * b as f64));
+                let mut hits: Vec<(f64, f64)> = Vec::with_capacity(4);
+                for e in 0..4 {
+                    let (a, b) = (e, (e + 1) % 4);
+                    if (v[a] < 0.0) != (v[b] < 0.0) {
+                        let t = v[a] / (v[a] - v[b]);
+                        hits.push((
+                            pos[a].0 + (pos[b].0 - pos[a].0) * t,
+                            pos[a].1 + (pos[b].1 - pos[a].1) * t,
+                        ));
+                    }
+                }
+                // Two crossings make one segment; four (a saddle) are paired by the centre sign.
+                let mut pair = |p: (f64, f64), q: (f64, f64)| out.extend([p.0, p.1, q.0, q.1]);
+                match hits.len() {
+                    2 => pair(hits[0], hits[1]),
+                    4 => {
+                        let centre = v.iter().sum::<f64>() / 4.0;
+                        if (centre < 0.0) == (v[0] < 0.0) {
+                            pair(hits[0], hits[3]);
+                            pair(hits[1], hits[2]);
+                        } else {
+                            pair(hits[0], hits[1]);
+                            pair(hits[2], hits[3]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Graph of `y = f(x)`. The expression is parsed and checked now.
     pub fn add_function(&mut self, expression: &str) -> Result<ObjectId, GeometryError> {
         let (scope, _) = self.expr_context(None);
@@ -1446,6 +1557,7 @@ impl Construction {
         let mut scope = expr::Scope {
             params: self.parameters.iter().map(|p| p.name.clone()).collect(),
             functions: Vec::new(),
+            allow_y: false,
         };
         let mut bodies = Vec::new();
         for object in &self.objects {
@@ -1563,17 +1675,7 @@ impl Construction {
         }
         let (scope, earlier) = self.expr_context(Some(id));
         let compiled = expr::Expr::parse_in(expression, &scope)?;
-        let env = expr::Env {
-            params: self
-                .parameters
-                .iter()
-                .map(|p| (p.name.as_str(), p.value))
-                .collect(),
-            functions: earlier
-                .iter()
-                .map(|(name, body)| (name.as_str(), body))
-                .collect(),
-        };
+        let env = self.expr_env(&earlier);
         Ok((0..count)
             .map(|i| {
                 let x = x_min + (x_max - x_min) * i as f64 / (count - 1) as f64;
@@ -2310,6 +2412,10 @@ impl Construction {
                 ObjectKind::Function { expression } => {
                     let (scope, _) = self.expr_context(Some(object.id));
                     expr::Expr::parse_in(expression, &scope)?;
+                }
+                ObjectKind::Implicit { expression } => {
+                    let (scope, _) = self.expr_context(Some(object.id));
+                    expr::Expr::parse_equation(expression, &scope)?;
                 }
                 ObjectKind::Ellipse { f1, f2, through }
                 | ObjectKind::Hyperbola { f1, f2, through } => {
@@ -4111,5 +4217,44 @@ y"
         assert!(c.add_conic_through(&collinear).is_err());
         c.validate().unwrap();
         assert!(Construction::from_json(&c.to_json().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn an_equation_becomes_a_curve_of_segments() {
+        let mut c = Construction::new();
+        let circle = c.add_formula("x^2 + y^2 = 1").unwrap();
+        let function = c.add_formula("y = x^2").unwrap();
+        assert!(matches!(
+            c.get(function).unwrap().kind,
+            ObjectKind::Function { .. }
+        ));
+        let flat = c
+            .implicit_segments(circle, (-2.0, -2.0), (2.0, 2.0), 80, 80)
+            .unwrap();
+        assert!(flat.len() >= 4 * 100, "{}", flat.len());
+        for s in flat.as_chunks::<4>().0.iter() {
+            for (x, y) in [(s[0], s[1]), (s[2], s[3])] {
+                assert!((x.hypot(y) - 1.0).abs() < 0.02, "({x}, {y})");
+            }
+        }
+        // A vertical line, and a curve with no points in the box.
+        let line = c.add_formula("x = 0.5").unwrap();
+        let flat = c
+            .implicit_segments(line, (-2.0, -2.0), (2.0, 2.0), 40, 40)
+            .unwrap();
+        assert!(
+            !flat.is_empty()
+                && flat
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|s| (s[0] - 0.5).abs() < 1e-9)
+        );
+        let far = c.add_formula("x^2 + y^2 = -1").unwrap();
+        assert!(c
+            .implicit_segments(far, (-2.0, -2.0), (2.0, 2.0), 40, 40)
+            .unwrap()
+            .is_empty());
+        assert!(c.add_formula("x^2 + y^2 = q").is_err());
     }
 }

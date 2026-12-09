@@ -197,7 +197,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 inputs.push(label_of(center));
                 Some(cmd("Dilate", inputs, "point"))
             }
-            ObjectKind::Function { .. } => None,
+            ObjectKind::Function { .. } | ObjectKind::Implicit { .. } => None,
             ObjectKind::Tangent { point, circle, .. } => {
                 // One `Tangent` command yields both lines; write it once for the pair.
                 if !written_tangents.insert((*point, *circle)) {
@@ -228,6 +228,18 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             let _ = write!(
                 body,
                 "<expression label=\"{n}\" exp=\"{n}(x) = {e}\"/>\n<element type=\"function\" label=\"{n}\">{extras}</element>\n",
+                n = escape(&name),
+                e = escape(expression),
+                extras = extras(object)
+            );
+            continue;
+        }
+        if let ObjectKind::Implicit { expression } = &object.kind {
+            let _ = write!(
+                body,
+                "<expression label=\"{n}\" exp=\"{e}\"/>
+<element type=\"implicitpoly\" label=\"{n}\">{extras}</element>
+",
                 n = escape(&name),
                 e = escape(expression),
                 extras = extras(object)
