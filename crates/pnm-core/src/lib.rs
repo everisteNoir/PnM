@@ -593,7 +593,15 @@ fn intersect_curves(first: Curve, second: Curve, index: u8) -> Option<Vec2> {
             let t = *roots.get(usize::from(index))?;
             origin + direction * t
         }
-        (Curve::Conic(_), _) | (_, Curve::Conic(_)) => return None,
+        (Curve::Conic(a), Curve::Conic(b)) => {
+            let hits = a.cross(&|p| b.value(p), &|p| b.on_branch(p));
+            *hits.get(usize::from(index))?
+        }
+        (Curve::Conic(c), Curve::Circle { center, radius })
+        | (Curve::Circle { center, radius }, Curve::Conic(c)) => {
+            let hits = c.cross(&|p| p.distance(center) - radius, &|_| true);
+            *hits.get(usize::from(index))?
+        }
         (
             Curve::Circle {
                 center: c1,
@@ -1457,7 +1465,11 @@ impl Construction {
         second: ObjectId,
         index: u8,
     ) -> Result<ObjectId, GeometryError> {
-        if index > 1 {
+        let conic_involved = [first, second]
+            .iter()
+            .any(|id| self.get(*id).is_some_and(|o| o.kind.is_conic()));
+        // Two conics can meet in up to four points.
+        if index > if conic_involved { 3 } else { 1 } {
             return Err(GeometryError::InvalidIntersectionIndex);
         }
         if first == second {
@@ -2041,7 +2053,10 @@ impl Construction {
                             "an intersection needs two different objects".into(),
                         ));
                     }
-                    if *index > 1 {
+                    let conic_involved = [first, second]
+                        .iter()
+                        .any(|id| kinds.get(id).is_some_and(|k| k.is_conic()));
+                    if *index > if conic_involved { 3 } else { 1 } {
                         return Err(GeometryError::InvalidIntersectionIndex);
                     }
                 }
@@ -3564,5 +3579,35 @@ y"
         assert!(c.add_hyperbola(f1, f2, far).is_ok());
         assert!(c.add_hyperbola(f1, f2, t).is_err());
         assert!(c.add_ellipse(f1, f2, f1).is_err());
+    }
+
+    #[test]
+    fn conics_intersect_conics_and_circles() {
+        let mut c = Construction::new();
+        let f1 = c.add_point(Vec2::new(-3.0, 0.0)).unwrap();
+        let f2 = c.add_point(Vec2::new(3.0, 0.0)).unwrap();
+        let t = c.add_point(Vec2::new(0.0, 4.0)).unwrap();
+        let e = c.add_ellipse(f1, f2, t).unwrap();
+        let g1 = c.add_point(Vec2::new(-5.0, 0.0)).unwrap();
+        let g2 = c.add_point(Vec2::new(5.0, 0.0)).unwrap();
+        let v = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let h = c.add_hyperbola(g1, g2, v).unwrap();
+        let first = c.add_intersection(e, h, 0).unwrap();
+        let second = c.add_intersection(e, h, 1).unwrap();
+        assert!(c.point_position(first).unwrap().x > 0.0);
+        assert!(c.point_position(first).unwrap().y * c.point_position(second).unwrap().y < 0.0);
+        assert_eq!(
+            c.add_intersection(e, h, 2),
+            Err(GeometryError::NoIntersection)
+        );
+        let o = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let r = c.add_point(Vec2::new(0.0, 4.5)).unwrap();
+        let circle = c.add_circle(o, r).unwrap();
+        assert!(c.add_intersection(circle, e, 1).is_ok());
+        assert_eq!(
+            c.add_intersection(e, h, 4),
+            Err(GeometryError::InvalidIntersectionIndex)
+        );
+        c.validate().unwrap();
     }
 }

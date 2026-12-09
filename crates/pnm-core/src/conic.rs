@@ -265,6 +265,50 @@ impl Conic {
         roots
     }
 
+    /// True when `p` is on the drawn part (always, except for the far branch of a hyperbola).
+    pub fn on_branch(&self, p: Vec2) -> bool {
+        self.kind != ConicKind::Hyperbola || self.side * self.local(p).x > 0.0
+    }
+
+    /// Points where this conic meets the zero set of `other` (a continuous implicit function),
+    /// ordered along this conic. Crossings are found by sign changes along a fine sampling and
+    /// refined by bisection, so a curve that only touches this one is not detected.
+    pub fn cross(&self, other: &dyn Fn(Vec2) -> f64, accept: &dyn Fn(Vec2) -> bool) -> Vec<Vec2> {
+        const STEPS: usize = 2000;
+        let (lo, hi) = self.range(0.0);
+        let at = |i: usize| lo + (hi - lo) * i as f64 / STEPS as f64;
+        let mut out = Vec::new();
+        let mut prev = other(self.point(lo));
+        for i in 1..=STEPS {
+            let next = other(self.point(at(i)));
+            if prev == 0.0 && i == 1 || (prev < 0.0) != (next < 0.0) && prev != 0.0 {
+                let (mut a, mut b) = (at(i - 1), at(i));
+                let sign = prev < 0.0;
+                for _ in 0..80 {
+                    let m = (a + b) / 2.0;
+                    if (other(self.point(m)) < 0.0) == sign {
+                        a = m;
+                    } else {
+                        b = m;
+                    }
+                }
+                let p = self.point((a + b) / 2.0);
+                if accept(p) && out.last().is_none_or(|q: &Vec2| q.distance(p) > 1e-9) {
+                    out.push(p);
+                }
+            }
+            prev = next;
+        }
+        // A closed curve's seam would report its start twice.
+        if self.kind == ConicKind::Ellipse
+            && out.len() > 1
+            && out[0].distance(out[out.len() - 1]) < 1e-9
+        {
+            out.pop();
+        }
+        out
+    }
+
     /// Implicit-equation residual normalised by the curve's size: zero on the curve.
     pub fn value(&self, p: Vec2) -> f64 {
         let (cxx, cyy, cy, k) = self.implicit();
@@ -316,6 +360,29 @@ mod tests {
             assert!((q.distance(focus) - (q.y + 1.0).abs()).abs() < 1e-6);
         }
         assert!(Conic::parabola(Vec2::new(0.0, -1.0), d1, d2).is_none());
+    }
+
+    #[test]
+    fn conics_cross_each_other_and_circles() {
+        let e = Conic::ellipse(
+            Vec2::new(-3.0, 0.0),
+            Vec2::new(3.0, 0.0),
+            Vec2::new(0.0, 4.0),
+        )
+        .unwrap();
+        let h = Conic::hyperbola(
+            Vec2::new(-5.0, 0.0),
+            Vec2::new(5.0, 0.0),
+            Vec2::new(4.0, 0.0),
+        )
+        .unwrap();
+        let hits = e.cross(&|p| h.value(p), &|p| h.on_branch(p));
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        for p in &hits {
+            assert!(p.x > 0.0 && e.value(*p).abs() < 1e-9 && h.value(*p).abs() < 1e-9);
+        }
+        let circle = |p: Vec2| p.distance(Vec2::new(0.0, 0.0)) - 4.5;
+        assert_eq!(e.cross(&circle, &|_| true).len(), 4);
     }
 
     #[test]

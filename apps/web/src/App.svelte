@@ -1043,21 +1043,21 @@
     }
   }
 
-  /** Creates every intersection point the two curves currently have (up to two). */
+  /** Creates every intersection point the two curves currently have (up to four, for conics). */
   function createIntersections(first: number, second: number): number {
     if (!engine) throw new Error('The geometry engine is not ready');
     const created: number[] = [];
     let lastError = 'These objects do not intersect';
-    for (const index of [0, 1]) {
+    for (const index of [0, 1, 2, 3]) {
       try {
         created.push(engine.add_intersection(first, second, index));
       } catch (error) {
         if (index === 0) lastError = error instanceof Error ? error.message : String(error);
-        else if (created.length === 0) lastError = error instanceof Error ? error.message : String(error);
+        else if (created.length === 0 && index === 1) lastError = error instanceof Error ? error.message : String(error);
       }
     }
     if (created.length === 0) throw new Error(lastError);
-    status = created.length === 1 ? `Created intersection #${created[0]}` : `Created intersections #${created[0]} and #${created[1]}`;
+    status = created.length === 1 ? `Created intersection #${created[0]}` : `Created ${created.length} intersections: ${created.map((id) => `#${id}`).join(', ')}`;
     return created[created.length - 1];
   }
 
