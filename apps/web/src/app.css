@@ -305,3 +305,77 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .dock .tool-group.multi .dock-button:hover::after {
   top: auto; bottom: 6px; left: auto; right: 6px; z-index: auto; padding: 0; background: none; border-radius: 0; opacity: 1; transform: none; transition-delay: 0s;
 }
+
+/* ── 3D view, parameters, formula suggestions ── */
+.space3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; display: block; opacity: 0; visibility: hidden; pointer-events: none; transform: scale(1.05); transition: opacity .7s var(--ease), transform .9s var(--ease), visibility 0s .7s; cursor: grab; touch-action: none; }
+.space3d.visible { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition: opacity .7s var(--ease) .1s, transform .9s var(--ease), visibility 0s; }
+.space3d:active { cursor: grabbing; }
+.geometry-canvas { transition: opacity .6s var(--ease), transform .9s var(--ease); }
+.mode-3d .geometry-canvas { opacity: 0; transform: scale(.95); pointer-events: none; }
+.mode-3d .hint, .mode-3d .present { display: none; }
+.mode-toggle { font: 650 12px/1 system-ui, sans-serif; min-width: 40px; }
+.view3d-bar { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; }
+.view3d-bar .count { color: rgba(255,255,255,.55); font-size: 11.5px; padding-left: 4px; }
+.params { position: absolute; left: 16px; top: 76px; z-index: 6; width: 250px; max-height: 40vh; overflow: auto; padding: 10px 12px; border-radius: 16px; display: grid; gap: 8px; }
+.params label { display: grid; grid-template-columns: 38px 1fr 62px; align-items: center; gap: 8px; font-size: 12px; }
+.params input[type=range] { accent-color: #fff; min-width: 0; }
+.params .num { width: 62px; padding: 2px 4px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 8px; font: inherit; }
+.formula { position: relative; display: inline-flex; align-items: center; gap: 6px; pointer-events: auto; }
+.formula-error { color: #ffb4a6; font-size: 11px; margin-left: 8px; }
+.suggest { position: absolute; top: calc(100% + 8px); left: 0; z-index: 12; min-width: 320px; margin: 0; padding: 6px; list-style: none; border-radius: 14px; text-align: left; display: grid; gap: 2px; }
+.suggest button { width: 100%; display: grid; gap: 1px; padding: 6px 9px; text-align: left; color: #fff; background: none; border: 0; border-radius: 9px; cursor: pointer; font: inherit; }
+.suggest li.on button, .suggest button:hover { background: rgba(255,255,255,.12); }
+.suggest b { font: 600 12px ui-monospace, Consolas, monospace; }
+.suggest small { color: rgba(255,255,255,.55); font-size: 10.5px; }
+.hint .formula input[type=text] { width: 260px; }
+.params { left: auto; right: 16px; top: 76px; }
+.params { top: auto; bottom: 76px; max-height: 32vh; }
+
+/* ── 3D tools ── */
+.tools3d { position: absolute; left: 16px; top: 76px; z-index: 6; display: grid; gap: 4px; padding: 8px; border-radius: 16px; max-height: calc(100vh - 150px); overflow: auto; }
+.tools3d .pbtn { text-align: left; white-space: nowrap; }
+.tools3d .pbtn.on { background: rgba(255,255,255,.2); border-color: rgba(255,255,255,.55); }
+.view3d-bar { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 260px); border-radius: 22px; }
+.view3d-bar .zfield { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: rgba(255,255,255,.7); }
+.view3d-bar .zfield input { width: 56px; padding: 3px 6px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 8px; font: inherit; }
+.view3d-bar .pbtn:disabled { opacity: .4; cursor: default; }
+.hint3d { position: absolute; left: 50%; transform: translateX(-50%); max-width: calc(100% - 420px); bottom: 28px; z-index: 6; margin: 0; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; color: rgba(255,255,255,.8); }
+
+.tag3d { opacity: .55; }
+.zchip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--subtle); }
+.zchip input { width: 48px; padding: 3px 5px; color: #fff; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; font: inherit; }
+
+/* ---- Touch and small screens ---- */
+html, body { overscroll-behavior: none; }
+.finish-chip { position: absolute; left: 50%; translate: -50% 0; bottom: 84px; z-index: 9; display: flex; gap: 6px; padding: 5px; border-radius: 999px; }
+.finish-chip button { min-height: 40px; padding: 0 18px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .08); font: inherit; font-size: 13px; }
+.finish-chip button:first-child:not(:last-child) { color: #000; background: #fff; }
+.zoom-pill button.on { background: rgba(255, 255, 255, .12); }
+@media (pointer: coarse) {
+  .dock-button { width: 46px; height: 46px; }
+  .zoom-pill { height: 48px; }
+  .zoom-pill button { width: 40px; height: 40px; }
+  .flyout-item { min-height: 46px; }
+  .glass-button { width: 44px; height: 44px; }
+  .tool-group.multi .dock-button::after { border-width: 0 0 7px 7px; right: 5px; bottom: 5px; }
+}
+@media (max-width: 760px) {
+  .hud { top: max(10px, env(safe-area-inset-top)); }
+  /* The dock wraps instead of overflowing, so every tool stays reachable. */
+  .dock { height: auto; max-width: calc(100vw - 20px); flex-wrap: wrap; justify-content: center; padding: 4px; row-gap: 2px; top: calc(max(10px, env(safe-area-inset-top)) + 54px); }
+  .tool-group { position: static; }
+  .flyout { left: 0; right: 0; translate: none; min-width: 0; top: calc(100% + 8px); }
+  .zoom-pill { bottom: max(12px, env(safe-area-inset-bottom)); left: max(10px, env(safe-area-inset-left)); }
+  .finish-chip { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px); }
+  .hint { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); max-width: calc(100vw - 24px); }
+  .hint3d { max-width: calc(100% - 24px); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); }
+  /* The object list is a sheet over the lower half so the canvas stays in view. */
+  .inspector { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 46vh; border-radius: 20px 20px 16px 16px; transform: translateY(40px); }
+  .inspector.inspector-open { transform: none; }
+  .params { left: 8px; right: 8px; width: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 100px); }
+  .present { width: calc(100vw - 20px); min-width: 0; right: 10px; bottom: 70px; }
+  .view3d-bar { top: auto; }
+}
+/* Tooltip shown by holding a finger on a control (touch has no hover). */
+[data-tip].tip-show::after, .dock [data-tip].tip-show::after, .hud [data-tip].tip-show::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 0s; }
+.hud-right [data-tip]:last-child.tip-show::after { transform: none; }

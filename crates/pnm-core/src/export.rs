@@ -14,9 +14,29 @@ pub enum Theme {
     Universe,
 }
 
+/// The built-in PDF font used for labels when no font file is embedded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PdfFace {
+    #[default]
+    Helvetica,
+    Times,
+    Courier,
+}
+
+impl PdfFace {
+    fn base_font(self) -> &'static str {
+        match self {
+            Self::Helvetica => "Helvetica",
+            Self::Times => "Times-Roman",
+            Self::Courier => "Courier",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportOptions {
     pub theme: Theme,
+    pub face: PdfFace,
     pub grid: bool,
     pub axes: bool,
     pub labels: bool,
@@ -26,6 +46,7 @@ impl Default for ExportOptions {
     fn default() -> Self {
         Self {
             theme: Theme::Print,
+            face: PdfFace::Helvetica,
             grid: true,
             axes: true,
             labels: true,
@@ -98,6 +119,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     let straights = construction.straight_geometries();
     let circles = construction.circle_geometries();
     let arcs = construction.arc_geometries();
+    let conics = construction.conic_geometries();
 
     let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
     let mut hi = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -115,6 +137,15 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     for (center, radius, ..) in arcs.values() {
         grow(*center + Vec2::new(*radius, *radius));
         grow(*center - Vec2::new(*radius, *radius));
+    }
+    // Only closed conics frame the picture; open ones are cut to the frame below.
+    for (id, run) in &conics {
+        if matches!(
+            construction.get(*id).map(|o| &o.kind),
+            Some(ObjectKind::Ellipse { .. })
+        ) {
+            run.iter().for_each(|p| grow(*p));
+        }
     }
     if !lo.is_finite() || !hi.is_finite() {
         lo = Vec2::new(-5.0, -4.0);
@@ -162,6 +193,26 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                             ends: [g.origin + g.direction * t0, g.origin + g.direction * t1],
                             style: style(),
                         });
+                        if object.style.as_ref().is_some_and(|st| st.arrow)
+                            && matches!(object.kind, ObjectKind::Segment { .. })
+                        {
+                            // A vector: a filled head at the end.
+                            let tip = g.origin + g.direction * t1;
+                            let back = g.direction * (-1.0 / g.direction.length().max(1e-12));
+                            let size = (max.x - min.x).max(max.y - min.y) * 0.035;
+                            let side = Vec2::new(-back.y, back.x);
+                            let base = tip + back * size;
+                            scene.paths.push(ScenePath {
+                                runs: vec![vec![
+                                    tip,
+                                    base + side * (size * 0.38),
+                                    base - side * (size * 0.38),
+                                    tip,
+                                ]],
+                                filled: true,
+                                style: style(),
+                            });
+                        }
                     }
                 }
             }
@@ -193,6 +244,39 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                         filled,
                         style: style(),
                     });
+                }
+            }
+            ObjectKind::Ellipse { .. }
+            | ObjectKind::Hyperbola { .. }
+            | ObjectKind::Parabola { .. }
+            | ObjectKind::Locus { .. }
+            | ObjectKind::Envelope { .. } => {
+                if let Some(run) = conics.get(&object.id) {
+                    // Open branches run off to infinity: keep what lies within a generous margin of the frame.
+                    let (w, h) = (max.x - min.x, max.y - min.y);
+                    let inside = |p: &Vec2| {
+                        p.x > min.x - w && p.x < max.x + w && p.y > min.y - h && p.y < max.y + h
+                    };
+                    let mut runs: Vec<Vec<Vec2>> = Vec::new();
+                    let mut open = false;
+                    for p in run {
+                        if inside(p) {
+                            if !open {
+                                runs.push(Vec::new());
+                                open = true;
+                            }
+                            runs.last_mut().expect("a run exists").push(*p);
+                        } else {
+                            open = false;
+                        }
+                    }
+                    if !runs.is_empty() {
+                        scene.paths.push(ScenePath {
+                            runs,
+                            filled: false,
+                            style: style(),
+                        });
+                    }
                 }
             }
             ObjectKind::Function { .. } => {
@@ -719,17 +803,37 @@ fn pdf_text(text: &str) -> String {
             '(' => out.push_str("\\("),
             ')' => out.push_str("\\)"),
             c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
-            _ => out.push('?'), // The built-in Helvetica font is limited to ASCII here.
+            // WinAnsiEncoding covers Latin-1, so accents and the degree sign survive.
+            c if ('\u{a0}'..='\u{ff}').contains(&c) => out.push_str(&format!("\\{:03o}", c as u32)),
+            _ => out.push('?'),
         }
     }
     out
 }
 
-/// A one-page vector PDF (PDF 1.4, built-in Helvetica for labels, no embedded resources).
+/// A one-page vector PDF (PDF 1.4, a built-in font for labels, no embedded resources).
 pub fn to_pdf(
     construction: &Construction,
     options: &ExportOptions,
 ) -> Result<Vec<u8>, GeometryError> {
+    build_pdf(construction, options, None)
+}
+
+/// The same PDF with `font` embedded and used for the labels (any character the font has).
+pub fn to_pdf_embedded(
+    construction: &Construction,
+    options: &ExportOptions,
+    font: &crate::pdf_font::TrueType,
+) -> Result<Vec<u8>, GeometryError> {
+    build_pdf(construction, options, Some(font))
+}
+
+fn build_pdf(
+    construction: &Construction,
+    options: &ExportOptions,
+    font: Option<&crate::pdf_font::TrueType>,
+) -> Result<Vec<u8>, GeometryError> {
+    let mut used: std::collections::BTreeMap<u16, i32> = std::collections::BTreeMap::new();
     let scene = build_scene(construction)?;
     let colors = palette(options.theme);
     let margin = 20.0;
@@ -899,33 +1003,76 @@ pub fn to_pdf(
         c.push_str(&format!("{} rg {} RG\n", rgb(colors.ink), rgb(colors.ink)));
         if options.labels {
             c.push_str(&format!(
-                "BT /F1 10 Tf {} rg {} {} Td ({}) Tj ET\n",
+                "BT /F1 10 Tf {} rg {} {} Td {} Tj ET\n",
                 rgb(colors.text),
                 num(px + 5.0),
                 num(py + 5.0),
-                pdf_text(&point.label)
+                match font {
+                    Some(font) => {
+                        let mut hex = String::from("<");
+                        for ch in point.label.chars() {
+                            let glyph = font.glyph(ch);
+                            used.entry(glyph).or_insert_with(|| font.width(glyph));
+                            hex.push_str(&format!("{glyph:04X}"));
+                        }
+                        hex.push('>');
+                        hex
+                    }
+                    None => format!("({})", pdf_text(&point.label)),
+                }
             ));
             c.push_str(&format!("{} rg\n", rgb(colors.ink)));
         }
     }
     c.push_str("Q\n");
 
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+    let mut objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
             num(w + 2.0 * margin),
             num(h + 2.0 * margin)
-        ),
-        format!("<< /Length {} >>\nstream\n{}endstream", c.len(), c),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        )
+        .into_bytes(),
+        format!("<< /Length {} >>\nstream\n{}endstream", c.len(), c).into_bytes(),
     ];
+    match font {
+        None => objects.push(
+            format!(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding /WinAnsiEncoding >>",
+                options.face.base_font()
+            )
+            .into_bytes(),
+        ),
+        Some(font) => {
+            let widths: String = used
+                .iter()
+                .map(|(glyph, width)| format!("{glyph} [{width}]"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let [x0, y0, x1, y1] = font.bbox;
+            objects.push(b"<< /Type /Font /Subtype /Type0 /BaseFont /EmbeddedLabelFont /Encoding /Identity-H /DescendantFonts [6 0 R] >>".to_vec());
+            objects.push(format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /EmbeddedLabelFont /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 7 0 R /CIDToGIDMap /Identity /DW 500 /W [{widths}] >>").into_bytes());
+            objects.push(format!("<< /Type /FontDescriptor /FontName /EmbeddedLabelFont /Flags 32 /FontBBox [{x0} {y0} {x1} {y1}] /ItalicAngle 0 /Ascent {} /Descent {} /CapHeight {} /StemV 80 /FontFile2 8 0 R >>", font.ascent, font.descent, font.ascent).into_bytes());
+            let mut stream = format!(
+                "<< /Length {} /Length1 {} >>\nstream\n",
+                font.bytes().len(),
+                font.bytes().len()
+            )
+            .into_bytes();
+            stream.extend_from_slice(font.bytes());
+            stream.extend_from_slice(b"\nendstream");
+            objects.push(stream);
+        }
+    }
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (i, body) in objects.iter().enumerate() {
         offsets.push(pdf.len());
-        pdf.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", i + 1, body).as_bytes());
+        pdf.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
     }
     let xref = pdf.len();
     pdf.extend_from_slice(
@@ -1073,6 +1220,7 @@ mod tests {
                 dash: crate::Dash::Dashed,
                 opacity: Some(0.5),
                 point_size: None,
+                arrow: false,
             }),
         )
         .unwrap();

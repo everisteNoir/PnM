@@ -1,6 +1,6 @@
 export type DashKind = 'solid' | 'dashed' | 'dotted' | 'dash_dot';
 /** Appearance overrides for one object; absent fields use the theme. */
-export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; }
+export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; }
 
 export interface Vec2 {
   x: number;
@@ -86,11 +86,16 @@ export interface PointOnObject { id: number; label?: string; hidden?: boolean; s
 export interface ArcObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'arc'; data: { center: number; start: number; end: number } }; }
 export interface SectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'sector'; data: { center: number; start: number; end: number } }; }
 export interface SemicircleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'semicircle'; data: { a: number; b: number } }; }
+export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
+export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number } }; }
+export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
+export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
+export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
-export type GeometryObject =
-  | PointOnObject | ArcObject | SectorObject | SemicircleObject | FunctionObject | CircleCompassObject
+export type GeometryObject = { layer?: number } & (
+  | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | TraceObject | TangentAtObject | FunctionObject | CircleCompassObject
   | CircleRadiusObject
   | TangentObject
   | PerpendicularBisectorObject
@@ -109,7 +114,7 @@ export type GeometryObject =
   | PerpendicularObject
   | ParallelObject
   | MidpointObject
-  | IntersectionObject;
+  | IntersectionObject);
 
 /** A straight object as `origin + t * direction` for `t` in `min..=max` (bounds may be infinite). */
 export interface StraightGeometry {
@@ -147,9 +152,11 @@ export interface Construction {
 
 export type Tool =
   | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
-  | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function'
+  | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'tangent_at' | 'locus' | 'envelope' | 'angle' | 'angle_lines' | 'vector'
+  | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
-  | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate';
+  | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
+  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
 export interface ImportReport {
@@ -206,6 +213,29 @@ export interface PnmEngine {
   add_arc(center: number, start: number, end: number): number;
   add_sector(center: number, start: number, end: number): number;
   add_semicircle(a: number, b: number): number;
+  add_ellipse(f1: number, f2: number, through: number): number;
+  add_hyperbola(f1: number, f2: number, through: number): number;
+  add_parabola(focus: number, directrix: number): number;
+  add_conic_five(ids: number[] | Uint32Array): number;
+  add_tangent_at(point: number): number;
+  add_vector(start: number, end: number): number;
+  add_line_angle(first: number, second: number): number;
+  add_angle(a: number, vertex: number, b: number): number;
+  add_locus(tracer: number, mover: number): number;
+  add_envelope(path: number, mover: number): number;
+  conic_geometries(): Float64Array;
+  solids_json(): string;
+  solid_checkpoint(): void;
+  add_solid(kindJson: string): number;
+  add_solid_point(x: number, y: number, z: number): number;
+  move_solid_point(id: number, x: number, y: number, z: number): void;
+  delete_solid(id: number): Uint32Array;
+  set_solid_hidden(id: number, hidden: boolean): void;
+  history_depths(): Uint32Array;
+  can_undo_solid(): boolean;
+  can_redo_solid(): boolean;
+  undo_solid(): boolean;
+  redo_solid(): boolean;
   add_compass(center: number, a: number, b: number): number;
   add_function(expression: string): number;
   timeline_json(): string;
@@ -213,9 +243,20 @@ export interface PnmEngine {
   timeline_frame(timeMs: number, x: number, y: number, zoom: number): string;
   add_circle_radius(center: number, radius: number): number;
   add_tangent(point: number, circle: number, index: number): number;
+  set_layer(id: number, layer: number): void;
+  export_geogebra(): string;
   set_hidden(id: number, hidden: boolean): void;
   set_style(ids: number[] | Uint32Array, styleJson: string): void;
   set_label(id: number, label?: string): void;
+  set_export_time(timeMs: number): void;
+  suggest(prefix: string, limit: number): string;
+  check_expression(source: string): string;
+  parameters_json(): string;
+  set_parameter(name: string, value: number, min: number, max: number): void;
+  remove_parameter(name: string): void;
+  space_json(): string;
+  live_solve(): void;
+  end_live_solve(dragged: number, x: number, y: number): void;
   add_constraint(kind: string, ids: number[] | Uint32Array, value: number): string;
   remove_constraint(index: number): void;
   solve_constraints(): string;
@@ -235,7 +276,8 @@ export interface PnmEngine {
   can_redo(): boolean;
   export_svg(): string;
   export_text(format: 'svg' | 'tikz', theme: string, grid: boolean, axes: boolean, labels: boolean): string;
-  export_pdf(theme: string, grid: boolean, axes: boolean, labels: boolean): Uint8Array;
+  export_pdf(theme: string, grid: boolean, axes: boolean, labels: boolean, face: string): Uint8Array;
+  export_pdf_with_font(theme: string, grid: boolean, axes: boolean, labels: boolean, font: Uint8Array): Uint8Array;
 }
 
 export interface PnmWasmModule {

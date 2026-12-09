@@ -13,6 +13,8 @@ use pnm_core::{
     Construction, Dash, GeometryError, ImportSource, ObjectId, ObjectKind, SkippedItem, Style,
     Vec2, MAX_ABS_COORDINATE, MAX_OBJECTS, MAX_PROJECT_BYTES,
 };
+mod space3d;
+
 use roxmltree::{Document, Node, ParsingOptions};
 use std::collections::HashMap;
 
@@ -70,12 +72,16 @@ pub fn import(xml: &str, file_name: Option<&str>) -> Result<Imported, ImportErro
             run.expressions.insert(label.to_string(), exp.to_string());
         }
     }
+    let handled_3d = run.import_space(construction_node, &elements);
     let mut consumed: Vec<String> = Vec::new();
     for node in construction_node.children().filter(Node::is_element) {
         match node.tag_name().name() {
             "command" => {
                 let outputs = attributes(node, "output");
                 consumed.extend(outputs.iter().cloned());
+                if !outputs.is_empty() && outputs.iter().all(|o| handled_3d.contains(o)) {
+                    continue;
+                }
                 run.command(node, &outputs, &elements);
             }
             "element" => {
@@ -83,7 +89,7 @@ pub fn import(xml: &str, file_name: Option<&str>) -> Result<Imported, ImportErro
                     continue;
                 };
                 // Elements that a command already produced are handled with that command.
-                if consumed.iter().any(|c| c == label) {
+                if consumed.iter().any(|c| c == label) || handled_3d.contains(label) {
                     continue;
                 }
                 run.free_element(node, label);
@@ -247,6 +253,15 @@ impl<'x> Run<'x> {
                 }
             }
         }
+        if let Some(layer) = tag("layer")
+            .and_then(|n| n.attribute("val"))
+            .and_then(|v| v.parse::<u8>().ok())
+            .filter(|l| *l > 0)
+        {
+            let _ = self
+                .construction
+                .set_layer(id, layer.min(pnm_core::MAX_LAYER));
+        }
         if !style.is_default() {
             let _ = self.construction.set_style(id, Some(style));
         }
@@ -310,6 +325,48 @@ impl<'x> Run<'x> {
                     "free line without coordinates".into(),
                 ),
             },
+            // A free vector: drawn from its start point (the origin unless given) to start + coordinates.
+            "vector" => match point_coords_free(node) {
+                Some((x, y)) => {
+                    let (sx, sy) = start_point(node).unwrap_or((0.0, 0.0));
+                    let made = (|| -> Result<ObjectId, String> {
+                        let start = self.helper_point(sx, sy)?;
+                        let tip = self
+                            .construction
+                            .add_point(Vec2::new(sx + x, sy + y))
+                            .map_err(|e| e.to_string())?;
+                        let id = self
+                            .construction
+                            .add_segment(start, tip)
+                            .map_err(|e| e.to_string())?;
+                        let mut style = self
+                            .construction
+                            .get(id)
+                            .and_then(|o| o.style.clone())
+                            .unwrap_or_default();
+                        style.arrow = true;
+                        let _ = self.construction.set_style(id, Some(style));
+                        Ok(id)
+                    })();
+                    match made {
+                        Ok(id) => {
+                            self.accept(label, id, Some(node));
+                            self.note(
+                                Severity::Info,
+                                Some(label),
+                                "free vector drawn between its start and a movable end point",
+                            );
+                        }
+                        Err(reason) => self.skip(node, &[label.to_string()], None, reason),
+                    }
+                }
+                None => self.skip(
+                    node,
+                    &[label.to_string()],
+                    None,
+                    "vector without usable coordinates".into(),
+                ),
+            },
             "function" => {
                 let formula = self.expressions.get(label).cloned();
                 let body = formula.as_deref().map(|f| {
@@ -343,6 +400,8 @@ impl<'x> Run<'x> {
                 );
             }
             // Plain numbers and angles are parameters used by other commands; they carry no drawing.
+            "numeric" if self.import_parameter(node, label) => {}
+            "conic" if self.import_conic_equation(node, label) => {}
             "numeric" | "angle" | "boolean" | "text" => {
                 self.total += 1;
                 self.note(
@@ -362,6 +421,77 @@ impl<'x> Run<'x> {
                 format!("free {other} objects are not supported"),
             ),
         }
+    }
+
+    /// A free conic given by its matrix: `A0 x² + A1 y² + A2 + 2 A3 xy + 2 A4 x + 2 A5 y = 0`.
+    fn import_conic_equation(&mut self, node: Node, label: &str) -> bool {
+        let Some(matrix) = node
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "matrix")
+        else {
+            return false;
+        };
+        let read = |name: &str| matrix.attribute(name).and_then(|v| v.parse::<f64>().ok());
+        let (Some(a0), Some(a1), Some(a2), Some(a3), Some(a4), Some(a5)) = (
+            read("A0"),
+            read("A1"),
+            read("A2"),
+            read("A3"),
+            read("A4"),
+            read("A5"),
+        ) else {
+            return false;
+        };
+        let Ok(id) =
+            self.construction
+                .add_conic_equation([a0, 2.0 * a3, a1, 2.0 * a4, 2.0 * a5, a2])
+        else {
+            self.skip(
+                node,
+                &[label.to_string()],
+                None,
+                "this conic is degenerate (a line pair, a point or empty)".into(),
+            );
+            return true;
+        };
+        self.accept(label, id, Some(node));
+        true
+    }
+
+    /// A numeric element becomes a named parameter (slider) that formulas can use.
+    fn import_parameter(&mut self, node: Node, label: &str) -> bool {
+        let Some(value) = element_value(node) else {
+            return false;
+        };
+        let slider = node
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "slider");
+        let read = |name: &str| {
+            slider
+                .and_then(|s| s.attribute(name))
+                .and_then(|v| v.parse::<f64>().ok())
+        };
+        let (min, max) = (
+            read("min").unwrap_or(-10.0).min(value),
+            read("max").unwrap_or(10.0).max(value),
+        );
+        let parameter = pnm_core::Parameter {
+            name: label.to_string(),
+            value,
+            min,
+            max,
+        };
+        if self.construction.set_parameter(parameter).is_err() {
+            return false;
+        }
+        self.total += 1;
+        self.imported += 1;
+        self.note(
+            Severity::Info,
+            Some(label),
+            "imported as a parameter that formulas can use",
+        );
+        true
     }
 
     fn id_of(&self, label: &str) -> Result<ObjectId, String> {
@@ -626,6 +756,63 @@ impl<'x> Run<'x> {
                 self.accept(first, id, element);
                 return Ok(());
             }
+            "Angle" if ids.len() == 2 => self
+                .construction
+                .add_line_angle(ids[0], ids[1])
+                .map_err(geo)?,
+            "Angle" => {
+                want(3)?;
+                self.construction
+                    .add_angle(ids[0], ids[1], ids[2])
+                    .map_err(geo)?
+            }
+            "Vector" => {
+                want(2)?;
+                let id = self.construction.add_segment(ids[0], ids[1]).map_err(geo)?;
+                self.accept(first, id, element);
+                let mut style = self
+                    .construction
+                    .get(id)
+                    .and_then(|o| o.style.clone())
+                    .unwrap_or_default();
+                style.arrow = true;
+                let _ = self.construction.set_style(id, Some(style));
+                return Ok(());
+            }
+            "Locus" => {
+                want(2)?;
+                self.construction.add_locus(ids[0], ids[1]).map_err(geo)?
+            }
+            "Envelope" => {
+                want(2)?;
+                self.construction
+                    .add_envelope(ids[0], ids[1])
+                    .map_err(geo)?
+            }
+            "Ellipse" => {
+                want(3)?;
+                self.construction
+                    .add_ellipse(ids[0], ids[1], ids[2])
+                    .map_err(geo)?
+            }
+            "Hyperbola" => {
+                want(3)?;
+                self.construction
+                    .add_hyperbola(ids[0], ids[1], ids[2])
+                    .map_err(geo)?
+            }
+            "Parabola" => {
+                want(2)?;
+                self.construction
+                    .add_parabola(ids[0], ids[1])
+                    .map_err(geo)?
+            }
+            "Conic" => {
+                want(5)?;
+                self.construction
+                    .add_conic_through(&ids[..5])
+                    .map_err(geo)?
+            }
             "Semicircle" => {
                 want(2)?;
                 self.construction
@@ -850,6 +1037,35 @@ fn split_inline(text: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// Position of a point element from its homogeneous `<coords x y z>`, or `None` for points at infinity.
+/// The `x`, `y` of an element's `<coords>` (a vector has no `z` weight).
+fn point_coords_free(node: Node) -> Option<(f64, f64)> {
+    let coords = node
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "coords")?;
+    let number = |name: &str| coords.attribute(name)?.parse::<f64>().ok();
+    let (x, y) = (number("x")?, number("y")?);
+    (x.is_finite()
+        && y.is_finite()
+        && x.abs() <= MAX_ABS_COORDINATE
+        && y.abs() <= MAX_ABS_COORDINATE)
+        .then_some((x, y))
+}
+
+/// The `<startPoint x y>` of a vector, if it has one.
+fn start_point(node: Node) -> Option<(f64, f64)> {
+    let start = node
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "startPoint")?;
+    let number = |name: &str| start.attribute(name)?.parse::<f64>().ok();
+    let z = number("z").unwrap_or(1.0);
+    (z != 0.0).then(|| {
+        (
+            number("x").unwrap_or(0.0) / z,
+            number("y").unwrap_or(0.0) / z,
+        )
+    })
+}
+
 fn point_coords(node: Node) -> Option<Vec2> {
     let coords = node
         .children()
@@ -983,6 +1199,34 @@ mod tests {
     }
 
     #[test]
+    fn imports_free_vectors_and_angles_between_lines() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="vector" label="u"><coords x="3" y="2" z="0"/></element>
+          <element type="point" label="A"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="1" y="0" z="1"/></element>
+          <element type="point" label="C"><coords x="0" y="1" z="1"/></element>
+          <command name="Line"><input a0="A" a1="B"/><output a0="f"/></command>
+          <element type="line" label="f"/>
+          <command name="Line"><input a0="A" a1="C"/><output a0="g"/></command>
+          <element type="line" label="g"/>
+          <command name="Angle"><input a0="f" a1="g"/><output a0="alpha"/></command>
+          <element type="angle" label="alpha"/>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        assert_eq!(r.report.skipped, 0, "{:#?}", r.report);
+        assert!(r
+            .construction
+            .objects()
+            .iter()
+            .any(|o| matches!(o.kind, pnm_core::ObjectKind::LineAngle { .. })));
+        assert!(r
+            .construction
+            .objects()
+            .iter()
+            .any(|o| o.style.as_ref().is_some_and(|s| s.arrow)));
+    }
+
+    #[test]
     fn points_at_infinity_and_unknown_commands_are_reported_not_dropped() {
         let xml = r#"<geogebra format="5.0"><construction>
           <element type="point" label="A"><coords x="1" y="1" z="0"/></element>
@@ -1022,6 +1266,63 @@ mod tests {
             .unwrap();
         assert!(p.hidden);
         assert_eq!(r.construction.straight_geometries().len(), 2);
+    }
+
+    #[test]
+    fn imports_vectors_and_angles() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="1" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="C"><coords x="0" y="1" z="1"/></element>
+          <command name="Vector"><input a0="B" a1="C"/><output a0="v"/></command>
+          <element type="vector" label="v"/>
+          <command name="Angle"><input a0="A" a1="B" a2="C"/><output a0="alpha"/></command>
+          <element type="angle" label="alpha"><value val="1.5707963267948966"/></element>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        assert_eq!(r.report.skipped, 0, "{:?}", r.report.diagnostics);
+        let find = |l: &str| {
+            r.construction
+                .objects
+                .iter()
+                .find(|o| o.label.as_deref() == Some(l))
+                .unwrap()
+        };
+        assert!(find("v").style.as_ref().is_some_and(|s| s.arrow));
+        assert!(matches!(
+            find("alpha").kind,
+            pnm_core::ObjectKind::Angle { .. }
+        ));
+    }
+
+    #[test]
+    fn imports_locus_and_envelope() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="5" y="0" z="1"/></element>
+          <command name="Circle"><input a0="A" a1="B"/><output a0="c"/></command>
+          <element type="conic" label="c"><matrix A0="1" A1="1" A2="-25" A3="0" A4="0" A5="0"/></element>
+          <element type="point" label="F"><coords x="2" y="0" z="1"/></element>
+          <command name="Point"><input a0="c"/><output a0="D"/></command>
+          <element type="point" label="D"><coords x="0" y="5" z="1"/></element>
+          <command name="LineBisector"><input a0="F" a1="D"/><output a0="f"/></command>
+          <element type="line" label="f"><coords x="0" y="1" z="0"/></element>
+          <command name="Midpoint"><input a0="F" a1="D"/><output a0="M"/></command>
+          <element type="point" label="M"><coords x="1" y="2.5" z="1"/></element>
+          <command name="Locus"><input a0="M" a1="D"/><output a0="loc"/></command>
+          <element type="locus" label="loc"/>
+          <command name="Envelope"><input a0="f" a1="D"/><output a0="env"/></command>
+          <element type="implicitpoly" label="env"/>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        let has = |name: &str| {
+            r.construction
+                .objects
+                .iter()
+                .any(|o| o.label.as_deref() == Some(name))
+        };
+        assert!(has("loc") && has("env"), "{:?}", r.report.diagnostics);
+        assert_eq!(r.report.skipped, 0, "{:?}", r.report.diagnostics);
     }
 
     #[test]
@@ -1103,13 +1404,13 @@ mod tests {
             .filter(|d| d.severity == Severity::Unsupported)
             .map(|d| d.label.clone().unwrap())
             .collect();
-        // `g` refers to `f` defined later in this file, `k` uses an unknown name, `Q` is 3D.
-        assert_eq!(skipped, ["g", "k", "Q"], "{:#?}", r.report);
-        assert!(r
-            .report
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("3D")));
+        // `g` refers to `f` defined later in this file, `k` uses an unknown name; `Q` is 3D.
+        assert_eq!(skipped, ["g", "k"], "{:#?}", r.report);
+        assert_eq!(
+            r.construction.space.items.len(),
+            1,
+            "the 3D point goes to the 3D view"
+        );
     }
 
     #[test]
@@ -1163,5 +1464,32 @@ mod tests {
         );
         assert!((parse_angle("3.141592653589793 rad").unwrap() - 180.0).abs() < 1e-9);
         assert_eq!(parse_angle("a"), None);
+    }
+
+    #[test]
+    fn imports_conics_from_matrices_and_five_points() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="5" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="0" y="4" z="1"/></element>
+          <element type="point" label="C"><coords x="-5" y="0" z="1"/></element>
+          <element type="point" label="D"><coords x="0" y="-4" z="1"/></element>
+          <element type="point" label="E"><coords x="3" y="3.2" z="1"/></element>
+          <command name="Conic"><input a0="A" a1="B" a2="C" a3="D" a4="E"/><output a0="c"/></command>
+          <element type="conic" label="c"/>
+          <element type="conic" label="h"><matrix A0="1" A1="-1" A2="-1" A3="0" A4="0" A5="0"/></element>
+          <element type="conic" label="bad"><matrix A0="1" A1="1" A2="1" A3="0" A4="0" A5="0"/></element>
+        </construction></geogebra>"#;
+        let result = import(xml, None).unwrap();
+        assert!(result.construction.validate().is_ok());
+        assert_eq!(result.report.skipped, 1, "{:#?}", result.report);
+        assert_eq!(
+            result
+                .construction
+                .objects
+                .iter()
+                .filter(|o| o.kind.is_conic())
+                .count(),
+            2
+        );
     }
 }

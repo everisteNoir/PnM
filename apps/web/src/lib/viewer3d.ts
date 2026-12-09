@@ -1,0 +1,711 @@
+import { fadeEdges } from './edgeFade';
+
+/** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
+
+export interface Vec3 { x: number; y: number; z: number; }
+export type SpaceItem = {
+  /** Live 3D object this was drawn from; imported static geometry has none. */
+  id?: number;
+  label?: string;
+  hidden?: boolean;
+  color?: string;
+  opacity: number;
+  kind:
+    | { type: 'point'; data: { position: Vec3 } }
+    | { type: 'polyline'; data: { runs: Vec3[][] } }
+    | { type: 'polygon'; data: { ring: Vec3[] } };
+};
+export interface SpaceData { items: SpaceItem[]; }
+
+interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
+interface Screen { x: number; y: number; depth: number; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; }
+
+/** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
+export interface PointerHandler {
+  down?(event: PointerEvent, x: number, y: number): boolean;
+  move?(event: PointerEvent, x: number, y: number): void;
+  up?(event: PointerEvent, x: number, y: number): void;
+}
+
+const BORN_MS = 750;
+const DIE_MS = 480;
+const smooth = (t: number) => t * t * (3 - 2 * t);
+
+export class Viewer3D {
+  private ctx: CanvasRenderingContext2D;
+  private camera: Camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: true };
+  private data: SpaceData = { items: [] };
+  private extent = 5;
+  private dragging: { x: number; y: number } | null = null;
+  private frame = 0;
+  private showHidden = false;
+  private spin = true;
+  private last = 0;
+  private selected: number | null = null;
+  private hover: number | null = null;
+  private known = new Set<number>();
+  private born = new Map<number, number>();
+  /** Deleted objects that are still fading out. */
+  private dying = new Map<number, { item: SpaceItem; t0: number }>();
+  private gridP = 1;
+  private axesP = 1;
+  private readonly disposers: Array<() => void> = [];
+  handler: PointerHandler | null = null;
+  /** On-screen cue for point dragging: the horizontal plane it slides in, or the vertical axis it moves along. */
+  private guide: { kind: 'plane' | 'axis'; at: Vec3 } | null = null;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D is not available');
+    this.ctx = ctx;
+    const local = (e: PointerEvent | WheelEvent) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    let tool = false;
+    // Fingers on the canvas: a second one turns the press into pinch-zoom plus orbit about their midpoint.
+    const fingers = new Map<number, { x: number; y: number }>();
+    let pinch: { dist: number; x: number; y: number } | null = null;
+    const pair = () => {
+      const [a, b] = [...fingers.values()];
+      return { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
+    const down = (e: PointerEvent) => {
+      const { x, y } = local(e);
+      this.spin = false;
+      canvas.setPointerCapture(e.pointerId);
+      if (e.pointerType === 'touch') {
+        fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (fingers.size >= 2) {
+          if (tool) this.handler?.up?.(e, x, y);
+          tool = false;
+          this.dragging = null;
+          pinch = pair();
+          return;
+        }
+      }
+      tool = e.button === 0 && !!this.handler?.down?.(e, x, y);
+      if (!tool) this.dragging = { x: e.clientX, y: e.clientY };
+    };
+    const move = (e: PointerEvent) => {
+      const { x, y } = local(e);
+      const held = fingers.get(e.pointerId);
+      if (held && pinch && fingers.size >= 2) {
+        held.x = e.clientX;
+        held.y = e.clientY;
+        const now = pair();
+        this.zoomBy(now.dist / pinch.dist);
+        this.camera.yaw -= (now.x - pinch.x) * 0.008;
+        this.camera.pitch = Math.max(-1.5, Math.min(1.5, this.camera.pitch + (now.y - pinch.y) * 0.008));
+        pinch = now;
+        this.kick();
+        return;
+      }
+      if (tool) { this.handler?.move?.(e, x, y); return; }
+      if (!this.dragging) { this.handler?.move?.(e, x, y); return; }
+      this.camera.yaw -= (e.clientX - this.dragging.x) * 0.008;
+      this.camera.pitch = Math.max(-1.5, Math.min(1.5, this.camera.pitch + (e.clientY - this.dragging.y) * 0.008));
+      this.dragging = { x: e.clientX, y: e.clientY };
+      this.kick();
+    };
+    const up = (e: PointerEvent) => {
+      const { x, y } = local(e);
+      fingers.delete(e.pointerId);
+      if (pinch) { if (fingers.size < 2) pinch = null; return; }
+      if (tool) this.handler?.up?.(e, x, y);
+      tool = false;
+      this.dragging = null;
+    };
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      this.zoomBy(Math.exp(-e.deltaY * 0.0012));
+    };
+    canvas.addEventListener('pointerdown', down);
+    canvas.addEventListener('pointermove', move);
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('wheel', wheel, { passive: false });
+    this.disposers.push(
+      () => canvas.removeEventListener('pointerdown', down),
+      () => canvas.removeEventListener('pointermove', move),
+      () => canvas.removeEventListener('pointerup', up),
+      () => canvas.removeEventListener('pointercancel', up),
+      () => canvas.removeEventListener('wheel', wheel),
+    );
+  }
+
+  /** `animate` false (a freshly opened document) shows everything at once; otherwise new objects draw themselves in. */
+  setData(data: SpaceData, animate = true): void {
+    const before = this.data;
+    this.data = data;
+    const now = performance.now();
+    const live = new Set<number>();
+    let far = 1;
+    const see = (p: Vec3) => { far = Math.max(far, Math.hypot(p.x, p.y, p.z)); };
+    for (const item of data.items) {
+      if (item.id !== undefined) {
+        live.add(item.id);
+        if (animate && !this.known.has(item.id)) this.born.set(item.id, now);
+      }
+      if (item.hidden) continue;
+      // Lines and planes reach far beyond the points; fit to the points and finite shapes only.
+      if (item.kind.type === 'point') see(item.kind.data.position);
+      else if (item.kind.type === 'polygon') item.kind.data.ring.forEach(see);
+      else if (item.id === undefined) item.kind.data.runs.forEach((run) => run.forEach(see));
+    }
+    if (animate) {
+      for (const old of before.items) {
+        if (old.id !== undefined && !live.has(old.id) && !old.hidden && !this.dying.has(old.id)) this.dying.set(old.id, { item: old, t0: now });
+      }
+      for (const id of live) this.dying.delete(id);
+    } else this.dying.clear();
+    this.known = live;
+    if (live.size) this.spin = false; // never orbit by itself while someone is building
+    if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, 3);
+    this.kick();
+  }
+
+  setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
+  private ground = true;
+  private axes = true;
+  /** Called whenever the zoom changes, so the shared zoom pill can show it. */
+  onview: (zoom: number) => void = () => {};
+  setGround(on: boolean): void { this.ground = on; this.kick(); }
+  setAxes(on: boolean): void { this.axes = on; this.kick(); }
+  setPerspective(on: boolean): void { this.camera.perspective = on; this.kick(); }
+  get zoom(): number { return this.camera.zoom; }
+  zoomBy(factor: number): void {
+    this.camera.zoom = Math.max(0.2, Math.min(8, this.camera.zoom * factor));
+    this.onview(this.camera.zoom);
+    this.kick();
+  }
+  setSelected(id: number | null): void { if (id !== this.selected) { this.selected = id; this.kick(); } }
+  setHover(id: number | null): void { if (id !== this.hover) { this.hover = id; this.kick(); } }
+  /** Hover picking at most once per frame, however fast the pointer moves. */
+  private hoverAt: { x: number; y: number } | null = null;
+  private hoverTimer = 0;
+  hoverLater(x: number, y: number): void {
+    this.hoverAt = { x, y };
+    if (this.hoverTimer) return;
+    this.hoverTimer = requestAnimationFrame(() => {
+      this.hoverTimer = 0;
+      if (this.hoverAt) this.setHover(this.pick(this.hoverAt.x, this.hoverAt.y));
+    });
+  }
+  setGuide(guide: { kind: 'plane' | 'axis'; at: Vec3 } | null): void { this.guide = guide; this.kick(); }
+  setSpin(on: boolean): void { this.spin = on; this.kick(); }
+  togglePerspective(): boolean { this.camera.perspective = !this.camera.perspective; this.kick(); return this.camera.perspective; }
+  reset(): void { this.camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: this.camera.perspective }; this.spin = false; this.onview(1); this.kick(); }
+
+  /** World units per screen pixel on the ground plane near the origin (for drag speeds). */
+  get unitsPerPixel(): number {
+    const { width, height } = this.size();
+    return this.extent / (Math.min(width, height) * 0.42 * this.camera.zoom);
+  }
+  get pitch(): number { return this.camera.pitch; }
+
+  /** The point of the horizontal plane `z = z0` under the screen position, or null when the view cannot see it. */
+  unproject(px: number, py: number, z0: number): Vec3 | null {
+    this.prepare();
+    let x = 0, y = 0;
+    const f = (a: number, b: number) => this.project({ x: a, y: b, z: z0 });
+    for (let i = 0; i < 12; i++) {
+      const c = f(x, y), cx = f(x + 1e-3, y), cy = f(x, y + 1e-3);
+      if (!c || !cx || !cy) return null;
+      const j11 = (cx.x - c.x) / 1e-3, j21 = (cx.y - c.y) / 1e-3, j12 = (cy.x - c.x) / 1e-3, j22 = (cy.y - c.y) / 1e-3;
+      const det = j11 * j22 - j12 * j21;
+      if (Math.abs(det) < 1e-9) return null;
+      const ex = px - c.x, ey = py - c.y;
+      x += (ex * j22 - ey * j12) / det;
+      y += (ey * j11 - ex * j21) / det;
+      if (Math.abs(ex) + Math.abs(ey) < 1e-4) break;
+    }
+    return Number.isFinite(x) && Number.isFinite(y) && Math.hypot(x, y) < this.extent * 60 ? { x, y, z: z0 } : null;
+  }
+
+  /** The height z at which the point above `(x, y)` appears under the screen position (vertical drag). */
+  solveZ(px: number, py: number, x: number, y: number, z0: number): number | null {
+    this.prepare();
+    let z = z0;
+    for (let i = 0; i < 10; i++) {
+      const c = this.project({ x, y, z }), d = this.project({ x, y, z: z + 1e-3 });
+      if (!c || !d) return null;
+      const slope = (d.y - c.y) / 1e-3;
+      if (Math.abs(slope) < 1e-6) return null;
+      const step = (py - c.y) / slope;
+      z += step;
+      if (Math.abs(step) < 1e-6) break;
+    }
+    return Number.isFinite(z) && Math.abs(z) < this.extent * 60 ? z : null;
+  }
+
+  /** The live object nearest the screen position: points win over curves and faces. */
+  pick(px: number, py: number, tolerance = 10): number | null {
+    let best: { id: number; d: number; rank: number } | null = null;
+    this.forEachDrawable((d) => {
+      if (d.id === undefined || d.fade < 1) return;
+      let dist = Infinity;
+      if (d.kind === 'point') dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
+      else {
+        const pts = d.kind === 'polygon' ? [...d.pts, d.pts[0]] : d.pts;
+        for (let i = 1; i < pts.length; i++) dist = Math.min(dist, segDistance(px, py, pts[i - 1], pts[i]));
+      }
+      if (dist > tolerance) return;
+      const rank = d.kind === 'point' ? 0 : d.kind === 'line' ? 1 : 2;
+      if (!best || rank < best.rank || (rank === best.rank && dist < best.d)) best = { id: d.id, d: dist, rank };
+    });
+    return (best as { id: number } | null)?.id ?? null;
+  }
+
+  /** Flat export of the current view as SVG: white background, dark ink, no glow. */
+  toSvg(): string {
+    const { width, height } = this.size();
+    const body: string[] = [];
+    const pts = (a: Screen[]) => a.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    this.forEachDrawable((d) => {
+      const color = ink(d.color);
+      if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${color}" stroke-opacity=".5"/>`);
+      else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.35, d.opacity)}"/>`);
+      else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
+    }, false);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
+  }
+
+  /** The same flat picture as a PNG (twice the canvas size). */
+  toPng(): Promise<Blob> {
+    const svg = this.toSvg();
+    const { width, height } = this.size();
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = width * 2; c.height = height * 2;
+        const g = c.getContext('2d');
+        if (!g) { reject(new Error('Canvas 2D is not available')); return; }
+        g.drawImage(image, 0, 0, c.width, c.height);
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png');
+      };
+      image.onerror = () => reject(new Error('PNG export failed'));
+      image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    });
+  }
+
+  dispose(): void { cancelAnimationFrame(this.frame); this.disposers.forEach((d) => d()); }
+
+  kick(): void { if (!this.frame) this.frame = requestAnimationFrame((t) => this.draw(t)); }
+
+  private size(): { width: number; height: number } {
+    return { width: this.canvas.clientWidth || 800, height: this.canvas.clientHeight || 600 };
+  }
+
+  /** Camera constants for one frame, so projecting thousands of points does no trig or layout reads. */
+  private pc = { width: 800, height: 600, sy: 0, cy: 1, sp: 0, cp: 1, unit: 1, distance: 1, perspective: true };
+
+  private prepare(): void {
+    const { width, height } = this.size();
+    const { yaw, pitch, zoom, perspective } = this.camera;
+    this.pc = {
+      width, height, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
+      unit: (Math.min(width, height) * 0.42 / this.extent) * zoom, distance: this.extent * 3.2, perspective,
+    };
+  }
+
+  private project(p: Vec3): Screen | null {
+    const c = this.pc;
+    const x1 = p.x * c.cy + p.y * c.sy;
+    const y1 = -p.x * c.sy + p.y * c.cy;
+    const depth = y1 * c.cp - p.z * c.sp;
+    const up = y1 * c.sp + p.z * c.cp;
+    let k = 1;
+    if (c.perspective) {
+      const toward = c.distance + depth;
+      if (toward < c.distance * 0.01) return null;
+      k = c.distance / toward;
+    }
+    return { x: c.width / 2 + x1 * c.unit * k, y: c.height / 2 - up * c.unit * k, depth };
+  }
+
+  /** Distance in front of the camera (perspective) minus the nearest distance that is still drawn; linear in the point. */
+  private ahead(p: Vec3): number {
+    const c = this.pc;
+    if (!c.perspective) return 1;
+    const depth = (-p.x * c.sy + p.y * c.cy) * c.cp - p.z * c.sp;
+    return c.distance + depth - c.distance * 0.01 - 1e-6;
+  }
+
+  /** Cuts a world segment to what the camera can see: in front of it, and within the screen plus a margin. */
+  private visibleSegment(a: Vec3, b: Vec3, margin = 160): { pts: Screen[]; open: [boolean, boolean] } | null {
+    let pa = a, pb = b;
+    // An end that is astronomically far (an unbounded line) or cut by the camera has no real end: it should fade, not stop.
+    const far = (v: Vec3) => Math.hypot(v.x, v.y, v.z) > 5e4;
+    const open: [boolean, boolean] = [far(a), far(b)];
+    const fa = this.ahead(pa), fb = this.ahead(pb);
+    if (fa < 0 && fb < 0) return null;
+    if (fa < 0 || fb < 0) {
+      const t = fa / (fa - fb);
+      const cut = { x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t, z: pa.z + (pb.z - pa.z) * t };
+      if (fa < 0) { pa = cut; open[0] = true; } else { pb = cut; open[1] = true; }
+    }
+    const p = this.project(pa), q = this.project(pb);
+    if (!p || !q) return null;
+    // Liang–Barsky against the expanded screen rectangle.
+    const { width, height } = this.pc;
+    const dx = q.x - p.x, dy = q.y - p.y;
+    let t0 = 0, t1 = 1;
+    for (const [pp, qq] of [[-dx, p.x + margin], [dx, width + margin - p.x], [-dy, p.y + margin], [dy, height + margin - p.y]]) {
+      if (Math.abs(pp) < 1e-12) { if (qq < 0) return null; continue; }
+      const r = qq / pp;
+      if (pp < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
+    }
+    const at = (t: number): Screen => ({ x: p.x + dx * t, y: p.y + dy * t, depth: p.depth + (q.depth - p.depth) * t });
+    return { pts: [at(t0), at(t1)], open };
+  }
+
+  /** A polygon with the part behind the camera removed. */
+  private visibleRing(ring: Vec3[]): Screen[] | null {
+    const out: Vec3[] = [];
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      const fa = this.ahead(a), fb = this.ahead(b);
+      if (fa >= 0) out.push(a);
+      if ((fa >= 0) !== (fb >= 0)) {
+        const t = fa / (fa - fb);
+        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+      }
+    }
+    if (out.length < 3) return null;
+    const pts = out.map((v) => this.project(v));
+    return pts.some((p) => !p) ? null : (pts as Screen[]);
+  }
+
+  private forEachDrawable(visit: (d: Drawable) => void, animated = true): void {
+    this.prepare();
+    const list: Drawable[] = [];
+    const now = performance.now();
+    const now2 = now;
+    const items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].map((d) => d.item)] : this.data.items;
+    for (const item of items) {
+      if (item.hidden && !this.showHidden) continue;
+      let fade = 1;
+      if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - smooth(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
+      let t = 1;
+      if (animated && item.id !== undefined && this.born.has(item.id)) t = smooth(Math.min(1, (now - this.born.get(item.id)!) / BORN_MS));
+      const k = item.kind;
+      if (k.type === 'point') {
+        const p = this.project(k.data.position);
+        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
+      } else if (k.type === 'polyline') {
+        for (const run of k.data.runs) {
+          if (run.length === 2) {
+            // Lines, rays and segments are cut to the screen, so they can be as long as they like.
+            const cut = this.visibleSegment(run[0], run[1]);
+            if (!cut) continue;
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade, id: item.id, color: item.color, opacity: item.opacity });
+            continue;
+          }
+          const pts = run.map((v) => this.project(v));
+          if (pts.some((p) => !p)) continue;
+          let ok = pts as Screen[];
+          if (t < 1) ok = truncate(ok, t);
+          if (ok.length < 2) continue;
+          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity });
+        }
+      } else {
+        const ok = this.visibleRing(k.data.ring);
+        if (!ok) continue;
+        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity * t });
+      }
+    }
+    // Painter's order: far first, so near faces cover far ones and points stay on top.
+    const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
+    list.forEach(visit);
+  }
+
+  private draw(now: number): void {
+    this.frame = 0;
+    const { width, height } = this.size();
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    if (this.canvas.width !== Math.round(width * dpr) || this.canvas.height !== Math.round(height * dpr)) {
+      this.canvas.width = Math.round(width * dpr);
+      this.canvas.height = Math.round(height * dpr);
+    }
+    const ctx = this.ctx;
+    if (this.swingT0) {
+      const p = Math.min(1, (now - this.swingT0) / 1100);
+      this.swing = -0.7 * (1 - smooth(p));
+      if (p >= 1) this.swingT0 = 0;
+    }
+    this.prepare();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    if (this.spin) this.camera.yaw += Math.min(48, this.last ? now - this.last : 16) * 0.00035;
+    this.last = now;
+    for (const [id, t0] of this.born) if (now - t0 > BORN_MS) this.born.delete(id);
+    for (const [id, d] of this.dying) if (now - d.t0 > DIE_MS) this.dying.delete(id);
+    const step = Math.min(.1, Math.max(.016, (now - (this.lastP || now)) / 450));
+    this.lastP = now;
+    let moving = false;
+    const ease = (p: number, on: boolean) => { const q = on ? Math.min(1, p + step) : Math.max(0, p - step); if (q !== (on ? 1 : 0)) moving = true; return q; };
+    this.gridP = ease(this.gridP, this.ground);
+    this.axesP = ease(this.axesP, this.axes);
+    if (this.gridP > 0) this.drawGround(ctx, smooth(this.gridP));
+    if (this.axesP > 0) this.drawAxes(ctx, smooth(this.axesP));
+    this.drawGuide(ctx);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    const crowded = this.data.items.length > 200;
+    this.forEachDrawable((d) => {
+      const rgb = hexToRgb(d.color) ?? '255,255,255';
+      const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover);
+      const strong = d.id !== undefined && d.id === this.selected;
+      ctx.globalAlpha = d.fade;
+      if (d.kind === 'polygon') {
+        ctx.beginPath();
+        d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.fillStyle = `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : .35})`;
+        ctx.lineWidth = lit ? 1.8 : 1;
+        ctx.stroke();
+      } else if (d.kind === 'line') {
+        ctx.beginPath();
+        d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        // Ends with no real end (unbounded, or cut at the camera) dissolve over their last stretch.
+        const ink = (alpha: number): string | CanvasGradient => {
+          if (!d.open || d.pts.length !== 2 || (!d.open[0] && !d.open[1])) return `rgba(${rgb},${alpha})`;
+          const [a, b] = d.pts;
+          const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+          const reach = Math.min(0.5, 220 / len);
+          const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+          g.addColorStop(0, `rgba(${rgb},${d.open[0] ? 0 : alpha})`);
+          if (d.open[0]) g.addColorStop(reach, `rgba(${rgb},${alpha})`);
+          if (d.open[1]) g.addColorStop(1 - reach, `rgba(${rgb},${alpha})`);
+          g.addColorStop(1, `rgba(${rgb},${d.open[1] ? 0 : alpha})`);
+          return g;
+        };
+        if (!crowded || lit) {
+          ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.4, d.opacity));
+          ctx.lineWidth = lit ? 9 : 6;
+          ctx.stroke();
+        }
+        ctx.strokeStyle = ink(Math.max(.35, d.opacity));
+        ctx.lineWidth = lit ? 2.2 : 1.4;
+        ctx.stroke();
+      } else {
+        const p = d.pts[0];
+        const size = lit ? 48 : 32;
+        ctx.globalAlpha = d.fade * Math.min(1, Math.max(0, d.opacity));
+        ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
+        ctx.globalAlpha = d.fade;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
+        ctx.fill();
+        if (d.fade < 1) {
+          // Like in 2D, a point exhales a ring as it goes.
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 6 + 26 * (1 - d.fade), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255,255,255,${.5 * d.fade})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        if (lit) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255,255,255,.8)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        if (d.label) {
+          ctx.fillStyle = `rgba(255,255,255,${.7 * Math.min(1, d.opacity)})`;
+          ctx.font = '11px system-ui, sans-serif';
+          ctx.fillText(d.label, p.x + 9, p.y - 9);
+        }
+      }
+    });
+    ctx.globalAlpha = 1;
+    fadeEdges(ctx, width, height);
+    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0) this.kick();
+  }
+
+  private lastP = 0;
+  private swing = 0;
+  private swingT0 = 0;
+  /** Entering 3D from 2D: the camera swings in and every object draws itself again. */
+  intro(): void {
+    const now = performance.now();
+    this.swingT0 = now;
+    this.swing = -0.7;
+    for (const id of this.known) this.born.set(id, now);
+    this.kick();
+  }
+  private halos = new Map<string, HTMLCanvasElement>();
+  /** One soft glow sprite per colour, drawn with drawImage instead of building a gradient per point per frame. */
+  private halo(rgb: string): HTMLCanvasElement {
+    let sprite = this.halos.get(rgb);
+    if (!sprite) {
+      sprite = document.createElement('canvas');
+      sprite.width = sprite.height = 48;
+      const g = sprite.getContext('2d')!;
+      const gradient = g.createRadialGradient(24, 24, 0, 24, 24, 24);
+      gradient.addColorStop(0, `rgba(${rgb},.55)`);
+      gradient.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = gradient;
+      g.fillRect(0, 0, 48, 48);
+      this.halos.set(rgb, sprite);
+    }
+    return sprite;
+  }
+
+  /** A faint grid on the plane z = 0, so heights read at a glance. */
+  private drawGround(ctx: CanvasRenderingContext2D, grow: number): void {
+    // About thirty lines each way, however large the scene; each line dissolves towards both ends.
+    const full = Math.max(1, this.extent) * 2.4;
+    const half = full * (.35 + .65 * grow);
+    const raw = (half * 2) / 36;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw) ?? raw;
+    const last = Math.floor(half / step);
+    ctx.save();
+    ctx.lineWidth = 1;
+    const peak = .08 * grow;
+    for (let i = -last; i <= last; i++) {
+      const v = i * step;
+      // Lines far from the middle are fainter, so the plane has no visible border.
+      const level = peak * Math.max(0, 1 - Math.abs(v) / half);
+      if (level < .004) continue;
+      const lines: [Vec3, Vec3][] = [[{ x: v, y: -half, z: 0 }, { x: v, y: half, z: 0 }], [{ x: -half, y: v, z: 0 }, { x: half, y: v, z: 0 }]];
+      for (const [a, b] of lines) {
+        const p = this.project(a), q = this.project(b);
+        if (!p || !q) continue;
+        const g = ctx.createLinearGradient(p.x, p.y, q.x, q.y);
+        g.addColorStop(0, 'rgba(255,255,255,0)');
+        g.addColorStop(.3, `rgba(255,255,255,${level})`);
+        g.addColorStop(.7, `rgba(255,255,255,${level})`);
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.strokeStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(q.x, q.y);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawGuide(ctx: CanvasRenderingContext2D): void {
+    const g = this.guide;
+    if (!g) return;
+    ctx.save();
+    if (g.kind === 'plane') {
+      // A plane with no visible edge: dashed grid lines that fade out with distance from the point, so it reads as unbounded.
+      const h = this.extent * 2.2;
+      const n = 14;
+      const step = (2 * h) / n;
+      const fadeAt = (u: number, v: number) => Math.max(0, 1 - Math.hypot(u, v) / h);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 5]);
+      for (let i = -n / 2; i <= n / 2; i++) {
+        for (const alongX of [true, false]) {
+          const seg = 8;
+          for (let k = 0; k < seg; k++) {
+            const t0 = -h + (2 * h * k) / seg, t1 = -h + (2 * h * (k + 1)) / seg;
+            const pa = alongX ? [t0, i * step] : [i * step, t0];
+            const pb = alongX ? [t1, i * step] : [i * step, t1];
+            const alpha = Math.min(fadeAt(pa[0], pa[1]), fadeAt(pb[0], pb[1]));
+            if (alpha <= 0.02) continue;
+            const p = this.project({ x: g.at.x + pa[0], y: g.at.y + pa[1], z: g.at.z });
+            const q = this.project({ x: g.at.x + pb[0], y: g.at.y + pb[1], z: g.at.z });
+            if (!p || !q) continue;
+            ctx.strokeStyle = `rgba(150,205,255,${.5 * alpha * alpha})`;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(q.x, q.y);
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.setLineDash([]);
+      const label = this.project({ x: g.at.x + this.extent * 0.5, y: g.at.y + this.extent * 0.5, z: g.at.z });
+      if (label) {
+        ctx.fillStyle = 'rgba(170,215,255,.85)';
+        ctx.font = '11px system-ui, sans-serif';
+        ctx.fillText(`plane z = ${Math.round(g.at.z * 100) / 100}`, label.x, label.y);
+      }
+    } else {
+      const a = this.project({ x: g.at.x, y: g.at.y, z: g.at.z - this.extent * 1.4 });
+      const b = this.project({ x: g.at.x, y: g.at.y, z: g.at.z + this.extent * 1.4 });
+      if (a && b) {
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = 'rgba(255,200,120,.85)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255,215,150,.95)';
+        ctx.font = '11px system-ui, sans-serif';
+        ctx.fillText(`Oz · z = ${Math.round(g.at.z * 100) / 100}`, b.x + 6, b.y + 4);
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawAxes(ctx: CanvasRenderingContext2D, grow: number): void {
+    const length = this.extent * 1.1 * grow;
+    const origin = this.project({ x: 0, y: 0, z: 0 });
+    if (!origin) return;
+    const axes: [Vec3, string][] = [[{ x: length, y: 0, z: 0 }, 'x'], [{ x: 0, y: length, z: 0 }, 'y'], [{ x: 0, y: 0, z: length }, 'z']];
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.font = '11px system-ui, sans-serif';
+    for (const [end, name] of axes) {
+      const p = this.project(end);
+      if (!p) continue;
+      ctx.beginPath();
+      ctx.moveTo(origin.x, origin.y);
+      ctx.lineTo(p.x, p.y);
+      ctx.strokeStyle = `rgba(255,255,255,${.28 * grow})`;
+      ctx.stroke();
+      ctx.fillStyle = `rgba(255,255,255,${.45 * grow})`;
+      ctx.fillText(name, p.x + 4, p.y - 4);
+    }
+    ctx.restore();
+  }
+}
+
+function segDistance(px: number, py: number, a: Screen, b: Screen): number {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+  const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((px - a.x) * dx + (py - a.y) * dy) / l2));
+  return Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t));
+}
+
+/** The first `fraction` of a polyline by length. */
+function truncate(pts: Screen[], fraction: number): Screen[] {
+  if (fraction >= 1) return pts;
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  let left = total * fraction;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length && left > 0; i++) {
+    const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    if (seg <= left) { out.push(pts[i]); left -= seg; continue; }
+    const t = left / seg;
+    out.push({ x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t, depth: pts[i].depth });
+    break;
+  }
+  return out;
+}
+
+/** Light-background ink: the item's colour, or near-black when it is white (the dark theme default). */
+function ink(color?: string): string {
+  return color && /^#[0-9a-f]{6}$/i.test(color) && color.toLowerCase() !== '#ffffff' ? color : '#111111';
+}
+
+function hexToRgb(hex?: string): string | null {
+  return hex && /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : null;
+}

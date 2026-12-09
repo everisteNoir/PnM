@@ -1,12 +1,12 @@
 /** The living black sky behind the construction: parallax stars that twinkle, plus the odd shooting star.
- *  Built to be cheap: few stars, half resolution, 30 fps, no shadows, stars batched into a few alpha levels. */
+ *  Built to be cheap: few steady stars (one pulses now and then), quarter resolution (the browser smooths it up), 24 fps, no shadows, stars batched into a few alpha levels. */
 export interface SkyView { x: number; y: number; zoom: number; }
 
-const STAR_COUNT = 56;
+const STAR_COUNT = 30;
 /** The sky is drawn at a fraction of screen resolution and scaled up by CSS: soft stars need no more. */
-const RESOLUTION = .5;
+const RESOLUTION = .25;
 const LEVELS = 6;
-const FRAME_MS = 1000 / 30;
+const FRAME_MS = 1000 / 24;
 
 export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): () => void {
   const context = canvas.getContext('2d', { alpha: true });
@@ -17,7 +17,7 @@ export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): 
   let seed = 1337;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const stars = Array.from({ length: STAR_COUNT }, () => ({
-    x: random(), y: random(), depth: .12 + random() * .88, size: .5 + random(), phase: random() * 6.283, speed: .4 + random() * 1.4,
+    x: random(), y: random(), depth: .12 + random() * .88, size: .5 + random(), twinkleAt: 4000 + random() * 20000,
   }));
   // One soft sprite shared by the brightest stars.
   const sprite = document.createElement('canvas');
@@ -62,17 +62,20 @@ export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): 
     lag.y += (camera.y - lag.y) * .12;
     lag.zoom += (view.zoom - lag.zoom) * .12;
     ctx.clearRect(0, 0, width, height);
-    const t = now / 1000;
     for (const bucket of buckets) bucket.length = 0;
     for (const star of stars) {
       const parallax = star.depth * .22;
       const x = (((star.x * width + lag.x * parallax) % width) + width) % width;
       const y = (((star.y * height + lag.y * parallax) % height) + height) % height;
-      const alpha = (.2 + .65 * star.depth) * (.55 + .45 * Math.sin(t * star.speed + star.phase));
-      const size = Math.max(1, star.size * (.7 + star.depth * .8) * .8);
+      // Stars shine steadily; now and then one of them gives a single soft pulse.
+      const pulse = now - star.twinkleAt;
+      if (pulse > 1800) star.twinkleAt = now + 9000 + random() * 24000;
+      const glow = pulse > 0 ? Math.sin((pulse / 1800) * Math.PI) : 0;
+      const alpha = (.18 + .5 * star.depth) * (.85 + .6 * glow);
+      const size = Math.max(.8, star.size * (.7 + star.depth * .8) * .6);
       if (star.size > 1.2 && star.depth > .6) {
         ctx.globalAlpha = Math.min(1, alpha * 1.1);
-        ctx.drawImage(sprite, x - 4, y - 4, 8, 8);
+        ctx.drawImage(sprite, x - 2.5, y - 2.5, 5, 5);
         ctx.globalAlpha = 1;
       } else {
         buckets[Math.min(LEVELS - 1, Math.floor(alpha * LEVELS))].push(x, y, size);
@@ -95,16 +98,16 @@ export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): 
     if (shot) {
       const age = now - shot.t0;
       if (age > 1100) { shot = null; nextShot = now + 6000 + random() * 8000; return; }
-      const hx = shot.x + shot.vx * age * .55;
-      const hy = shot.y + shot.vy * age * .55;
+      const hx = shot.x + shot.vx * age * .3;
+      const hy = shot.y + shot.vy * age * .3;
       const fade = Math.sin((age / 1100) * Math.PI);
-      const trail = ctx.createLinearGradient(hx - shot.vx * 75, hy - shot.vy * 75, hx, hy);
+      const trail = ctx.createLinearGradient(hx - shot.vx * 40, hy - shot.vy * 40, hx, hy);
       trail.addColorStop(0, 'rgba(255,255,255,0)');
       trail.addColorStop(1, `rgba(255,255,255,${.85 * fade})`);
       ctx.strokeStyle = trail;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = .8;
       ctx.beginPath();
-      ctx.moveTo(hx - shot.vx * 75, hy - shot.vy * 75);
+      ctx.moveTo(hx - shot.vx * 40, hy - shot.vy * 40);
       ctx.lineTo(hx, hy);
       ctx.stroke();
     }

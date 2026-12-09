@@ -5,6 +5,13 @@ use wasm_bindgen::prelude::*;
 pub struct PnmEngine {
     construction: Construction,
     history: History,
+    /// Free-point positions before the first live solve of the current drag.
+    live_base: Option<Vec<(pnm_core::ObjectId, Vec2)>>,
+    /// When set, exports show the presentation at this time instead of the whole document.
+    export_time: Option<u32>,
+    /// Undo and redo for live 3D objects: snapshots of the object list.
+    solid_undo: Vec<(Vec<pnm_core::solid::Solid>, u32)>,
+    solid_redo: Vec<(Vec<pnm_core::solid::Solid>, u32)>,
 }
 
 #[wasm_bindgen]
@@ -14,6 +21,10 @@ impl PnmEngine {
         Self {
             construction: Construction::new(),
             history: History::new(),
+            live_base: None,
+            export_time: None,
+            solid_undo: Vec::new(),
+            solid_redo: Vec::new(),
         }
     }
 
@@ -29,12 +40,16 @@ impl PnmEngine {
         let loaded = Construction::from_json(source).map_err(js_error)?;
         self.construction = loaded;
         self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
         Ok(())
     }
 
     pub fn reset(&mut self) {
         self.construction = Construction::new();
         self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
     }
 
     pub fn add_point(&mut self, x: f64, y: f64) -> Result<u32, JsValue> {
@@ -62,6 +77,26 @@ impl PnmEngine {
 
     pub fn add_circle(&mut self, center: u32, through: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_circle(pnm_core::ObjectId(center), pnm_core::ObjectId(through)))
+    }
+
+    /// A segment drawn with an arrowhead at `end`.
+    pub fn add_vector(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
+        self.create(|c| {
+            let id = c.add_segment(pnm_core::ObjectId(start), pnm_core::ObjectId(end))?;
+            c.set_style(
+                id,
+                Some(pnm_core::Style {
+                    arrow: true,
+                    ..Default::default()
+                }),
+            )?;
+            Ok(id)
+        })
+    }
+
+    /// The angle between two lines, from the first one's direction to the second's.
+    pub fn add_line_angle(&mut self, first: u32, second: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_line_angle(pnm_core::ObjectId(first), pnm_core::ObjectId(second)))
     }
 
     pub fn add_segment(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
@@ -209,6 +244,11 @@ impl PnmEngine {
     }
 
     /// `format` is `svg` or `tikz`; `theme` is `print` or `universe`.
+    /// Makes exports show the presentation frame at `time_ms`; a negative value restores the whole document.
+    pub fn set_export_time(&mut self, time_ms: f64) {
+        self.export_time = (time_ms >= 0.0).then_some(time_ms as u32);
+    }
+
     pub fn export_text(
         &self,
         format: &str,
@@ -219,23 +259,45 @@ impl PnmEngine {
     ) -> Result<String, JsValue> {
         let options = export_options(theme, grid, axes, labels);
         match format {
-            "svg" => pnm_core::export::to_svg(&self.construction, &options),
-            "tikz" => pnm_core::export::to_tikz(&self.construction, &options),
+            "svg" => pnm_core::export::to_svg(&self.export_source(), &options),
+            "tikz" => pnm_core::export::to_tikz(&self.export_source(), &options),
             other => return Err(js_error(format!("unknown text export format {other}"))),
         }
         .map_err(js_error)
     }
 
+    /// `face` is `helvetica`, `times` or `courier`.
     pub fn export_pdf(
         &self,
         theme: &str,
         grid: bool,
         axes: bool,
         labels: bool,
+        face: &str,
     ) -> Result<Vec<u8>, JsValue> {
-        pnm_core::export::to_pdf(
-            &self.construction,
+        let mut options = export_options(theme, grid, axes, labels);
+        options.face = match face {
+            "times" => pnm_core::export::PdfFace::Times,
+            "courier" => pnm_core::export::PdfFace::Courier,
+            _ => pnm_core::export::PdfFace::Helvetica,
+        };
+        pnm_core::export::to_pdf(&self.export_source(), &options).map_err(js_error)
+    }
+
+    /// A PDF whose labels use the given TrueType font file, embedded in the document.
+    pub fn export_pdf_with_font(
+        &self,
+        theme: &str,
+        grid: bool,
+        axes: bool,
+        labels: bool,
+        font: Vec<u8>,
+    ) -> Result<Vec<u8>, JsValue> {
+        let font = pnm_core::pdf_font::TrueType::parse(font).map_err(|e| JsValue::from_str(&e))?;
+        pnm_core::export::to_pdf_embedded(
+            &self.export_source(),
             &export_options(theme, grid, axes, labels),
+            &font,
         )
         .map_err(js_error)
     }
@@ -251,6 +313,8 @@ impl PnmEngine {
         let report = serde_json::to_string(&imported.report).map_err(js_error)?;
         self.construction = imported.construction;
         self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
         Ok(report)
     }
 
@@ -277,6 +341,53 @@ impl PnmEngine {
 
     pub fn add_semicircle(&mut self, a: u32, b: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_semicircle(oid(a), oid(b)))
+    }
+
+    pub fn add_ellipse(&mut self, f1: u32, f2: u32, through: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_ellipse(oid(f1), oid(f2), oid(through)))
+    }
+
+    pub fn add_angle(&mut self, a: u32, vertex: u32, b: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_angle(oid(a), oid(vertex), oid(b)))
+    }
+
+    pub fn add_locus(&mut self, tracer: u32, mover: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_locus(oid(tracer), oid(mover)))
+    }
+
+    pub fn add_envelope(&mut self, path: u32, mover: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_envelope(oid(path), oid(mover)))
+    }
+
+    pub fn add_hyperbola(&mut self, f1: u32, f2: u32, through: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_hyperbola(oid(f1), oid(f2), oid(through)))
+    }
+
+    pub fn add_parabola(&mut self, focus: u32, directrix: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_parabola(oid(focus), oid(directrix)))
+    }
+
+    pub fn add_conic_five(&mut self, ids: Vec<u32>) -> Result<u32, JsValue> {
+        let points: Vec<pnm_core::ObjectId> = ids.into_iter().map(oid).collect();
+        self.create(|c| c.add_conic_through(&points))
+    }
+
+    pub fn add_tangent_at(&mut self, point: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_tangent_at(oid(point)))
+    }
+
+    /// Flat `[id, count, x0, y0, x1, y1, ...]` per conic outline.
+    pub fn conic_geometries(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (id, run) in self.construction.conic_geometries() {
+            out.push(f64::from(id.0));
+            out.push(run.len() as f64);
+            for p in run {
+                out.push(p.x);
+                out.push(p.y);
+            }
+        }
+        out
     }
 
     pub fn add_compass(&mut self, center: u32, a: u32, b: u32) -> Result<u32, JsValue> {
@@ -309,6 +420,155 @@ impl PnmEngine {
             .function_samples(oid(id), x_min, x_max, count as usize)
             .map_err(js_error)?;
         Ok(samples.into_iter().flat_map(|(x, y)| [x, y]).collect())
+    }
+
+    /// Completions for the word being typed in a formula, as JSON.
+    pub fn suggest(&self, prefix: &str, limit: u32) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.suggest(prefix, limit as usize)).map_err(js_error)
+    }
+
+    /// `{"ok":true}` or `{"ok":false,"message":..,"position":..,"suggestion":..}` for a formula.
+    pub fn check_expression(&self, source: &str) -> Result<String, JsValue> {
+        match self.construction.check_expression(source) {
+            Ok(()) => Ok("{\"ok\":true}".into()),
+            Err(error) => {
+                let mut value = serde_json::to_value(&error).map_err(js_error)?;
+                value["ok"] = false.into();
+                Ok(value.to_string())
+            }
+        }
+    }
+
+    pub fn parameters_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.parameters).map_err(js_error)
+    }
+
+    pub fn set_parameter(
+        &mut self,
+        name: &str,
+        value: f64,
+        min: f64,
+        max: f64,
+    ) -> Result<(), JsValue> {
+        self.construction
+            .set_parameter(pnm_core::Parameter {
+                name: name.to_string(),
+                value,
+                min,
+                max,
+            })
+            .map_err(js_error)
+    }
+
+    pub fn remove_parameter(&mut self, name: &str) {
+        self.construction.remove_parameter(name);
+    }
+
+    /// The 3D items of the document as JSON: imported static geometry plus the live objects
+    /// (those carry an `id`).
+    pub fn space_json(&self) -> Result<String, JsValue> {
+        let mut space = self.construction.space.clone();
+        let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
+        space.items.extend(self.construction.solid_items(reach));
+        serde_json::to_string(&space).map_err(js_error)
+    }
+
+    /// The live 3D objects with their definitions, as JSON.
+    pub fn solids_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.solids).map_err(js_error)
+    }
+
+    /// Remembers the live 3D objects so the next edit can be undone (call before a drag starts).
+    pub fn solid_checkpoint(&mut self) {
+        self.solid_undo.push((
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        ));
+        if self.solid_undo.len() > 500 {
+            self.solid_undo.remove(0);
+        }
+        self.solid_redo.clear();
+    }
+
+    /// Adds a live 3D object given as JSON (`{"type":"segment","data":{"a":1,"b":2}}`).
+    pub fn add_solid(&mut self, kind_json: &str) -> Result<u32, JsValue> {
+        let kind: pnm_core::solid::SolidKind = serde_json::from_str(kind_json).map_err(js_error)?;
+        self.solid_edit(|c| c.add_solid(kind))
+    }
+
+    pub fn add_solid_point(&mut self, x: f64, y: f64, z: f64) -> Result<u32, JsValue> {
+        self.solid_edit(|c| c.add_solid_point(pnm_core::space::Vec3::new(x, y, z)))
+    }
+
+    /// Moves a free 3D point; call `solid_checkpoint` once when the drag starts.
+    pub fn move_solid_point(&mut self, id: u32, x: f64, y: f64, z: f64) -> Result<(), JsValue> {
+        self.construction
+            .move_solid_point(id, pnm_core::space::Vec3::new(x, y, z))
+            .map_err(js_error)
+    }
+
+    /// Deletes a live 3D object and what depends on it; returns the removed ids.
+    pub fn delete_solid(&mut self, id: u32) -> Result<Vec<u32>, JsValue> {
+        let before = (
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        );
+        let removed = self.construction.delete_solid(id).map_err(js_error)?;
+        self.solid_undo.push(before);
+        self.solid_redo.clear();
+        Ok(removed)
+    }
+
+    pub fn set_solid_hidden(&mut self, id: u32, hidden: bool) -> Result<(), JsValue> {
+        let before = (
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        );
+        self.construction
+            .set_solid_hidden(id, hidden)
+            .map_err(js_error)?;
+        self.solid_undo.push(before);
+        self.solid_redo.clear();
+        Ok(())
+    }
+
+    /// How many steps each undo stack holds: `[2D, 3D]`, so the page can interleave them in time order.
+    pub fn history_depths(&self) -> Vec<u32> {
+        vec![self.history.undo_len() as u32, self.solid_undo.len() as u32]
+    }
+
+    pub fn can_undo_solid(&self) -> bool {
+        !self.solid_undo.is_empty()
+    }
+
+    pub fn can_redo_solid(&self) -> bool {
+        !self.solid_redo.is_empty()
+    }
+
+    pub fn undo_solid(&mut self) -> bool {
+        let Some((solids, next)) = self.solid_undo.pop() else {
+            return false;
+        };
+        let now = (
+            std::mem::replace(&mut self.construction.solids, solids),
+            self.construction.next_solid_id,
+        );
+        self.construction.next_solid_id = next;
+        self.solid_redo.push(now);
+        true
+    }
+
+    pub fn redo_solid(&mut self) -> bool {
+        let Some((solids, next)) = self.solid_redo.pop() else {
+            return false;
+        };
+        let now = (
+            std::mem::replace(&mut self.construction.solids, solids),
+            self.construction.next_solid_id,
+        );
+        self.construction.next_solid_id = next;
+        self.solid_undo.push(now);
+        true
     }
 
     /// The presentation timeline as JSON.
@@ -371,6 +631,20 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// The construction as GeoGebra's `geogebra.xml`, with the list of what could not be written.
+    pub fn export_geogebra(&self) -> String {
+        let out = pnm_import::ggb_export::export_geogebra(&self.construction);
+        serde_json::json!({ "xml": out.xml, "skipped": out.skipped }).to_string()
+    }
+
+    pub fn set_layer(&mut self, id: u32, layer: u8) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| {
+                c.set_layer(oid(id), layer)
+            })
+            .map_err(js_error)
+    }
+
     pub fn set_label(&mut self, id: u32, label: Option<String>) -> Result<(), JsValue> {
         let label = label.filter(|text| !text.is_empty());
         self.history
@@ -405,6 +679,29 @@ impl PnmEngine {
         self.history
             .record_constraints(&mut self.construction, |c| c.remove_constraint(index))
             .map_err(js_error)
+    }
+
+    /// Solves the constraints for display while a point is being dragged. Nothing is recorded in
+    /// the history; `end_live_solve` restores the other points so the final solve is one undo step.
+    pub fn live_solve(&mut self) {
+        if self.construction.constraints.is_empty() {
+            return;
+        }
+        if self.live_base.is_none() {
+            self.live_base = Some(free_points(&self.construction));
+        }
+        self.construction.solve_constraints();
+    }
+
+    /// Undoes the live solves: every free point goes back to where it was, and the dragged point
+    /// to the cursor position, ready for the one recorded `solve_constraints`.
+    pub fn end_live_solve(&mut self, dragged: u32, x: f64, y: f64) {
+        if let Some(base) = self.live_base.take() {
+            for (id, position) in base {
+                let _ = self.construction.move_point(id, position);
+            }
+            let _ = self.construction.move_point(oid(dragged), Vec2::new(x, y));
+        }
     }
 
     pub fn solve_constraints(&mut self) -> Result<String, JsValue> {
@@ -530,6 +827,41 @@ fn build_constraint(
                 d: p(3),
             }
         }
+        "on_ellipse" | "on_hyperbola" => {
+            need(4)?;
+            let (point, f1, f2, through) = (p(0), p(1), p(2), p(3));
+            if kind == "on_ellipse" {
+                C::OnEllipse {
+                    point,
+                    f1,
+                    f2,
+                    through,
+                }
+            } else {
+                C::OnHyperbola {
+                    point,
+                    f1,
+                    f2,
+                    through,
+                }
+            }
+        }
+        "on_conic5" => {
+            need(6)?;
+            C::OnConic5 {
+                point: p(0),
+                through: [p(1), p(2), p(3), p(4), p(5)],
+            }
+        }
+        "on_parabola" => {
+            need(4)?;
+            C::OnParabola {
+                point: p(0),
+                focus: p(1),
+                a: p(2),
+                b: p(3),
+            }
+        }
         other => {
             return Err(GeometryError::InvalidProject(format!(
                 "unknown constraint {other}"
@@ -554,6 +886,7 @@ fn export_options(
         } else {
             pnm_core::export::Theme::Print
         },
+        face: pnm_core::export::PdfFace::Helvetica,
         grid,
         axes,
         labels,
@@ -561,6 +894,27 @@ fn export_options(
 }
 
 impl PnmEngine {
+    fn export_source(&self) -> Construction {
+        match self.export_time {
+            Some(time) => self.construction.at_time(time),
+            None => self.construction.clone(),
+        }
+    }
+
+    fn solid_edit(
+        &mut self,
+        build: impl FnOnce(&mut Construction) -> Result<u32, GeometryError>,
+    ) -> Result<u32, JsValue> {
+        let before = (
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        );
+        let id = build(&mut self.construction).map_err(js_error)?;
+        self.solid_undo.push(before);
+        self.solid_redo.clear();
+        Ok(id)
+    }
+
     fn create(
         &mut self,
         build: impl FnOnce(&mut Construction) -> Result<pnm_core::ObjectId, GeometryError>,
@@ -580,4 +934,15 @@ impl Default for PnmEngine {
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
+}
+
+fn free_points(construction: &Construction) -> Vec<(pnm_core::ObjectId, Vec2)> {
+    construction
+        .objects
+        .iter()
+        .filter_map(|o| match o.kind {
+            pnm_core::ObjectKind::Point { position } => Some((o.id, position)),
+            _ => None,
+        })
+        .collect()
 }

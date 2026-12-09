@@ -3,6 +3,7 @@ const dot = (x: number, y: number, r = 1.9) => `<circle cx="${x}" cy="${y}" r="$
 
 export const ICONS: Record<string, string> = {
   select: '<path d="M6 3.5l12 7-5.4 1.6L10 17.6z" stroke-linejoin="round"/>',
+  boxselect: '<rect x="4" y="5" width="16" height="14" rx="1.5" stroke-dasharray="3 2.5"/>',
   pan: '<path d="M12 3v18M3 12h18M12 3l-2.4 2.4M12 3l2.4 2.4M12 21l-2.4-2.4M12 21l2.4-2.4M3 12l2.4-2.4M3 12l2.4 2.4M21 12l-2.4-2.4M21 12l-2.4 2.4"/>',
   point: `<circle cx="12" cy="12" r="7.5" opacity=".35"/>${dot(12, 12, 2.8)}`,
   midpoint: `<path d="M4 18L20 6"/>${dot(4, 18, 1.5)}${dot(20, 6, 1.5)}${dot(12, 12, 2.6)}`,
@@ -25,6 +26,20 @@ export const ICONS: Record<string, string> = {
   arc: `<path d="M4 18A9 9 0 0118 6"/>${dot(4, 18, 1.7)}${dot(18, 6, 1.7)}${dot(4, 6, 1.5)}`,
   sector: `<path d="M5 19V5a14 14 0 0114 14z" stroke-linejoin="round"/>${dot(5, 19, 1.7)}`,
   semicircle: `<path d="M3 15a9 9 0 0118 0z" stroke-linejoin="round"/>${dot(3, 15, 1.7)}${dot(21, 15, 1.7)}`,
+  ellipse: `<ellipse cx="12" cy="12" rx="9" ry="5.5"/>${dot(7, 12, 1.5)}${dot(17, 12, 1.5)}`,
+  hyperbola: `<path d="M4 4c3 5 3 11 0 16M20 4c-3 5-3 11 0 16"/>${dot(9, 12, 1.5)}${dot(15, 12, 1.5)}`,
+  parabola: `<path d="M5 4c1 14 4 14 7 14s6 0 7-14"/>${dot(12, 11, 1.6)}<path d="M3 21h18" stroke-dasharray="2.5 2.5"/>`,
+  conic_five: `<ellipse cx="12" cy="12" rx="9" ry="5.5" transform="rotate(-25 12 12)"/>${dot(5, 15, 1.4)}${dot(19, 9, 1.4)}${dot(12, 6.7, 1.4)}${dot(12, 17.3, 1.4)}${dot(18, 15, 1.4)}`,
+  vector: `<path d="M4 19L19 5"/><path d="M19 5l-6 1.6M19 5l-1.6 6"/>`,
+  angle_lines: `<path d="M4 19h16M4 19L16 6"/><path d="M11 19a7 7 0 0 0-2.4-5.3" opacity=".7"/>`,
+  angle: `<path d="M4 20L20 20M4 20L17 8"/><path d="M11 20a7 7 0 0 0-2.2-5"/>`,
+  locus: `<path d="M4 17C8 4 16 4 20 17" stroke-dasharray="2 2.4"/>${dot(12, 7.5, 1.9)}`,
+  envelope: `<path d="M4 20L18 4M8 20L20 7M12 20L21 11M3 15L13 4"/><path d="M4 20C10 14 14 10 20 4" stroke-dasharray="2 2.4"/>`,
+  tangent_at: `<ellipse cx="12" cy="14" rx="8" ry="5"/><path d="M3 6l18 0" />${dot(12, 9, 1.7)}`,
+  constrain_on_conic: `<ellipse cx="12" cy="12" rx="9" ry="6" opacity=".6" transform="rotate(-25 12 12)"/>${dot(18, 8, 2)}${dot(6, 15, 1.4)}${dot(9, 7, 1.4)}`,
+  constrain_on_ellipse: `<ellipse cx="12" cy="12" rx="9" ry="5.5" opacity=".6"/>${dot(12, 6.5, 2)}`,
+  constrain_on_hyperbola: `<path d="M4 4c3 5 3 11 0 16M20 4c-3 5-3 11 0 16" opacity=".6"/>${dot(20, 12, 2)}`,
+  constrain_on_parabola: `<path d="M5 4c1 14 4 14 7 14s6 0 7-14" opacity=".6"/>${dot(12, 18, 2)}`,
   function: '<path d="M3 18c4 0 5-12 9-12s5 12 9 12"/>',
   present: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4M10.5 7.5l4 2.5-4 2.5z" stroke-linejoin="round"/>',
   tangent: `<circle cx="9" cy="14" r="6"/><path d="M3 20L21 6"/>${dot(16.5, 8.6, 1.7)}`,
@@ -50,4 +65,21 @@ export const ICONS: Record<string, string> = {
   export: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/>',
   magnet: '<path d="M6 4v8a6 6 0 0012 0V4h-4v8a2 2 0 01-4 0V4z"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+};
+
+/** 3D variants of the dock icons: the 2D drawing plus a small x/y/z corner, or a bespoke solid. */
+const corner = '<path d="M3 21v-5M3 21h5M3 21l3.2-2.4" opacity=".45"/>';
+const plain3d = ['point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'parallel', 'polygon', 'select'];
+export const ICONS3D: Record<string, string> = {
+  ...Object.fromEntries(plain3d.map((id) => [id, ICONS[id] + (id === 'select' ? '' : corner)])),
+  // The 2D "circle" becomes a sphere, "circle through 3 points" a circle seen in perspective.
+  circle: `<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3" opacity=".6"/><path d="M12 4v16" opacity=".35"/>${dot(12, 12, 1.5)}`,
+  circle_three: `<ellipse cx="12" cy="12" rx="9" ry="4.5"/>${dot(4, 13, 1.6)}${dot(15, 16, 1.6)}${dot(17, 8.4, 1.6)}`,
+  perpendicular: '<path d="M3 17l7-4h11l-7 4z" stroke-linejoin="round"/><path d="M12 15V3M12 8.5h3.5" stroke-linejoin="round"/>',
+  plane: '<path d="M3 16l6-9h12l-6 9z" stroke-linejoin="round"/>' + `${dot(3, 16, 1.5)}${dot(9, 7, 1.5)}${dot(15, 16, 1.5)}`,
+  perp_plane: '<path d="M4 17l6-4h10l-6 4z" stroke-linejoin="round"/><path d="M12 15.5V3M12 8h3.5"/>' + dot(12, 3, 1.5),
+  parallel_plane: '<path d="M3 11l6-4h12l-6 4z" stroke-linejoin="round"/><path d="M3 19l6-4h12l-6 4z" stroke-linejoin="round"/>',
+  cube: '<path d="M4 8l8-4 8 4v9l-8 4-8-4z" stroke-linejoin="round"/><path d="M4 8l8 4 8-4M12 12v9" stroke-linejoin="round" opacity=".6"/>',
+  pyramid: '<path d="M3 17l9 4 9-4-9-3z M12 3L3 17M12 3l9 14M12 3v18" stroke-linejoin="round"/>',
+  prism: '<path d="M4 9l8-4 8 4M4 9v8l8 4 8-4V9M12 13v8M4 9l8 4 8-4" stroke-linejoin="round"/>',
 };

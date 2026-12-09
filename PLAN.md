@@ -715,7 +715,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 3 — Document model and first import adapter
 
-> Status: mostly done. Schema v2 + migration, metadata, labels, visibility and the GeoGebra adapter with reports and fixtures are implemented. **Open:** colour/line styles, layers, round-trip, fixtures from third-party sample files.
+> Status: mostly done. Schema v2 + migration, metadata, labels, visibility and the GeoGebra adapter with reports and fixtures are implemented. Styles and real-world sample testing are done. **Open:** layers, round-trip export to `.ggb`.
 
 - Expand the native schema with migrations, metadata, styles, and layers.
 - Audit GeoGebra `.ggb` and choose a legal, maintainable import approach.
@@ -727,7 +727,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 4 — Geometry tools and constraints
 
-> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. **Open:** constraints on derived points, solving while dragging (it runs when the drag ends), constraint visuals on the canvas, conics, vectors, angles, loci and other GeoGebra tools.
+> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. Constraints are solved live while dragging (display only; one undo step is recorded on release) and shown as badges on the canvas. Ellipse, hyperbola and parabola exist (point on curve, tangent at a point, line intersections) with constraints that keep a free point on a conic. 3D now has live constructions (points, planes, spheres, solids, intersections). Loci, envelopes, vectors (a segment with an arrowhead) and three-point angles are done too. Constraints now reach derived points (a midpoint, an intersection...) and can keep a point on a five-point conic; free vectors and angles between two lines import and draw; objects have drawing layers (0–9); the construction exports back to a `.ggb`; PDF labels can use a built-in face or an embedded TrueType font; and transformed points animate from source to image. **Open:** GeoGebra tools outside the supported list (lists, statistics, CAS, scripting), and the objects the `.ggb` writer skips (tangent at a point, compass circles, conic equations, translations).
 
 - Add intersections, perpendicular/parallel lines, midpoints, polygons, and transformations.
 - Define a constraint representation and a small supported solver subset.
@@ -738,7 +738,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 5 — Publication exports and visual refinement
 
-> Status: partly done. TikZ, PDF, PNG, SVG, presets and a dark theme exist. **Open:** custom fonts (PDF labels are ASCII Helvetica), per-object styles, verifying desktop-build parity.
+> Status: partly done. TikZ, PDF, PNG, SVG, presets and a dark theme exist. Per-object styles are done. **Open:** custom fonts (PDF labels are ASCII Helvetica), verifying desktop-build parity.
 
 - Implement TikZ, PDF, and PNG export.
 - Improve SVG fidelity, labels, fonts, clipping, and styles.
@@ -767,7 +767,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Preview at reduced quality if needed and export high-quality still frames.
 - Evaluate animated/video export separately.
 
-**Status:** implemented as a document-level timeline (show, hide, highlight, camera, pause, captions) with deterministic playback and scrubbing in the app. Not done: transform animations, dedicated focus action, still-frame export from a chosen time, animated/video export.
+**Status:** implemented as a document-level timeline (show, hide, highlight, camera, pause, captions) with deterministic playback and scrubbing in the app. Also done: a Focus step (centres the selected object) and still-frame export at the current timeline position. Not done: transform animations, animated/video export.
 
 **Exit criteria:** users can build a polished mathematical explanation without leaving the geometry workspace.
 
@@ -777,7 +777,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Extend the internal scene model behind renderer abstractions.
 - Add a limited 3D model only after the 2D editing, import, and export foundations are robust.
 
-**Status:** not started, deliberately. The sample files show 3D is the largest gap, but a 3D model needs a renderer, a scene abstraction and performance measurements that should follow the 2D foundations. Imports of 3D objects are reported as unsupported rather than flattened.
+**Status:** a live 3D view exists (points, lines, planes, spheres, solids, intersections, dragging in the Oxy plane and along Oz, snapping onto planes, one undo timeline with 2D, the 2D construction shown and draggable on the Oxy plane, SVG/PNG export). Imports of 3D objects from other formats are still reported as unsupported.
 
 **Exit criteria:** a deliberately scoped 3D prototype with measured performance and clear interoperability limitations.
 

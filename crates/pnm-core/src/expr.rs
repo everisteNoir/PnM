@@ -1,259 +1,1083 @@
-//! A small, safe expression language for plotted functions `y = f(x)`.
+//! A safe expression language for plotted functions `y = f(x)`, covering the functions,
+//! operators and notations GeoGebra users write: all common one- and two-argument functions,
+//! `if(cond, a, b)` (also chained), comparisons and `&&`/`||`, chained comparisons such as
+//! `0 ≤ x < 1`, named parameters (sliders), other user functions by name, `|x|`, `x!`, `30°`,
+//! `x²`, implicit multiplication (`2x`, `3(x+1)`, `a x`), and Unicode `π ℯ ≤ ≥ ≠ · × ÷ −`.
 //!
-//! Numbers, `x`, `pi`, `e`, `+ - * / ^`, unary minus, parentheses, implicit multiplication (`2x`,
-//! `3(x+1)`), and the functions sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, sqrt, abs, ln, log
-//! (base 10), exp, floor, ceil. Input is length- and depth-limited; evaluation never panics.
+//! Input is length- and depth-limited and evaluation never panics: undefined values are NaN.
+//! The function table also drives auto-completion ([`suggest`]) and error help ([`check`]).
 
 use crate::GeometryError;
+use serde::Serialize;
+use std::collections::HashMap;
 
-pub const MAX_EXPRESSION_CHARS: usize = 256;
+pub const MAX_EXPRESSION_CHARS: usize = 512;
 const MAX_DEPTH: usize = 48;
+const MAX_CALL_DEPTH: usize = 16;
+
+type Apply = fn(&[f64]) -> f64;
+
+/// One built-in function: its names, accepted argument counts, and help text.
+pub struct FuncInfo {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub min_args: usize,
+    pub max_args: usize,
+    pub signature: &'static str,
+    pub doc: &'static str,
+    apply: Apply,
+}
+
+const fn one(
+    name: &'static str,
+    signature: &'static str,
+    doc: &'static str,
+    apply: Apply,
+) -> FuncInfo {
+    FuncInfo {
+        name,
+        aliases: &[],
+        min_args: 1,
+        max_args: 1,
+        signature,
+        doc,
+        apply,
+    }
+}
+
+const fn alias(mut f: FuncInfo, aliases: &'static [&'static str]) -> FuncInfo {
+    f.aliases = aliases;
+    f
+}
+
+const fn many(
+    name: &'static str,
+    min: usize,
+    max: usize,
+    signature: &'static str,
+    doc: &'static str,
+    apply: Apply,
+) -> FuncInfo {
+    FuncInfo {
+        name,
+        aliases: &[],
+        min_args: min,
+        max_args: max,
+        signature,
+        doc,
+        apply,
+    }
+}
+
+fn gamma(x: f64) -> f64 {
+    if x < 0.5 {
+        return std::f64::consts::PI / ((std::f64::consts::PI * x).sin() * gamma(1.0 - x));
+    }
+    let c = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    let x = x - 1.0;
+    let mut a = c[0];
+    let t = x + 7.5;
+    for (i, ci) in c.iter().enumerate().skip(1) {
+        a += ci / (x + i as f64);
+    }
+    (2.0 * std::f64::consts::PI).sqrt() * t.powf(x + 0.5) * (-t).exp() * a
+}
+
+fn erf(x: f64) -> f64 {
+    // Abramowitz & Stegun 7.1.26 (|error| < 1.5e-7).
+    let t = 1.0 / (1.0 + 0.327_591_1 * x.abs());
+    let poly = ((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736)
+        * t
+        + 0.254_829_592;
+    (1.0 - poly * t * (-x * x).exp()).copysign(x)
+}
+
+fn gcd(a: f64, b: f64) -> f64 {
+    let (mut a, mut b) = (a.abs().round(), b.abs().round());
+    while b > 0.0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+pub static FUNCTIONS: &[FuncInfo] = &[
+    one("sin", "sin(x)", "sine (radians)", |a| a[0].sin()),
+    one("cos", "cos(x)", "cosine (radians)", |a| a[0].cos()),
+    one("tan", "tan(x)", "tangent (radians)", |a| a[0].tan()),
+    one("sec", "sec(x)", "secant", |a| 1.0 / a[0].cos()),
+    alias(
+        one("csc", "csc(x)", "cosecant", |a| 1.0 / a[0].sin()),
+        &["cosec"],
+    ),
+    one("cot", "cot(x)", "cotangent", |a| 1.0 / a[0].tan()),
+    one("asec", "asec(x)", "inverse secant", |a| (1.0 / a[0]).acos()),
+    one("acsc", "acsc(x)", "inverse cosecant", |a| {
+        (1.0 / a[0]).asin()
+    }),
+    one("acot", "acot(x)", "inverse cotangent", |a| {
+        std::f64::consts::FRAC_PI_2 - a[0].atan()
+    }),
+    one("sech", "sech(x)", "hyperbolic secant", |a| {
+        1.0 / a[0].cosh()
+    }),
+    one("csch", "csch(x)", "hyperbolic cosecant", |a| {
+        1.0 / a[0].sinh()
+    }),
+    one("coth", "coth(x)", "hyperbolic cotangent", |a| {
+        1.0 / a[0].tanh()
+    }),
+    one("fact", "fact(n)", "factorial n!", |a| {
+        if a[0] >= 0.0 && a[0].fract() == 0.0 && a[0] <= 170.0 {
+            gamma(a[0] + 1.0).round()
+        } else {
+            f64::NAN
+        }
+    }),
+    alias(
+        one("asin", "asin(x)", "inverse sine", |a| a[0].asin()),
+        &["arcsin"],
+    ),
+    alias(
+        one("acos", "acos(x)", "inverse cosine", |a| a[0].acos()),
+        &["arccos"],
+    ),
+    alias(
+        one("atan", "atan(x)", "inverse tangent", |a| a[0].atan()),
+        &["arctan"],
+    ),
+    one("sinh", "sinh(x)", "hyperbolic sine", |a| a[0].sinh()),
+    one("cosh", "cosh(x)", "hyperbolic cosine", |a| a[0].cosh()),
+    one("tanh", "tanh(x)", "hyperbolic tangent", |a| a[0].tanh()),
+    alias(
+        one("asinh", "asinh(x)", "inverse hyperbolic sine", |a| {
+            a[0].asinh()
+        }),
+        &["arcsinh"],
+    ),
+    alias(
+        one("acosh", "acosh(x)", "inverse hyperbolic cosine", |a| {
+            a[0].acosh()
+        }),
+        &["arccosh"],
+    ),
+    alias(
+        one("atanh", "atanh(x)", "inverse hyperbolic tangent", |a| {
+            a[0].atanh()
+        }),
+        &["arctanh"],
+    ),
+    one("sqrt", "sqrt(x)", "square root", |a| a[0].sqrt()),
+    one("cbrt", "cbrt(x)", "cube root", |a| a[0].cbrt()),
+    one("abs", "abs(x)", "absolute value", |a| a[0].abs()),
+    alias(
+        one("sgn", "sgn(x)", "sign: -1, 0 or 1", |a| {
+            if a[0] == 0.0 {
+                0.0
+            } else {
+                a[0].signum()
+            }
+        }),
+        &["sign"],
+    ),
+    one("ln", "ln(x)", "natural logarithm", |a| a[0].ln()),
+    one("exp", "exp(x)", "e to the power x", |a| a[0].exp()),
+    one("lg", "lg(x)", "base-10 logarithm", |a| a[0].log10()),
+    one("ld", "ld(x)", "base-2 logarithm", |a| a[0].log2()),
+    one("floor", "floor(x)", "round down", |a| a[0].floor()),
+    one("ceil", "ceil(x)", "round up", |a| a[0].ceil()),
+    one("round", "round(x)", "round to nearest", |a| a[0].round()),
+    one("trunc", "trunc(x)", "drop the fractional part", |a| {
+        a[0].trunc()
+    }),
+    alias(
+        one(
+            "fractionalPart",
+            "fractionalPart(x)",
+            "x minus its integer part",
+            |a| a[0].fract(),
+        ),
+        &["frac"],
+    ),
+    one("gamma", "gamma(x)", "gamma function", |a| gamma(a[0])),
+    one("erf", "erf(x)", "error function", |a| erf(a[0])),
+    one("sqr", "sqr(x)", "x squared", |a| a[0] * a[0]),
+    one("deg", "deg(x)", "radians to degrees", |a| a[0].to_degrees()),
+    one("rad", "rad(x)", "degrees to radians", |a| a[0].to_radians()),
+    many(
+        "log",
+        1,
+        2,
+        "log(x) or log(base, x)",
+        "natural logarithm, or logarithm to a base",
+        |a| {
+            if a.len() == 1 {
+                a[0].ln()
+            } else {
+                a[1].ln() / a[0].ln()
+            }
+        },
+    ),
+    many("nroot", 2, 2, "nroot(x, n)", "n-th root of x", |a| {
+        if a[0] < 0.0 && (a[1] % 2.0).abs() == 1.0 {
+            -(-a[0]).powf(1.0 / a[1])
+        } else {
+            a[0].powf(1.0 / a[1])
+        }
+    }),
+    many("min", 2, 8, "min(a, b, ...)", "smallest value", |a| {
+        a.iter().copied().fold(f64::INFINITY, f64::min)
+    }),
+    many("max", 2, 8, "max(a, b, ...)", "largest value", |a| {
+        a.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+    }),
+    many(
+        "mod",
+        2,
+        2,
+        "mod(a, b)",
+        "remainder of a divided by b (never negative for b > 0)",
+        |a| a[0].rem_euclid(a[1]),
+    ),
+    many(
+        "atan2",
+        2,
+        2,
+        "atan2(y, x)",
+        "angle of the point (x, y)",
+        |a| a[0].atan2(a[1]),
+    ),
+    many(
+        "hypot",
+        2,
+        2,
+        "hypot(a, b)",
+        "square root of a² + b²",
+        |a| a[0].hypot(a[1]),
+    ),
+    many("gcd", 2, 2, "gcd(a, b)", "greatest common divisor", |a| {
+        gcd(a[0], a[1])
+    }),
+    many("lcm", 2, 2, "lcm(a, b)", "least common multiple", |a| {
+        let g = gcd(a[0], a[1]);
+        if g == 0.0 {
+            0.0
+        } else {
+            (a[0] * a[1]).abs() / g
+        }
+    }),
+    many("beta", 2, 2, "beta(a, b)", "beta function", |a| {
+        gamma(a[0]) * gamma(a[1]) / gamma(a[0] + a[1])
+    }),
+    alias(
+        many(
+            "nCr",
+            2,
+            2,
+            "nCr(n, r)",
+            "number of ways to choose r of n",
+            |a| (gamma(a[0] + 1.0) / (gamma(a[1] + 1.0) * gamma(a[0] - a[1] + 1.0))).round(),
+        ),
+        &["binomial"],
+    ),
+];
+
+/// Constants usable by name.
+pub const CONSTANTS: &[(&str, f64, &str)] = &[
+    ("pi", std::f64::consts::PI, "3.14159…"),
+    ("e", std::f64::consts::E, "Euler's number 2.71828…"),
+    ("tau", std::f64::consts::TAU, "2π"),
+    ("phi", 1.618_033_988_749_895, "golden ratio"),
+];
+
+/// True for names the formula language already uses (functions, aliases, constants).
+pub fn is_reserved(name: &str) -> bool {
+    lookup_func(name).is_some() || lookup_const(name).is_some()
+}
+
+fn lookup_func(name: &str) -> Option<&'static FuncInfo> {
+    FUNCTIONS
+        .iter()
+        .find(|f| f.name == name || f.aliases.contains(&name))
+}
+
+fn lookup_const(name: &str) -> Option<f64> {
+    match name {
+        "π" => Some(std::f64::consts::PI),
+        "ℯ" => Some(std::f64::consts::E),
+        _ => CONSTANTS.iter().find(|c| c.0 == name).map(|c| c.1),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    Eq,
+    Ne,
+    And,
+    Or,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Number(f64),
     X,
+    /// A named parameter (slider value).
+    Var(String),
     Neg(Box<Expr>),
-    Binary(char, Box<Expr>, Box<Expr>),
-    Call(Func, Box<Expr>),
+    Not(Box<Expr>),
+    Binary(Op, Box<Expr>, Box<Expr>),
+    Call(&'static str, Vec<Expr>),
+    /// Another function of the document, by name.
+    User(String, Box<Expr>),
+    /// `(condition, value)` pairs tried in order, then the fallback (NaN when absent).
+    If(Vec<(Expr, Expr)>, Option<Box<Expr>>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Func {
-    Sin,
-    Cos,
-    Tan,
-    Asin,
-    Acos,
-    Atan,
-    Sinh,
-    Cosh,
-    Tanh,
-    Sqrt,
-    Abs,
-    Ln,
-    Log,
-    Exp,
-    Floor,
-    Ceil,
+/// Names the parser may resolve besides `x`, the constants and the built-ins.
+#[derive(Debug, Default, Clone)]
+pub struct Scope {
+    pub params: Vec<String>,
+    pub functions: Vec<String>,
 }
 
-impl Func {
-    fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "sin" => Self::Sin,
-            "cos" => Self::Cos,
-            "tan" => Self::Tan,
-            "asin" | "arcsin" => Self::Asin,
-            "acos" | "arccos" => Self::Acos,
-            "atan" | "arctan" => Self::Atan,
-            "sinh" => Self::Sinh,
-            "cosh" => Self::Cosh,
-            "tanh" => Self::Tanh,
-            "sqrt" => Self::Sqrt,
-            "abs" => Self::Abs,
-            "ln" => Self::Ln,
-            "log" | "lg" => Self::Log,
-            "exp" => Self::Exp,
-            "floor" => Self::Floor,
-            "ceil" => Self::Ceil,
-            _ => return None,
-        })
-    }
+/// Values the evaluator needs for [`Expr::Var`] and [`Expr::User`].
+#[derive(Default)]
+pub struct Env<'a> {
+    pub params: HashMap<&'a str, f64>,
+    pub functions: HashMap<&'a str, &'a Expr>,
+}
 
-    fn apply(self, v: f64) -> f64 {
-        match self {
-            Self::Sin => v.sin(),
-            Self::Cos => v.cos(),
-            Self::Tan => v.tan(),
-            Self::Asin => v.asin(),
-            Self::Acos => v.acos(),
-            Self::Atan => v.atan(),
-            Self::Sinh => v.sinh(),
-            Self::Cosh => v.cosh(),
-            Self::Tanh => v.tanh(),
-            Self::Sqrt => v.sqrt(),
-            Self::Abs => v.abs(),
-            Self::Ln => v.ln(),
-            Self::Log => v.log10(),
-            Self::Exp => v.exp(),
-            Self::Floor => v.floor(),
-            Self::Ceil => v.ceil(),
-        }
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExprError {
+    pub message: String,
+    /// Character offset in the original text.
+    pub position: usize,
+    /// A likely intended name, when the mistake looks like a typo.
+    pub suggestion: Option<String>,
+}
+
+impl From<ExprError> for GeometryError {
+    fn from(e: ExprError) -> Self {
+        GeometryError::InvalidProject(format!(
+            "expression: {} (at character {})",
+            e.message,
+            e.position + 1
+        ))
     }
 }
 
 impl Expr {
+    /// Parses with only `x`, constants and built-ins in scope.
     pub fn parse(source: &str) -> Result<Self, GeometryError> {
-        let fail = |message: &str| GeometryError::InvalidProject(format!("expression: {message}"));
+        Self::parse_in(source, &Scope::default()).map_err(GeometryError::from)
+    }
+
+    pub fn parse_in(source: &str, scope: &Scope) -> Result<Self, ExprError> {
+        let fail = |message: &str, position: usize| ExprError {
+            message: message.into(),
+            position,
+            suggestion: None,
+        };
         if source.chars().count() > MAX_EXPRESSION_CHARS {
-            return Err(fail("too long"));
+            return Err(fail("too long", 0));
+        }
+        // `f(x) = ...` and `y = ...` are accepted: only the right-hand side matters.
+        let (body, skipped) = strip_definition(source);
+        let chars: Vec<char> = body.chars().collect();
+        if chars.iter().all(|c| c.is_whitespace()) {
+            return Err(fail("write a formula, for example sin(x)", 0));
         }
         let mut parser = Parser {
-            chars: source.chars().filter(|c| !c.is_whitespace()).collect(),
+            chars,
             at: 0,
             depth: 0,
+            scope,
+            offset: skipped,
         };
-        if parser.chars.is_empty() {
-            return Err(fail("empty"));
-        }
-        let expr = parser.sum().map_err(|m| fail(&m))?;
+        let expr = parser.or()?;
+        parser.skip_space();
         if parser.at != parser.chars.len() {
-            return Err(fail(&format!("unexpected '{}'", parser.chars[parser.at])));
+            return Err(parser.error(&format!("unexpected '{}'", parser.chars[parser.at])));
         }
         Ok(expr)
     }
 
-    /// Value at `x`; NaN where undefined (division by zero, sqrt of a negative, ...).
+    /// Value at `x` with no parameters or other functions; NaN where undefined.
     pub fn eval(&self, x: f64) -> f64 {
+        self.eval_in(x, &Env::default())
+    }
+
+    pub fn eval_in(&self, x: f64, env: &Env) -> f64 {
+        self.go(x, env, 0)
+    }
+
+    fn go(&self, x: f64, env: &Env, depth: usize) -> f64 {
+        let b = |v: bool| if v { 1.0 } else { 0.0 };
         match self {
             Self::Number(v) => *v,
             Self::X => x,
-            Self::Neg(inner) => -inner.eval(x),
-            Self::Call(f, inner) => f.apply(inner.eval(x)),
-            Self::Binary(op, a, b) => {
-                let (a, b) = (a.eval(x), b.eval(x));
+            Self::Var(name) => env.params.get(name.as_str()).copied().unwrap_or(f64::NAN),
+            Self::Neg(inner) => -inner.go(x, env, depth),
+            Self::Not(inner) => b(inner.go(x, env, depth) == 0.0),
+            Self::Binary(op, l, r) => {
+                let (l, r) = (l.go(x, env, depth), r.go(x, env, depth));
+                let close = |l: f64, r: f64| (l - r).abs() <= 1e-12 * l.abs().max(r.abs()).max(1.0);
                 match op {
-                    '+' => a + b,
-                    '-' => a - b,
-                    '*' => a * b,
-                    '/' => a / b,
-                    _ => a.powf(b),
+                    Op::Add => l + r,
+                    Op::Sub => l - r,
+                    Op::Mul => l * r,
+                    Op::Div => l / r,
+                    Op::Pow => pow(l, r),
+                    Op::Lt => b(l < r),
+                    Op::Gt => b(l > r),
+                    Op::Le => b(l <= r),
+                    Op::Ge => b(l >= r),
+                    Op::Eq => b(close(l, r)),
+                    Op::Ne => b(!close(l, r)),
+                    Op::And => b(l != 0.0 && r != 0.0),
+                    Op::Or => b(l != 0.0 || r != 0.0),
                 }
+            }
+            Self::Call(name, args) => {
+                let values: Vec<f64> = args.iter().map(|a| a.go(x, env, depth)).collect();
+                lookup_func(name).map_or(f64::NAN, |f| (f.apply)(&values))
+            }
+            Self::User(name, arg) => match env.functions.get(name.as_str()) {
+                Some(body) if depth < MAX_CALL_DEPTH => {
+                    body.go(arg.go(x, env, depth), env, depth + 1)
+                }
+                _ => f64::NAN,
+            },
+            Self::If(branches, fallback) => {
+                for (condition, value) in branches {
+                    let c = condition.go(x, env, depth);
+                    if c.is_nan() {
+                        return f64::NAN;
+                    }
+                    if c != 0.0 {
+                        return value.go(x, env, depth);
+                    }
+                }
+                fallback.as_ref().map_or(f64::NAN, |f| f.go(x, env, depth))
             }
         }
     }
 }
 
-struct Parser {
+/// Splits off an `f(x) =` / `y =` prefix; returns the body and how many characters were dropped.
+fn strip_definition(source: &str) -> (String, usize) {
+    let chars: Vec<char> = source.chars().collect();
+    let Some(eq) = chars.iter().position(|c| *c == '=') else {
+        return (source.to_string(), 0);
+    };
+    let head: String = chars[..eq].iter().filter(|c| !c.is_whitespace()).collect();
+    let before = eq.checked_sub(1).map(|i| chars[i]);
+    let after = chars.get(eq + 1).copied();
+    let is_definition = !head.is_empty()
+        && head
+            .chars()
+            .all(|c| c.is_alphanumeric() || "()_'".contains(c))
+        && after != Some('=')
+        && !matches!(before, Some('<' | '>' | '!' | '='));
+    if is_definition {
+        (chars[eq + 1..].iter().collect(), eq + 1)
+    } else {
+        (source.to_string(), 0)
+    }
+}
+
+fn pow(base: f64, exponent: f64) -> f64 {
+    // Odd roots of negatives are real: (-8)^(1/3) = -2.
+    if base < 0.0 && exponent != 0.0 && exponent.fract() != 0.0 {
+        let inv = 1.0 / exponent;
+        if inv.fract() == 0.0 && inv % 2.0 != 0.0 {
+            return -(-base).powf(exponent);
+        }
+    }
+    base.powf(exponent)
+}
+
+/// A suggestion for completion.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Suggestion {
+    pub name: String,
+    /// `function`, `constant`, `parameter` or `variable`.
+    pub kind: &'static str,
+    pub signature: String,
+    pub doc: String,
+    /// Text to insert (functions end with `(`).
+    pub insert: String,
+}
+
+/// Completions for the identifier the user is typing (`prefix` may be empty for everything).
+/// Names starting with the text come first, then names or descriptions that merely contain it.
+pub fn suggest(prefix: &str, scope: &Scope, limit: usize) -> Vec<Suggestion> {
+    let p = prefix.to_lowercase();
+    let item =
+        |name: &str, kind: &'static str, signature: String, doc: &str, insert: String| Suggestion {
+            name: name.into(),
+            kind,
+            signature,
+            doc: doc.into(),
+            insert,
+        };
+    let mut all = vec![item(
+        "x",
+        "variable",
+        "x".into(),
+        "the horizontal coordinate",
+        "x".into(),
+    )];
+    for f in FUNCTIONS {
+        all.push(item(
+            f.name,
+            "function",
+            f.signature.into(),
+            f.doc,
+            format!("{}(", f.name),
+        ));
+    }
+    all.push(item(
+        "if",
+        "function",
+        "if(condition, then, else)".into(),
+        "piecewise definition; chain pairs for more cases",
+        "if(".into(),
+    ));
+    for (name, value, doc) in CONSTANTS {
+        all.push(item(
+            name,
+            "constant",
+            format!("{name} = {value:.6}"),
+            doc,
+            (*name).into(),
+        ));
+    }
+    for name in &scope.params {
+        all.push(item(
+            name,
+            "parameter",
+            name.clone(),
+            "slider value",
+            name.clone(),
+        ));
+    }
+    for name in &scope.functions {
+        all.push(item(
+            name,
+            "function",
+            format!("{name}(x)"),
+            "function from this document",
+            format!("{name}("),
+        ));
+    }
+    let mut ranked: Vec<(usize, Suggestion)> = all
+        .into_iter()
+        .filter_map(|s| {
+            let n = s.name.to_lowercase();
+            let rank = if p.is_empty() || n.starts_with(&p) {
+                0
+            } else if n.contains(&p) || s.doc.to_lowercase().contains(&p) {
+                1
+            } else {
+                return None;
+            };
+            Some((rank, s))
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.name.len().cmp(&b.1.name.len()))
+            .then(a.1.name.cmp(&b.1.name))
+    });
+    ranked.into_iter().take(limit).map(|(_, s)| s).collect()
+}
+
+/// Edit distance between two short words.
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let current = row[j + 1];
+            row[j + 1] = (previous + usize::from(ca != cb))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            previous = current;
+        }
+    }
+    row[b.len()]
+}
+
+fn closest_name(word: &str, scope: &Scope) -> Option<String> {
+    let mut best: Option<(usize, String)> = None;
+    let names = FUNCTIONS
+        .iter()
+        .flat_map(|f| std::iter::once(f.name).chain(f.aliases.iter().copied()))
+        .map(str::to_string)
+        .chain(scope.params.iter().cloned())
+        .chain(scope.functions.iter().cloned());
+    for name in names {
+        let d = distance(&word.to_lowercase(), &name.to_lowercase());
+        if d <= 2 && d < word.chars().count() && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
+            best = Some((d, name));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+struct Parser<'s> {
     chars: Vec<char>,
     at: usize,
     depth: usize,
+    scope: &'s Scope,
+    /// Characters removed from the front (an `f(x) =` prefix), to report positions in the original text.
+    offset: usize,
 }
 
-impl Parser {
-    fn peek(&self) -> Option<char> {
+impl Parser<'_> {
+    fn error(&self, message: &str) -> ExprError {
+        ExprError {
+            message: message.into(),
+            position: self.offset + self.at,
+            suggestion: None,
+        }
+    }
+
+    fn error_at(&self, message: String, start: usize) -> ExprError {
+        ExprError {
+            message,
+            position: self.offset + start,
+            suggestion: None,
+        }
+    }
+
+    fn skip_space(&mut self) {
+        while self.chars.get(self.at).is_some_and(|c| c.is_whitespace()) {
+            self.at += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<char> {
+        self.skip_space();
         self.chars.get(self.at).copied()
     }
 
-    fn sum(&mut self) -> Result<Expr, String> {
-        let mut left = self.product()?;
-        while let Some(op @ ('+' | '-')) = self.peek() {
-            self.at += 1;
-            let right = self.product()?;
-            left = Expr::Binary(op, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn product(&mut self) -> Result<Expr, String> {
-        let mut left = self.unary()?;
-        loop {
-            match self.peek() {
-                Some(op @ ('*' | '/')) => {
-                    self.at += 1;
-                    let right = self.unary()?;
-                    left = Expr::Binary(op, Box::new(left), Box::new(right));
-                }
-                // Implicit multiplication: `2x`, `2(x+1)`, `x sin(x)`.
-                Some(c) if c == '(' || c.is_alphabetic() || c.is_ascii_digit() || c == '.' => {
-                    let right = self.unary()?;
-                    left = Expr::Binary('*', Box::new(left), Box::new(right));
-                }
-                _ => return Ok(left),
-            }
+    fn eat(&mut self, text: &str) -> bool {
+        self.skip_space();
+        let wanted: Vec<char> = text.chars().collect();
+        if self.chars[self.at..].starts_with(&wanted) {
+            self.at += wanted.len();
+            true
+        } else {
+            false
         }
     }
 
-    fn unary(&mut self) -> Result<Expr, String> {
-        match self.peek() {
-            Some('-') => {
-                self.at += 1;
-                self.enter()?;
-                let inner = self.unary();
-                self.depth -= 1;
-                Ok(Expr::Neg(Box::new(inner?)))
-            }
-            Some('+') => {
-                self.at += 1;
-                self.unary()
-            }
-            _ => self.power(),
-        }
-    }
-
-    fn power(&mut self) -> Result<Expr, String> {
-        let base = self.atom()?;
-        if self.peek() == Some('^') {
-            self.at += 1;
-            self.enter()?;
-            let exponent = self.unary(); // right associative, allows 2^-1
-            self.depth -= 1;
-            return Ok(Expr::Binary('^', Box::new(base), Box::new(exponent?)));
-        }
-        Ok(base)
-    }
-
-    fn enter(&mut self) -> Result<(), String> {
+    fn enter(&mut self) -> Result<(), ExprError> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            return Err("nested too deeply".into());
+            return Err(self.error("too deeply nested"));
         }
         Ok(())
     }
 
-    fn atom(&mut self) -> Result<Expr, String> {
-        match self.peek() {
-            None => Err("unexpected end".into()),
-            Some('(') => {
-                self.at += 1;
-                self.enter()?;
-                let inner = self.sum();
-                self.depth -= 1;
-                let inner = inner?;
-                if self.peek() != Some(')') {
-                    return Err("missing ')'".into());
-                }
-                self.at += 1;
-                Ok(inner)
-            }
-            Some(c) if c.is_ascii_digit() || c == '.' => {
-                let start = self.at;
-                while self.peek().is_some_and(|c| c.is_ascii_digit() || c == '.') {
-                    self.at += 1;
-                }
-                let text: String = self.chars[start..self.at].iter().collect();
-                text.parse::<f64>()
-                    .map(Expr::Number)
-                    .map_err(|_| format!("bad number '{text}'"))
-            }
-            Some(c) if c.is_alphabetic() => {
-                let start = self.at;
-                while self.peek().is_some_and(char::is_alphabetic) {
-                    self.at += 1;
-                }
-                let name: String = self.chars[start..self.at]
-                    .iter()
-                    .collect::<String>()
-                    .to_lowercase();
-                if let Some(func) = Func::from_name(&name) {
-                    if self.peek() != Some('(') {
-                        return Err(format!("{name} needs parentheses"));
-                    }
-                    let argument = self.atom()?;
-                    return Ok(Expr::Call(func, Box::new(argument)));
-                }
-                match name.as_str() {
-                    "x" => Ok(Expr::X),
-                    "pi" | "π" => Ok(Expr::Number(std::f64::consts::PI)),
-                    "e" | "ℯ" => Ok(Expr::Number(std::f64::consts::E)),
-                    // `xsin(x)`-style runs are split into letters only when they are single known names.
-                    other => Err(format!("unknown name '{other}'")),
-                }
-            }
-            Some(c) => Err(format!("unexpected '{c}'")),
+    fn or(&mut self) -> Result<Expr, ExprError> {
+        self.enter()?;
+        let mut left = self.and()?;
+        while self.eat("||") || self.eat("∨") {
+            left = Expr::Binary(Op::Or, Box::new(left), Box::new(self.and()?));
+        }
+        self.depth -= 1;
+        Ok(left)
+    }
+
+    fn and(&mut self) -> Result<Expr, ExprError> {
+        let mut left = self.comparison()?;
+        while self.eat("&&") || self.eat("∧") {
+            left = Expr::Binary(Op::And, Box::new(left), Box::new(self.comparison()?));
+        }
+        Ok(left)
+    }
+
+    /// `a < b <= c` means `a < b && b <= c`.
+    fn comparison(&mut self) -> Result<Expr, ExprError> {
+        let mut left = self.sum()?;
+        let mut result: Option<Expr> = None;
+        loop {
+            let op = if self.eat("<=") || self.eat("≤") {
+                Op::Le
+            } else if self.eat(">=") || self.eat("≥") {
+                Op::Ge
+            } else if self.eat("==") {
+                Op::Eq
+            } else if self.eat("!=") || self.eat("≠") {
+                Op::Ne
+            } else if self.eat("<") {
+                Op::Lt
+            } else if self.eat(">") {
+                Op::Gt
+            } else {
+                break;
+            };
+            let right = self.sum()?;
+            let link = Expr::Binary(op, Box::new(left.clone()), Box::new(right.clone()));
+            result = Some(match result {
+                None => link,
+                Some(previous) => Expr::Binary(Op::And, Box::new(previous), Box::new(link)),
+            });
+            left = right;
+        }
+        Ok(result.unwrap_or(left))
+    }
+
+    fn sum(&mut self) -> Result<Expr, ExprError> {
+        let mut left = self.product()?;
+        loop {
+            let op = if self.eat("+") {
+                Op::Add
+            } else if self.eat("-") || self.eat("−") {
+                Op::Sub
+            } else {
+                return Ok(left);
+            };
+            left = Expr::Binary(op, Box::new(left), Box::new(self.product()?));
         }
     }
+
+    /// Implicit multiplication: `2x`, `3(x)`, `(a)(b)`, `x sin(x)`, `2pi`.
+    fn starts_operand(&mut self) -> bool {
+        self.peek()
+            .is_some_and(|c| is_word_char(c) || c == '(' || c == '.')
+    }
+
+    fn product(&mut self) -> Result<Expr, ExprError> {
+        let mut left = self.unary()?;
+        loop {
+            let op = if self.eat("*") || self.eat("·") || self.eat("×") {
+                Op::Mul
+            } else if self.eat("/") || self.eat("÷") {
+                Op::Div
+            } else if self.starts_operand() {
+                Op::Mul
+            } else {
+                return Ok(left);
+            };
+            left = Expr::Binary(op, Box::new(left), Box::new(self.unary()?));
+        }
+    }
+
+    fn unary(&mut self) -> Result<Expr, ExprError> {
+        self.enter()?;
+        let result = if self.eat("-") || self.eat("−") {
+            Expr::Neg(Box::new(self.unary()?))
+        } else if self.eat("+") {
+            self.unary()?
+        } else if self.peek() == Some('!') && self.chars.get(self.at + 1) != Some(&'=') {
+            self.at += 1;
+            Expr::Not(Box::new(self.unary()?))
+        } else {
+            self.power()?
+        };
+        self.depth -= 1;
+        Ok(result)
+    }
+
+    fn power(&mut self) -> Result<Expr, ExprError> {
+        let base = self.postfix()?;
+        if self.eat("^") {
+            // Right-associative, and the exponent may carry a sign: 2^-3.
+            let exponent = self.unary()?;
+            return Ok(Expr::Binary(Op::Pow, Box::new(base), Box::new(exponent)));
+        }
+        Ok(base)
+    }
+
+    /// Factorial, degrees and superscript digits.
+    fn postfix(&mut self) -> Result<Expr, ExprError> {
+        let mut atom = self.atom()?;
+        loop {
+            match self.chars.get(self.at).copied() {
+                Some('!') if self.chars.get(self.at + 1) != Some(&'=') => {
+                    self.at += 1;
+                    atom = Expr::Call(
+                        "gamma",
+                        vec![Expr::Binary(
+                            Op::Add,
+                            Box::new(atom),
+                            Box::new(Expr::Number(1.0)),
+                        )],
+                    );
+                }
+                Some('°') => {
+                    self.at += 1;
+                    atom = Expr::Binary(
+                        Op::Mul,
+                        Box::new(atom),
+                        Box::new(Expr::Number(std::f64::consts::PI / 180.0)),
+                    );
+                }
+                Some(c @ ('²' | '³')) => {
+                    self.at += 1;
+                    let exponent = if c == '²' { 2.0 } else { 3.0 };
+                    atom = Expr::Binary(Op::Pow, Box::new(atom), Box::new(Expr::Number(exponent)));
+                }
+                _ => return Ok(atom),
+            }
+        }
+    }
+
+    fn arguments(&mut self, close: char) -> Result<Vec<Expr>, ExprError> {
+        let mut args = Vec::new();
+        if self.peek() == Some(close) {
+            self.at += 1;
+            return Ok(args);
+        }
+        loop {
+            args.push(self.or()?);
+            if self.eat(",") || self.eat(";") {
+                continue;
+            }
+            if self.peek() == Some(close) {
+                self.at += 1;
+                return Ok(args);
+            }
+            return Err(self.error(&format!("expected ',' or '{close}'")));
+        }
+    }
+
+    fn atom(&mut self) -> Result<Expr, ExprError> {
+        self.enter()?;
+        let result = self.atom_inner();
+        self.depth -= 1;
+        result
+    }
+
+    fn atom_inner(&mut self) -> Result<Expr, ExprError> {
+        let Some(c) = self.peek() else {
+            return Err(self.error("the formula ends too early; something is missing"));
+        };
+        if c == '(' {
+            self.at += 1;
+            let inner = self.or()?;
+            if !self.eat(")") {
+                return Err(self.error("missing ')'"));
+            }
+            return Ok(inner);
+        }
+        if c == '|' {
+            self.at += 1;
+            let inner = self.sum()?;
+            if !self.eat("|") {
+                return Err(self.error("missing closing '|'"));
+            }
+            return Ok(Expr::Call("abs", vec![inner]));
+        }
+        if c.is_ascii_digit() || c == '.' {
+            return self.number();
+        }
+        if c == 'π' || c == 'ℯ' {
+            self.at += 1;
+            return Ok(Expr::Number(
+                lookup_const(&c.to_string()).unwrap_or(f64::NAN),
+            ));
+        }
+        if c.is_alphabetic() || c == '_' {
+            return self.word();
+        }
+        Err(self.error(&format!("unexpected '{c}'")))
+    }
+
+    fn number(&mut self) -> Result<Expr, ExprError> {
+        let start = self.at;
+        while self
+            .chars
+            .get(self.at)
+            .is_some_and(|c| c.is_ascii_digit() || *c == '.')
+        {
+            self.at += 1;
+        }
+        // Scientific notation: 1e-3, 2E5 (only when digits follow, so `2e` stays 2·e).
+        if matches!(self.chars.get(self.at), Some('e' | 'E')) {
+            let mut look = self.at + 1;
+            if matches!(self.chars.get(look), Some('+' | '-')) {
+                look += 1;
+            }
+            if self.chars.get(look).is_some_and(char::is_ascii_digit) {
+                self.at = look;
+                while self.chars.get(self.at).is_some_and(char::is_ascii_digit) {
+                    self.at += 1;
+                }
+            }
+        }
+        let text: String = self.chars[start..self.at].iter().collect();
+        text.parse::<f64>()
+            .map(Expr::Number)
+            .map_err(|_| self.error_at(format!("'{text}' is not a number"), start))
+    }
+
+    fn bracket(&mut self) -> char {
+        if self.eat("(") {
+            ')'
+        } else {
+            self.at += 1;
+            ']'
+        }
+    }
+
+    fn word(&mut self) -> Result<Expr, ExprError> {
+        let start = self.at;
+        while self.chars.get(self.at).is_some_and(|c| is_word_char(*c)) {
+            self.at += 1;
+        }
+        let name: String = self.chars[start..self.at].iter().collect();
+        let followed_by_bracket = matches!(self.peek(), Some('(' | '['));
+        if name == "if" || name == "If" {
+            if !followed_by_bracket {
+                return Err(self.error("write if(condition, then, else)"));
+            }
+            let close = self.bracket();
+            let args = self.arguments(close)?;
+            return self.build_if(args, start);
+        }
+        if followed_by_bracket {
+            if let Some(f) = lookup_func(&name) {
+                let close = self.bracket();
+                let args = self.arguments(close)?;
+                if args.len() < f.min_args || args.len() > f.max_args {
+                    return Err(
+                        self.error_at(format!("{} takes {}", f.signature, arity_text(f)), start)
+                    );
+                }
+                return Ok(Expr::Call(f.name, args));
+            }
+            if self.scope.functions.contains(&name) {
+                let close = self.bracket();
+                let mut args = self.arguments(close)?;
+                if args.len() != 1 {
+                    return Err(self.error_at(format!("{name}(x) takes one argument"), start));
+                }
+                return Ok(Expr::User(name, Box::new(args.remove(0))));
+            }
+            // `a(x+1)` with `a` a parameter is multiplication; handled below.
+        }
+        if name == "x" {
+            return Ok(Expr::X);
+        }
+        if self.scope.params.contains(&name) {
+            return Ok(Expr::Var(name));
+        }
+        if let Some(value) = lookup_const(&name) {
+            return Ok(Expr::Number(value));
+        }
+        if let Some(f) = lookup_func(&name) {
+            // A function name without brackets: `sin x`.
+            if f.max_args == 1 {
+                let argument = self.power()?;
+                return Ok(Expr::Call(f.name, vec![argument]));
+            }
+            return Err(self.error_at(format!("{} needs brackets: {}", f.name, f.signature), start));
+        }
+        // `ax`, `2pi` written together: split into known single names.
+        if let Some(parts) = self.split_known(&name) {
+            let mut iter = parts.into_iter();
+            let mut expr = iter.next().expect("at least two parts");
+            for part in iter {
+                expr = Expr::Binary(Op::Mul, Box::new(expr), Box::new(part));
+            }
+            return Ok(expr);
+        }
+        Err(ExprError {
+            message: format!("unknown name '{name}'"),
+            position: self.offset + start,
+            suggestion: closest_name(&name, self.scope),
+        })
+    }
+
+    fn split_known(&self, name: &str) -> Option<Vec<Expr>> {
+        let chars: Vec<char> = name.chars().collect();
+        let mut at = 0;
+        let mut parts = Vec::new();
+        while at < chars.len() {
+            let mut found = None;
+            for end in (at + 1..=chars.len()).rev() {
+                let word: String = chars[at..end].iter().collect();
+                let part = if word == "x" {
+                    Some(Expr::X)
+                } else if self.scope.params.contains(&word) {
+                    Some(Expr::Var(word.clone()))
+                } else {
+                    lookup_const(&word).map(Expr::Number)
+                };
+                if let Some(part) = part {
+                    found = Some((end, part));
+                    break;
+                }
+            }
+            let (end, part) = found?;
+            parts.push(part);
+            at = end;
+        }
+        (parts.len() > 1).then_some(parts)
+    }
+
+    fn build_if(&self, mut args: Vec<Expr>, start: usize) -> Result<Expr, ExprError> {
+        if args.len() < 2 {
+            return Err(self.error_at(
+                "if(condition, then, else) needs at least a condition and a value".into(),
+                start,
+            ));
+        }
+        let fallback = (args.len() % 2 == 1).then(|| Box::new(args.pop().expect("odd length")));
+        let mut branches = Vec::new();
+        let mut iter = args.into_iter();
+        while let (Some(condition), Some(value)) = (iter.next(), iter.next()) {
+            branches.push((condition, value));
+        }
+        Ok(Expr::If(branches, fallback))
+    }
+}
+
+/// Letters, ASCII digits and `_`; superscript digits are exponents, not part of a name.
+fn is_word_char(c: char) -> bool {
+    c.is_alphabetic() || c.is_ascii_digit() || c == '_'
+}
+
+fn arity_text(f: &FuncInfo) -> String {
+    if f.min_args == f.max_args {
+        format!(
+            "{} argument{}",
+            f.min_args,
+            if f.min_args == 1 { "" } else { "s" }
+        )
+    } else {
+        format!("{} to {} arguments", f.min_args, f.max_args)
+    }
+}
+
+/// Checks a formula without keeping the result; the error carries a position and a suggestion.
+pub fn check(source: &str, scope: &Scope) -> Result<(), ExprError> {
+    Expr::parse_in(source, scope).map(|_| ())
 }
 
 #[cfg(test)]
@@ -264,16 +1088,137 @@ mod tests {
         Expr::parse(source).unwrap().eval(x)
     }
 
+    fn with(source: &str, scope: &Scope, params: &[(&str, f64)], x: f64) -> f64 {
+        let e = Expr::parse_in(source, scope).unwrap();
+        let env = Env {
+            params: params.iter().copied().collect(),
+            functions: HashMap::new(),
+        };
+        e.eval_in(x, &env)
+    }
+
     #[test]
     fn evaluates_precedence_powers_and_implicit_multiplication() {
-        assert_eq!(at("1+2*3", 0.0), 7.0);
-        assert_eq!(at("2^3^2", 0.0), 512.0);
+        assert_eq!(at("1 + 2 * 3", 0.0), 7.0);
         assert_eq!(at("-x^2", 3.0), -9.0);
-        assert_eq!(at("2x+1", 4.0), 9.0);
-        assert_eq!(at("3(x+1)", 1.0), 6.0);
-        assert!((at("sin(pi/2)+cos(0)", 0.0) - 2.0).abs() < 1e-12);
+        assert_eq!(at("2^3^2", 0.0), 512.0);
+        assert_eq!(at("2x + 3(x + 1)", 2.0), 13.0);
+        assert!((at("sin(pi/2) + cos(0)", 0.0) - 2.0).abs() < 1e-12);
         assert_eq!(at("2^-1", 0.0), 0.5);
-        assert_eq!(at("abs(x)", -4.0), 4.0);
+        assert!((at("2pi", 0.0) - std::f64::consts::TAU).abs() < 1e-12);
+        assert_eq!(at("x²+x³", 2.0), 12.0);
+        assert!((at("30°", 0.0) - std::f64::consts::PI / 6.0).abs() < 1e-12);
+        assert_eq!(at("5!", 0.0).round(), 120.0);
+        assert_eq!(at("|x - 3|", 1.0), 2.0);
+        assert_eq!(at("1.5e2 + 2e-1", 0.0), 150.2);
+    }
+
+    #[test]
+    fn geogebra_functions_and_aliases() {
+        assert!(
+            (at("log(e)", 0.0) - 1.0).abs() < 1e-12,
+            "log is natural, as in GeoGebra"
+        );
+        assert!((at("log(2, 8)", 0.0) - 3.0).abs() < 1e-12);
+        assert_eq!(at("lg(1000)", 0.0).round(), 3.0);
+        assert_eq!(at("ld(8)", 0.0).round(), 3.0);
+        assert_eq!(at("nroot(-8, 3)", 0.0).round(), -2.0);
+        assert_eq!(at("(-8)^(1/3)", 0.0).round(), -2.0);
+        assert_eq!(at("max(1, 5, 3) - min(4, 2)", 0.0), 3.0);
+        assert_eq!(at("mod(-1, 5)", 0.0), 4.0);
+        assert_eq!(at("sgn(-4) + sign(2)", 0.0), 0.0);
+        assert_eq!(at("gcd(12, 18) + lcm(4, 6)", 0.0), 18.0);
+        assert!((at("gamma(5)", 0.0) - 24.0).abs() < 1e-9);
+        assert!((at("erf(1)", 0.0) - 0.842_700_79).abs() < 1e-6);
+        assert!((at("sec(0) + cot(pi/4)", 0.0) - 2.0).abs() < 1e-12);
+        assert!((at("atan2(1, 1)", 0.0) - std::f64::consts::FRAC_PI_4).abs() < 1e-12);
+        assert_eq!(at("round(2.5) + floor(-0.5) + ceil(0.2)", 0.0), 3.0);
+        assert_eq!(at("nCr(5, 2)", 0.0), 10.0);
+        assert!((at("sin x", std::f64::consts::FRAC_PI_2) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn piecewise_comparisons_and_chains() {
+        assert_eq!(at("if(x < 0, -x, x)", -3.0), 3.0);
+        assert_eq!(at("if(x < 0, 1, x < 1, 2, 3)", 0.5), 2.0);
+        assert_eq!(at("if(x < 0, 1, x < 1, 2, 3)", 5.0), 3.0);
+        assert!(at("if(x > 0, 1)", -1.0).is_nan());
+        assert_eq!(at("If[x ≥ 0, x]", 2.0), 2.0);
+        assert_eq!(at("if(0 ≤ x < 1, 1, 0)", 0.5), 1.0);
+        assert_eq!(at("if(0 ≤ x < 1, 1, 0)", 1.0), 0.0);
+        assert_eq!(at("if(x > 0 && x < 2 || x == 10, 1, 0)", 10.0), 1.0);
+        assert_eq!(at("if(!(x > 0), 1, 0)", -1.0), 1.0);
+        assert_eq!(at("if(x != 1, 1, 0)", 1.0), 0.0);
+    }
+
+    #[test]
+    fn parameters_user_functions_and_definitions() {
+        let scope = Scope {
+            params: vec!["a".into(), "sigma".into()],
+            functions: vec!["g".into()],
+        };
+        assert_eq!(with("a x + 1", &scope, &[("a", 3.0)], 2.0), 7.0);
+        assert_eq!(with("ax", &scope, &[("a", 3.0)], 2.0), 6.0);
+        assert_eq!(with("a(x+1)", &scope, &[("a", 3.0)], 1.0), 6.0);
+        assert_eq!(with("f(x) = a x", &scope, &[("a", 2.0)], 4.0), 8.0);
+        assert_eq!(with("y = x + 1", &scope, &[], 1.0), 2.0);
+        let bell = "1 / (sigma sqrt(2π)) e^(-x²/(2 sigma²))";
+        assert!((with(bell, &scope, &[("sigma", 1.0)], 0.0) - 0.398_942_28).abs() < 1e-7);
+        let body = Expr::parse("x + 10").unwrap();
+        let e = Expr::parse_in("g(x) * 2", &scope).unwrap();
+        let env = Env {
+            params: HashMap::new(),
+            functions: HashMap::from([("g", &body)]),
+        };
+        assert_eq!(e.eval_in(1.0, &env), 22.0);
+    }
+
+    #[test]
+    fn errors_have_positions_and_suggestions() {
+        let scope = Scope {
+            params: vec!["radius".into()],
+            functions: vec![],
+        };
+        let e = Expr::parse_in("2 + sinn(x)", &scope).unwrap_err();
+        assert_eq!(e.position, 4);
+        assert!(e.message.contains("sinn"));
+        let e = Expr::parse_in("sqrt(x) + radis", &scope).unwrap_err();
+        assert_eq!(e.suggestion.as_deref(), Some("radius"));
+        assert_eq!(
+            Expr::parse_in("(x + 1", &scope).unwrap_err().message,
+            "missing ')'"
+        );
+        assert!(Expr::parse_in("sin(", &scope).is_err());
+        assert!(Expr::parse_in("max(1)", &scope)
+            .unwrap_err()
+            .message
+            .contains("max(a, b"));
+        assert!(Expr::parse_in("", &scope).is_err());
+        assert!(check("x +", &scope).is_err());
+        assert!(check("x + 1", &scope).is_ok());
+    }
+
+    #[test]
+    fn suggestions_complete_names_and_describe_them() {
+        let scope = Scope {
+            params: vec!["slider".into()],
+            functions: vec!["gauss".into()],
+        };
+        let s = suggest("si", &scope, 10);
+        assert_eq!(s[0].name, "sin", "{s:?}");
+        assert!(s.iter().any(|x| x.name == "sinh"));
+        let g = suggest("ga", &scope, 5);
+        assert!(
+            g.iter().any(|x| x.name == "gamma")
+                && g.iter().any(|x| x.name == "gauss" && x.insert == "gauss(")
+        );
+        assert_eq!(suggest("slid", &scope, 5)[0].kind, "parameter");
+        assert!(suggest("", &scope, 200).len() > 40);
+        assert!(suggest("zzzz", &scope, 5).is_empty());
+        assert!(
+            suggest("root", &scope, 5).iter().any(|x| x.name == "nroot"),
+            "doc text is searched too"
+        );
     }
 
     #[test]
@@ -281,15 +1226,18 @@ mod tests {
         assert!(at("1/x", 0.0).is_infinite());
         assert!(at("sqrt(x)", -1.0).is_nan());
         assert!(at("ln(x)", -1.0).is_nan());
+        assert!(at("0/0", 0.0).is_nan());
     }
 
     #[test]
-    fn rejects_bad_and_hostile_input() {
-        for bad in ["", "1+", "(1", "foo(x)", "sin x", "1..2", "x$", "1 2 )"] {
-            assert!(Expr::parse(bad).is_err(), "{bad}");
-        }
+    fn rejects_hostile_input() {
         assert!(Expr::parse(&"(".repeat(200)).is_err());
-        assert!(Expr::parse(&"-".repeat(200)).is_err());
-        assert!(Expr::parse(&"1+".repeat(400)).is_err());
+        assert!(Expr::parse(&"-".repeat(2000)).is_err());
+        assert!(Expr::parse(&"x+".repeat(400)).is_err());
+        assert!(Expr::parse("x $ 2").is_err());
+        assert!(
+            Expr::parse("random()").is_err(),
+            "random values are not reproducible"
+        );
     }
 }
