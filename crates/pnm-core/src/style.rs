@@ -1,0 +1,88 @@
+//! Per-object appearance. Every field is optional: an absent field means "the theme default".
+
+use crate::GeometryError;
+use serde::{Deserialize, Serialize};
+
+pub const MIN_WIDTH: f64 = 0.5;
+pub const MAX_WIDTH: f64 = 12.0;
+pub const MIN_POINT_SIZE: f64 = 1.0;
+pub const MAX_POINT_SIZE: f64 = 14.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dash {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+    DashDot,
+}
+
+impl Dash {
+    /// Dash pattern in multiples of the line width (on, off, on, off...). Empty for solid.
+    pub fn pattern(self) -> &'static [f64] {
+        match self {
+            Self::Solid => &[],
+            Self::Dashed => &[5.0, 3.5],
+            Self::Dotted => &[0.1, 3.0],
+            Self::DashDot => &[5.0, 3.0, 0.1, 3.0],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Style {
+    /// `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Line width in pixels (screen) / points (exports).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_solid")]
+    pub dash: Dash,
+    /// 0 (invisible) to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    /// Point radius in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_size: Option<f64>,
+}
+
+fn is_solid(dash: &Dash) -> bool {
+    *dash == Dash::Solid
+}
+
+impl Style {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn validate(&self) -> Result<(), GeometryError> {
+        let bad = |message: &str| Err(GeometryError::InvalidProject(message.into()));
+        if let Some(color) = &self.color {
+            let ok = color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+            if !ok {
+                return bad("style colour must look like #rrggbb");
+            }
+        }
+        let in_range = |value: Option<f64>, lo: f64, hi: f64| value.is_none_or(|v| v.is_finite() && (lo..=hi).contains(&v));
+        if !in_range(self.width, MIN_WIDTH, MAX_WIDTH) {
+            return bad("style width is out of range");
+        }
+        if !in_range(self.opacity, 0.0, 1.0) {
+            return bad("style opacity must be between 0 and 1");
+        }
+        if !in_range(self.point_size, MIN_POINT_SIZE, MAX_POINT_SIZE) {
+            return bad("style point size is out of range");
+        }
+        Ok(())
+    }
+
+    /// Channels 0..=1 of the colour, if set.
+    pub fn rgb(&self) -> Option<[f64; 3]> {
+        let hex = self.color.as_deref()?;
+        let channel = |i: usize| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(255)) / 255.0;
+        Some([channel(1), channel(3), channel(5)])
+    }
+}

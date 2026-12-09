@@ -207,6 +207,240 @@ impl PnmEngine {
     pub fn export_svg(&self) -> Result<String, JsValue> {
         self.construction.to_svg().map_err(js_error)
     }
+
+    /// `format` is `svg` or `tikz`; `theme` is `print` or `universe`.
+    pub fn export_text(&self, format: &str, theme: &str, grid: bool, axes: bool, labels: bool) -> Result<String, JsValue> {
+        let options = export_options(theme, grid, axes, labels);
+        match format {
+            "svg" => pnm_core::export::to_svg(&self.construction, &options),
+            "tikz" => pnm_core::export::to_tikz(&self.construction, &options),
+            other => return Err(js_error(format!("unknown text export format {other}"))),
+        }
+        .map_err(js_error)
+    }
+
+    pub fn export_pdf(&self, theme: &str, grid: bool, axes: bool, labels: bool) -> Result<Vec<u8>, JsValue> {
+        pnm_core::export::to_pdf(&self.construction, &export_options(theme, grid, axes, labels)).map_err(js_error)
+    }
+
+    /// Replaces the document with a GeoGebra construction (`geogebra.xml` text). Returns the
+    /// compatibility report as JSON; on error the current document is left untouched.
+    pub fn import_geogebra(&mut self, xml: &str, file_name: Option<String>) -> Result<String, JsValue> {
+        let imported = pnm_import::geogebra::import(xml, file_name.as_deref()).map_err(js_error)?;
+        let report = serde_json::to_string(&imported.report).map_err(js_error)?;
+        self.construction = imported.construction;
+        self.history.clear();
+        Ok(report)
+    }
+
+    /// Every defined circle as a flat `[id, cx, cy, radius, ...]` array.
+    pub fn circle_geometries(&self) -> Vec<f64> {
+        self.construction
+            .circle_geometries()
+            .into_iter()
+            .flat_map(|(id, (center, radius))| [f64::from(id.0), center.x, center.y, radius])
+            .collect()
+    }
+
+    pub fn add_point_on(&mut self, curve: u32, x: f64, y: f64) -> Result<u32, JsValue> {
+        self.create(|c| c.add_point_on(oid(curve), Vec2::new(x, y)))
+    }
+
+    pub fn add_arc(&mut self, center: u32, start: u32, end: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_arc(oid(center), oid(start), oid(end)))
+    }
+
+    pub fn add_sector(&mut self, center: u32, start: u32, end: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_sector(oid(center), oid(start), oid(end)))
+    }
+
+    pub fn add_semicircle(&mut self, a: u32, b: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_semicircle(oid(a), oid(b)))
+    }
+
+    pub fn add_compass(&mut self, center: u32, a: u32, b: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_compass(oid(center), oid(a), oid(b)))
+    }
+
+    pub fn add_function(&mut self, expression: &str) -> Result<u32, JsValue> {
+        self.create(|c| c.add_function(expression))
+    }
+
+    /// Flat `[id, cx, cy, radius, start, sweep]` per arc, sector or semicircle.
+    pub fn arc_geometries(&self) -> Vec<f64> {
+        self.construction
+            .arc_geometries()
+            .into_iter()
+            .flat_map(|(id, (c, r, start, sweep))| [f64::from(id.0), c.x, c.y, r, start, sweep])
+            .collect()
+    }
+
+    /// Flat `[x0, y0, x1, y1, ...]`; `y` is NaN where the function is undefined.
+    pub fn function_samples(&self, id: u32, x_min: f64, x_max: f64, count: u32) -> Result<Vec<f64>, JsValue> {
+        let samples = self.construction.function_samples(oid(id), x_min, x_max, count as usize).map_err(js_error)?;
+        Ok(samples.into_iter().flat_map(|(x, y)| [x, y]).collect())
+    }
+
+    /// The presentation timeline as JSON.
+    pub fn timeline_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.timeline).map_err(js_error)
+    }
+
+    pub fn set_timeline(&mut self, json: &str) -> Result<(), JsValue> {
+        let steps = serde_json::from_str(json).map_err(js_error)?;
+        self.construction.set_timeline(steps).map_err(js_error)
+    }
+
+    /// The frame at `time_ms` as JSON: `{alpha: {id: 0..1}, highlight: [ids], camera, caption, ...}`.
+    pub fn timeline_frame(&self, time_ms: u32, x: f64, y: f64, zoom: f64) -> Result<String, JsValue> {
+        let frame = pnm_core::timeline::evaluate(&self.construction.timeline, time_ms, pnm_core::timeline::Camera { x, y, zoom });
+        serde_json::to_string(&frame).map_err(js_error)
+    }
+
+    pub fn add_circle_radius(&mut self, center: u32, radius: f64) -> Result<u32, JsValue> {
+        self.create(|c| c.add_circle_radius(oid(center), radius))
+    }
+
+    pub fn add_tangent(&mut self, point: u32, circle: u32, index: u8) -> Result<u32, JsValue> {
+        self.create(|c| c.add_tangent(oid(point), oid(circle), index))
+    }
+
+    /// `style_json` is a `Style` object, or empty/`null` to reset to the theme.
+    pub fn set_style(&mut self, ids: Vec<u32>, style_json: &str) -> Result<(), JsValue> {
+        let style: Option<pnm_core::Style> = if style_json.trim().is_empty() || style_json.trim() == "null" {
+            None
+        } else {
+            Some(serde_json::from_str(style_json).map_err(js_error)?)
+        };
+        for id in ids {
+            self.history
+                .record_edit(&mut self.construction, oid(id), |c| c.set_style(oid(id), style.clone()))
+                .map_err(js_error)?;
+        }
+        Ok(())
+    }
+
+    pub fn set_hidden(&mut self, id: u32, hidden: bool) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| c.set_hidden(oid(id), hidden))
+            .map_err(js_error)
+    }
+
+    pub fn set_label(&mut self, id: u32, label: Option<String>) -> Result<(), JsValue> {
+        let label = label.filter(|text| !text.is_empty());
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| c.set_label(oid(id), label))
+            .map_err(js_error)
+    }
+
+    /// `kind`: fixed, horizontal, vertical, distance, parallel, perpendicular, equal_length.
+    /// `ids` are free points; `value` is the distance (distance) or ignored. Returns the solve
+    /// report as JSON with `applied` false when the constraint was rejected as inconsistent.
+    pub fn add_constraint(&mut self, kind: &str, ids: Vec<u32>, value: f64) -> Result<String, JsValue> {
+        let constraint = build_constraint(&self.construction, kind, &ids, value).map_err(js_error)?;
+        let report = self
+            .history
+            .record_constraints(&mut self.construction, |c| c.add_constraint(constraint))
+            .map_err(js_error)?;
+        report_json(&report, report.status != pnm_core::SolveStatus::Inconsistent)
+    }
+
+    pub fn remove_constraint(&mut self, index: usize) -> Result<(), JsValue> {
+        self.history
+            .record_constraints(&mut self.construction, |c| c.remove_constraint(index))
+            .map_err(js_error)
+    }
+
+    pub fn solve_constraints(&mut self) -> Result<String, JsValue> {
+        let report = self
+            .history
+            .record_constraints(&mut self.construction, |c| Ok(c.solve_constraints()))
+            .map_err(js_error)?;
+        report_json(&report, report.status != pnm_core::SolveStatus::Inconsistent)
+    }
+
+    pub fn add_perpendicular_bisector(&mut self, a: u32, b: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_perpendicular_bisector(oid(a), oid(b)))
+    }
+
+    pub fn add_angle_bisector(&mut self, a: u32, vertex: u32, b: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_angle_bisector(oid(a), oid(vertex), oid(b)))
+    }
+
+    pub fn add_circle_three(&mut self, a: u32, b: u32, c3: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_circle_three(oid(a), oid(b), oid(c3)))
+    }
+
+    pub fn add_polygon(&mut self, vertices: Vec<u32>) -> Result<u32, JsValue> {
+        let ids: Vec<_> = vertices.into_iter().map(oid).collect();
+        self.create(|c| c.add_polygon(&ids))
+    }
+
+    pub fn add_reflection(&mut self, point: u32, mirror: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_reflection(oid(point), oid(mirror)))
+    }
+
+    pub fn add_rotation(&mut self, point: u32, center: u32, degrees: f64) -> Result<u32, JsValue> {
+        self.create(|c| c.add_rotation(oid(point), oid(center), degrees))
+    }
+
+    pub fn add_translation(&mut self, point: u32, from: u32, to: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_translation(oid(point), oid(from), oid(to)))
+    }
+
+    pub fn add_dilation(&mut self, point: u32, center: u32, factor: f64) -> Result<u32, JsValue> {
+        self.create(|c| c.add_dilation(oid(point), oid(center), factor))
+    }
+}
+
+fn report_json(report: &pnm_core::SolveReport, applied: bool) -> Result<String, JsValue> {
+    let mut value = serde_json::to_value(report).map_err(js_error)?;
+    value["applied"] = serde_json::Value::Bool(applied);
+    serde_json::to_string(&value).map_err(js_error)
+}
+
+fn build_constraint(
+    construction: &Construction,
+    kind: &str,
+    ids: &[u32],
+    value: f64,
+) -> Result<pnm_core::Constraint, GeometryError> {
+    use pnm_core::Constraint as C;
+    let need = |n: usize| {
+        if ids.len() == n {
+            Ok(())
+        } else {
+            Err(GeometryError::InvalidProject(format!("{kind} needs {n} points")))
+        }
+    };
+    let p = |i: usize| oid(ids[i]);
+    Ok(match kind {
+        "fixed" => {
+            need(1)?;
+            let at = construction.point_position(p(0)).ok_or(GeometryError::ExpectedPoint(p(0)))?;
+            C::Fixed { point: p(0), x: at.x, y: at.y }
+        }
+        "horizontal" => { need(2)?; C::Horizontal { a: p(0), b: p(1) } }
+        "vertical" => { need(2)?; C::Vertical { a: p(0), b: p(1) } }
+        "distance" => { need(2)?; C::Distance { a: p(0), b: p(1), value } }
+        "parallel" => { need(4)?; C::Parallel { a: p(0), b: p(1), c: p(2), d: p(3) } }
+        "perpendicular" => { need(4)?; C::Perpendicular { a: p(0), b: p(1), c: p(2), d: p(3) } }
+        "equal_length" => { need(4)?; C::EqualLength { a: p(0), b: p(1), c: p(2), d: p(3) } }
+        other => return Err(GeometryError::InvalidProject(format!("unknown constraint {other}"))),
+    })
+}
+
+fn oid(id: u32) -> pnm_core::ObjectId {
+    pnm_core::ObjectId(id)
+}
+
+fn export_options(theme: &str, grid: bool, axes: bool, labels: bool) -> pnm_core::export::ExportOptions {
+    pnm_core::export::ExportOptions {
+        theme: if theme == "universe" { pnm_core::export::Theme::Universe } else { pnm_core::export::Theme::Print },
+        grid,
+        axes,
+        labels,
+    }
 }
 
 impl PnmEngine {

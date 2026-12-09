@@ -1,0 +1,781 @@
+//! Publication exports: SVG, TikZ and PDF, all produced from one shared [`Scene`].
+//!
+//! The scene is computed once in world coordinates (lines already clipped to the view, labels resolved),
+//! so every format shows the same drawing. Output is built only from numbers and escaped text; no
+//! user-provided markup is ever embedded verbatim.
+
+use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
+
+/// Look of an export. `Print` is dark ink on white; `Universe` mirrors the on-screen black theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Theme {
+    #[default]
+    Print,
+    Universe,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportOptions {
+    pub theme: Theme,
+    pub grid: bool,
+    pub axes: bool,
+    pub labels: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Print,
+            grid: true,
+            axes: true,
+            labels: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScenePoint {
+    pub label: String,
+    pub position: Vec2,
+    /// True for points that are constructed from other objects rather than placed freely.
+    pub derived: bool,
+    pub style: Style,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneLine {
+    pub ends: [Vec2; 2],
+    pub style: Style,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneCircle {
+    pub center: Vec2,
+    pub radius: f64,
+    pub style: Style,
+}
+
+/// Arcs, sectors and function graphs, flattened to polylines. A `filled` path is closed and tinted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScenePath {
+    pub runs: Vec<Vec<Vec2>>,
+    pub filled: bool,
+    pub style: Style,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScenePolygon {
+    pub corners: Vec<Vec2>,
+    pub style: Style,
+}
+
+/// Everything an exporter draws, in world coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scene {
+    pub min: Vec2,
+    pub max: Vec2,
+    pub points: Vec<ScenePoint>,
+    pub lines: Vec<SceneLine>,
+    pub circles: Vec<SceneCircle>,
+    pub polygons: Vec<ScenePolygon>,
+    pub paths: Vec<ScenePath>,
+}
+
+impl Scene {
+    pub fn width(&self) -> f64 {
+        self.max.x - self.min.x
+    }
+
+    pub fn height(&self) -> f64 {
+        self.max.y - self.min.y
+    }
+}
+
+/// Builds the scene for `construction`, framing all defined points and circles with a margin.
+pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> {
+    construction.validate()?;
+    let positions = construction.positions();
+    let straights = construction.straight_geometries();
+    let circles = construction.circle_geometries();
+    let arcs = construction.arc_geometries();
+
+    let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
+    let mut hi = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut grow = |p: Vec2| {
+        lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
+        hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
+    };
+    for p in positions.values() {
+        grow(*p);
+    }
+    for (center, radius) in circles.values() {
+        grow(*center + Vec2::new(*radius, *radius));
+        grow(*center - Vec2::new(*radius, *radius));
+    }
+    for (center, radius, ..) in arcs.values() {
+        grow(*center + Vec2::new(*radius, *radius));
+        grow(*center - Vec2::new(*radius, *radius));
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        lo = Vec2::new(-5.0, -4.0);
+        hi = Vec2::new(5.0, 4.0);
+    }
+    // Margin of 10 %, and never thinner than 2 units so a single point still has a frame.
+    let pad_x = ((hi.x - lo.x) * 0.1).max(1.0);
+    let pad_y = ((hi.y - lo.y) * 0.1).max(1.0);
+    let (min, max) = (lo - Vec2::new(pad_x, pad_y), hi + Vec2::new(pad_x, pad_y));
+
+    let mut scene = Scene {
+        min,
+        max,
+        points: Vec::new(),
+        lines: Vec::new(),
+        circles: Vec::new(),
+        polygons: Vec::new(),
+        paths: Vec::new(),
+    };
+    for object in construction.objects.iter().filter(|o| !o.hidden) {
+        let style = || object.style.clone().unwrap_or_default();
+        let label = || {
+            object
+                .label
+                .clone()
+                .unwrap_or_else(|| format!("P{}", object.id.0))
+        };
+        match &object.kind {
+            kind if kind.is_point() => {
+                if let Some(position) = positions.get(&object.id) {
+                    scene.points.push(ScenePoint {
+                        label: label(),
+                        position: *position,
+                        derived: !matches!(kind, ObjectKind::Point { .. }),
+                        style: style(),
+                    });
+                }
+            }
+            kind if kind.is_straight() => {
+                if let Some(g) = straights.get(&object.id) {
+                    if let Some((t0, t1)) = clip_parameters(g.origin, g.direction, g.min, g.max, min, max) {
+                        scene.lines.push(SceneLine { ends: [g.origin + g.direction * t0, g.origin + g.direction * t1], style: style() });
+                    }
+                }
+            }
+            kind if kind.is_circle() => {
+                if let Some((center, radius)) = circles.get(&object.id) {
+                    scene.circles.push(SceneCircle { center: *center, radius: *radius, style: style() });
+                }
+            }
+            ObjectKind::Arc { .. } | ObjectKind::Sector { .. } | ObjectKind::Semicircle { .. } => {
+                if let Some((center, radius, start, sweep)) = arcs.get(&object.id) {
+                    let steps = 96;
+                    let mut run: Vec<Vec2> = (0..=steps)
+                        .map(|i| {
+                            let angle = start + sweep * f64::from(i) / f64::from(steps);
+                            *center + Vec2::new(angle.cos(), angle.sin()) * *radius
+                        })
+                        .collect();
+                    let filled = matches!(object.kind, ObjectKind::Sector { .. });
+                    if filled {
+                        run.insert(0, *center);
+                        run.push(*center);
+                    }
+                    scene.paths.push(ScenePath { runs: vec![run], filled, style: style() });
+                }
+            }
+            ObjectKind::Function { .. } => {
+                if let Ok(samples) = construction.function_samples(object.id, min.x, max.x, 600) {
+                    // Break the graph at undefined values and at jumps (poles), so no line crosses them.
+                    let limit = (max.y - min.y) * 4.0;
+                    let mut runs: Vec<Vec<Vec2>> = vec![Vec::new()];
+                    for (x, y) in samples {
+                        let breaks = !y.is_finite() || runs.last().and_then(|r| r.last()).is_some_and(|p: &Vec2| (p.y - y).abs() > limit);
+                        if breaks && !runs.last().is_some_and(Vec::is_empty) {
+                            runs.push(Vec::new());
+                        }
+                        if y.is_finite() {
+                            runs.last_mut().expect("a run exists").push(Vec2::new(x, y));
+                        }
+                    }
+                    runs.retain(|r| r.len() > 1);
+                    scene.paths.push(ScenePath { runs, filled: false, style: style() });
+                }
+            }
+            ObjectKind::Polygon { vertices } => {
+                let corners: Option<Vec<Vec2>> = vertices.iter().map(|id| positions.get(id).copied()).collect();
+                if let Some(corners) = corners {
+                    scene.polygons.push(ScenePolygon { corners, style: style() });
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(scene)
+}
+
+/// Liang–Barsky: the parameter range of `origin + t * direction` (limited to `min..=max`) inside the rectangle.
+fn clip_parameters(origin: Vec2, direction: Vec2, min: f64, max: f64, lo: Vec2, hi: Vec2) -> Option<(f64, f64)> {
+    let (mut t0, mut t1) = (min, max);
+    for (p, q) in [
+        (-direction.x, origin.x - lo.x),
+        (direction.x, hi.x - origin.x),
+        (-direction.y, origin.y - lo.y),
+        (direction.y, hi.y - origin.y),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    (t0 <= t1 && t0.is_finite() && t1.is_finite()).then_some((t0, t1))
+}
+
+/// A readable grid step (1, 2 or 5 times a power of ten) giving roughly ten divisions across `span`.
+fn grid_step(span: f64) -> f64 {
+    let raw = (span / 10.0).max(f64::MIN_POSITIVE);
+    let magnitude = 10f64.powf(raw.log10().floor());
+    let normalized = raw / magnitude;
+    magnitude * if normalized < 1.5 { 1.0 } else if normalized < 3.5 { 2.0 } else if normalized < 7.5 { 5.0 } else { 10.0 }
+}
+
+fn grid_values(from: f64, to: f64, step: f64) -> impl Iterator<Item = f64> {
+    let first = (from / step).ceil() as i64;
+    let last = (to / step).floor() as i64;
+    (first..=last).take(2_000).map(move |i| i as f64 * step)
+}
+
+fn num(value: f64) -> String {
+    let text = format!("{value:.3}");
+    let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" || trimmed.is_empty() {
+        "0".into()
+    } else {
+        trimmed.into()
+    }
+}
+
+struct Palette {
+    background: &'static str,
+    grid: &'static str,
+    axis: &'static str,
+    ink: &'static str,
+    text: &'static str,
+}
+
+fn palette(theme: Theme) -> Palette {
+    match theme {
+        Theme::Print => Palette { background: "#ffffff", grid: "#e4e4e4", axis: "#8c8c8c", ink: "#111111", text: "#222222" },
+        Theme::Universe => Palette { background: "#000000", grid: "#1b1b1b", axis: "#5a5a5a", ink: "#ffffff", text: "#d0d0d0" },
+    }
+}
+
+/// Colour with `opacity` blended toward `background` (for formats without transparency).
+fn blended(style: &Style, fallback: &str, background: &str) -> String {
+    let hex = |h: &str| -> [f64; 3] {
+        let c = |i: usize| f64::from(u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0));
+        [c(1), c(3), c(5)]
+    };
+    let ink = style.rgb().map_or_else(|| hex(fallback), |c| [c[0] * 255.0, c[1] * 255.0, c[2] * 255.0]);
+    let back = hex(background);
+    let a = style.opacity.unwrap_or(1.0);
+    let mix = |i: usize| (ink[i] * a + back[i] * (1.0 - a)).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", mix(0), mix(1), mix(2))
+}
+
+/// SVG stroke attributes for a style over the theme's ink colour.
+fn svg_stroke(style: &Style, ink: &str, base_width: f64) -> String {
+    let width = style.width.unwrap_or(base_width);
+    let mut out = format!(" stroke=\"{}\" stroke-width=\"{}\"", style.color.as_deref().unwrap_or(ink), num(width));
+    let pattern = style.dash.pattern();
+    if !pattern.is_empty() {
+        let list: Vec<String> = pattern.iter().map(|v| num(v * width)).collect();
+        out.push_str(&format!(" stroke-dasharray=\"{}\"", list.join(" ")));
+    }
+    if let Some(opacity) = style.opacity {
+        out.push_str(&format!(" stroke-opacity=\"{}\"", num(opacity)));
+    }
+    out
+}
+
+fn escape_xml(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// SVG, 1200 px wide, fully self-contained.
+pub fn to_svg(construction: &Construction, options: &ExportOptions) -> Result<String, GeometryError> {
+    let scene = build_scene(construction)?;
+    let colors = palette(options.theme);
+    const WIDTH: f64 = 1200.0;
+    let scale = WIDTH / scene.width();
+    let height = (scene.height() * scale).round().max(1.0);
+    let x = |v: f64| (v - scene.min.x) * scale;
+    let y = |v: f64| (scene.max.y - v) * scale;
+
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n<defs><clipPath id=\"frame\"><rect width=\"{w}\" height=\"{h}\"/></clipPath></defs>\n<rect width=\"{w}\" height=\"{h}\" fill=\"{bg}\"/>\n<g clip-path=\"url(#frame)\" fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n",
+        w = num(WIDTH),
+        h = num(height),
+        bg = colors.background
+    );
+    if options.grid {
+        let step = grid_step(scene.width().max(scene.height()));
+        svg.push_str(&format!("<g stroke=\"{}\" stroke-width=\"1\">", colors.grid));
+        for gx in grid_values(scene.min.x, scene.max.x, step) {
+            svg.push_str(&format!("<line x1=\"{0}\" y1=\"0\" x2=\"{0}\" y2=\"{1}\"/>", num(x(gx)), num(height)));
+        }
+        for gy in grid_values(scene.min.y, scene.max.y, step) {
+            svg.push_str(&format!("<line x1=\"0\" y1=\"{0}\" x2=\"{1}\" y2=\"{0}\"/>", num(y(gy)), num(WIDTH)));
+        }
+        svg.push_str("</g>\n");
+    }
+    if options.axes {
+        svg.push_str(&format!("<g stroke=\"{}\" stroke-width=\"1.4\">", colors.axis));
+        if scene.min.y <= 0.0 && scene.max.y >= 0.0 {
+            svg.push_str(&format!("<line x1=\"0\" y1=\"{0}\" x2=\"{1}\" y2=\"{0}\"/>", num(y(0.0)), num(WIDTH)));
+        }
+        if scene.min.x <= 0.0 && scene.max.x >= 0.0 {
+            svg.push_str(&format!("<line x1=\"{0}\" y1=\"0\" x2=\"{0}\" y2=\"{1}\"/>", num(x(0.0)), num(height)));
+        }
+        svg.push_str("</g>\n");
+    }
+    svg.push_str("<g>\n");
+    for polygon in &scene.polygons {
+        let points: Vec<String> = polygon.corners.iter().map(|p| format!("{},{}", num(x(p.x)), num(y(p.y)))).collect();
+        let fill = polygon.style.color.as_deref().unwrap_or(colors.ink);
+        svg.push_str(&format!("<polygon points=\"{}\" fill=\"{}\" fill-opacity=\"0.08\"{}/>\n", points.join(" "), fill, svg_stroke(&polygon.style, colors.ink, 2.0)));
+    }
+    for line in &scene.lines {
+        let [a, b] = line.ends;
+        svg.push_str(&format!("<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"{}/>\n", num(x(a.x)), num(y(a.y)), num(x(b.x)), num(y(b.y)), svg_stroke(&line.style, colors.ink, 2.0)));
+    }
+    for circle in &scene.circles {
+        svg.push_str(&format!("<circle cx=\"{}\" cy=\"{}\" r=\"{}\"{}/>\n", num(x(circle.center.x)), num(y(circle.center.y)), num(circle.radius * scale), svg_stroke(&circle.style, colors.ink, 2.0)));
+    }
+    for path in &scene.paths {
+        for run in &path.runs {
+            let points: Vec<String> = run.iter().map(|p| format!("{},{}", num(x(p.x)), num(y(p.y)))).collect();
+            let fill = if path.filled { format!(" fill=\"{}\" fill-opacity=\"0.08\"", path.style.color.as_deref().unwrap_or(colors.ink)) } else { String::new() };
+            let tag = if path.filled { "polygon" } else { "polyline" };
+            svg.push_str(&format!("<{tag} points=\"{}\"{}{}/>\n", points.join(" "), fill, svg_stroke(&path.style, colors.ink, 2.0)));
+        }
+    }
+    svg.push_str("</g>\n");
+    for point in &scene.points {
+        let (px, py) = (x(point.position.x), y(point.position.y));
+        let ink = point.style.color.as_deref().unwrap_or(colors.ink);
+        let fill = if point.derived { colors.background } else { ink };
+        let opacity = point.style.opacity.map_or(String::new(), |o| format!(" opacity=\"{}\"", num(o)));
+        svg.push_str(&format!(
+            "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"2\"{}/>\n",
+            num(px),
+            num(py),
+            num(point.style.point_size.unwrap_or(if point.derived { 4.0 } else { 4.5 })),
+            fill,
+            ink,
+            opacity
+        ));
+        if options.labels {
+            svg.push_str(&format!(
+                "<text x=\"{}\" y=\"{}\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"{}\" stroke=\"none\">{}</text>\n",
+                num(px + 9.0),
+                num(py - 9.0),
+                colors.text,
+                escape_xml(&point.label)
+            ));
+        }
+    }
+    svg.push_str("</g>\n</svg>");
+    Ok(svg)
+}
+
+fn escape_latex(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\textbackslash{}"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '$' => out.push_str("\\$"),
+            '&' => out.push_str("\\&"),
+            '#' => out.push_str("\\#"),
+            '_' => out.push_str("\\_"),
+            '%' => out.push_str("\\%"),
+            '^' => out.push_str("\\textasciicircum{}"),
+            '~' => out.push_str("\\textasciitilde{}"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// TikZ picture in world coordinates, scaled to fit about 12 cm by 16 cm. Needs only the `tikz` package.
+pub fn to_tikz(construction: &Construction, options: &ExportOptions) -> Result<String, GeometryError> {
+    let scene = build_scene(construction)?;
+    let unit = (12.0 / scene.width()).min(16.0 / scene.height());
+    let pair = |p: Vec2| format!("({},{})", num(p.x), num(p.y));
+    let universe = options.theme == Theme::Universe;
+    let mut out = String::new();
+    out.push_str("% Generated by PnM. Requires \\usepackage{tikz}.\n");
+    out.push_str(&format!("\\begin{{tikzpicture}}[x={}cm,y={}cm,line cap=round,line join=round,font=\\small]\n", num(unit), num(unit)));
+    out.push_str(&format!("  \\clip {} rectangle {};\n", pair(scene.min), pair(scene.max)));
+    if universe {
+        out.push_str(&format!("  \\fill[black] {} rectangle {};\n  \\color{{white}}\n", pair(scene.min), pair(scene.max)));
+    }
+    let (grid_color, axis_color) = if universe { ("white!12", "white!40") } else { ("black!12", "black!45") };
+    if options.grid {
+        let step = grid_step(scene.width().max(scene.height()));
+        out.push_str(&format!("  \\draw[{grid_color},very thin,step={}] {} grid {};\n", num(step), pair(Vec2::new((scene.min.x / step).floor() * step, (scene.min.y / step).floor() * step)), pair(scene.max)));
+    }
+    if options.axes {
+        out.push_str(&format!("  \\draw[{axis_color}] ({},0) -- ({},0);\n  \\draw[{axis_color}] (0,{}) -- (0,{});\n", num(scene.min.x), num(scene.max.x), num(scene.min.y), num(scene.max.y)));
+    }
+    for polygon in &scene.polygons {
+        let path: Vec<String> = polygon.corners.iter().map(|p| pair(*p)).collect();
+        out.push_str(&format!("  \\filldraw[fill=currentColor,fill opacity=0.08,{}] {} -- cycle;\n", tikz_style(&polygon.style), path.join(" -- ")));
+    }
+    for line in &scene.lines {
+        out.push_str(&format!("  \\draw[{}] {} -- {};\n", tikz_style(&line.style), pair(line.ends[0]), pair(line.ends[1])));
+    }
+    for circle in &scene.circles {
+        out.push_str(&format!("  \\draw[{}] {} circle ({});\n", tikz_style(&circle.style), pair(circle.center), num(circle.radius)));
+    }
+    for path in &scene.paths {
+        for run in &path.runs {
+            let points: Vec<String> = run.iter().map(|p| pair(*p)).collect();
+            if path.filled {
+                out.push_str(&format!("  \\filldraw[fill=currentColor,fill opacity=0.08,{}] {} -- cycle;\n", tikz_style(&path.style), points.join(" -- ")));
+            } else {
+                out.push_str(&format!("  \\draw[{}] {};\n", tikz_style(&path.style), points.join(" -- ")));
+            }
+        }
+    }
+    for point in &scene.points {
+        let fill = match (point.derived, universe) {
+            (true, true) => "black",
+            (true, false) => "white",
+            _ => "currentColor",
+        };
+        out.push_str(&format!("  \\filldraw[fill={fill}] {} circle (1.8pt)", pair(point.position)));
+        if options.labels {
+            out.push_str(&format!(" node[above right] {{{}}}", escape_latex(&point.label)));
+        }
+        out.push_str(";\n");
+    }
+    out.push_str("\\end{tikzpicture}\n");
+    Ok(out)
+}
+
+/// TikZ options for a style; the default is the `thick` look.
+fn tikz_style(style: &Style) -> String {
+    let mut options = vec![match style.width {
+        Some(width) => format!("line width={}pt", num(width * 0.4)),
+        None => "thick".to_string(),
+    }];
+    if let Some([r, g, b]) = style.rgb() {
+        options.push(format!("draw={{rgb,255:red,{};green,{};blue,{}}}", (r * 255.0).round(), (g * 255.0).round(), (b * 255.0).round()));
+    }
+    let pattern = style.dash.pattern();
+    if !pattern.is_empty() {
+        let unit = style.width.unwrap_or(2.0) * 0.4;
+        let parts: Vec<String> = pattern.iter().enumerate().map(|(i, v)| format!("{} {}pt", if i % 2 == 0 { "on" } else { "off" }, num(v * unit))).collect();
+        options.push(format!("dash pattern={}", parts.join(" ")));
+    }
+    if let Some(opacity) = style.opacity {
+        options.push(format!("draw opacity={}", num(opacity)));
+    }
+    options.join(",")
+}
+
+fn pdf_text(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '(' => out.push_str("\\("),
+            ')' => out.push_str("\\)"),
+            c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
+            _ => out.push('?'), // The built-in Helvetica font is limited to ASCII here.
+        }
+    }
+    out
+}
+
+/// A one-page vector PDF (PDF 1.4, built-in Helvetica for labels, no embedded resources).
+pub fn to_pdf(construction: &Construction, options: &ExportOptions) -> Result<Vec<u8>, GeometryError> {
+    let scene = build_scene(construction)?;
+    let colors = palette(options.theme);
+    let margin = 20.0;
+    let scale = (480.0 / scene.width()).min(720.0 / scene.height());
+    let (w, h) = (scene.width() * scale, scene.height() * scale);
+    let x = |v: f64| margin + (v - scene.min.x) * scale;
+    let y = |v: f64| margin + (v - scene.min.y) * scale;
+    let rgb = |hex: &str| {
+        let channel = |i: usize| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0)) / 255.0;
+        format!("{} {} {}", num(channel(1)), num(channel(3)), num(channel(5)))
+    };
+
+    let mut c = String::new();
+    c.push_str(&format!("{} rg 0 0 {} {} re f\n", rgb(colors.background), num(w + 2.0 * margin), num(h + 2.0 * margin)));
+    c.push_str(&format!("q {} {} {} {} re W n\n", num(margin), num(margin), num(w), num(h)));
+    if options.grid {
+        let step = grid_step(scene.width().max(scene.height()));
+        c.push_str(&format!("{} RG 0.4 w\n", rgb(colors.grid)));
+        for gx in grid_values(scene.min.x, scene.max.x, step) {
+            c.push_str(&format!("{} {} m {} {} l S\n", num(x(gx)), num(margin), num(x(gx)), num(margin + h)));
+        }
+        for gy in grid_values(scene.min.y, scene.max.y, step) {
+            c.push_str(&format!("{} {} m {} {} l S\n", num(margin), num(y(gy)), num(margin + w), num(y(gy))));
+        }
+    }
+    if options.axes {
+        c.push_str(&format!("{} RG 0.8 w\n", rgb(colors.axis)));
+        if scene.min.y <= 0.0 && scene.max.y >= 0.0 {
+            c.push_str(&format!("{} {} m {} {} l S\n", num(margin), num(y(0.0)), num(margin + w), num(y(0.0))));
+        }
+        if scene.min.x <= 0.0 && scene.max.x >= 0.0 {
+            c.push_str(&format!("{} {} m {} {} l S\n", num(x(0.0)), num(margin), num(x(0.0)), num(margin + h)));
+        }
+    }
+    c.push_str(&format!("{} RG {} rg 1.2 w 1 J 1 j\n", rgb(colors.ink), rgb(colors.ink)));
+    let stroke_state = |c: &mut String, style: &Style| {
+        let width = style.width.map_or(1.2, |w| w * 0.6);
+        c.push_str(&format!("{} RG {} w ", rgb(&blended(style, colors.ink, colors.background)), num(width)));
+        let pattern = style.dash.pattern();
+        if pattern.is_empty() {
+            c.push_str("[] 0 d\n");
+        } else {
+            let list: Vec<String> = pattern.iter().map(|v| num(v * width.max(0.6))).collect();
+            c.push_str(&format!("[{}] 0 d\n", list.join(" ")));
+        }
+    };
+    for polygon in &scene.polygons {
+        stroke_state(&mut c, &polygon.style);
+        for (i, p) in polygon.corners.iter().enumerate() {
+            c.push_str(&format!("{} {} {}\n", num(x(p.x)), num(y(p.y)), if i == 0 { "m" } else { "l" }));
+        }
+        c.push_str("h S\n");
+    }
+    for line in &scene.lines {
+        stroke_state(&mut c, &line.style);
+        let [a, b] = line.ends;
+        c.push_str(&format!("{} {} m {} {} l S\n", num(x(a.x)), num(y(a.y)), num(x(b.x)), num(y(b.y))));
+    }
+    for circle in &scene.circles {
+        stroke_state(&mut c, &circle.style);
+        pdf_circle(&mut c, x(circle.center.x), y(circle.center.y), circle.radius * scale, "S");
+    }
+    c.push_str(&format!("[] 0 d {} RG {} rg 1.2 w\n", rgb(colors.ink), rgb(colors.ink)));
+    for path in &scene.paths {
+        stroke_state(&mut c, &path.style);
+        for run in &path.runs {
+            for (i, p) in run.iter().enumerate() {
+                c.push_str(&format!("{} {} {}\n", num(x(p.x)), num(y(p.y)), if i == 0 { "m" } else { "l" }));
+            }
+            c.push_str(if path.filled { "h S\n" } else { "S\n" });
+        }
+    }
+    c.push_str(&format!("[] 0 d {} RG {} rg 1.2 w\n", rgb(colors.ink), rgb(colors.ink)));
+    for point in &scene.points {
+        let (px, py) = (x(point.position.x), y(point.position.y));
+        let tint = rgb(&blended(&point.style, colors.ink, colors.background));
+        let radius = point.style.point_size.map_or(if point.derived { 2.4 } else { 2.6 }, |r| r * 0.6);
+        if point.derived {
+            c.push_str(&format!("{} rg {} RG\n", rgb(colors.background), tint));
+            pdf_circle(&mut c, px, py, radius, "B");
+        } else {
+            c.push_str(&format!("{tint} rg\n"));
+            pdf_circle(&mut c, px, py, radius, "f");
+        }
+        c.push_str(&format!("{} rg {} RG\n", rgb(colors.ink), rgb(colors.ink)));
+        if options.labels {
+            c.push_str(&format!("BT /F1 10 Tf {} rg {} {} Td ({}) Tj ET\n", rgb(colors.text), num(px + 5.0), num(py + 5.0), pdf_text(&point.label)));
+            c.push_str(&format!("{} rg\n", rgb(colors.ink)));
+        }
+    }
+    c.push_str("Q\n");
+
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+            num(w + 2.0 * margin),
+            num(h + 2.0 * margin)
+        ),
+        format!("<< /Length {} >>\nstream\n{}endstream", c.len(), c),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", i + 1, body).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objects.len() + 1, xref).as_bytes());
+    Ok(pdf)
+}
+
+/// Appends a circle as four Bézier curves; `paint` is a PDF painting operator (`S`, `f` or `B`).
+fn pdf_circle(out: &mut String, cx: f64, cy: f64, r: f64, paint: &str) {
+    const K: f64 = 0.552_284_749_8;
+    let k = K * r;
+    out.push_str(&format!("{} {} m\n", num(cx + r), num(cy)));
+    out.push_str(&format!("{} {} {} {} {} {} c\n", num(cx + r), num(cy + k), num(cx + k), num(cy + r), num(cx), num(cy + r)));
+    out.push_str(&format!("{} {} {} {} {} {} c\n", num(cx - k), num(cy + r), num(cx - r), num(cy + k), num(cx - r), num(cy)));
+    out.push_str(&format!("{} {} {} {} {} {} c\n", num(cx - r), num(cy - k), num(cx - k), num(cy - r), num(cx), num(cy - r)));
+    out.push_str(&format!("{} {} {} {} {} {} c\n{paint}\n", num(cx + k), num(cy - r), num(cx + r), num(cy - k), num(cx + r), num(cy)));
+}
+
+/// IDs of every object an export draws are validated by `Construction::validate`; this helper
+/// exists so callers can report how many objects an export contains.
+pub fn drawable_count(scene: &Scene) -> usize {
+    scene.points.len() + scene.lines.len() + scene.circles.len() + scene.polygons.len()
+}
+
+#[allow(dead_code)]
+fn _assert_object_id_used(_: ObjectId) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Construction {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let top = c.add_point(Vec2::new(2.0, 3.0)).unwrap();
+        c.add_polygon(&[a, b, top]).unwrap();
+        c.add_circle_three(a, b, top).unwrap();
+        c.add_line(a, top).unwrap();
+        c.set_label(a, Some("A<&>".into())).unwrap();
+        c
+    }
+
+    #[test]
+    fn svg_escapes_labels_and_contains_every_kind() {
+        let svg = to_svg(&sample(), &ExportOptions::default()).unwrap();
+        assert!(svg.starts_with("<svg"));
+        assert!(svg.contains("A&lt;&amp;&gt;"));
+        assert!(!svg.contains("A<&>"));
+        assert!(svg.contains("<polygon") && svg.contains("<line") && svg.contains("<circle"));
+    }
+
+    #[test]
+    fn tikz_escapes_latex_and_closes_the_picture() {
+        let mut c = sample();
+        c.set_label(ObjectId(1), Some("A_1 & $x$".into())).unwrap();
+        let tikz = to_tikz(&c, &ExportOptions::default()).unwrap();
+        assert!(tikz.contains("A\\_1 \\& \\$x\\$"));
+        assert!(tikz.trim_end().ends_with("\\end{tikzpicture}"));
+        assert!(tikz.contains("circle (") && tikz.contains("-- cycle"));
+    }
+
+    #[test]
+    fn pdf_has_consistent_cross_reference_offsets() {
+        let pdf = to_pdf(&sample(), &ExportOptions::default()).unwrap();
+        let text = String::from_utf8(pdf.clone()).unwrap();
+        assert!(text.starts_with("%PDF-1.4"));
+        assert!(text.trim_end().ends_with("%%EOF"));
+        let start: usize = text
+            .rsplit("startxref\n")
+            .next()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(&text[start..start + 4], "xref");
+        // Every listed offset must point at the matching "N 0 obj".
+        let table: Vec<&str> = text[start..].lines().skip(3).take(5).collect();
+        for (i, entry) in table.iter().enumerate() {
+            let offset: usize = entry[..10].parse().unwrap();
+            assert!(text[offset..].starts_with(&format!("{} 0 obj", i + 1)));
+        }
+    }
+
+    #[test]
+    fn styles_reach_every_format() {
+        let mut c = sample();
+        let line = c.objects.iter().find(|o| matches!(o.kind, ObjectKind::Line { .. })).unwrap().id;
+        c.set_style(line, Some(Style { color: Some("#ff8800".into()), width: Some(4.0), dash: crate::Dash::Dashed, opacity: Some(0.5), point_size: None })).unwrap();
+        let svg = to_svg(&c, &ExportOptions::default()).unwrap();
+        assert!(svg.contains("stroke=\"#ff8800\"") && svg.contains("stroke-dasharray=\"20 14\"") && svg.contains("stroke-opacity=\"0.5\""));
+        let tikz = to_tikz(&c, &ExportOptions::default()).unwrap();
+        assert!(tikz.contains("dash pattern=on 8pt off 5.6pt") && tikz.contains("rgb,255:red,255;green,136;blue,0"));
+        let pdf = String::from_utf8(to_pdf(&c, &ExportOptions::default()).unwrap()).unwrap();
+        assert!(pdf.contains("] 0 d") && pdf.contains("[12 8.4] 0 d"));
+        assert!(c.set_style(line, Some(Style { color: Some("red".into()), ..Style::default() })).is_err());
+        assert!(c.set_style(line, Some(Style { width: Some(99.0), ..Style::default() })).is_err());
+    }
+
+    #[test]
+    fn universe_theme_changes_colours_only() {
+        let print = to_svg(&sample(), &ExportOptions::default()).unwrap();
+        let dark = to_svg(&sample(), &ExportOptions { theme: Theme::Universe, ..ExportOptions::default() }).unwrap();
+        assert!(print.contains("#ffffff") && dark.contains("#000000"));
+    }
+
+    #[test]
+    fn empty_construction_still_exports() {
+        let empty = Construction::new();
+        assert!(to_svg(&empty, &ExportOptions::default()).is_ok());
+        assert!(to_pdf(&empty, &ExportOptions::default()).is_ok());
+        assert!(to_tikz(&empty, &ExportOptions::default()).is_ok());
+    }
+
+    #[test]
+    fn grid_step_is_one_two_or_five_times_a_power_of_ten() {
+        assert_eq!(grid_step(10.0), 1.0);
+        assert_eq!(grid_step(20.0), 2.0);
+        assert_eq!(grid_step(50.0), 5.0);
+        assert_eq!(grid_step(0.5), 0.05);
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn arcs_sectors_and_functions_reach_every_format() {
+        let mut c = Construction::new();
+        let o = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let s = c.add_point(Vec2::new(2.0, 0.0)).unwrap();
+        let e = c.add_point(Vec2::new(0.0, 2.0)).unwrap();
+        c.add_arc(o, s, e).unwrap();
+        c.add_sector(o, e, s).unwrap();
+        c.add_function("1/x").unwrap();
+        let scene = build_scene(&c).unwrap();
+        assert_eq!(scene.paths.len(), 3);
+        assert!(scene.paths[2].runs.len() >= 2, "1/x is cut at its pole");
+        let options = ExportOptions::default();
+        assert!(to_svg(&c, &options).unwrap().contains("<polyline"));
+        assert!(to_svg(&c, &options).unwrap().contains("<polygon"));
+        assert!(to_tikz(&c, &options).unwrap().contains("-- cycle"));
+        assert!(to_pdf(&c, &options).unwrap().len() > 500);
+    }
+}

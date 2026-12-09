@@ -1,6 +1,41 @@
-import { isPointObject, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
+import { isPointObject, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
+
+/** Current circles (however defined). Set by the app whenever the construction changes, so the draw and hit-test code can stay pure per call. */
+let circleShapes: CircleGeometries = new Map();
+export function setCircleGeometries(circles: CircleGeometries): void { circleShapes = circles; }
+export interface ArcShape { center: Vec2; radius: number; start: number; sweep: number; }
+/** Arcs, sectors and semicircles; set by the app next to the circles. */
+let arcShapes: Map<number, ArcShape> = new Map();
+export function setArcGeometries(arcs: Map<number, ArcShape>): void { arcShapes = arcs; }
+/** Returns flat [x, y, x, y...] samples of a function over a world x range. Set by the app. */
+type FunctionSampler = (id: number, xMin: number, xMax: number, count: number) => Float64Array | null;
+let functionSampler: FunctionSampler | null = null;
+export function setFunctionSampler(sampler: FunctionSampler | null): void { functionSampler = sampler; }
+
+/** Screen runs of a function graph, broken at undefined values and poles. */
+function functionRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
+  const scale = WORLD_SCALE * view.zoom;
+  const xMin = (-width / 2 - view.x) / scale, xMax = (width / 2 - view.x) / scale;
+  const samples = functionSampler?.(id, xMin, xMax, Math.min(1200, Math.max(60, Math.round(width / 2)))) ?? null;
+  const runs: Vec2[][] = [];
+  if (!samples) return runs;
+  let run: Vec2[] = [];
+  for (let i = 0; i < samples.length; i += 2) {
+    const y = samples[i + 1];
+    const p = Number.isFinite(y) ? screenPoint({ x: samples[i], y }, width, height, view) : null;
+    const last = run[run.length - 1];
+    if (!p || (last && Math.abs(p.y - last.y) > height * 2)) {
+      if (run.length > 1) runs.push(run);
+      run = [];
+    }
+    if (p) run.push(p);
+  }
+  if (run.length > 1) runs.push(run);
+  return runs;
+}
+
 export interface CanvasView { x: number; y: number; zoom: number; }
 
 function screenPoint(point: Vec2, width: number, height: number, view: CanvasView): Vec2 {
@@ -21,7 +56,7 @@ export function hitTestPoint(
   let nearest: number | null = null;
   let nearestDistance = tolerance;
   for (const object of construction.objects) {
-    if (!isPointObject(object)) continue;
+    if (!isPointObject(object) || object.hidden) continue;
     const position = positions.get(object.id);
     if (!position) continue;
     const p = screenPoint(position, width, height, view);
@@ -49,6 +84,7 @@ export function hitTestCurve(
   let nearest: number | null = null;
   let nearestDistance = tolerance;
   for (const object of construction.objects) {
+    if (object.hidden) continue;
     let distance = Infinity;
     const straight = straights.get(object.id);
     if (straight) {
@@ -63,13 +99,36 @@ export function hitTestCurve(
       if (lengthSquared === 0) continue;
       const t = Math.min(straight.max, Math.max(straight.min, ((x - pa.x) * dx + (y - pa.y) * dy) / lengthSquared));
       distance = Math.hypot(x - (pa.x + dx * t), y - (pa.y + dy * t));
-    } else if (object.kind.type === 'circle') {
-      const c = positions.get(object.kind.data.center);
-      const t = positions.get(object.kind.data.through);
-      if (!c || !t) continue;
-      const pc = screenPoint(c, width, height, view);
-      const pt = screenPoint(t, width, height, view);
-      distance = Math.abs(Math.hypot(x - pc.x, y - pc.y) - Math.hypot(pt.x - pc.x, pt.y - pc.y));
+    } else if (object.kind.type === 'polygon') {
+      const ring = object.kind.data.vertices.map((id) => positions.get(id));
+      if (ring.some((corner) => !corner)) continue;
+      const screen = ring.map((corner) => screenPoint(corner!, width, height, view));
+      for (let i = 0; i < screen.length; i++) {
+        const a = screen[i], b = screen[(i + 1) % screen.length];
+        const dx = b.x - a.x, dy = b.y - a.y, lengthSquared = dx * dx + dy * dy;
+        const t = lengthSquared === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / lengthSquared));
+        distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
+      }
+    } else if (arcShapes.has(object.id)) {
+      const arc = arcShapes.get(object.id)!;
+      const pc = screenPoint(arc.center, width, height, view);
+      let angle = Math.atan2(-(y - pc.y), x - pc.x) - arc.start;
+      angle = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      if (angle <= arc.sweep) distance = Math.abs(Math.hypot(x - pc.x, y - pc.y) - arc.radius * WORLD_SCALE * view.zoom);
+      else continue;
+    } else if (object.kind.type === 'function') {
+      for (const run of functionRuns(object.id, width, height, view)) {
+        for (let i = 1; i < run.length; i++) {
+          const a = run[i - 1], b = run[i];
+          const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+          const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
+          distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
+        }
+      }
+    } else if (circleShapes.has(object.id)) {
+      const circle = circleShapes.get(object.id)!;
+      const pc = screenPoint(circle.center, width, height, view);
+      distance = Math.abs(Math.hypot(x - pc.x, y - pc.y) - circle.radius * WORLD_SCALE * view.zoom);
     } else {
       continue;
     }
@@ -81,15 +140,82 @@ export function hitTestCurve(
   return nearest;
 }
 
+export interface DisplayOptions { showGrid: boolean; showAxes: boolean; }
+/** A rubber-band guide shown while the second point of a two-click tool is still to be chosen. */
+export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Vec2; to: Vec2; }
+export interface Pulse { x: number; y: number; t0: number; }
+/** `reveals` maps an object id to the time its draw-in animation began. */
+/** An object that was just deleted, kept for a moment so it can fade out instead of vanishing. */
+export interface Ghost { t0: number; objects: GeometryObject[]; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
+/** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
+export interface Fade { t0: number; show: boolean; }
+export interface Extras {
+  hoverId: number | null; preview: Preview | null; pulses: readonly Pulse[]; reveals: ReadonlyMap<number, number>; now: number;
+  fades?: ReadonlyMap<number, Fade>; ghosts?: readonly Ghost[];
+  /** Presentation opacity multipliers (0..1) for objects the timeline controls. */
+  timeline?: ReadonlyMap<number, number>;
+}
+const NO_EXTRAS: Extras = { hoverId: null, preview: null, pulses: [], reveals: new Map(), now: 0 };
+
+/** Milliseconds a deleted object takes to fade away, and a visibility change to cross-fade. */
+export const GHOST_MS = 520;
+export const FADE_MS = 380;
+const DASH_PATTERNS: Record<DashKind, number[]> = { solid: [], dashed: [5, 3.5], dotted: [.1, 3], dash_dot: [5, 3, .1, 3] };
+const isDefaultStyle = (style?: ObjectStyle) => !style || (!style.color && style.width === undefined && (!style.dash || style.dash === 'solid') && style.opacity === undefined && style.point_size === undefined);
+const rgbOf = (style?: ObjectStyle) => {
+  const hex = style?.color;
+  return hex && /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : WHITE;
+};
+
+/** 0..1 opacity of an object right now: its own opacity times any show/hide transition. 0 means "do not draw". */
+function visibility(object: GeometryObject, extras: Extras, lit: boolean): number {
+  let alpha = object.style?.opacity ?? 1;
+  const fade = extras.fades?.get(object.id);
+  if (fade) {
+    const t = easeOut(Math.min(1, Math.max(0, (extras.now - fade.t0) / FADE_MS)));
+    alpha *= fade.show ? t : 1 - t;
+  } else if (object.hidden) {
+    alpha = lit ? .3 : 0; // a hidden object can still be peeked at while selected
+  }
+  const timeline = extras.timeline?.get(object.id);
+  return timeline === undefined ? alpha : alpha * timeline;
+}
+
+/** Milliseconds a new object takes to draw itself in. */
+export const REVEAL_MS = 1000;
+const easeOut = (t: number) => 1 - Math.pow(1 - t, 3.2);
+
+/** A pre-rendered soft white glow, stamped with drawImage: far cheaper than a gradient or shadowBlur per object. */
+let glowSprite: HTMLCanvasElement | null = null;
+function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radius: number, alpha: number): void {
+  if (!glowSprite) {
+    glowSprite = document.createElement('canvas');
+    glowSprite.width = glowSprite.height = 64;
+    const g = glowSprite.getContext('2d')!;
+    const gradient = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gradient.addColorStop(0, `rgba(${WHITE},1)`);
+    gradient.addColorStop(.25, `rgba(${WHITE},.35)`);
+    gradient.addColorStop(1, `rgba(${WHITE},0)`);
+    g.fillStyle = gradient;
+    g.fillRect(0, 0, 64, 64);
+  }
+  context.globalAlpha = alpha;
+  context.drawImage(glowSprite, x - radius, y - radius, radius * 2, radius * 2);
+  context.globalAlpha = 1;
+}
+
+const WHITE = '255,255,255';
+
 export function drawConstruction(
   canvas: HTMLCanvasElement,
   construction: Construction,
   pointPositions: PointPositions,
   straights: StraightGeometries,
   selectedId: number | null,
-  dark: boolean,
+  display: DisplayOptions,
   view: CanvasView = { x: 0, y: 0, zoom: 1 },
   highlightIds: ReadonlySet<number> = new Set(),
+  extras: Extras = NO_EXTRAS,
 ): void {
   const rect = canvas.getBoundingClientRect();
   if (rect.width < 1 || rect.height < 1) return;
@@ -102,7 +228,7 @@ export function drawConstruction(
     canvas.height = pixelHeight;
   }
 
-  const context = canvas.getContext('2d', { alpha: false });
+  const context = canvas.getContext('2d');
   if (!context) return;
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -111,70 +237,110 @@ export function drawConstruction(
   const cx = width / 2 + view.x;
   const cy = height / 2 + view.y;
   const scale = WORLD_SCALE * view.zoom;
-  const background = dark ? '#080e1d' : '#f7f8fc';
-  const grid = dark ? 'rgba(117,139,190,.17)' : '#e8eaf1';
-  const axis = dark ? '#53658d' : '#c4c9d6';
-  const pointFill = dark ? '#c3aaff' : '#7664c8';
-  const lineColor = dark ? '#83def5' : '#5b91b8';
-  const label = dark ? '#d5e2ff' : '#667085';
 
+  // Transparent: the cosmos canvas behind provides the black sky and the stars.
   context.clearRect(0, 0, width, height);
-  context.fillStyle = background;
-  context.fillRect(0, 0, width, height);
 
-  if (dark) {
-    const nebula = context.createRadialGradient(width * .52, height * .46, 0, width * .52, height * .46, Math.max(width, height) * .72);
-    nebula.addColorStop(0, 'rgba(82,76,158,.13)');
-    nebula.addColorStop(.55, 'rgba(32,103,145,.045)');
-    nebula.addColorStop(1, 'rgba(8,14,29,0)');
-    context.fillStyle = nebula;
-    context.fillRect(0, 0, width, height);
-    // Deterministic star points: stable between redraws and independent of geometry.
-    for (let i = 0; i < 82; i++) {
-      const x = ((i * 127.1 + 31) % 997) / 997 * width;
-      const y = ((i * 311.7 + 17) % 991) / 991 * height;
-      const radius = i % 11 === 0 ? 1.15 : (i % 3 === 0 ? .72 : .42);
+  if (display.showGrid) {
+    context.beginPath();
+    context.strokeStyle = `rgba(${WHITE},.07)`;
+    context.lineWidth = 1;
+    const firstX = ((cx % scale) + scale) % scale;
+    const firstY = ((cy % scale) + scale) % scale;
+    for (let x = firstX; x <= width; x += scale) { context.moveTo(Math.round(x) + .5, 0); context.lineTo(Math.round(x) + .5, height); }
+    for (let y = firstY; y <= height; y += scale) { context.moveTo(0, Math.round(y) + .5); context.lineTo(width, Math.round(y) + .5); }
+    context.stroke();
+  }
+
+  if (display.showAxes) {
+    context.beginPath();
+    context.strokeStyle = `rgba(${WHITE},.3)`;
+    context.lineWidth = 1.2;
+    context.moveTo(0, cy);
+    context.lineTo(width, cy);
+    context.moveTo(cx, 0);
+    context.lineTo(cx, height);
+    context.stroke();
+  }
+
+  // Curves first so points always sit on top of them.
+  const margin = 40;
+  const lit = (id: number) => selectedId === id || highlightIds.has(id) || extras.hoverId === id;
+  const maps: SceneMaps = { positions: pointPositions, straights, circles: circleShapes };
+  // Ordinary curves share one path and three strokes, however many there are; only highlighted,
+  // styled, fading or still-animating curves are drawn one by one. That keeps thousands of objects cheap.
+  const special: GeometryObject[] = [];
+  context.beginPath();
+  for (const object of construction.objects) {
+    if (isPointObject(object)) continue;
+    const fading = extras.fades?.has(object.id);
+    if (object.hidden && !fading && !lit(object.id)) continue;
+    if (lit(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || !isDefaultStyle(object.style)) special.push(object);
+    else traceCurve(context, maps, object, width, height, view, 1, null);
+  }
+  glowStroke(context, false);
+  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  if (extras.preview) drawPreview(context, extras.preview, width, height, view);
+  for (const object of construction.objects) {
+    if (!isPointObject(object)) continue;
+    const alpha = visibility(object, extras, lit(object.id));
+    if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha);
+  }
+  drawGhosts(context, extras, width, height, view, margin);
+  drawPulses(context, extras.pulses, extras.now, width, height, view);
+
+  drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
+}
+
+interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
+
+/** Draws one curve or polygon with its own style, opacity and (for new objects) draw-in progress. */
+function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
+  if (alpha <= .003) return;
+  const tips: number[] = [];
+  context.save();
+  context.globalAlpha = Math.min(1, alpha);
+  if (object.kind.type === 'polygon' || object.kind.type === 'sector') {
+    // The fill blooms in once the outline has been drawn.
+    const bloom = progress >= 1 ? 1 : Math.max(0, (progress - .55) / .45);
+    if (bloom > 0) {
       context.beginPath();
-      context.arc(x, y, radius, 0, Math.PI * 2);
-      context.fillStyle = i % 7 === 0 ? 'rgba(145,224,255,.72)' : 'rgba(205,211,255,.48)';
+      traceCurve(context, maps, object, width, height, view, 1, null);
+      context.fillStyle = `rgba(${rgbOf(object.style)},${.07 * bloom})`;
       context.fill();
     }
   }
-
   context.beginPath();
-  context.strokeStyle = grid;
-  context.lineWidth = 1;
-  const firstX = ((cx % scale) + scale) % scale;
-  const firstY = ((cy % scale) + scale) % scale;
-  for (let x = firstX; x <= width; x += scale) {
-    context.moveTo(x, 0);
-    context.lineTo(x, height);
-  }
-  for (let y = firstY; y <= height; y += scale) {
-    context.moveTo(0, y);
-    context.lineTo(width, y);
-  }
-  context.stroke();
+  traceCurve(context, maps, object, width, height, view, progress, tips);
+  glowStroke(context, emphasised, object.style);
+  for (let i = 0; i < tips.length; i += 2) stampGlow(context, tips[i], tips[i + 1], 16, 1);
+  context.restore();
+}
 
-  context.beginPath();
-  context.strokeStyle = axis;
-  context.lineWidth = 1.2;
-  context.moveTo(0, cy);
-  context.lineTo(width, cy);
-  context.moveTo(cx, 0);
-  context.lineTo(cx, height);
-  context.stroke();
-
-  for (const object of construction.objects) {
-    drawObject(context, pointPositions, straights, object, width, height, selectedId === object.id || highlightIds.has(object.id) ? object.id : null, view, {
-      pointFill,
-      lineColor,
-      label,
-      dark,
-    });
+/** Fades out the objects that were just deleted. */
+function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: number, height: number, view: CanvasView, margin: number): void {
+  for (const ghost of extras.ghosts ?? []) {
+    const t = Math.min(1, Math.max(0, (extras.now - ghost.t0) / GHOST_MS));
+    if (t >= 1) continue;
+    const alpha = (1 - easeOut(t)) * .9;
+    const maps: SceneMaps = { positions: ghost.positions, straights: ghost.straights, circles: ghost.circles };
+    for (const object of ghost.objects) {
+      if (isPointObject(object)) {
+        // Points exhale a ring as they go.
+        const position = ghost.positions.get(object.id);
+        if (!position) continue;
+        drawPoint(context, ghost.positions, object, width, height, false, view, margin, alpha);
+        const p = screenPoint(position, width, height, view);
+        context.beginPath();
+        context.arc(p.x, p.y, 6 + 26 * easeOut(t), 0, Math.PI * 2);
+        context.strokeStyle = `rgba(${WHITE},${.5 * (1 - t)})`;
+        context.lineWidth = 1;
+        context.stroke();
+      } else {
+        drawCurve(context, maps, object, width, height, view, 1, false, alpha);
+      }
+    }
   }
-
-  drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view, dark);
 }
 
 /** Rings the defining points of a selected line, circle or derived object. */
@@ -186,107 +352,239 @@ function drawSelectionHandles(
   width: number,
   height: number,
   view: CanvasView,
-  dark: boolean,
 ): void {
   const selected = construction.objects.find((object) => object.id === selectedId);
   if (!selected || isPointObject(selected)) return;
   const pointIds = new Set(construction.objects.filter(isPointObject).map((object) => object.id));
   context.save();
-  context.strokeStyle = dark ? 'rgba(185,168,255,.85)' : 'rgba(118,100,200,.75)';
-  context.lineWidth = 1.4;
+  context.strokeStyle = `rgba(${WHITE},.85)`;
+  context.lineWidth = 1.2;
   context.setLineDash([3, 3]);
   for (const [key, value] of Object.entries(selected.kind.data as Record<string, unknown>)) {
-    if (key === 'index' || typeof value !== 'number' || !pointIds.has(value)) continue;
-    const position = pointPositions.get(value);
-    if (!position) continue;
-    const p = screenPoint(position, width, height, view);
-    context.beginPath();
-    context.arc(p.x, p.y, 9, 0, Math.PI * 2);
-    context.stroke();
+    if (key === 'index') continue;
+    for (const id of Array.isArray(value) ? value : [value]) {
+      if (typeof id !== 'number' || !pointIds.has(id)) continue;
+      const position = pointPositions.get(id);
+      if (!position) continue;
+      const p = screenPoint(position, width, height, view);
+      context.beginPath();
+      context.arc(p.x, p.y, 10, 0, Math.PI * 2);
+      context.stroke();
+    }
   }
   context.restore();
 }
 
-function drawObject(
+/** A white stroke with a soft halo: a wide faint pass under a crisp one. */
+function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, style?: ObjectStyle): void {
+  context.lineCap = 'round';
+  const rgb = rgbOf(style);
+  const core = style?.width ?? (emphasised ? 2.4 : 1.7);
+  const pattern = DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(core, 1.2));
+  context.setLineDash(pattern);
+  // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.
+  context.strokeStyle = `rgba(${rgb},${emphasised ? .07 : .045})`;
+  context.lineWidth = core * (emphasised ? 6.2 : 5.9);
+  context.stroke();
+  context.strokeStyle = `rgba(${rgb},${emphasised ? .17 : .1})`;
+  context.lineWidth = core * (emphasised ? 2.9 : 2.9);
+  context.stroke();
+  context.strokeStyle = `rgba(${rgb},${emphasised ? 1 : .9})`;
+  context.lineWidth = core;
+  context.stroke();
+  context.setLineDash([]);
+}
+
+/** Draw-in progress (0..1, eased) of an object, or 1 when it is not animating. */
+function revealProgress(extras: Extras, id: number): number {
+  const start = extras.reveals.get(id);
+  if (start === undefined) return 1;
+  return easeOut(Math.min(1, Math.max(0, (extras.now - start) / REVEAL_MS)));
+}
+
+function drawPoint(
   context: CanvasRenderingContext2D,
   pointPositions: PointPositions,
-  straights: StraightGeometries,
   object: GeometryObject,
   width: number,
   height: number,
-  selectedId: number | null,
+  emphasised: boolean,
   view: CanvasView,
-  colors: { pointFill: string; lineColor: string; label: string; dark: boolean },
+  margin: number,
+  alpha = 1,
+): void {
+  const position = pointPositions.get(object.id);
+  if (!position) return; // A derived point with no current solution is not drawn.
+  const p = screenPoint(position, width, height, view);
+  if (p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin) return; // off-screen
+  const derived = object.kind.type !== 'point';
+
+  const rgb = rgbOf(object.style);
+  const size = object.style?.point_size ?? (derived ? 3.4 : 4.4);
+  context.save();
+  context.globalAlpha = Math.min(1, alpha);
+  stampGlow(context, p.x, p.y, (emphasised ? 26 : 17) * Math.max(.6, size / 4.4), emphasised ? .85 : .6);
+  context.beginPath();
+  context.arc(p.x, p.y, size, 0, Math.PI * 2);
+  context.fillStyle = `rgb(${rgb})`;
+  context.fill();
+
+  if (derived || emphasised) {
+    context.beginPath();
+    context.arc(p.x, p.y, emphasised ? 9 : 6.5, 0, Math.PI * 2);
+    context.strokeStyle = `rgba(${WHITE},${emphasised ? .85 : .5})`;
+    context.lineWidth = 1;
+    context.stroke();
+  }
+
+  context.fillStyle = `rgba(${WHITE},.62)`;
+  context.font = '11px system-ui, sans-serif';
+  context.fillText(object.label ?? `P${object.id}`, p.x + 10, p.y - 10);
+  context.restore();
+}
+
+/** Adds a curve to the current path (no stroking). `tips` receives the growing ends of an animating curve. */
+function traceCurve(
+  context: CanvasRenderingContext2D,
+  maps: SceneMaps,
+  object: GeometryObject,
+  width: number,
+  height: number,
+  view: CanvasView,
+  progress: number,
+  tips: number[] | null,
 ): void {
   const cx = width / 2 + view.x;
   const cy = height / 2 + view.y;
   const scale = WORLD_SCALE * view.zoom;
-  context.save();
+  const animating = progress < 1;
 
-  if (isPointObject(object)) {
-    const position = pointPositions.get(object.id);
-    if (!position) {
-      context.restore();
-      return; // A derived point with no current solution is not drawn.
-    }
-    const derived = object.kind.type !== 'point';
-    const p = screenPoint(position, width, height, view);
-    if (object.id === selectedId) {
-      context.beginPath();
-      context.arc(p.x, p.y, 11, 0, Math.PI * 2);
-      context.fillStyle = colors.dark ? 'rgba(185,168,255,.18)' : 'rgba(118,100,200,.13)';
-      context.fill();
-      context.strokeStyle = colors.dark ? 'rgba(185,168,255,.72)' : 'rgba(118,100,200,.55)';
-      context.lineWidth = 1;
-      context.stroke();
-    }
-    context.beginPath();
-    context.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-    context.fillStyle = derived ? colors.lineColor : colors.pointFill;
-    context.fill();
-    context.strokeStyle = colors.dark ? '#101a31' : '#ffffff';
-    context.lineWidth = 1.8;
-    context.stroke();
-    context.fillStyle = colors.label;
-    context.font = '11px system-ui, sans-serif';
-    context.fillText(`P${object.id}`, p.x + 9, p.y - 9);
-    context.restore();
-    return;
-  }
-
-  const straight = straights.get(object.id);
+  const { positions: pointPositions } = maps;
+  const straight = maps.straights.get(object.id);
   if (straight) {
     const dx = straight.direction.x * scale;
     const dy = -straight.direction.y * scale;
     const length = Math.hypot(dx, dy);
-    if (length > Number.EPSILON) {
-      const ax = cx + straight.origin.x * scale;
-      const ay = cy - straight.origin.y * scale;
-      // Unbounded ends are clipped well outside the canvas.
-      const extent = (Math.hypot(width, height) * 1.5) / length;
-      const t0 = Math.max(straight.min, -extent);
-      const t1 = Math.min(straight.max, extent);
-      context.beginPath();
-      context.moveTo(ax + dx * t0, ay + dy * t0);
-      context.lineTo(ax + dx * t1, ay + dy * t1);
-      context.strokeStyle = colors.lineColor;
-      context.lineWidth = object.id === selectedId ? 2.6 : 1.9;
-      context.shadowColor = colors.dark ? 'rgba(143,199,232,.18)' : 'rgba(91,145,184,.14)';
-      context.shadowBlur = 5;
-      context.stroke();
+    if (length <= Number.EPSILON) return;
+    const ax = cx + straight.origin.x * scale;
+    const ay = cy - straight.origin.y * scale;
+    // Unbounded ends are clipped well outside the canvas.
+    const extent = (Math.hypot(width, height) * 1.5) / length;
+    const t0 = Math.max(straight.min, -extent);
+    const t1 = Math.min(straight.max, extent);
+    // Segments and rays grow from the first point toward the second; a line grows out of
+    // the span between its two points toward both ends.
+    const bothWays = !Number.isFinite(straight.min) && !Number.isFinite(straight.max);
+    const lo = animating && bothWays ? t0 * progress : t0;
+    const hi = animating ? (bothWays ? 1 + (t1 - 1) * progress : t0 + (t1 - t0) * progress) : t1;
+    const x0 = ax + dx * lo;
+    const y0 = ay + dy * lo;
+    const x1 = ax + dx * hi;
+    const y1 = ay + dy * hi;
+    // Cull strokes that lie wholly beyond one edge of the viewport.
+    if ((x0 < -12 && x1 < -12) || (y0 < -12 && y1 < -12) || (x0 > width + 12 && x1 > width + 12) || (y0 > height + 12 && y1 > height + 12)) return;
+    context.moveTo(x0, y0);
+    context.lineTo(x1, y1);
+    if (animating && tips) { tips.push(x1, y1); if (bothWays) tips.push(x0, y0); }
+  } else if (object.kind.type === 'polygon') {
+    const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
+    if (corners.some((corner) => !corner)) return;
+    const screen = corners.map((corner) => screenPoint(corner!, width, height, view));
+    if (!animating) {
+      screen.forEach((p, index) => { if (index === 0) context.moveTo(p.x, p.y); else context.lineTo(p.x, p.y); });
+      context.closePath();
+    } else {
+      // The outline is drawn edge by edge around the perimeter, ending where it started.
+      const ring = [...screen, screen[0]];
+      const lengths = ring.slice(1).map((p, i) => Math.hypot(p.x - ring[i].x, p.y - ring[i].y));
+      let left = lengths.reduce((a, b) => a + b, 0) * Math.min(1, progress / .55);
+      context.moveTo(ring[0].x, ring[0].y);
+      let tip = ring[0];
+      for (let i = 0; i < lengths.length && left > 0; i++) {
+        const k = lengths[i] === 0 ? 1 : Math.min(1, left / lengths[i]);
+        tip = { x: ring[i].x + (ring[i + 1].x - ring[i].x) * k, y: ring[i].y + (ring[i + 1].y - ring[i].y) * k };
+        context.lineTo(tip.x, tip.y);
+        left -= lengths[i];
+      }
+      if (tips && progress < .55) tips.push(tip.x, tip.y);
     }
-  } else if (object.kind.type === 'circle') {
-    const center = pointPositions.get(object.kind.data.center) ?? null;
-    const through = pointPositions.get(object.kind.data.through) ?? null;
-    if (center && through) {
-      const c = screenPoint(center, width, height, view);
-      const radius = Math.hypot(center.x - through.x, center.y - through.y) * scale;
+  } else if (arcShapes.has(object.id)) {
+    const arc = arcShapes.get(object.id)!;
+    const c = screenPoint(arc.center, width, height, view);
+    const radius = arc.radius * scale;
+    if (c.x + radius < 0 || c.y + radius < 0 || c.x - radius > width || c.y - radius > height) return;
+    const sweep = arc.sweep * (animating ? progress : 1);
+    const sector = object.kind.type === 'sector';
+    if (sector) context.moveTo(c.x, c.y);
+    else context.moveTo(c.x + Math.cos(arc.start) * radius, c.y - Math.sin(arc.start) * radius);
+    // Screen y points down, so world-anticlockwise is canvas-anticlockwise with negated angles.
+    context.arc(c.x, c.y, radius, -arc.start, -(arc.start + sweep), true);
+    if (sector && !animating) context.closePath();
+    if (animating && tips) tips.push(c.x + Math.cos(arc.start + sweep) * radius, c.y - Math.sin(arc.start + sweep) * radius);
+  } else if (object.kind.type === 'function') {
+    for (const run of functionRuns(object.id, width, height, view)) {
+      const shown = animating ? Math.max(2, Math.floor(run.length * progress)) : run.length;
+      context.moveTo(run[0].x, run[0].y);
+      for (let i = 1; i < shown; i++) context.lineTo(run[i].x, run[i].y);
+      if (animating && tips) tips.push(run[shown - 1].x, run[shown - 1].y);
+    }
+  } else if (maps.circles.has(object.id)) {
+    const circle = maps.circles.get(object.id)!;
+    const c = screenPoint(circle.center, width, height, view);
+    const radius = circle.radius * scale;
+    // Entirely off-screen circles are skipped.
+    if (c.x + radius < 0 || c.y + radius < 0 || c.x - radius > width || c.y - radius > height) return;
+    const through = object.kind.type === 'circle' ? pointPositions.get(object.kind.data.through) : undefined;
+    const t = through ? screenPoint(through, width, height, view) : { x: c.x + radius, y: c.y };
+    const start = Math.atan2(t.y - c.y, t.x - c.x);
+    const sweep = Math.PI * 2 * progress;
+    context.moveTo(c.x + Math.cos(start) * radius, c.y + Math.sin(start) * radius); // no stray connecting line
+    context.arc(c.x, c.y, radius, start, start + (animating ? sweep : Math.PI * 2));
+    if (animating && tips) tips.push(c.x + Math.cos(start + sweep) * radius, c.y + Math.sin(start + sweep) * radius);
+  }
+}
+
+function drawPreview(context: CanvasRenderingContext2D, preview: Preview, width: number, height: number, view: CanvasView): void {
+  const a = screenPoint(preview.from, width, height, view);
+  const b = screenPoint(preview.to, width, height, view);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 2) return;
+  context.save();
+  context.setLineDash([6, 6]);
+  context.lineCap = 'round';
+  context.lineWidth = 1.4;
+  context.strokeStyle = `rgba(${WHITE},.6)`;
+  context.beginPath();
+  if (preview.kind === 'circle') {
+    context.arc(a.x, a.y, length, 0, Math.PI * 2);
+  } else {
+    const far = (Math.hypot(width, height) * 2) / length;
+    const t0 = preview.kind === 'line' ? -far : 0;
+    const t1 = preview.kind === 'segment' ? 1 : far;
+    context.moveTo(a.x + dx * t0, a.y + dy * t0);
+    context.lineTo(a.x + dx * t1, a.y + dy * t1);
+  }
+  context.stroke();
+  context.restore();
+}
+
+/** Expanding rings that mark where something was just created. */
+function drawPulses(context: CanvasRenderingContext2D, pulses: readonly Pulse[], now: number, width: number, height: number, view: CanvasView): void {
+  if (!pulses.length) return;
+  context.save();
+  for (const pulse of pulses) {
+    const p = screenPoint(pulse, width, height, view);
+    for (const delay of [0, .18]) {
+      const age = (now - pulse.t0) / 1000 - delay;
+      if (age <= 0 || age >= .9) continue;
+      const t = age / .9;
+      const eased = 1 - Math.pow(1 - t, 4);
       context.beginPath();
-      context.arc(c.x, c.y, radius, 0, Math.PI * 2);
-      context.strokeStyle = colors.pointFill;
-      context.lineWidth = object.id === selectedId ? 2.6 : 1.9;
-      context.shadowColor = colors.dark ? 'rgba(185,168,255,.2)' : 'rgba(118,100,200,.14)';
-      context.shadowBlur = 5;
+      context.arc(p.x, p.y, 5 + 46 * eased, 0, Math.PI * 2);
+      context.strokeStyle = `rgba(${WHITE},${.75 * (1 - t)})`;
+      context.lineWidth = 0.6 + 1.6 * (1 - t);
       context.stroke();
     }
   }

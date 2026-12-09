@@ -9,3 +9,6 @@
 .DS_Store
 Thumbs.db
 *.pnm.tmp
+
+# Local GeoGebra samples for manual import testing (not redistributed)
+geogebra-test/

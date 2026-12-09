@@ -2,19 +2,37 @@
 //!
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
+pub mod constraints;
+pub mod expr;
+pub mod export;
 pub mod history;
+pub mod metadata;
+pub mod style;
+pub mod timeline;
 
+pub use constraints::{Constraint, SolveReport, SolveStatus};
 pub use history::History;
+pub use style::{Dash, Style};
+pub use metadata::{ImportSource, Metadata, SkippedItem};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::fmt;
 
-pub const PROJECT_FORMAT_VERSION: u32 = 1;
+/// Current native schema. Version 1 documents are migrated on load (see `Construction::from_json`).
+pub const PROJECT_FORMAT_VERSION: u32 = 2;
+/// Longest label accepted on an object.
+pub const MAX_LABEL_CHARS: usize = 64;
 pub const MAX_PROJECT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_OBJECTS: usize = 100_000;
 pub const MAX_ABS_COORDINATE: f64 = 1_000_000_000.0;
+/// Most vertices in one polygon.
+pub const MAX_POLYGON_VERTICES: usize = 1_000;
+/// Largest angle (degrees) or scale factor accepted by transformations.
+pub const MAX_TRANSFORM_PARAMETER: f64 = 1_000_000.0;
+/// Most steps in a presentation timeline.
+pub const MAX_TIMELINE_STEPS: usize = 2_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,6 +122,19 @@ impl fmt::Display for ObjectId {
 pub struct GeometryObject {
     pub id: ObjectId,
     pub kind: ObjectKind,
+    /// Optional display name (for example `A` from an imported file). When absent, `P<id>` style names are used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Hidden objects stay in the construction (and keep working as parents) but are not drawn or exported.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    /// Appearance overrides; `None` uses the theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<Style>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,6 +191,96 @@ pub enum ObjectKind {
         second: ObjectId,
         index: u8,
     },
+    /// Line through the midpoint of `a`-`b`, perpendicular to it.
+    PerpendicularBisector {
+        a: ObjectId,
+        b: ObjectId,
+    },
+    /// Line bisecting the angle `a`-`vertex`-`b`.
+    AngleBisector {
+        a: ObjectId,
+        vertex: ObjectId,
+        b: ObjectId,
+    },
+    /// Circle through three non-collinear points.
+    CircleThroughThree {
+        a: ObjectId,
+        b: ObjectId,
+        c: ObjectId,
+    },
+    /// A point constrained to a line, segment, ray or circle. `parameter` is the distance factor
+    /// along a straight object (`origin + t * direction`) or the angle in radians on a circle.
+    PointOn {
+        curve: ObjectId,
+        parameter: f64,
+    },
+    /// Circular arc around `center`, anticlockwise from the direction of `start` to that of `end`.
+    Arc {
+        center: ObjectId,
+        start: ObjectId,
+        end: ObjectId,
+    },
+    /// Like [`ObjectKind::Arc`] but drawn as a filled sector with its two radii.
+    Sector {
+        center: ObjectId,
+        start: ObjectId,
+        end: ObjectId,
+    },
+    /// Half circle on the diameter `a`-`b`, on the left of the direction `a` to `b`... (above `ab` when
+    /// `a` is left of `b`): the arc runs anticlockwise from `b` to `a`.
+    Semicircle {
+        a: ObjectId,
+        b: ObjectId,
+    },
+    /// Graph of `y = f(x)`; see [`expr`] for the language.
+    Function {
+        expression: String,
+    },
+    /// Circle around `center` whose radius is the distance `a`-`b` (the compass).
+    CircleCompass {
+        center: ObjectId,
+        a: ObjectId,
+        b: ObjectId,
+    },
+    /// Circle with a fixed `radius` around `center`.
+    CircleRadius {
+        center: ObjectId,
+        radius: f64,
+    },
+    /// Line through `point` touching `circle`. `index` (0 or 1) picks one of the two tangents
+    /// (0 is the one on the left looking from `point` to the centre... see `tangent_point`).
+    Tangent {
+        point: ObjectId,
+        circle: ObjectId,
+        index: u8,
+    },
+    /// Closed polygon through at least three points, in order.
+    Polygon {
+        vertices: Vec<ObjectId>,
+    },
+    /// Mirror image of `point` in the straight object `mirror`.
+    Reflect {
+        point: ObjectId,
+        mirror: ObjectId,
+    },
+    /// `point` rotated anticlockwise by `degrees` about `center`.
+    Rotate {
+        point: ObjectId,
+        center: ObjectId,
+        degrees: f64,
+    },
+    /// `point` moved by the vector `from` -> `to`.
+    Translate {
+        point: ObjectId,
+        from: ObjectId,
+        to: ObjectId,
+    },
+    /// `point` scaled by `factor` about `center`.
+    Dilate {
+        point: ObjectId,
+        center: ObjectId,
+        factor: f64,
+    },
 }
 
 impl ObjectKind {
@@ -175,12 +296,28 @@ impl ObjectKind {
                 vec![*through, *reference]
             }
             Self::Intersection { first, second, .. } => vec![*first, *second],
+            Self::PerpendicularBisector { a, b } => vec![*a, *b],
+            Self::AngleBisector { a, vertex, b } => vec![*a, *vertex, *b],
+            Self::CircleThroughThree { a, b, c } => vec![*a, *b, *c],
+            Self::Polygon { vertices } => vertices.clone(),
+            Self::PointOn { curve, .. } => vec![*curve],
+            Self::Arc { center, start, end } | Self::Sector { center, start, end } => vec![*center, *start, *end],
+            Self::Semicircle { a, b } => vec![*a, *b],
+            Self::Function { .. } => Vec::new(),
+            Self::CircleRadius { center, .. } => vec![*center],
+            Self::CircleCompass { center, a, b } => vec![*center, *a, *b],
+            Self::Tangent { point, circle, .. } => vec![*point, *circle],
+            Self::Reflect { point, mirror } => vec![*point, *mirror],
+            Self::Rotate { point, center, .. } | Self::Dilate { point, center, .. } => {
+                vec![*point, *center]
+            }
+            Self::Translate { point, from, to } => vec![*point, *from, *to],
         }
     }
 
     /// True for lines, segments, rays, derived lines and circles.
     pub fn is_curve(&self) -> bool {
-        self.is_straight() || matches!(self, Self::Circle { .. })
+        self.is_straight() || self.is_circle()
     }
 
     /// True for objects with a direction: lines, segments, rays and derived lines.
@@ -192,14 +329,29 @@ impl ObjectKind {
                 | Self::Ray { .. }
                 | Self::Perpendicular { .. }
                 | Self::Parallel { .. }
+                | Self::PerpendicularBisector { .. }
+                | Self::AngleBisector { .. }
+                | Self::Tangent { .. }
         )
+    }
+
+    /// True for circles however they are defined.
+    pub fn is_circle(&self) -> bool {
+        matches!(self, Self::Circle { .. } | Self::CircleThroughThree { .. } | Self::CircleRadius { .. } | Self::CircleCompass { .. })
     }
 
     /// True for objects that are points (free or derived).
     pub fn is_point(&self) -> bool {
         matches!(
             self,
-            Self::Point { .. } | Self::Midpoint { .. } | Self::Intersection { .. }
+            Self::Point { .. }
+                | Self::Midpoint { .. }
+                | Self::Intersection { .. }
+                | Self::Reflect { .. }
+                | Self::Rotate { .. }
+                | Self::Translate { .. }
+                | Self::Dilate { .. }
+                | Self::PointOn { .. }
         )
     }
 }
@@ -407,7 +559,14 @@ fn intersect_curves(first: Curve, second: Curve, index: u8) -> Option<Vec2> {
 pub struct Construction {
     pub schema_version: u32,
     pub next_id: u32,
+    #[serde(default)]
+    pub metadata: Metadata,
     pub objects: Vec<GeometryObject>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<Constraint>,
+    /// Optional presentation steps; see [`timeline`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<timeline::Step>,
 }
 
 impl Default for Construction {
@@ -429,6 +588,8 @@ pub enum GeometryError {
     NoIntersection,
     InvalidIntersectionIndex,
     IdenticalPoints,
+    /// The defining points are collinear, coincident or otherwise cannot define the object.
+    DegenerateDefinition,
     UnsupportedFormatVersion(u32),
     InvalidProject(String),
     Serialization(String),
@@ -454,6 +615,9 @@ impl fmt::Display for GeometryError {
             Self::NoIntersection => write!(f, "these objects do not intersect"),
             Self::InvalidIntersectionIndex => write!(f, "intersection index must be 0 or 1"),
             Self::IdenticalPoints => write!(f, "choose two different points"),
+            Self::DegenerateDefinition => {
+                write!(f, "these objects cannot define a valid result (collinear or coincident)")
+            }
             Self::UnsupportedFormatVersion(version) => {
                 write!(f, "project format version {version} is not supported")
             }
@@ -470,7 +634,10 @@ impl Construction {
         Self {
             schema_version: PROJECT_FORMAT_VERSION,
             next_id: 1,
+            metadata: Metadata::default(),
             objects: Vec::new(),
+            constraints: Vec::new(),
+            timeline: Vec::new(),
         }
     }
 
@@ -494,6 +661,9 @@ impl Construction {
         self.objects.push(GeometryObject {
             id,
             kind: ObjectKind::Point { position },
+            label: None,
+            hidden: false,
+            style: None,
         });
         Ok(id)
     }
@@ -550,8 +720,354 @@ impl Construction {
         self.objects.push(GeometryObject {
             id,
             kind: ObjectKind::Midpoint { a, b },
+            label: None,
+            hidden: false,
+            style: None,
         });
         Ok(id)
+    }
+
+    /// Line through the midpoint of `a`-`b`, perpendicular to it.
+    pub fn add_perpendicular_bisector(
+        &mut self,
+        a: ObjectId,
+        b: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.add_two_point_object(a, b, ObjectKind::PerpendicularBisector { a, b })
+    }
+
+    /// Line bisecting the angle `a`-`vertex`-`b`.
+    pub fn add_angle_bisector(
+        &mut self,
+        a: ObjectId,
+        vertex: ObjectId,
+        b: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        let (pa, pv, pb) = (
+            self.defined_point(a)?,
+            self.defined_point(vertex)?,
+            self.defined_point(b)?,
+        );
+        ensure_distinct(&[a, vertex, b])?;
+        angle_bisector_direction(pa, pv, pb).ok_or(GeometryError::DegenerateDefinition)?;
+        self.push_object(ObjectKind::AngleBisector { a, vertex, b })
+    }
+
+    /// Circle through three points that are not on one line.
+    pub fn add_circle_three(
+        &mut self,
+        a: ObjectId,
+        b: ObjectId,
+        c: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        let (pa, pb, pc) = (
+            self.defined_point(a)?,
+            self.defined_point(b)?,
+            self.defined_point(c)?,
+        );
+        ensure_distinct(&[a, b, c])?;
+        circumcircle(pa, pb, pc).ok_or(GeometryError::DegenerateDefinition)?;
+        self.push_object(ObjectKind::CircleThroughThree { a, b, c })
+    }
+
+    /// Closed polygon through the given points, in order.
+    pub fn add_polygon(&mut self, vertices: &[ObjectId]) -> Result<ObjectId, GeometryError> {
+        if vertices.len() < 3 || vertices.len() > MAX_POLYGON_VERTICES {
+            return Err(GeometryError::InvalidProject(format!(
+                "a polygon needs between 3 and {MAX_POLYGON_VERTICES} vertices"
+            )));
+        }
+        for vertex in vertices {
+            self.defined_point(*vertex)?;
+        }
+        ensure_distinct(vertices)?;
+        self.push_object(ObjectKind::Polygon {
+            vertices: vertices.to_vec(),
+        })
+    }
+
+    /// Mirror image of a point in a line, segment or ray (treated as a full line).
+    pub fn add_reflection(
+        &mut self,
+        point: ObjectId,
+        mirror: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.defined_point(point)?;
+        let object = self
+            .get(mirror)
+            .ok_or(GeometryError::UnknownObject(mirror))?;
+        if !object.kind.is_straight() {
+            return Err(GeometryError::ExpectedStraight(mirror));
+        }
+        self.curve(mirror, &self.positions())?;
+        self.push_derived_point(ObjectKind::Reflect { point, mirror })
+    }
+
+    /// Point rotated anticlockwise by `degrees` about `center`.
+    pub fn add_rotation(
+        &mut self,
+        point: ObjectId,
+        center: ObjectId,
+        degrees: f64,
+    ) -> Result<ObjectId, GeometryError> {
+        self.defined_point(point)?;
+        self.defined_point(center)?;
+        if !degrees.is_finite() || degrees.abs() > MAX_TRANSFORM_PARAMETER {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        self.push_derived_point(ObjectKind::Rotate {
+            point,
+            center,
+            degrees,
+        })
+    }
+
+    /// Point moved by the vector from `from` to `to`.
+    pub fn add_translation(
+        &mut self,
+        point: ObjectId,
+        from: ObjectId,
+        to: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.defined_point(point)?;
+        self.defined_point(from)?;
+        self.defined_point(to)?;
+        if from == to {
+            return Err(GeometryError::IdenticalPoints);
+        }
+        self.push_derived_point(ObjectKind::Translate { point, from, to })
+    }
+
+    /// Point scaled by `factor` about `center`.
+    pub fn add_dilation(
+        &mut self,
+        point: ObjectId,
+        center: ObjectId,
+        factor: f64,
+    ) -> Result<ObjectId, GeometryError> {
+        self.defined_point(point)?;
+        self.defined_point(center)?;
+        if !factor.is_finite() || factor.abs() > MAX_TRANSFORM_PARAMETER {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        self.push_derived_point(ObjectKind::Dilate {
+            point,
+            center,
+            factor,
+        })
+    }
+
+    /// A point on a line, segment, ray or circle, at the spot nearest to `near`.
+    pub fn add_point_on(&mut self, curve: ObjectId, near: Vec2) -> Result<ObjectId, GeometryError> {
+        if !near.is_valid() {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        let positions = self.positions();
+        let shape = self.curve(curve, &positions)?;
+        let parameter = project_parameter(shape, near).ok_or(GeometryError::DegenerateDefinition)?;
+        self.push_derived_point(ObjectKind::PointOn { curve, parameter })
+    }
+
+    pub fn add_arc(&mut self, center: ObjectId, start: ObjectId, end: ObjectId) -> Result<ObjectId, GeometryError> {
+        self.check_arc_points(center, start, end)?;
+        self.push_object(ObjectKind::Arc { center, start, end })
+    }
+
+    pub fn add_sector(&mut self, center: ObjectId, start: ObjectId, end: ObjectId) -> Result<ObjectId, GeometryError> {
+        self.check_arc_points(center, start, end)?;
+        self.push_object(ObjectKind::Sector { center, start, end })
+    }
+
+    fn check_arc_points(&self, center: ObjectId, start: ObjectId, end: ObjectId) -> Result<(), GeometryError> {
+        let (c, s) = (self.defined_point(center)?, self.defined_point(start)?);
+        self.defined_point(end)?;
+        ensure_distinct(&[center, start, end])?;
+        if c == s {
+            return Err(GeometryError::IdenticalPoints);
+        }
+        Ok(())
+    }
+
+    pub fn add_semicircle(&mut self, a: ObjectId, b: ObjectId) -> Result<ObjectId, GeometryError> {
+        let (pa, pb) = (self.defined_point(a)?, self.defined_point(b)?);
+        if a == b || pa == pb {
+            return Err(GeometryError::IdenticalPoints);
+        }
+        self.push_object(ObjectKind::Semicircle { a, b })
+    }
+
+    /// Graph of `y = f(x)`. The expression is parsed and checked now.
+    pub fn add_function(&mut self, expression: &str) -> Result<ObjectId, GeometryError> {
+        expr::Expr::parse(expression)?;
+        self.push_object(ObjectKind::Function { expression: expression.trim().to_string() })
+    }
+
+    /// Replaces the presentation timeline.
+    pub fn set_timeline(&mut self, steps: Vec<timeline::Step>) -> Result<(), GeometryError> {
+        timeline::validate(&steps)?;
+        for step in &steps {
+            for id in &step.targets {
+                if self.get(*id).is_none() {
+                    return Err(GeometryError::UnknownObject(*id));
+                }
+            }
+        }
+        self.timeline = steps;
+        Ok(())
+    }
+
+    /// Arcs, sectors and semicircles as `(centre, radius, start angle, sweep)` in radians.
+    pub fn arc_geometries(&self) -> BTreeMap<ObjectId, ArcGeometry> {
+        let positions = self.positions();
+        self.objects
+            .iter()
+            .filter_map(|object| arc_of(&object.kind, &positions).map(|arc| (object.id, arc)))
+            .collect()
+    }
+
+    /// `(x, y)` samples of a function over `[x_min, x_max]`; `y` is NaN where undefined.
+    pub fn function_samples(&self, id: ObjectId, x_min: f64, x_max: f64, count: usize) -> Result<Vec<(f64, f64)>, GeometryError> {
+        let object = self.get(id).ok_or(GeometryError::UnknownObject(id))?;
+        let ObjectKind::Function { expression } = &object.kind else {
+            return Err(GeometryError::ExpectedCurve(id));
+        };
+        if !(x_min.is_finite() && x_max.is_finite() && x_max > x_min) || !(2..=20_000).contains(&count) {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        let compiled = expr::Expr::parse(expression)?;
+        Ok((0..count)
+            .map(|i| {
+                let x = x_min + (x_max - x_min) * i as f64 / (count - 1) as f64;
+                let y = compiled.eval(x);
+                (x, if y.is_finite() && y.abs() <= MAX_ABS_COORDINATE { y } else { f64::NAN })
+            })
+            .collect())
+    }
+
+    /// Circle around `center` with radius equal to the distance between `a` and `b`.
+    pub fn add_compass(&mut self, center: ObjectId, a: ObjectId, b: ObjectId) -> Result<ObjectId, GeometryError> {
+        self.defined_point(center)?;
+        let (pa, pb) = (self.defined_point(a)?, self.defined_point(b)?);
+        if a == b || pa == pb {
+            return Err(GeometryError::IdenticalPoints);
+        }
+        self.push_object(ObjectKind::CircleCompass { center, a, b })
+    }
+
+    pub fn add_circle_radius(&mut self, center: ObjectId, radius: f64) -> Result<ObjectId, GeometryError> {
+        self.defined_point(center)?;
+        if !radius.is_finite() || radius <= 0.0 || radius > MAX_ABS_COORDINATE {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        self.push_object(ObjectKind::CircleRadius { center, radius })
+    }
+
+    /// Tangent line from `point` to `circle`; `index` picks one of the two tangents.
+    pub fn add_tangent(&mut self, point: ObjectId, circle: ObjectId, index: u8) -> Result<ObjectId, GeometryError> {
+        if index > 1 {
+            return Err(GeometryError::InvalidIntersectionIndex);
+        }
+        self.defined_point(point)?;
+        if !self.get(circle).ok_or(GeometryError::UnknownObject(circle))?.kind.is_circle() {
+            return Err(GeometryError::ExpectedCurve(circle));
+        }
+        let id = self.push_object(ObjectKind::Tangent { point, circle, index })?;
+        if self.straight_geometries().contains_key(&id) {
+            Ok(id)
+        } else {
+            self.objects.pop();
+            self.next_id -= 1;
+            Err(GeometryError::DegenerateDefinition)
+        }
+    }
+
+    /// Sets or clears an object's style. A default (empty) style is stored as none.
+    pub fn set_style(&mut self, id: ObjectId, style: Option<Style>) -> Result<(), GeometryError> {
+        let style = style.filter(|style| !style.is_default());
+        if let Some(style) = &style {
+            style.validate()?;
+        }
+        self.objects
+            .iter_mut()
+            .find(|object| object.id == id)
+            .ok_or(GeometryError::UnknownObject(id))?
+            .style = style;
+        Ok(())
+    }
+
+    pub fn set_hidden(&mut self, id: ObjectId, hidden: bool) -> Result<(), GeometryError> {
+        self.objects
+            .iter_mut()
+            .find(|object| object.id == id)
+            .ok_or(GeometryError::UnknownObject(id))?
+            .hidden = hidden;
+        Ok(())
+    }
+
+    /// Adds a constraint and solves. If the system becomes inconsistent the constraint is not
+    /// added and the document is unchanged; the returned report says why.
+    pub fn add_constraint(&mut self, constraint: Constraint) -> Result<SolveReport, GeometryError> {
+        if self.constraints.len() >= constraints::MAX_CONSTRAINTS {
+            return Err(GeometryError::InvalidProject("too many constraints".into()));
+        }
+        constraint.validate(self)?;
+        self.constraints.push(constraint);
+        let before = self.clone();
+        let report = constraints::solve(self);
+        if report.status == SolveStatus::Inconsistent {
+            *self = before;
+            self.constraints.pop();
+        }
+        Ok(report)
+    }
+
+    pub fn remove_constraint(&mut self, index: usize) -> Result<(), GeometryError> {
+        if index >= self.constraints.len() {
+            return Err(GeometryError::InvalidProject("no such constraint".into()));
+        }
+        self.constraints.remove(index);
+        Ok(())
+    }
+
+    pub fn solve_constraints(&mut self) -> SolveReport {
+        constraints::solve(self)
+    }
+
+    /// Sets or clears an object's display name.
+    pub fn set_label(&mut self, id: ObjectId, label: Option<String>) -> Result<(), GeometryError> {
+        if let Some(text) = &label {
+            check_label(text)?;
+        }
+        self.objects
+            .iter_mut()
+            .find(|object| object.id == id)
+            .ok_or(GeometryError::UnknownObject(id))?
+            .label = label;
+        Ok(())
+    }
+
+    fn push_object(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
+        let id = self.allocate_id()?;
+        self.objects.push(GeometryObject {
+            id,
+            kind,
+            label: None,
+            hidden: false,
+            style: None,
+        });
+        Ok(id)
+    }
+
+    /// Adds a derived point and rolls back if it has no position with the current inputs.
+    fn push_derived_point(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
+        let id = self.push_object(kind)?;
+        if self.positions().contains_key(&id) {
+            Ok(id)
+        } else {
+            self.objects.pop();
+            self.next_id -= 1;
+            Err(GeometryError::UndefinedPoint(id))
+        }
     }
 
     /// Adds the point where two curves meet. Fails if they do not meet now.
@@ -581,6 +1097,9 @@ impl Construction {
                 second,
                 index,
             },
+            label: None,
+            hidden: false,
+            style: None,
         });
         Ok(id)
     }
@@ -597,18 +1116,27 @@ impl Construction {
         if !position.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
         }
-        let object = self
+        let kind = self
             .objects
-            .iter_mut()
+            .iter()
             .find(|object| object.id == id)
+            .map(|object| object.kind.clone())
             .ok_or(GeometryError::UnknownObject(id))?;
-        match &mut object.kind {
-            ObjectKind::Point { position: current } => {
-                *current = position;
-                Ok(())
+        let new_kind = match kind {
+            ObjectKind::Point { .. } => ObjectKind::Point { position },
+            ObjectKind::PointOn { curve, .. } => {
+                // A point on an object slides along it: the target is projected onto the curve.
+                let positions = self.positions();
+                let shape = self.curve(curve, &positions)?;
+                let parameter = project_parameter(shape, position).ok_or(GeometryError::DegenerateDefinition)?;
+                ObjectKind::PointOn { curve, parameter }
             }
-            _ => Err(GeometryError::ExpectedPoint(id)),
+            _ => return Err(GeometryError::ExpectedPoint(id)),
+        };
+        if let Some(object) = self.objects.iter_mut().find(|object| object.id == id) {
+            object.kind = new_kind;
         }
+        Ok(())
     }
 
     /// Builds the dependency graph for the current construction.
@@ -707,12 +1235,25 @@ impl Construction {
         removed.insert(id);
 
         self.objects.retain(|object| !removed.contains(&object.id));
+        self.constraints
+            .retain(|constraint| constraint.points().iter().all(|id| !removed.contains(id)));
+        for step in &mut self.timeline {
+            step.targets.retain(|id| !removed.contains(id));
+        }
+        self.timeline.retain(|step| {
+            !step.targets.is_empty() || matches!(step.action, timeline::Action::Camera | timeline::Action::Wait)
+        });
         Ok(removed.into_iter().collect())
     }
 
     /// Position of a free or derived point. `None` if the object is not a
     /// point or a derived point is currently undefined.
     pub fn point_position(&self, id: ObjectId) -> Option<Vec2> {
+        // A free point needs no evaluation. Without this shortcut every creation tool
+        // recomputed all positions, making construction of large scenes quadratic.
+        if let Some(ObjectKind::Point { position }) = self.get(id).map(|object| &object.kind) {
+            return Some(*position);
+        }
         self.positions().get(&id).copied()
     }
 
@@ -742,6 +1283,23 @@ impl Construction {
                     },
                 )),
                 Curve::Circle { .. } => None,
+            })
+            .collect()
+    }
+
+    /// Centre and radius of every circle that is currently defined.
+    pub fn circle_geometries(&self) -> BTreeMap<ObjectId, (Vec2, f64)> {
+        let positions = self.positions();
+        let index: HashMap<ObjectId, &GeometryObject> = self
+            .objects
+            .iter()
+            .map(|object| (object.id, object))
+            .collect();
+        self.objects
+            .iter()
+            .filter_map(|object| match curve_of(&index, object.id, &positions)? {
+                Curve::Circle { center, radius } => Some((object.id, (center, radius))),
+                Curve::Straight { .. } => None,
             })
             .collect()
     }
@@ -776,9 +1334,55 @@ impl Construction {
                     (Some(a), Some(b)) => intersect_curves(a, b, *which),
                     _ => None,
                 },
+                ObjectKind::PointOn { curve, parameter } => match curve_of(&index, *curve, &positions) {
+                    Some(Curve::Straight { origin, direction, min, max }) => {
+                        Some(origin + direction * parameter.clamp(min, max))
+                    }
+                    Some(Curve::Circle { center, radius }) => {
+                        Some(center + Vec2::new(parameter.cos(), parameter.sin()) * radius)
+                    }
+                    None => None,
+                },
+                ObjectKind::Reflect { point, mirror } => {
+                    match (positions.get(point), curve_of(&index, *mirror, &positions)) {
+                        (Some(p), Some(Curve::Straight {
+                            origin, direction, ..
+                        })) => unit(direction).map(|d| {
+                            let v = *p - origin;
+                            origin + d * (2.0 * dot(v, d)) - v
+                        }),
+                        _ => None,
+                    }
+                }
+                ObjectKind::Rotate {
+                    point,
+                    center,
+                    degrees,
+                } => match (positions.get(point), positions.get(center)) {
+                    (Some(p), Some(c)) => {
+                        let (sin, cos) = degrees.to_radians().sin_cos();
+                        let r = *p - *c;
+                        Some(*c + Vec2::new(r.x * cos - r.y * sin, r.x * sin + r.y * cos))
+                    }
+                    _ => None,
+                },
+                ObjectKind::Translate { point, from, to } => {
+                    match (positions.get(point), positions.get(from), positions.get(to)) {
+                        (Some(p), Some(f), Some(t)) => Some(*p + (*t - *f)),
+                        _ => None,
+                    }
+                }
+                ObjectKind::Dilate {
+                    point,
+                    center,
+                    factor,
+                } => match (positions.get(point), positions.get(center)) {
+                    (Some(p), Some(c)) => Some(*c + (*p - *c) * *factor),
+                    _ => None,
+                },
                 _ => None,
             };
-            if let Some(position) = position {
+            if let Some(position) = position.filter(|position| position.is_valid()) {
                 positions.insert(object.id, position);
             }
         }
@@ -797,103 +1401,18 @@ impl Construction {
                 MAX_PROJECT_BYTES / (1024 * 1024)
             )));
         }
-        let construction: Self = serde_json::from_str(source)
+        let mut value: serde_json::Value = serde_json::from_str(source)
+            .map_err(|error| GeometryError::InvalidProject(error.to_string()))?;
+        migrate(&mut value)?;
+        let construction: Self = serde_json::from_value(value)
             .map_err(|error| GeometryError::InvalidProject(error.to_string()))?;
         construction.validate()?;
         Ok(construction)
     }
 
-    /// Export a simple, vector-based SVG preview of the construction.
-    /// The SVG is deliberately self-contained and uses only generated numeric
-    /// values and stable object IDs; no user-provided markup is embedded.
+    /// Export a vector SVG of the construction with the default (print) theme.
     pub fn to_svg(&self) -> Result<String, GeometryError> {
-        self.validate()?;
-        const WIDTH: f64 = 1200.0;
-        const HEIGHT: f64 = 760.0;
-        const SCALE: f64 = 52.0;
-        let ox = WIDTH / 2.0;
-        let oy = HEIGHT / 2.0;
-        let mut svg = String::from(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
-<rect width="1200" height="760" fill="#fbfaf7"/>
-<g stroke="#eeece6" stroke-width="1">"##,
-        );
-        let mut x = 0.0;
-        while x <= WIDTH {
-            svg.push_str(&format!(
-                r#"<line x1="{x:.1}" y1="0" x2="{x:.1}" y2="760"/>"#
-            ));
-            x += SCALE;
-        }
-        let mut y = 0.0;
-        while y <= HEIGHT {
-            svg.push_str(&format!(
-                r#"<line x1="0" y1="{y:.1}" x2="1200" y2="{y:.1}"/>"#
-            ));
-            y += SCALE;
-        }
-        svg.push_str(r##"</g><g stroke="#c9c5bb" stroke-width="1.2"><line x1="0" y1="380" x2="1200" y2="380"/><line x1="600" y1="0" x2="600" y2="760"/></g>"##);
-
-        let point_positions = self.positions();
-        let straights = self.straight_geometries();
-        let screen = |p: Vec2| (ox + p.x * SCALE, oy - p.y * SCALE);
-        // Straight objects are clipped far outside the canvas; `min`/`max`
-        // are the allowed parameters along start -> end.
-        let straight = |svg: &mut String, a: Vec2, b: Vec2, min: f64, max: f64| {
-            let (ax, ay) = screen(a);
-            let (bx, by) = screen(b);
-            let (dx, dy) = (bx - ax, by - ay);
-            let length = dx.hypot(dy);
-            if length > f64::EPSILON {
-                let extent = 2400.0 / length;
-                let t0 = min.max(-extent);
-                let t1 = max.min(extent);
-                svg.push_str(&format!(
-                    r##"<line x1="{:.3}" y1="{:.3}" x2="{:.3}" y2="{:.3}" stroke="#55788b" stroke-width="2"/>"##,
-                    ax + dx * t0, ay + dy * t0, ax + dx * t1, ay + dy * t1
-                ));
-            }
-        };
-
-        for object in &self.objects {
-            match &object.kind {
-                ObjectKind::Point { .. }
-                | ObjectKind::Midpoint { .. }
-                | ObjectKind::Intersection { .. } => {
-                    if let Some(position) = point_positions.get(&object.id) {
-                        let (px, py) = screen(*position);
-                        svg.push_str(&format!(
-                            r##"<circle cx="{px:.3}" cy="{py:.3}" r="5" fill="#bd704d" stroke="#ffffff" stroke-width="2"/><text x="{:.3}" y="{:.3}" font-family="sans-serif" font-size="13" fill="#55534d">P{}</text>"##,
-                            px + 10.0, py - 10.0, object.id.0
-                        ));
-                    }
-                }
-                ObjectKind::Line { .. }
-                | ObjectKind::Segment { .. }
-                | ObjectKind::Ray { .. }
-                | ObjectKind::Perpendicular { .. }
-                | ObjectKind::Parallel { .. } => {
-                    if let Some(g) = straights.get(&object.id) {
-                        straight(&mut svg, g.origin, g.origin + g.direction, g.min, g.max);
-                    }
-                }
-                ObjectKind::Circle { center, through } => {
-                    if let (Some(c), Some(p)) = (
-                        point_positions.get(center).copied(),
-                        point_positions.get(through).copied(),
-                    ) {
-                        let (cx, cy) = screen(c);
-                        let radius = c.distance(p) * SCALE;
-                        svg.push_str(&format!(
-                            r##"<circle cx="{cx:.3}" cy="{cy:.3}" r="{radius:.3}" fill="none" stroke="#bd704d" stroke-width="2"/>"##
-                        ));
-                    }
-                }
-            }
-            svg.push('\n');
-        }
-        svg.push_str("</svg>");
-        Ok(svg)
+        export::to_svg(self, &export::ExportOptions::default())
     }
 
     pub fn validate(&self) -> Result<(), GeometryError> {
@@ -915,11 +1434,33 @@ impl Construction {
                 ));
             }
             largest_id = largest_id.max(object.id.0);
+            if let Some(label) = &object.label {
+                check_label(label)?;
+            }
+            if let Some(style) = &object.style {
+                style.validate()?;
+            }
             if let ObjectKind::Point { position } = &object.kind {
                 if !position.is_valid() {
                     return Err(GeometryError::InvalidCoordinate);
                 }
             }
+        }
+
+        self.metadata.validate()?;
+        timeline::validate(&self.timeline)?;
+        for step in &self.timeline {
+            for id in &step.targets {
+                if self.get(*id).is_none() {
+                    return Err(GeometryError::UnknownObject(*id));
+                }
+            }
+        }
+        if self.constraints.len() > constraints::MAX_CONSTRAINTS {
+            return Err(GeometryError::InvalidProject("too many constraints".into()));
+        }
+        for constraint in &self.constraints {
+            constraint.validate(self)?;
         }
 
         if self.next_id == 0 || self.next_id <= largest_id {
@@ -945,9 +1486,12 @@ impl Construction {
                     (ObjectKind::Intersection { .. }, _) if !kind.is_curve() => {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
-                    (ObjectKind::Perpendicular { .. } | ObjectKind::Parallel { .. }, 1)
-                        if !kind.is_straight() =>
-                    {
+                    (
+                        ObjectKind::Perpendicular { .. }
+                        | ObjectKind::Parallel { .. }
+                        | ObjectKind::Reflect { .. },
+                        1,
+                    ) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (
@@ -955,7 +1499,16 @@ impl Construction {
                         | ObjectKind::Perpendicular { .. }
                         | ObjectKind::Parallel { .. },
                         _,
-                    ) => {}
+                    )
+                    | (ObjectKind::Reflect { .. }, 1) => {}
+                    (ObjectKind::PointOn { .. }, _) if !kind.is_curve() => {
+                        return Err(GeometryError::ExpectedCurve(dependency));
+                    }
+                    (ObjectKind::PointOn { .. }, _) => {}
+                    (ObjectKind::Tangent { .. }, 1) if !kind.is_circle() => {
+                        return Err(GeometryError::ExpectedCurve(dependency));
+                    }
+                    (ObjectKind::Tangent { .. }, 1) => {}
                     _ if !kind.is_point() => return Err(GeometryError::ExpectedPoint(dependency)),
                     _ => {}
                 }
@@ -972,6 +1525,7 @@ impl Construction {
                 | ObjectKind::Segment { .. }
                 | ObjectKind::Ray { .. }
                 | ObjectKind::Circle { .. }
+                | ObjectKind::PerpendicularBisector { .. }
                 | ObjectKind::Midpoint { .. } => {
                     if dependencies[0] == dependencies[1] {
                         return Err(GeometryError::InvalidProject(
@@ -987,7 +1541,67 @@ impl Construction {
                         ));
                     }
                 }
-                ObjectKind::Perpendicular { .. } | ObjectKind::Parallel { .. } => {}
+                ObjectKind::Perpendicular { .. }
+                | ObjectKind::Parallel { .. }
+                | ObjectKind::Reflect { .. }
+                | ObjectKind::AngleBisector { .. }
+                | ObjectKind::Translate { .. } => {}
+                ObjectKind::PointOn { parameter, .. } => {
+                    if !parameter.is_finite() || parameter.abs() > MAX_ABS_COORDINATE {
+                        return Err(GeometryError::InvalidCoordinate);
+                    }
+                }
+                ObjectKind::Arc { .. } | ObjectKind::Sector { .. } => {
+                    if dependencies.iter().collect::<BTreeSet<_>>().len() != 3 {
+                        return Err(GeometryError::InvalidProject("an arc needs three different points".into()));
+                    }
+                }
+                ObjectKind::CircleCompass { a, b, .. } => {
+                    if a == b {
+                        return Err(GeometryError::InvalidProject("a compass needs two different points for its radius".into()));
+                    }
+                }
+                ObjectKind::Semicircle { .. } => {
+                    if dependencies[0] == dependencies[1] {
+                        return Err(GeometryError::InvalidProject("a semicircle needs two different points".into()));
+                    }
+                }
+                ObjectKind::Function { expression } => {
+                    expr::Expr::parse(expression)?;
+                }
+                ObjectKind::Tangent { index, .. } => {
+                    if *index > 1 {
+                        return Err(GeometryError::InvalidIntersectionIndex);
+                    }
+                }
+                ObjectKind::CircleRadius { radius, .. } => {
+                    if !radius.is_finite() || *radius <= 0.0 || *radius > MAX_ABS_COORDINATE {
+                        return Err(GeometryError::InvalidCoordinate);
+                    }
+                }
+                ObjectKind::CircleThroughThree { .. } => {
+                    if dependencies.iter().collect::<BTreeSet<_>>().len() != 3 {
+                        return Err(GeometryError::InvalidProject(
+                            "a circle through three points needs three different points".into(),
+                        ));
+                    }
+                }
+                ObjectKind::Polygon { vertices } => {
+                    if vertices.len() < 3
+                        || vertices.len() > MAX_POLYGON_VERTICES
+                        || vertices.iter().collect::<BTreeSet<_>>().len() != vertices.len()
+                    {
+                        return Err(GeometryError::InvalidProject(format!(
+                            "a polygon needs between 3 and {MAX_POLYGON_VERTICES} different vertices"
+                        )));
+                    }
+                }
+                ObjectKind::Rotate { degrees: value, .. }
+                | ObjectKind::Dilate { factor: value, .. } => {
+                    if !value.is_finite() || value.abs() > MAX_TRANSFORM_PARAMETER {
+                        return Err(GeometryError::InvalidCoordinate);
+                    }
+                }
                 ObjectKind::Intersection {
                     first,
                     second,
@@ -1019,7 +1633,13 @@ impl Construction {
             return Err(GeometryError::IdenticalPoints);
         }
         let id = self.allocate_id()?;
-        self.objects.push(GeometryObject { id, kind });
+        self.objects.push(GeometryObject {
+            id,
+            kind,
+            label: None,
+            hidden: false,
+            style: None,
+        });
         Ok(id)
     }
 
@@ -1041,6 +1661,9 @@ impl Construction {
         self.objects.push(GeometryObject {
             id,
             kind: make(through, reference),
+            label: None,
+            hidden: false,
+            style: None,
         });
         Ok(id)
     }
@@ -1076,7 +1699,13 @@ impl Construction {
                         ObjectKind::Line { .. }
                         | ObjectKind::Segment { .. }
                         | ObjectKind::Ray { .. }
-                        | ObjectKind::Circle { .. },
+                        | ObjectKind::Circle { .. }
+                        | ObjectKind::PerpendicularBisector { .. }
+                        | ObjectKind::AngleBisector { .. }
+                        | ObjectKind::CircleThroughThree { .. }
+                        | ObjectKind::CircleRadius { .. }
+                        | ObjectKind::CircleCompass { .. }
+                        | ObjectKind::Tangent { .. },
                     ) => Err(GeometryError::UndefinedPoint(id)),
                     _ => Err(GeometryError::ExpectedCurve(id)),
                 }
@@ -1097,6 +1726,135 @@ impl Construction {
             .ok_or(GeometryError::IdExhausted)?;
         Ok(id)
     }
+}
+
+/// Upgrades an older document in place to `PROJECT_FORMAT_VERSION`, one explicit step at a time.
+/// Documents newer than this build, or with no version, are rejected rather than guessed at.
+fn migrate(value: &mut serde_json::Value) -> Result<(), GeometryError> {
+    let version = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| GeometryError::InvalidProject("missing schema_version".into()))?;
+    let mut version = u32::try_from(version).map_err(|_| GeometryError::UnsupportedFormatVersion(u32::MAX))?;
+    if version == 0 || version > PROJECT_FORMAT_VERSION {
+        return Err(GeometryError::UnsupportedFormatVersion(version));
+    }
+    let Some(root) = value.as_object_mut() else {
+        return Err(GeometryError::InvalidProject("a project must be a JSON object".into()));
+    };
+    while version < PROJECT_FORMAT_VERSION {
+        match version {
+            // v1 -> v2: adds document metadata and optional object labels; objects are unchanged.
+            1 => {
+                root.entry("metadata").or_insert_with(|| serde_json::json!({}));
+            }
+            other => return Err(GeometryError::UnsupportedFormatVersion(other)),
+        }
+        version += 1;
+        root.insert("schema_version".into(), serde_json::json!(version));
+    }
+    Ok(())
+}
+
+/// `(centre, radius, start angle, sweep)`; angles in radians, sweep in `(0, 2π]`.
+pub type ArcGeometry = (Vec2, f64, f64, f64);
+
+fn arc_of(kind: &ObjectKind, positions: &HashMap<ObjectId, Vec2>) -> Option<ArcGeometry> {
+    let tau = std::f64::consts::TAU;
+    match kind {
+        ObjectKind::Arc { center, start, end } | ObjectKind::Sector { center, start, end } => {
+            let (c, s, e) = (*positions.get(center)?, *positions.get(start)?, *positions.get(end)?);
+            let radius = c.distance(s);
+            if radius <= 0.0 || e == c {
+                return None;
+            }
+            let from = (s.y - c.y).atan2(s.x - c.x);
+            let to = (e.y - c.y).atan2(e.x - c.x);
+            let sweep = (to - from).rem_euclid(tau);
+            Some((c, radius, from, if sweep <= 1e-12 { tau } else { sweep }))
+        }
+        ObjectKind::Semicircle { a, b } => {
+            let (pa, pb) = (*positions.get(a)?, *positions.get(b)?);
+            let center = (pa + pb) * 0.5;
+            let radius = pa.distance(pb) / 2.0;
+            (radius > 0.0).then(|| (center, radius, (pb.y - center.y).atan2(pb.x - center.x), std::f64::consts::PI))
+        }
+        _ => None,
+    }
+}
+
+/// Parameter of the point on `curve` nearest to `near`: `t` on a straight object (clamped to its
+/// extent), the angle on a circle.
+fn project_parameter(curve: Curve, near: Vec2) -> Option<f64> {
+    let parameter = match curve {
+        Curve::Straight { origin, direction, min, max } => {
+            let length_squared = dot(direction, direction);
+            if length_squared <= 0.0 {
+                return None;
+            }
+            (dot(near - origin, direction) / length_squared).clamp(min, max)
+        }
+        Curve::Circle { center, .. } => {
+            let v = near - center;
+            if v.length() == 0.0 {
+                return None;
+            }
+            v.y.atan2(v.x)
+        }
+    };
+    parameter.is_finite().then_some(parameter)
+}
+
+fn ensure_distinct(ids: &[ObjectId]) -> Result<(), GeometryError> {
+    let unique: BTreeSet<_> = ids.iter().collect();
+    if unique.len() == ids.len() {
+        Ok(())
+    } else {
+        Err(GeometryError::IdenticalPoints)
+    }
+}
+
+fn check_label(label: &str) -> Result<(), GeometryError> {
+    if label.chars().count() > MAX_LABEL_CHARS || label.chars().any(char::is_control) {
+        return Err(GeometryError::InvalidProject(format!(
+            "labels are at most {MAX_LABEL_CHARS} characters and may not contain control characters"
+        )));
+    }
+    Ok(())
+}
+
+fn unit(vector: Vec2) -> Option<Vec2> {
+    let length = vector.length();
+    (length > 0.0 && length.is_finite()).then(|| vector * (1.0 / length))
+}
+
+/// Direction of the bisector of the angle `a`-`vertex`-`b`. For a straight angle it is perpendicular to the sides.
+fn angle_bisector_direction(a: Vec2, vertex: Vec2, b: Vec2) -> Option<Vec2> {
+    let u = unit(a - vertex)?;
+    let v = unit(b - vertex)?;
+    let sum = u + v;
+    if sum.length() > 1e-9 {
+        Some(sum)
+    } else {
+        Some(Vec2::new(-u.y, u.x))
+    }
+}
+
+/// Centre and radius of the circle through three points, or `None` if they are (nearly) collinear.
+fn circumcircle(a: Vec2, b: Vec2, c: Vec2) -> Option<(Vec2, f64)> {
+    // Work relative to `a` for numerical stability.
+    let b = b - a;
+    let c = c - a;
+    let d = 2.0 * cross(b, c);
+    if d.abs() <= 2.0 * EPSILON * b.length() * c.length() {
+        return None;
+    }
+    let (b2, c2) = (dot(b, b), dot(c, c));
+    let ux = (c.y * b2 - b.y * c2) / d;
+    let uy = (b.x * c2 - c.x * b2) / d;
+    let center = a + Vec2::new(ux, uy);
+    let radius = ux.hypot(uy);
+    (center.is_valid() && radius.is_finite() && radius > 0.0).then_some((center, radius))
 }
 
 fn curve_of(
@@ -1132,8 +1890,81 @@ fn curve_of(
             let radius = center.distance(*positions.get(through)?);
             (radius > 0.0).then_some(Curve::Circle { center, radius })
         }
+        ObjectKind::CircleCompass { center, a, b } => {
+            let radius = positions.get(a)?.distance(*positions.get(b)?);
+            let center = *positions.get(center)?;
+            (radius > 0.0).then_some(Curve::Circle { center, radius })
+        }
+        ObjectKind::CircleRadius { center, radius } => Some(Curve::Circle {
+            center: *positions.get(center)?,
+            radius: *radius,
+        }),
+        ObjectKind::Tangent { point, circle, index: which } => {
+            let origin = *positions.get(point)?;
+            let Curve::Circle { center, radius } = curve_of(index, *circle, positions)? else {
+                return None;
+            };
+            let direction = tangent_direction(origin, center, radius, *which)?;
+            Some(Curve::Straight {
+                origin,
+                direction,
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            })
+        }
+        ObjectKind::PerpendicularBisector { a, b } => {
+            let (pa, pb) = (*positions.get(a)?, *positions.get(b)?);
+            let direction = bisector_direction(pa, pb)?;
+            Some(Curve::Straight {
+                origin: (pa + pb) * 0.5,
+                direction,
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            })
+        }
+        ObjectKind::AngleBisector { a, vertex, b } => {
+            let origin = *positions.get(vertex)?;
+            let direction = angle_bisector_direction(*positions.get(a)?, origin, *positions.get(b)?)?;
+            Some(Curve::Straight {
+                origin,
+                direction,
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            })
+        }
+        ObjectKind::CircleThroughThree { a, b, c } => {
+            let (center, radius) =
+                circumcircle(*positions.get(a)?, *positions.get(b)?, *positions.get(c)?)?;
+            Some(Curve::Circle { center, radius })
+        }
         _ => None,
     }
+}
+
+/// Direction from `point` to the chosen touching point of the circle. For a point on the circle the
+/// tangent is perpendicular to the radius (only index 0); inside the circle there is none.
+fn tangent_direction(point: Vec2, center: Vec2, radius: f64, which: u8) -> Option<Vec2> {
+    let v = point - center;
+    let d = v.length();
+    let slack = EPSILON * radius.max(d) * 1e3;
+    if d < radius - slack {
+        return None;
+    }
+    if d <= radius + slack {
+        return (which == 0).then(|| Vec2::new(-v.y, v.x));
+    }
+    let along = radius * radius / (d * d);
+    let across = radius * (d * d - radius * radius).sqrt() / (d * d);
+    let sign = if which == 0 { 1.0 } else { -1.0 };
+    let touch = center + v * along + Vec2::new(-v.y, v.x) * (across * sign);
+    let direction = touch - point;
+    (direction.length() > 0.0).then_some(direction)
+}
+
+/// Direction of the perpendicular bisector of the segment `a`-`b`.
+fn bisector_direction(a: Vec2, b: Vec2) -> Option<Vec2> {
+    let d = b - a;
+    (d.length() > 0.0).then(|| Vec2::new(-d.y, d.x))
 }
 
 /// Direction of a straight object. Derived lines follow their reference chain
@@ -1156,6 +1987,28 @@ fn straight_direction(
                     *positions.get(through)? - *positions.get(start)?,
                     quarter_turns,
                 );
+            }
+            ObjectKind::PerpendicularBisector { a, b } => {
+                return rotate(
+                    bisector_direction(*positions.get(a)?, *positions.get(b)?)?,
+                    quarter_turns,
+                );
+            }
+            ObjectKind::AngleBisector { a, vertex, b } => {
+                return rotate(
+                    angle_bisector_direction(
+                        *positions.get(a)?,
+                        *positions.get(vertex)?,
+                        *positions.get(b)?,
+                    )?,
+                    quarter_turns,
+                );
+            }
+            ObjectKind::Tangent { point, circle, index: which } => {
+                let Curve::Circle { center, radius } = curve_of(index, *circle, positions)? else {
+                    return None;
+                };
+                return rotate(tangent_direction(*positions.get(point)?, center, radius, *which)?, quarter_turns);
             }
             ObjectKind::Parallel { reference, .. } => id = *reference,
             ObjectKind::Perpendicular { reference, .. } => {
@@ -1582,6 +2435,194 @@ mod tests {
     }
 
     #[test]
+    fn v1_documents_migrate_to_the_current_schema() {
+        let v1 = r#"{"schema_version":1,"next_id":3,"objects":[
+          {"id":1,"kind":{"type":"point","data":{"position":{"x":0,"y":0}}}},
+          {"id":2,"kind":{"type":"point","data":{"position":{"x":1,"y":0}}}}]}"#;
+        let c = Construction::from_json(v1).unwrap();
+        assert_eq!(c.schema_version, PROJECT_FORMAT_VERSION);
+        assert_eq!(c.object_count(), 2);
+        assert!(c.to_json().unwrap().contains("\"schema_version\": 2"));
+        let future = v1.replace("\"schema_version\":1", "\"schema_version\":99");
+        assert_eq!(Construction::from_json(&future).unwrap_err(), GeometryError::UnsupportedFormatVersion(99));
+        let zero = v1.replace("\"schema_version\":1", "\"schema_version\":0");
+        assert!(Construction::from_json(&zero).is_err());
+    }
+
+    #[test]
+    fn new_constructions_have_the_expected_geometry() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let t = c.add_point(Vec2::new(0.0, 3.0)).unwrap();
+        // Circumcircle of a right triangle is centred on the hypotenuse midpoint.
+        let circle = c.add_circle_three(a, b, t).unwrap();
+        let (center, radius) = c.circle_geometries()[&circle];
+        assert!((center.x - 2.0).abs() < 1e-12 && (center.y - 1.5).abs() < 1e-12 && (radius - 2.5).abs() < 1e-12);
+        let far = c.add_point(Vec2::new(8.0, 0.0)).unwrap();
+        assert_eq!(c.add_circle_three(a, b, far), Err(GeometryError::DegenerateDefinition));
+        // Reflection of (0,3) in the x axis, rotation by 90 degrees, translation and dilation.
+        let axis = c.add_line(a, b).unwrap();
+        let r = c.add_reflection(t, axis).unwrap();
+        assert_eq!(c.point_position(r).unwrap(), Vec2::new(0.0, -3.0));
+        let rot = c.add_rotation(b, a, 90.0).unwrap();
+        let p = c.point_position(rot).unwrap();
+        assert!(p.x.abs() < 1e-12 && (p.y - 4.0).abs() < 1e-12);
+        let tr = c.add_translation(a, b, t).unwrap();
+        assert_eq!(c.point_position(tr).unwrap(), Vec2::new(-4.0, 3.0));
+        let dil = c.add_dilation(b, a, 2.5).unwrap();
+        assert_eq!(c.point_position(dil).unwrap(), Vec2::new(10.0, 0.0));
+        // Bisectors.
+        let bis = c.add_perpendicular_bisector(a, b).unwrap();
+        let g = c.straight_geometries()[&bis];
+        assert_eq!(g.origin, Vec2::new(2.0, 0.0));
+        assert!(g.direction.x.abs() < 1e-12);
+        let angle = c.add_angle_bisector(b, a, t).unwrap();
+        let g = c.straight_geometries()[&angle];
+        assert!((g.direction.x - g.direction.y).abs() < 1e-12);
+        c.add_polygon(&[a, b, t]).unwrap();
+        assert_eq!(c.add_polygon(&[a, b]), Err(GeometryError::InvalidProject("a polygon needs between 3 and 1000 vertices".into())));
+        let decoded = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(c, decoded);
+    }
+
+    #[test]
+    fn undefined_derived_points_are_rolled_back_and_labels_are_validated() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let before = c.clone();
+        assert_eq!(c.add_reflection(a, ObjectId(99)), Err(GeometryError::UnknownObject(ObjectId(99))));
+        assert_eq!(c.add_rotation(a, b, f64::NAN), Err(GeometryError::InvalidCoordinate));
+        assert_eq!(c, before);
+        assert!(c.set_label(line, Some("x
+y".into())).is_err());
+        assert!(c.set_label(line, Some("l".into())).is_ok());
+        assert!(c.set_label(line, Some("é".repeat(65))).is_err());
+    }
+
+    #[test]
+    fn tangents_and_fixed_radius_circles() {
+        let mut c = Construction::new();
+        let o = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let p = c.add_point(Vec2::new(5.0, 0.0)).unwrap();
+        let circle = c.add_circle_radius(o, 3.0).unwrap();
+        assert_eq!(c.circle_geometries()[&circle].1, 3.0);
+        let t0 = c.add_tangent(p, circle, 0).unwrap();
+        let t1 = c.add_tangent(p, circle, 1).unwrap();
+        for t in [t0, t1] {
+            let g = c.straight_geometries()[&t];
+            // Distance from the centre to the tangent line equals the radius.
+            let d = (g.direction.x * (0.0 - g.origin.y) - g.direction.y * (0.0 - g.origin.x)).abs() / g.direction.length();
+            assert!((d - 3.0).abs() < 1e-9, "{d}");
+        }
+        assert_ne!(c.straight_geometries()[&t0].direction, c.straight_geometries()[&t1].direction);
+        let inside = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        assert_eq!(c.add_tangent(inside, circle, 0), Err(GeometryError::DegenerateDefinition));
+        assert_eq!(c.add_tangent(p, t0, 0), Err(GeometryError::ExpectedCurve(t0)));
+        assert_eq!(c.add_circle_radius(o, 0.0), Err(GeometryError::InvalidCoordinate));
+        let decoded = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(c, decoded);
+    }
+
+    #[test]
+    fn hidden_flag_round_trips_and_is_undoable() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        h.record_edit(&mut c, a, |c| c.set_hidden(a, true)).unwrap();
+        assert!(c.get(a).unwrap().hidden);
+        assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
+        assert!(h.undo(&mut c));
+        assert!(!c.get(a).unwrap().hidden);
+        assert!(h.redo(&mut c));
+        assert!(c.get(a).unwrap().hidden);
+    }
+
+    #[test]
+    fn constraint_edits_and_their_deletions_undo_exactly() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(3.0, 1.0)).unwrap();
+        let start = c.clone();
+        h.record_constraints(&mut c, |c| c.add_constraint(Constraint::Horizontal { a, b })).unwrap();
+        assert!((c.point_position(b).unwrap().y - c.point_position(a).unwrap().y).abs() < 1e-9);
+        let solved = c.clone();
+        assert!(h.undo(&mut c));
+        assert_eq!(c, start);
+        assert!(h.redo(&mut c));
+        assert_eq!(c, solved);
+        h.record_remove(&mut c, b).unwrap();
+        assert!(c.constraints.is_empty());
+        assert!(h.undo(&mut c));
+        assert_eq!(c, solved);
+    }
+
+    #[test]
+    fn points_on_objects_slide_and_follow_their_curve() {
+        let mut c = Construction::new();
+        let mut h = History::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let seg = c.add_segment(a, b).unwrap();
+        let on = c.add_point_on(seg, Vec2::new(1.0, 3.0)).unwrap();
+        assert_eq!(c.point_position(on).unwrap(), Vec2::new(1.0, 0.0));
+        h.move_point(&mut c, on, Vec2::new(99.0, 2.0)).unwrap();
+        assert_eq!(c.point_position(on).unwrap(), Vec2::new(4.0, 0.0), "clamped to the segment");
+        c.move_point(a, Vec2::new(0.0, 4.0)).unwrap();
+        assert_eq!(c.point_position(on).unwrap(), Vec2::new(4.0, 0.0), "still on the (moved) segment's end");
+        let circle = c.add_circle(a, b).unwrap();
+        let on_circle = c.add_point_on(circle, Vec2::new(0.0, 100.0)).unwrap();
+        let p = c.point_position(on_circle).unwrap();
+        assert!((p.distance(Vec2::new(0.0, 4.0)) - 32f64.sqrt()).abs() < 1e-9);
+        assert!(h.undo(&mut c));
+        assert_ne!(c.point_position(on).unwrap(), Vec2::new(4.0, 0.0), "the slide was undone");
+        assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
+        assert_eq!(c.add_point_on(a, Vec2::ZERO), Err(GeometryError::ExpectedCurve(a)));
+    }
+
+    #[test]
+    fn arcs_semicircles_and_functions() {
+        let mut c = Construction::new();
+        let o = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let s = c.add_point(Vec2::new(2.0, 0.0)).unwrap();
+        let e = c.add_point(Vec2::new(0.0, 5.0)).unwrap();
+        let arc = c.add_arc(o, s, e).unwrap();
+        let (center, radius, start, sweep) = c.arc_geometries()[&arc];
+        assert_eq!((center, radius, start), (Vec2::ZERO, 2.0, 0.0));
+        assert!((sweep - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        let sector = c.add_sector(o, e, s).unwrap();
+        assert!((c.arc_geometries()[&sector].3 - 1.5 * std::f64::consts::PI).abs() < 1e-12);
+        let left = c.add_point(Vec2::new(-2.0, 0.0)).unwrap();
+        let semi = c.add_semicircle(left, s).unwrap();
+        assert!((c.arc_geometries()[&semi].3 - std::f64::consts::PI).abs() < 1e-12);
+        assert_eq!(c.add_arc(o, o, e), Err(GeometryError::IdenticalPoints));
+        let f = c.add_function("x^2 - 1").unwrap();
+        let samples = c.function_samples(f, -2.0, 2.0, 5).unwrap();
+        assert_eq!(samples[0], (-2.0, 3.0));
+        assert_eq!(samples[2], (0.0, -1.0));
+        let broken = c.add_function("sqrt(x)").unwrap();
+        assert!(c.function_samples(broken, -1.0, 1.0, 3).unwrap()[0].1.is_nan());
+        assert!(c.add_function("1 +").is_err());
+        assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
+    }
+
+    #[test]
+    fn timeline_is_saved_validated_and_pruned_with_its_objects() {
+        use timeline::{Action, Step};
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let step = |action, ids: Vec<ObjectId>| Step { action, targets: ids, duration_ms: 500, camera: None, caption: None };
+        c.set_timeline(vec![step(Action::Show, vec![a]), step(Action::Wait, vec![])]).unwrap();
+        assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
+        assert!(c.set_timeline(vec![step(Action::Show, vec![ObjectId(99)])]).is_err());
+        c.remove_object(a).unwrap();
+        assert_eq!(c.timeline.len(), 1, "steps that lost every target are dropped, pauses stay");
+    }
+
+    #[test]
     fn derived_lines_round_trip_and_export() {
         let mut c = Construction::new();
         let p = pts(&mut c, &[(0.0, 0.0), (3.0, 0.0), (1.0, 2.0)]);
@@ -1591,7 +2632,13 @@ mod tests {
         let decoded = Construction::from_json(&c.to_json().unwrap()).unwrap();
         assert_eq!(c, decoded);
         assert_eq!(
-            decoded.to_svg().unwrap().matches("<line").count() - grid_lines(),
+            export::to_svg(
+                &decoded,
+                &export::ExportOptions { grid: false, axes: false, ..Default::default() }
+            )
+            .unwrap()
+            .matches("<line")
+            .count(),
             3
         );
         let bad = r#"{"schema_version":1,"next_id":5,"objects":[
@@ -1605,14 +2652,6 @@ mod tests {
         );
     }
 
-    fn grid_lines() -> usize {
-        // The SVG background grid and axes are also <line> elements.
-        Construction::new()
-            .to_svg()
-            .unwrap()
-            .matches("<line")
-            .count()
-    }
 
     #[test]
     fn dependency_graph_reports_parents_children_and_closures() {
@@ -1665,6 +2704,9 @@ mod tests {
             c.objects.push(GeometryObject {
                 id,
                 kind: ObjectKind::Midpoint { a, b: previous },
+                label: None,
+            hidden: false,
+            style: None,
             });
             previous = id;
         }
@@ -1841,5 +2883,18 @@ mod tests {
             .snap_to_object(Vec2::new(2.0, 0.0), 0.2, Some(p[1]))
             .is_none());
         assert!(c.snap_to_object(Vec2::new(2.0, 0.0), 0.2, None).is_some());
+    }
+
+    #[test]
+    fn point_position_shortcut_agrees_with_full_evaluation() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(-2.0, 1.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 3.0)).unwrap();
+        let m = c.add_midpoint(a, b).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let all = c.positions();
+        for id in [a, b, m, line, ObjectId(999)] {
+            assert_eq!(c.point_position(id), all.get(&id).copied());
+        }
     }
 }

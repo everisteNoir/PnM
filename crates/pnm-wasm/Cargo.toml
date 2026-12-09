@@ -12,6 +12,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 pnm-core = { path = "../pnm-core" }
+pnm-import = { path = "../pnm-import" }
+serde_json = { workspace = true }
 wasm-bindgen = "0.2"
 serde-wasm-bindgen = "0.6"
 

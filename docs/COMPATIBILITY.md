@@ -14,7 +14,7 @@ This matrix is a roadmap and audit record. An empty status does not mean a forma
 
 | Software family | Candidate format(s) | Recognition | Visual import | Semantic import | Internal save | Round-trip | Notes |
 |---|---|---:|---:|---:|---:|---:|---|
-| GeoGebra | `.ggb`, `.ggt`, documented variants | Not started | Not started | Not started | Not started | Not started | Audit archive structure, XML content, version variants, and licensing. |
+| GeoGebra | `.ggb` (ZIP + `geogebra.xml`) | Done (ZIP + XML root check) | Not separate | **Partial** (see below) | Done | Not started | Only the documented public XML structure is read; no GeoGebra code is used. `.ggt` and the other variants are not handled. Fixtures are hand-written. |
 | Angulus | To be identified | Not started | Not started | Not started | Not started | Not started | Inspect authorized sample projects and documentation first. |
 | Geometer's Sketchpad | `.gsp` | Not started | Not started | Not started | Not started | Not started | Determine versions and available specifications. |
 | Cabri | Product/version-specific | Not started | Not started | Not started | Not started | Not started | Distinguish Cabri products and generation differences. |
@@ -35,3 +35,28 @@ This matrix is a roadmap and audit record. An empty status does not mean a forma
 - A visual import must not be described as semantically editable.
 - Round-trip export is a separate milestone and must be tested independently.
 - Sample files must be legally shareable before being committed to this repository.
+
+## GeoGebra `.ggb` — what is supported (Phase 3)
+
+`.ggb` is a ZIP archive; the browser unpacks `geogebra.xml` (bounded to 16 MiB, zip-bomb safe) and `pnm-import` converts it. DTDs are refused.
+
+| GeoGebra | Imported as | Notes |
+|---|---|---|
+| free Point | Point | Points at infinity are reported and skipped |
+| Segment, Ray, Line(A,B) | Segment, Ray, Line | |
+| Line(P, line) | Parallel | |
+| PerpendicularLine, PerpendicularBisector, AngularBisector | Perpendicular, perpendicular bisector, angle bisector | |
+| Circle(centre, point), Circle(A,B,C), Circle(centre, number) | Circle, circle through three, fixed-radius circle | |
+| Midpoint, Intersect | Midpoint, Intersection | Solution index is chosen to match the stored coordinates |
+| Polygon | Polygon plus its side segments | |
+| Reflect, Rotate, Dilate | Reflection, rotation, dilation | Rotation angle and factor must be plain numbers |
+| Tangent(point, circle) | Both tangents | |
+| Point(path) | Point on object | Slides along a line, segment, ray or circle; start position from the stored coordinates |
+| Semicircle, CircleSector, CircleArc | Semicircle, sector, arc | |
+| Circle(centre, segment) | Compass circle | Radius stays equal to the segment length |
+| function with a formula | Function graph | Numbers, `x`, `π`, `ℯ`, `+ - * / ^`, sin cos tan asin acos atan sinh cosh tanh sqrt abs ln log exp floor ceil. Formulas using other names, `if`, or other functions are reported |
+| OrthogonalLine, IntersectPath | Perpendicular, intersection | Aliases |
+| xAxis / yAxis, free lines | Hidden helper lines / helper points | Reported as Info |
+| everything else | **Skipped, listed in the report** | Source XML is kept (bounded) in the document `metadata.source.skipped`; dependants are skipped too |
+
+Line type, thickness, point size and light colours are imported as styles. Not imported (always listed in the report): 3D objects, lists, Locus, Envelope, Sequence, parametric curves, Histogram and other statistics, spring, sliders/numbers/texts, dark colours, opacity, layers, free lines/conics, vectors, translate-by-vector, angles, conics other than circles, 3D, spreadsheet, CAS, scripts. Hidden objects are imported hidden. Round-trip export to `.ggb` is not implemented.

@@ -6,7 +6,7 @@
 //! applying the inverse. Memory therefore grows with the size of the *edits*,
 //! not with the size of the document.
 
-use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
+use crate::{Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use std::collections::BTreeSet;
 
 /// Most operations kept for undo.
@@ -23,6 +23,19 @@ enum Operation {
     /// Removed objects with their original positions, ascending by index.
     Remove {
         removed: Vec<(usize, GeometryObject)>,
+        /// The full constraint list from before the deletion, when the deletion dropped any.
+        constraints: Option<Vec<Constraint>>,
+    },
+    /// A label or visibility edit.
+    Replace {
+        before: Box<GeometryObject>,
+        after: Box<GeometryObject>,
+    },
+    /// A constraint edit or solve, with the free points it moved (id, from, to).
+    Constraints {
+        before: Vec<Constraint>,
+        after: Vec<Constraint>,
+        moves: Vec<(ObjectId, Vec2, Vec2)>,
     },
     Move {
         id: ObjectId,
@@ -34,7 +47,7 @@ enum Operation {
 impl Operation {
     fn cost(&self) -> usize {
         match self {
-            Self::Remove { removed } => removed.len(),
+            Self::Remove { removed, .. } => removed.len(),
             _ => 1,
         }
     }
@@ -123,6 +136,7 @@ impl History {
             .filter(|(_, object)| doomed.contains(&object.id))
             .map(|(index, object)| (index, object.clone()))
             .collect();
+        let constraints_before = construction.constraints.clone();
         for id in ids {
             // An object may already be gone with an earlier root's dependants.
             if construction.get(*id).is_some() {
@@ -130,9 +144,58 @@ impl History {
             }
         }
         if !removed.is_empty() {
-            self.push(Operation::Remove { removed });
+            let constraints = (construction.constraints != constraints_before).then_some(constraints_before);
+            self.push(Operation::Remove { removed, constraints });
         }
         Ok(doomed.into_iter().collect())
+    }
+
+    /// Edits an object's label or visibility as one undoable step.
+    pub fn record_edit(
+        &mut self,
+        construction: &mut Construction,
+        id: ObjectId,
+        edit: impl FnOnce(&mut Construction) -> Result<(), GeometryError>,
+    ) -> Result<(), GeometryError> {
+        let before = construction.get(id).cloned().ok_or(GeometryError::UnknownObject(id))?;
+        edit(construction)?;
+        let after = construction.get(id).cloned().ok_or(GeometryError::UnknownObject(id))?;
+        if before != after {
+            self.push(Operation::Replace { before: Box::new(before), after: Box::new(after) });
+        }
+        Ok(())
+    }
+
+    /// Runs a constraint edit or solve and records the constraints and every free point it moved
+    /// as one undoable step. Nothing is recorded if nothing changed.
+    pub fn record_constraints<R>(
+        &mut self,
+        construction: &mut Construction,
+        edit: impl FnOnce(&mut Construction) -> Result<R, GeometryError>,
+    ) -> Result<R, GeometryError> {
+        let before = construction.constraints.clone();
+        let free = |c: &Construction| -> Vec<(ObjectId, Vec2)> {
+            c.objects
+                .iter()
+                .filter_map(|o| match o.kind {
+                    ObjectKind::Point { position } => Some((o.id, position)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let start = free(construction);
+        let result = edit(construction)?;
+        let moves: Vec<_> = start
+            .iter()
+            .zip(free(construction))
+            .filter(|((_, from), (_, to))| from != to)
+            .map(|((id, from), (_, to))| (*id, *from, to))
+            .collect();
+        if moves.is_empty() && before == construction.constraints {
+            return Ok(result);
+        }
+        self.push(Operation::Constraints { before, after: construction.constraints.clone(), moves });
+        Ok(result)
     }
 
     /// Ends the current drag: the next move starts a new undo step.
@@ -150,6 +213,8 @@ impl History {
     ) -> Result<(), GeometryError> {
         let from = match construction.get(id).map(|object| &object.kind) {
             Some(ObjectKind::Point { position }) => *position,
+            // A point on an object is restored by position: projecting it again gives its parameter.
+            Some(ObjectKind::PointOn { .. }) => construction.point_position(id).ok_or(GeometryError::UndefinedPoint(id))?,
             Some(_) => return Err(GeometryError::ExpectedPoint(id)),
             None => return Err(GeometryError::UnknownObject(id)),
         };
@@ -186,10 +251,20 @@ impl History {
                 construction.objects.retain(|other| other.id != object.id);
                 construction.next_id = *next_id_before;
             }
-            Operation::Remove { removed } => {
+            Operation::Remove { removed, constraints } => {
                 for (index, object) in removed {
                     let at = (*index).min(construction.objects.len());
                     construction.objects.insert(at, object.clone());
+                }
+                if let Some(list) = constraints {
+                    construction.constraints = list.clone();
+                }
+            }
+            Operation::Replace { before, .. } => replace_object(construction, before),
+            Operation::Constraints { before, moves, .. } => {
+                construction.constraints = before.clone();
+                for (id, from, _) in moves {
+                    set_position(construction, *id, *from);
                 }
             }
             Operation::Move { id, from, .. } => set_position(construction, *id, *from),
@@ -209,12 +284,22 @@ impl History {
                 construction.objects.push(object.clone());
                 construction.next_id = object.id.0 + 1;
             }
-            Operation::Remove { removed } => {
+            Operation::Remove { removed, .. } => {
                 let doomed: BTreeSet<ObjectId> =
                     removed.iter().map(|(_, object)| object.id).collect();
                 construction
                     .objects
                     .retain(|object| !doomed.contains(&object.id));
+                construction
+                    .constraints
+                    .retain(|c| c.points().iter().all(|id| !doomed.contains(id)));
+            }
+            Operation::Replace { after, .. } => replace_object(construction, after),
+            Operation::Constraints { after, moves, .. } => {
+                construction.constraints = after.clone();
+                for (id, _, to) in moves {
+                    set_position(construction, *id, *to);
+                }
             }
             Operation::Move { id, to, .. } => set_position(construction, *id, *to),
         }
@@ -236,12 +321,14 @@ impl History {
     }
 }
 
-fn set_position(construction: &mut Construction, id: ObjectId, position: Vec2) {
-    if let Some(object) = construction.objects.iter_mut().find(|o| o.id == id) {
-        if let ObjectKind::Point { position: current } = &mut object.kind {
-            *current = position;
-        }
+fn replace_object(construction: &mut Construction, object: &GeometryObject) {
+    if let Some(slot) = construction.objects.iter_mut().find(|o| o.id == object.id) {
+        *slot = object.clone();
     }
+}
+
+fn set_position(construction: &mut Construction, id: ObjectId, position: Vec2) {
+    let _ = construction.move_point(id, position);
 }
 
 #[cfg(test)]

@@ -1,0 +1,114 @@
+/** The living black sky behind the construction: parallax stars that twinkle, plus the odd shooting star.
+ *  Built to be cheap: few stars, half resolution, 30 fps, no shadows, stars batched into a few alpha levels. */
+export interface SkyView { x: number; y: number; zoom: number; }
+
+const STAR_COUNT = 56;
+/** The sky is drawn at a fraction of screen resolution and scaled up by CSS: soft stars need no more. */
+const RESOLUTION = .5;
+const LEVELS = 6;
+const FRAME_MS = 1000 / 30;
+
+export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): () => void {
+  const context = canvas.getContext('2d', { alpha: true });
+  if (!context) return () => {};
+  const ctx = context;
+
+  // Deterministic generator so the sky is the same on every launch.
+  let seed = 1337;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const stars = Array.from({ length: STAR_COUNT }, () => ({
+    x: random(), y: random(), depth: .12 + random() * .88, size: .5 + random(), phase: random() * 6.283, speed: .4 + random() * 1.4,
+  }));
+  // One soft sprite shared by the brightest stars.
+  const sprite = document.createElement('canvas');
+  sprite.width = sprite.height = 32;
+  const sg = sprite.getContext('2d')!;
+  const gradient = sg.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gradient.addColorStop(0, 'rgba(255,255,255,1)');
+  gradient.addColorStop(.3, 'rgba(255,255,255,.3)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  sg.fillStyle = gradient;
+  sg.fillRect(0, 0, 32, 32);
+
+  let shot: { x: number; y: number; vx: number; vy: number; t0: number } | null = null;
+  let nextShot = performance.now() + 3500;
+  let width = 0;
+  let height = 0;
+  let raf = 0;
+  let last = 0;
+  const lag = { x: 0, y: 0, zoom: 1 };
+
+  const resize = () => {
+    const rect = canvas.getBoundingClientRect();
+    width = Math.max(1, Math.round(rect.width * RESOLUTION));
+    height = Math.max(1, Math.round(rect.height * RESOLUTION));
+    canvas.width = width;
+    canvas.height = height;
+  };
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  resize();
+
+  const buckets: number[][] = Array.from({ length: LEVELS }, () => []);
+
+  const frame = (now: number) => {
+    raf = requestAnimationFrame(frame);
+    if (now - last < FRAME_MS || width < 1 || height < 1) return;
+    last = now;
+    const view = getView();
+    const camera = { x: view.x * RESOLUTION, y: view.y * RESOLUTION, zoom: view.zoom };
+    // The sky trails the camera a little, which reads as depth.
+    lag.x += (camera.x - lag.x) * .12;
+    lag.y += (camera.y - lag.y) * .12;
+    lag.zoom += (view.zoom - lag.zoom) * .12;
+    ctx.clearRect(0, 0, width, height);
+    const t = now / 1000;
+    for (const bucket of buckets) bucket.length = 0;
+    for (const star of stars) {
+      const parallax = star.depth * .22;
+      const x = (((star.x * width + lag.x * parallax) % width) + width) % width;
+      const y = (((star.y * height + lag.y * parallax) % height) + height) % height;
+      const alpha = (.2 + .65 * star.depth) * (.55 + .45 * Math.sin(t * star.speed + star.phase));
+      const size = Math.max(1, star.size * (.7 + star.depth * .8) * .8);
+      if (star.size > 1.2 && star.depth > .6) {
+        ctx.globalAlpha = Math.min(1, alpha * 1.1);
+        ctx.drawImage(sprite, x - 4, y - 4, 8, 8);
+        ctx.globalAlpha = 1;
+      } else {
+        buckets[Math.min(LEVELS - 1, Math.floor(alpha * LEVELS))].push(x, y, size);
+      }
+    }
+    for (let level = 0; level < LEVELS; level++) {
+      const bucket = buckets[level];
+      if (!bucket.length) continue;
+      ctx.fillStyle = `rgba(255,255,255,${(level + .5) / LEVELS})`;
+      ctx.beginPath();
+      for (let i = 0; i < bucket.length; i += 3) ctx.rect(bucket[i], bucket[i + 1], bucket[i + 2], bucket[i + 2]);
+      ctx.fill();
+    }
+
+    if (!shot && now > nextShot) {
+      const angle = .45 + random() * .35;
+      const speed = .9 + random() * .5;
+      shot = { x: random() * width * .8, y: random() * height * .35, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, t0: now };
+    }
+    if (shot) {
+      const age = now - shot.t0;
+      if (age > 1100) { shot = null; nextShot = now + 6000 + random() * 8000; return; }
+      const hx = shot.x + shot.vx * age * .55;
+      const hy = shot.y + shot.vy * age * .55;
+      const fade = Math.sin((age / 1100) * Math.PI);
+      const trail = ctx.createLinearGradient(hx - shot.vx * 75, hy - shot.vy * 75, hx, hy);
+      trail.addColorStop(0, 'rgba(255,255,255,0)');
+      trail.addColorStop(1, `rgba(255,255,255,${.85 * fade})`);
+      ctx.strokeStyle = trail;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx - shot.vx * 75, hy - shot.vy * 75);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+    }
+  };
+  raf = requestAnimationFrame(frame);
+  return () => { cancelAnimationFrame(raf); observer.disconnect(); };
+}
