@@ -474,6 +474,7 @@
   let spaceItems = 0;
   let zoom3d = 1;
   let plane3d: SpaceItem[] = [];
+  let shadows3d: { x: number; y: number; z: number; label?: string }[] = [];
   let perspective3d = true;
   let showHidden3d = false;
   let workZ3d = 0;
@@ -491,7 +492,7 @@
       const line = straights.get(object.id);
       const circle = circles.get(object.id);
       const curve = conics.get(object.id);
-      if (isPointObject(object) && at) out.push({ ...look, label: object.label, kind: { type: 'point', data: { position: flat(at) } } });
+      if (isPointObject(object) && at) out.push({ ...look, id: object.kind.type === 'point' ? -(object.id + 1) : undefined, label: object.label, kind: { type: 'point', data: { position: flat(at) } } });
       else if (line) {
         const lo = clamp(line.min), hi = clamp(line.max);
         const run = [lo, hi].map((t) => flat({ x: line.origin.x + line.direction.x * t, y: line.origin.y + line.direction.y * t }));
@@ -509,6 +510,40 @@
     return out;
   }
 
+  /** Dragging a 2D point in the 3D view slides it in the Oxy plane; `first` opens one undo step. */
+  function movePlanePoint(id: number, x: number, y: number, first: boolean): void {
+    if (!engine) return;
+    try {
+      if (first) engine.begin_action();
+      engine.move_point(id, x, y);
+      if (snapshot.constraints?.length) engine.live_solve();
+      refreshGeometry();
+      plane3d = planeItems();
+      space3d?.sync(false);
+      spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length;
+    } catch (error) { status = error instanceof Error ? error.message : String(error); }
+  }
+
+  function planePointDone(id: number): void {
+    if (!engine) return;
+    const p = positions.get(id);
+    if (p) engine.end_live_solve(id, p.x, p.y);
+    refresh();
+    plane3d = planeItems();
+    space3d?.sync(false);
+  }
+
+  /** Points of the 3D view, seen from above, so 2D shows where they stand. */
+  function readShadows(): void {
+    if (!engine) { shadows3d = []; return; }
+    const data = JSON.parse(engine.space_json()) as SpaceData;
+    shadows3d = data.items.filter((i) => i.id !== undefined && !i.hidden && i.kind.type === 'point').map((i) => {
+      const p = (i.kind as { data: { position: { x: number; y: number; z: number } } }).data.position;
+      return { x: p.x, y: p.y, z: p.z, label: i.label };
+    });
+    kick();
+  }
+
   function refreshSpace(): void {
     if (!engine) return;
     plane3d = planeItems();
@@ -524,6 +559,7 @@
       status = spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
     } else {
       mode = '2d';
+      readShadows();
       setTool('select');
       status = 'Back to the 2D construction';
       kick();
@@ -784,7 +820,7 @@
     setArcGeometries(arcs);
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
-    drawConstruction(canvas, snapshot, positions, straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, timeline: timelineAlpha ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, positions, straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, now: performance.now() });
   }
 
   /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
@@ -1601,7 +1637,7 @@
       onwheel={handleWheel}
       onlostpointercapture={finishPointer}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} plane={plane3d} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>

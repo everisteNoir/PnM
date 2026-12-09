@@ -176,6 +176,8 @@ export interface Fade { t0: number; show: boolean; }
 export interface Extras {
   hoverId: number | null; preview: Preview | null; pulses: readonly Pulse[]; reveals: ReadonlyMap<number, number>; now: number;
   fades?: ReadonlyMap<number, Fade>; ghosts?: readonly Ghost[];
+  /** Points of the 3D view seen from above, drawn faintly in the Oxy plane. */
+  shadows?: readonly { x: number; y: number; z: number; label?: string }[];
   /** Presentation opacity multipliers (0..1) for objects the timeline controls. */
   timeline?: ReadonlyMap<number, number>;
 }
@@ -321,6 +323,7 @@ export function drawConstruction(
     if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha);
   }
   drawGhosts(context, extras, width, height, view, margin);
+  drawShadows(context, extras, width, height, view);
   drawPulses(context, extras.pulses, extras.now, width, height, view);
 
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
@@ -350,6 +353,25 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
   glowStroke(context, emphasised, object.style);
   for (let i = 0; i < tips.length; i += 2) stampGlow(context, tips[i], tips[i + 1], 16, 1);
   context.restore();
+}
+
+/** Where the 3D points stand over the Oxy plane: a dim ring, with the height when it is not on the plane. */
+function drawShadows(context: CanvasRenderingContext2D, extras: Extras, width: number, height: number, view: CanvasView): void {
+  for (const s of extras.shadows ?? []) {
+    const p = screenPoint({ x: s.x, y: s.y }, width, height, view);
+    if (p.x < -20 || p.y < -20 || p.x > width + 20 || p.y > height + 20) continue;
+    context.beginPath();
+    context.arc(p.x, p.y, 4, 0, Math.PI * 2);
+    context.strokeStyle = 'rgba(160,200,255,.55)';
+    context.setLineDash([2, 2]);
+    context.lineWidth = 1;
+    context.stroke();
+    context.setLineDash([]);
+    context.fillStyle = 'rgba(160,200,255,.5)';
+    context.font = '10px system-ui, sans-serif';
+    const z = Math.abs(s.z) > 1e-6 ? ` z=${Math.round(s.z * 100) / 100}` : '';
+    context.fillText(`${s.label ?? ''}${z}`, p.x + 8, p.y - 8);
+  }
 }
 
 /** Fades out the objects that were just deleted. */

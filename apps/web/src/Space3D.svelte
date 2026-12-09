@@ -18,6 +18,8 @@
   export let axes = true;
   /** Items of the 2D construction, drawn flat on the Oxy plane. */
   export let plane: SpaceItem[] = [];
+  export let onplanemove: (id: number, x: number, y: number, first: boolean) => void = () => {};
+  export let onplanedone: (id: number) => void = () => {};
   export let onzoom: (zoom: number) => void = () => {};
 
   type Cat = 'point' | 'straight' | 'plane' | 'sphere';
@@ -250,6 +252,8 @@
   // One press drags a point in the plane parallel to Oxy (z kept). Clicking an already selected
   // point arms Oz mode: the next drag moves it up and down along the vertical axis.
   let drag: { id: number; mode: 'xy' | 'z'; z: number; moved: boolean; wasSelected: boolean; lastY: number } | null = null;
+  /** A point of the 2D construction (negative id) being slid across the Oxy plane. */
+  let planeDrag: { id: number; moved: boolean } | null = null;
   let zArmed: number | null = null;
 
   function disarm(): void {
@@ -264,6 +268,7 @@
     selected = id;
     viewer.setSelected(id);
     if (id === null) return false;
+    if (id < 0) { planeDrag = { id: -id - 1, moved: false }; viewer.setGuide({ kind: 'plane', at: { x: 0, y: 0, z: 0 } }); return true; }
     if (free.has(id)) {
       const p = pointPosition(id);
       if (!p) return true;
@@ -282,6 +287,11 @@
 
   function onMove(e: PointerEvent, x: number, y: number): void {
     if (!viewer || !engine) return;
+    if (planeDrag) {
+      const world = viewer.unproject(x, y, 0);
+      if (world) { onplanemove(planeDrag.id, round(world.x), round(world.y), !planeDrag.moved); planeDrag.moved = true; }
+      return;
+    }
     if (!drag) { viewer.hoverLater(x, y); return; }
     try {
       const p = pointPosition(drag.id);
@@ -302,6 +312,7 @@
   }
 
   function onUp(): void {
+    if (planeDrag) { const d = planeDrag; planeDrag = null; viewer?.setGuide(null); if (d.moved) onplanedone(d.id); return; }
     if (!drag) return;
     const d = drag;
     drag = null;
@@ -327,7 +338,7 @@
   }
 
   function removeSelected(): void {
-    if (!engine || selected === null) return;
+    if (!engine || selected === null || selected < 0) return;
     try {
       const gone = engine.delete_solid(selected);
       selected = null;
