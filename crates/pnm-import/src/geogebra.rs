@@ -705,6 +705,25 @@ impl<'x> Run<'x> {
                 self.accept(first, id, element);
                 return Ok(());
             }
+            "Angle" => {
+                want(3)?;
+                self.construction
+                    .add_angle(ids[0], ids[1], ids[2])
+                    .map_err(geo)?
+            }
+            "Vector" => {
+                want(2)?;
+                let id = self.construction.add_segment(ids[0], ids[1]).map_err(geo)?;
+                self.accept(first, id, element);
+                let mut style = self
+                    .construction
+                    .get(id)
+                    .and_then(|o| o.style.clone())
+                    .unwrap_or_default();
+                style.arrow = true;
+                let _ = self.construction.set_style(id, Some(style));
+                return Ok(());
+            }
             "Locus" => {
                 want(2)?;
                 self.construction.add_locus(ids[0], ids[1]).map_err(geo)?
@@ -1135,6 +1154,33 @@ mod tests {
             .unwrap();
         assert!(p.hidden);
         assert_eq!(r.construction.straight_geometries().len(), 2);
+    }
+
+    #[test]
+    fn imports_vectors_and_angles() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="1" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="C"><coords x="0" y="1" z="1"/></element>
+          <command name="Vector"><input a0="B" a1="C"/><output a0="v"/></command>
+          <element type="vector" label="v"/>
+          <command name="Angle"><input a0="A" a1="B" a2="C"/><output a0="alpha"/></command>
+          <element type="angle" label="alpha"><value val="1.5707963267948966"/></element>
+        </construction></geogebra>"#;
+        let r = import(xml, None).unwrap();
+        assert_eq!(r.report.skipped, 0, "{:?}", r.report.diagnostics);
+        let find = |l: &str| {
+            r.construction
+                .objects
+                .iter()
+                .find(|o| o.label.as_deref() == Some(l))
+                .unwrap()
+        };
+        assert!(find("v").style.as_ref().is_some_and(|s| s.arrow));
+        assert!(matches!(
+            find("alpha").kind,
+            pnm_core::ObjectKind::Angle { .. }
+        ));
     }
 
     #[test]

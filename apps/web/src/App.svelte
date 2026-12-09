@@ -60,6 +60,8 @@
     { id: 'parabola', label: 'Parabola (focus, directrix)', shortcut: 'R' },
     { id: 'conic_five', label: 'Conic through 5 points', shortcut: 'X' },
     { id: 'tangent_at', label: 'Tangent at a point on a curve', shortcut: 'Z' },
+    { id: 'vector', label: 'Vector (two points)', shortcut: '' },
+    { id: 'angle', label: 'Angle (point, vertex, point)', shortcut: '' },
     { id: 'locus', label: 'Locus (traced point, moving point)', shortcut: 'O' },
     { id: 'envelope', label: 'Envelope (line or circle, moving point)', shortcut: '' },
     { id: 'constrain_on_ellipse', label: 'Point on ellipse (point, foci, through)', shortcut: '8' },
@@ -91,8 +93,8 @@
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select', 'pan'] },
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'intersection'] },
-    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray'] },
-    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent'] },
+    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray', 'vector'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
@@ -464,6 +466,8 @@
     hyperbola: { picks: ['point', 'point', 'point'], prompts: ['Choose the first focus', 'choose the second focus', 'choose a point on the hyperbola'], noun: 'hyperbola', build: (e, i) => e.add_hyperbola(i[0], i[1], i[2]) },
     parabola: { picks: ['point', 'curve'], prompts: ['Choose the focus', 'choose the directrix (a line)'], noun: 'parabola', build: (e, i) => e.add_parabola(i[0], i[1]) },
     conic_five: { picks: ['point', 'point', 'point', 'point', 'point'], prompts: ['Choose the first point', 'second point', 'third point', 'fourth point', 'fifth point'], noun: 'conic', build: (e, i) => e.add_conic_five(i) },
+    vector: { picks: ['point', 'point'], prompts: ['Choose the start of the vector', 'choose its end'], noun: 'vector', build: (e, i) => e.add_vector(i[0], i[1]) },
+    angle: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side (measured anticlockwise)'], noun: 'angle', build: (e, i) => e.add_angle(i[0], i[1], i[2]) },
     locus: { picks: ['point', 'point'], prompts: ['Choose the point that leaves the trace', 'choose the point that moves along a curve'], noun: 'locus', build: (e, i) => e.add_locus(i[0], i[1]) },
     envelope: { picks: ['curve', 'point'], prompts: ['Choose the line or circle that sweeps', 'choose the point that moves along a curve'], noun: 'envelope', build: (e, i) => e.add_envelope(i[0], i[1]) },
     tangent_at: { picks: ['point'], prompts: ['Choose a point that lies on a conic or circle'], noun: 'tangent', build: (e, i) => e.add_tangent_at(i[0]) },
@@ -500,15 +504,15 @@
       else if (line) {
         const lo = clamp(line.min), hi = clamp(line.max);
         const run = [lo, hi].map((t) => flat({ x: line.origin.x + line.direction.x * t, y: line.origin.y + line.direction.y * t }));
-        out.push({ ...look, kind: { type: 'polyline', data: { runs: [run] } } });
+        out.push({ ...look, id: -(object.id + 1), open: [!Number.isFinite(line.min) || line.min < -1e3, !Number.isFinite(line.max) || line.max > 1e3], kind: { type: 'polyline', data: { runs: [run] } } });
       } else if (circle) {
         const run = Array.from({ length: 97 }, (_, i) => { const a = (i / 96) * Math.PI * 2; return flat({ x: circle.center.x + circle.radius * Math.cos(a), y: circle.center.y + circle.radius * Math.sin(a) }); });
-        out.push({ ...look, kind: { type: 'polyline', data: { runs: [run] } } });
+        out.push({ ...look, id: -(object.id + 1), kind: { type: 'polyline', data: { runs: [run] } } });
       } else if (curve && curve.length > 1) {
-        out.push({ ...look, kind: { type: 'polyline', data: { runs: [curve.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)).map(flat)] } } });
+        out.push({ ...look, id: -(object.id + 1), kind: { type: 'polyline', data: { runs: [curve.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)).map(flat)] } } });
       } else if (object.kind.type === 'polygon') {
         const ring = (object.kind.data as { vertices: number[] }).vertices.map((v) => positions.get(v)).filter((p): p is { x: number; y: number } => !!p).map(flat);
-        if (ring.length > 2) out.push({ ...look, opacity: .35, kind: { type: 'polygon', data: { ring } } });
+        if (ring.length > 2) out.push({ ...look, id: -(object.id + 1), opacity: .35, kind: { type: 'polygon', data: { ring } } });
       }
     }
     return out;
@@ -1615,6 +1619,7 @@
       case 'hyperbola': return `Hyperbola ${object.id}`;
       case 'parabola': return `Parabola ${object.id}`;
       case 'tangent_at': return `Tangent ${object.id}`;
+      case 'angle': return `Angle ${object.id}`;
       case 'locus': return `Locus ${object.id}`;
       case 'envelope': return `Envelope ${object.id}`;
       case 'conic_five': case 'conic_matrix': return `Conic ${object.id}`;
@@ -1669,6 +1674,7 @@
       case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
       case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
       case 'tangent_at': return `At P${object.kind.data.point}`;
+      case 'angle': return `P${object.kind.data.a}, P${object.kind.data.vertex}, P${object.kind.data.b}`;
       case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
       case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
       case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;

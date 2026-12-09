@@ -251,6 +251,12 @@ pub enum ObjectKind {
         f2: ObjectId,
         through: ObjectId,
     },
+    /// The angle at `vertex` from the ray towards `a` anticlockwise to the ray towards `b`.
+    Angle {
+        a: ObjectId,
+        vertex: ObjectId,
+        b: ObjectId,
+    },
     /// The path of `tracer` while the point `mover` (a point on a curve) runs once along its curve.
     Locus {
         tracer: ObjectId,
@@ -344,6 +350,7 @@ impl ObjectKind {
             Self::CircleThroughThree { a, b, c } => vec![*a, *b, *c],
             Self::Polygon { vertices } => vertices.clone(),
             Self::PointOn { curve, .. } => vec![*curve],
+            Self::Angle { a, vertex, b } => vec![*a, *vertex, *b],
             Self::Locus { tracer, mover } => vec![*tracer, *mover],
             Self::Envelope { path, mover } => vec![*path, *mover],
             Self::Arc { center, start, end } | Self::Sector { center, start, end } => {
@@ -1099,6 +1106,25 @@ impl Construction {
         through: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
         self.add_two_focus_conic(f1, f2, through, false)
+    }
+
+    /// The angle at `vertex` from the ray to `a` anticlockwise to the ray to `b`.
+    pub fn add_angle(
+        &mut self,
+        a: ObjectId,
+        vertex: ObjectId,
+        b: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        let (pa, pv, pb) = (
+            self.defined_point(a)?,
+            self.defined_point(vertex)?,
+            self.defined_point(b)?,
+        );
+        ensure_distinct(&[a, vertex, b])?;
+        if pa == pv || pb == pv {
+            return Err(GeometryError::IdenticalPoints);
+        }
+        self.push_object(ObjectKind::Angle { a, vertex, b })
     }
 
     /// The path of the point `tracer` as `mover` (a point on a curve) goes round its curve.
@@ -2316,6 +2342,13 @@ impl Construction {
                     }
                 }
                 ObjectKind::Envelope { .. } => {}
+                ObjectKind::Angle { a, vertex, b } => {
+                    if [a, vertex, b].iter().collect::<BTreeSet<_>>().len() != 3 {
+                        return Err(GeometryError::InvalidProject(
+                            "an angle needs three different points".into(),
+                        ));
+                    }
+                }
             }
         }
         Ok(())
@@ -2934,6 +2967,21 @@ mod tests {
         }
         // Deleting the moving point removes both.
         assert!(c.add_locus(d, d).is_err());
+    }
+
+    #[test]
+    fn angles_need_three_distinct_points_and_follow_deletion() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let v = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.0, 1.0)).unwrap();
+        let angle = c.add_angle(a, v, b).unwrap();
+        assert!(c.add_angle(a, v, a).is_err());
+        assert!(c.add_angle(a, a, b).is_err());
+        let removed = c.remove_object(v).unwrap();
+        assert!(removed.contains(&angle));
+        let json = c.to_json().unwrap();
+        assert!(Construction::from_json(&json).is_ok());
     }
 
     #[test]

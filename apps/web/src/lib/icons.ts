@@ -29,6 +29,8 @@ export const ICONS: Record<string, string> = {
   hyperbola: `<path d="M4 4c3 5 3 11 0 16M20 4c-3 5-3 11 0 16"/>${dot(9, 12, 1.5)}${dot(15, 12, 1.5)}`,
   parabola: `<path d="M5 4c1 14 4 14 7 14s6 0 7-14"/>${dot(12, 11, 1.6)}<path d="M3 21h18" stroke-dasharray="2.5 2.5"/>`,
   conic_five: `<ellipse cx="12" cy="12" rx="9" ry="5.5" transform="rotate(-25 12 12)"/>${dot(5, 15, 1.4)}${dot(19, 9, 1.4)}${dot(12, 6.7, 1.4)}${dot(12, 17.3, 1.4)}${dot(18, 15, 1.4)}`,
+  vector: `<path d="M4 19L19 5"/><path d="M19 5l-6 1.6M19 5l-1.6 6"/>`,
+  angle: `<path d="M4 20L20 20M4 20L17 8"/><path d="M11 20a7 7 0 0 0-2.2-5"/>`,
   locus: `<path d="M4 17C8 4 16 4 20 17" stroke-dasharray="2 2.4"/>${dot(12, 7.5, 1.9)}`,
   envelope: `<path d="M4 20L18 4M8 20L20 7M12 20L21 11M3 15L13 4"/><path d="M4 20C10 14 14 10 20 4" stroke-dasharray="2 2.4"/>`,
   tangent_at: `<ellipse cx="12" cy="14" rx="8" ry="5"/><path d="M3 6l18 0" />${dot(12, 9, 1.7)}`,

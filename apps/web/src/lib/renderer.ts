@@ -1,3 +1,4 @@
+import { fadeEdges } from './edgeFade';
 import { isPointObject, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
@@ -275,14 +276,26 @@ export function drawConstruction(
   if (gridP > 0.002) {
     // Lines appear in rings around the origin; the whole grid also fades with the progress.
     const reach = Math.hypot(width, height) * gridP;
-    context.beginPath();
-    context.strokeStyle = `rgba(${WHITE},${.07 * Math.min(1, gridP * 1.6)})`;
-    context.lineWidth = 1;
+    // The ring's edge is soft: lines fade in over a band instead of snapping on at a hard border.
+    const band = 140;
+    const strength = .07 * Math.min(1, gridP * 1.6);
     const firstX = ((cx % scale) + scale) % scale;
     const firstY = ((cy % scale) + scale) % scale;
-    for (let x = firstX; x <= width; x += scale) { if (Math.abs(x - cx) <= reach) { context.moveTo(Math.round(x) + .5, 0); context.lineTo(Math.round(x) + .5, height); } }
-    for (let y = firstY; y <= height; y += scale) { if (Math.abs(y - cy) <= reach) { context.moveTo(0, Math.round(y) + .5); context.lineTo(width, Math.round(y) + .5); } }
-    context.stroke();
+    const steps = 5;
+    context.lineWidth = 1;
+    for (let k = 1; k <= steps; k++) {
+      // Lines whose fade level falls in bucket k share one stroke.
+      const level = k / steps;
+      context.beginPath();
+      const inBucket = (distance: number) => {
+        const f = gridP >= 1 ? 1 : Math.max(0, Math.min(1, (reach - distance) / band));
+        return f > (k - 1) / steps && f <= level;
+      };
+      for (let x = firstX; x <= width; x += scale) { if (inBucket(Math.abs(x - cx))) { context.moveTo(Math.round(x) + .5, 0); context.lineTo(Math.round(x) + .5, height); } }
+      for (let y = firstY; y <= height; y += scale) { if (inBucket(Math.abs(y - cy))) { context.moveTo(0, Math.round(y) + .5); context.lineTo(width, Math.round(y) + .5); } }
+      context.strokeStyle = `rgba(${WHITE},${strength * (level - .5 / steps)})`;
+      context.stroke();
+    }
   }
 
   const axesP = display.showAxes ? easeInOut(display.axesProgress ?? 1) : 0;
@@ -322,12 +335,14 @@ export function drawConstruction(
     const alpha = visibility(object, extras, lit(object.id));
     if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha);
   }
+  drawAngles(context, construction, pointPositions, width, height, view, lit);
   drawGhosts(context, extras, width, height, view, margin);
   drawShadows(context, extras, width, height, view);
   drawPulses(context, extras.pulses, extras.now, width, height, view);
 
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
+  fadeEdges(context, width, height);
 }
 
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
@@ -352,7 +367,53 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
   traceCurve(context, maps, object, width, height, view, progress, tips);
   glowStroke(context, emphasised, object.style);
   for (let i = 0; i < tips.length; i += 2) stampGlow(context, tips[i], tips[i + 1], 16, 1);
+  if (object.style?.arrow && object.kind.type === 'segment' && progress >= 1) drawArrowhead(context, maps, object, width, height, view);
   context.restore();
+}
+
+/** The head of a vector: a filled triangle at the segment's end. */
+function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView): void {
+  const data = object.kind.data as { start: number; end: number };
+  const a = maps.positions.get(data.start), b = maps.positions.get(data.end);
+  if (!a || !b) return;
+  const p = screenPoint(a, width, height, view), q = screenPoint(b, width, height, view);
+  const angle = Math.atan2(q.y - p.y, q.x - p.x);
+  const size = 11 + (object.style?.width ?? 1.5) * 1.5;
+  context.beginPath();
+  context.moveTo(q.x, q.y);
+  context.lineTo(q.x - size * Math.cos(angle - .38), q.y - size * Math.sin(angle - .38));
+  context.lineTo(q.x - size * Math.cos(angle + .38), q.y - size * Math.sin(angle + .38));
+  context.closePath();
+  context.fillStyle = `rgb(${rgbOf(object.style)})`;
+  context.fill();
+}
+
+/** Angles: an arc at the vertex from the first ray anticlockwise to the second, with its size in degrees. */
+function drawAngles(context: CanvasRenderingContext2D, construction: Construction, positions: PointPositions, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+  for (const object of construction.objects) {
+    if (object.kind.type !== 'angle' || object.hidden) continue;
+    const { a, vertex, b } = object.kind.data;
+    const pa = positions.get(a), pv = positions.get(vertex), pb = positions.get(b);
+    if (!pa || !pv || !pb) continue;
+    const v = screenPoint(pv, width, height, view);
+    const first = Math.atan2(pa.y - pv.y, pa.x - pv.x);
+    let sweep = Math.atan2(pb.y - pv.y, pb.x - pv.x) - first;
+    sweep = ((sweep % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const radius = 26;
+    context.save();
+    context.beginPath();
+    context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
+    context.strokeStyle = `rgba(${rgbOf(object.style)},${lit(object.id) ? 1 : .85})`;
+    context.lineWidth = lit(object.id) ? 2 : 1.4;
+    context.stroke();
+    const mid = first + sweep / 2;
+    context.fillStyle = `rgba(${WHITE},.75)`;
+    context.font = '11px system-ui, sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(`${(sweep * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
+    context.restore();
+  }
 }
 
 /** Where the 3D points stand over the Oxy plane: a dim ring, with the height when it is not on the plane. */

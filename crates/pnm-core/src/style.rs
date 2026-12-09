@@ -47,6 +47,13 @@ pub struct Style {
     /// Point radius in pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_size: Option<f64>,
+    /// A segment drawn as a vector, with an arrowhead at its end.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub arrow: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn is_solid(dash: &Dash) -> bool {

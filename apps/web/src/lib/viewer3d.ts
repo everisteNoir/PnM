@@ -1,3 +1,5 @@
+import { fadeEdges } from './edgeFade';
+
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
 
 export interface Vec3 { x: number; y: number; z: number; }
@@ -6,6 +8,8 @@ export type SpaceItem = {
   id?: number;
   label?: string;
   hidden?: boolean;
+  /** Which ends of a two-point line are cut off artificially (an unbounded line or ray), so they should fade out. */
+  open?: [boolean, boolean];
   color?: string;
   opacity: number;
   kind:
@@ -17,7 +21,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; id?: number; color?: string; opacity: number; label?: string; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; far?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -316,7 +320,10 @@ export class Viewer3D {
           let ok = pts as Screen[];
           if (t < 1) ok = truncate(ok, t);
           if (ok.length < 2) continue;
-          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity });
+          const farEnd = (v: Vec3) => Math.hypot(v.x, v.y, v.z) > this.extent * 3.2;
+          const guess: [boolean, boolean] = item.open ?? [farEnd(run[0]), farEnd(run[1])];
+          const far: [boolean, boolean] | undefined = run.length === 2 && t >= 1 && (guess[0] || guess[1]) ? guess : undefined;
+          list.push({ kind: 'line', pts: ok, far, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity });
         }
       } else {
         const pts = k.data.ring.map((v) => this.project(v));
@@ -381,12 +388,12 @@ export class Viewer3D {
       } else if (d.kind === 'line') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        if (!crowded || lit) {
+        if ((!crowded || lit) && !d.far) {
           ctx.strokeStyle = `rgba(${rgb},${(lit ? .3 : .12) * Math.max(.4, d.opacity)})`;
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
         }
-        ctx.strokeStyle = `rgba(${rgb},${Math.max(.35, d.opacity)})`;
+        ctx.strokeStyle = this.fadedEnds(ctx, d, `rgba(${rgb},${Math.max(.35, d.opacity)})`, rgb);
         ctx.lineWidth = lit ? 2.2 : 1.4;
         ctx.stroke();
       } else {
@@ -422,6 +429,7 @@ export class Viewer3D {
       }
     });
     ctx.globalAlpha = 1;
+    fadeEdges(ctx, width, height);
     if (this.spin || this.born.size || this.dying.size || moving || this.swingT0) this.kick();
   }
 
@@ -436,6 +444,21 @@ export class Viewer3D {
     for (const id of this.known) this.born.set(id, now);
     this.kick();
   }
+  /** Lines and rays are cut off far away; the far ends dissolve instead of stopping short. */
+  private fadedEnds(ctx: CanvasRenderingContext2D, d: Drawable, plain: string, rgb: string): string | CanvasGradient {
+    if (d.pts.length !== 2 || d.far === undefined) return plain;
+    const [a, b] = d.pts;
+    if (Math.hypot(b.x - a.x, b.y - a.y) < 1) return plain;
+    const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+    const alpha = Math.max(.35, d.opacity);
+    const on = `rgba(${rgb},${alpha})`, off = `rgba(${rgb},0)`;
+    g.addColorStop(0, d.far[0] ? off : on);
+    if (d.far[0]) g.addColorStop(.3, on);
+    if (d.far[1]) g.addColorStop(.7, on);
+    g.addColorStop(1, d.far[1] ? off : on);
+    return g;
+  }
+
   private halos = new Map<string, HTMLCanvasElement>();
   /** One soft glow sprite per colour, drawn with drawImage instead of building a gradient per point per frame. */
   private halo(rgb: string): HTMLCanvasElement {
@@ -456,26 +479,37 @@ export class Viewer3D {
 
   /** A faint grid on the plane z = 0, so heights read at a glance. */
   private drawGround(ctx: CanvasRenderingContext2D, grow: number): void {
-    // At most about thirty lines each way, whatever the size of the scene.
-    const full = Math.max(1, this.extent) * 1.2;
+    // About thirty lines each way, however large the scene; each line dissolves towards both ends.
+    const full = Math.max(1, this.extent) * 2.4;
     const half = full * (.35 + .65 * grow);
-    const raw = (half * 2) / 30;
+    const raw = (half * 2) / 36;
     const mag = 10 ** Math.floor(Math.log10(raw));
     const step = [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw) ?? raw;
     const last = Math.floor(half / step);
     ctx.save();
-    ctx.strokeStyle = `rgba(255,255,255,${.07 * grow})`;
     ctx.lineWidth = 1;
-    ctx.beginPath();
+    const peak = .08 * grow;
     for (let i = -last; i <= last; i++) {
       const v = i * step;
+      // Lines far from the middle are fainter, so the plane has no visible border.
+      const level = peak * Math.max(0, 1 - Math.abs(v) / half);
+      if (level < .004) continue;
       const lines: [Vec3, Vec3][] = [[{ x: v, y: -half, z: 0 }, { x: v, y: half, z: 0 }], [{ x: -half, y: v, z: 0 }, { x: half, y: v, z: 0 }]];
       for (const [a, b] of lines) {
         const p = this.project(a), q = this.project(b);
-        if (p && q) { ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); }
+        if (!p || !q) continue;
+        const g = ctx.createLinearGradient(p.x, p.y, q.x, q.y);
+        g.addColorStop(0, 'rgba(255,255,255,0)');
+        g.addColorStop(.3, `rgba(255,255,255,${level})`);
+        g.addColorStop(.7, `rgba(255,255,255,${level})`);
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.strokeStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(q.x, q.y);
+        ctx.stroke();
       }
     }
-    ctx.stroke();
     ctx.restore();
   }
 

@@ -172,6 +172,26 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                             ends: [g.origin + g.direction * t0, g.origin + g.direction * t1],
                             style: style(),
                         });
+                        if object.style.as_ref().is_some_and(|st| st.arrow)
+                            && matches!(object.kind, ObjectKind::Segment { .. })
+                        {
+                            // A vector: a filled head at the end.
+                            let tip = g.origin + g.direction * t1;
+                            let back = g.direction * (-1.0 / g.direction.length().max(1e-12));
+                            let size = (max.x - min.x).max(max.y - min.y) * 0.035;
+                            let side = Vec2::new(-back.y, back.x);
+                            let base = tip + back * size;
+                            scene.paths.push(ScenePath {
+                                runs: vec![vec![
+                                    tip,
+                                    base + side * (size * 0.38),
+                                    base - side * (size * 0.38),
+                                    tip,
+                                ]],
+                                filled: true,
+                                style: style(),
+                            });
+                        }
                     }
                 }
             }
@@ -1116,6 +1136,7 @@ mod tests {
                 dash: crate::Dash::Dashed,
                 opacity: Some(0.5),
                 point_size: None,
+                arrow: false,
             }),
         )
         .unwrap();

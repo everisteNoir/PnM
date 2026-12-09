@@ -79,6 +79,21 @@ impl PnmEngine {
         self.create(|c| c.add_circle(pnm_core::ObjectId(center), pnm_core::ObjectId(through)))
     }
 
+    /// A segment drawn with an arrowhead at `end`.
+    pub fn add_vector(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
+        self.create(|c| {
+            let id = c.add_segment(pnm_core::ObjectId(start), pnm_core::ObjectId(end))?;
+            c.set_style(
+                id,
+                Some(pnm_core::Style {
+                    arrow: true,
+                    ..Default::default()
+                }),
+            )?;
+            Ok(id)
+        })
+    }
+
     pub fn add_segment(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_segment(pnm_core::ObjectId(start), pnm_core::ObjectId(end)))
     }
@@ -303,6 +318,10 @@ impl PnmEngine {
 
     pub fn add_ellipse(&mut self, f1: u32, f2: u32, through: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_ellipse(oid(f1), oid(f2), oid(through)))
+    }
+
+    pub fn add_angle(&mut self, a: u32, vertex: u32, b: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_angle(oid(a), oid(vertex), oid(b)))
     }
 
     pub fn add_locus(&mut self, tracer: u32, mover: u32) -> Result<u32, JsValue> {

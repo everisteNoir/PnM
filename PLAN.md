@@ -727,7 +727,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 4 — Geometry tools and constraints
 
-> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. Constraints are solved live while dragging (display only; one undo step is recorded on release) and shown as badges on the canvas. Ellipse, hyperbola and parabola exist (point on curve, tangent at a point, line intersections) with constraints that keep a free point on a conic. 3D now has live constructions (points, planes, spheres, solids, intersections). **Open:** constraints that keep a free point on a five-point conic, constraints on derived points, vectors, angles, loci and other GeoGebra tools.
+> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. Constraints are solved live while dragging (display only; one undo step is recorded on release) and shown as badges on the canvas. Ellipse, hyperbola and parabola exist (point on curve, tangent at a point, line intersections) with constraints that keep a free point on a conic. 3D now has live constructions (points, planes, spheres, solids, intersections). Loci, envelopes, vectors (a segment with an arrowhead) and three-point angles are done too. **Open:** constraints that keep a free point on a five-point conic, constraints on derived points, free vectors, angle measures between lines, and other GeoGebra tools.
 
 - Add intersections, perpendicular/parallel lines, midpoints, polygons, and transformations.
 - Define a constraint representation and a small supported solver subset.
@@ -777,7 +777,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Extend the internal scene model behind renderer abstractions.
 - Add a limited 3D model only after the 2D editing, import, and export foundations are robust.
 
-**Status:** scoped prototype only (`pnm_core::space`, see `docs/3D_PROTOTYPE.md`): points, segments, orbit camera, projection, SVG, with measured cost. No 3D view in the app; imports of 3D objects are still reported as unsupported.
+**Status:** a live 3D view exists (points, lines, planes, spheres, solids, intersections, dragging in the Oxy plane and along Oz, snapping onto planes, one undo timeline with 2D, the 2D construction shown and draggable on the Oxy plane, SVG/PNG export). Imports of 3D objects from other formats are still reported as unsupported.
 
 **Exit criteria:** a deliberately scoped 3D prototype with measured performance and clear interoperability limitations.
 
