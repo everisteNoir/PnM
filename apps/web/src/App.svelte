@@ -710,6 +710,7 @@
       formulaError = '';
       status = formula.includes('=') && !/^\s*(y|\w+\(x\))\s*=/.test(formula) ? `Curve ${formula}` : `Graph of ${formula}`;
       refresh();
+      startReveal(selectedId);
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
