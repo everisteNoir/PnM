@@ -5,6 +5,10 @@ use wasm_bindgen::prelude::*;
 pub struct PnmEngine {
     construction: Construction,
     history: History,
+    /// Free-point positions before the first live solve of the current drag.
+    live_base: Option<Vec<(pnm_core::ObjectId, Vec2)>>,
+    /// When set, exports show the presentation at this time instead of the whole document.
+    export_time: Option<u32>,
 }
 
 #[wasm_bindgen]
@@ -14,6 +18,8 @@ impl PnmEngine {
         Self {
             construction: Construction::new(),
             history: History::new(),
+            live_base: None,
+            export_time: None,
         }
     }
 
@@ -209,6 +215,11 @@ impl PnmEngine {
     }
 
     /// `format` is `svg` or `tikz`; `theme` is `print` or `universe`.
+    /// Makes exports show the presentation frame at `time_ms`; a negative value restores the whole document.
+    pub fn set_export_time(&mut self, time_ms: f64) {
+        self.export_time = (time_ms >= 0.0).then_some(time_ms as u32);
+    }
+
     pub fn export_text(
         &self,
         format: &str,
@@ -219,8 +230,8 @@ impl PnmEngine {
     ) -> Result<String, JsValue> {
         let options = export_options(theme, grid, axes, labels);
         match format {
-            "svg" => pnm_core::export::to_svg(&self.construction, &options),
-            "tikz" => pnm_core::export::to_tikz(&self.construction, &options),
+            "svg" => pnm_core::export::to_svg(&self.export_source(), &options),
+            "tikz" => pnm_core::export::to_tikz(&self.export_source(), &options),
             other => return Err(js_error(format!("unknown text export format {other}"))),
         }
         .map_err(js_error)
@@ -234,7 +245,7 @@ impl PnmEngine {
         labels: bool,
     ) -> Result<Vec<u8>, JsValue> {
         pnm_core::export::to_pdf(
-            &self.construction,
+            &self.export_source(),
             &export_options(theme, grid, axes, labels),
         )
         .map_err(js_error)
@@ -407,6 +418,29 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// Solves the constraints for display while a point is being dragged. Nothing is recorded in
+    /// the history; `end_live_solve` restores the other points so the final solve is one undo step.
+    pub fn live_solve(&mut self) {
+        if self.construction.constraints.is_empty() {
+            return;
+        }
+        if self.live_base.is_none() {
+            self.live_base = Some(free_points(&self.construction));
+        }
+        self.construction.solve_constraints();
+    }
+
+    /// Undoes the live solves: every free point goes back to where it was, and the dragged point
+    /// to the cursor position, ready for the one recorded `solve_constraints`.
+    pub fn end_live_solve(&mut self, dragged: u32, x: f64, y: f64) {
+        if let Some(base) = self.live_base.take() {
+            for (id, position) in base {
+                let _ = self.construction.move_point(id, position);
+            }
+            let _ = self.construction.move_point(oid(dragged), Vec2::new(x, y));
+        }
+    }
+
     pub fn solve_constraints(&mut self) -> Result<String, JsValue> {
         let report = self
             .history
@@ -561,6 +595,13 @@ fn export_options(
 }
 
 impl PnmEngine {
+    fn export_source(&self) -> Construction {
+        match self.export_time {
+            Some(time) => self.construction.at_time(time),
+            None => self.construction.clone(),
+        }
+    }
+
     fn create(
         &mut self,
         build: impl FnOnce(&mut Construction) -> Result<pnm_core::ObjectId, GeometryError>,
@@ -580,4 +621,15 @@ impl Default for PnmEngine {
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
+}
+
+fn free_points(construction: &Construction) -> Vec<(pnm_core::ObjectId, Vec2)> {
+    construction
+        .objects
+        .iter()
+        .filter_map(|o| match o.kind {
+            pnm_core::ObjectKind::Point { position } => Some((o.id, position)),
+            _ => None,
+        })
+        .collect()
 }

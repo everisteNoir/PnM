@@ -216,6 +216,9 @@ export interface PnmEngine {
   set_hidden(id: number, hidden: boolean): void;
   set_style(ids: number[] | Uint32Array, styleJson: string): void;
   set_label(id: number, label?: string): void;
+  set_export_time(timeMs: number): void;
+  live_solve(): void;
+  end_live_solve(dragged: number, x: number, y: number): void;
   add_constraint(kind: string, ids: number[] | Uint32Array, value: number): string;
   remove_constraint(index: number): void;
   solve_constraints(): string;

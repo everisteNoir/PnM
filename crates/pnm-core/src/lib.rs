@@ -7,6 +7,7 @@ pub mod export;
 pub mod expr;
 pub mod history;
 pub mod metadata;
+pub mod space;
 pub mod style;
 pub mod timeline;
 
@@ -929,6 +930,29 @@ impl Construction {
         self.push_object(ObjectKind::Function {
             expression: expression.trim().to_string(),
         })
+    }
+
+    /// The document as it looks at `time_ms` of the presentation: objects the timeline has not yet
+    /// shown (or has already hidden) are hidden, so exports of a still frame leave them out.
+    pub fn at_time(&self, time_ms: u32) -> Construction {
+        let home = timeline::Camera {
+            x: 0.0,
+            y: 0.0,
+            zoom: 1.0,
+        };
+        let frame = timeline::evaluate(&self.timeline, time_ms, home);
+        let mut still = self.clone();
+        for object in &mut still.objects {
+            if frame
+                .alpha
+                .get(&object.id)
+                .is_some_and(|alpha| *alpha < 0.5)
+            {
+                object.hidden = true;
+            }
+        }
+        still.timeline.clear();
+        still
     }
 
     /// Replaces the presentation timeline.
@@ -2787,6 +2811,33 @@ y"
             .is_nan());
         assert!(c.add_function("1 +").is_err());
         assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
+    }
+
+    #[test]
+    fn still_frames_hide_what_the_timeline_has_not_shown() {
+        use timeline::{Action, Step};
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let step = |ids: Vec<ObjectId>| Step {
+            action: Action::Show,
+            targets: ids,
+            duration_ms: 1000,
+            camera: None,
+            caption: None,
+        };
+        c.set_timeline(vec![step(vec![b])]).unwrap();
+        assert!(c.at_time(0).get(b).unwrap().hidden);
+        assert!(
+            !c.at_time(0).get(a).unwrap().hidden,
+            "uncontrolled objects stay"
+        );
+        assert!(!c.at_time(1000).get(b).unwrap().hidden);
+        assert!(c.at_time(0).timeline.is_empty());
+        assert!(
+            !c.get(b).unwrap().hidden,
+            "the document itself is untouched"
+        );
     }
 
     #[test]

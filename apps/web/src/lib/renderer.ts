@@ -289,6 +289,7 @@ export function drawConstruction(
   drawGhosts(context, extras, width, height, view, margin);
   drawPulses(context, extras.pulses, extras.now, width, height, view);
 
+  drawConstraintMarks(context, construction, pointPositions, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
 }
 
@@ -586,6 +587,51 @@ function drawPulses(context: CanvasRenderingContext2D, pulses: readonly Pulse[],
       context.strokeStyle = `rgba(${WHITE},${.75 * (1 - t)})`;
       context.lineWidth = 0.6 + 1.6 * (1 - t);
       context.stroke();
+    }
+  }
+  context.restore();
+}
+
+/** Small badges that show where a constraint acts: pinned, level, plumb, parallel, perpendicular, equal, or a fixed distance. */
+function drawConstraintMarks(context: CanvasRenderingContext2D, construction: Construction, positions: PointPositions, width: number, height: number, view: CanvasView): void {
+  const list = construction.constraints;
+  if (!list?.length) return;
+  context.save();
+  context.font = '600 10.5px ui-monospace, SFMono-Regular, Consolas, monospace';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  const badge = (at: Vec2, text: string, dx = 0, dy = -16) => {
+    const p = screenPoint(at, width, height, view);
+    const w = Math.max(16, context.measureText(text).width + 10);
+    const x = p.x + dx, y = p.y + dy;
+    context.beginPath();
+    context.roundRect(x - w / 2, y - 8, w, 16, 8);
+    context.fillStyle = 'rgba(8,10,14,.82)';
+    context.fill();
+    context.strokeStyle = `rgba(${WHITE},.45)`;
+    context.lineWidth = 1;
+    context.stroke();
+    context.fillStyle = `rgba(${WHITE},.9)`;
+    context.fillText(text, x, y + .5);
+  };
+  const mid = (a: number, b: number): Vec2 | null => {
+    const pa = positions.get(a), pb = positions.get(b);
+    return pa && pb ? { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 } : null;
+  };
+  for (const constraint of list) {
+    const d = constraint.data as Record<string, number>;
+    switch (constraint.type) {
+      case 'fixed': { const p = positions.get(d.point); if (p) badge(p, 'pin', 0, 18); break; }
+      case 'horizontal': { const m = mid(d.a, d.b); if (m) badge(m, 'H'); break; }
+      case 'vertical': { const m = mid(d.a, d.b); if (m) badge(m, 'V', 16, 0); break; }
+      case 'distance': { const m = mid(d.a, d.b); if (m) badge(m, `${Math.round(d.value * 1000) / 1000}`); break; }
+      case 'parallel': case 'perpendicular': case 'equal_length': {
+        const text = constraint.type === 'parallel' ? '∥' : constraint.type === 'perpendicular' ? '⊥' : '=';
+        const first = mid(d.a, d.b), second = mid(d.c, d.d);
+        if (first) badge(first, text);
+        if (second) badge(second, text);
+        break;
+      }
     }
   }
   context.restore();

@@ -443,6 +443,19 @@
     syncTimeline();
   }
 
+  /** A camera step that centres the selected object (all its defining points) at the current zoom. */
+  function addFocusStep(): void {
+    const object = snapshot.objects.find((o) => o.id === selectedId);
+    if (!object) { status = 'Select an object first'; return; }
+    const ids = isPointObject(object) ? [object.id] : Object.values(object.kind.data as Record<string, unknown>).flat().filter((v): v is number => typeof v === 'number');
+    const spots = ids.map((id) => positions.get(id)).filter((p): p is Vec2 => !!p);
+    if (!spots.length) { status = 'Nothing to focus on'; return; }
+    const cx = spots.reduce((a, p) => a + p.x, 0) / spots.length;
+    const cy = spots.reduce((a, p) => a + p.y, 0) / spots.length;
+    timelineSteps = [...timelineSteps, { action: 'camera', duration_ms: 1200, camera: { x: -cx * 52 * view.zoom, y: cy * 52 * view.zoom, zoom: view.zoom }, caption: undefined }];
+    syncTimeline();
+  }
+
   function removeStep(index: number): void { timelineSteps = timelineSteps.filter((_, i) => i !== index); syncTimeline(); }
 
   function showFrame(time: number): void {
@@ -492,6 +505,7 @@
 
   function scrub(value: number): void { cancelAnimationFrame(playHandle); playing = false; showFrame(value); }
 
+  let lastDrag: { x: number; y: number } | null = null;
   let picked: number[] = [];
   let createdByTool: number[] = [];
   let angleDegrees = 90;
@@ -933,6 +947,8 @@
     try {
       const [x, y] = snapWorld(position.world.x, position.world.y, draggingId);
       engine.move_point(draggingId, x, y);
+      lastDrag = { x, y };
+      if (snapshot.constraints?.length) engine.live_solve();
       status = `Point #${draggingId} · (${x.toFixed(2)}, ${y.toFixed(2)})`;
       refreshGeometry();
     } catch (error) {
@@ -984,9 +1000,11 @@
       redraw();
     }
     const wasDragging = draggingId !== null;
+    const draggedBefore = draggingId;
     draggingId = null;
     panStart = null;
     canvas?.classList.remove('is-panning');
+    if (wasDragging && engine && lastDrag && draggedBefore !== null) engine.end_live_solve(draggedBefore, lastDrag.x, lastDrag.y);
     if (wasDragging && engine && snapshot.constraints?.length) {
       try { solveReport = JSON.parse(engine.solve_constraints()) as SolveReport; status = solveReport.message; } catch { /* keep the dragged position */ }
     }
@@ -1163,6 +1181,8 @@
     try {
       const name = filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
       const { theme, grid, axes, labels } = PRESETS[exportPreset];
+      // While presenting, exports are still frames of the current timeline position.
+      engine.set_export_time(presenting ? presentTime : -1);
       if (format === 'pdf') {
         downloadFile(engine.export_pdf(theme, grid, axes, labels), 'application/pdf', `${name}.pdf`);
       } else if (format === 'png') {
@@ -1171,7 +1191,7 @@
         const text = engine.export_text(format, theme, grid, axes, labels);
         downloadFile(text, format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'text/x-tex;charset=utf-8', `${name}.${format === 'svg' ? 'svg' : 'tex'}`);
       }
-      status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}`;
+      status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}${presenting ? ` · frame at ${(presentTime / 1000).toFixed(1)} s` : ''}`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -1426,6 +1446,7 @@
         <button class="pbtn" onclick={() => addStep('hide')}>+ Hide selected</button>
         <button class="pbtn" onclick={() => addStep('highlight')}>+ Highlight selected</button>
         <button class="pbtn" onclick={() => addStep('camera')}>+ Camera here</button>
+        <button class="pbtn" onclick={addFocusStep}>+ Focus selected</button>
         <button class="pbtn" onclick={() => addStep('wait')}>+ Pause</button>
       </div>
       <ol>

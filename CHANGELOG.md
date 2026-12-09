@@ -6,6 +6,10 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Constraints are solved live while dragging (display only, one undo step on release) and drawn as badges on the canvas.
+- Presentation: Focus step and still-frame export at the current timeline position.
+- `pnm_core::space`: a scoped 3D prototype (points, segments, orbit camera, projection, SVG) with measurements in `docs/3D_PROTOTYPE.md`.
+
 - **Phase 3:** native schema v2 with an explicit migration from v1, document metadata, optional object labels and an undoable hidden flag (colour styles and layers are still open). New `pnm-import` crate with a GeoGebra `.ggb` importer (`docs/COMPATIBILITY.md` lists exactly what maps) that returns a per-object compatibility report, shown in the app; skipped source XML is preserved in the document. Open `.ggb` from the menu or drop it on the canvas. New dependency: `roxmltree` (MIT OR Apache-2.0).
 - **Phase 4:** more constructions (circle through three points, fixed-radius circle, tangents, perpendicular and angle bisectors, polygon, reflection, rotation, translation, dilation) and a deterministic constraint solver (fixed, horizontal, vertical, distance, parallel, perpendicular, equal length on free points) that reports fully / under / over-constrained or inconsistent systems in plain language. Constraint edits and solves are undoable.
 - **Phase 5:** TikZ, PDF and PNG export next to SVG, sharing one scene so all formats agree, with publication presets (paper, worksheet, slide, as on screen).
