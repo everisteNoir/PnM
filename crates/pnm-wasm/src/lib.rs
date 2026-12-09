@@ -322,6 +322,53 @@ impl PnmEngine {
         Ok(samples.into_iter().flat_map(|(x, y)| [x, y]).collect())
     }
 
+    /// Completions for the word being typed in a formula, as JSON.
+    pub fn suggest(&self, prefix: &str, limit: u32) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.suggest(prefix, limit as usize)).map_err(js_error)
+    }
+
+    /// `{"ok":true}` or `{"ok":false,"message":..,"position":..,"suggestion":..}` for a formula.
+    pub fn check_expression(&self, source: &str) -> Result<String, JsValue> {
+        match self.construction.check_expression(source) {
+            Ok(()) => Ok("{\"ok\":true}".into()),
+            Err(error) => {
+                let mut value = serde_json::to_value(&error).map_err(js_error)?;
+                value["ok"] = false.into();
+                Ok(value.to_string())
+            }
+        }
+    }
+
+    pub fn parameters_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.parameters).map_err(js_error)
+    }
+
+    pub fn set_parameter(
+        &mut self,
+        name: &str,
+        value: f64,
+        min: f64,
+        max: f64,
+    ) -> Result<(), JsValue> {
+        self.construction
+            .set_parameter(pnm_core::Parameter {
+                name: name.to_string(),
+                value,
+                min,
+                max,
+            })
+            .map_err(js_error)
+    }
+
+    pub fn remove_parameter(&mut self, name: &str) {
+        self.construction.remove_parameter(name);
+    }
+
+    /// The 3D items of the document as JSON.
+    pub fn space_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.space).map_err(js_error)
+    }
+
     /// The presentation timeline as JSON.
     pub fn timeline_json(&self) -> Result<String, JsValue> {
         serde_json::to_string(&self.construction.timeline).map_err(js_error)

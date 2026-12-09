@@ -563,6 +563,50 @@ fn intersect_curves(first: Curve, second: Curve, index: u8) -> Option<Vec2> {
     result.is_valid().then_some(result)
 }
 
+pub const MAX_PARAMETERS: usize = 256;
+
+/// A named number with a slider range.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parameter {
+    pub name: String,
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+impl Parameter {
+    pub fn validate(&self) -> Result<(), GeometryError> {
+        let fail = |m: &str| {
+            Err(GeometryError::InvalidProject(format!(
+                "parameter {}: {m}",
+                self.name
+            )))
+        };
+        let mut chars = self.name.chars();
+        let ident = chars.next().is_some_and(|c| c.is_alphabetic())
+            && chars.all(|c| c.is_alphanumeric() || c == '_');
+        if !ident || self.name.chars().count() > 32 {
+            return fail("names are letters, digits and _, starting with a letter (32 at most)");
+        }
+        if self.name == "x"
+            || self.name == "if"
+            || self.name == "If"
+            || expr::is_reserved(&self.name)
+        {
+            return fail("this name is already used by the formula language");
+        }
+        if ![self.value, self.min, self.max]
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= MAX_ABS_COORDINATE)
+            || self.min > self.max
+        {
+            return fail("value and range must be finite with min <= max");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Construction {
@@ -576,6 +620,12 @@ pub struct Construction {
     /// Optional presentation steps; see [`timeline`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timeline: Vec<timeline::Step>,
+    /// Named numbers (sliders) that formulas can use.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<Parameter>,
+    /// 3D items (imported or created); empty for a purely 2D document.
+    #[serde(default, skip_serializing_if = "space::Space::is_empty")]
+    pub space: space::Space,
 }
 
 impl Default for Construction {
@@ -650,6 +700,8 @@ impl Construction {
             objects: Vec::new(),
             constraints: Vec::new(),
             timeline: Vec::new(),
+            parameters: Vec::new(),
+            space: space::Space::default(),
         }
     }
 
@@ -926,10 +978,69 @@ impl Construction {
 
     /// Graph of `y = f(x)`. The expression is parsed and checked now.
     pub fn add_function(&mut self, expression: &str) -> Result<ObjectId, GeometryError> {
-        expr::Expr::parse(expression)?;
+        let (scope, _) = self.expr_context(None);
+        expr::Expr::parse_in(expression, &scope)?;
         self.push_object(ObjectKind::Function {
             expression: expression.trim().to_string(),
         })
+    }
+
+    /// Names a formula may use: parameters and the functions defined before `before` (all of them
+    /// for `None`), with those functions' parsed bodies.
+    fn expr_context(&self, before: Option<ObjectId>) -> (expr::Scope, Vec<(String, expr::Expr)>) {
+        let mut scope = expr::Scope {
+            params: self.parameters.iter().map(|p| p.name.clone()).collect(),
+            functions: Vec::new(),
+        };
+        let mut bodies = Vec::new();
+        for object in &self.objects {
+            if Some(object.id) == before {
+                break;
+            }
+            if let (ObjectKind::Function { expression }, Some(label)) =
+                (&object.kind, &object.label)
+            {
+                if let Ok(body) = expr::Expr::parse_in(expression, &scope) {
+                    scope.functions.push(label.clone());
+                    bodies.push((label.clone(), body));
+                }
+            }
+        }
+        (scope, bodies)
+    }
+
+    /// Completions for the word being typed in a formula, using this document's parameters and functions.
+    pub fn suggest(&self, prefix: &str, limit: usize) -> Vec<expr::Suggestion> {
+        expr::suggest(prefix, &self.expr_context(None).0, limit)
+    }
+
+    /// Checks a formula against this document's names.
+    pub fn check_expression(&self, source: &str) -> Result<(), expr::ExprError> {
+        expr::check(source, &self.expr_context(None).0)
+    }
+
+    /// Creates or updates a named parameter (a slider value). Names follow identifier rules and
+    /// cannot shadow `x`, constants or built-in functions.
+    pub fn set_parameter(&mut self, parameter: Parameter) -> Result<(), GeometryError> {
+        parameter.validate()?;
+        match self
+            .parameters
+            .iter_mut()
+            .find(|p| p.name == parameter.name)
+        {
+            Some(slot) => *slot = parameter,
+            None => {
+                if self.parameters.len() >= MAX_PARAMETERS {
+                    return Err(GeometryError::InvalidProject("too many parameters".into()));
+                }
+                self.parameters.push(parameter);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_parameter(&mut self, name: &str) {
+        self.parameters.retain(|p| p.name != name);
     }
 
     /// The document as it looks at `time_ms` of the presentation: objects the timeline has not yet
@@ -995,11 +1106,23 @@ impl Construction {
         {
             return Err(GeometryError::InvalidCoordinate);
         }
-        let compiled = expr::Expr::parse(expression)?;
+        let (scope, earlier) = self.expr_context(Some(id));
+        let compiled = expr::Expr::parse_in(expression, &scope)?;
+        let env = expr::Env {
+            params: self
+                .parameters
+                .iter()
+                .map(|p| (p.name.as_str(), p.value))
+                .collect(),
+            functions: earlier
+                .iter()
+                .map(|(name, body)| (name.as_str(), body))
+                .collect(),
+        };
         Ok((0..count)
             .map(|i| {
                 let x = x_min + (x_max - x_min) * i as f64 / (count - 1) as f64;
-                let y = compiled.eval(x);
+                let y = compiled.eval_in(x, &env);
                 (
                     x,
                     if y.is_finite() && y.abs() <= MAX_ABS_COORDINATE {
@@ -1552,6 +1675,11 @@ impl Construction {
         }
 
         self.metadata.validate()?;
+        self.space.validate()?;
+        if self.parameters.len() > MAX_PARAMETERS {
+            return Err(GeometryError::InvalidProject("too many parameters".into()));
+        }
+        self.parameters.iter().try_for_each(Parameter::validate)?;
         timeline::validate(&self.timeline)?;
         for step in &self.timeline {
             for id in &step.targets {
@@ -1677,7 +1805,8 @@ impl Construction {
                     }
                 }
                 ObjectKind::Function { expression } => {
-                    expr::Expr::parse(expression)?;
+                    let (scope, _) = self.expr_context(Some(object.id));
+                    expr::Expr::parse_in(expression, &scope)?;
                 }
                 ObjectKind::Tangent { index, .. } => {
                     if *index > 1 {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { Viewer3D, type SpaceData } from './lib/viewer3d';
   import { drawConstruction, setCircleGeometries, setArcGeometries, setFunctionSampler, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { ICONS } from './lib/icons';
@@ -85,6 +86,9 @@
   let canRedo = false;
   let showGrid = true;
   let showAxes = true;
+  /** 0..1 animation state of the grid and axes, easing towards their on/off switches. */
+  let gridP = 1;
+  let axesP = 1;
   let gridSnap = false;
   let objectSnap = false;
   const GRID_STEP = 0.5;
@@ -148,6 +152,8 @@
         try {
           showGrid = window.localStorage.getItem('pnm-show-grid') !== 'false';
           showAxes = window.localStorage.getItem('pnm-show-axes') !== 'false';
+          gridP = showGrid ? 1 : 0; // start in the saved state; only later toggles animate
+          axesP = showAxes ? 1 : 0;
           gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
           objectSnap = window.localStorage.getItem('pnm-object-snap') === 'true';
           const draft = window.localStorage.getItem('pnm-autosave');
@@ -248,6 +254,8 @@
       circles = readCircles(engine.circle_geometries());
       arcs = readArcs(engine.arc_geometries());
       scheduleSave();
+      readParameters();
+      if (mode === '3d') refreshSpace(); else spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length;
       canUndo = engine.can_undo();
       canRedo = engine.can_redo();
       redraw();
@@ -399,12 +407,110 @@
     semicircle: { picks: ['point', 'point'], prompts: ['Choose the first end of the diameter', 'choose the other end'], noun: 'semicircle', build: (e, i) => e.add_semicircle(i[0], i[1]) },
     dilate: { picks: ['point', 'point'], prompts: ['Choose the point to scale', 'choose the centre of the dilation'], noun: 'dilated point', param: 'factor', build: (e, i, p) => e.add_dilation(i[0], i[1], p) },
   };
+  // --- 3D view ---
+  let mode: '2d' | '3d' = '2d';
+  let canvas3d: HTMLCanvasElement;
+  let viewer: Viewer3D | null = null;
+  let spaceItems = 0;
+  let perspective = true;
+  let showHidden3d = false;
+
+  function refreshSpace(): void {
+    if (!engine) return;
+    const data = JSON.parse(engine.space_json()) as SpaceData;
+    spaceItems = data.items.length;
+    viewer?.setData(data);
+  }
+
+  function setMode(next: '2d' | '3d'): void {
+    if (next === '3d') {
+      if (!viewer && canvas3d) viewer = new Viewer3D(canvas3d);
+      mode = '3d';
+      refreshSpace();
+      status = spaceItems ? 'Drag to orbit · scroll to zoom' : 'No 3D objects in this document — open a file with 3D content';
+    } else {
+      mode = '2d';
+      status = 'Back to the 2D construction';
+      kick();
+    }
+  }
+
+  function export3dSvg(): void {
+    if (!viewer) return;
+    const name = filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
+    downloadFile(viewer.toSvg(), 'image/svg+xml;charset=utf-8', `${name}-3d.svg`);
+    status = '3D view exported as SVG';
+  }
+
+  // --- Parameters (sliders) ---
+  interface ParameterInfo { name: string; value: number; min: number; max: number; }
+  let parameters: ParameterInfo[] = [];
+
+  function readParameters(): void {
+    if (!engine) return;
+    try { parameters = JSON.parse(engine.parameters_json()); } catch { parameters = []; }
+  }
+
+  function changeParameter(parameter: ParameterInfo, value: number): void {
+    if (!engine || !Number.isFinite(value)) return;
+    try {
+      engine.set_parameter(parameter.name, value, Math.min(parameter.min, value), Math.max(parameter.max, value));
+      readParameters();
+      scheduleSave();
+      kick();
+    } catch (error) { status = error instanceof Error ? error.message : String(error); }
+  }
+
   // --- Function graphs ---
+  interface Suggestion { name: string; kind: string; signature: string; doc: string; insert: string; }
+  let suggestions: Suggestion[] = [];
+  let suggestIndex = 0;
+  let formulaError = '';
+  let formulaInput: HTMLInputElement;
+
+  function currentWord(): { word: string; start: number } {
+    const caret = formulaInput?.selectionStart ?? formula.length;
+    const match = /[A-Za-zα-ωΑ-Ω_][A-Za-z0-9_α-ωΑ-Ω]*$/.exec(formula.slice(0, caret));
+    return match ? { word: match[0], start: caret - match[0].length } : { word: '', start: caret };
+  }
+
+  function updateSuggestions(): void {
+    if (!engine) return;
+    const { word } = currentWord();
+    try {
+      suggestions = word ? JSON.parse(engine.suggest(word, 7)) : [];
+      suggestIndex = 0;
+      const check = JSON.parse(engine.check_expression(formula));
+      formulaError = check.ok || !formula.trim() ? '' : `${check.message}${check.suggestion ? ` — did you mean ${check.suggestion}?` : ''}`;
+    } catch { suggestions = []; }
+  }
+
+  function acceptSuggestion(item: Suggestion): void {
+    const { start } = currentWord();
+    const caret = formulaInput?.selectionStart ?? formula.length;
+    formula = formula.slice(0, start) + item.insert + formula.slice(caret);
+    suggestions = [];
+    const at = start + item.insert.length;
+    queueMicrotask(() => { formulaInput?.focus(); formulaInput?.setSelectionRange(at, at); updateSuggestions(); });
+  }
+
+  function formulaKey(event: KeyboardEvent): void {
+    if (suggestions.length) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); suggestIndex = (suggestIndex + 1) % suggestions.length; return; }
+      if (event.key === 'ArrowUp') { event.preventDefault(); suggestIndex = (suggestIndex + suggestions.length - 1) % suggestions.length; return; }
+      if (event.key === 'Tab' || (event.key === 'Enter' && currentWord().word !== suggestions[suggestIndex].name)) { event.preventDefault(); acceptSuggestion(suggestions[suggestIndex]); return; }
+      if (event.key === 'Escape') { suggestions = []; return; }
+    }
+    if (event.key === 'Enter') addFunction();
+  }
+
   let formula = 'sin(x)';
   function addFunction(): void {
     if (!engine) return;
     try {
       selectedId = engine.add_function(formula);
+      suggestions = [];
+      formulaError = '';
       status = `Graph of ${formula}`;
       refresh();
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
@@ -589,7 +695,7 @@
     setCircleGeometries(circles);
     setArcGeometries(arcs);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
-    drawConstruction(canvas, snapshot, positions, straights, selectedId, { showGrid, showAxes }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, timeline: timelineAlpha ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, positions, straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, timeline: timelineAlpha ?? undefined, now: performance.now() });
   }
 
   /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
@@ -609,6 +715,9 @@
       view = settled ? viewTarget : next;
       if (settled) viewTarget = null; else busy = true;
     }
+    const gridTarget = showGrid ? 1 : 0, axesTarget = showAxes ? 1 : 0, step = dt / 800;
+    if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
+    if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
     if (pulses.length) busy = true;
     for (const [id, start] of reveals) if (now - start > REVEAL_MS) reveals.delete(id);
@@ -1237,6 +1346,8 @@
       resetPicks();
       refresh();
       fitView();
+      if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
+      else if (mode === '3d') { if (spaceItems === 0) { mode = '2d'; kick(); } else refreshSpace(); }
     } catch (error) {
       status = `Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -1252,13 +1363,13 @@
   function toggleGrid(): void {
     showGrid = !showGrid;
     try { window.localStorage.setItem('pnm-show-grid', String(showGrid)); } catch {}
-    redraw();
+    kick();
   }
 
   function toggleAxes(): void {
     showAxes = !showAxes;
     try { window.localStorage.setItem('pnm-show-axes', String(showAxes)); } catch {}
-    redraw();
+    kick();
   }
 
   function toggleInspector(): void {
@@ -1354,7 +1465,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell">
+<div class="app-shell" class:mode-3d={mode === '3d'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" aria-hidden="true"></canvas>
@@ -1372,6 +1483,7 @@
       onwheel={handleWheel}
       onlostpointercapture={finishPointer}
     ></canvas>
+    <canvas bind:this={canvas3d} class="space3d" class:visible={mode === '3d'} aria-label="3D view"></canvas>
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -1419,6 +1531,7 @@
   <div class="hud hud-right">
     <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
     <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
+    <button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Back to 2D' : '3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '2D' : '3D'}</button>
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
@@ -1432,6 +1545,28 @@
     <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
     <button class:on={showAxes} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
   </div>
+
+  {#if mode === '3d'}
+    <div class="view3d-bar glass" aria-label="3D view controls">
+      <button class="pbtn" onclick={() => (perspective = viewer?.togglePerspective() ?? perspective)}>{perspective ? 'Perspective' : 'Orthographic'}</button>
+      <button class="pbtn" onclick={() => viewer?.reset()}>Reset view</button>
+      <button class="pbtn" onclick={() => { showHidden3d = !showHidden3d; viewer?.setShowHidden(showHidden3d); }}>{showHidden3d ? 'Hide' : 'Show'} hidden</button>
+      <button class="pbtn" onclick={export3dSvg}>Export SVG</button>
+      <span class="count">{spaceItems} objects</span>
+    </div>
+  {/if}
+
+  {#if parameters.length && mode === '2d'}
+    <aside class="params glass" aria-label="Parameters">
+      {#each parameters as parameter (parameter.name)}
+        <label>
+          <b>{parameter.name}</b>
+          <input type="range" min={parameter.min} max={parameter.max} step={(parameter.max - parameter.min) / 200 || 0.01} value={parameter.value} oninput={(e) => changeParameter(parameter, Number(e.currentTarget.value))} aria-label={`Parameter ${parameter.name}`} />
+          <input class="num" type="number" step="any" value={parameter.value} onchange={(e) => changeParameter(parameter, Number(e.currentTarget.value))} aria-label={`Value of ${parameter.name}`} />
+        </label>
+      {/each}
+    </aside>
+  {/if}
 
   {#if presenting}
     <aside class="present glass" aria-label="Presentation timeline">
@@ -1462,11 +1597,25 @@
     {#if presentCaption}<p class="caption">{presentCaption}</p>{/if}
   {/if}
 
-  <p class="hint" aria-live="polite">
+  <div class="hint" aria-live="polite">
     {status}
     {#if tool === 'function'}
-      <label class="param">y = <input type="text" maxlength="256" bind:value={formula} aria-label="Function formula" onkeydown={(e) => { if (e.key === 'Enter') addFunction(); }} /></label>
-      <button class="param-go" onclick={addFunction}>Plot</button>
+      <span class="formula">
+        <label class="param">y = <input bind:this={formulaInput} type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
+        <button class="param-go" onclick={addFunction}>Plot</button>
+        {#if formulaError}<span class="formula-error">{formulaError}</span>{/if}
+        {#if suggestions.length}
+          <ul class="suggest glass" role="listbox" aria-label="Suggestions">
+            {#each suggestions as item, index}
+              <li role="option" aria-selected={index === suggestIndex} class:on={index === suggestIndex}>
+                <button type="button" onmousedown={(e) => { e.preventDefault(); acceptSuggestion(item); }}>
+                  <b>{item.signature}</b><small>{item.kind} · {item.doc}</small>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </span>
     {/if}
     {#if multi?.param === 'angle'}
       <label class="param">angle <input type="number" step="any" bind:value={angleDegrees} aria-label="Rotation angle in degrees" />°</label>
@@ -1477,7 +1626,7 @@
     {:else if multi?.param === 'factor'}
       <label class="param">factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
     {/if}
-  </p>
+  </div>
 
   {#if importReport}
     <aside class="report glass" aria-label="Import report">

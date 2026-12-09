@@ -217,6 +217,12 @@ export interface PnmEngine {
   set_style(ids: number[] | Uint32Array, styleJson: string): void;
   set_label(id: number, label?: string): void;
   set_export_time(timeMs: number): void;
+  suggest(prefix: string, limit: number): string;
+  check_expression(source: string): string;
+  parameters_json(): string;
+  set_parameter(name: string, value: number, min: number, max: number): void;
+  remove_parameter(name: string): void;
+  space_json(): string;
   live_solve(): void;
   end_live_solve(dragged: number, x: number, y: number): void;
   add_constraint(kind: string, ids: number[] | Uint32Array, value: number): string;

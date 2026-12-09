@@ -13,6 +13,8 @@ use pnm_core::{
     Construction, Dash, GeometryError, ImportSource, ObjectId, ObjectKind, SkippedItem, Style,
     Vec2, MAX_ABS_COORDINATE, MAX_OBJECTS, MAX_PROJECT_BYTES,
 };
+mod space3d;
+
 use roxmltree::{Document, Node, ParsingOptions};
 use std::collections::HashMap;
 
@@ -70,12 +72,16 @@ pub fn import(xml: &str, file_name: Option<&str>) -> Result<Imported, ImportErro
             run.expressions.insert(label.to_string(), exp.to_string());
         }
     }
+    let handled_3d = run.import_space(construction_node, &elements);
     let mut consumed: Vec<String> = Vec::new();
     for node in construction_node.children().filter(Node::is_element) {
         match node.tag_name().name() {
             "command" => {
                 let outputs = attributes(node, "output");
                 consumed.extend(outputs.iter().cloned());
+                if !outputs.is_empty() && outputs.iter().all(|o| handled_3d.contains(o)) {
+                    continue;
+                }
                 run.command(node, &outputs, &elements);
             }
             "element" => {
@@ -83,7 +89,7 @@ pub fn import(xml: &str, file_name: Option<&str>) -> Result<Imported, ImportErro
                     continue;
                 };
                 // Elements that a command already produced are handled with that command.
-                if consumed.iter().any(|c| c == label) {
+                if consumed.iter().any(|c| c == label) || handled_3d.contains(label) {
                     continue;
                 }
                 run.free_element(node, label);
@@ -343,6 +349,7 @@ impl<'x> Run<'x> {
                 );
             }
             // Plain numbers and angles are parameters used by other commands; they carry no drawing.
+            "numeric" if self.import_parameter(node, label) => {}
             "numeric" | "angle" | "boolean" | "text" => {
                 self.total += 1;
                 self.note(
@@ -362,6 +369,42 @@ impl<'x> Run<'x> {
                 format!("free {other} objects are not supported"),
             ),
         }
+    }
+
+    /// A numeric element becomes a named parameter (slider) that formulas can use.
+    fn import_parameter(&mut self, node: Node, label: &str) -> bool {
+        let Some(value) = element_value(node) else {
+            return false;
+        };
+        let slider = node
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "slider");
+        let read = |name: &str| {
+            slider
+                .and_then(|s| s.attribute(name))
+                .and_then(|v| v.parse::<f64>().ok())
+        };
+        let (min, max) = (
+            read("min").unwrap_or(-10.0).min(value),
+            read("max").unwrap_or(10.0).max(value),
+        );
+        let parameter = pnm_core::Parameter {
+            name: label.to_string(),
+            value,
+            min,
+            max,
+        };
+        if self.construction.set_parameter(parameter).is_err() {
+            return false;
+        }
+        self.total += 1;
+        self.imported += 1;
+        self.note(
+            Severity::Info,
+            Some(label),
+            "imported as a parameter that formulas can use",
+        );
+        true
     }
 
     fn id_of(&self, label: &str) -> Result<ObjectId, String> {
@@ -1103,13 +1146,13 @@ mod tests {
             .filter(|d| d.severity == Severity::Unsupported)
             .map(|d| d.label.clone().unwrap())
             .collect();
-        // `g` refers to `f` defined later in this file, `k` uses an unknown name, `Q` is 3D.
-        assert_eq!(skipped, ["g", "k", "Q"], "{:#?}", r.report);
-        assert!(r
-            .report
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("3D")));
+        // `g` refers to `f` defined later in this file, `k` uses an unknown name; `Q` is 3D.
+        assert_eq!(skipped, ["g", "k"], "{:#?}", r.report);
+        assert_eq!(
+            r.construction.space.items.len(),
+            1,
+            "the 3D point goes to the 3D view"
+        );
     }
 
     #[test]

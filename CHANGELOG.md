@@ -6,6 +6,10 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Formula language rewrite: GeoGebra function names and aliases, `if` chains, comparison chains, named parameters (sliders) and references to earlier functions; formula bar with autocomplete (signatures, docs, Tab/Enter), live errors with position and "did you mean".
+- Parameter panel with sliders; GeoGebra numeric elements import as parameters.
+- 3D view with a 2D/3D toggle: orbit/zoom, perspective or orthographic, hidden items, SVG export. 3D .ggb content (points, lines, planes, polygons, quadrics, circles) imports as static geometry.
+- Grid and axes now animate when toggled; new graphs grow outward from the origin; slower draw-in; smoother point fade-out.
 - Constraints are solved live while dragging (display only, one undo step on release) and drawn as badges on the canvas.
 - Presentation: Focus step and still-frame export at the current timeline position.
 - `pnm_core::space`: a scoped 3D prototype (points, segments, orbit camera, projection, SVG) with measurements in `docs/3D_PROTOTYPE.md`.

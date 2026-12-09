@@ -140,7 +140,8 @@ export function hitTestCurve(
   return nearest;
 }
 
-export interface DisplayOptions { showGrid: boolean; showAxes: boolean; }
+/** `gridProgress` / `axesProgress` (0..1) animate toggling: the grid and axes spread out from the origin while fading in or out. */
+export interface DisplayOptions { showGrid: boolean; showAxes: boolean; gridProgress?: number; axesProgress?: number; }
 /** A rubber-band guide shown while the second point of a two-click tool is still to be chosen. */
 export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Vec2; to: Vec2; }
 export interface Pulse { x: number; y: number; t0: number; }
@@ -172,8 +173,9 @@ function visibility(object: GeometryObject, extras: Extras, lit: boolean): numbe
   let alpha = object.style?.opacity ?? 1;
   const fade = extras.fades?.get(object.id);
   if (fade) {
-    const t = easeOut(Math.min(1, Math.max(0, (extras.now - fade.t0) / FADE_MS)));
-    alpha *= fade.show ? t : 1 - t;
+    const raw = Math.min(1, Math.max(0, (extras.now - fade.t0) / FADE_MS));
+    // Appearing eases out; vanishing eases in and out, so there is no sudden drop at the start or a faint tail at the end.
+    alpha *= fade.show ? easeOut(raw) : 1 - smoothStep(raw);
   } else if (object.hidden) {
     alpha = lit ? .3 : 0; // a hidden object can still be peeked at while selected
   }
@@ -182,7 +184,9 @@ function visibility(object: GeometryObject, extras: Extras, lit: boolean): numbe
 }
 
 /** Milliseconds a new object takes to draw itself in. */
-export const REVEAL_MS = 1000;
+export const REVEAL_MS = 1900;
+const easeInOut = (t: number) => t * t * (3 - 2 * t);
+const smoothStep = (t: number) => t * t * (3 - 2 * t);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3.2);
 
 /** A pre-rendered soft white glow, stamped with drawImage: far cheaper than a gradient or shadowBlur per object. */
@@ -241,25 +245,31 @@ export function drawConstruction(
   // Transparent: the cosmos canvas behind provides the black sky and the stars.
   context.clearRect(0, 0, width, height);
 
-  if (display.showGrid) {
+  const gridP = display.showGrid ? easeInOut(display.gridProgress ?? 1) : 0;
+  if (gridP > 0.002) {
+    // Lines appear in rings around the origin; the whole grid also fades with the progress.
+    const reach = Math.hypot(width, height) * gridP;
     context.beginPath();
-    context.strokeStyle = `rgba(${WHITE},.07)`;
+    context.strokeStyle = `rgba(${WHITE},${.07 * Math.min(1, gridP * 1.6)})`;
     context.lineWidth = 1;
     const firstX = ((cx % scale) + scale) % scale;
     const firstY = ((cy % scale) + scale) % scale;
-    for (let x = firstX; x <= width; x += scale) { context.moveTo(Math.round(x) + .5, 0); context.lineTo(Math.round(x) + .5, height); }
-    for (let y = firstY; y <= height; y += scale) { context.moveTo(0, Math.round(y) + .5); context.lineTo(width, Math.round(y) + .5); }
+    for (let x = firstX; x <= width; x += scale) { if (Math.abs(x - cx) <= reach) { context.moveTo(Math.round(x) + .5, 0); context.lineTo(Math.round(x) + .5, height); } }
+    for (let y = firstY; y <= height; y += scale) { if (Math.abs(y - cy) <= reach) { context.moveTo(0, Math.round(y) + .5); context.lineTo(width, Math.round(y) + .5); } }
     context.stroke();
   }
 
-  if (display.showAxes) {
+  const axesP = display.showAxes ? easeInOut(display.axesProgress ?? 1) : 0;
+  if (axesP > 0.002) {
+    // The axes stretch out from the origin in both directions.
+    const half = Math.max(width, height) * axesP;
     context.beginPath();
-    context.strokeStyle = `rgba(${WHITE},.3)`;
+    context.strokeStyle = `rgba(${WHITE},${.3 * Math.min(1, axesP * 1.6)})`;
     context.lineWidth = 1.2;
-    context.moveTo(0, cy);
-    context.lineTo(width, cy);
-    context.moveTo(cx, 0);
-    context.lineTo(cx, height);
+    context.moveTo(Math.max(0, cx - half), cy);
+    context.lineTo(Math.min(width, cx + half), cy);
+    context.moveTo(cx, Math.max(0, cy - half));
+    context.lineTo(cx, Math.min(height, cy + half));
     context.stroke();
   }
 
@@ -323,7 +333,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
   for (const ghost of extras.ghosts ?? []) {
     const t = Math.min(1, Math.max(0, (extras.now - ghost.t0) / GHOST_MS));
     if (t >= 1) continue;
-    const alpha = (1 - easeOut(t)) * .9;
+    const alpha = 1 - smoothStep(t);
     const maps: SceneMaps = { positions: ghost.positions, straights: ghost.straights, circles: ghost.circles };
     for (const object of ghost.objects) {
       if (isPointObject(object)) {
@@ -400,7 +410,9 @@ function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, styl
 function revealProgress(extras: Extras, id: number): number {
   const start = extras.reveals.get(id);
   if (start === undefined) return 1;
-  return easeOut(Math.min(1, Math.max(0, (extras.now - start) / REVEAL_MS)));
+  // Eases in and out so the stroke visibly travels instead of snapping across.
+  const t = Math.min(1, Math.max(0, (extras.now - start) / REVEAL_MS));
+  return t * t * (3 - 2 * t) * .35 + easeOut(t) * .65;
 }
 
 function drawPoint(
@@ -523,11 +535,26 @@ function traceCurve(
     if (sector && !animating) context.closePath();
     if (animating && tips) tips.push(c.x + Math.cos(arc.start + sweep) * radius, c.y - Math.sin(arc.start + sweep) * radius);
   } else if (object.kind.type === 'function') {
+    // A new graph grows out of the origin (x = 0) towards both sides.
+    const originX = Math.min(width, Math.max(0, cx));
+    const reach = Math.max(originX, width - originX) * progress;
     for (const run of functionRuns(object.id, width, height, view)) {
-      const shown = animating ? Math.max(2, Math.floor(run.length * progress)) : run.length;
-      context.moveTo(run[0].x, run[0].y);
-      for (let i = 1; i < shown; i++) context.lineTo(run[i].x, run[i].y);
-      if (animating && tips) tips.push(run[shown - 1].x, run[shown - 1].y);
+      let drawing = false;
+      for (const p of run) {
+        const inside = !animating || Math.abs(p.x - originX) <= reach;
+        if (!inside) { drawing = false; continue; }
+        if (drawing) context.lineTo(p.x, p.y); else { context.moveTo(p.x, p.y); drawing = true; }
+      }
+    }
+    if (animating && tips) {
+      for (const run of functionRuns(object.id, width, height, view)) {
+        const ends = run.filter((p) => Math.abs(p.x - originX) <= reach);
+        if (!ends.length) continue;
+        const right = ends.reduce((a, b) => (b.x > a.x ? b : a));
+        const left = ends.reduce((a, b) => (b.x < a.x ? b : a));
+        tips.push(right.x, right.y);
+        if (left !== right) tips.push(left.x, left.y);
+      }
     }
   } else if (maps.circles.has(object.id)) {
     const circle = maps.circles.get(object.id)!;

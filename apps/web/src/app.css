@@ -305,3 +305,26 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .dock .tool-group.multi .dock-button:hover::after {
   top: auto; bottom: 6px; left: auto; right: 6px; z-index: auto; padding: 0; background: none; border-radius: 0; opacity: 1; transform: none; transition-delay: 0s;
 }
+
+/* ── 3D view, parameters, formula suggestions ── */
+.space3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; display: none; cursor: grab; touch-action: none; }
+.space3d.visible { display: block; }
+.space3d:active { cursor: grabbing; }
+.mode-3d .geometry-canvas, .mode-3d .dock, .mode-3d .hint, .mode-3d .zoom-pill, .mode-3d .present { display: none; }
+.mode-toggle { font: 650 12px/1 system-ui, sans-serif; min-width: 40px; }
+.view3d-bar { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; }
+.view3d-bar .count { color: rgba(255,255,255,.55); font-size: 11.5px; padding-left: 4px; }
+.params { position: absolute; left: 16px; top: 76px; z-index: 6; width: 250px; max-height: 40vh; overflow: auto; padding: 10px 12px; border-radius: 16px; display: grid; gap: 8px; }
+.params label { display: grid; grid-template-columns: 38px 1fr 62px; align-items: center; gap: 8px; font-size: 12px; }
+.params input[type=range] { accent-color: #fff; min-width: 0; }
+.params .num { width: 62px; padding: 2px 4px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 8px; font: inherit; }
+.formula { position: relative; display: inline-flex; align-items: center; gap: 6px; pointer-events: auto; }
+.formula-error { color: #ffb4a6; font-size: 11px; margin-left: 8px; }
+.suggest { position: absolute; top: calc(100% + 8px); left: 0; z-index: 12; min-width: 320px; margin: 0; padding: 6px; list-style: none; border-radius: 14px; text-align: left; display: grid; gap: 2px; }
+.suggest button { width: 100%; display: grid; gap: 1px; padding: 6px 9px; text-align: left; color: #fff; background: none; border: 0; border-radius: 9px; cursor: pointer; font: inherit; }
+.suggest li.on button, .suggest button:hover { background: rgba(255,255,255,.12); }
+.suggest b { font: 600 12px ui-monospace, Consolas, monospace; }
+.suggest small { color: rgba(255,255,255,.55); font-size: 10.5px; }
+.hint .formula input[type=text] { width: 260px; }
+.params { left: auto; right: 16px; top: 76px; }
+.params { top: auto; bottom: 76px; max-height: 32vh; }
