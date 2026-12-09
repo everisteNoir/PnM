@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
-  import type { SpaceData } from './lib/viewer3d';
+  import type { SpaceData, SpaceItem } from './lib/viewer3d';
   import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { ICONS, ICONS3D } from './lib/icons';
@@ -473,13 +473,46 @@
   let space3d: Space3D | undefined;
   let spaceItems = 0;
   let zoom3d = 1;
+  let plane3d: SpaceItem[] = [];
   let perspective3d = true;
   let showHidden3d = false;
   let workZ3d = 0;
 
+  /** The 2D construction as flat items on the Oxy plane, so the 3D view shows (and follows) what was drawn in 2D, as in GeoGebra. */
+  function planeItems(): SpaceItem[] {
+    const flat = (p: { x: number; y: number }) => ({ x: p.x, y: p.y, z: 0 });
+    const clamp = (v: number) => Math.max(-60, Math.min(60, v));
+    const out: SpaceItem[] = [];
+    const base = (o: { style?: { color?: string } }) => ({ color: o.style?.color, opacity: 1 });
+    for (const object of snapshot.objects) {
+      if (object.hidden) continue;
+      const look = base(object);
+      const at = positions.get(object.id);
+      const line = straights.get(object.id);
+      const circle = circles.get(object.id);
+      const curve = conics.get(object.id);
+      if (isPointObject(object) && at) out.push({ ...look, label: object.label, kind: { type: 'point', data: { position: flat(at) } } });
+      else if (line) {
+        const lo = clamp(line.min), hi = clamp(line.max);
+        const run = [lo, hi].map((t) => flat({ x: line.origin.x + line.direction.x * t, y: line.origin.y + line.direction.y * t }));
+        out.push({ ...look, kind: { type: 'polyline', data: { runs: [run] } } });
+      } else if (circle) {
+        const run = Array.from({ length: 97 }, (_, i) => { const a = (i / 96) * Math.PI * 2; return flat({ x: circle.center.x + circle.radius * Math.cos(a), y: circle.center.y + circle.radius * Math.sin(a) }); });
+        out.push({ ...look, kind: { type: 'polyline', data: { runs: [run] } } });
+      } else if (curve && curve.length > 1) {
+        out.push({ ...look, kind: { type: 'polyline', data: { runs: [curve.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)).map(flat)] } } });
+      } else if (object.kind.type === 'polygon') {
+        const ring = (object.kind.data as { vertices: number[] }).vertices.map((v) => positions.get(v)).filter((p): p is { x: number; y: number } => !!p).map(flat);
+        if (ring.length > 2) out.push({ ...look, opacity: .35, kind: { type: 'polygon', data: { ring } } });
+      }
+    }
+    return out;
+  }
+
   function refreshSpace(): void {
     if (!engine) return;
-    spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length;
+    plane3d = planeItems();
+    spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length;
     space3d?.sync();
   }
 
@@ -1568,7 +1601,7 @@
       onwheel={handleWheel}
       onlostpointercapture={finishPointer}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} plane={plane3d} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>

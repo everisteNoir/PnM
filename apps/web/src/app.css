@@ -307,10 +307,12 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 }
 
 /* ── 3D view, parameters, formula suggestions ── */
-.space3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; display: none; cursor: grab; touch-action: none; }
-.space3d.visible { display: block; }
+.space3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; display: block; opacity: 0; visibility: hidden; pointer-events: none; transform: scale(1.05); transition: opacity .7s var(--ease), transform .9s var(--ease), visibility 0s .7s; cursor: grab; touch-action: none; }
+.space3d.visible { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition: opacity .7s var(--ease) .1s, transform .9s var(--ease), visibility 0s; }
 .space3d:active { cursor: grabbing; }
-.mode-3d .geometry-canvas, .mode-3d .hint, .mode-3d .present { display: none; }
+.geometry-canvas { transition: opacity .6s var(--ease), transform .9s var(--ease); }
+.mode-3d .geometry-canvas { opacity: 0; transform: scale(.95); pointer-events: none; }
+.mode-3d .hint, .mode-3d .present { display: none; }
 .mode-toggle { font: 650 12px/1 system-ui, sans-serif; min-width: 40px; }
 .view3d-bar { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; }
 .view3d-bar .count { color: rgba(255,255,255,.55); font-size: 11.5px; padding-left: 4px; }

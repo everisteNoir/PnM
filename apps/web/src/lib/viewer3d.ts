@@ -17,7 +17,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; id?: number; color?: string; opacity: number; label?: string; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; id?: number; color?: string; opacity: number; label?: string; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -27,6 +27,7 @@ export interface PointerHandler {
 }
 
 const BORN_MS = 750;
+const DIE_MS = 480;
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
 export class Viewer3D {
@@ -43,6 +44,10 @@ export class Viewer3D {
   private hover: number | null = null;
   private known = new Set<number>();
   private born = new Map<number, number>();
+  /** Deleted objects that are still fading out. */
+  private dying = new Map<number, { item: SpaceItem; t0: number }>();
+  private gridP = 1;
+  private axesP = 1;
   private readonly disposers: Array<() => void> = [];
   handler: PointerHandler | null = null;
   /** On-screen cue for point dragging: the horizontal plane it slides in, or the vertical axis it moves along. */
@@ -99,6 +104,7 @@ export class Viewer3D {
 
   /** `animate` false (a freshly opened document) shows everything at once; otherwise new objects draw themselves in. */
   setData(data: SpaceData, animate = true): void {
+    const before = this.data;
     this.data = data;
     const now = performance.now();
     const live = new Set<number>();
@@ -115,6 +121,12 @@ export class Viewer3D {
       else if (item.kind.type === 'polygon') item.kind.data.ring.forEach(see);
       else if (item.id === undefined) item.kind.data.runs.forEach((run) => run.forEach(see));
     }
+    if (animate) {
+      for (const old of before.items) {
+        if (old.id !== undefined && !live.has(old.id) && !old.hidden && !this.dying.has(old.id)) this.dying.set(old.id, { item: old, t0: now });
+      }
+      for (const id of live) this.dying.delete(id);
+    } else this.dying.clear();
     this.known = live;
     if (live.size) this.spin = false; // never orbit by itself while someone is building
     if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, 3);
@@ -199,7 +211,7 @@ export class Viewer3D {
   pick(px: number, py: number, tolerance = 10): number | null {
     let best: { id: number; d: number; rank: number } | null = null;
     this.forEachDrawable((d) => {
-      if (d.id === undefined) return;
+      if (d.id === undefined || d.fade < 1) return;
       let dist = Infinity;
       if (d.kind === 'point') dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
       else {
@@ -261,7 +273,7 @@ export class Viewer3D {
     const { width, height } = this.size();
     const { yaw, pitch, zoom, perspective } = this.camera;
     this.pc = {
-      width, height, sy: Math.sin(yaw), cy: Math.cos(yaw), sp: Math.sin(pitch), cp: Math.cos(pitch),
+      width, height, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
       unit: (Math.min(width, height) * 0.42 / this.extent) * zoom, distance: this.extent * 3.2, perspective,
     };
   }
@@ -285,14 +297,18 @@ export class Viewer3D {
     this.prepare();
     const list: Drawable[] = [];
     const now = performance.now();
-    for (const item of this.data.items) {
+    const now2 = now;
+    const items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].map((d) => d.item)] : this.data.items;
+    for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
+      let fade = 1;
+      if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - smooth(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
       let t = 1;
       if (animated && item.id !== undefined && this.born.has(item.id)) t = smooth(Math.min(1, (now - this.born.get(item.id)!) / BORN_MS));
       const k = item.kind;
       if (k.type === 'point') {
         const p = this.project(k.data.position);
-        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
+        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
       } else if (k.type === 'polyline') {
         for (const run of k.data.runs) {
           const pts = run.map((v) => this.project(v));
@@ -300,13 +316,13 @@ export class Viewer3D {
           let ok = pts as Screen[];
           if (t < 1) ok = truncate(ok, t);
           if (ok.length < 2) continue;
-          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, id: item.id, color: item.color, opacity: item.opacity });
+          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity });
         }
       } else {
         const pts = k.data.ring.map((v) => this.project(v));
         if (pts.some((p) => !p)) continue;
         const ok = pts as Screen[];
-        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, id: item.id, color: item.color, opacity: item.opacity * t });
+        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity * t });
       }
     }
     // Painter's order: far first, so near faces cover far ones and points stay on top.
@@ -324,14 +340,26 @@ export class Viewer3D {
       this.canvas.height = Math.round(height * dpr);
     }
     const ctx = this.ctx;
+    if (this.swingT0) {
+      const p = Math.min(1, (now - this.swingT0) / 1100);
+      this.swing = -0.7 * (1 - smooth(p));
+      if (p >= 1) this.swingT0 = 0;
+    }
     this.prepare();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     if (this.spin) this.camera.yaw += Math.min(48, this.last ? now - this.last : 16) * 0.00035;
     this.last = now;
     for (const [id, t0] of this.born) if (now - t0 > BORN_MS) this.born.delete(id);
-    if (this.ground) this.drawGround(ctx);
-    if (this.axes) this.drawAxes(ctx);
+    for (const [id, d] of this.dying) if (now - d.t0 > DIE_MS) this.dying.delete(id);
+    const step = Math.min(.1, Math.max(.016, (now - (this.lastP || now)) / 450));
+    this.lastP = now;
+    let moving = false;
+    const ease = (p: number, on: boolean) => { const q = on ? Math.min(1, p + step) : Math.max(0, p - step); if (q !== (on ? 1 : 0)) moving = true; return q; };
+    this.gridP = ease(this.gridP, this.ground);
+    this.axesP = ease(this.axesP, this.axes);
+    if (this.gridP > 0) this.drawGround(ctx, smooth(this.gridP));
+    if (this.axesP > 0) this.drawAxes(ctx, smooth(this.axesP));
     this.drawGuide(ctx);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -340,6 +368,7 @@ export class Viewer3D {
       const rgb = hexToRgb(d.color) ?? '255,255,255';
       const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover);
       const strong = d.id !== undefined && d.id === this.selected;
+      ctx.globalAlpha = d.fade;
       if (d.kind === 'polygon') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
@@ -363,9 +392,9 @@ export class Viewer3D {
       } else {
         const p = d.pts[0];
         const size = lit ? 48 : 32;
-        ctx.globalAlpha = Math.min(1, Math.max(0, d.opacity));
+        ctx.globalAlpha = d.fade * Math.min(1, Math.max(0, d.opacity));
         ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = d.fade;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
@@ -384,9 +413,21 @@ export class Viewer3D {
         }
       }
     });
-    if (this.spin || this.born.size) this.kick();
+    ctx.globalAlpha = 1;
+    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0) this.kick();
   }
 
+  private lastP = 0;
+  private swing = 0;
+  private swingT0 = 0;
+  /** Entering 3D from 2D: the camera swings in and every object draws itself again. */
+  intro(): void {
+    const now = performance.now();
+    this.swingT0 = now;
+    this.swing = -0.7;
+    for (const id of this.known) this.born.set(id, now);
+    this.kick();
+  }
   private halos = new Map<string, HTMLCanvasElement>();
   /** One soft glow sprite per colour, drawn with drawImage instead of building a gradient per point per frame. */
   private halo(rgb: string): HTMLCanvasElement {
@@ -406,15 +447,16 @@ export class Viewer3D {
   }
 
   /** A faint grid on the plane z = 0, so heights read at a glance. */
-  private drawGround(ctx: CanvasRenderingContext2D): void {
+  private drawGround(ctx: CanvasRenderingContext2D, grow: number): void {
     // At most about thirty lines each way, whatever the size of the scene.
-    const half = Math.max(1, this.extent) * 1.2;
+    const full = Math.max(1, this.extent) * 1.2;
+    const half = full * (.35 + .65 * grow);
     const raw = (half * 2) / 30;
     const mag = 10 ** Math.floor(Math.log10(raw));
     const step = [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw) ?? raw;
     const last = Math.floor(half / step);
     ctx.save();
-    ctx.strokeStyle = 'rgba(255,255,255,.07)';
+    ctx.strokeStyle = `rgba(255,255,255,${.07 * grow})`;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let i = -last; i <= last; i++) {
@@ -471,8 +513,8 @@ export class Viewer3D {
     ctx.restore();
   }
 
-  private drawAxes(ctx: CanvasRenderingContext2D): void {
-    const length = this.extent * 1.1;
+  private drawAxes(ctx: CanvasRenderingContext2D, grow: number): void {
+    const length = this.extent * 1.1 * grow;
     const origin = this.project({ x: 0, y: 0, z: 0 });
     if (!origin) return;
     const axes: [Vec3, string][] = [[{ x: length, y: 0, z: 0 }, 'x'], [{ x: 0, y: length, z: 0 }, 'y'], [{ x: 0, y: 0, z: length }, 'z']];
@@ -485,9 +527,9 @@ export class Viewer3D {
       ctx.beginPath();
       ctx.moveTo(origin.x, origin.y);
       ctx.lineTo(p.x, p.y);
-      ctx.strokeStyle = 'rgba(255,255,255,.28)';
+      ctx.strokeStyle = `rgba(255,255,255,${.28 * grow})`;
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,.45)';
+      ctx.fillStyle = `rgba(255,255,255,${.45 * grow})`;
       ctx.fillText(name, p.x + 4, p.y - 4);
     }
     ctx.restore();

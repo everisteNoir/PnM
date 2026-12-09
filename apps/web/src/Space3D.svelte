@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { Viewer3D, type SpaceData } from './lib/viewer3d';
+  import { Viewer3D, type SpaceData, type SpaceItem } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
 
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
@@ -16,6 +16,8 @@
   export let count = 0;
   export let grid = true;
   export let axes = true;
+  /** Items of the 2D construction, drawn flat on the Oxy plane. */
+  export let plane: SpaceItem[] = [];
   export let onzoom: (zoom: number) => void = () => {};
 
   type Cat = 'point' | 'straight' | 'plane' | 'sphere';
@@ -97,6 +99,7 @@
     free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
     hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
     if (selected !== null && !kinds.has(selected)) selected = null;
+    data.items.push(...plane);
     count = data.items.length;
     viewer.setData(data, animate && !first);
     viewer.setSelected(selected);
@@ -349,7 +352,9 @@
   export function exportSvg(): void { if (viewer) { save(new Blob([viewer.toSvg()], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } }
   export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
 
-  $: if (viewer && visible) { sync(false); viewer.kick(); }
+  let wasVisible = false;
+  $: if (!visible) wasVisible = false;
+  $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.intro(); } viewer.kick(); }
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);
   $: viewer?.setGround(grid);
