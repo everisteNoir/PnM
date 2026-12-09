@@ -2038,7 +2038,7 @@
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
-  <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 12}px)` : null}>
+  <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px)` : null}>
     <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}>−</button>
     <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
     <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}>+</button>
@@ -2218,7 +2218,7 @@
   </nav>
 
   {#if tool === 'function'}
-    <aside class="function-dock glass" aria-label="Functions" bind:clientHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
+    <aside class="function-dock glass" aria-label="Functions" bind:offsetHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
       <header><strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions</strong><span class="count-pill">{functionObjects.length}</span></header>
       {#if functionObjects.length === 0}
         <p class="function-empty">Type a formula in the bar and press Enter.</p>

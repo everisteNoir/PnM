@@ -443,3 +443,6 @@ html, body { overscroll-behavior: none; }
 @media (max-width: 760px) { .app-shell { --fd-bottom: 126px; } .function-dock { left: 10px; right: 10px; width: auto; max-height: 24vh; } }
 
 .inspector-section .object-list { max-height: none; overflow: visible; }
+
+.function-dock { overflow-x: hidden; box-sizing: border-box; }
+.function-dock ul, .function-dock li { min-width: 0; }
