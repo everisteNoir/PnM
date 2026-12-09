@@ -391,3 +391,5 @@ html, body { overscroll-behavior: none; }
 .reference .ref-list span { color: rgba(255,255,255,.7); }
 .reference .ref-search { width: 100%; margin: 6px 0; padding: 6px 10px; box-sizing: border-box; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 10px; font: inherit; }
 .reference .ref-consts { margin: 8px 0 0; color: rgba(255,255,255,.65); }
+
+@keyframes fade-up { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from './lib/motion';
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
@@ -1933,7 +1934,7 @@
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
     {/if}
     {#if !ready}
-      <div class="canvas-overlay">
+      <div class="canvas-overlay" out:glide={{ y: 0, duration: 300 }}>
         {#if engineError}
           <strong>Geometry engine unavailable</strong>
           <span>{engineError}</span>
@@ -1951,7 +1952,7 @@
         <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
       </button>
       {#if menuOpen}
-        <div class="menu" role="menu">
+        <div class="menu" role="menu" out:glide={{ y: -6, duration: 170 }}>
           <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
           <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb</small></button>
           <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
@@ -2007,7 +2008,7 @@
 
 
   {#if parameters.length}
-    <aside class="params glass" aria-label="Parameters">
+    <aside class="params glass" aria-label="Parameters" transition:glide>
       {#each parameters as parameter (parameter.name)}
         <label>
           <b>{parameter.name}</b>
@@ -2019,7 +2020,7 @@
   {/if}
 
   {#if referenceOpen}
-    <aside class="reference glass" aria-label="Functions and equations">
+    <aside class="reference glass" aria-label="Functions and equations" out:glide={{ y: -8, duration: 200 }}>
       <header>
         <strong>Functions &amp; equations</strong>
         <button class="report-close" aria-label="Close" onclick={() => (referenceOpen = false)}>×</button>
@@ -2047,7 +2048,7 @@
   {/if}
 
   {#if presenting}
-    <aside class="present glass" aria-label="Presentation timeline">
+    <aside class="present glass" aria-label="Presentation timeline" transition:glide>
       <header>
         <strong>Presentation</strong>
         <button class="pbtn" onclick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
@@ -2072,25 +2073,25 @@
         {/each}
       </ol>
     </aside>
-    {#if presentCaption}<p class="caption">{presentCaption}</p>{/if}
+    {#if presentCaption}<p class="caption" transition:glide={{ y: 0, duration: 220 }}>{presentCaption}</p>{/if}
   {/if}
 
   {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
-    <div class="finish-chip glass">
+    <div class="finish-chip glass" transition:glide={{ y: 0, duration: 200 }}>
       {#if tool === 'polygon' && picked.length >= 3}<button onclick={finishMulti}>Done</button>{/if}
       <button onclick={cancelPicks}>Cancel</button>
     </div>
   {/if}
 
   <div class="hint" aria-live="polite">
-    {status}
+    {#key status}<span in:glide={{ y: 5, duration: 220 }}>{status}</span>{/key}
     {#if tool === 'function'}
-      <span class="formula">
+      <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
         <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
         <button class="param-go" onclick={addFunction}>Plot</button>
-        {#if formulaError}<span class="formula-error">{formulaError}</span>{/if}
+        {#if formulaError}<span class="formula-error" transition:glide={{ y: 0, duration: 160 }}>{formulaError}</span>{/if}
         {#if suggestions.length}
-          <ul class="suggest glass" role="listbox" aria-label="Suggestions">
+          <ul class="suggest glass" role="listbox" aria-label="Suggestions" transition:glide={{ y: -6, duration: 150 }}>
             {#each suggestions as item, index}
               <li role="option" aria-selected={index === suggestIndex} class:on={index === suggestIndex}>
                 <button type="button" onmousedown={(e) => { e.preventDefault(); acceptSuggestion(item); }}>
@@ -2103,18 +2104,18 @@
       </span>
     {/if}
     {#if multi?.param === 'angle'}
-      <label class="param">angle <input type="number" step="any" bind:value={angleDegrees} aria-label="Rotation angle in degrees" />°</label>
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>angle <input type="number" step="any" bind:value={angleDegrees} aria-label="Rotation angle in degrees" />°</label>
     {:else if multi?.param === 'radius'}
-      <label class="param">radius <input type="number" min="0" step="any" bind:value={radiusValue} aria-label="Circle radius" /></label>
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>radius <input type="number" min="0" step="any" bind:value={radiusValue} aria-label="Circle radius" /></label>
     {:else if multi?.param === 'distance'}
-      <label class="param">distance <input type="number" min="0" step="any" bind:value={distanceValue} aria-label="Distance" /></label>
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>distance <input type="number" min="0" step="any" bind:value={distanceValue} aria-label="Distance" /></label>
     {:else if multi?.param === 'factor'}
-      <label class="param">factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
     {/if}
   </div>
 
   {#if importReport}
-    <aside class="report glass" aria-label="Import report">
+    <aside class="report glass" aria-label="Import report" out:glide={{ y: 10, duration: 200 }}>
       <header>
         <strong>{importReport.format} import</strong>
         <button class="report-close" aria-label="Close report" onclick={() => importReport = null}>×</button>
@@ -2155,7 +2156,7 @@
           <svg viewBox="0 0 24 24">{@html iconOf(current.id, mode)}</svg>
         </button>
         {#if openGroup === group.id}
-          <div class="flyout glass" role="menu" aria-label={group.label}>
+          <div class="flyout glass" role="menu" aria-label={group.label} out:glide={{ y: 8, duration: 150 }}>
             {#each group.tools as id (id)}
               {@const item = toolMeta(id)}
               <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>
@@ -2167,8 +2168,8 @@
       </div>
     {/each}
     {#if selectedId !== null || marqueeIds.length > 0}
-      <span class="dock-divider"></span>
-      <button class="dock-button danger" aria-label="Delete selection" data-tip="Delete · ⌫" onclick={deleteSelected}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
+      <span class="dock-divider" out:glide={{ y: 0, duration: 150 }}></span>
+      <button class="dock-button danger" aria-label="Delete selection" out:glide={{ y: 0, from: .6, duration: 150 }} data-tip="Delete · ⌫" onclick={deleteSelected}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
     {/if}
   </nav>
 
@@ -2191,7 +2192,7 @@
     </section>
 
     {#if snapshot.constraints?.length || solveReport}
-      <section class="inspector-section">
+      <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
         <div class="panel-heading"><strong>Constraints</strong><span class="count-pill">{snapshot.constraints?.length ?? 0}</span></div>
         {#if solveReport}
           <p class="solve-note {solveReport.status}">{solveReport.message}</p>
@@ -2213,7 +2214,7 @@
     <section class="inspector-section properties-section">
       <div class="panel-heading"><strong>Properties</strong></div>
       {#if selectedObject}
-        <div class="property-card">
+        <div class="property-card" transition:glide={{ y: 6, duration: 180 }}>
           <div class="property-type">{objectTitle(selectedObject)}</div>
           <div class="property-row"><span>Object ID</span><strong>#{selectedObject.id}</strong></div>
           <div class="property-row"><span>Layer</span><select class="name-input" aria-label="Drawing layer" value={String(selectedObject.layer ?? 0)} onchange={(event) => { try { engine?.set_layer(selectedObject!.id, Number(event.currentTarget.value)); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>{#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as n}<option value={String(n)}>{n}</option>{/each}</select></div>
