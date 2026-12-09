@@ -727,7 +727,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 4 — Geometry tools and constraints
 
-> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. Constraints are solved live while dragging (display only; one undo step is recorded on release) and shown as badges on the canvas. **Open:** constraints on derived points, conics, vectors, angles, loci and other GeoGebra tools.
+> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. Constraints are solved live while dragging (display only; one undo step is recorded on release) and shown as badges on the canvas. Ellipse, hyperbola and parabola exist (point on curve, tangent at a point, line intersections) with constraints that keep a free point on a conic. **Open:** conic–conic intersections, general conics (five points, matrix), constraints on derived points, vectors, angles, loci and other GeoGebra tools.
 
 - Add intersections, perpendicular/parallel lines, midpoints, polygons, and transformations.
 - Define a constraint representation and a small supported solver subset.

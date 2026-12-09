@@ -290,6 +290,36 @@ impl PnmEngine {
         self.create(|c| c.add_semicircle(oid(a), oid(b)))
     }
 
+    pub fn add_ellipse(&mut self, f1: u32, f2: u32, through: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_ellipse(oid(f1), oid(f2), oid(through)))
+    }
+
+    pub fn add_hyperbola(&mut self, f1: u32, f2: u32, through: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_hyperbola(oid(f1), oid(f2), oid(through)))
+    }
+
+    pub fn add_parabola(&mut self, focus: u32, directrix: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_parabola(oid(focus), oid(directrix)))
+    }
+
+    pub fn add_tangent_at(&mut self, point: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_tangent_at(oid(point)))
+    }
+
+    /// Flat `[id, count, x0, y0, x1, y1, ...]` per conic outline.
+    pub fn conic_geometries(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (id, run) in self.construction.conic_geometries() {
+            out.push(f64::from(id.0));
+            out.push(run.len() as f64);
+            for p in run {
+                out.push(p.x);
+                out.push(p.y);
+            }
+        }
+        out
+    }
+
     pub fn add_compass(&mut self, center: u32, a: u32, b: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_compass(oid(center), oid(a), oid(b)))
     }
@@ -609,6 +639,34 @@ fn build_constraint(
                 b: p(1),
                 c: p(2),
                 d: p(3),
+            }
+        }
+        "on_ellipse" | "on_hyperbola" => {
+            need(4)?;
+            let (point, f1, f2, through) = (p(0), p(1), p(2), p(3));
+            if kind == "on_ellipse" {
+                C::OnEllipse {
+                    point,
+                    f1,
+                    f2,
+                    through,
+                }
+            } else {
+                C::OnHyperbola {
+                    point,
+                    f1,
+                    f2,
+                    through,
+                }
+            }
+        }
+        "on_parabola" => {
+            need(4)?;
+            C::OnParabola {
+                point: p(0),
+                focus: p(1),
+                a: p(2),
+                b: p(3),
             }
         }
         other => {

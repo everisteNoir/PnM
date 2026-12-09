@@ -2,6 +2,7 @@
 //!
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
+pub mod conic;
 pub mod constraints;
 pub mod export;
 pub mod expr;
@@ -237,6 +238,27 @@ pub enum ObjectKind {
     Function {
         expression: String,
     },
+    /// Ellipse with foci `f1`, `f2` passing through `through`.
+    Ellipse {
+        f1: ObjectId,
+        f2: ObjectId,
+        through: ObjectId,
+    },
+    /// Hyperbola with foci `f1`, `f2`; draws the branch `through` lies on.
+    Hyperbola {
+        f1: ObjectId,
+        f2: ObjectId,
+        through: ObjectId,
+    },
+    /// Parabola with a `focus` and a straight `directrix`.
+    Parabola {
+        focus: ObjectId,
+        directrix: ObjectId,
+    },
+    /// Line touching the conic or circle that `point` (a point on it) lies on.
+    TangentAt {
+        point: ObjectId,
+    },
     /// Circle around `center` whose radius is the distance `a`-`b` (the compass).
     CircleCompass {
         center: ObjectId,
@@ -307,6 +329,11 @@ impl ObjectKind {
             }
             Self::Semicircle { a, b } => vec![*a, *b],
             Self::Function { .. } => Vec::new(),
+            Self::Ellipse { f1, f2, through } | Self::Hyperbola { f1, f2, through } => {
+                vec![*f1, *f2, *through]
+            }
+            Self::Parabola { focus, directrix } => vec![*focus, *directrix],
+            Self::TangentAt { point } => vec![*point],
             Self::CircleRadius { center, .. } => vec![*center],
             Self::CircleCompass { center, a, b } => vec![*center, *a, *b],
             Self::Tangent { point, circle, .. } => vec![*point, *circle],
@@ -320,7 +347,7 @@ impl ObjectKind {
 
     /// True for lines, segments, rays, derived lines and circles.
     pub fn is_curve(&self) -> bool {
-        self.is_straight() || self.is_circle()
+        self.is_straight() || self.is_circle() || self.is_conic()
     }
 
     /// True for objects with a direction: lines, segments, rays and derived lines.
@@ -335,6 +362,15 @@ impl ObjectKind {
                 | Self::PerpendicularBisector { .. }
                 | Self::AngleBisector { .. }
                 | Self::Tangent { .. }
+                | Self::TangentAt { .. }
+        )
+    }
+
+    /// True for ellipses, hyperbolas and parabolas.
+    pub fn is_conic(&self) -> bool {
+        matches!(
+            self,
+            Self::Ellipse { .. } | Self::Hyperbola { .. } | Self::Parabola { .. }
         )
     }
 
@@ -446,6 +482,7 @@ enum Curve {
         center: Vec2,
         radius: f64,
     },
+    Conic(conic::Conic),
 }
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
@@ -530,6 +567,33 @@ fn intersect_curves(first: Curve, second: Curve, index: u8) -> Option<Vec2> {
             }
             origin + direction * t
         }
+        (
+            Curve::Straight {
+                origin,
+                direction,
+                min,
+                max,
+            },
+            Curve::Conic(c),
+        )
+        | (
+            Curve::Conic(c),
+            Curve::Straight {
+                origin,
+                direction,
+                min,
+                max,
+            },
+        ) => {
+            let roots: Vec<f64> = c
+                .line_hits(origin, direction)
+                .into_iter()
+                .filter(|t| in_range(*t, min, max))
+                .collect();
+            let t = *roots.get(usize::from(index))?;
+            origin + direction * t
+        }
+        (Curve::Conic(_), _) | (_, Curve::Conic(_)) => return None,
         (
             Curve::Circle {
                 center: c1,
@@ -976,6 +1040,108 @@ impl Construction {
         self.push_object(ObjectKind::Semicircle { a, b })
     }
 
+    /// Ellipse with foci `f1`, `f2` through `through`.
+    pub fn add_ellipse(
+        &mut self,
+        f1: ObjectId,
+        f2: ObjectId,
+        through: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.add_two_focus_conic(f1, f2, through, false)
+    }
+
+    /// Hyperbola with foci `f1`, `f2` through `through`.
+    pub fn add_hyperbola(
+        &mut self,
+        f1: ObjectId,
+        f2: ObjectId,
+        through: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.add_two_focus_conic(f1, f2, through, true)
+    }
+
+    fn add_two_focus_conic(
+        &mut self,
+        f1: ObjectId,
+        f2: ObjectId,
+        through: ObjectId,
+        hyperbola: bool,
+    ) -> Result<ObjectId, GeometryError> {
+        let (p1, p2, pt) = (
+            self.defined_point(f1)?,
+            self.defined_point(f2)?,
+            self.defined_point(through)?,
+        );
+        if f1 == through || f2 == through || (hyperbola && f1 == f2) {
+            return Err(GeometryError::IdenticalPoints);
+        }
+        let shape = if hyperbola {
+            conic::Conic::hyperbola(p1, p2, pt)
+        } else {
+            conic::Conic::ellipse(p1, p2, pt)
+        };
+        shape.ok_or(GeometryError::DegenerateDefinition)?;
+        self.push_object(if hyperbola {
+            ObjectKind::Hyperbola { f1, f2, through }
+        } else {
+            ObjectKind::Ellipse { f1, f2, through }
+        })
+    }
+
+    /// Parabola with `focus` and a straight `directrix`.
+    pub fn add_parabola(
+        &mut self,
+        focus: ObjectId,
+        directrix: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.defined_point(focus)?;
+        if !self
+            .get(directrix)
+            .ok_or(GeometryError::UnknownObject(directrix))?
+            .kind
+            .is_straight()
+        {
+            return Err(GeometryError::ExpectedStraight(directrix));
+        }
+        let id = self.push_object(ObjectKind::Parabola { focus, directrix })?;
+        if self.conic_geometries().contains_key(&id) {
+            Ok(id)
+        } else {
+            self.objects.pop();
+            self.next_id -= 1;
+            Err(GeometryError::DegenerateDefinition)
+        }
+    }
+
+    /// Tangent line at a point that lies on a conic or circle.
+    pub fn add_tangent_at(&mut self, point: ObjectId) -> Result<ObjectId, GeometryError> {
+        let id = self.push_object(ObjectKind::TangentAt { point })?;
+        if self.straight_geometries().contains_key(&id) {
+            Ok(id)
+        } else {
+            self.objects.pop();
+            self.next_id -= 1;
+            Err(GeometryError::DegenerateDefinition)
+        }
+    }
+
+    /// Outline of every conic that is currently defined, as a polyline.
+    pub fn conic_geometries(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
+        let positions = self.positions();
+        let index: HashMap<ObjectId, &GeometryObject> = self
+            .objects
+            .iter()
+            .map(|object| (object.id, object))
+            .collect();
+        self.objects
+            .iter()
+            .filter_map(|object| match curve_of(&index, object.id, &positions)? {
+                Curve::Conic(c) => Some((object.id, c.samples())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Graph of `y = f(x)`. The expression is parsed and checked now.
     pub fn add_function(&mut self, expression: &str) -> Result<ObjectId, GeometryError> {
         let (scope, _) = self.expr_context(None);
@@ -1409,6 +1575,7 @@ impl Construction {
                         center.y + dy / length * radius,
                     )
                 }
+                Curve::Conic(c) => c.point(c.nearest_param(position)),
             };
             let distance = (candidate.x - position.x).hypot(candidate.y - position.y);
             if distance <= tolerance && best.is_none_or(|(d, _)| distance < d) {
@@ -1501,7 +1668,7 @@ impl Construction {
                         max,
                     },
                 )),
-                Curve::Circle { .. } => None,
+                Curve::Circle { .. } | Curve::Conic(_) => None,
             })
             .collect()
     }
@@ -1518,7 +1685,7 @@ impl Construction {
             .iter()
             .filter_map(|object| match curve_of(&index, object.id, &positions)? {
                 Curve::Circle { center, radius } => Some((object.id, (center, radius))),
-                Curve::Straight { .. } => None,
+                Curve::Straight { .. } | Curve::Conic(_) => None,
             })
             .collect()
     }
@@ -1564,6 +1731,7 @@ impl Construction {
                         Some(Curve::Circle { center, radius }) => {
                             Some(center + Vec2::new(parameter.cos(), parameter.sin()) * radius)
                         }
+                        Some(Curve::Conic(c)) => Some(c.point(*parameter)),
                         None => None,
                     }
                 }
@@ -1737,6 +1905,16 @@ impl Construction {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (ObjectKind::PointOn { .. }, _) => {}
+                    (ObjectKind::Parabola { .. }, 1) if !kind.is_straight() => {
+                        return Err(GeometryError::ExpectedStraight(dependency));
+                    }
+                    (ObjectKind::Parabola { .. }, 1) => {}
+                    (ObjectKind::TangentAt { .. }, _)
+                        if !matches!(kind, ObjectKind::PointOn { .. }) =>
+                    {
+                        return Err(GeometryError::ExpectedPoint(dependency));
+                    }
+                    (ObjectKind::TangentAt { .. }, _) => {}
                     (ObjectKind::Tangent { .. }, 1) if !kind.is_circle() => {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
@@ -1808,6 +1986,18 @@ impl Construction {
                     let (scope, _) = self.expr_context(Some(object.id));
                     expr::Expr::parse_in(expression, &scope)?;
                 }
+                ObjectKind::Ellipse { f1, f2, through }
+                | ObjectKind::Hyperbola { f1, f2, through } => {
+                    if f1 == f2 && matches!(object.kind, ObjectKind::Hyperbola { .. })
+                        || f1 == through
+                        || f2 == through
+                    {
+                        return Err(GeometryError::InvalidProject(
+                            "a conic needs distinct foci and a point off the foci".into(),
+                        ));
+                    }
+                }
+                ObjectKind::Parabola { .. } | ObjectKind::TangentAt { .. } => {}
                 ObjectKind::Tangent { index, .. } => {
                     if *index > 1 {
                         return Err(GeometryError::InvalidIntersectionIndex);
@@ -1944,7 +2134,11 @@ impl Construction {
                         | ObjectKind::CircleThroughThree { .. }
                         | ObjectKind::CircleRadius { .. }
                         | ObjectKind::CircleCompass { .. }
-                        | ObjectKind::Tangent { .. },
+                        | ObjectKind::Tangent { .. }
+                        | ObjectKind::TangentAt { .. }
+                        | ObjectKind::Ellipse { .. }
+                        | ObjectKind::Hyperbola { .. }
+                        | ObjectKind::Parabola { .. },
                     ) => Err(GeometryError::UndefinedPoint(id)),
                     _ => Err(GeometryError::ExpectedCurve(id)),
                 }
@@ -2060,6 +2254,7 @@ fn project_parameter(curve: Curve, near: Vec2) -> Option<f64> {
             }
             v.y.atan2(v.x)
         }
+        Curve::Conic(c) => c.nearest_param(near),
     };
     parameter.is_finite().then_some(parameter)
 }
@@ -2158,6 +2353,37 @@ fn curve_of(
             center: *positions.get(center)?,
             radius: *radius,
         }),
+        ObjectKind::Ellipse { f1, f2, through } => conic::Conic::ellipse(
+            *positions.get(f1)?,
+            *positions.get(f2)?,
+            *positions.get(through)?,
+        )
+        .map(Curve::Conic),
+        ObjectKind::Hyperbola { f1, f2, through } => conic::Conic::hyperbola(
+            *positions.get(f1)?,
+            *positions.get(f2)?,
+            *positions.get(through)?,
+        )
+        .map(Curve::Conic),
+        ObjectKind::Parabola { focus, directrix } => {
+            let (origin, direction) = match curve_of(index, *directrix, positions)? {
+                Curve::Straight {
+                    origin, direction, ..
+                } => (origin, direction),
+                _ => return None,
+            };
+            conic::Conic::parabola(*positions.get(focus)?, origin, origin + direction)
+                .map(Curve::Conic)
+        }
+        ObjectKind::TangentAt { point } => {
+            let (origin, direction) = tangent_at(index, *point, positions)?;
+            Some(Curve::Straight {
+                origin,
+                direction,
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            })
+        }
         ObjectKind::Tangent {
             point,
             circle,
@@ -2281,6 +2507,9 @@ fn straight_direction(
                     quarter_turns,
                 );
             }
+            ObjectKind::TangentAt { point } => {
+                return rotate(tangent_at(index, *point, positions)?.1, quarter_turns);
+            }
             ObjectKind::Parallel { reference, .. } => id = *reference,
             ObjectKind::Perpendicular { reference, .. } => {
                 quarter_turns += 1;
@@ -2290,6 +2519,31 @@ fn straight_direction(
         }
     }
     None
+}
+
+/// Where a tangent at the point on a curve touches, and its direction.
+fn tangent_at(
+    index: &HashMap<ObjectId, &GeometryObject>,
+    point: ObjectId,
+    positions: &HashMap<ObjectId, Vec2>,
+) -> Option<(Vec2, Vec2)> {
+    let ObjectKind::PointOn { curve, parameter } = &index.get(&point)?.kind else {
+        return None;
+    };
+    let origin = *positions.get(&point)?;
+    let direction = match curve_of(index, *curve, positions)? {
+        Curve::Conic(c) => c.tangent(*parameter),
+        Curve::Circle { .. } => {
+            let v = origin
+                - match curve_of(index, *curve, positions)? {
+                    Curve::Circle { center, .. } => center,
+                    _ => return None,
+                };
+            Vec2::new(-v.y, v.x)
+        }
+        Curve::Straight { .. } => return None,
+    };
+    (direction.length() > 0.0).then_some((origin, direction))
 }
 
 fn rotate(direction: Vec2, quarter_turns: u32) -> Option<Vec2> {
@@ -3275,5 +3529,40 @@ y"
         for id in [a, b, m, line, ObjectId(999)] {
             assert_eq!(c.point_position(id), all.get(&id).copied());
         }
+    }
+
+    #[test]
+    fn conics_intersect_slide_and_have_tangents() {
+        let mut c = Construction::new();
+        let f1 = c.add_point(Vec2::new(-3.0, 0.0)).unwrap();
+        let f2 = c.add_point(Vec2::new(3.0, 0.0)).unwrap();
+        let t = c.add_point(Vec2::new(0.0, 4.0)).unwrap();
+        let e = c.add_ellipse(f1, f2, t).unwrap();
+        assert_eq!(c.conic_geometries().len(), 1);
+        // A line through the foci meets the ellipse at its vertices.
+        let axis = c.add_line(f1, f2).unwrap();
+        let v = c.add_intersection(axis, e, 1).unwrap();
+        assert!((c.point_position(v).unwrap().x - 5.0).abs() < 1e-9);
+        // A point on the ellipse follows it when dragged, and has a horizontal tangent at the top.
+        let p = c.add_point_on(e, Vec2::new(0.1, 9.0)).unwrap();
+        let at = c.point_position(p).unwrap();
+        assert!(at.y > 3.9 && at.x.abs() < 0.5, "{at:?}");
+        c.move_point(p, Vec2::new(0.0, 100.0)).unwrap();
+        let tangent = c.add_tangent_at(p).unwrap();
+        let g = c.straight_geometries();
+        assert!(g[&tangent].direction.y.abs() < 1e-6);
+        c.validate().unwrap();
+        let json = c.to_json().unwrap();
+        assert!(Construction::from_json(&json).is_ok());
+        // Parabola with a focus and a directrix; hyperbola.
+        let a = c.add_point(Vec2::new(-1.0, -6.0)).unwrap();
+        let b = c.add_point(Vec2::new(1.0, -6.0)).unwrap();
+        let d = c.add_line(a, b).unwrap();
+        let focus = c.add_point(Vec2::new(0.0, -4.0)).unwrap();
+        assert!(c.add_parabola(focus, d).is_ok());
+        let far = c.add_point(Vec2::new(5.0, 3.0)).unwrap();
+        assert!(c.add_hyperbola(f1, f2, far).is_ok());
+        assert!(c.add_hyperbola(f1, f2, t).is_err());
+        assert!(c.add_ellipse(f1, f2, f1).is_err());
     }
 }

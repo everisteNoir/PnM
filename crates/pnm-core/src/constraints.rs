@@ -64,6 +64,27 @@ pub enum Constraint {
         c: ObjectId,
         d: ObjectId,
     },
+    /// `point` lies on the ellipse with foci `f1`, `f2` through `through`.
+    OnEllipse {
+        point: ObjectId,
+        f1: ObjectId,
+        f2: ObjectId,
+        through: ObjectId,
+    },
+    /// `point` lies on the hyperbola with foci `f1`, `f2` through `through`.
+    OnHyperbola {
+        point: ObjectId,
+        f1: ObjectId,
+        f2: ObjectId,
+        through: ObjectId,
+    },
+    /// `point` lies on the parabola with `focus` and the directrix through `a`, `b`.
+    OnParabola {
+        point: ObjectId,
+        focus: ObjectId,
+        a: ObjectId,
+        b: ObjectId,
+    },
 }
 
 impl Constraint {
@@ -78,6 +99,19 @@ impl Constraint {
             | Self::EqualLength { a, b, c, d } => {
                 vec![*a, *b, *c, *d]
             }
+            Self::OnEllipse {
+                point,
+                f1,
+                f2,
+                through,
+            }
+            | Self::OnHyperbola {
+                point,
+                f1,
+                f2,
+                through,
+            } => vec![*point, *f1, *f2, *through],
+            Self::OnParabola { point, focus, a, b } => vec![*point, *focus, *a, *b],
         }
     }
 
@@ -91,6 +125,15 @@ impl Constraint {
             Self::Parallel { a, b, c, d } => format!("P{a}P{b} ∥ P{c}P{d}"),
             Self::Perpendicular { a, b, c, d } => format!("P{a}P{b} ⊥ P{c}P{d}"),
             Self::EqualLength { a, b, c, d } => format!("|P{a}P{b}| = |P{c}P{d}|"),
+            Self::OnEllipse { point, f1, f2, .. } => {
+                format!("P{point} on the ellipse with foci P{f1}, P{f2}")
+            }
+            Self::OnHyperbola { point, f1, f2, .. } => {
+                format!("P{point} on the hyperbola with foci P{f1}, P{f2}")
+            }
+            Self::OnParabola { point, focus, .. } => {
+                format!("P{point} on the parabola with focus P{focus}")
+            }
         }
     }
 
@@ -114,6 +157,23 @@ impl Constraint {
             // Two segments may share an endpoint (a polygon corner), but each needs two different points.
             Self::Parallel { .. } | Self::Perpendicular { .. } | Self::EqualLength { .. } => {
                 pts[0] != pts[1] && pts[2] != pts[3] && !(pts[0] == pts[2] && pts[1] == pts[3])
+            }
+            Self::OnParabola { .. } => distinct(&pts),
+            Self::OnEllipse {
+                f1,
+                f2,
+                through,
+                point,
+            } => {
+                distinct(&[*point, *f1, *through]) && distinct(&[*point, *f2, *through]) && f1 != f2
+            }
+            Self::OnHyperbola {
+                f1,
+                f2,
+                through,
+                point,
+            } => {
+                distinct(&[*point, *f1, *through]) && distinct(&[*point, *f2, *through]) && f1 != f2
             }
             _ => distinct(&pts),
         };
@@ -145,6 +205,34 @@ impl Constraint {
             Self::Perpendicular { a, b, c, d } => out.push(unit_dot(seg(*a, *b), seg(*c, *d))),
             Self::EqualLength { a, b, c, d } => {
                 out.push(seg(*a, *b).length() - seg(*c, *d).length())
+            }
+            // The focal sum (or difference) at the point equals the one at the defining point.
+            Self::OnEllipse {
+                point,
+                f1,
+                f2,
+                through,
+            } => out.push(
+                (at(*point) - at(*f1)).length() + (at(*point) - at(*f2)).length()
+                    - (at(*through) - at(*f1)).length()
+                    - (at(*through) - at(*f2)).length(),
+            ),
+            Self::OnHyperbola {
+                point,
+                f1,
+                f2,
+                through,
+            } => out.push(
+                ((at(*point) - at(*f1)).length() - (at(*point) - at(*f2)).length()).abs()
+                    - ((at(*through) - at(*f1)).length() - (at(*through) - at(*f2)).length()).abs(),
+            ),
+            // Distance to the focus equals distance to the directrix.
+            Self::OnParabola { point, focus, a, b } => {
+                let (p, d) = (at(*point), seg(*a, *b));
+                let to_focus = (p - at(*focus)).length();
+                let to_line =
+                    ((p - at(*a)).x * d.y - (p - at(*a)).y * d.x).abs() / d.length().max(1e-12);
+                out.push(to_focus - to_line);
             }
         }
     }
@@ -570,5 +658,60 @@ mod tests {
         assert_eq!(c, decoded);
         c.remove_object(d).unwrap();
         assert_eq!(c.constraints.len(), 1);
+    }
+
+    #[test]
+    fn points_can_be_forced_onto_conics() {
+        let mut c = Construction::new();
+        let f1 = c.add_point(Vec2::new(-3.0, 0.0)).unwrap();
+        let f2 = c.add_point(Vec2::new(3.0, 0.0)).unwrap();
+        let t = c.add_point(Vec2::new(0.0, 4.0)).unwrap();
+        let p = c.add_point(Vec2::new(4.0, 2.0)).unwrap();
+        c.add_constraint(Constraint::OnEllipse {
+            point: p,
+            f1,
+            f2,
+            through: t,
+        })
+        .unwrap();
+        let q = c.point_position(p).unwrap();
+        let (g1, g2, gt) = (
+            c.point_position(f1).unwrap(),
+            c.point_position(f2).unwrap(),
+            c.point_position(t).unwrap(),
+        );
+        let sum = q.distance(g1) + q.distance(g2);
+        assert!(
+            (sum - (gt.distance(g1) + gt.distance(g2))).abs() < 1e-6,
+            "{sum}"
+        );
+        let focus = c.add_point(Vec2::new(0.0, 1.0)).unwrap();
+        let a = c.add_point(Vec2::new(-2.0, -1.0)).unwrap();
+        let b = c.add_point(Vec2::new(2.0, -1.0)).unwrap();
+        let r = c.add_point(Vec2::new(3.0, 5.0)).unwrap();
+        c.add_constraint(Constraint::OnParabola {
+            point: r,
+            focus,
+            a,
+            b,
+        })
+        .unwrap();
+        let w = c.point_position(r).unwrap();
+        let (gf, ga, gb) = (
+            c.point_position(focus).unwrap(),
+            c.point_position(a).unwrap(),
+            c.point_position(b).unwrap(),
+        );
+        let d = gb - ga;
+        let to_line = ((w - ga).x * d.y - (w - ga).y * d.x).abs() / d.length();
+        assert!((w.distance(gf) - to_line).abs() < 1e-6);
+        assert!(c
+            .add_constraint(Constraint::OnEllipse {
+                point: f1,
+                f1,
+                f2,
+                through: t
+            })
+            .is_err());
     }
 }

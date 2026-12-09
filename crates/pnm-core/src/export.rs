@@ -98,6 +98,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     let straights = construction.straight_geometries();
     let circles = construction.circle_geometries();
     let arcs = construction.arc_geometries();
+    let conics = construction.conic_geometries();
 
     let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
     let mut hi = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -115,6 +116,15 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     for (center, radius, ..) in arcs.values() {
         grow(*center + Vec2::new(*radius, *radius));
         grow(*center - Vec2::new(*radius, *radius));
+    }
+    // Only closed conics frame the picture; open ones are cut to the frame below.
+    for (id, run) in &conics {
+        if matches!(
+            construction.get(*id).map(|o| &o.kind),
+            Some(ObjectKind::Ellipse { .. })
+        ) {
+            run.iter().for_each(|p| grow(*p));
+        }
     }
     if !lo.is_finite() || !hi.is_finite() {
         lo = Vec2::new(-5.0, -4.0);
@@ -193,6 +203,37 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                         filled,
                         style: style(),
                     });
+                }
+            }
+            ObjectKind::Ellipse { .. }
+            | ObjectKind::Hyperbola { .. }
+            | ObjectKind::Parabola { .. } => {
+                if let Some(run) = conics.get(&object.id) {
+                    // Open branches run off to infinity: keep what lies within a generous margin of the frame.
+                    let (w, h) = (max.x - min.x, max.y - min.y);
+                    let inside = |p: &Vec2| {
+                        p.x > min.x - w && p.x < max.x + w && p.y > min.y - h && p.y < max.y + h
+                    };
+                    let mut runs: Vec<Vec<Vec2>> = Vec::new();
+                    let mut open = false;
+                    for p in run {
+                        if inside(p) {
+                            if !open {
+                                runs.push(Vec::new());
+                                open = true;
+                            }
+                            runs.last_mut().expect("a run exists").push(*p);
+                        } else {
+                            open = false;
+                        }
+                    }
+                    if !runs.is_empty() {
+                        scene.paths.push(ScenePath {
+                            runs,
+                            filled: false,
+                            style: style(),
+                        });
+                    }
                 }
             }
             ObjectKind::Function { .. } => {

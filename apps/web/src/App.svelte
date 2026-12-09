@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Viewer3D, type SpaceData } from './lib/viewer3d';
-  import { drawConstruction, setCircleGeometries, setArcGeometries, setFunctionSampler, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { ICONS } from './lib/icons';
   import { runBenchmark } from './lib/bench';
@@ -21,6 +21,7 @@
   let straights: StraightGeometries = new Map();
   let circles: CircleGeometries = new Map();
   let arcs: Map<number, ArcShape> = new Map();
+  let conics: Map<number, { x: number; y: number }[]> = new Map();
   let selectedId: number | null = null;
   /** Objects picked by a marquee drag; empty unless a marquee selection is active. */
   let marqueeIds: number[] = [];
@@ -53,6 +54,13 @@
     { id: 'sector', label: 'Sector (centre, start, end)', shortcut: 'M' },
     { id: 'semicircle', label: 'Semicircle', shortcut: 'H' },
     { id: 'function', label: 'Function graph y = f(x)', shortcut: 'F' },
+    { id: 'ellipse', label: 'Ellipse (2 foci, point)', shortcut: 'L' },
+    { id: 'hyperbola', label: 'Hyperbola (2 foci, point)', shortcut: 'I' },
+    { id: 'parabola', label: 'Parabola (focus, directrix)', shortcut: 'R' },
+    { id: 'tangent_at', label: 'Tangent at a point on a curve', shortcut: 'Z' },
+    { id: 'constrain_on_ellipse', label: 'Point on ellipse (point, foci, through)', shortcut: '8' },
+    { id: 'constrain_on_hyperbola', label: 'Point on hyperbola (point, foci, through)', shortcut: '9' },
+    { id: 'constrain_on_parabola', label: 'Point on parabola (point, focus, directrix points)', shortcut: '-' },
     { id: 'constrain_fixed', label: 'Fix point', shortcut: '1' },
     { id: 'constrain_horizontal', label: 'Horizontal', shortcut: '2' },
     { id: 'constrain_vertical', label: 'Vertical', shortcut: '3' },
@@ -69,11 +77,12 @@
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'semicircle', 'arc', 'sector'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
+    { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'tangent_at'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'rotate', 'translate', 'dilate'] },
-    { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal'] },
+    { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola'] },
   ];
-  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', transforms: 'reflect', constraints: 'constrain_horizontal' };
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', transforms: 'reflect', constraints: 'constrain_horizontal' };
   let openGroup: string | null = null;
   let menuOpen = false;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
@@ -253,6 +262,7 @@
       straights = readStraights(engine.straight_geometries());
       circles = readCircles(engine.circle_geometries());
       arcs = readArcs(engine.arc_geometries());
+      conics = readConics(engine.conic_geometries());
       scheduleSave();
       readParameters();
       if (mode === '3d') refreshSpace(); else spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length;
@@ -280,6 +290,7 @@
     straights = readStraights(engine.straight_geometries());
     circles = readCircles(engine.circle_geometries());
       arcs = readArcs(engine.arc_geometries());
+      conics = readConics(engine.conic_geometries());
     scheduleSave();
     kick();
   }
@@ -351,6 +362,18 @@
     return result;
   }
 
+  function readConics(flat: ArrayLike<number>): Map<number, { x: number; y: number }[]> {
+    const result = new Map<number, { x: number; y: number }[]>();
+    for (let i = 0; i + 1 < flat.length;) {
+      const id = flat[i], count = flat[i + 1];
+      const run: { x: number; y: number }[] = [];
+      for (let k = 0; k < count; k++) run.push({ x: flat[i + 2 + 2 * k], y: flat[i + 3 + 2 * k] });
+      result.set(id, run);
+      i += 2 + 2 * count;
+    }
+    return result;
+  }
+
   function readArcs(flat: ArrayLike<number>): Map<number, ArcShape> {
     const result = new Map<number, ArcShape>();
     for (let i = 0; i + 5 < flat.length; i += 6) result.set(flat[i], { center: { x: flat[i + 1], y: flat[i + 2] }, radius: flat[i + 3], start: flat[i + 4], sweep: flat[i + 5] });
@@ -405,6 +428,13 @@
     arc: { picks: ['point', 'point', 'point'], prompts: ['Choose the centre', 'choose the start point (sets the radius)', 'choose the end point (sets the direction)'], noun: 'arc', build: (e, i) => e.add_arc(i[0], i[1], i[2]) },
     sector: { picks: ['point', 'point', 'point'], prompts: ['Choose the centre', 'choose the start point (sets the radius)', 'choose the end point (sets the direction)'], noun: 'sector', build: (e, i) => e.add_sector(i[0], i[1], i[2]) },
     semicircle: { picks: ['point', 'point'], prompts: ['Choose the first end of the diameter', 'choose the other end'], noun: 'semicircle', build: (e, i) => e.add_semicircle(i[0], i[1]) },
+    ellipse: { picks: ['point', 'point', 'point'], prompts: ['Choose the first focus', 'choose the second focus', 'choose a point on the ellipse'], noun: 'ellipse', build: (e, i) => e.add_ellipse(i[0], i[1], i[2]) },
+    hyperbola: { picks: ['point', 'point', 'point'], prompts: ['Choose the first focus', 'choose the second focus', 'choose a point on the hyperbola'], noun: 'hyperbola', build: (e, i) => e.add_hyperbola(i[0], i[1], i[2]) },
+    parabola: { picks: ['point', 'curve'], prompts: ['Choose the focus', 'choose the directrix (a line)'], noun: 'parabola', build: (e, i) => e.add_parabola(i[0], i[1]) },
+    tangent_at: { picks: ['point'], prompts: ['Choose a point that lies on a conic or circle'], noun: 'tangent', build: (e, i) => e.add_tangent_at(i[0]) },
+    constrain_on_ellipse: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the ellipse', 'first focus', 'second focus', 'a point the ellipse passes through'], noun: 'constraint', constraint: 'on_ellipse', build: () => -1 },
+    constrain_on_hyperbola: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the hyperbola', 'first focus', 'second focus', 'a point the hyperbola passes through'], noun: 'constraint', constraint: 'on_hyperbola', build: () => -1 },
+    constrain_on_parabola: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the parabola', 'the focus', 'directrix: first point', 'directrix: second point'], noun: 'constraint', constraint: 'on_parabola', build: () => -1 },
     dilate: { picks: ['point', 'point'], prompts: ['Choose the point to scale', 'choose the centre of the dilation'], noun: 'dilated point', param: 'factor', build: (e, i, p) => e.add_dilation(i[0], i[1], p) },
   };
   // --- 3D view ---
@@ -694,6 +724,7 @@
     }
     setCircleGeometries(circles);
     setArcGeometries(arcs);
+    setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     drawConstruction(canvas, snapshot, positions, straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, timeline: timelineAlpha ?? undefined, now: performance.now() });
   }
@@ -1398,6 +1429,10 @@
       case 'sector': return `Sector ${object.id}`;
       case 'semicircle': return `Semicircle ${object.id}`;
       case 'function': return `y = ${object.kind.data.expression}`;
+      case 'ellipse': return `Ellipse ${object.id}`;
+      case 'hyperbola': return `Hyperbola ${object.id}`;
+      case 'parabola': return `Parabola ${object.id}`;
+      case 'tangent_at': return `Tangent ${object.id}`;
       case 'circle_compass': return `Circle ${object.id}`;
       case 'reflect': return `Reflection P${object.id}`;
       case 'rotate': return `Rotated point P${object.id}`;
@@ -1446,6 +1481,9 @@
       case 'arc': case 'sector': return `Centre P${object.kind.data.center} from P${object.kind.data.start} to P${object.kind.data.end}`;
       case 'semicircle': return `Diameter P${object.kind.data.a}–P${object.kind.data.b}`;
       case 'function': return `f(x) = ${object.kind.data.expression}`;
+      case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
+      case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
+      case 'tangent_at': return `At P${object.kind.data.point}`;
       case 'circle_compass': return `Centre P${object.kind.data.center} · radius |P${object.kind.data.a}P${object.kind.data.b}|`;
       case 'tangent': return `From P${object.kind.data.point} to circle #${object.kind.data.circle}`;
       case 'polygon': return `Vertices ${object.kind.data.vertices.map((id) => `P${id}`).join(' ')}`;

@@ -669,6 +669,24 @@ impl<'x> Run<'x> {
                 self.accept(first, id, element);
                 return Ok(());
             }
+            "Ellipse" => {
+                want(3)?;
+                self.construction
+                    .add_ellipse(ids[0], ids[1], ids[2])
+                    .map_err(geo)?
+            }
+            "Hyperbola" => {
+                want(3)?;
+                self.construction
+                    .add_hyperbola(ids[0], ids[1], ids[2])
+                    .map_err(geo)?
+            }
+            "Parabola" => {
+                want(2)?;
+                self.construction
+                    .add_parabola(ids[0], ids[1])
+                    .map_err(geo)?
+            }
             "Semicircle" => {
                 want(2)?;
                 self.construction
