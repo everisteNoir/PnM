@@ -70,8 +70,8 @@ export function startWordmark(canvas: HTMLCanvasElement, lines: (width: number) 
     scratch.height = height;
     const g = scratch.getContext('2d', { willReadFrequently: true });
     if (!g) return null;
-    const family = getComputedStyle(canvas).fontFamily || 'system-ui, sans-serif';
-    const font = (accent: boolean, px: number) => `${accent ? 'italic ' : ''}300 ${px}px ${family}`;
+    const family = getComputedStyle(canvas).fontFamily || 'Georgia, serif';
+    const font = (accent: boolean, px: number) => `${accent ? 'italic ' : ''}400 ${px}px ${family}`;
     // Measure at a reference size, then scale to what fits the width and the height.
     const REF = 100;
     const widths = rows.map((row) => row.reduce((sum, run) => { g.font = font(!!run.accent, REF); return sum + g.measureText(run.text).width; }, 0));
