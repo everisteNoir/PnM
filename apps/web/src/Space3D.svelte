@@ -94,14 +94,23 @@
   onDestroy(() => viewer?.dispose());
 
   /** Re-reads the objects from the engine. `animate` false shows a freshly opened document at once. */
-  export function sync(animate = true): void {
+  type SolidInfo = { id: number; kind: { type: string; data?: unknown }; hidden?: boolean };
+  let solidsCache: SolidInfo[] | null = null;
+  /**
+   * `moving` is for a point being dragged: what each object is made of cannot change then, so the definitions are
+   * not read and parsed again on every pointer move (only the geometry is).
+   */
+  export function sync(animate = true, moving = false): void {
     if (!engine || !viewer) return;
     const data = JSON.parse(engine.space_json()) as SpaceData;
-    const solids = JSON.parse(engine.solids_json()) as { id: number; kind: { type: string; data?: unknown }; hidden?: boolean }[];
-    refs = new Map(solids.map((s) => [s.id, new Set(Object.values((s.kind.data ?? {}) as Record<string, unknown>).flat().filter((v): v is number => typeof v === 'number'))]));
+    const reuse = moving && solidsCache !== null;
+    const solids = reuse ? solidsCache! : (JSON.parse(engine.solids_json()) as SolidInfo[]);
+    solidsCache = solids;
+    const typeOf = new Map(solids.map((s) => [s.id, s.kind.type]));
+    if (!reuse) refs = new Map(solids.map((s) => [s.id, new Set(Object.values((s.kind.data ?? {}) as Record<string, unknown>).flat().filter((v): v is number => typeof v === 'number'))]));
     planes = data.items.flatMap((item) => {
       if (item.id === undefined || item.id < 0 || item.kind.type !== 'polygon') return [];
-      const t = solids.find((s) => s.id === item.id)?.kind.type ?? '';
+      const t = typeOf.get(item.id) ?? '';
       if (!/plane/.test(t) || t === 'plane_sphere' || t === 'plane_plane') return [];
       const [a, b, c] = item.kind.data.ring;
       if (!a || !b || !c) return [];
@@ -110,10 +119,12 @@
       const len = Math.hypot(n.x, n.y, n.z);
       return len > 1e-9 ? [{ id: item.id, n: { x: n.x / len, y: n.y / len, z: n.z / len }, c: a }] : [];
     });
-    kinds = new Map(solids.map((s) => [s.id, s.kind.type]));
-    free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
-    hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
-    if (selected !== null && !kinds.has(selected)) selected = null;
+    if (!reuse) {
+      kinds = typeOf;
+      free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
+      hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
+      if (selected !== null && !kinds.has(selected)) selected = null;
+    }
     data.items.push(...plane);
     count = data.items.length;
     viewer.setData(data, animate && !first);
@@ -349,7 +360,7 @@
         viewer.setGuide({ kind: 'plane', at: { x: p.x, y: p.y, z: drag.z } });
       }
       drag.lastY = y;
-      sync();
+      sync(true, true);
     } catch (error) { fail(error); }
   }
 

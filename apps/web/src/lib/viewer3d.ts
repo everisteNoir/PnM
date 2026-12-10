@@ -1,4 +1,5 @@
 import { fadeEdges } from './edgeFade';
+import { drawFull, lowQuality, noteFrame, takeSkipped } from './quality';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
 
@@ -291,7 +292,10 @@ export class Viewer3D {
     });
   }
 
-  dispose(): void { cancelAnimationFrame(this.frame); this.disposers.forEach((d) => d()); }
+  dispose(): void { cancelAnimationFrame(this.frame); clearTimeout(this.settleTimer); this.disposers.forEach((d) => d()); }
+
+  /** Draws one frame immediately (benchmarks; the app draws through `kick`). */
+  renderNow(now = performance.now()): void { cancelAnimationFrame(this.frame); this.frame = 0; this.draw(now); }
 
   kick(): void { if (!this.frame) this.frame = requestAnimationFrame((t) => this.draw(t)); }
 
@@ -423,8 +427,16 @@ export class Viewer3D {
     list.forEach(visit);
   }
 
+  private settleTimer = 0;
+  /** After reduced-quality frames, one complete frame once the motion has stopped. */
+  private settleSoon(): void {
+    clearTimeout(this.settleTimer);
+    this.settleTimer = window.setTimeout(() => drawFull(() => this.draw(performance.now())), 180);
+  }
+
   private draw(now: number): void {
     this.frame = 0;
+    noteFrame(now);
     const { width, height } = this.size();
     const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     if (this.canvas.width !== Math.round(width * dpr) || this.canvas.height !== Math.round(height * dpr)) {
@@ -456,6 +468,8 @@ export class Viewer3D {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     const crowded = this.data.items.length > 200;
+    const reduced = lowQuality(); // a slow machine that is moving: skip the glows
+    ctx.font = '11px system-ui, sans-serif';
     this.forEachDrawable((d) => {
       const rgb = hexToRgb(d.color) ?? '255,255,255';
       const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover);
@@ -486,7 +500,7 @@ export class Viewer3D {
           g.addColorStop(1, `rgba(${rgb},${d.open[1] ? 0 : alpha})`);
           return g;
         };
-        if (!crowded || lit) {
+        if ((!crowded || lit) && !reduced) {
           ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.4, d.opacity));
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
@@ -498,7 +512,7 @@ export class Viewer3D {
         const p = d.pts[0];
         const size = lit ? 48 : 32;
         ctx.globalAlpha = d.fade * Math.min(1, Math.max(0, d.opacity));
-        ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
+        if (!reduced) ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
         ctx.globalAlpha = d.fade;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
@@ -521,13 +535,13 @@ export class Viewer3D {
         }
         if (d.label) {
           ctx.fillStyle = `rgba(255,255,255,${.7 * Math.min(1, d.opacity)})`;
-          ctx.font = '11px system-ui, sans-serif';
           ctx.fillText(d.label, p.x + 9, p.y - 9);
         }
       }
     });
     ctx.globalAlpha = 1;
-    fadeEdges(ctx, width, height);
+    if (!lowQuality()) fadeEdges(ctx, width, height);
+    if (takeSkipped()) this.settleSoon();
     if (this.spin || this.born.size || this.dying.size || moving || this.swingT0) this.kick();
   }
 
@@ -572,6 +586,9 @@ export class Viewer3D {
     ctx.save();
     ctx.lineWidth = 1;
     const peak = .08 * grow;
+    // Moving on a slow machine: one flat batch of lines instead of a faded gradient per line.
+    const flat = lowQuality();
+    if (flat) { ctx.beginPath(); ctx.strokeStyle = `rgba(255,255,255,${peak * .55})`; }
     for (let i = -last; i <= last; i++) {
       const v = i * step;
       // Lines far from the middle are fainter, so the plane has no visible border.
@@ -581,6 +598,7 @@ export class Viewer3D {
       for (const [a, b] of lines) {
         const p = this.project(a), q = this.project(b);
         if (!p || !q) continue;
+        if (flat) { ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); continue; }
         const g = ctx.createLinearGradient(p.x, p.y, q.x, q.y);
         g.addColorStop(0, 'rgba(255,255,255,0)');
         g.addColorStop(.3, `rgba(255,255,255,${level})`);
@@ -593,6 +611,7 @@ export class Viewer3D {
         ctx.stroke();
       }
     }
+    if (flat) ctx.stroke();
     ctx.restore();
   }
 

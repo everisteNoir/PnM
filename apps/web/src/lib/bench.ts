@@ -1,5 +1,6 @@
 import { drawConstruction, hitTestCurve, invalidateImplicit, setCircleGeometries, setFunctionSampler, setImplicitSampler, type CanvasView } from './renderer';
 import { noteFrame, resetQuality } from './quality';
+import { Viewer3D, type SpaceData, type Vec3 } from './viewer3d';
 import type { PnmEngine, PointPositions, StraightGeometries } from './types';
 
 interface Stats { mean: number; p50: number; p95: number; }
@@ -101,6 +102,17 @@ export function runBenchmark(
   report(`curves zoom incl. rasterisation: ${fmt(zoomRaster)}`);
   const panRaster = time(120, (frame) => { drawConstruction(canvas, snapshot, noPositions, noStraights, null, display, { x: Math.sin(frame / 10) * 60, y: Math.cos(frame / 13) * 40, zoom: 1 }); flush(); });
   report(`curves pan incl. rasterisation: ${fmt(panRaster)}`);
+  // What the grid and axes cost on their own: the same raster-timed pan with them switched off, and on an empty scene.
+  const rasterPan = (scene: typeof snapshot, shown: { showGrid: boolean; showAxes: boolean }) => time(120, (frame) => {
+    drawConstruction(canvas, scene, noPositions, noStraights, null, shown, { x: Math.sin(frame / 10) * 60, y: Math.cos(frame / 13) * 40, zoom: 1 }); flush();
+  });
+  for (const [name, shown] of [['grid+axes', { showGrid: true, showAxes: true }], ['axes only', { showGrid: false, showAxes: true }], ['neither', { showGrid: false, showAxes: false }]] as const) {
+    report(`curves pan rasterised, ${name}: ${fmt(rasterPan(snapshot, shown))}`);
+  }
+  const emptyScene = { ...snapshot, objects: [] };
+  for (const [name, shown] of [['grid+axes', { showGrid: true, showAxes: true }], ['neither', { showGrid: false, showAxes: false }]] as const) {
+    report(`empty scene pan rasterised, ${name}: ${fmt(rasterPan(emptyScene, shown))}`);
+  }
   // The same pan with adaptive quality engaged (what a slow machine gets while moving): no halo, no edge fade.
   resetQuality();
   const t0 = performance.now() + 1e7;
@@ -111,5 +123,53 @@ export function runBenchmark(
   const hover = time(200, (i) => hitTestCurve(snapshot, noPositions, noStraights, 100 + (i * 7) % 400, 100 + (i * 5) % 300, canvas.clientWidth, canvas.clientHeight, 8, { x: 0, y: 0, zoom: 1 }));
   report(`curves hover hit-test: ${fmt(hover)}`);
 
+  bench3d(report);
+
+  // One 3D drag step as the page does it: move a point, then read the geometry (and, before the fix, the definitions) back.
+  engine.reset();
+  const solidIds: number[] = [];
+  for (let i = 0; i < 300; i++) solidIds.push(engine.add_solid_point((random() - .5) * 16, (random() - .5) * 16, (random() - .5) * 8));
+  for (let i = 0; i + 1 < solidIds.length; i++) engine.add_solid(JSON.stringify({ type: 'segment', data: { a: solidIds[i], b: solidIds[i + 1] } }));
+  const dragged = solidIds[0];
+  const geometryOnly = time(100, (i) => { engine.move_solid_point(dragged, Math.sin(i / 7) * 3, Math.cos(i / 9) * 3, 0); JSON.parse(engine.space_json()); });
+  report(`3D drag step, engine+JSON, geometry only (300 points, 299 segments): ${fmt(geometryOnly)}`);
+  const withDefinitions = time(100, (i) => { engine.move_solid_point(dragged, Math.sin(i / 7) * 3, Math.cos(i / 9) * 3, 0); JSON.parse(engine.space_json()); JSON.parse(engine.solids_json()); });
+  report(`3D drag step, plus definitions (what every move used to cost): ${fmt(withDefinitions)}`);
   return lines.join(' | ');
+}
+
+/** A synthetic 3D scene (polygons, lines, points) drawn and picked on a detached 800×600 canvas. */
+function bench3d(report: (line: string) => void): void {
+  let seed = 11;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const at = (): Vec3 => ({ x: (random() - .5) * 16, y: (random() - .5) * 16, z: (random() - .5) * 8 });
+  const items: SpaceData['items'] = [];
+  let id = 1;
+  for (let i = 0; i < 300; i++) { const c = at(); items.push({ id: id++, opacity: 1, kind: { type: 'polygon', data: { ring: [0, 1, 2, 3].map((k) => ({ x: c.x + Math.cos(k * 1.57), y: c.y + Math.sin(k * 1.57), z: c.z + random() })) } } }); }
+  for (let i = 0; i < 400; i++) items.push({ id: id++, opacity: 1, kind: { type: 'polyline', data: { runs: [[at(), at()]] } } });
+  for (let i = 0; i < 300; i++) items.push({ id: id++, label: `P${i}`, opacity: 1, kind: { type: 'point', data: { position: at() } } });
+  const canvas3d = document.createElement('canvas');
+  canvas3d.width = 800; canvas3d.height = 600;
+  const viewer = new Viewer3D(canvas3d);
+  viewer.setData({ items }, false);
+  viewer.setSpin(true); // the camera orbits a little every frame, as when someone drags it
+  const flush3d = () => { canvas3d.getContext('2d')?.getImageData(0, 0, 1, 1); };
+  let clock = 1000;
+  const orbit = () => { clock += 16; viewer.renderNow(clock); };
+  report(`3D scene ${items.length} items (300 polygons, 400 lines, 300 points)`);
+  report(`3D orbit frame, recorded: ${fmt(time(60, orbit))}`);
+  report(`3D orbit frame, rasterised: ${fmt(time(60, () => { orbit(); flush3d(); }))}`);
+  // Which kind of item costs what: the same orbit with only one kind in the scene, and with none (ground, axes, edge fade).
+  for (const [name, keep] of [['polygons', 'polygon'], ['lines', 'polyline'], ['points', 'point'], ['nothing', '']] as const) {
+    viewer.setData({ items: items.filter((item) => item.kind.type === keep) }, false);
+    report(`3D orbit frame, rasterised, only ${name}: ${fmt(time(40, () => { orbit(); flush3d(); }))}`);
+  }
+  viewer.setData({ items }, false);
+  report(`3D hover pick: ${fmt(time(100, (i) => { viewer.pick(100 + (i * 13) % 600, 100 + (i * 7) % 400); }))}`);
+  resetQuality();
+  const t0 = performance.now() + 1e7;
+  for (let i = 0; i < 4; i++) noteFrame(t0 + i * 90);
+  report(`3D orbit frame, rasterised, reduced quality: ${fmt(time(60, () => { orbit(); flush3d(); }))}`);
+  resetQuality();
+  viewer.dispose();
 }

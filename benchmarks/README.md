@@ -100,3 +100,32 @@ Integer powers (`x^2`, `y^-1`) now compile to `powi`, which took the equation sa
 `apps/web/src/lib/quality.ts` watches the gap between animation frames (rasterisation cost shows up there, not in our drawing code). When the smoothed gap exceeds 36 ms (below roughly 28 fps) it skips the curve halo and the edge fade for the rest of that interaction, and draws one full-quality frame 180 ms after the motion stops. A new interaction starts at full quality, so a fast machine never drops.
 
 Same curve scene, pan, rasterised, one run each: 75 ms full quality, 37 ms reduced (halo and edge fade skipped). The state logic was checked by feeding it frame gaps; the real frame loop could not be timed because this pane throttles `requestAnimationFrame` to about 2 fps, so the end-to-end frame rate with the feature on is not yet measured.
+
+### Cost of the grid and axes
+
+Rasterised pan frames (canvas 1046×532 at 1.25×, one run each, `?bench=1000` or 100):
+
+| Scene | Grid + axes | Axes only | Neither |
+|---|---|---|---|
+| 20 functions + 5 equations | 72.4 ms | 72.9 ms | 73.4 ms |
+| Empty | 7.2 ms | – | 5.4 ms |
+
+The grid and axes cost about 2 ms on an empty scene and nothing measurable next to the curves, so caching them in an offscreen layer is not worth the risk of blurring the lines. The frame is dominated by the curve strokes themselves.
+
+### 3D on the CPU
+
+`?bench=N` also draws a synthetic scene (300 polygons, 400 lines, 300 points) on a detached 800×600 canvas, orbiting the camera, and times a 3D drag step. Same machine and pane as above, one run each (two runs of the full-quality frame gave 53 and 71 ms, so read the ratios, not the digits):
+
+| 3D, 1,000 items | Time |
+|---|---|
+| Orbit frame, recorded only | 5 ms |
+| Orbit frame, rasterised, full quality | 53–71 ms |
+| Only polygons / lines / points / nothing | 28–36 / 35–37 / 38–41 / 18–26 ms |
+| Orbit frame, rasterised, reduced quality | 20 ms |
+| Hover pick | 0.6–1.2 ms |
+| Drag step (engine + JSON), definitions re-read every move | 3.9 ms |
+| Drag step, geometry only | 2.1 ms |
+
+Even an empty 3D scene costs 18–26 ms rasterised: the ground grid draws about 60 lines, each with its own gradient, and the edge fade follows. The point glows, the label text and the line halos are the rest.
+
+What changed: the 3D viewer uses the same adaptive quality as 2D (`quality.ts`). When frames are slow it skips point glows, line halos and the edge fade, and draws the ground grid as one flat batch of lines, for the rest of that interaction, then draws one full frame 180 ms after it stops. While a point is dragged, `Space3D.svelte` no longer reads and parses the object definitions on every move (they cannot change during a drag), which halves that step. The label font is set once per frame instead of once per label. Painter's-order sorting and per-face z-ordering were not changed: they were not what the numbers pointed at.
