@@ -37,7 +37,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Move tool and touch:** one Move tool drags points and pans the canvas; *Select area* (or Shift-drag) draws a selection box. Pinch and two-finger gestures work in 2D and 3D, the dock wraps on phones, and a long press opens a tool group.
 - **Infinite feel:** lines, grids and curves dissolve towards the edges of the view instead of stopping; 3D lines are cut to the screen so they never end short.
 - **Animation:** objects draw themselves in and fade out when deleted or hidden, grid and axes toggles animate, and 2D/3D switch with a cross-fade.
-- **Presentation mode:** a document-level timeline with steps (show, hide, highlight, camera, pause, captions, and sliders animated from one value to another with an easing) and deterministic playback.
+- **Presentation mode:** a document-level timeline with steps (show, hide, highlight, camera, pause, captions, sliders animated from one value to another with an easing, and in 3D an orbit or full spin of the view) and deterministic playback.
 - **Import:** GeoGebra `.ggb` files (points, lines, circles, conics, loci, envelopes, vectors, angles, polygons, transformations, styles) with an honest report of what could not be imported. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Export:** `.ggb` (GeoGebra), SVG, PDF (built-in or embedded TrueType font), TikZ and PNG for 2D (publication presets, light and dark), SVG and PNG for 3D.
 - Per-object styles (colour, width, dash, opacity, point size), visibility, labels and an inspector.

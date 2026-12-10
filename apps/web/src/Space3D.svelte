@@ -418,6 +418,8 @@
   const base = () => filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
   export function zoomBy(factor: number): void { viewer?.zoomBy(factor); }
   export function fit(): void { viewer?.reset(); }
+  export function getOrbit(): { yaw: number; pitch: number; zoom: number } { return viewer?.getOrbit() ?? { yaw: 0.9, pitch: 0.45, zoom: 1 }; }
+  export function setOrbit(yaw: number, pitch: number, zoom: number): void { viewer?.setOrbit(yaw, pitch, zoom); }
   export function exportSvg(): void { if (viewer) { save(new Blob([viewer.toSvg()], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } }
   export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
 

@@ -732,7 +732,7 @@
 
   // --- Presentation timeline (deterministic: the frame is a pure function of the time) ---
   type Easing = 'smooth' | 'linear' | 'in' | 'out';
-  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'camera' | 'wait' | 'param'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing }
+  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'camera' | 'orbit' | 'wait' | 'param'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; orbit?: { yaw: number; pitch: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing }
   let presenting = false;
   let playing = false;
   let timelineSteps: TimelineStep[] = [];
@@ -742,6 +742,7 @@
   let timelineAlpha: Map<number, number> | null = null;
   let timelineHighlight: number[] = [];
   let baseView: CanvasView = { x: 0, y: 0, zoom: 1 };
+  let baseOrbit = { yaw: 0.9, pitch: 0.45, zoom: 1 };
   let playStart = 0;
   let playHandle = 0;
 
@@ -765,6 +766,15 @@
       step.targets = [selectedId];
     }
     timelineSteps = [...timelineSteps, step];
+    syncTimeline();
+  }
+
+  /** A 3D step: turn the view to where it is now, or spin once around from where the last orbit step (or the view) left it. */
+  function addOrbitStep(spin: boolean): void {
+    const last = [...timelineSteps].reverse().find((step) => step.action === 'orbit' && step.orbit)?.orbit;
+    const now = last ?? space3d?.getOrbit() ?? baseOrbit;
+    const orbit = spin ? { ...now, yaw: now.yaw + Math.PI * 2 } : space3d?.getOrbit() ?? now;
+    timelineSteps = [...timelineSteps, { action: 'orbit', orbit, easing: spin ? 'linear' : 'smooth', duration_ms: spin ? 6000 : 1500 }];
     syncTimeline();
   }
 
@@ -798,6 +808,7 @@
 
   function describeStep(step: TimelineStep): string {
     if (step.action === 'param') return `${step.param}: ${step.from} → ${step.to} (${step.easing ?? 'smooth'})`;
+    if (step.action === 'orbit' && step.orbit) return `orbit: yaw ${Math.round(step.orbit.yaw * 180 / Math.PI)}°, pitch ${Math.round(step.orbit.pitch * 180 / Math.PI)}°, ×${step.orbit.zoom.toFixed(2)}`;
     return `${step.action}${step.targets ? ` #${step.targets.join(', #')}` : ''}`;
   }
 
@@ -808,7 +819,7 @@
 
   function showFrame(time: number): void {
     if (!engine) return;
-    const frameData = JSON.parse(engine.timeline_frame(Math.round(time), baseView.x, baseView.y, baseView.zoom));
+    const frameData = JSON.parse(engine.timeline_frame(Math.round(time), baseView.x, baseView.y, baseView.zoom, baseOrbit.yaw, baseOrbit.pitch, baseOrbit.zoom));
     presentTime = frameData.time_ms;
     timelineAlpha = new Map(Object.entries(frameData.alpha as Record<string, number>).map(([id, a]) => [Number(id), a]));
     timelineHighlight = frameData.highlight;
@@ -823,6 +834,7 @@
       invalidateImplicit();
       if (mode === '3d') space3d?.sync(false);
     }
+    if (frameData.orbit && mode === '3d') space3d?.setOrbit(frameData.orbit.yaw, frameData.orbit.pitch, frameData.orbit.zoom);
     if (frameData.camera) { view = { ...frameData.camera }; viewTarget = null; }
     kick();
   }
@@ -831,6 +843,7 @@
     presenting = true;
     baseView = { ...view };
     baseParameters = parameters.map((p) => ({ ...p }));
+    baseOrbit = space3d?.getOrbit() ?? baseOrbit;
     if (engine) timelineSteps = JSON.parse(engine.timeline_json());
     syncTimeline();
     showFrame(0);
@@ -845,6 +858,7 @@
     presentCaption = '';
     view = { ...baseView };
     viewTarget = null;
+    if (mode === '3d') space3d?.setOrbit(baseOrbit.yaw, baseOrbit.pitch, baseOrbit.zoom);
     if (engine && baseParameters.length) {
       for (const p of baseParameters) { try { engine.set_parameter(p.name, p.value, p.min, p.max); } catch { /* removed meanwhile */ } }
       readParameters();
@@ -2174,6 +2188,10 @@
           <button class="pbtn" onclick={() => addStep('highlight')}>+ Highlight selected</button>
           <button class="pbtn" onclick={() => addStep('camera')}>+ Camera here</button>
           <button class="pbtn" onclick={addFocusStep}>+ Focus selected</button>
+        {/if}
+        {#if mode === '3d'}
+          <button class="pbtn" onclick={() => addOrbitStep(false)}>+ Camera here</button>
+          <button class="pbtn" onclick={() => addOrbitStep(true)}>+ Spin 360°</button>
         {/if}
         <button class="pbtn" onclick={() => addStep('wait')}>+ Pause</button>
       </div>

@@ -176,6 +176,16 @@ export class Viewer3D {
   setAxes(on: boolean): void { this.axes = on; this.kick(); }
   setPerspective(on: boolean): void { this.camera.perspective = on; this.kick(); }
   get zoom(): number { return this.camera.zoom; }
+  /** The orientation the presentation timeline drives. */
+  getOrbit(): { yaw: number; pitch: number; zoom: number } { const { yaw, pitch, zoom } = this.camera; return { yaw, pitch, zoom }; }
+  setOrbit(yaw: number, pitch: number, zoom: number): void {
+    this.camera.yaw = yaw;
+    this.camera.pitch = Math.max(-1.5, Math.min(1.5, pitch));
+    this.camera.zoom = Math.max(0.2, Math.min(8, zoom));
+    this.spin = false;
+    this.onview(this.camera.zoom);
+    this.kick();
+  }
   zoomBy(factor: number): void {
     this.camera.zoom = Math.max(0.2, Math.min(8, this.camera.zoom * factor));
     this.onview(this.camera.zoom);

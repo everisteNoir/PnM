@@ -244,7 +244,7 @@ export interface PnmEngine {
   function_reference(): string;
   timeline_json(): string;
   set_timeline(json: string): void;
-  timeline_frame(timeMs: number, x: number, y: number, zoom: number): string;
+  timeline_frame(timeMs: number, x: number, y: number, zoom: number, yaw: number, pitch: number, orbitZoom: number): string;
   add_circle_radius(center: number, radius: number): number;
   add_tangent(point: number, circle: number, index: number): number;
   set_layer(id: number, layer: number): void;

@@ -1637,7 +1637,12 @@ impl Construction {
             y: 0.0,
             zoom: 1.0,
         };
-        let frame = timeline::evaluate(&self.timeline, time_ms, home);
+        let orbit = timeline::Orbit {
+            yaw: 0.0,
+            pitch: 0.0,
+            zoom: 1.0,
+        };
+        let frame = timeline::evaluate(&self.timeline, time_ms, home, orbit);
         let mut still = self.clone();
         for parameter in &mut still.parameters {
             if let Some(value) = frame.params.get(&parameter.name) {
@@ -2067,7 +2072,10 @@ impl Construction {
             !step.targets.is_empty()
                 || matches!(
                     step.action,
-                    timeline::Action::Camera | timeline::Action::Wait | timeline::Action::Param
+                    timeline::Action::Camera
+                        | timeline::Action::Orbit
+                        | timeline::Action::Wait
+                        | timeline::Action::Param
                 )
         });
         Ok(removed.into_iter().collect())
@@ -3828,6 +3836,7 @@ y"
             targets: ids,
             duration_ms: 1000,
             camera: None,
+            orbit: None,
             caption: None,
             param: None,
             from: None,
@@ -3858,6 +3867,7 @@ y"
             targets: ids,
             duration_ms: 500,
             camera: None,
+            orbit: None,
             caption: None,
             param: None,
             from: None,
@@ -4323,6 +4333,7 @@ y"
             targets: vec![],
             duration_ms: 1000,
             camera: None,
+            orbit: None,
             caption: None,
             param: Some("k".into()),
             from: Some(0.0),

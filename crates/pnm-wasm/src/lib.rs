@@ -651,11 +651,19 @@ impl PnmEngine {
         x: f64,
         y: f64,
         zoom: f64,
+        yaw: f64,
+        pitch: f64,
+        orbit_zoom: f64,
     ) -> Result<String, JsValue> {
         let frame = pnm_core::timeline::evaluate(
             &self.construction.timeline,
             time_ms,
             pnm_core::timeline::Camera { x, y, zoom },
+            pnm_core::timeline::Orbit {
+                yaw,
+                pitch,
+                zoom: orbit_zoom,
+            },
         );
         serde_json::to_string(&frame).map_err(js_error)
     }
