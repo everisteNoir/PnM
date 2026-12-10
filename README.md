@@ -38,7 +38,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Infinite feel:** lines, grids and curves dissolve towards the edges of the view instead of stopping; 3D lines are cut to the screen so they never end short.
 - **Animation:** objects draw themselves in and fade out when deleted or hidden, grid and axes toggles animate, and 2D/3D switch with a cross-fade.
 - **Examples:** a welcome card and a menu section open four ready-made constructions (2D and 3D), each with a presentation to play.
-- **Presentation mode:** a document-level timeline with steps (show, hide, highlight, camera, pause, captions, sliders animated from one value to another with an easing, and in 3D an orbit or full spin of the view) and deterministic playback.
+- **Presentation mode:** a document-level timeline with steps (show, draw-in, hide, highlight, indicate, camera, pause, captions, sliders animated from one value to another with an easing, and in 3D an orbit or full spin of the view) and deterministic playback.
 - **Import:** GeoGebra `.ggb` files (points, lines, circles, conics, loci, envelopes, vectors, angles, polygons, transformations, styles) with an honest report of what could not be imported. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Export:** `.ggb` (GeoGebra), SVG, PDF (built-in or embedded TrueType font), TikZ and PNG for 2D (publication presets, light and dark), SVG and PNG for 3D.
 - Per-object styles (colour, width, dash, opacity, point size), visibility, labels and an inspector.

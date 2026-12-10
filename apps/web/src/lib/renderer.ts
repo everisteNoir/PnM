@@ -261,6 +261,9 @@ export interface Extras {
   shadows?: readonly { x: number; y: number; z: number; label?: string }[];
   /** Presentation opacity multipliers (0..1) for objects the timeline controls. */
   timeline?: ReadonlyMap<number, number>;
+  /** Presentation: draw-in progress (0..1) of objects being drawn by a timeline step, and flash strength (0..1) of objects being indicated. */
+  draw?: ReadonlyMap<number, number>;
+  indicate?: ReadonlyMap<number, number>;
 }
 const NO_EXTRAS: Extras = { hoverId: null, preview: null, pulses: [], reveals: new Map(), now: 0 };
 
@@ -421,12 +424,12 @@ export function drawConstruction(
     else traceCurve(context, maps, object, width, height, view, 1, null);
   }
   glowStroke(context, false);
-  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)), sweepProgress(extras, object.id));
+  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)), sweepProgress(extras, object.id), extras.indicate?.get(object.id) ?? 0);
   if (extras.preview) drawPreview(context, extras.preview, width, height, view);
   for (const object of construction.objects) {
     if (!isPointObject(object)) continue;
     const alpha = visibility(object, extras, lit(object.id));
-    if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha);
+    if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha, extras.indicate?.get(object.id) ?? 0);
   }
   drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
   drawGhosts(context, extras, width, height, view, margin);
@@ -441,7 +444,7 @@ export function drawConstruction(
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
 
 /** Draws one curve or polygon with its own style, opacity and (for new objects) draw-in progress. */
-function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1): void {
+function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1, pulse = 0): void {
   if (alpha <= .003) return;
   const tips: number[] = [];
   context.save();
@@ -459,6 +462,13 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, progress, tips);
   glowStroke(context, emphasised, object.style);
+  // Indicated by the presentation: a wide soft stroke of accent light swells and settles.
+  if (pulse > 0 && !lowQuality()) {
+    context.setLineDash([]);
+    context.strokeStyle = `rgba(${ACCENT},${.4 * pulse})`;
+    context.lineWidth = (object.style?.width ?? 2.4) + 10 * pulse;
+    context.stroke();
+  }
   // A picked object: the same path drawn again from its start to its end in white-hot light with an accent glow at the head, then gone.
   if (sweep < 1 && progress >= 1 && !lowQuality()) {
     const head: number[] = [];
@@ -640,6 +650,8 @@ function sweepProgress(extras: Extras, id: number): number {
 }
 
 function revealProgress(extras: Extras, id: number): number {
+  const drawn = extras.draw?.get(id);
+  if (drawn !== undefined) return drawn;
   const start = extras.reveals.get(id);
   if (start === undefined) return 1;
   // Eases in and out so the stroke visibly travels instead of snapping across.
@@ -657,6 +669,7 @@ function drawPoint(
   view: CanvasView,
   margin: number,
   alpha = 1,
+  pulse = 0,
 ): void {
   const position = pointPositions.get(object.id);
   if (!position) return; // A derived point with no current solution is not drawn.
@@ -665,10 +678,10 @@ function drawPoint(
   const derived = object.kind.type !== 'point';
 
   const rgb = inkOf(object.style, emphasised);
-  const size = object.style?.point_size ?? (derived ? 3.4 : 4.4);
+  const size = (object.style?.point_size ?? (derived ? 3.4 : 4.4)) * (1 + .7 * pulse);
   context.save();
   context.globalAlpha = Math.min(1, alpha);
-  stampGlow(context, p.x, p.y, (emphasised ? 26 : 17) * Math.max(.6, size / 4.4), emphasised ? .85 : .6, rgb);
+  stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 4.4), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   context.fillStyle = `rgb(${rgb})`;

@@ -21,6 +21,10 @@ pub enum Action {
     Hide,
     /// Targets glow brighter for the duration of the step.
     Highlight,
+    /// Targets are drawn in stroke by stroke (hidden until the step), instead of fading in like [`Action::Show`].
+    Draw,
+    /// Targets swell and flash once, then settle: a quick "look here".
+    Indicate,
     /// The view glides to `camera`.
     Camera,
     /// Nothing changes for the duration (a pause), useful with a caption.
@@ -114,6 +118,10 @@ pub struct Frame {
     /// Opacity multiplier 0..=1 for every object the timeline controls; others are unaffected.
     pub alpha: BTreeMap<ObjectId, f64>,
     pub highlight: Vec<ObjectId>,
+    /// Draw-in progress 0..1 of objects a [`Action::Draw`] step is drawing right now.
+    pub draw: BTreeMap<ObjectId, f64>,
+    /// Strength 0..1 of the flash of objects an [`Action::Indicate`] step is flashing right now.
+    pub indicate: BTreeMap<ObjectId, f64>,
     /// Value of every slider a [`Action::Param`] step drives, at this time.
     pub params: BTreeMap<String, f64>,
     pub camera: Option<Camera>,
@@ -146,7 +154,9 @@ pub fn validate(steps: &[Step]) -> Result<(), GeometryError> {
                         && c.zoom < 1e6 => {}
                 _ => return bad("a camera step needs a finite camera with positive zoom"),
             },
-            Action::Show | Action::Hide | Action::Highlight if step.targets.is_empty() => {
+            Action::Show | Action::Hide | Action::Highlight | Action::Draw | Action::Indicate
+                if step.targets.is_empty() =>
+            {
                 return bad("this timeline step needs at least one target");
             }
             Action::Orbit => match step.orbit {
@@ -197,9 +207,12 @@ pub fn evaluate(
 ) -> Frame {
     let total = total_ms(steps);
     let time = time_ms.min(total);
-    // Objects introduced by a Show step start invisible.
+    // Objects introduced by a Show or Draw step start invisible.
     let mut alpha: BTreeMap<ObjectId, f64> = BTreeMap::new();
-    for step in steps.iter().filter(|s| s.action == Action::Show) {
+    for step in steps
+        .iter()
+        .filter(|s| matches!(s.action, Action::Show | Action::Draw))
+    {
         for id in &step.targets {
             alpha.insert(*id, 0.0);
         }
@@ -211,6 +224,8 @@ pub fn evaluate(
             params.entry(name.clone()).or_insert(from);
         }
     }
+    let mut draw: BTreeMap<ObjectId, f64> = BTreeMap::new();
+    let mut indicate: BTreeMap<ObjectId, f64> = BTreeMap::new();
     let mut highlight = BTreeSet::new();
     let mut camera = initial_camera;
     let mut orbit = initial_orbit;
@@ -235,6 +250,24 @@ pub fn evaluate(
                 alpha.insert(*id, 1.0 - ease(progress));
             }),
             Action::Highlight if active => highlight.extend(step.targets.iter().copied()),
+            Action::Draw => {
+                let k = step.easing.unwrap_or_default().apply(progress);
+                for id in &step.targets {
+                    // Visible from the first instant, so the stroke can grow; points just fade in over the first eighth.
+                    alpha.insert(*id, (progress * 8.0).min(1.0));
+                    if active {
+                        draw.insert(*id, k);
+                    } else {
+                        draw.remove(id);
+                    }
+                }
+            }
+            Action::Indicate if active => {
+                let pulse = (progress * std::f64::consts::PI).sin();
+                for id in &step.targets {
+                    indicate.insert(*id, pulse);
+                }
+            }
             Action::Param => {
                 if let (Some(name), Some(from), Some(to)) = (&step.param, step.from, step.to) {
                     let k = step.easing.unwrap_or_default().apply(progress);
@@ -285,6 +318,8 @@ pub fn evaluate(
     Frame {
         alpha,
         highlight: highlight.into_iter().collect(),
+        draw,
+        indicate,
         params,
         camera: steps
             .iter()
@@ -478,5 +513,60 @@ mod tests {
         assert!(validate(&[with(1.0, 1.6, 1.0)]).is_err());
         assert!(validate(&[with(1.0, 0.5, 0.0)]).is_err());
         assert!(validate(&[with(1.0, 0.5, 9.0)]).is_err());
+    }
+
+    #[test]
+    fn draw_grows_a_stroke_and_indicate_pulses_once() {
+        let steps = vec![
+            step(Action::Draw, &[4], 1000),
+            Step {
+                easing: Some(Easing::Linear),
+                ..step(Action::Draw, &[5], 1000)
+            },
+            step(Action::Indicate, &[4], 1000),
+        ];
+        let at = |t| evaluate(&steps, t, HOME, SPIN);
+        assert_eq!(at(0).alpha[&ObjectId(4)], 0.0, "hidden before its step");
+        assert_eq!(at(0).alpha[&ObjectId(5)], 0.0);
+        let mid = at(500);
+        assert_eq!(
+            mid.alpha[&ObjectId(4)],
+            1.0,
+            "visible at once so the stroke can grow"
+        );
+        assert!(
+            (mid.draw[&ObjectId(4)] - 0.5).abs() < 1e-9,
+            "smooth is halfway at the middle"
+        );
+        let later = at(1500);
+        assert!(
+            !later.draw.contains_key(&ObjectId(4)),
+            "finished: drawn normally"
+        );
+        assert!(
+            (later.draw[&ObjectId(5)] - 0.5).abs() < 1e-9,
+            "the second step is linear"
+        );
+        let flash = at(2500);
+        assert!(
+            (flash.indicate[&ObjectId(4)] - 1.0).abs() < 1e-9,
+            "the flash peaks in the middle"
+        );
+        assert!(
+            at(3000).indicate.is_empty(),
+            "and is gone when the step ends"
+        );
+        assert!(at(2100).indicate[&ObjectId(4)] < 0.5);
+    }
+
+    #[test]
+    fn draw_and_indicate_need_targets() {
+        assert!(validate(&[step(Action::Draw, &[], 500)]).is_err());
+        assert!(validate(&[step(Action::Indicate, &[], 500)]).is_err());
+        assert!(validate(&[
+            step(Action::Draw, &[1], 500),
+            step(Action::Indicate, &[1], 500)
+        ])
+        .is_ok());
     }
 }

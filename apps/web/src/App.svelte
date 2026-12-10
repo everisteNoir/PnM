@@ -736,7 +736,7 @@
 
   // --- Presentation timeline (deterministic: the frame is a pure function of the time) ---
   type Easing = 'smooth' | 'linear' | 'in' | 'out';
-  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'camera' | 'orbit' | 'wait' | 'param'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; orbit?: { yaw: number; pitch: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing }
+  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'draw' | 'indicate' | 'camera' | 'orbit' | 'wait' | 'param'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; orbit?: { yaw: number; pitch: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing }
   let presenting = false;
   let playing = false;
   let timelineSteps: TimelineStep[] = [];
@@ -745,6 +745,8 @@
   let presentCaption = '';
   let timelineAlpha: Map<number, number> | null = null;
   let timelineHighlight: number[] = [];
+  let timelineDraw: Map<number, number> | null = null;
+  let timelineIndicate: Map<number, number> | null = null;
   let baseView: CanvasView = { x: 0, y: 0, zoom: 1 };
   let baseOrbit = { yaw: 0.9, pitch: 0.45, zoom: 1 };
   let playStart = 0;
@@ -763,9 +765,9 @@
   }
 
   function addStep(action: TimelineStep['action']): void {
-    const step: TimelineStep = { action, duration_ms: action === 'camera' ? 1200 : action === 'wait' ? 800 : 700 };
+    const step: TimelineStep = { action, duration_ms: action === 'camera' ? 1200 : action === 'wait' ? 800 : action === 'draw' ? 1500 : action === 'indicate' ? 900 : 700 };
     if (action === 'camera') step.camera = { x: view.x, y: view.y, zoom: view.zoom };
-    if (action === 'show' || action === 'hide' || action === 'highlight') {
+    if (action === 'show' || action === 'hide' || action === 'highlight' || action === 'draw' || action === 'indicate') {
       if (selectedId === null) { status = 'Select an object first'; return; }
       step.targets = [selectedId];
     }
@@ -826,7 +828,10 @@
     const frameData = JSON.parse(engine.timeline_frame(Math.round(time), baseView.x, baseView.y, baseView.zoom, baseOrbit.yaw, baseOrbit.pitch, baseOrbit.zoom));
     presentTime = frameData.time_ms;
     timelineAlpha = new Map(Object.entries(frameData.alpha as Record<string, number>).map(([id, a]) => [Number(id), a]));
-    timelineHighlight = frameData.highlight;
+    timelineDraw = new Map(Object.entries((frameData.draw ?? {}) as Record<string, number>).map(([id, k]) => [Number(id), k]));
+    timelineIndicate = new Map(Object.entries((frameData.indicate ?? {}) as Record<string, number>).map(([id, k]) => [Number(id), k]));
+    // An indicated object is also lit, so it takes the accent colour while it flashes.
+    timelineHighlight = [...frameData.highlight, ...timelineIndicate.keys()];
     presentCaption = frameData.caption ?? '';
     const driven = Object.entries((frameData.params ?? {}) as Record<string, number>).filter(([name]) => parameters.some((p) => p.name === name));
     if (driven.length) {
@@ -859,6 +864,8 @@
     presenting = false;
     timelineAlpha = null;
     timelineHighlight = [];
+    timelineDraw = null;
+    timelineIndicate = null;
     presentCaption = '';
     view = { ...baseView };
     viewTarget = null;
@@ -975,7 +982,7 @@
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
-    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
   }
 
   /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
@@ -2231,6 +2238,8 @@
       <div class="steps">
         {#if mode === '2d'}
           <button class="pbtn" onclick={() => addStep('show')}>+ Show selected</button>
+          <button class="pbtn" onclick={() => addStep('draw')}>+ Draw selected</button>
+          <button class="pbtn" onclick={() => addStep('indicate')}>+ Indicate selected</button>
           <button class="pbtn" onclick={() => addStep('hide')}>+ Hide selected</button>
           <button class="pbtn" onclick={() => addStep('highlight')}>+ Highlight selected</button>
           <button class="pbtn" onclick={() => addStep('camera')}>+ Camera here</button>
@@ -2274,7 +2283,12 @@
         {/each}
       </ol>
     </aside>
-    {#if presentCaption}<p class="caption" transition:glide={{ y: 0, duration: 220 }}>{presentCaption}</p>{/if}
+    {#if presentCaption}
+      <p class="caption" transition:glide={{ y: 0, duration: 220 }}>
+        <!-- The words write themselves in one after another; a new caption starts over. -->
+        {#key presentCaption}{#each presentCaption.split(' ') as word, index}<span class="word" style:--i={Math.min(index, 24)}>{word}</span>{' '}{/each}{/key}
+      </p>
+    {/if}
   {/if}
 
   {#if showWelcome}

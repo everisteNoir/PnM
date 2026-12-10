@@ -40,9 +40,9 @@ export const EXAMPLES: readonly Example[] = [
       const triangle = engine.add_polygon([a, b, c]);
       const circle = engine.add_circle_three(a, b, c);
       steps(engine, [
-        { action: 'show', targets: [triangle], duration_ms: 1200, caption: 'A triangle' },
-        { action: 'show', targets: [circle], duration_ms: 1600, caption: 'The circle through its three corners' },
-        { action: 'highlight', targets: [circle], duration_ms: 1400 },
+        { action: 'draw', targets: [triangle], duration_ms: 1600, caption: 'A triangle' },
+        { action: 'draw', targets: [circle], duration_ms: 2200, caption: 'The circle through its three corners' },
+        { action: 'indicate', targets: [circle], duration_ms: 1100 },
       ]);
     },
   },
