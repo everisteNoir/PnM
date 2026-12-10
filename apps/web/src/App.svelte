@@ -1891,7 +1891,7 @@
 
   /** The title is drawn in light points; two lines on narrow screens. */
   function title(node: HTMLCanvasElement) {
-    const mark = startWordmark(node, (width) => (width < 620 ? ['PUNCTUM', 'ET MOTUS'] : ['PUNCTUM ET MOTUS']));
+    const mark = startWordmark(node, (width) => (width < 620 ? [[{ text: 'Punctum' }], [{ text: 'et ', accent: true }, { text: 'Motus' }]] : [[{ text: 'Punctum ' }, { text: 'et ', accent: true }, { text: 'Motus' }]]));
     return { destroy: () => mark.stop() };
   }
 
@@ -2329,8 +2329,7 @@
         <p>
           {#if engineError}Geometry engine unavailable: {engineError}
           {:else if !ready}Loading the geometry engine…
-          {:else if draftObjects > 0}Continue your canvas · {draftObjects} object{draftObjects === 1 ? '' : 's'}
-          {:else}Click the origin to begin{/if}
+          {:else if draftObjects > 0}Continue your canvas · {draftObjects} object{draftObjects === 1 ? '' : 's'}{/if}
         </p>
         {#if ready && draftObjects > 0}<button class="landing-new" onclick={() => enterCanvas(true)}>New canvas</button>{/if}
       </div>
