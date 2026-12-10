@@ -7,6 +7,7 @@
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
   import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
+  import { EXAMPLES, type Example } from './lib/examples';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
   import { noteFrame, takeSkipped, drawFull } from './lib/quality';
@@ -1848,6 +1849,34 @@
     if (file) await openFile(file);
   }
 
+  /** After a whole document was replaced: reset the selection and show it in the view that has something to show. */
+  function finishOpen(): void {
+    selectedId = null;
+    resetPicks();
+    refresh();
+    fitView();
+    if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
+    else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; kick(); } else space3d?.reloaded(); }
+  }
+
+  function openExample(example: Example): void {
+    if (!engine) return;
+    try {
+      engine.reset();
+      example.build(engine);
+      importReport = null;
+      filename = `${example.id}.pnm.json`;
+      status = `Opened the example “${example.title}”`;
+      finishOpen();
+    } catch (error) {
+      status = `Could not build the example: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
+  /** The welcome card shows while the document is empty, until it is dismissed. */
+  let welcomeHidden = false;
+  $: showWelcome = ready && !welcomeHidden && !presenting && !benchmarking && snapshot.objects.length === 0 && spaceItems === 0;
+
   /** Opens a PnM project (.json) or imports a GeoGebra file (.ggb). */
   async function openFile(file: File): Promise<void> {
     if (!engine) return;
@@ -1870,12 +1899,7 @@
         filename = file.name.endsWith('.pnm.json') ? file.name : `${file.name.replace(/\.json$/i, '')}.pnm.json`;
         status = `Opened ${file.name}`;
       }
-      selectedId = null;
-      resetPicks();
-      refresh();
-      fitView();
-      if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
-      else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; kick(); } else space3d?.reloaded(); }
+      finishOpen();
     } catch (error) {
       status = `Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -2110,6 +2134,11 @@
           <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>
           <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
           <hr />
+          <p class="menu-label">Examples</p>
+          {#each EXAMPLES as example}
+            <button role="menuitem" onclick={() => { menuOpen = false; openExample(example); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>{example.title}<small>{example.kind}</small></button>
+          {/each}
+          <hr />
           {#if mode === '3d'}
             <button role="menuitemcheckbox" aria-checked={perspective3d} onclick={() => (perspective3d = !perspective3d)}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg>Perspective view<i class:on={perspective3d}></i></button>
             <button role="menuitemcheckbox" aria-checked={showHidden3d} onclick={() => (showHidden3d = !showHidden3d)}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg>Show hidden objects<i class:on={showHidden3d}></i></button>
@@ -2246,6 +2275,21 @@
       </ol>
     </aside>
     {#if presentCaption}<p class="caption" transition:glide={{ y: 0, duration: 220 }}>{presentCaption}</p>{/if}
+  {/if}
+
+  {#if showWelcome}
+    <section class="welcome" aria-label="Welcome" transition:glide={{ y: 16, duration: 380 }}>
+      <h1>Punctum <i>et</i> Motus</h1>
+      <p>Geometry that moves. Start from an example, or press <kbd>P</kbd> and click the canvas.</p>
+      <div class="welcome-cards">
+        {#each EXAMPLES as example, index}
+          <button class="glass welcome-card" style:--i={index} onclick={() => openExample(example)}>
+            <small>{example.kind}</small><strong>{example.title}</strong><span>{example.blurb}</span>
+          </button>
+        {/each}
+      </div>
+      <button class="welcome-skip" onclick={() => (welcomeHidden = true)}>Start blank</button>
+    </section>
   {/if}
 
   {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
