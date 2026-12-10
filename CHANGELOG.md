@@ -6,6 +6,9 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- View bar: the presentation button is now the last one, and grid and axes sit next to each other.
+- 3D: the ground grid keeps its dissolve towards the distance at all times (it was dropped while a slow machine was moving). Its lines are cut into five pieces drawn in eight opacity levels instead of one gradient per line, which is also cheaper (the grid-and-axes-only frame went from 18-29 ms to about 11 ms in the benchmark). Points keep their glow unless the scene has over 200 items and the machine is slow.
+- Narrow screens, 3D: the slider panel sits above the hint line instead of touching it.
 - 3D: a sphere is now a polyhedron of translucent faces (24 x 12, 15 degrees each) like the faces of any other solid, with its meridians and parallels drawn faint like the ground grid instead of bright wire. Lines with a low opacity are now drawn that faint (the floor was 35%).
 - 3D: points and lines that lie behind a translucent face are dimmed by it, and a line that passes through a face is dimmed only where it is behind (faces were always drawn under every line and point, so depth was hard to read). It is skipped while a slow machine is moving.
 - Mobile: double-tapping no longer zooms the page (`touch-action: manipulation`, `maximum-scale=1`, and iOS gesture events blocked), so there is nothing to reload to undo.

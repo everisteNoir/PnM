@@ -627,7 +627,8 @@ export class Viewer3D {
         const p = d.pts[0];
         const size = lit ? 48 : 32;
         ctx.globalAlpha = d.fade * Math.min(1, Math.max(0, d.opacity));
-        if (!reduced) ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
+        // A cached sprite is cheap, so a point keeps its glow unless the scene is crowded and the machine slow.
+        if (!(reduced && crowded)) ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
         ctx.globalAlpha = d.fade;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
@@ -700,33 +701,35 @@ export class Viewer3D {
     const last = Math.floor(half / step);
     ctx.save();
     ctx.lineWidth = 1;
+    ctx.lineCap = 'butt';
     const peak = .08 * grow;
-    // Moving on a slow machine: one flat batch of lines instead of a faded gradient per line.
-    const flat = lowQuality();
-    if (flat) { ctx.beginPath(); ctx.strokeStyle = `rgba(255,255,255,${peak * .55})`; }
+    // Every line dissolves towards its ends, and lines far from the middle are fainter. A gradient per line is slow to
+    // rasterise, so each line is cut into five pieces whose opacity is rounded to one of a few levels, and all the pieces of
+    // one level are stroked together: the same dissolve (steps of 1% opacity, invisible) at a handful of strokes per frame.
+    const LEVELS = 8;
+    const edges = [0, .12, .3, .7, .88, 1];
+    const profile = [.2, .6, 1, .6, .2];
+    const bands = Array.from({ length: LEVELS + 1 }, () => new Path2D());
     for (let i = -last; i <= last; i++) {
       const v = i * step;
-      // Lines far from the middle are fainter, so the plane has no visible border.
-      const level = peak * Math.max(0, 1 - Math.abs(v) / half);
-      if (level < .004) continue;
+      const level = Math.max(0, 1 - Math.abs(v) / half);
+      if (peak * level < .004) continue;
       const lines: [Vec3, Vec3][] = [[{ x: v, y: -half, z: 0 }, { x: v, y: half, z: 0 }], [{ x: -half, y: v, z: 0 }, { x: half, y: v, z: 0 }]];
       for (const [a, b] of lines) {
-        const p = this.project(a), q = this.project(b);
-        if (!p || !q) continue;
-        if (flat) { ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); continue; }
-        const g = ctx.createLinearGradient(p.x, p.y, q.x, q.y);
-        g.addColorStop(0, 'rgba(255,255,255,0)');
-        g.addColorStop(.3, `rgba(255,255,255,${level})`);
-        g.addColorStop(.7, `rgba(255,255,255,${level})`);
-        g.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.strokeStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(q.x, q.y);
-        ctx.stroke();
+        const at = edges.map((t) => this.project({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: 0 }));
+        for (let k = 0; k < profile.length; k++) {
+          const p = at[k], q = at[k + 1];
+          const band = Math.round(level * profile[k] * LEVELS);
+          if (!p || !q || band <= 0) continue;
+          bands[band].moveTo(p.x, p.y);
+          bands[band].lineTo(q.x, q.y);
+        }
       }
     }
-    if (flat) ctx.stroke();
+    for (let band = 1; band <= LEVELS; band++) {
+      ctx.strokeStyle = `rgba(255,255,255,${(peak * band) / LEVELS})`;
+      ctx.stroke(bands[band]);
+    }
     ctx.restore();
   }
 

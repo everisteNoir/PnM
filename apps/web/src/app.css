@@ -376,6 +376,8 @@ html, body { touch-action: manipulation; }
   .finish-chip { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px); }
   .hint { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); max-width: calc(100vw - 24px); }
   .hint3d { max-width: calc(100% - 24px); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); }
+  /* The 3D hint can wrap to two lines, so the sliders sit above it. */
+  .mode-3d .params { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px); }
   /* The object list is a sheet over the lower half so the canvas stays in view. */
   .inspector { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 46vh; border-radius: 20px 20px 16px 16px; transform: translateY(40px); }
   .inspector.inspector-open { transform: none; }

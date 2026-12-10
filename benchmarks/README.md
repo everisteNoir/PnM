@@ -133,3 +133,7 @@ What changed: the 3D viewer uses the same adaptive quality as 2D (`quality.ts`).
 ### Faces dimming what is behind them (3D)
 
 Points and lines are now compared with the translucent faces over them (`dimBehindFaces` in `viewer3d.ts`), with faces bucketed on a 48 px screen grid. In the 1,000-item scene (300 faces, 1,100 line/point vertices) the recorded orbit frame went from about 5 ms to about 12 ms; the rasterised frame moved within the machine's noise (the empty-scene line itself drifted from 18 to 29 ms between runs). A first version without the grid cost 25 ms recorded and was replaced. It is skipped while quality is reduced, and for scenes where faces times vertices exceeds 1.5 million.
+
+### 3D ground grid in bands
+
+The ground grid draws each line as five pieces in eight opacity levels (a few strokes per frame) instead of a gradient per line. In the 1,000-item scene the frame with nothing but the grid and axes went from 18-29 ms (varied between runs) to 11 ms rasterised; the full frame stayed around 86 ms and the reduced-quality frame at 22 ms.
