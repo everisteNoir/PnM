@@ -471,7 +471,7 @@ button:focus-visible { outline-color: var(--accent); }
 /* ---- Welcome: shown over an empty sky, with a few examples to start from ---- */
 .menu-label { margin: 4px 10px 2px; color: var(--subtle); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
 /* ---- Landing: the title in points of light, and the origin of the coordinate plane as the door in ---- */
-.landing { --oy: 60%; --axis: rgba(255, 255, 255, .3); position: absolute; inset: 0; z-index: 30; overflow: hidden; color: var(--text); background: radial-gradient(ellipse 55% 45% at 50% var(--oy), rgba(var(--accent-rgb), .08), transparent 72%); }
+.landing { --oy: 60%; --axis: rgba(255, 255, 255, .15); position: absolute; inset: 0; z-index: 30; overflow: hidden; color: var(--text); background: radial-gradient(ellipse 55% 45% at 50% var(--oy), rgba(var(--accent-rgb), .08), transparent 72%); }
 /* Everything of the workspace waits behind it; hidden (not just covered) so Tab cannot reach it. Removing the class lets the chrome's own entrance animations run. */
 .app-shell.landing > :not(.stage):not(.landing) { visibility: hidden; animation: none; }
 .app-shell.landing .geometry-canvas, .app-shell.landing .space3d { opacity: 0; }
@@ -508,8 +508,8 @@ button:focus-visible { outline-color: var(--accent); }
 @keyframes burst { from { transform: scale(1); opacity: 1; } to { transform: scale(180); opacity: 0; } }
 
 .landing-hint { position: absolute; left: 0; right: 0; top: calc(var(--oy) + 56px); display: grid; justify-items: center; gap: 6px; text-align: center; padding-inline: 16px; }
-.landing-hint p { margin: 0; color: var(--muted); font-size: 12.5px; letter-spacing: .12em; }
-.landing-new { padding: 6px 14px; border-radius: 999px; color: var(--subtle); font-size: 11.5px; letter-spacing: .08em; transition: color .25s; }
+.landing-hint p { margin: 0; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: .1em; text-shadow: 0 0 6px #000, 0 0 14px #000, 0 0 26px rgba(0, 0, 0, .9); }
+.landing-new { padding: 6px 14px; border-radius: 999px; color: var(--muted); font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-shadow: 0 0 6px #000, 0 0 14px #000; transition: color .25s; }
 .landing-new:hover { color: var(--accent); }
 .landing-foot { position: absolute; left: 0; right: 0; bottom: 22px; margin: 0; text-align: center; color: var(--subtle); font-size: 10.5px; letter-spacing: .2em; text-transform: uppercase; }
 @media (max-width: 620px) {
