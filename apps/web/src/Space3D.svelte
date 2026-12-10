@@ -316,9 +316,8 @@
   }
 
   function pointPosition(id: number): { x: number; y: number; z: number } | null {
-    const data = JSON.parse(engine!.space_json()) as SpaceData;
-    const item = data.items.find((i) => i.id === id && i.kind.type === 'point');
-    return item && item.kind.type === 'point' ? item.kind.data.position : null;
+    const p = engine!.space_point(id);
+    return p.length === 3 ? { x: p[0], y: p[1], z: p[2] } : null;
   }
 
   function onMove(e: PointerEvent, x: number, y: number): void {

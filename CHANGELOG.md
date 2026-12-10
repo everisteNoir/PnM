@@ -4,6 +4,14 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Panning and hovering over function graphs and equation curves no longer resample them: samples are cached over a box slightly larger than the screen (pan about 15x faster in the curve benchmark). Curve halos use one wide stroke instead of two.
+- Function graphs and equation curves are evaluated through a compiled stack program (`Expr::compile`) instead of walking the expression tree for every sample; values are identical, and zooming a curve-heavy scene is about 25% faster.
+- 3D: dragging a point and refreshing the object count no longer serialise the whole scene to JSON (`space_item_count`, `space_point`).
+- The geometry engine's WebAssembly file is preloaded so it downloads while the page scripts load.
+- `?bench=N` also measures startup, point drag, curve pan/zoom and hover hit-testing; results in `benchmarks/README.md`.
+
 ### Added
 
 - Objects tab: grouped by kind by default (Points, Constructed points, Lines, Circles & arcs, Conics, Polygons, Functions & curves, Angles, Loci), with other views — creation order, a built-from tree, drawing layers, and shown/hidden. Groups collapse; each row shows its definition and has eye and delete buttons.

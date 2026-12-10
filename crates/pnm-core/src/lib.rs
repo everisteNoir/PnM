@@ -1488,12 +1488,19 @@ impl Construction {
         let (scope, earlier) = self.expr_context(Some(id));
         let compiled = expr::Expr::parse_equation(expression, &scope)?;
         let mut env = self.expr_env(&earlier);
+        let program = compiled.compile(&env);
+        let mut scratch = expr::Scratch::default();
         let (dx, dy) = ((max.0 - min.0) / cols as f64, (max.1 - min.1) / rows as f64);
         let mut grid = Vec::with_capacity((cols + 1) * (rows + 1));
         for j in 0..=rows {
-            env.y = min.1 + dy * j as f64;
+            let y = min.1 + dy * j as f64;
+            env.y = y;
             for i in 0..=cols {
-                let v = compiled.eval_in(min.0 + dx * i as f64, &env);
+                let x = min.0 + dx * i as f64;
+                let v = match &program {
+                    Some(p) => p.eval(x, y, &mut scratch),
+                    None => compiled.eval_in(x, &env),
+                };
                 grid.push(if v.is_finite() { v } else { f64::NAN });
             }
         }
@@ -1685,10 +1692,15 @@ impl Construction {
         let (scope, earlier) = self.expr_context(Some(id));
         let compiled = expr::Expr::parse_in(expression, &scope)?;
         let env = self.expr_env(&earlier);
+        let program = compiled.compile(&env);
+        let mut scratch = expr::Scratch::default();
         Ok((0..count)
             .map(|i| {
                 let x = x_min + (x_max - x_min) * i as f64 / (count - 1) as f64;
-                let y = compiled.eval_in(x, &env);
+                let y = match &program {
+                    Some(p) => p.eval(x, 0.0, &mut scratch),
+                    None => compiled.eval_in(x, &env),
+                };
                 (
                     x,
                     if y.is_finite() && y.abs() <= MAX_ABS_COORDINATE {

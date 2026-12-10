@@ -259,6 +259,8 @@ export interface PnmEngine {
   set_parameter(name: string, value: number, min: number, max: number): void;
   remove_parameter(name: string): void;
   space_json(): string;
+  space_item_count(): number;
+  space_point(id: number): Float64Array;
   live_solve(): void;
   end_live_solve(dragged: number, x: number, y: number): void;
   add_constraint(kind: string, ids: number[] | Uint32Array, value: number): string;

@@ -214,7 +214,7 @@
           benchmarking = true;
           status = 'Running benchmark…';
           await new Promise((resolve) => setTimeout(resolve, 50));
-          status = runBenchmark(engine, canvas, benchCount, readPositions, readStraights);
+          status = runBenchmark(engine, canvas, benchCount, readPositions, readStraights, (id, x, y) => { engine?.move_point(id, x, y); refreshGeometry(); });
           refresh();
         }
         if (canvas) {
@@ -326,7 +326,7 @@
       conics = readConics(engine.conic_geometries());
       scheduleSave();
       readParameters();
-      spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length;
+      spaceItems = engine.space_item_count();
       trackHistory();
       redraw();
     } catch (error) {
@@ -577,7 +577,7 @@
       refreshGeometry();
       plane3d = planeItems();
       space3d?.sync(false);
-      spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length;
+      spaceItems = engine.space_item_count() + plane3d.length;
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
@@ -605,7 +605,7 @@
   function refreshSpace(): void {
     if (!engine) return;
     plane3d = planeItems();
-    spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length;
+    spaceItems = engine.space_item_count() + plane3d.length;
     space3d?.sync();
   }
 
@@ -1972,7 +1972,7 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>

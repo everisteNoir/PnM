@@ -35,56 +35,93 @@ export function setFunctionSampler(sampler: FunctionSampler | null): void { func
 type ImplicitSampler = (id: number, xMin: number, yMin: number, xMax: number, yMax: number, cols: number, rows: number) => Float64Array | null;
 let implicitSampler: ImplicitSampler | null = null;
 let implicitRevision = 0;
-const implicitCache = new Map<number, { key: string; segments: Vec2[][] }>();
 export function setImplicitSampler(sampler: ImplicitSampler | null): void { implicitSampler = sampler; }
 /** Call when anything an equation depends on may have changed (the construction or a slider). */
 export function invalidateImplicit(): void { implicitRevision++; }
 
-/** Screen segments of an equation's curve, cached until the view or the document changes. */
-function implicitRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
-  const key = `${width}|${height}|${view.x}|${view.y}|${view.zoom}|${implicitRevision}`;
-  const cached = implicitCache.get(id);
-  if (cached && cached.key === key) return cached.segments;
+/**
+ * World-space samples are taken over a box larger than the screen and reused while the view stays inside
+ * it, so panning (and the hover hit-test) costs no WebAssembly call; only zoom, resize or a document change resamples.
+ */
+const OVERSCAN = .25;
+interface WorldCache { key: string; lo: Vec2; hi: Vec2; flat: Float64Array; screenKey: string; screen: Vec2[][]; }
+const implicitCache = new Map<number, WorldCache>();
+const functionCache = new Map<number, WorldCache>();
+
+function viewBox(width: number, height: number, view: CanvasView) {
   const scale = WORLD_SCALE * view.zoom;
-  const xMin = (-width / 2 - view.x) / scale, xMax = (width / 2 - view.x) / scale;
-  const yMax = (height / 2 + view.y) / scale, yMin = (height / 2 + view.y - height) / scale;
-  const cols = Math.min(500, Math.max(8, Math.ceil(width / 4))), rows = Math.min(500, Math.max(8, Math.ceil(height / 4)));
-  let flat: Float64Array | null = null;
-  try { flat = implicitSampler?.(id, xMin, yMin, xMax, yMax, cols, rows) ?? null; } catch { flat = null; }
-  // A deleted curve is gone from the engine; keep drawing its last shape while it fades out.
-  if (!flat && cached) return cached.segments;
-  const segments: Vec2[][] = [];
-  if (flat) for (let i = 0; i + 3 < flat.length; i += 4) {
-    segments.push([screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view), screenPoint({ x: flat[i + 2], y: flat[i + 3] }, width, height, view)]);
+  return { scale, xMin: (-width / 2 - view.x) / scale, xMax: (width / 2 - view.x) / scale, yMax: (height / 2 + view.y) / scale, yMin: (height / 2 + view.y - height) / scale };
+}
+const inside = (cache: WorldCache, box: ReturnType<typeof viewBox>) => box.xMin >= cache.lo.x && box.xMax <= cache.hi.x && box.yMin >= cache.lo.y && box.yMax <= cache.hi.y;
+
+/** Screen segments of an equation's curve, resampled only when the view leaves the sampled box. */
+function implicitRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
+  const box = viewBox(width, height, view);
+  const key = `${width}|${height}|${view.zoom}|${implicitRevision}`;
+  let cache = implicitCache.get(id);
+  if (!cache || cache.key !== key || !inside(cache, box)) {
+    // Zooming or editing resamples every frame, so sample tightly then; extra margin only once the view is just panning.
+    const over = cache && cache.key === key ? OVERSCAN : 0;
+    const mx = (box.xMax - box.xMin) * over, my = (box.yMax - box.yMin) * over;
+    const lo = { x: box.xMin - mx, y: box.yMin - my }, hi = { x: box.xMax + mx, y: box.yMax + my };
+    const cols = Math.min(500, Math.max(8, Math.ceil(width * (1 + 2 * over) / 4.5))), rows = Math.min(500, Math.max(8, Math.ceil(height * (1 + 2 * over) / 4.5)));
+    let flat: Float64Array | null = null;
+    try { flat = implicitSampler?.(id, lo.x, lo.y, hi.x, hi.y, cols, rows) ?? null; } catch { flat = null; }
+    // A deleted curve is gone from the engine; keep drawing its last shape while it fades out.
+    if (!flat && cache) return cache.screen;
+    cache = { key, lo, hi, flat: flat ?? new Float64Array(0), screenKey: '', screen: [] };
+    implicitCache.set(id, cache);
   }
-  implicitCache.set(id, { key, segments });
-  return segments;
+  const screenKey = `${view.x}|${view.y}`;
+  if (cache.screenKey !== screenKey) {
+    const segments: Vec2[][] = [];
+    const flat = cache.flat;
+    for (let i = 0; i + 3 < flat.length; i += 4) {
+      segments.push([screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view), screenPoint({ x: flat[i + 2], y: flat[i + 3] }, width, height, view)]);
+    }
+    cache.screen = segments;
+    cache.screenKey = screenKey;
+  }
+  return cache.screen;
 }
 
-const functionLast = new Map<number, Vec2[][]>();
 /** Screen runs of a function graph, broken at undefined values and poles. */
 function functionRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
-  const scale = WORLD_SCALE * view.zoom;
-  const xMin = (-width / 2 - view.x) / scale, xMax = (width / 2 - view.x) / scale;
-  let samples: Float64Array | null = null;
-  try { samples = functionSampler?.(id, xMin, xMax, Math.min(1200, Math.max(60, Math.round(width / 2)))) ?? null; } catch { samples = null; }
-  const runs: Vec2[][] = [];
-  // A deleted graph is gone from the engine; keep drawing its last shape while it fades out.
-  if (!samples) return functionLast.get(id) ?? runs;
-  functionLast.set(id, runs);
-  let run: Vec2[] = [];
-  for (let i = 0; i < samples.length; i += 2) {
-    const y = samples[i + 1];
-    const p = Number.isFinite(y) ? screenPoint({ x: samples[i], y }, width, height, view) : null;
-    const last = run[run.length - 1];
-    if (!p || (last && Math.abs(p.y - last.y) > height * 2)) {
-      if (run.length > 1) runs.push(run);
-      run = [];
-    }
-    if (p) run.push(p);
+  const box = viewBox(width, height, view);
+  const key = `${width}|${height}|${view.zoom}|${implicitRevision}`;
+  let cache = functionCache.get(id);
+  // Only the x range matters for a function, so the box check ignores y.
+  if (!cache || cache.key !== key || box.xMin < cache.lo.x || box.xMax > cache.hi.x) {
+    const over = cache && cache.key === key ? OVERSCAN : 0;
+    const mx = (box.xMax - box.xMin) * over;
+    const lo = { x: box.xMin - mx, y: -Infinity }, hi = { x: box.xMax + mx, y: Infinity };
+    let samples: Float64Array | null = null;
+    try { samples = functionSampler?.(id, lo.x, hi.x, Math.min(2400, Math.max(60, Math.round(width * (1 + 2 * over) / 2)))) ?? null; } catch { samples = null; }
+    // A deleted graph is gone from the engine; keep drawing its last shape while it fades out.
+    if (!samples) return cache?.screen ?? [];
+    cache = { key, lo, hi, flat: samples, screenKey: '', screen: [] };
+    functionCache.set(id, cache);
   }
-  if (run.length > 1) runs.push(run);
-  return runs;
+  const screenKey = `${view.x}|${view.y}`;
+  if (cache.screenKey !== screenKey) {
+    const runs: Vec2[][] = [];
+    const samples = cache.flat;
+    let run: Vec2[] = [];
+    for (let i = 0; i < samples.length; i += 2) {
+      const y = samples[i + 1];
+      const p = Number.isFinite(y) ? screenPoint({ x: samples[i], y }, width, height, view) : null;
+      const last = run[run.length - 1];
+      if (!p || (last && Math.abs(p.y - last.y) > height * 2)) {
+        if (run.length > 1) runs.push(run);
+        run = [];
+      }
+      if (p) run.push(p);
+    }
+    if (run.length > 1) runs.push(run);
+    cache.screen = runs;
+    cache.screenKey = screenKey;
+  }
+  return cache.screen;
 }
 
 export interface CanvasView { x: number; y: number; zoom: number; }
@@ -559,11 +596,9 @@ function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, styl
   const pattern = DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(core, 1.2));
   context.setLineDash(pattern);
   // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.
-  context.strokeStyle = `rgba(${rgb},${emphasised ? .07 : .045})`;
-  context.lineWidth = core * (emphasised ? 6.2 : 5.9);
-  context.stroke();
-  context.strokeStyle = `rgba(${rgb},${emphasised ? .17 : .1})`;
-  context.lineWidth = core * (emphasised ? 2.9 : 2.9);
+  // One halo pass instead of two: a wide stroke is the most expensive thing drawn per frame.
+  context.strokeStyle = `rgba(${rgb},${emphasised ? .13 : .08})`;
+  context.lineWidth = core * (emphasised ? 4.4 : 4.2);
   context.stroke();
   context.strokeStyle = `rgba(${rgb},${emphasised ? 1 : .9})`;
   context.lineWidth = core;
