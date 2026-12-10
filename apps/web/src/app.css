@@ -48,7 +48,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
 /* ── Stage: sky, light and construction ──────────────────── */
-.stage { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
+.stage { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(ellipse 85% 75% at 50% 42%, rgba(127, 212, 255, .05), rgba(127, 212, 255, 0) 70%), var(--bg); }
 .cosmos, .geometry-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .geometry-canvas { z-index: 1; cursor: crosshair; touch-action: none; user-select: none; }
 .geometry-canvas.hovering { cursor: pointer; }
