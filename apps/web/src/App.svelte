@@ -8,6 +8,7 @@
   import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
+  import { startWordmark } from './lib/landing';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
   import { noteFrame, takeSkipped, drawFull } from './lib/quality';
@@ -166,6 +167,9 @@
   let view: CanvasView = { x: 0, y: 0, zoom: 1 };
   let showInspector = false;
   let ready = false;
+  /** The landing page: shows on every visit (not while benchmarking) until the origin is clicked. */
+  let landing = !(Number(new URLSearchParams(window.location.search).get('bench')) > 0);
+  let entering = false;
   let status = 'Loading geometry engine…';
   let filename = 'untitled.pnm.json';
   let engineError = '';
@@ -206,6 +210,7 @@
           showAxes = window.localStorage.getItem('pnm-show-axes') !== 'false';
           gridP = showGrid ? 1 : 0; // start in the saved state; only later toggles animate
           axesP = showAxes ? 1 : 0;
+          if (landing) { gridP = 0; axesP = 0; } // they spread out from the origin once it is entered
           gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
           objectSnap = window.localStorage.getItem('pnm-object-snap') !== 'false';
           const draft = window.localStorage.getItem('pnm-autosave');
@@ -236,6 +241,7 @@
     const handleKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (landing) return; // the landing page only has the origin to click
       const key = event.key.toLowerCase();
       if (event.ctrlKey || event.metaKey) {
         if (key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
@@ -1010,7 +1016,7 @@
       view = settled ? viewTarget : next;
       if (settled) viewTarget = null; else busy = true;
     }
-    const gridTarget = showGrid ? 1 : 0, axesTarget = showAxes ? 1 : 0, step = dt / 800;
+    const gridTarget = showGrid && !landing ? 1 : 0, axesTarget = showAxes && !landing ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
@@ -1155,7 +1161,7 @@
   }
 
   function startSweep(id: number | null): void {
-    if (id === null || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (id === null) return;
     const object = snapshot.objects.find((o) => o.id === id);
     if (!object || isPointObject(object)) return;
     const now = performance.now();
@@ -1880,9 +1886,26 @@
     }
   }
 
-  /** The welcome card shows while the document is empty, until it is dismissed. */
-  let welcomeHidden = false;
-  $: showWelcome = ready && !welcomeHidden && !presenting && !benchmarking && snapshot.objects.length === 0 && spaceItems === 0;
+  /** What the landing page offers: the draft from last time if there is one, otherwise a blank canvas. */
+  $: draftObjects = snapshot.objects.length + spaceItems;
+
+  /** The title is drawn in light points; two lines on narrow screens. */
+  function title(node: HTMLCanvasElement) {
+    const mark = startWordmark(node, (width) => (width < 620 ? ['PUNCTUM', 'ET MOTUS'] : ['PUNCTUM ET MOTUS']));
+    return { destroy: () => mark.stop() };
+  }
+
+  /** The origin was clicked: a ring spreads from it, the page lets go, and the grid and axes grow out from the same point. */
+  function enterCanvas(fresh = false): void {
+    if (!ready || entering) return;
+    entering = true;
+    if (fresh) newProject();
+    setTimeout(() => {
+      landing = false;
+      if (!fresh && draftObjects > 0) { fitView(); status = 'Restored your latest local draft'; }
+      kick();
+    }, 380);
+  }
 
   /** Opens a PnM project (.json) or imports a GeoGebra file (.ggb). */
   async function openFile(file: File): Promise<void> {
@@ -2086,7 +2109,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:mode-3d={mode === '3d'} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
+<div class="app-shell" class:landing class:mode-3d={mode === '3d'} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" aria-hidden="true"></canvas>
@@ -2103,12 +2126,12 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid && !landing} axes={showAxes && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
     {/if}
-    {#if !ready}
+    {#if !ready && !landing}
       <div class="canvas-overlay" out:glide={{ y: 0, duration: 300 }}>
         {#if engineError}
           <strong>Geometry engine unavailable</strong>
@@ -2291,18 +2314,27 @@
     {/if}
   {/if}
 
-  {#if showWelcome}
-    <section class="welcome" aria-label="Welcome" transition:glide={{ y: 16, duration: 380 }}>
-      <h1>Punctum <i>et</i> Motus</h1>
-      <p>Geometry that moves. Start from an example, or press <kbd>P</kbd> and click the canvas.</p>
-      <div class="welcome-cards">
-        {#each EXAMPLES as example, index}
-          <button class="glass welcome-card" style:--i={index} onclick={() => openExample(example)}>
-            <small>{example.kind}</small><strong>{example.title}</strong><span>{example.blurb}</span>
-          </button>
-        {/each}
+  {#if landing}
+    <section class="landing" class:entering aria-label="Welcome" out:glide={{ y: 0, duration: 700 }}>
+      <h1 class="visually-hidden">Punctum et Motus</h1>
+      <div class="axis axis-x" aria-hidden="true"></div>
+      <div class="axis axis-y" aria-hidden="true"></div>
+      <div class="landing-copy landing-top"><span>A geometry workspace</span></div>
+      <canvas class="landing-title" aria-hidden="true" use:title></canvas>
+      <button class="origin" onclick={() => enterCanvas()} disabled={!ready} aria-label={draftObjects > 0 ? 'Continue your canvas' : 'Begin a new canvas'}>
+        <span class="origin-dot"></span><i class="origin-label" aria-hidden="true">O</i>
+      </button>
+      <span class="burst" aria-hidden="true"></span>
+      <div class="landing-copy landing-hint">
+        <p>
+          {#if engineError}Geometry engine unavailable: {engineError}
+          {:else if !ready}Loading the geometry engine…
+          {:else if draftObjects > 0}Continue your canvas · {draftObjects} object{draftObjects === 1 ? '' : 's'}
+          {:else}Click the origin to begin{/if}
+        </p>
+        {#if ready && draftObjects > 0}<button class="landing-new" onclick={() => enterCanvas(true)}>New canvas</button>{/if}
       </div>
-      <button class="welcome-skip" onclick={() => (welcomeHidden = true)}>Start blank</button>
+      <p class="landing-copy landing-foot">Local-first · nothing leaves your device</p>
     </section>
   {/if}
 
