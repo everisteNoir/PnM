@@ -255,6 +255,8 @@ export interface Fade { t0: number; show: boolean; }
 export interface Extras {
   hoverId: number | null; preview: Preview | null; pulses: readonly Pulse[]; reveals: ReadonlyMap<number, number>; now: number;
   fades?: ReadonlyMap<number, Fade>; ghosts?: readonly Ghost[];
+  /** Objects that were just picked: a spark of light runs once along each (id -> start time). */
+  sweeps?: ReadonlyMap<number, number>;
   /** Points of the 3D view seen from above, drawn faintly in the Oxy plane. */
   shadows?: readonly { x: number; y: number; z: number; label?: string }[];
   /** Presentation opacity multipliers (0..1) for objects the timeline controls. */
@@ -272,6 +274,9 @@ const rgbOf = (style?: ObjectStyle) => {
   return hex && /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : WHITE;
 };
 
+/** The colour an object is drawn in: its own, or white; the accent while it is selected or hovered and has none. */
+const inkOf = (style: ObjectStyle | undefined, emphasised: boolean) => (emphasised && !style?.color ? ACCENT : rgbOf(style));
+
 /** 0..1 opacity of an object right now: its own opacity times any show/hide transition. 0 means "do not draw". */
 function visibility(object: GeometryObject, extras: Extras, lit: boolean): number {
   let alpha = object.style?.opacity ?? 1;
@@ -287,29 +292,37 @@ function visibility(object: GeometryObject, extras: Extras, lit: boolean): numbe
   return timeline === undefined ? alpha : alpha * timeline;
 }
 
+/** Milliseconds the spark of light takes to run along a picked object. */
+export const SWEEP_MS = 900;
+
 /** Milliseconds a new object takes to draw itself in. */
 export const REVEAL_MS = 1900;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 const smoothStep = (t: number) => t * t * (3 - 2 * t);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3.2);
 
-/** A pre-rendered soft white glow, stamped with drawImage: far cheaper than a gradient or shadowBlur per object. */
-let glowSprite: HTMLCanvasElement | null = null;
-function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radius: number, alpha: number): void {
-  if (!glowSprite) {
-    glowSprite = document.createElement('canvas');
-    glowSprite.width = glowSprite.height = 64;
-    const g = glowSprite.getContext('2d')!;
+/** The one colour of light that marks what you are touching: a selected, hovered or dragged object. */
+export const ACCENT = '127,212,255';
+
+/** Pre-rendered soft glows (one per colour), stamped with drawImage: far cheaper than a gradient or shadowBlur per object. */
+const glowSprites = new Map<string, HTMLCanvasElement>();
+function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radius: number, alpha: number, rgb = WHITE): void {
+  let sprite = glowSprites.get(rgb);
+  if (!sprite) {
+    sprite = document.createElement('canvas');
+    sprite.width = sprite.height = 64;
+    const g = sprite.getContext('2d')!;
     const gradient = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    gradient.addColorStop(0, `rgba(${WHITE},1)`);
-    gradient.addColorStop(.25, `rgba(${WHITE},.35)`);
-    gradient.addColorStop(1, `rgba(${WHITE},0)`);
+    gradient.addColorStop(0, `rgba(${rgb},1)`);
+    gradient.addColorStop(.25, `rgba(${rgb},.35)`);
+    gradient.addColorStop(1, `rgba(${rgb},0)`);
     g.fillStyle = gradient;
     g.fillRect(0, 0, 64, 64);
+    glowSprites.set(rgb, sprite);
   }
   const outer = context.globalAlpha; // keep any fade the caller set
   context.globalAlpha = outer * alpha;
-  context.drawImage(glowSprite, x - radius, y - radius, radius * 2, radius * 2);
+  context.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
   context.globalAlpha = outer;
 }
 
@@ -408,7 +421,7 @@ export function drawConstruction(
     else traceCurve(context, maps, object, width, height, view, 1, null);
   }
   glowStroke(context, false);
-  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)), sweepProgress(extras, object.id));
   if (extras.preview) drawPreview(context, extras.preview, width, height, view);
   for (const object of construction.objects) {
     if (!isPointObject(object)) continue;
@@ -428,7 +441,7 @@ export function drawConstruction(
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
 
 /** Draws one curve or polygon with its own style, opacity and (for new objects) draw-in progress. */
-function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
+function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1): void {
   if (alpha <= .003) return;
   const tips: number[] = [];
   context.save();
@@ -439,13 +452,24 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     if (bloom > 0) {
       context.beginPath();
       traceCurve(context, maps, object, width, height, view, 1, null);
-      context.fillStyle = `rgba(${rgbOf(object.style)},${.07 * bloom})`;
+      context.fillStyle = `rgba(${inkOf(object.style, emphasised)},${(emphasised ? .1 : .07) * bloom})`;
       context.fill();
     }
   }
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, progress, tips);
   glowStroke(context, emphasised, object.style);
+  // A picked object: the same path drawn again from its start to its end in white-hot light with an accent glow at the head, then gone.
+  if (sweep < 1 && progress >= 1 && !lowQuality()) {
+    const head: number[] = [];
+    context.beginPath();
+    traceCurve(context, maps, object, width, height, view, easeOut(sweep), head);
+    context.setLineDash([]);
+    context.strokeStyle = `rgba(235,250,255,${.95 * (1 - sweep * sweep)})`;
+    context.lineWidth = (object.style?.width ?? 2.4) + 1.6;
+    context.stroke();
+    for (let i = 0; i < head.length; i += 2) stampGlow(context, head[i], head[i + 1], 22, 1 - sweep, ACCENT);
+  }
   for (let i = 0; i < tips.length; i += 2) stampGlow(context, tips[i], tips[i + 1], 16, 1);
   if (object.style?.arrow && object.kind.type === 'segment' && progress >= 1) drawArrowhead(context, maps, object, width, height, view);
   context.restore();
@@ -499,7 +523,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     context.save();
     context.beginPath();
     context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
-    context.strokeStyle = `rgba(${rgbOf(object.style)},${lit(object.id) ? 1 : .85})`;
+    context.strokeStyle = `rgba(${inkOf(object.style, lit(object.id))},${lit(object.id) ? 1 : .85})`;
     context.lineWidth = lit(object.id) ? 2 : 1.4;
     context.stroke();
     const mid = first + sweep / 2;
@@ -571,7 +595,7 @@ function drawSelectionHandles(
   if (!selected || isPointObject(selected)) return;
   const pointIds = new Set(construction.objects.filter(isPointObject).map((object) => object.id));
   context.save();
-  context.strokeStyle = `rgba(${WHITE},.85)`;
+  context.strokeStyle = `rgba(${ACCENT},.85)`;
   context.lineWidth = 1.2;
   context.setLineDash([3, 3]);
   for (const [key, value] of Object.entries(selected.kind.data as Record<string, unknown>)) {
@@ -592,7 +616,7 @@ function drawSelectionHandles(
 /** A white stroke with a soft halo: a wide faint pass under a crisp one. */
 function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, style?: ObjectStyle): void {
   context.lineCap = 'round';
-  const rgb = rgbOf(style);
+  const rgb = inkOf(style, emphasised);
   const core = style?.width ?? (emphasised ? 2.4 : 1.7);
   const pattern = DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(core, 1.2));
   context.setLineDash(pattern);
@@ -610,6 +634,11 @@ function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, styl
 }
 
 /** Draw-in progress (0..1, eased) of an object, or 1 when it is not animating. */
+function sweepProgress(extras: Extras, id: number): number {
+  const start = extras.sweeps?.get(id);
+  return start === undefined ? 1 : Math.min(1, Math.max(0, (extras.now - start) / SWEEP_MS));
+}
+
 function revealProgress(extras: Extras, id: number): number {
   const start = extras.reveals.get(id);
   if (start === undefined) return 1;
@@ -635,11 +664,11 @@ function drawPoint(
   if (p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin) return; // off-screen
   const derived = object.kind.type !== 'point';
 
-  const rgb = rgbOf(object.style);
+  const rgb = inkOf(object.style, emphasised);
   const size = object.style?.point_size ?? (derived ? 3.4 : 4.4);
   context.save();
   context.globalAlpha = Math.min(1, alpha);
-  stampGlow(context, p.x, p.y, (emphasised ? 26 : 17) * Math.max(.6, size / 4.4), emphasised ? .85 : .6);
+  stampGlow(context, p.x, p.y, (emphasised ? 26 : 17) * Math.max(.6, size / 4.4), emphasised ? .85 : .6, rgb);
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   context.fillStyle = `rgb(${rgb})`;
@@ -648,7 +677,7 @@ function drawPoint(
   if (derived || emphasised) {
     context.beginPath();
     context.arc(p.x, p.y, emphasised ? 9 : 6.5, 0, Math.PI * 2);
-    context.strokeStyle = `rgba(${WHITE},${emphasised ? .85 : .5})`;
+    context.strokeStyle = `rgba(${emphasised ? rgb : WHITE},${emphasised ? .85 : .5})`;
     context.lineWidth = 1;
     context.stroke();
   }
@@ -854,7 +883,7 @@ function drawPulses(context: CanvasRenderingContext2D, pulses: readonly Pulse[],
       const eased = 1 - Math.pow(1 - t, 4);
       context.beginPath();
       context.arc(p.x, p.y, 5 + 46 * eased, 0, Math.PI * 2);
-      context.strokeStyle = `rgba(${WHITE},${.75 * (1 - t)})`;
+      context.strokeStyle = `rgba(${ACCENT},${.75 * (1 - t)})`;
       context.lineWidth = 0.6 + 1.6 * (1 - t);
       context.stroke();
     }

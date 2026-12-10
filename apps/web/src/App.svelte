@@ -5,7 +5,7 @@
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
@@ -143,6 +143,9 @@
   /** Where the camera is gliding to; the animation loop eases `view` toward it. */
   let viewTarget: CanvasView | null = null;
   let reveals = new Map<number, number>();
+  /** A spark of light runs once along an object when it is picked; the same object is not sparked again for a few seconds. */
+  let sweeps = new Map<number, number>();
+  const sweepLast = new Map<number, number>();
   let fades = new Map<number, Fade>();
   let ghosts: Ghost[] = [];
   let raf = 0;
@@ -971,7 +974,7 @@
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
-    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, now: performance.now() });
   }
 
   /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
@@ -1006,6 +1009,8 @@
     if (pulses.length) busy = true;
     for (const [id, start] of reveals) if (now - start > REVEAL_MS) reveals.delete(id);
     if (reveals.size) busy = true;
+    for (const [id, start] of sweeps) if (now - start > SWEEP_MS) sweeps.delete(id);
+    if (sweeps.size) busy = true;
     for (const [id, start] of morphs) if (now - start > MORPH_MS) morphs.delete(id);
     if (morphs.size) busy = true;
     for (const [id, fade] of fades) if (now - fade.t0 > FADE_MS) fades.delete(id);
@@ -1141,6 +1146,18 @@
     return out;
   }
 
+  function startSweep(id: number | null): void {
+    if (id === null || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const object = snapshot.objects.find((o) => o.id === id);
+    if (!object || isPointObject(object)) return;
+    const now = performance.now();
+    if (now - (sweepLast.get(id) ?? -1e9) < 3000) return;
+    sweepLast.set(id, now);
+    sweeps.set(id, now);
+    kick();
+  }
+  $: startSweep(selectedId);
+
   function startReveal(id: number | null): void {
     if (id === null) return;
     reveals.set(id, performance.now());
@@ -1227,6 +1244,7 @@
     const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
     const changed = hit !== hoverId;
     hoverId = hit;
+    if (changed) startSweep(hit);
     if (anchorId !== null) { cursorWorld = position.world; kick(); } else if (changed) kick();
   }
 

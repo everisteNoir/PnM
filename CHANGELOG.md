@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- Look: one accent colour (a cold light blue, `--accent` in `app.css` and `ACCENT` in `renderer.ts`) now marks what you are touching: the selected or hovered object (unless you gave it a colour), its handles, the pulse when a point is placed, focus rings, active tools and sliders. A picked curve also gets a spark of white-hot light that runs once along it (about 0.9 s, skipped on a slow machine or with reduced motion). Everything else stays black and white.
 - View bar: the presentation button is now the last one, and grid and axes sit next to each other.
 - 3D: the ground grid keeps its dissolve towards the distance at all times (it was dropped while a slow machine was moving). Its lines are cut into five pieces drawn in eight opacity levels instead of one gradient per line, which is also cheaper (the grid-and-axes-only frame went from 18-29 ms to about 11 ms in the benchmark). Points keep their glow unless the scene has over 200 items and the machine is slow.
 - Narrow screens, 3D: the slider panel sits above the hint line instead of touching it.
