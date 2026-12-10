@@ -1624,6 +1624,9 @@ impl Construction {
 
     pub fn remove_parameter(&mut self, name: &str) {
         self.parameters.retain(|p| p.name != name);
+        // A step that animated this slider has nothing left to drive.
+        self.timeline
+            .retain(|step| step.param.as_deref() != Some(name));
     }
 
     /// The document as it looks at `time_ms` of the presentation: objects the timeline has not yet
@@ -1636,6 +1639,11 @@ impl Construction {
         };
         let frame = timeline::evaluate(&self.timeline, time_ms, home);
         let mut still = self.clone();
+        for parameter in &mut still.parameters {
+            if let Some(value) = frame.params.get(&parameter.name) {
+                parameter.value = *value;
+            }
+        }
         for object in &mut still.objects {
             if frame
                 .alpha
@@ -2059,7 +2067,7 @@ impl Construction {
             !step.targets.is_empty()
                 || matches!(
                     step.action,
-                    timeline::Action::Camera | timeline::Action::Wait
+                    timeline::Action::Camera | timeline::Action::Wait | timeline::Action::Param
                 )
         });
         Ok(removed.into_iter().collect())
@@ -3821,6 +3829,10 @@ y"
             duration_ms: 1000,
             camera: None,
             caption: None,
+            param: None,
+            from: None,
+            to: None,
+            easing: None,
         };
         c.set_timeline(vec![step(vec![b])]).unwrap();
         assert!(c.at_time(0).get(b).unwrap().hidden);
@@ -3847,6 +3859,10 @@ y"
             duration_ms: 500,
             camera: None,
             caption: None,
+            param: None,
+            from: None,
+            to: None,
+            easing: None,
         };
         c.set_timeline(vec![
             step(Action::Show, vec![a]),
@@ -4288,5 +4304,45 @@ y"
         let mid = c.add_midpoint(a, b).unwrap();
         let pairs = c.dependency_pairs();
         assert_eq!(pairs, vec![(line, a), (line, b), (mid, a), (mid, b)]);
+    }
+
+    #[test]
+    fn parameter_steps_drive_still_frames_and_survive_edits() {
+        use timeline::{Action, Step};
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        c.set_parameter(Parameter {
+            name: "k".into(),
+            value: 5.0,
+            min: 0.0,
+            max: 10.0,
+        })
+        .unwrap();
+        c.set_timeline(vec![Step {
+            action: Action::Param,
+            targets: vec![],
+            duration_ms: 1000,
+            camera: None,
+            caption: None,
+            param: Some("k".into()),
+            from: Some(0.0),
+            to: Some(8.0),
+            easing: Some(timeline::Easing::Linear),
+        }])
+        .unwrap();
+        assert_eq!(c.at_time(500).parameters[0].value, 4.0);
+        assert_eq!(c.at_time(2000).parameters[0].value, 8.0);
+        assert_eq!(
+            c.parameters[0].value, 5.0,
+            "the document itself is untouched"
+        );
+        assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
+        c.remove_object(a).unwrap();
+        assert_eq!(c.timeline.len(), 1, "a parameter step needs no targets");
+        c.remove_parameter("k");
+        assert!(
+            c.timeline.is_empty(),
+            "removing the slider removes its steps"
+        );
     }
 }

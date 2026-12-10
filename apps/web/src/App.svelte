@@ -337,13 +337,23 @@
     }
   }
 
+  /** The document as saved: while presenting, sliders the timeline is driving are written with the values they had before it started. */
+  function documentJson(): string {
+    if (!engine) return '';
+    if (!presenting || !baseParameters.length) return engine.to_json();
+    const current = parameters.map((p) => ({ ...p }));
+    const put = (list: ParameterInfo[]) => { for (const p of list) { try { engine!.set_parameter(p.name, p.value, p.min, p.max); } catch { /* removed meanwhile */ } } };
+    put(baseParameters);
+    try { return engine.to_json(); } finally { put(current); }
+  }
+
   /** Autosave is debounced: serialising the whole construction on every drag event is wasteful. */
   function scheduleSave(): void {
     trackHistory();
     if (benchmarking) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      try { if (engine) window.localStorage.setItem('pnm-autosave', engine.to_json()); } catch { /* Storage may be unavailable or full. */ }
+      try { if (engine) window.localStorage.setItem('pnm-autosave', documentJson()); } catch { /* Storage may be unavailable or full. */ }
     }, 350);
   }
 
@@ -721,7 +731,8 @@
   }
 
   // --- Presentation timeline (deterministic: the frame is a pure function of the time) ---
-  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'camera' | 'wait'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; caption?: string }
+  type Easing = 'smooth' | 'linear' | 'in' | 'out';
+  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'camera' | 'wait' | 'param'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing }
   let presenting = false;
   let playing = false;
   let timelineSteps: TimelineStep[] = [];
@@ -766,6 +777,29 @@
     syncTimeline();
   }
 
+  // A slider run from one value to another over time (the "animate a value" step).
+  let animName = '';
+  let animFrom = 0;
+  let animTo = 1;
+  let animSeconds = 2;
+  let animEasing: Easing = 'smooth';
+  $: if (parameters.length && !parameters.some((p) => p.name === animName)) { animName = parameters[0].name; animFrom = parameters[0].min; animTo = parameters[0].max; }
+
+  function addParamStep(): void {
+    if (!animName || !Number.isFinite(animFrom) || !Number.isFinite(animTo)) { status = 'Choose a slider and two numbers'; return; }
+    const step: TimelineStep = { action: 'param', param: animName, from: animFrom, to: animTo, easing: animEasing, duration_ms: Math.round(Math.min(60, Math.max(.05, animSeconds || 2)) * 1000) };
+    timelineSteps = [...timelineSteps, step];
+    syncTimeline();
+  }
+
+  function describeStep(step: TimelineStep): string {
+    if (step.action === 'param') return `${step.param}: ${step.from} → ${step.to} (${step.easing ?? 'smooth'})`;
+    return `${step.action}${step.targets ? ` #${step.targets.join(', #')}` : ''}`;
+  }
+
+  /** The sliders as they were before presenting, so leaving the presentation puts them back. */
+  let baseParameters: ParameterInfo[] = [];
+
   function removeStep(index: number): void { timelineSteps = timelineSteps.filter((_, i) => i !== index); syncTimeline(); }
 
   function showFrame(time: number): void {
@@ -775,6 +809,16 @@
     timelineAlpha = new Map(Object.entries(frameData.alpha as Record<string, number>).map(([id, a]) => [Number(id), a]));
     timelineHighlight = frameData.highlight;
     presentCaption = frameData.caption ?? '';
+    const driven = Object.entries((frameData.params ?? {}) as Record<string, number>).filter(([name]) => parameters.some((p) => p.name === name));
+    if (driven.length) {
+      for (const [name, value] of driven) {
+        const p = parameters.find((q) => q.name === name)!;
+        try { engine.set_parameter(name, value, Math.min(p.min, value), Math.max(p.max, value)); } catch { /* a slider that no longer exists */ }
+      }
+      readParameters();
+      invalidateImplicit();
+      if (mode === '3d') space3d?.sync(false);
+    }
     if (frameData.camera) { view = { ...frameData.camera }; viewTarget = null; }
     kick();
   }
@@ -782,6 +826,7 @@
   function startPresenting(): void {
     presenting = true;
     baseView = { ...view };
+    baseParameters = parameters.map((p) => ({ ...p }));
     if (engine) timelineSteps = JSON.parse(engine.timeline_json());
     syncTimeline();
     showFrame(0);
@@ -796,6 +841,12 @@
     presentCaption = '';
     view = { ...baseView };
     viewTarget = null;
+    if (engine && baseParameters.length) {
+      for (const p of baseParameters) { try { engine.set_parameter(p.name, p.value, p.min, p.max); } catch { /* removed meanwhile */ } }
+      readParameters();
+      invalidateImplicit();
+      if (mode === '3d') space3d?.sync(false);
+    }
     kick();
   }
 
@@ -1661,7 +1712,7 @@
   function saveProject(): void {
     if (!engine) return;
     try {
-      downloadFile(engine.to_json(), 'application/json;charset=utf-8', filename);
+      downloadFile(documentJson(), 'application/json;charset=utf-8', filename);
       status = `Saved ${filename}`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -1827,6 +1878,7 @@
   let groupMode: GroupMode = savedGroupMode();
   let collapsedGroups = new Set<string>();
   let functionDockHeight = 0;
+  let paramsHeight = 0;
   function setGroupMode(mode: GroupMode): void {
     groupMode = mode;
     try { window.localStorage.setItem('pnm-object-group', mode); } catch { /* Storage may be unavailable. */ }
@@ -1967,7 +2019,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:mode-3d={mode === '3d'}>
+<div class="app-shell" class:mode-3d={mode === '3d'} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" aria-hidden="true"></canvas>
@@ -2050,7 +2102,7 @@
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
-  <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px)` : null}>
+  <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px + var(--pm-mobile))` : null}>
     <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}>−</button>
     <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
     <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}>+</button>
@@ -2064,7 +2116,7 @@
 
 
   {#if parameters.length}
-    <aside class="params glass" aria-label="Parameters" transition:glide>
+    <aside class="params glass" aria-label="Parameters" bind:offsetHeight={paramsHeight} style:--fd-up={tool === 'function' ? `${functionDockHeight + 14}px` : null} transition:glide>
       {#each parameters as parameter (parameter.name)}
         <label>
           <b>{parameter.name}</b>
@@ -2119,10 +2171,25 @@
         <button class="pbtn" onclick={addFocusStep}>+ Focus selected</button>
         <button class="pbtn" onclick={() => addStep('wait')}>+ Pause</button>
       </div>
+      {#if parameters.length}
+        <div class="param-step" aria-label="Animate a slider">
+          <select bind:value={animName} onchange={() => { const p = parameters.find((q) => q.name === animName); if (p) { animFrom = p.min; animTo = p.max; } }} aria-label="Slider">
+            {#each parameters as p (p.name)}<option value={p.name}>{p.name}</option>{/each}
+          </select>
+          <input type="number" step="any" bind:value={animFrom} aria-label="From" />
+          <span>→</span>
+          <input type="number" step="any" bind:value={animTo} aria-label="To" />
+          <input type="number" min="0.05" max="60" step="0.5" bind:value={animSeconds} aria-label="Seconds" /><span>s</span>
+          <select bind:value={animEasing} aria-label="Easing">
+            <option value="smooth">smooth</option><option value="linear">linear</option><option value="in">ease in</option><option value="out">ease out</option>
+          </select>
+          <button class="pbtn" onclick={addParamStep}>+ Animate slider</button>
+        </div>
+      {/if}
       <ol>
         {#each timelineSteps as step, index}
           <li>
-            <span>{step.action}{step.targets ? ` #${step.targets.join(', #')}` : ''} · {step.duration_ms} ms</span>
+            <span>{describeStep(step)} · {step.duration_ms} ms</span>
             <input type="text" maxlength="200" placeholder="caption" bind:value={step.caption} onchange={syncTimeline} aria-label="Step caption" />
             <button class="pbtn" aria-label="Remove step" onclick={() => removeStep(index)}>✕</button>
           </li>

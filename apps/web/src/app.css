@@ -286,6 +286,9 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .present header { display: flex; align-items: center; gap: 8px; }
 .present header input[type=range] { flex: 1; accent-color: #fff; }
 .present .steps { display: flex; flex-wrap: wrap; gap: 6px; }
+.present .param-step { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; }
+.present .param-step input[type=number] { width: 56px; color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 6px; font: inherit; }
+.present .param-step select { color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 4px; font: inherit; }
 .present ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .present li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: center; font-size: 12px; opacity: .9; }
 .present li input { min-width: 0; }
@@ -374,7 +377,8 @@ html, body { touch-action: manipulation; }
   /* The object list is a sheet over the lower half so the canvas stays in view. */
   .inspector { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 46vh; border-radius: 20px 20px 16px 16px; transform: translateY(40px); }
   .inspector.inspector-open { transform: none; }
-  .params { left: 8px; right: 8px; width: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 100px); }
+  /* With the function dock open the sliders stack above it (and the zoom bar above them) instead of covering it. */
+  .params { left: 8px; right: 8px; width: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 100px + var(--fd-up, 0px)); }
   .present { width: calc(100vw - 20px); min-width: 0; right: 10px; bottom: 70px; }
   .view3d-bar { top: auto; }
 }
@@ -426,7 +430,7 @@ html, body { touch-action: manipulation; }
 .row-action:hover { color: #fff; background: rgba(255,255,255,.1); }
 .row-action.danger:hover { color: #ff9b8a; }
 @media (pointer: coarse) { .row-action { opacity: 1; width: 34px; height: 34px; } .object-row { min-height: 44px; } }
-.app-shell { --fd-bottom: 20px; }
+.app-shell { --fd-bottom: 20px; --pm-mobile: 0px; }
 .function-dock { position: absolute; left: 16px; bottom: var(--fd-bottom); z-index: 7; width: min(300px, calc(100vw - 32px)); max-height: 34vh; overflow: auto; padding: 10px; border-radius: 18px; display: grid; gap: 6px; }
 .function-dock header { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
 .function-dock .ref-title { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
@@ -442,7 +446,7 @@ html, body { touch-action: manipulation; }
 .function-pick b { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .function-pick small { color: var(--muted); font: 11px ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .function-empty { margin: 2px 4px 4px; color: var(--muted); font-size: 12px; }
-@media (max-width: 760px) { .app-shell { --fd-bottom: 126px; } .function-dock { left: 10px; right: 10px; width: auto; max-height: 24vh; } }
+@media (max-width: 760px) { .app-shell { --fd-bottom: 126px; --pm-mobile: var(--pm-h, 0px); } .function-dock { left: 10px; right: 10px; width: auto; max-height: 24vh; } }
 
 .inspector-section .object-list { max-height: none; overflow: visible; }
 

@@ -25,7 +25,37 @@ pub enum Action {
     Camera,
     /// Nothing changes for the duration (a pause), useful with a caption.
     Wait,
+    /// A slider (`param`) runs from `from` to `to`, so every graph, curve or 3D point that depends on it moves.
+    Param,
 }
+
+/// How a step's progress is shaped over its duration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Easing {
+    /// Slow at both ends (the default, as for show, hide and camera).
+    #[default]
+    Smooth,
+    Linear,
+    /// Starts slowly.
+    In,
+    /// Ends slowly.
+    Out,
+}
+
+impl Easing {
+    fn apply(self, t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Self::Smooth => t * t * (3.0 - 2.0 * t),
+            Self::Linear => t,
+            Self::In => t * t * t,
+            Self::Out => 1.0 - (1.0 - t).powi(3),
+        }
+    }
+}
+
+pub const MAX_PARAM_NAME_CHARS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +77,16 @@ pub struct Step {
     /// Text shown while the step is active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
+    /// For [`Action::Param`]: the slider's name and its values at the start and end of the step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<f64>,
+    /// For [`Action::Param`]: the easing of the run (smooth when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easing: Option<Easing>,
 }
 
 /// Everything the renderer needs at one instant.
@@ -55,6 +95,8 @@ pub struct Frame {
     /// Opacity multiplier 0..=1 for every object the timeline controls; others are unaffected.
     pub alpha: BTreeMap<ObjectId, f64>,
     pub highlight: Vec<ObjectId>,
+    /// Value of every slider a [`Action::Param`] step drives, at this time.
+    pub params: BTreeMap<String, f64>,
     pub camera: Option<Camera>,
     pub caption: Option<String>,
     pub time_ms: u32,
@@ -86,6 +128,18 @@ pub fn validate(steps: &[Step]) -> Result<(), GeometryError> {
             Action::Show | Action::Hide | Action::Highlight if step.targets.is_empty() => {
                 return bad("this timeline step needs at least one target");
             }
+            Action::Param => {
+                let named = step
+                    .param
+                    .as_ref()
+                    .is_some_and(|n| !n.is_empty() && n.chars().count() <= MAX_PARAM_NAME_CHARS);
+                let finite = |v: Option<f64>| v.is_some_and(f64::is_finite);
+                if !named || !finite(step.from) || !finite(step.to) {
+                    return bad(
+                        "a parameter step needs a slider name and finite start and end values",
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -114,6 +168,13 @@ pub fn evaluate(steps: &[Step], time_ms: u32, initial_camera: Camera) -> Frame {
             alpha.insert(*id, 0.0);
         }
     }
+    // A slider a Param step drives starts at that step's first `from`, so time zero never depends on the document's value.
+    let mut params: BTreeMap<String, f64> = BTreeMap::new();
+    for step in steps.iter().filter(|s| s.action == Action::Param) {
+        if let (Some(name), Some(from)) = (&step.param, step.from) {
+            params.entry(name.clone()).or_insert(from);
+        }
+    }
     let mut highlight = BTreeSet::new();
     let mut camera = initial_camera;
     let mut caption = None;
@@ -137,6 +198,18 @@ pub fn evaluate(steps: &[Step], time_ms: u32, initial_camera: Camera) -> Frame {
                 alpha.insert(*id, 1.0 - ease(progress));
             }),
             Action::Highlight if active => highlight.extend(step.targets.iter().copied()),
+            Action::Param => {
+                if let (Some(name), Some(from), Some(to)) = (&step.param, step.from, step.to) {
+                    let k = step.easing.unwrap_or_default().apply(progress);
+                    // The end value is exact, not `from + (to - from) * 1.0` rounded.
+                    let value = if progress >= 1.0 {
+                        to
+                    } else {
+                        from + (to - from) * k
+                    };
+                    params.insert(name.clone(), value);
+                }
+            }
             Action::Camera => {
                 if let Some(target) = step.camera {
                     let k = ease(progress);
@@ -161,6 +234,7 @@ pub fn evaluate(steps: &[Step], time_ms: u32, initial_camera: Camera) -> Frame {
     Frame {
         alpha,
         highlight: highlight.into_iter().collect(),
+        params,
         camera: steps
             .iter()
             .any(|s| s.action == Action::Camera && s.camera.is_some())
@@ -182,6 +256,18 @@ mod tests {
             duration_ms: ms,
             camera: None,
             caption: None,
+            param: None,
+            from: None,
+            to: None,
+            easing: None,
+        }
+    }
+    fn param_step(name: &str, from: f64, to: f64, ms: u32) -> Step {
+        Step {
+            param: Some(name.into()),
+            from: Some(from),
+            to: Some(to),
+            ..step(Action::Param, &[], ms)
         }
     }
     const HOME: Camera = Camera {
@@ -246,5 +332,45 @@ mod tests {
         assert!(validate(&[step(Action::Wait, &[], 10)]).is_err());
         assert!(validate(&[step(Action::Camera, &[], 500)]).is_err());
         assert!(validate(&[step(Action::Wait, &[], 500)]).is_ok());
+    }
+
+    #[test]
+    fn parameter_steps_run_from_start_to_end_and_hold() {
+        let steps = vec![
+            param_step("a", 1.0, 3.0, 1000),
+            Step {
+                easing: Some(Easing::Linear),
+                ..param_step("a", 3.0, 0.0, 1000)
+            },
+        ];
+        let at = |t| evaluate(&steps, t, HOME).params["a"];
+        assert_eq!(at(0), 1.0, "starts at the first `from`");
+        assert!(
+            (at(500) - 2.0).abs() < 1e-9,
+            "smooth is symmetric: halfway at 500 ms"
+        );
+        assert_eq!(at(1000), 3.0);
+        assert!((at(1500) - 1.5).abs() < 1e-9, "the second run is linear");
+        assert_eq!(at(2000), 0.0);
+        assert_eq!(at(60_000), 0.0, "held after the last step");
+        assert!(evaluate(&[], 0, HOME).params.is_empty());
+    }
+
+    #[test]
+    fn easings_agree_at_the_ends() {
+        for e in [Easing::Smooth, Easing::Linear, Easing::In, Easing::Out] {
+            assert_eq!(e.apply(0.0), 0.0);
+            assert_eq!(e.apply(1.0), 1.0);
+        }
+        assert!(Easing::In.apply(0.5) < 0.5 && Easing::Out.apply(0.5) > 0.5);
+    }
+
+    #[test]
+    fn parameter_steps_are_validated() {
+        assert!(validate(&[param_step("a", 0.0, 1.0, 500)]).is_ok());
+        assert!(validate(&[step(Action::Param, &[], 500)]).is_err());
+        assert!(validate(&[param_step("", 0.0, 1.0, 500)]).is_err());
+        assert!(validate(&[param_step("a", f64::NAN, 1.0, 500)]).is_err());
+        assert!(validate(&[param_step("a", 0.0, f64::INFINITY, 500)]).is_err());
     }
 }

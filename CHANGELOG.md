@@ -17,8 +17,13 @@ All notable changes to PnM are documented here.
 - The geometry engine's WebAssembly file is preloaded so it downloads while the page scripts load.
 - `?bench=N` also measures startup, point drag, curve pan/zoom and hover hit-testing; results in `benchmarks/README.md`.
 
+### Fixed
+
+- Narrow screens: with the function tool open, the slider panel no longer covers the function list, and the zoom bar now sits above both instead of behind them.
+
 ### Added
 
+- Presentation: an "Animate slider" step runs a slider from one value to another over time (smooth, linear, ease-in or ease-out), so graphs, equation curves and 3D points that depend on it move during playback. Leaving the presentation puts the sliders back, and the saved file keeps the value they had before. Still-frame exports show the slider at that moment.
 - Objects tab: grouped by kind by default (Points, Constructed points, Lines, Circles & arcs, Conics, Polygons, Functions & curves, Angles, Loci), with other views — creation order, a built-from tree, drawing layers, and shown/hidden. Groups collapse; each row shows its definition and has eye and delete buttons.
 - With the Function tool, the functions and equations you have plotted are listed at the bottom, attached to the formula bar (show/hide, delete, select); the zoom bar moves up above them and the side tab shows only properties.
 - About 40 more functions for formulas: `sinc`, `sind/cosd/tand`, `haversin`, `exp2`, `expm1`, `ln1p`, `pow`, `quotient`, `clamp`, `lerp`, `smoothstep`, `heaviside`, `sawtooth`, `triangle`, `logistic`, `relu`, `lgamma`, `erfc`, `lambertW`, `nPr`, `fib`, `isPrime`, `totient`, `sumDigits`, `mean`, `median`, `stdev`, `normalPDF`, `normalCDF`, `binomialPMF`, `poissonPMF`, `exponentialPDF`, `distance`, and `round(x, digits)`. The reference in the menu shows them all, with a page icon.
