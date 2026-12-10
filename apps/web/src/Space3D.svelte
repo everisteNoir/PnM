@@ -94,14 +94,23 @@
   onDestroy(() => viewer?.dispose());
 
   /** Re-reads the objects from the engine. `animate` false shows a freshly opened document at once. */
-  export function sync(animate = true): void {
+  type SolidInfo = { id: number; kind: { type: string; data?: unknown }; hidden?: boolean };
+  let solidsCache: SolidInfo[] | null = null;
+  /**
+   * `moving` is for a point being dragged: what each object is made of cannot change then, so the definitions are
+   * not read and parsed again on every pointer move (only the geometry is).
+   */
+  export function sync(animate = true, moving = false): void {
     if (!engine || !viewer) return;
     const data = JSON.parse(engine.space_json()) as SpaceData;
-    const solids = JSON.parse(engine.solids_json()) as { id: number; kind: { type: string; data?: unknown }; hidden?: boolean }[];
-    refs = new Map(solids.map((s) => [s.id, new Set(Object.values((s.kind.data ?? {}) as Record<string, unknown>).flat().filter((v): v is number => typeof v === 'number'))]));
+    const reuse = moving && solidsCache !== null;
+    const solids = reuse ? solidsCache! : (JSON.parse(engine.solids_json()) as SolidInfo[]);
+    solidsCache = solids;
+    const typeOf = new Map(solids.map((s) => [s.id, s.kind.type]));
+    if (!reuse) refs = new Map(solids.map((s) => [s.id, new Set(Object.values((s.kind.data ?? {}) as Record<string, unknown>).flat().filter((v): v is number => typeof v === 'number'))]));
     planes = data.items.flatMap((item) => {
       if (item.id === undefined || item.id < 0 || item.kind.type !== 'polygon') return [];
-      const t = solids.find((s) => s.id === item.id)?.kind.type ?? '';
+      const t = typeOf.get(item.id) ?? '';
       if (!/plane/.test(t) || t === 'plane_sphere' || t === 'plane_plane') return [];
       const [a, b, c] = item.kind.data.ring;
       if (!a || !b || !c) return [];
@@ -110,10 +119,12 @@
       const len = Math.hypot(n.x, n.y, n.z);
       return len > 1e-9 ? [{ id: item.id, n: { x: n.x / len, y: n.y / len, z: n.z / len }, c: a }] : [];
     });
-    kinds = new Map(solids.map((s) => [s.id, s.kind.type]));
-    free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
-    hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
-    if (selected !== null && !kinds.has(selected)) selected = null;
+    if (!reuse) {
+      kinds = typeOf;
+      free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
+      hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
+      if (selected !== null && !kinds.has(selected)) selected = null;
+    }
     data.items.push(...plane);
     count = data.items.length;
     viewer.setData(data, animate && !first);
@@ -316,9 +327,8 @@
   }
 
   function pointPosition(id: number): { x: number; y: number; z: number } | null {
-    const data = JSON.parse(engine!.space_json()) as SpaceData;
-    const item = data.items.find((i) => i.id === id && i.kind.type === 'point');
-    return item && item.kind.type === 'point' ? item.kind.data.position : null;
+    const p = engine!.space_point(id);
+    return p.length === 3 ? { x: p[0], y: p[1], z: p[2] } : null;
   }
 
   function onMove(e: PointerEvent, x: number, y: number): void {
@@ -350,7 +360,7 @@
         viewer.setGuide({ kind: 'plane', at: { x: p.x, y: p.y, z: drag.z } });
       }
       drag.lastY = y;
-      sync();
+      sync(true, true);
     } catch (error) { fail(error); }
   }
 
@@ -408,6 +418,8 @@
   const base = () => filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
   export function zoomBy(factor: number): void { viewer?.zoomBy(factor); }
   export function fit(): void { viewer?.reset(); }
+  export function getOrbit(): { yaw: number; pitch: number; zoom: number } { return viewer?.getOrbit() ?? { yaw: 0.9, pitch: 0.45, zoom: 1 }; }
+  export function setOrbit(yaw: number, pitch: number, zoom: number): void { viewer?.setOrbit(yaw, pitch, zoom); }
   export function exportSvg(): void { if (viewer) { save(new Blob([viewer.toSvg()], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } }
   export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
 

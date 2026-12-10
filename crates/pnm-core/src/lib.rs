@@ -1488,12 +1488,19 @@ impl Construction {
         let (scope, earlier) = self.expr_context(Some(id));
         let compiled = expr::Expr::parse_equation(expression, &scope)?;
         let mut env = self.expr_env(&earlier);
+        let program = compiled.compile(&env);
+        let mut scratch = expr::Scratch::default();
         let (dx, dy) = ((max.0 - min.0) / cols as f64, (max.1 - min.1) / rows as f64);
         let mut grid = Vec::with_capacity((cols + 1) * (rows + 1));
         for j in 0..=rows {
-            env.y = min.1 + dy * j as f64;
+            let y = min.1 + dy * j as f64;
+            env.y = y;
             for i in 0..=cols {
-                let v = compiled.eval_in(min.0 + dx * i as f64, &env);
+                let x = min.0 + dx * i as f64;
+                let v = match &program {
+                    Some(p) => p.eval(x, y, &mut scratch),
+                    None => compiled.eval_in(x, &env),
+                };
                 grid.push(if v.is_finite() { v } else { f64::NAN });
             }
         }
@@ -1617,6 +1624,9 @@ impl Construction {
 
     pub fn remove_parameter(&mut self, name: &str) {
         self.parameters.retain(|p| p.name != name);
+        // A step that animated this slider has nothing left to drive.
+        self.timeline
+            .retain(|step| step.param.as_deref() != Some(name));
     }
 
     /// The document as it looks at `time_ms` of the presentation: objects the timeline has not yet
@@ -1627,8 +1637,18 @@ impl Construction {
             y: 0.0,
             zoom: 1.0,
         };
-        let frame = timeline::evaluate(&self.timeline, time_ms, home);
+        let orbit = timeline::Orbit {
+            yaw: 0.0,
+            pitch: 0.0,
+            zoom: 1.0,
+        };
+        let frame = timeline::evaluate(&self.timeline, time_ms, home, orbit);
         let mut still = self.clone();
+        for parameter in &mut still.parameters {
+            if let Some(value) = frame.params.get(&parameter.name) {
+                parameter.value = *value;
+            }
+        }
         for object in &mut still.objects {
             if frame
                 .alpha
@@ -1685,10 +1705,15 @@ impl Construction {
         let (scope, earlier) = self.expr_context(Some(id));
         let compiled = expr::Expr::parse_in(expression, &scope)?;
         let env = self.expr_env(&earlier);
+        let program = compiled.compile(&env);
+        let mut scratch = expr::Scratch::default();
         Ok((0..count)
             .map(|i| {
                 let x = x_min + (x_max - x_min) * i as f64 / (count - 1) as f64;
-                let y = compiled.eval_in(x, &env);
+                let y = match &program {
+                    Some(p) => p.eval(x, 0.0, &mut scratch),
+                    None => compiled.eval_in(x, &env),
+                };
                 (
                     x,
                     if y.is_finite() && y.abs() <= MAX_ABS_COORDINATE {
@@ -2047,7 +2072,10 @@ impl Construction {
             !step.targets.is_empty()
                 || matches!(
                     step.action,
-                    timeline::Action::Camera | timeline::Action::Wait
+                    timeline::Action::Camera
+                        | timeline::Action::Orbit
+                        | timeline::Action::Wait
+                        | timeline::Action::Param
                 )
         });
         Ok(removed.into_iter().collect())
@@ -3808,7 +3836,12 @@ y"
             targets: ids,
             duration_ms: 1000,
             camera: None,
+            orbit: None,
             caption: None,
+            param: None,
+            from: None,
+            to: None,
+            easing: None,
         };
         c.set_timeline(vec![step(vec![b])]).unwrap();
         assert!(c.at_time(0).get(b).unwrap().hidden);
@@ -3834,7 +3867,12 @@ y"
             targets: ids,
             duration_ms: 500,
             camera: None,
+            orbit: None,
             caption: None,
+            param: None,
+            from: None,
+            to: None,
+            easing: None,
         };
         c.set_timeline(vec![
             step(Action::Show, vec![a]),
@@ -4276,5 +4314,46 @@ y"
         let mid = c.add_midpoint(a, b).unwrap();
         let pairs = c.dependency_pairs();
         assert_eq!(pairs, vec![(line, a), (line, b), (mid, a), (mid, b)]);
+    }
+
+    #[test]
+    fn parameter_steps_drive_still_frames_and_survive_edits() {
+        use timeline::{Action, Step};
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        c.set_parameter(Parameter {
+            name: "k".into(),
+            value: 5.0,
+            min: 0.0,
+            max: 10.0,
+        })
+        .unwrap();
+        c.set_timeline(vec![Step {
+            action: Action::Param,
+            targets: vec![],
+            duration_ms: 1000,
+            camera: None,
+            orbit: None,
+            caption: None,
+            param: Some("k".into()),
+            from: Some(0.0),
+            to: Some(8.0),
+            easing: Some(timeline::Easing::Linear),
+        }])
+        .unwrap();
+        assert_eq!(c.at_time(500).parameters[0].value, 4.0);
+        assert_eq!(c.at_time(2000).parameters[0].value, 8.0);
+        assert_eq!(
+            c.parameters[0].value, 5.0,
+            "the document itself is untouched"
+        );
+        assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
+        c.remove_object(a).unwrap();
+        assert_eq!(c.timeline.len(), 1, "a parameter step needs no targets");
+        c.remove_parameter("k");
+        assert!(
+            c.timeline.is_empty(),
+            "removing the slider removes its steps"
+        );
     }
 }

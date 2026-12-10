@@ -244,7 +244,7 @@ export interface PnmEngine {
   function_reference(): string;
   timeline_json(): string;
   set_timeline(json: string): void;
-  timeline_frame(timeMs: number, x: number, y: number, zoom: number): string;
+  timeline_frame(timeMs: number, x: number, y: number, zoom: number, yaw: number, pitch: number, orbitZoom: number): string;
   add_circle_radius(center: number, radius: number): number;
   add_tangent(point: number, circle: number, index: number): number;
   set_layer(id: number, layer: number): void;
@@ -259,6 +259,8 @@ export interface PnmEngine {
   set_parameter(name: string, value: number, min: number, max: number): void;
   remove_parameter(name: string): void;
   space_json(): string;
+  space_item_count(): number;
+  space_point(id: number): Float64Array;
   live_solve(): void;
   end_live_solve(dragged: number, x: number, y: number): void;
   add_constraint(kind: string, ids: number[] | Uint32Array, value: number): string;

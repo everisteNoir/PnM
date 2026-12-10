@@ -1,4 +1,5 @@
 import { fadeEdges } from './edgeFade';
+import { lowQuality } from './quality';
 import { isPointObject, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
@@ -35,56 +36,93 @@ export function setFunctionSampler(sampler: FunctionSampler | null): void { func
 type ImplicitSampler = (id: number, xMin: number, yMin: number, xMax: number, yMax: number, cols: number, rows: number) => Float64Array | null;
 let implicitSampler: ImplicitSampler | null = null;
 let implicitRevision = 0;
-const implicitCache = new Map<number, { key: string; segments: Vec2[][] }>();
 export function setImplicitSampler(sampler: ImplicitSampler | null): void { implicitSampler = sampler; }
 /** Call when anything an equation depends on may have changed (the construction or a slider). */
 export function invalidateImplicit(): void { implicitRevision++; }
 
-/** Screen segments of an equation's curve, cached until the view or the document changes. */
-function implicitRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
-  const key = `${width}|${height}|${view.x}|${view.y}|${view.zoom}|${implicitRevision}`;
-  const cached = implicitCache.get(id);
-  if (cached && cached.key === key) return cached.segments;
+/**
+ * World-space samples are taken over a box larger than the screen and reused while the view stays inside
+ * it, so panning (and the hover hit-test) costs no WebAssembly call; only zoom, resize or a document change resamples.
+ */
+const OVERSCAN = .25;
+interface WorldCache { key: string; lo: Vec2; hi: Vec2; flat: Float64Array; screenKey: string; screen: Vec2[][]; }
+const implicitCache = new Map<number, WorldCache>();
+const functionCache = new Map<number, WorldCache>();
+
+function viewBox(width: number, height: number, view: CanvasView) {
   const scale = WORLD_SCALE * view.zoom;
-  const xMin = (-width / 2 - view.x) / scale, xMax = (width / 2 - view.x) / scale;
-  const yMax = (height / 2 + view.y) / scale, yMin = (height / 2 + view.y - height) / scale;
-  const cols = Math.min(500, Math.max(8, Math.ceil(width / 4))), rows = Math.min(500, Math.max(8, Math.ceil(height / 4)));
-  let flat: Float64Array | null = null;
-  try { flat = implicitSampler?.(id, xMin, yMin, xMax, yMax, cols, rows) ?? null; } catch { flat = null; }
-  // A deleted curve is gone from the engine; keep drawing its last shape while it fades out.
-  if (!flat && cached) return cached.segments;
-  const segments: Vec2[][] = [];
-  if (flat) for (let i = 0; i + 3 < flat.length; i += 4) {
-    segments.push([screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view), screenPoint({ x: flat[i + 2], y: flat[i + 3] }, width, height, view)]);
+  return { scale, xMin: (-width / 2 - view.x) / scale, xMax: (width / 2 - view.x) / scale, yMax: (height / 2 + view.y) / scale, yMin: (height / 2 + view.y - height) / scale };
+}
+const inside = (cache: WorldCache, box: ReturnType<typeof viewBox>) => box.xMin >= cache.lo.x && box.xMax <= cache.hi.x && box.yMin >= cache.lo.y && box.yMax <= cache.hi.y;
+
+/** Screen segments of an equation's curve, resampled only when the view leaves the sampled box. */
+function implicitRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
+  const box = viewBox(width, height, view);
+  const key = `${width}|${height}|${view.zoom}|${implicitRevision}`;
+  let cache = implicitCache.get(id);
+  if (!cache || cache.key !== key || !inside(cache, box)) {
+    // Zooming or editing resamples every frame, so sample tightly then; extra margin only once the view is just panning.
+    const over = cache && cache.key === key ? OVERSCAN : 0;
+    const mx = (box.xMax - box.xMin) * over, my = (box.yMax - box.yMin) * over;
+    const lo = { x: box.xMin - mx, y: box.yMin - my }, hi = { x: box.xMax + mx, y: box.yMax + my };
+    const cols = Math.min(500, Math.max(8, Math.ceil(width * (1 + 2 * over) / 4.5))), rows = Math.min(500, Math.max(8, Math.ceil(height * (1 + 2 * over) / 4.5)));
+    let flat: Float64Array | null = null;
+    try { flat = implicitSampler?.(id, lo.x, lo.y, hi.x, hi.y, cols, rows) ?? null; } catch { flat = null; }
+    // A deleted curve is gone from the engine; keep drawing its last shape while it fades out.
+    if (!flat && cache) return cache.screen;
+    cache = { key, lo, hi, flat: flat ?? new Float64Array(0), screenKey: '', screen: [] };
+    implicitCache.set(id, cache);
   }
-  implicitCache.set(id, { key, segments });
-  return segments;
+  const screenKey = `${view.x}|${view.y}`;
+  if (cache.screenKey !== screenKey) {
+    const segments: Vec2[][] = [];
+    const flat = cache.flat;
+    for (let i = 0; i + 3 < flat.length; i += 4) {
+      segments.push([screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view), screenPoint({ x: flat[i + 2], y: flat[i + 3] }, width, height, view)]);
+    }
+    cache.screen = segments;
+    cache.screenKey = screenKey;
+  }
+  return cache.screen;
 }
 
-const functionLast = new Map<number, Vec2[][]>();
 /** Screen runs of a function graph, broken at undefined values and poles. */
 function functionRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
-  const scale = WORLD_SCALE * view.zoom;
-  const xMin = (-width / 2 - view.x) / scale, xMax = (width / 2 - view.x) / scale;
-  let samples: Float64Array | null = null;
-  try { samples = functionSampler?.(id, xMin, xMax, Math.min(1200, Math.max(60, Math.round(width / 2)))) ?? null; } catch { samples = null; }
-  const runs: Vec2[][] = [];
-  // A deleted graph is gone from the engine; keep drawing its last shape while it fades out.
-  if (!samples) return functionLast.get(id) ?? runs;
-  functionLast.set(id, runs);
-  let run: Vec2[] = [];
-  for (let i = 0; i < samples.length; i += 2) {
-    const y = samples[i + 1];
-    const p = Number.isFinite(y) ? screenPoint({ x: samples[i], y }, width, height, view) : null;
-    const last = run[run.length - 1];
-    if (!p || (last && Math.abs(p.y - last.y) > height * 2)) {
-      if (run.length > 1) runs.push(run);
-      run = [];
-    }
-    if (p) run.push(p);
+  const box = viewBox(width, height, view);
+  const key = `${width}|${height}|${view.zoom}|${implicitRevision}`;
+  let cache = functionCache.get(id);
+  // Only the x range matters for a function, so the box check ignores y.
+  if (!cache || cache.key !== key || box.xMin < cache.lo.x || box.xMax > cache.hi.x) {
+    const over = cache && cache.key === key ? OVERSCAN : 0;
+    const mx = (box.xMax - box.xMin) * over;
+    const lo = { x: box.xMin - mx, y: -Infinity }, hi = { x: box.xMax + mx, y: Infinity };
+    let samples: Float64Array | null = null;
+    try { samples = functionSampler?.(id, lo.x, hi.x, Math.min(2400, Math.max(60, Math.round(width * (1 + 2 * over) / 2)))) ?? null; } catch { samples = null; }
+    // A deleted graph is gone from the engine; keep drawing its last shape while it fades out.
+    if (!samples) return cache?.screen ?? [];
+    cache = { key, lo, hi, flat: samples, screenKey: '', screen: [] };
+    functionCache.set(id, cache);
   }
-  if (run.length > 1) runs.push(run);
-  return runs;
+  const screenKey = `${view.x}|${view.y}`;
+  if (cache.screenKey !== screenKey) {
+    const runs: Vec2[][] = [];
+    const samples = cache.flat;
+    let run: Vec2[] = [];
+    for (let i = 0; i < samples.length; i += 2) {
+      const y = samples[i + 1];
+      const p = Number.isFinite(y) ? screenPoint({ x: samples[i], y }, width, height, view) : null;
+      const last = run[run.length - 1];
+      if (!p || (last && Math.abs(p.y - last.y) > height * 2)) {
+        if (run.length > 1) runs.push(run);
+        run = [];
+      }
+      if (p) run.push(p);
+    }
+    if (run.length > 1) runs.push(run);
+    cache.screen = runs;
+    cache.screenKey = screenKey;
+  }
+  return cache.screen;
 }
 
 export interface CanvasView { x: number; y: number; zoom: number; }
@@ -217,10 +255,15 @@ export interface Fade { t0: number; show: boolean; }
 export interface Extras {
   hoverId: number | null; preview: Preview | null; pulses: readonly Pulse[]; reveals: ReadonlyMap<number, number>; now: number;
   fades?: ReadonlyMap<number, Fade>; ghosts?: readonly Ghost[];
+  /** Objects that were just picked: a spark of light runs once along each (id -> start time). */
+  sweeps?: ReadonlyMap<number, number>;
   /** Points of the 3D view seen from above, drawn faintly in the Oxy plane. */
   shadows?: readonly { x: number; y: number; z: number; label?: string }[];
   /** Presentation opacity multipliers (0..1) for objects the timeline controls. */
   timeline?: ReadonlyMap<number, number>;
+  /** Presentation: draw-in progress (0..1) of objects being drawn by a timeline step, and flash strength (0..1) of objects being indicated. */
+  draw?: ReadonlyMap<number, number>;
+  indicate?: ReadonlyMap<number, number>;
 }
 const NO_EXTRAS: Extras = { hoverId: null, preview: null, pulses: [], reveals: new Map(), now: 0 };
 
@@ -233,6 +276,9 @@ const rgbOf = (style?: ObjectStyle) => {
   const hex = style?.color;
   return hex && /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : WHITE;
 };
+
+/** The colour an object is drawn in: its own, or white; the accent while it is selected or hovered and has none. */
+const inkOf = (style: ObjectStyle | undefined, emphasised: boolean) => (emphasised && !style?.color ? ACCENT : rgbOf(style));
 
 /** 0..1 opacity of an object right now: its own opacity times any show/hide transition. 0 means "do not draw". */
 function visibility(object: GeometryObject, extras: Extras, lit: boolean): number {
@@ -249,29 +295,37 @@ function visibility(object: GeometryObject, extras: Extras, lit: boolean): numbe
   return timeline === undefined ? alpha : alpha * timeline;
 }
 
+/** Milliseconds the spark of light takes to run along a picked object. */
+export const SWEEP_MS = 900;
+
 /** Milliseconds a new object takes to draw itself in. */
 export const REVEAL_MS = 1900;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 const smoothStep = (t: number) => t * t * (3 - 2 * t);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3.2);
 
-/** A pre-rendered soft white glow, stamped with drawImage: far cheaper than a gradient or shadowBlur per object. */
-let glowSprite: HTMLCanvasElement | null = null;
-function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radius: number, alpha: number): void {
-  if (!glowSprite) {
-    glowSprite = document.createElement('canvas');
-    glowSprite.width = glowSprite.height = 64;
-    const g = glowSprite.getContext('2d')!;
+/** The one colour of light that marks what you are touching: a selected, hovered or dragged object. */
+export const ACCENT = '127,212,255';
+
+/** Pre-rendered soft glows (one per colour), stamped with drawImage: far cheaper than a gradient or shadowBlur per object. */
+const glowSprites = new Map<string, HTMLCanvasElement>();
+function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radius: number, alpha: number, rgb = WHITE): void {
+  let sprite = glowSprites.get(rgb);
+  if (!sprite) {
+    sprite = document.createElement('canvas');
+    sprite.width = sprite.height = 64;
+    const g = sprite.getContext('2d')!;
     const gradient = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    gradient.addColorStop(0, `rgba(${WHITE},1)`);
-    gradient.addColorStop(.25, `rgba(${WHITE},.35)`);
-    gradient.addColorStop(1, `rgba(${WHITE},0)`);
+    gradient.addColorStop(0, `rgba(${rgb},1)`);
+    gradient.addColorStop(.25, `rgba(${rgb},.35)`);
+    gradient.addColorStop(1, `rgba(${rgb},0)`);
     g.fillStyle = gradient;
     g.fillRect(0, 0, 64, 64);
+    glowSprites.set(rgb, sprite);
   }
   const outer = context.globalAlpha; // keep any fade the caller set
   context.globalAlpha = outer * alpha;
-  context.drawImage(glowSprite, x - radius, y - radius, radius * 2, radius * 2);
+  context.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
   context.globalAlpha = outer;
 }
 
@@ -370,12 +424,12 @@ export function drawConstruction(
     else traceCurve(context, maps, object, width, height, view, 1, null);
   }
   glowStroke(context, false);
-  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)), sweepProgress(extras, object.id), extras.indicate?.get(object.id) ?? 0);
   if (extras.preview) drawPreview(context, extras.preview, width, height, view);
   for (const object of construction.objects) {
     if (!isPointObject(object)) continue;
     const alpha = visibility(object, extras, lit(object.id));
-    if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha);
+    if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha, extras.indicate?.get(object.id) ?? 0);
   }
   drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
   drawGhosts(context, extras, width, height, view, margin);
@@ -384,13 +438,13 @@ export function drawConstruction(
 
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
-  fadeEdges(context, width, height);
+  if (!lowQuality()) fadeEdges(context, width, height);
 }
 
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
 
 /** Draws one curve or polygon with its own style, opacity and (for new objects) draw-in progress. */
-function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
+function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1, pulse = 0): void {
   if (alpha <= .003) return;
   const tips: number[] = [];
   context.save();
@@ -401,13 +455,31 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     if (bloom > 0) {
       context.beginPath();
       traceCurve(context, maps, object, width, height, view, 1, null);
-      context.fillStyle = `rgba(${rgbOf(object.style)},${.07 * bloom})`;
+      context.fillStyle = `rgba(${inkOf(object.style, emphasised)},${(emphasised ? .1 : .07) * bloom})`;
       context.fill();
     }
   }
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, progress, tips);
   glowStroke(context, emphasised, object.style);
+  // Indicated by the presentation: a wide soft stroke of accent light swells and settles.
+  if (pulse > 0 && !lowQuality()) {
+    context.setLineDash([]);
+    context.strokeStyle = `rgba(${ACCENT},${.4 * pulse})`;
+    context.lineWidth = (object.style?.width ?? 2.4) + 10 * pulse;
+    context.stroke();
+  }
+  // A picked object: the same path drawn again from its start to its end in white-hot light with an accent glow at the head, then gone.
+  if (sweep < 1 && progress >= 1 && !lowQuality()) {
+    const head: number[] = [];
+    context.beginPath();
+    traceCurve(context, maps, object, width, height, view, easeOut(sweep), head);
+    context.setLineDash([]);
+    context.strokeStyle = `rgba(235,250,255,${.95 * (1 - sweep * sweep)})`;
+    context.lineWidth = (object.style?.width ?? 2.4) + 1.6;
+    context.stroke();
+    for (let i = 0; i < head.length; i += 2) stampGlow(context, head[i], head[i + 1], 22, 1 - sweep, ACCENT);
+  }
   for (let i = 0; i < tips.length; i += 2) stampGlow(context, tips[i], tips[i + 1], 16, 1);
   if (object.style?.arrow && object.kind.type === 'segment' && progress >= 1) drawArrowhead(context, maps, object, width, height, view);
   context.restore();
@@ -461,7 +533,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     context.save();
     context.beginPath();
     context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
-    context.strokeStyle = `rgba(${rgbOf(object.style)},${lit(object.id) ? 1 : .85})`;
+    context.strokeStyle = `rgba(${inkOf(object.style, lit(object.id))},${lit(object.id) ? 1 : .85})`;
     context.lineWidth = lit(object.id) ? 2 : 1.4;
     context.stroke();
     const mid = first + sweep / 2;
@@ -533,7 +605,7 @@ function drawSelectionHandles(
   if (!selected || isPointObject(selected)) return;
   const pointIds = new Set(construction.objects.filter(isPointObject).map((object) => object.id));
   context.save();
-  context.strokeStyle = `rgba(${WHITE},.85)`;
+  context.strokeStyle = `rgba(${ACCENT},.85)`;
   context.lineWidth = 1.2;
   context.setLineDash([3, 3]);
   for (const [key, value] of Object.entries(selected.kind.data as Record<string, unknown>)) {
@@ -554,17 +626,17 @@ function drawSelectionHandles(
 /** A white stroke with a soft halo: a wide faint pass under a crisp one. */
 function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, style?: ObjectStyle): void {
   context.lineCap = 'round';
-  const rgb = rgbOf(style);
+  const rgb = inkOf(style, emphasised);
   const core = style?.width ?? (emphasised ? 2.4 : 1.7);
   const pattern = DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(core, 1.2));
   context.setLineDash(pattern);
   // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.
-  context.strokeStyle = `rgba(${rgb},${emphasised ? .07 : .045})`;
-  context.lineWidth = core * (emphasised ? 6.2 : 5.9);
-  context.stroke();
-  context.strokeStyle = `rgba(${rgb},${emphasised ? .17 : .1})`;
-  context.lineWidth = core * (emphasised ? 2.9 : 2.9);
-  context.stroke();
+  // One halo pass instead of two: a wide stroke is the most expensive thing drawn per frame.
+  if (!lowQuality()) {
+    context.strokeStyle = `rgba(${rgb},${emphasised ? .13 : .08})`;
+    context.lineWidth = core * (emphasised ? 4.4 : 4.2);
+    context.stroke();
+  }
   context.strokeStyle = `rgba(${rgb},${emphasised ? 1 : .9})`;
   context.lineWidth = core;
   context.stroke();
@@ -572,7 +644,14 @@ function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, styl
 }
 
 /** Draw-in progress (0..1, eased) of an object, or 1 when it is not animating. */
+function sweepProgress(extras: Extras, id: number): number {
+  const start = extras.sweeps?.get(id);
+  return start === undefined ? 1 : Math.min(1, Math.max(0, (extras.now - start) / SWEEP_MS));
+}
+
 function revealProgress(extras: Extras, id: number): number {
+  const drawn = extras.draw?.get(id);
+  if (drawn !== undefined) return drawn;
   const start = extras.reveals.get(id);
   if (start === undefined) return 1;
   // Eases in and out so the stroke visibly travels instead of snapping across.
@@ -590,6 +669,7 @@ function drawPoint(
   view: CanvasView,
   margin: number,
   alpha = 1,
+  pulse = 0,
 ): void {
   const position = pointPositions.get(object.id);
   if (!position) return; // A derived point with no current solution is not drawn.
@@ -597,11 +677,11 @@ function drawPoint(
   if (p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin) return; // off-screen
   const derived = object.kind.type !== 'point';
 
-  const rgb = rgbOf(object.style);
-  const size = object.style?.point_size ?? (derived ? 3.4 : 4.4);
+  const rgb = inkOf(object.style, emphasised);
+  const size = (object.style?.point_size ?? (derived ? 3.4 : 4.4)) * (1 + .7 * pulse);
   context.save();
   context.globalAlpha = Math.min(1, alpha);
-  stampGlow(context, p.x, p.y, (emphasised ? 26 : 17) * Math.max(.6, size / 4.4), emphasised ? .85 : .6);
+  stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 4.4), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   context.fillStyle = `rgb(${rgb})`;
@@ -610,7 +690,7 @@ function drawPoint(
   if (derived || emphasised) {
     context.beginPath();
     context.arc(p.x, p.y, emphasised ? 9 : 6.5, 0, Math.PI * 2);
-    context.strokeStyle = `rgba(${WHITE},${emphasised ? .85 : .5})`;
+    context.strokeStyle = `rgba(${emphasised ? rgb : WHITE},${emphasised ? .85 : .5})`;
     context.lineWidth = 1;
     context.stroke();
   }
@@ -816,7 +896,7 @@ function drawPulses(context: CanvasRenderingContext2D, pulses: readonly Pulse[],
       const eased = 1 - Math.pow(1 - t, 4);
       context.beginPath();
       context.arc(p.x, p.y, 5 + 46 * eased, 0, Math.PI * 2);
-      context.strokeStyle = `rgba(${WHITE},${.75 * (1 - t)})`;
+      context.strokeStyle = `rgba(${ACCENT},${.75 * (1 - t)})`;
       context.lineWidth = 0.6 + 1.6 * (1 - t);
       context.stroke();
     }

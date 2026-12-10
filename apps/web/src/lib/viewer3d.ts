@@ -1,4 +1,5 @@
 import { fadeEdges } from './edgeFade';
+import { drawFull, lowQuality, noteFrame, takeSkipped } from './quality';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
 
@@ -175,6 +176,16 @@ export class Viewer3D {
   setAxes(on: boolean): void { this.axes = on; this.kick(); }
   setPerspective(on: boolean): void { this.camera.perspective = on; this.kick(); }
   get zoom(): number { return this.camera.zoom; }
+  /** The orientation the presentation timeline drives. */
+  getOrbit(): { yaw: number; pitch: number; zoom: number } { const { yaw, pitch, zoom } = this.camera; return { yaw, pitch, zoom }; }
+  setOrbit(yaw: number, pitch: number, zoom: number): void {
+    this.camera.yaw = yaw;
+    this.camera.pitch = Math.max(-1.5, Math.min(1.5, pitch));
+    this.camera.zoom = Math.max(0.2, Math.min(8, zoom));
+    this.spin = false;
+    this.onview(this.camera.zoom);
+    this.kick();
+  }
   zoomBy(factor: number): void {
     this.camera.zoom = Math.max(0.2, Math.min(8, this.camera.zoom * factor));
     this.onview(this.camera.zoom);
@@ -266,7 +277,7 @@ export class Viewer3D {
     this.forEachDrawable((d) => {
       const color = ink(d.color);
       if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${color}" stroke-opacity=".5"/>`);
-      else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.35, d.opacity)}"/>`);
+      else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity)}"/>`);
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
     }, false);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
@@ -291,7 +302,10 @@ export class Viewer3D {
     });
   }
 
-  dispose(): void { cancelAnimationFrame(this.frame); this.disposers.forEach((d) => d()); }
+  dispose(): void { cancelAnimationFrame(this.frame); clearTimeout(this.settleTimer); this.disposers.forEach((d) => d()); }
+
+  /** Draws one frame immediately (benchmarks; the app draws through `kick`). */
+  renderNow(now = performance.now()): void { cancelAnimationFrame(this.frame); this.frame = 0; this.draw(now); }
 
   kick(): void { if (!this.frame) this.frame = requestAnimationFrame((t) => this.draw(t)); }
 
@@ -379,9 +393,9 @@ export class Viewer3D {
     return pts.some((p) => !p) ? null : (pts as Screen[]);
   }
 
-  private forEachDrawable(visit: (d: Drawable) => void, animated = true): void {
+  private forEachDrawable(visit: (d: Drawable) => void, animated = true, occlude = false): void {
     this.prepare();
-    const list: Drawable[] = [];
+    let list: Drawable[] = [];
     const now = performance.now();
     const now2 = now;
     const items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].map((d) => d.item)] : this.data.items;
@@ -420,11 +434,123 @@ export class Viewer3D {
     // Painter's order: far first, so near faces cover far ones and points stay on top.
     const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
+    if (occlude) list = this.dimBehindFaces(list);
     list.forEach(visit);
+  }
+
+  /**
+   * Faces are translucent, so a point or line behind one must look dimmer than the same thing in front of it. Painter's
+   * order cannot do that (lines and points are drawn after every face), so each is compared with the faces over it: at
+   * a vertex the face's nearness is interpolated across its triangles (1/distance is affine on screen for a plane, and
+   * so is depth in an orthographic view), and what lies behind is faded by the face's fill. A line that passes through
+   * a face is split where it does.
+   */
+  private dimBehindFaces(list: Drawable[]): Drawable[] {
+    const c = this.pc;
+    const near = (p: Screen) => (c.perspective ? 1 / (c.distance + p.depth) : -p.depth);
+    const eps = c.perspective ? (0.004 * this.extent) / (c.distance * c.distance) : 0.004 * this.extent;
+    type Face = { minX: number; maxX: number; minY: number; maxY: number; tris: number[][]; keep: number };
+    const faces: Face[] = [];
+    let items = 0;
+    for (const d of list) {
+      if (d.kind !== 'polygon') { items += d.pts.length; continue; }
+      const alpha = Math.min(0.28, d.opacity * 0.5) * d.fade;
+      if (alpha < 0.02 || d.pts.length < 3 || d.pts.length > 8) continue;
+      // The fan below is only right for a convex outline.
+      let sign = 0, convex = true;
+      for (let i = 0; i < d.pts.length && convex; i++) {
+        const a = d.pts[i], b = d.pts[(i + 1) % d.pts.length], e = d.pts[(i + 2) % d.pts.length];
+        const cross = (b.x - a.x) * (e.y - b.y) - (b.y - a.y) * (e.x - b.x);
+        if (Math.abs(cross) < 1e-9) continue;
+        if (sign === 0) sign = Math.sign(cross); else if (Math.sign(cross) !== sign) convex = false;
+      }
+      if (!convex) continue;
+      const tris: number[][] = [];
+      const first = d.pts[0];
+      for (let i = 1; i + 1 < d.pts.length; i++) {
+        const b = d.pts[i], e = d.pts[i + 1];
+        const det = (b.y - e.y) * (first.x - e.x) + (e.x - b.x) * (first.y - e.y);
+        if (Math.abs(det) < 1e-9) continue;
+        tris.push([first.x, first.y, b.x, b.y, e.x, e.y, near(first), near(b), near(e), det]);
+      }
+      if (!tris.length) continue;
+      faces.push({
+        minX: Math.min(...d.pts.map((p) => p.x)), maxX: Math.max(...d.pts.map((p) => p.x)),
+        minY: Math.min(...d.pts.map((p) => p.y)), maxY: Math.max(...d.pts.map((p) => p.y)),
+        tris, keep: 1 - 1.4 * alpha,
+      });
+    }
+    if (!faces.length || faces.length * items > 1_500_000) return list;
+
+    // Faces are bucketed on a coarse screen grid, so a vertex is only tested against the few faces over its cell.
+    const CELL = 48;
+    const cols = Math.ceil(c.width / CELL) + 1, rows = Math.ceil(c.height / CELL) + 1;
+    const grid: Face[][] = Array.from({ length: cols * rows }, () => []);
+    for (const face of faces) {
+      const x0 = Math.max(0, Math.floor(face.minX / CELL)), x1 = Math.min(cols - 1, Math.floor(face.maxX / CELL));
+      const y0 = Math.max(0, Math.floor(face.minY / CELL)), y1 = Math.min(rows - 1, Math.floor(face.maxY / CELL));
+      for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) grid[gy * cols + gx].push(face);
+    }
+    const factor = (x: number, y: number, n: number): number => {
+      const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL);
+      if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) return 1;
+      let f = 1;
+      for (const face of grid[gy * cols + gx]) {
+        if (x < face.minX || x > face.maxX || y < face.minY || y > face.maxY) continue;
+        for (const t of face.tris) {
+          const u = ((t[3] - t[5]) * (x - t[4]) + (t[4] - t[2]) * (y - t[5])) / t[9];
+          const v = ((t[5] - t[1]) * (x - t[4]) + (t[0] - t[4]) * (y - t[5])) / t[9];
+          const w = 1 - u - v;
+          if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
+          if (u * t[6] + v * t[7] + w * t[8] > n + eps) f *= face.keep;
+          break;
+        }
+      }
+      return f;
+    };
+
+    const out: Drawable[] = [];
+    for (const d of list) {
+      if (d.kind === 'polygon') { out.push(d); continue; }
+      if (d.kind === 'point') {
+        const f = factor(d.pts[0].x, d.pts[0].y, near(d.pts[0]));
+        out.push(f < 1 ? { ...d, fade: d.fade * f } : d);
+        continue;
+      }
+      // A straight line is sampled along its length, so a crossing in the middle is found; a curve is read at its vertices.
+      const pts = d.pts.length === 2
+        ? Array.from({ length: 13 }, (_, i): Screen => {
+            const t = i / 12, [a, b] = d.pts;
+            return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: a.depth + (b.depth - a.depth) * t };
+          })
+        : d.pts;
+      const f = pts.map((p) => factor(p.x, p.y, near(p)));
+      if (f.every((v) => v === 1)) { out.push(d); continue; }
+      let start = 0;
+      for (let i = 1; i <= pts.length; i++) {
+        if (i < pts.length && Math.abs(f[i] - f[start]) < 0.04) continue;
+        const piece = pts.slice(start, i < pts.length ? i + 1 : i);
+        if (piece.length >= 2) {
+          const level = f.slice(start, i).reduce((s, v) => s + v, 0) / (i - start);
+          const ends: [boolean, boolean] | undefined = d.open && d.pts.length === 2 ? [start === 0 && d.open[0], i >= pts.length && d.open[1]] : d.open;
+          out.push({ ...d, pts: d.pts.length === 2 ? [piece[0], piece[piece.length - 1]] : piece, fade: d.fade * level, open: ends });
+        }
+        start = i;
+      }
+    }
+    return out;
+  }
+
+  private settleTimer = 0;
+  /** After reduced-quality frames, one complete frame once the motion has stopped. */
+  private settleSoon(): void {
+    clearTimeout(this.settleTimer);
+    this.settleTimer = window.setTimeout(() => drawFull(() => this.draw(performance.now())), 180);
   }
 
   private draw(now: number): void {
     this.frame = 0;
+    noteFrame(now);
     const { width, height } = this.size();
     const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     if (this.canvas.width !== Math.round(width * dpr) || this.canvas.height !== Math.round(height * dpr)) {
@@ -456,6 +582,8 @@ export class Viewer3D {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     const crowded = this.data.items.length > 200;
+    const reduced = lowQuality(); // a slow machine that is moving: skip the glows
+    ctx.font = '11px system-ui, sans-serif';
     this.forEachDrawable((d) => {
       const rgb = hexToRgb(d.color) ?? '255,255,255';
       const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover);
@@ -467,7 +595,8 @@ export class Viewer3D {
         ctx.closePath();
         ctx.fillStyle = `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
         ctx.fill();
-        ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : .35})`;
+        // Faint faces (a sphere's many facets) get a faint edge; ordinary ones keep theirs.
+        ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : Math.min(.35, d.opacity * .9)})`;
         ctx.lineWidth = lit ? 1.8 : 1;
         ctx.stroke();
       } else if (d.kind === 'line') {
@@ -486,19 +615,20 @@ export class Viewer3D {
           g.addColorStop(1, `rgba(${rgb},${d.open[1] ? 0 : alpha})`);
           return g;
         };
-        if (!crowded || lit) {
-          ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.4, d.opacity));
+        if ((!crowded || lit) && !reduced) {
+          ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity));
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
         }
-        ctx.strokeStyle = ink(Math.max(.35, d.opacity));
+        ctx.strokeStyle = ink(Math.max(.05, d.opacity));
         ctx.lineWidth = lit ? 2.2 : 1.4;
         ctx.stroke();
       } else {
         const p = d.pts[0];
         const size = lit ? 48 : 32;
         ctx.globalAlpha = d.fade * Math.min(1, Math.max(0, d.opacity));
-        ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
+        // A cached sprite is cheap, so a point keeps its glow unless the scene is crowded and the machine slow.
+        if (!(reduced && crowded)) ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
         ctx.globalAlpha = d.fade;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
@@ -521,13 +651,13 @@ export class Viewer3D {
         }
         if (d.label) {
           ctx.fillStyle = `rgba(255,255,255,${.7 * Math.min(1, d.opacity)})`;
-          ctx.font = '11px system-ui, sans-serif';
           ctx.fillText(d.label, p.x + 9, p.y - 9);
         }
       }
-    });
+    }, true, !reduced);
     ctx.globalAlpha = 1;
-    fadeEdges(ctx, width, height);
+    if (!lowQuality()) fadeEdges(ctx, width, height);
+    if (takeSkipped()) this.settleSoon();
     if (this.spin || this.born.size || this.dying.size || moving || this.swingT0) this.kick();
   }
 
@@ -571,27 +701,34 @@ export class Viewer3D {
     const last = Math.floor(half / step);
     ctx.save();
     ctx.lineWidth = 1;
+    ctx.lineCap = 'butt';
     const peak = .08 * grow;
+    // Every line dissolves towards its ends, and lines far from the middle are fainter. A gradient per line is slow to
+    // rasterise, so each line is cut into five pieces whose opacity is rounded to one of a few levels, and all the pieces of
+    // one level are stroked together: the same dissolve (steps of 1% opacity, invisible) at a handful of strokes per frame.
+    const LEVELS = 8;
+    const edges = [0, .12, .3, .7, .88, 1];
+    const profile = [.2, .6, 1, .6, .2];
+    const bands = Array.from({ length: LEVELS + 1 }, () => new Path2D());
     for (let i = -last; i <= last; i++) {
       const v = i * step;
-      // Lines far from the middle are fainter, so the plane has no visible border.
-      const level = peak * Math.max(0, 1 - Math.abs(v) / half);
-      if (level < .004) continue;
+      const level = Math.max(0, 1 - Math.abs(v) / half);
+      if (peak * level < .004) continue;
       const lines: [Vec3, Vec3][] = [[{ x: v, y: -half, z: 0 }, { x: v, y: half, z: 0 }], [{ x: -half, y: v, z: 0 }, { x: half, y: v, z: 0 }]];
       for (const [a, b] of lines) {
-        const p = this.project(a), q = this.project(b);
-        if (!p || !q) continue;
-        const g = ctx.createLinearGradient(p.x, p.y, q.x, q.y);
-        g.addColorStop(0, 'rgba(255,255,255,0)');
-        g.addColorStop(.3, `rgba(255,255,255,${level})`);
-        g.addColorStop(.7, `rgba(255,255,255,${level})`);
-        g.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.strokeStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(q.x, q.y);
-        ctx.stroke();
+        const at = edges.map((t) => this.project({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: 0 }));
+        for (let k = 0; k < profile.length; k++) {
+          const p = at[k], q = at[k + 1];
+          const band = Math.round(level * profile[k] * LEVELS);
+          if (!p || !q || band <= 0) continue;
+          bands[band].moveTo(p.x, p.y);
+          bands[band].lineTo(q.x, q.y);
+        }
       }
+    }
+    for (let band = 1; band <= LEVELS; band++) {
+      ctx.strokeStyle = `rgba(255,255,255,${(peak * band) / LEVELS})`;
+      ctx.stroke(bands[band]);
     }
     ctx.restore();
   }

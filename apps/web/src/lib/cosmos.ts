@@ -38,12 +38,37 @@ export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): 
   let last = 0;
   const lag = { x: 0, y: 0, zoom: 1 };
 
+  // A faint nebula behind the stars: two soft clouds painted once (and again on resize) into a canvas a little larger than
+  // the sky, so a frame only has to slide it with drawImage. Cold light-blue and white, never above a few percent.
+  let nebula: HTMLCanvasElement | null = null;
+  let spare = { x: 0, y: 0 };
+  const paintNebula = () => {
+    const w = Math.round(width * 1.4), h = Math.round(height * 1.4);
+    nebula = document.createElement('canvas');
+    nebula.width = w;
+    nebula.height = h;
+    spare = { x: (w - width) / 2, y: (h - height) / 2 };
+    const g = nebula.getContext('2d')!;
+    const cloud = (cx: number, cy: number, radius: number, rgb: string, alpha: number) => {
+      const gradient = g.createRadialGradient(cx * w, cy * h, 0, cx * w, cy * h, radius * w);
+      gradient.addColorStop(0, `rgba(${rgb},${alpha})`);
+      gradient.addColorStop(.5, `rgba(${rgb},${alpha * .35})`);
+      gradient.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = gradient;
+      g.fillRect(0, 0, w, h);
+    };
+    cloud(.3, .38, .5, '127,212,255', .06);
+    cloud(.74, .62, .42, '255,255,255', .035);
+    cloud(.55, .2, .3, '127,212,255', .035);
+  };
+
   const resize = () => {
     const rect = canvas.getBoundingClientRect();
     width = Math.max(1, Math.round(rect.width * RESOLUTION));
     height = Math.max(1, Math.round(rect.height * RESOLUTION));
     canvas.width = width;
     canvas.height = height;
+    paintNebula();
   };
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
@@ -62,6 +87,13 @@ export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): 
     lag.y += (camera.y - lag.y) * .12;
     lag.zoom += (view.zoom - lag.zoom) * .12;
     ctx.clearRect(0, 0, width, height);
+    if (nebula) {
+      // It trails the camera even more than the stars, and swells and fades very slowly.
+      const dx = Math.max(-spare.x, Math.min(spare.x, lag.x * .06)), dy = Math.max(-spare.y, Math.min(spare.y, lag.y * .06));
+      ctx.globalAlpha = .85 + .15 * Math.sin(now / 7000);
+      ctx.drawImage(nebula, -spare.x + dx, -spare.y + dy);
+      ctx.globalAlpha = 1;
+    }
     for (const bucket of buckets) bucket.length = 0;
     for (const star of stars) {
       const parallax = star.depth * .22;

@@ -515,6 +515,27 @@ impl PnmEngine {
         serde_json::to_string(&space).map_err(js_error)
     }
 
+    /// Number of 3D items (imported plus live), without building JSON.
+    pub fn space_item_count(&self) -> usize {
+        self.construction.space.items.len() + self.construction.solid_items(1.0e5).len()
+    }
+
+    /// `[x, y, z]` of a live 3D point, or an empty array when `id` is not a visible point. Replaces
+    /// parsing the whole scene as JSON on every pointer move.
+    pub fn space_point(&self, id: u32) -> Vec<f64> {
+        self.construction
+            .solid_items(1.0e5)
+            .iter()
+            .find(|item| item.id == Some(id))
+            .and_then(|item| match &item.kind {
+                pnm_core::space::ItemKind::Point { position } => {
+                    Some(vec![position.x, position.y, position.z])
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     /// The live 3D objects with their definitions, as JSON.
     pub fn solids_json(&self) -> Result<String, JsValue> {
         serde_json::to_string(&self.construction.solids).map_err(js_error)
@@ -630,11 +651,19 @@ impl PnmEngine {
         x: f64,
         y: f64,
         zoom: f64,
+        yaw: f64,
+        pitch: f64,
+        orbit_zoom: f64,
     ) -> Result<String, JsValue> {
         let frame = pnm_core::timeline::evaluate(
             &self.construction.timeline,
             time_ms,
             pnm_core::timeline::Camera { x, y, zoom },
+            pnm_core::timeline::Orbit {
+                yaw,
+                pitch,
+                zoom: orbit_zoom,
+            },
         );
         serde_json::to_string(&frame).map_err(js_error)
     }

@@ -4,8 +4,33 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Look: a very faint cold-blue nebula drifts behind the stars (painted once into a cached canvas and slid with `drawImage`), and the stage has a soft lighter centre fading to black at the edges.
+- Look: one accent colour (a cold light blue, `--accent` in `app.css` and `ACCENT` in `renderer.ts`) now marks what you are touching: the selected or hovered object (unless you gave it a colour), its handles, the pulse when a point is placed, focus rings, active tools and sliders. A picked curve also gets a spark of white-hot light that runs once along it (about 0.9 s, skipped on a slow machine). Everything else stays black and white.
+- View bar: the presentation button is now the last one, and grid and axes sit next to each other.
+- 3D: the ground grid keeps its dissolve towards the distance at all times (it was dropped while a slow machine was moving). Its lines are cut into five pieces drawn in eight opacity levels instead of one gradient per line, which is also cheaper (the grid-and-axes-only frame went from 18-29 ms to about 11 ms in the benchmark). Points keep their glow unless the scene has over 200 items and the machine is slow.
+- Narrow screens, 3D: the slider panel sits above the hint line instead of touching it.
+- 3D: a sphere is now a polyhedron of translucent faces (24 x 12, 15 degrees each) like the faces of any other solid, with its meridians and parallels drawn faint like the ground grid instead of bright wire. Lines with a low opacity are now drawn that faint (the floor was 35%).
+- 3D: points and lines that lie behind a translucent face are dimmed by it, and a line that passes through a face is dimmed only where it is behind (faces were always drawn under every line and point, so depth was hard to read). It is skipped while a slow machine is moving.
+- Mobile: double-tapping no longer zooms the page (`touch-action: manipulation`, `maximum-scale=1`, and iOS gesture events blocked), so there is nothing to reload to undo.
+- 3D: the viewer uses the same adaptive quality as 2D (no point glows, line halos or edge fade, and a flat ground grid, while a slow machine is moving; an orbit frame in the benchmark takes about a third as long), and dragging a 3D point no longer re-reads the object definitions on every move.
+- Adaptive drawing quality: on a machine that cannot keep about 28 fps, the curve halo and the edge fade are skipped while panning, zooming or dragging and drawn again when you stop (a pan frame in the curve benchmark takes about half as long). Fast machines are unaffected.
+- Panning and hovering over function graphs and equation curves no longer resample them: samples are cached over a box slightly larger than the screen (pan about 15x faster in the curve benchmark). Curve halos use one wide stroke instead of two.
+- Function graphs and equation curves are evaluated through a compiled stack program (`Expr::compile`) instead of walking the expression tree for every sample; values are identical, and zooming a curve-heavy scene is about 25% faster.
+- 3D: dragging a point and refreshing the object count no longer serialise the whole scene to JSON (`space_item_count`, `space_point`).
+- The geometry engine's WebAssembly file is preloaded so it downloads while the page scripts load.
+- `?bench=N` also measures startup, point drag, curve pan/zoom and hover hit-testing; results in `benchmarks/README.md`.
+
+### Fixed
+
+- Narrow screens: with the function tool open, the slider panel no longer covers the function list, and the zoom bar now sits above both instead of behind them.
+
 ### Added
 
+- Presentation: two new steps. *Draw* grows the selected objects stroke by stroke (hidden until its step) instead of fading them in, and *Indicate* swells a soft accent glow around them once, like a "look here". Captions now write themselves in word by word.
+- Landing page: the title assembles itself from points of light over the starry sky and then settles into smooth Garamond-style lettering with *et* in italic accent colour (the first of EB Garamond, Garamond, Iowan Old Style, Palatino Linotype, Georgia that the system has; no font is bundled), and the origin of a coordinate plane is the way in. Clicking it opens your latest local draft (or a blank canvas); "New canvas" starts empty. A ring spreads from the origin and the grid and axes grow out of it. The animation runs for about two seconds and then stops drawing. The four examples (a slider-driven wave, a triangle and its circumcircle, a stretching ellipse, a 3D point circling a sphere) stay in the menu under *Examples*, which now scrolls on a short window.
+- Presentation: an "Animate slider" step runs a slider from one value to another over time (smooth, linear, ease-in or ease-out), so graphs, equation curves and 3D points that depend on it move during playback. Leaving the presentation puts the sliders back, and the saved file keeps the value they had before. Still-frame exports show the slider at that moment. The presentation panel also opens in 3D (slider, pause and camera steps), so 3D points and objects driven by a slider can be animated. In 3D, "Camera here" turns the view to where it is now and "Spin 360°" turns once around the scene (yaw is interpolated without taking the short way round); leaving the presentation restores the view. Every step's duration, and a slider step's start and end values, can be edited in the panel.
 - Objects tab: grouped by kind by default (Points, Constructed points, Lines, Circles & arcs, Conics, Polygons, Functions & curves, Angles, Loci), with other views — creation order, a built-from tree, drawing layers, and shown/hidden. Groups collapse; each row shows its definition and has eye and delete buttons.
 - With the Function tool, the functions and equations you have plotted are listed at the bottom, attached to the formula bar (show/hide, delete, select); the zoom bar moves up above them and the side tab shows only properties.
 - About 40 more functions for formulas: `sinc`, `sind/cosd/tand`, `haversin`, `exp2`, `expm1`, `ln1p`, `pow`, `quotient`, `clamp`, `lerp`, `smoothstep`, `heaviside`, `sawtooth`, `triangle`, `logistic`, `relu`, `lgamma`, `erfc`, `lambertW`, `nPr`, `fib`, `isPrime`, `totient`, `sumDigits`, `mean`, `median`, `stdev`, `normalPDF`, `normalCDF`, `binomialPMF`, `poissonPMF`, `exponentialPDF`, `distance`, and `round(x, digits)`. The reference in the menu shows them all, with a page icon.

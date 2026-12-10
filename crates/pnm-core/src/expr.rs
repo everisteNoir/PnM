@@ -997,6 +997,250 @@ impl Expr {
     }
 }
 
+/// One step of a compiled expression (a stack machine; see [`Program`]).
+#[derive(Clone, Copy)]
+enum Instr {
+    Const(f64),
+    /// Push a local slot: slot 0 is `x`; each inlined user function gets one for its argument.
+    Load(usize),
+    LoadY,
+    Neg,
+    Not,
+    Bin(Op),
+    /// `x^n` for a small whole constant `n`: `powi` is several times cheaper than `powf`.
+    PowInt(i32),
+    Call(Apply, usize),
+    /// Pop into a local slot.
+    Store(usize),
+    /// Pop a condition: NaN pushes NaN and jumps to `end`, zero jumps to `next`, otherwise falls through.
+    Cond {
+        next: usize,
+        end: usize,
+    },
+    Jump(usize),
+}
+
+/// An [`Expr`] compiled against a fixed [`Env`]: parameters become constants, other functions are inlined,
+/// built-ins are resolved once, and evaluation allocates nothing. It gives exactly the values of
+/// [`Expr::eval_in`]; use it to evaluate one expression at many points.
+pub struct Program {
+    code: Vec<Instr>,
+    slots: usize,
+}
+
+/// Reusable working memory for [`Program::eval`].
+#[derive(Default)]
+pub struct Scratch {
+    stack: Vec<f64>,
+    slots: Vec<f64>,
+}
+
+/// Programs larger than this (heavy inlining of user functions) stay on the tree-walking evaluator.
+const MAX_PROGRAM: usize = 4096;
+
+struct Compiler<'a, 'e> {
+    env: &'a Env<'e>,
+    code: Vec<Instr>,
+    slots: usize,
+}
+
+impl Compiler<'_, '_> {
+    fn emit(&mut self, instr: Instr) -> Option<usize> {
+        if self.code.len() >= MAX_PROGRAM {
+            return None;
+        }
+        self.code.push(instr);
+        Some(self.code.len() - 1)
+    }
+
+    /// `x` reads local `slot`; `depth` counts user-function calls, as in the tree walk.
+    fn compile(&mut self, expr: &Expr, slot: usize, depth: usize) -> Option<()> {
+        match expr {
+            Expr::Number(v) => {
+                self.emit(Instr::Const(*v))?;
+            }
+            Expr::X => {
+                self.emit(Instr::Load(slot))?;
+            }
+            Expr::Y => {
+                self.emit(Instr::LoadY)?;
+            }
+            Expr::Var(name) => {
+                let v = self.env.params.get(name.as_str()).copied();
+                self.emit(Instr::Const(v.unwrap_or(f64::NAN)))?;
+            }
+            Expr::Neg(inner) => {
+                self.compile(inner, slot, depth)?;
+                self.emit(Instr::Neg)?;
+            }
+            Expr::Not(inner) => {
+                self.compile(inner, slot, depth)?;
+                self.emit(Instr::Not)?;
+            }
+            Expr::Binary(op, l, r) => {
+                self.compile(l, slot, depth)?;
+                // `base ^ 2`, `base ^ -1`...: the exponent is a literal whole number.
+                let whole = match (op, &**r) {
+                    (Op::Pow, Expr::Number(n)) if n.fract() == 0.0 && n.abs() <= 8.0 => {
+                        Some(*n as i32)
+                    }
+                    _ => None,
+                };
+                if let Some(n) = whole {
+                    self.emit(Instr::PowInt(n))?;
+                } else {
+                    self.compile(r, slot, depth)?;
+                    self.emit(Instr::Bin(*op))?;
+                }
+            }
+            Expr::Call(name, args) => match lookup_func(name) {
+                Some(f) => {
+                    for a in args {
+                        self.compile(a, slot, depth)?;
+                    }
+                    self.emit(Instr::Call(f.apply, args.len()))?;
+                }
+                None => {
+                    self.emit(Instr::Const(f64::NAN))?;
+                }
+            },
+            Expr::User(name, arg) => match self.env.functions.get(name.as_str()) {
+                Some(body) if depth < MAX_CALL_DEPTH => {
+                    self.compile(arg, slot, depth)?;
+                    self.slots += 1;
+                    let inner = self.slots;
+                    self.emit(Instr::Store(inner))?;
+                    self.compile(body, inner, depth + 1)?;
+                }
+                _ => {
+                    self.emit(Instr::Const(f64::NAN))?;
+                }
+            },
+            Expr::If(branches, fallback) => {
+                let mut ends = Vec::new();
+                for (condition, value) in branches {
+                    self.compile(condition, slot, depth)?;
+                    let cond = self.emit(Instr::Cond { next: 0, end: 0 })?;
+                    self.compile(value, slot, depth)?;
+                    ends.push(self.emit(Instr::Jump(0))?);
+                    let next = self.code.len();
+                    ends.push(cond);
+                    if let Instr::Cond { next: n, .. } = &mut self.code[cond] {
+                        *n = next;
+                    }
+                }
+                match fallback {
+                    Some(f) => self.compile(f, slot, depth)?,
+                    None => {
+                        self.emit(Instr::Const(f64::NAN))?;
+                    }
+                }
+                let end = self.code.len();
+                for at in ends {
+                    match &mut self.code[at] {
+                        Instr::Jump(t) => *t = end,
+                        Instr::Cond { end: e, .. } => *e = end,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+impl Expr {
+    /// Compiles against `env` (its parameters and functions are baked in; `y` stays a runtime input).
+    /// `None` when the result would be unreasonably large; evaluate with [`Expr::eval_in`] then.
+    pub fn compile(&self, env: &Env) -> Option<Program> {
+        let mut c = Compiler {
+            env,
+            code: Vec::new(),
+            slots: 0,
+        };
+        c.compile(self, 0, 0)?;
+        Some(Program {
+            code: c.code,
+            slots: c.slots + 1,
+        })
+    }
+}
+
+impl Program {
+    /// Value at `x` (and `y` for equations); NaN where undefined.
+    pub fn eval(&self, x: f64, y: f64, scratch: &mut Scratch) -> f64 {
+        let Scratch { stack, slots } = scratch;
+        stack.clear();
+        slots.clear();
+        slots.resize(self.slots, f64::NAN);
+        slots[0] = x;
+        let b = |v: bool| if v { 1.0 } else { 0.0 };
+        let mut pc = 0;
+        while let Some(instr) = self.code.get(pc) {
+            pc += 1;
+            match *instr {
+                Instr::Const(v) => stack.push(v),
+                Instr::Load(i) => stack.push(slots[i]),
+                Instr::LoadY => stack.push(y),
+                Instr::Neg => {
+                    if let Some(v) = stack.last_mut() {
+                        *v = -*v;
+                    }
+                }
+                Instr::Not => {
+                    if let Some(v) = stack.last_mut() {
+                        *v = b(*v == 0.0);
+                    }
+                }
+                Instr::Bin(op) => {
+                    let r = stack.pop().unwrap_or(f64::NAN);
+                    let l = stack.pop().unwrap_or(f64::NAN);
+                    let close =
+                        |l: f64, r: f64| (l - r).abs() <= 1e-12 * l.abs().max(r.abs()).max(1.0);
+                    stack.push(match op {
+                        Op::Add => l + r,
+                        Op::Sub => l - r,
+                        Op::Mul => l * r,
+                        Op::Div => l / r,
+                        Op::Pow => pow(l, r),
+                        Op::Lt => b(l < r),
+                        Op::Gt => b(l > r),
+                        Op::Le => b(l <= r),
+                        Op::Ge => b(l >= r),
+                        Op::Eq => b(close(l, r)),
+                        Op::Ne => b(!close(l, r)),
+                        Op::And => b(l != 0.0 && r != 0.0),
+                        Op::Or => b(l != 0.0 || r != 0.0),
+                    });
+                }
+                Instr::PowInt(n) => {
+                    if let Some(v) = stack.last_mut() {
+                        *v = v.powi(n);
+                    }
+                }
+                Instr::Call(apply, n) => {
+                    let from = stack.len().saturating_sub(n);
+                    let v = apply(&stack[from..]);
+                    stack.truncate(from);
+                    stack.push(v);
+                }
+                Instr::Store(i) => slots[i] = stack.pop().unwrap_or(f64::NAN),
+                Instr::Cond { next, end } => {
+                    let c = stack.pop().unwrap_or(f64::NAN);
+                    if c.is_nan() {
+                        stack.push(f64::NAN);
+                        pc = end;
+                    } else if c == 0.0 {
+                        pc = next;
+                    }
+                }
+                Instr::Jump(t) => pc = t,
+            }
+        }
+        stack.pop().unwrap_or(f64::NAN)
+    }
+}
+
 /// Splits `left = right` at its single `=` (not part of `<=`, `>=`, `!=` or `==`).
 pub fn split_equation(source: &str) -> Option<(String, String)> {
     let chars: Vec<char> = source.chars().collect();
@@ -1934,5 +2178,67 @@ mod tests {
                 assert!(seen.insert(*name), "duplicate function name {name}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    use super::*;
+
+    /// A compiled program must agree with the tree walk, NaN for NaN, at every point.
+    #[test]
+    fn compiled_matches_tree_walk() {
+        let scope = Scope {
+            params: vec!["a".into(), "b".into()],
+            functions: vec!["f".into(), "g".into()],
+            allow_y: true,
+        };
+        let f = Expr::parse_in("x^2 + a", &scope).unwrap();
+        let g = Expr::parse_in("f(x) * 2 - f(x + 1)", &scope).unwrap();
+        let mut env = Env::default();
+        env.params.insert("a", 1.5);
+        env.params.insert("b", -2.0);
+        env.functions.insert("f", &f);
+        env.functions.insert("g", &g);
+        let sources = [
+            "sin(x) / x",
+            "a*x + b",
+            "g(x) + f(g(x))",
+            "f(f(f(x)))",
+            "if(x < 0, -x, x^2)",
+            "sqrt(x) + ln(x)",
+            "(-8)^(1/3) + x",
+            "max(x, a, b) - min(x, 2)",
+            "x != 1 && x >= -2 || !(x > 3)",
+            "x^2 - x^3 + x^-1 + 2^x + x^0 + (x - 1)^8",
+            "tan(x) + 1/(x - 1)",
+            "unknown_free + 1",
+        ];
+        let mut scratch = Scratch::default();
+        for source in sources {
+            let Ok(e) = Expr::parse_in(source, &scope) else {
+                continue;
+            };
+            let program = e.compile(&env).expect("small enough");
+            for i in -60..=60 {
+                let x = i as f64 * 0.37;
+                let (a, b) = (e.eval_in(x, &env), program.eval(x, 0.0, &mut scratch));
+                // `x^n` uses powi, which may differ from powf in the last bit.
+                let same = a == b
+                    || (a.is_nan() && b.is_nan())
+                    || (a - b).abs() <= 1e-12 * a.abs().max(1.0);
+                assert!(same, "{source} at {x}: tree {a} vs compiled {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn compiled_equation_uses_y() {
+        let scope = Scope::default();
+        let e = Expr::parse_equation("x^2 + y^2 = 4", &scope).unwrap();
+        let program = e.compile(&Env::default()).unwrap();
+        let mut scratch = Scratch::default();
+        assert_eq!(program.eval(2.0, 0.0, &mut scratch), 0.0);
+        assert_eq!(program.eval(1.0, 1.0, &mut scratch), -2.0);
     }
 }

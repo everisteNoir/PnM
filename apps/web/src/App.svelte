@@ -5,10 +5,13 @@
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
+  import { EXAMPLES, type Example } from './lib/examples';
+  import { startWordmark } from './lib/landing';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
+  import { noteFrame, takeSkipped, drawFull } from './lib/quality';
   import { readGeogebraXml, writeGgb } from './lib/ggb';
   import { pngFromSvg } from './lib/png';
   import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type ObjectStyle, type DashKind, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
@@ -142,6 +145,9 @@
   /** Where the camera is gliding to; the animation loop eases `view` toward it. */
   let viewTarget: CanvasView | null = null;
   let reveals = new Map<number, number>();
+  /** A spark of light runs once along an object when it is picked; the same object is not sparked again for a few seconds. */
+  let sweeps = new Map<number, number>();
+  const sweepLast = new Map<number, number>();
   let fades = new Map<number, Fade>();
   let ghosts: Ghost[] = [];
   let raf = 0;
@@ -161,6 +167,9 @@
   let view: CanvasView = { x: 0, y: 0, zoom: 1 };
   let showInspector = false;
   let ready = false;
+  /** The landing page: shows on every visit (not while benchmarking) until the origin is clicked. */
+  let landing = !(Number(new URLSearchParams(window.location.search).get('bench')) > 0);
+  let entering = false;
   let status = 'Loading geometry engine…';
   let filename = 'untitled.pnm.json';
   let engineError = '';
@@ -195,11 +204,13 @@
         await wasmModule.default();
         if (!active) return;
         engine = new wasmModule.PnmEngine();
+        if (import.meta.env.DEV) (window as unknown as { __pnmEngine?: PnmEngine }).__pnmEngine = engine; // for trying things from the console
         try {
           showGrid = window.localStorage.getItem('pnm-show-grid') !== 'false';
           showAxes = window.localStorage.getItem('pnm-show-axes') !== 'false';
           gridP = showGrid ? 1 : 0; // start in the saved state; only later toggles animate
           axesP = showAxes ? 1 : 0;
+          if (landing) { gridP = 0; axesP = 0; } // they spread out from the origin once it is entered
           gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
           objectSnap = window.localStorage.getItem('pnm-object-snap') !== 'false';
           const draft = window.localStorage.getItem('pnm-autosave');
@@ -214,7 +225,7 @@
           benchmarking = true;
           status = 'Running benchmark…';
           await new Promise((resolve) => setTimeout(resolve, 50));
-          status = runBenchmark(engine, canvas, benchCount, readPositions, readStraights);
+          status = runBenchmark(engine, canvas, benchCount, readPositions, readStraights, (id, x, y) => { engine?.move_point(id, x, y); refreshGeometry(); });
           refresh();
         }
         if (canvas) {
@@ -230,6 +241,7 @@
     const handleKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (landing) return; // the landing page only has the origin to click
       const key = event.key.toLowerCase();
       if (event.ctrlKey || event.metaKey) {
         if (key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
@@ -301,6 +313,7 @@
       observer?.disconnect();
       stopCosmos();
       cancelAnimationFrame(raf);
+      clearTimeout(settleTimer);
       clearTimeout(saveTimer);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
@@ -326,12 +339,22 @@
       conics = readConics(engine.conic_geometries());
       scheduleSave();
       readParameters();
-      spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length;
+      spaceItems = engine.space_item_count();
       trackHistory();
       redraw();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
+  }
+
+  /** The document as saved: while presenting, sliders the timeline is driving are written with the values they had before it started. */
+  function documentJson(): string {
+    if (!engine) return '';
+    if (!presenting || !baseParameters.length) return engine.to_json();
+    const current = parameters.map((p) => ({ ...p }));
+    const put = (list: ParameterInfo[]) => { for (const p of list) { try { engine!.set_parameter(p.name, p.value, p.min, p.max); } catch { /* removed meanwhile */ } } };
+    put(baseParameters);
+    try { return engine.to_json(); } finally { put(current); }
   }
 
   /** Autosave is debounced: serialising the whole construction on every drag event is wasteful. */
@@ -340,7 +363,7 @@
     if (benchmarking) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      try { if (engine) window.localStorage.setItem('pnm-autosave', engine.to_json()); } catch { /* Storage may be unavailable or full. */ }
+      try { if (engine) window.localStorage.setItem('pnm-autosave', documentJson()); } catch { /* Storage may be unavailable or full. */ }
     }, 350);
   }
 
@@ -577,7 +600,7 @@
       refreshGeometry();
       plane3d = planeItems();
       space3d?.sync(false);
-      spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length;
+      spaceItems = engine.space_item_count() + plane3d.length;
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
@@ -605,7 +628,7 @@
   function refreshSpace(): void {
     if (!engine) return;
     plane3d = planeItems();
-    spaceItems = (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length;
+    spaceItems = engine.space_item_count() + plane3d.length;
     space3d?.sync();
   }
 
@@ -718,7 +741,8 @@
   }
 
   // --- Presentation timeline (deterministic: the frame is a pure function of the time) ---
-  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'camera' | 'wait'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; caption?: string }
+  type Easing = 'smooth' | 'linear' | 'in' | 'out';
+  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'draw' | 'indicate' | 'camera' | 'orbit' | 'wait' | 'param'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; orbit?: { yaw: number; pitch: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing }
   let presenting = false;
   let playing = false;
   let timelineSteps: TimelineStep[] = [];
@@ -727,26 +751,42 @@
   let presentCaption = '';
   let timelineAlpha: Map<number, number> | null = null;
   let timelineHighlight: number[] = [];
+  let timelineDraw: Map<number, number> | null = null;
+  let timelineIndicate: Map<number, number> | null = null;
   let baseView: CanvasView = { x: 0, y: 0, zoom: 1 };
+  let baseOrbit = { yaw: 0.9, pitch: 0.45, zoom: 1 };
   let playStart = 0;
   let playHandle = 0;
 
   function syncTimeline(): void {
     if (!engine) return;
     try { engine.set_timeline(JSON.stringify(timelineSteps)); timelineSteps = JSON.parse(engine.timeline_json()); scheduleSave(); }
-    catch (error) { status = error instanceof Error ? error.message : String(error); }
+    catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+      // Show what the engine kept, not the rejected edit.
+      try { timelineSteps = JSON.parse(engine.timeline_json()); } catch { /* keep what is shown */ }
+    }
     presentTotal = timelineSteps.reduce((sum, step) => sum + step.duration_ms, 0);
     if (presenting) showFrame(Math.min(presentTime, presentTotal));
   }
 
   function addStep(action: TimelineStep['action']): void {
-    const step: TimelineStep = { action, duration_ms: action === 'camera' ? 1200 : action === 'wait' ? 800 : 700 };
+    const step: TimelineStep = { action, duration_ms: action === 'camera' ? 1200 : action === 'wait' ? 800 : action === 'draw' ? 1500 : action === 'indicate' ? 900 : 700 };
     if (action === 'camera') step.camera = { x: view.x, y: view.y, zoom: view.zoom };
-    if (action === 'show' || action === 'hide' || action === 'highlight') {
+    if (action === 'show' || action === 'hide' || action === 'highlight' || action === 'draw' || action === 'indicate') {
       if (selectedId === null) { status = 'Select an object first'; return; }
       step.targets = [selectedId];
     }
     timelineSteps = [...timelineSteps, step];
+    syncTimeline();
+  }
+
+  /** A 3D step: turn the view to where it is now, or spin once around from where the last orbit step (or the view) left it. */
+  function addOrbitStep(spin: boolean): void {
+    const last = [...timelineSteps].reverse().find((step) => step.action === 'orbit' && step.orbit)?.orbit;
+    const now = last ?? space3d?.getOrbit() ?? baseOrbit;
+    const orbit = spin ? { ...now, yaw: now.yaw + Math.PI * 2 } : space3d?.getOrbit() ?? now;
+    timelineSteps = [...timelineSteps, { action: 'orbit', orbit, easing: spin ? 'linear' : 'smooth', duration_ms: spin ? 6000 : 1500 }];
     syncTimeline();
   }
 
@@ -763,15 +803,53 @@
     syncTimeline();
   }
 
+  // A slider run from one value to another over time (the "animate a value" step).
+  let animName = '';
+  let animFrom = 0;
+  let animTo = 1;
+  let animSeconds = 2;
+  let animEasing: Easing = 'smooth';
+  $: if (parameters.length && !parameters.some((p) => p.name === animName)) { animName = parameters[0].name; animFrom = parameters[0].min; animTo = parameters[0].max; }
+
+  function addParamStep(): void {
+    if (!animName || !Number.isFinite(animFrom) || !Number.isFinite(animTo)) { status = 'Choose a slider and two numbers'; return; }
+    const step: TimelineStep = { action: 'param', param: animName, from: animFrom, to: animTo, easing: animEasing, duration_ms: Math.round(Math.min(60, Math.max(.05, animSeconds || 2)) * 1000) };
+    timelineSteps = [...timelineSteps, step];
+    syncTimeline();
+  }
+
+  function describeStep(step: TimelineStep): string {
+    if (step.action === 'param') return `${step.param}: ${step.from} → ${step.to} (${step.easing ?? 'smooth'})`;
+    if (step.action === 'orbit' && step.orbit) return `orbit: yaw ${Math.round(step.orbit.yaw * 180 / Math.PI)}°, pitch ${Math.round(step.orbit.pitch * 180 / Math.PI)}°, ×${step.orbit.zoom.toFixed(2)}`;
+    return `${step.action}${step.targets ? ` #${step.targets.join(', #')}` : ''}`;
+  }
+
+  /** The sliders as they were before presenting, so leaving the presentation puts them back. */
+  let baseParameters: ParameterInfo[] = [];
+
   function removeStep(index: number): void { timelineSteps = timelineSteps.filter((_, i) => i !== index); syncTimeline(); }
 
   function showFrame(time: number): void {
     if (!engine) return;
-    const frameData = JSON.parse(engine.timeline_frame(Math.round(time), baseView.x, baseView.y, baseView.zoom));
+    const frameData = JSON.parse(engine.timeline_frame(Math.round(time), baseView.x, baseView.y, baseView.zoom, baseOrbit.yaw, baseOrbit.pitch, baseOrbit.zoom));
     presentTime = frameData.time_ms;
     timelineAlpha = new Map(Object.entries(frameData.alpha as Record<string, number>).map(([id, a]) => [Number(id), a]));
-    timelineHighlight = frameData.highlight;
+    timelineDraw = new Map(Object.entries((frameData.draw ?? {}) as Record<string, number>).map(([id, k]) => [Number(id), k]));
+    timelineIndicate = new Map(Object.entries((frameData.indicate ?? {}) as Record<string, number>).map(([id, k]) => [Number(id), k]));
+    // An indicated object is also lit, so it takes the accent colour while it flashes.
+    timelineHighlight = [...frameData.highlight, ...timelineIndicate.keys()];
     presentCaption = frameData.caption ?? '';
+    const driven = Object.entries((frameData.params ?? {}) as Record<string, number>).filter(([name]) => parameters.some((p) => p.name === name));
+    if (driven.length) {
+      for (const [name, value] of driven) {
+        const p = parameters.find((q) => q.name === name)!;
+        try { engine.set_parameter(name, value, Math.min(p.min, value), Math.max(p.max, value)); } catch { /* a slider that no longer exists */ }
+      }
+      readParameters();
+      invalidateImplicit();
+      if (mode === '3d') space3d?.sync(false);
+    }
+    if (frameData.orbit && mode === '3d') space3d?.setOrbit(frameData.orbit.yaw, frameData.orbit.pitch, frameData.orbit.zoom);
     if (frameData.camera) { view = { ...frameData.camera }; viewTarget = null; }
     kick();
   }
@@ -779,6 +857,8 @@
   function startPresenting(): void {
     presenting = true;
     baseView = { ...view };
+    baseParameters = parameters.map((p) => ({ ...p }));
+    baseOrbit = space3d?.getOrbit() ?? baseOrbit;
     if (engine) timelineSteps = JSON.parse(engine.timeline_json());
     syncTimeline();
     showFrame(0);
@@ -790,9 +870,18 @@
     presenting = false;
     timelineAlpha = null;
     timelineHighlight = [];
+    timelineDraw = null;
+    timelineIndicate = null;
     presentCaption = '';
     view = { ...baseView };
     viewTarget = null;
+    if (mode === '3d') space3d?.setOrbit(baseOrbit.yaw, baseOrbit.pitch, baseOrbit.zoom);
+    if (engine && baseParameters.length) {
+      for (const p of baseParameters) { try { engine.set_parameter(p.name, p.value, p.min, p.max); } catch { /* removed meanwhile */ } }
+      readParameters();
+      invalidateImplicit();
+      if (mode === '3d') space3d?.sync(false);
+    }
     kick();
   }
 
@@ -899,7 +988,7 @@
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
-    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
   }
 
   /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
@@ -907,8 +996,16 @@
     if (!raf) raf = requestAnimationFrame(frame);
   }
 
+  /** After a stretch of reduced-quality frames, draws one complete frame once the motion has stopped. */
+  let settleTimer = 0;
+  function settleSoon(): void {
+    clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(() => drawFull(redraw), 180);
+  }
+
   function frame(now: number): void {
     raf = 0;
+    noteFrame(now);
     const dt = Math.min(48, lastFrame ? now - lastFrame : 16);
     lastFrame = now;
     let busy = false;
@@ -919,13 +1016,15 @@
       view = settled ? viewTarget : next;
       if (settled) viewTarget = null; else busy = true;
     }
-    const gridTarget = showGrid ? 1 : 0, axesTarget = showAxes ? 1 : 0, step = dt / 800;
+    const gridTarget = showGrid && !landing ? 1 : 0, axesTarget = showAxes && !landing ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
     if (pulses.length) busy = true;
     for (const [id, start] of reveals) if (now - start > REVEAL_MS) reveals.delete(id);
     if (reveals.size) busy = true;
+    for (const [id, start] of sweeps) if (now - start > SWEEP_MS) sweeps.delete(id);
+    if (sweeps.size) busy = true;
     for (const [id, start] of morphs) if (now - start > MORPH_MS) morphs.delete(id);
     if (morphs.size) busy = true;
     for (const [id, fade] of fades) if (now - fade.t0 > FADE_MS) fades.delete(id);
@@ -933,6 +1032,7 @@
     ghosts = ghosts.filter((ghost) => now - ghost.t0 < GHOST_MS);
     if (ghosts.length) busy = true;
     redraw();
+    if (takeSkipped()) settleSoon();
     if (busy) kick(); else lastFrame = 0;
   }
 
@@ -1060,6 +1160,18 @@
     return out;
   }
 
+  function startSweep(id: number | null): void {
+    if (id === null) return;
+    const object = snapshot.objects.find((o) => o.id === id);
+    if (!object || isPointObject(object)) return;
+    const now = performance.now();
+    if (now - (sweepLast.get(id) ?? -1e9) < 3000) return;
+    sweepLast.set(id, now);
+    sweeps.set(id, now);
+    kick();
+  }
+  $: startSweep(selectedId);
+
   function startReveal(id: number | null): void {
     if (id === null) return;
     reveals.set(id, performance.now());
@@ -1146,6 +1258,7 @@
     const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
     const changed = hit !== hoverId;
     hoverId = hit;
+    if (changed) startSweep(hit);
     if (anchorId !== null) { cursorWorld = position.world; kick(); } else if (changed) kick();
   }
 
@@ -1649,7 +1762,7 @@
   function saveProject(): void {
     if (!engine) return;
     try {
-      downloadFile(engine.to_json(), 'application/json;charset=utf-8', filename);
+      downloadFile(documentJson(), 'application/json;charset=utf-8', filename);
       status = `Saved ${filename}`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -1749,6 +1862,51 @@
     if (file) await openFile(file);
   }
 
+  /** After a whole document was replaced: reset the selection and show it in the view that has something to show. */
+  function finishOpen(): void {
+    selectedId = null;
+    resetPicks();
+    refresh();
+    fitView();
+    if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
+    else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; kick(); } else space3d?.reloaded(); }
+  }
+
+  function openExample(example: Example): void {
+    if (!engine) return;
+    try {
+      engine.reset();
+      example.build(engine);
+      importReport = null;
+      filename = `${example.id}.pnm.json`;
+      status = `Opened the example “${example.title}”`;
+      finishOpen();
+    } catch (error) {
+      status = `Could not build the example: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
+  /** What the landing page offers: the draft from last time if there is one, otherwise a blank canvas. */
+  $: draftObjects = snapshot.objects.length + spaceItems;
+
+  /** The title is drawn in light points; two lines on narrow screens. */
+  function title(node: HTMLCanvasElement) {
+    const mark = startWordmark(node, (width) => (width < 620 ? [[{ text: 'Punctum' }], [{ text: 'et ', accent: true }, { text: 'Motus' }]] : [[{ text: 'Punctum ' }, { text: 'et ', accent: true }, { text: 'Motus' }]]));
+    return { destroy: () => mark.stop() };
+  }
+
+  /** The origin was clicked: a ring spreads from it, the page lets go, and the grid and axes grow out from the same point. */
+  function enterCanvas(fresh = false): void {
+    if (!ready || entering) return;
+    entering = true;
+    if (fresh) newProject();
+    setTimeout(() => {
+      landing = false;
+      if (!fresh && draftObjects > 0) { fitView(); status = 'Restored your latest local draft'; }
+      kick();
+    }, 380);
+  }
+
   /** Opens a PnM project (.json) or imports a GeoGebra file (.ggb). */
   async function openFile(file: File): Promise<void> {
     if (!engine) return;
@@ -1771,12 +1929,7 @@
         filename = file.name.endsWith('.pnm.json') ? file.name : `${file.name.replace(/\.json$/i, '')}.pnm.json`;
         status = `Opened ${file.name}`;
       }
-      selectedId = null;
-      resetPicks();
-      refresh();
-      fitView();
-      if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
-      else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; kick(); } else space3d?.reloaded(); }
+      finishOpen();
     } catch (error) {
       status = `Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -1815,6 +1968,7 @@
   let groupMode: GroupMode = savedGroupMode();
   let collapsedGroups = new Set<string>();
   let functionDockHeight = 0;
+  let paramsHeight = 0;
   function setGroupMode(mode: GroupMode): void {
     groupMode = mode;
     try { window.localStorage.setItem('pnm-object-group', mode); } catch { /* Storage may be unavailable. */ }
@@ -1955,7 +2109,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:mode-3d={mode === '3d'}>
+<div class="app-shell" class:landing class:mode-3d={mode === '3d'} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" aria-hidden="true"></canvas>
@@ -1972,12 +2126,12 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid} axes={showAxes} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? (JSON.parse(engine.space_json()) as SpaceData).items.length + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid && !landing} axes={showAxes && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
     {/if}
-    {#if !ready}
+    {#if !ready && !landing}
       <div class="canvas-overlay" out:glide={{ y: 0, duration: 300 }}>
         {#if engineError}
           <strong>Geometry engine unavailable</strong>
@@ -2010,6 +2164,11 @@
           <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>
           <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
           <hr />
+          <p class="menu-label">Examples</p>
+          {#each EXAMPLES as example}
+            <button role="menuitem" onclick={() => { menuOpen = false; openExample(example); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>{example.title}<small>{example.kind}</small></button>
+          {/each}
+          <hr />
           {#if mode === '3d'}
             <button role="menuitemcheckbox" aria-checked={perspective3d} onclick={() => (perspective3d = !perspective3d)}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg>Perspective view<i class:on={perspective3d}></i></button>
             <button role="menuitemcheckbox" aria-checked={showHidden3d} onclick={() => (showHidden3d = !showHidden3d)}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg>Show hidden objects<i class:on={showHidden3d}></i></button>
@@ -2038,7 +2197,7 @@
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
-  <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px)` : null}>
+  <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px + var(--pm-mobile))` : null}>
     <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}>−</button>
     <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
     <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}>+</button>
@@ -2046,13 +2205,13 @@
     {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
     <button class:on={showGrid} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
-    {#if mode === '2d'}<button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>{/if}
     <button class:on={showAxes} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
+    <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
   </div>
 
 
   {#if parameters.length}
-    <aside class="params glass" aria-label="Parameters" transition:glide>
+    <aside class="params glass" aria-label="Parameters" bind:offsetHeight={paramsHeight} style:--fd-up={tool === 'function' ? `${functionDockHeight + 14}px` : null} transition:glide>
       {#each parameters as parameter (parameter.name)}
         <label>
           <b>{parameter.name}</b>
@@ -2100,24 +2259,82 @@
         <button class="pbtn" onclick={stopPresenting}>Exit</button>
       </header>
       <div class="steps">
-        <button class="pbtn" onclick={() => addStep('show')}>+ Show selected</button>
-        <button class="pbtn" onclick={() => addStep('hide')}>+ Hide selected</button>
-        <button class="pbtn" onclick={() => addStep('highlight')}>+ Highlight selected</button>
-        <button class="pbtn" onclick={() => addStep('camera')}>+ Camera here</button>
-        <button class="pbtn" onclick={addFocusStep}>+ Focus selected</button>
+        {#if mode === '2d'}
+          <button class="pbtn" onclick={() => addStep('show')}>+ Show selected</button>
+          <button class="pbtn" onclick={() => addStep('draw')}>+ Draw selected</button>
+          <button class="pbtn" onclick={() => addStep('indicate')}>+ Indicate selected</button>
+          <button class="pbtn" onclick={() => addStep('hide')}>+ Hide selected</button>
+          <button class="pbtn" onclick={() => addStep('highlight')}>+ Highlight selected</button>
+          <button class="pbtn" onclick={() => addStep('camera')}>+ Camera here</button>
+          <button class="pbtn" onclick={addFocusStep}>+ Focus selected</button>
+        {/if}
+        {#if mode === '3d'}
+          <button class="pbtn" onclick={() => addOrbitStep(false)}>+ Camera here</button>
+          <button class="pbtn" onclick={() => addOrbitStep(true)}>+ Spin 360°</button>
+        {/if}
         <button class="pbtn" onclick={() => addStep('wait')}>+ Pause</button>
       </div>
+      {#if parameters.length}
+        <div class="param-step" aria-label="Animate a slider">
+          <select bind:value={animName} onchange={() => { const p = parameters.find((q) => q.name === animName); if (p) { animFrom = p.min; animTo = p.max; } }} aria-label="Slider">
+            {#each parameters as p (p.name)}<option value={p.name}>{p.name}</option>{/each}
+          </select>
+          <input type="number" step="any" bind:value={animFrom} aria-label="From" />
+          <span>→</span>
+          <input type="number" step="any" bind:value={animTo} aria-label="To" />
+          <input type="number" min="0.05" max="60" step="0.5" bind:value={animSeconds} aria-label="Seconds" /><span>s</span>
+          <select bind:value={animEasing} aria-label="Easing">
+            <option value="smooth">smooth</option><option value="linear">linear</option><option value="in">ease in</option><option value="out">ease out</option>
+          </select>
+          <button class="pbtn" onclick={addParamStep}>+ Animate slider</button>
+        </div>
+      {/if}
       <ol>
         {#each timelineSteps as step, index}
           <li>
-            <span>{step.action}{step.targets ? ` #${step.targets.join(', #')}` : ''} · {step.duration_ms} ms</span>
+            <span>{describeStep(step)} · {step.duration_ms} ms</span>
             <input type="text" maxlength="200" placeholder="caption" bind:value={step.caption} onchange={syncTimeline} aria-label="Step caption" />
             <button class="pbtn" aria-label="Remove step" onclick={() => removeStep(index)}>✕</button>
+            <div class="step-edit">
+              <label>seconds <input type="number" min="0.05" max="60" step="0.1" value={step.duration_ms / 1000} onchange={(e) => { step.duration_ms = Math.round(Math.min(60, Math.max(.05, Number(e.currentTarget.value) || 1)) * 1000); syncTimeline(); }} aria-label="Step duration in seconds" /></label>
+              {#if step.action === 'param'}
+                <label>from <input type="number" step="any" bind:value={step.from} onchange={syncTimeline} aria-label="Start value" /></label>
+                <label>to <input type="number" step="any" bind:value={step.to} onchange={syncTimeline} aria-label="End value" /></label>
+              {/if}
+            </div>
           </li>
         {/each}
       </ol>
     </aside>
-    {#if presentCaption}<p class="caption" transition:glide={{ y: 0, duration: 220 }}>{presentCaption}</p>{/if}
+    {#if presentCaption}
+      <p class="caption" transition:glide={{ y: 0, duration: 220 }}>
+        <!-- The words write themselves in one after another; a new caption starts over. -->
+        {#key presentCaption}{#each presentCaption.split(' ') as word, index}<span class="word" style:--i={Math.min(index, 24)}>{word}</span>{' '}{/each}{/key}
+      </p>
+    {/if}
+  {/if}
+
+  {#if landing}
+    <section class="landing" class:entering aria-label="Welcome" out:glide={{ y: 0, duration: 700 }}>
+      <h1 class="visually-hidden">Punctum et Motus</h1>
+      <div class="axis axis-x" aria-hidden="true"></div>
+      <div class="axis axis-y" aria-hidden="true"></div>
+      <div class="landing-copy landing-top"><span>A geometry workspace</span></div>
+      <canvas class="landing-title" aria-hidden="true" use:title></canvas>
+      <button class="origin" onclick={() => enterCanvas()} disabled={!ready} aria-label={draftObjects > 0 ? 'Continue your canvas' : 'Begin a new canvas'}>
+        <span class="origin-dot"></span><i class="origin-label" aria-hidden="true">O</i>
+      </button>
+      <span class="burst" aria-hidden="true"></span>
+      <div class="landing-copy landing-hint">
+        <p>
+          {#if engineError}Geometry engine unavailable: {engineError}
+          {:else if !ready}Loading the geometry engine…
+          {:else if draftObjects > 0}Continue your canvas · {draftObjects} object{draftObjects === 1 ? '' : 's'}{/if}
+        </p>
+        {#if ready && draftObjects > 0}<button class="landing-new" onclick={() => enterCanvas(true)}>New canvas</button>{/if}
+      </div>
+      <p class="landing-copy landing-foot">Local-first · nothing leaves your device</p>
+    </section>
   {/if}
 
   {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
