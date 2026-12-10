@@ -196,6 +196,7 @@
         await wasmModule.default();
         if (!active) return;
         engine = new wasmModule.PnmEngine();
+        if (import.meta.env.DEV) (window as unknown as { __pnmEngine?: PnmEngine }).__pnmEngine = engine; // for trying things from the console
         try {
           showGrid = window.localStorage.getItem('pnm-show-grid') !== 'false';
           showAxes = window.localStorage.getItem('pnm-show-axes') !== 'false';

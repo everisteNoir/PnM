@@ -347,6 +347,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 
 /* ---- Touch and small screens ---- */
 html, body { overscroll-behavior: none; }
+/* No double-tap zoom anywhere (the canvases handle their own pinch and zoom); taps still react at once. */
+html, body { touch-action: manipulation; }
 .finish-chip { position: absolute; left: 50%; translate: -50% 0; bottom: 84px; z-index: 9; display: flex; gap: 6px; padding: 5px; border-radius: 999px; }
 .finish-chip button { min-height: 40px; padding: 0 18px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .08); font: inherit; font-size: 13px; }
 .finish-chip button:first-child:not(:last-child) { color: #000; background: #fff; }

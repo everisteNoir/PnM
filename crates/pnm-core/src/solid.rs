@@ -595,6 +595,41 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
     Ok(())
 }
 
+/// Fill opacity of a sphere's faces and of its grid lines (faint, like the ground grid).
+const SPHERE_FACE_OPACITY: f64 = 0.22;
+const SPHERE_GRID_OPACITY: f64 = 0.2;
+/// Faces around the equator and from pole to pole: 24 x 12, 15 degrees each, so the 30 degree grid lines run along face edges.
+const SPHERE_LONGITUDES: usize = 24;
+const SPHERE_LATITUDES: usize = 12;
+
+/// The faces of a sphere as a polyhedron: quads between the parallels, triangles at the poles.
+fn sphere_faces(center: Vec3, radius: f64) -> Vec<Vec<Vec3>> {
+    let at = |i: usize, j: usize| {
+        let phi = -std::f64::consts::FRAC_PI_2
+            + std::f64::consts::PI * i as f64 / SPHERE_LATITUDES as f64;
+        let theta =
+            std::f64::consts::TAU * (j % SPHERE_LONGITUDES) as f64 / SPHERE_LONGITUDES as f64;
+        center.add(Vec3::new(
+            radius * phi.cos() * theta.cos(),
+            radius * phi.cos() * theta.sin(),
+            radius * phi.sin(),
+        ))
+    };
+    let mut faces = Vec::with_capacity(SPHERE_LONGITUDES * SPHERE_LATITUDES);
+    for i in 0..SPHERE_LATITUDES {
+        for j in 0..SPHERE_LONGITUDES {
+            faces.push(if i == 0 {
+                vec![at(0, 0), at(1, j + 1), at(1, j)]
+            } else if i == SPHERE_LATITUDES - 1 {
+                vec![at(i, j), at(i, j + 1), at(i + 1, 0)]
+            } else {
+                vec![at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)]
+            });
+        }
+    }
+    faces
+}
+
 fn item(id: SolidId, solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
     Item {
         id: Some(id),
@@ -835,6 +870,16 @@ impl Construction {
                     }
                 }
                 Value::Sphere { center, radius } => {
+                    // The surface is a polyhedron of translucent faces (15 degree steps), like any other solid's
+                    // faces; the meridians and parallels on top are drawn faint, like a grid.
+                    for ring in sphere_faces(*center, *radius) {
+                        out.push(item(
+                            id,
+                            solid,
+                            ItemKind::Polygon { ring },
+                            SPHERE_FACE_OPACITY,
+                        ));
+                    }
                     let mut runs = Vec::new();
                     for k in -2..=2 {
                         let a = f64::from(k) * std::f64::consts::FRAC_PI_6;
@@ -853,7 +898,12 @@ impl Construction {
                             64,
                         ));
                     }
-                    out.push(item(id, solid, ItemKind::Polyline { runs }, 0.7));
+                    out.push(item(
+                        id,
+                        solid,
+                        ItemKind::Polyline { runs },
+                        SPHERE_GRID_OPACITY,
+                    ));
                 }
                 Value::Circle {
                     center,

@@ -129,3 +129,7 @@ The grid and axes cost about 2 ms on an empty scene and nothing measurable next 
 Even an empty 3D scene costs 18–26 ms rasterised: the ground grid draws about 60 lines, each with its own gradient, and the edge fade follows. The point glows, the label text and the line halos are the rest.
 
 What changed: the 3D viewer uses the same adaptive quality as 2D (`quality.ts`). When frames are slow it skips point glows, line halos and the edge fade, and draws the ground grid as one flat batch of lines, for the rest of that interaction, then draws one full frame 180 ms after it stops. While a point is dragged, `Space3D.svelte` no longer reads and parses the object definitions on every move (they cannot change during a drag), which halves that step. The label font is set once per frame instead of once per label. Painter's-order sorting and per-face z-ordering were not changed: they were not what the numbers pointed at.
+
+### Faces dimming what is behind them (3D)
+
+Points and lines are now compared with the translucent faces over them (`dimBehindFaces` in `viewer3d.ts`), with faces bucketed on a 48 px screen grid. In the 1,000-item scene (300 faces, 1,100 line/point vertices) the recorded orbit frame went from about 5 ms to about 12 ms; the rasterised frame moved within the machine's noise (the empty-scene line itself drifted from 18 to 29 ms between runs). A first version without the grid cost 25 ms recorded and was replaced. It is skipped while quality is reduced, and for scenes where faces times vertices exceeds 1.5 million.

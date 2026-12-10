@@ -6,6 +6,9 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- 3D: a sphere is now a polyhedron of translucent faces (24 x 12, 15 degrees each) like the faces of any other solid, with its meridians and parallels drawn faint like the ground grid instead of bright wire. Lines with a low opacity are now drawn that faint (the floor was 35%).
+- 3D: points and lines that lie behind a translucent face are dimmed by it, and a line that passes through a face is dimmed only where it is behind (faces were always drawn under every line and point, so depth was hard to read). It is skipped while a slow machine is moving.
+- Mobile: double-tapping no longer zooms the page (`touch-action: manipulation`, `maximum-scale=1`, and iOS gesture events blocked), so there is nothing to reload to undo.
 - 3D: the viewer uses the same adaptive quality as 2D (no point glows, line halos or edge fade, and a flat ground grid, while a slow machine is moving; an orbit frame in the benchmark takes about a third as long), and dragging a 3D point no longer re-reads the object definitions on every move.
 - Adaptive drawing quality: on a machine that cannot keep about 28 fps, the curve halo and the edge fade are skipped while panning, zooming or dragging and drawn again when you stop (a pan frame in the curve benchmark takes about half as long). Fast machines are unaffected.
 - Panning and hovering over function graphs and equation curves no longer resample them: samples are cached over a box slightly larger than the screen (pan about 15x faster in the curve benchmark). Curve halos use one wide stroke instead of two.
