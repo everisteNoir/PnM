@@ -2114,7 +2114,7 @@
     {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
     <button class:on={showGrid} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
-    {#if mode === '2d'}<button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>{/if}
+    <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
     <button class:on={showAxes} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
   </div>
 
@@ -2168,11 +2168,13 @@
         <button class="pbtn" onclick={stopPresenting}>Exit</button>
       </header>
       <div class="steps">
-        <button class="pbtn" onclick={() => addStep('show')}>+ Show selected</button>
-        <button class="pbtn" onclick={() => addStep('hide')}>+ Hide selected</button>
-        <button class="pbtn" onclick={() => addStep('highlight')}>+ Highlight selected</button>
-        <button class="pbtn" onclick={() => addStep('camera')}>+ Camera here</button>
-        <button class="pbtn" onclick={addFocusStep}>+ Focus selected</button>
+        {#if mode === '2d'}
+          <button class="pbtn" onclick={() => addStep('show')}>+ Show selected</button>
+          <button class="pbtn" onclick={() => addStep('hide')}>+ Hide selected</button>
+          <button class="pbtn" onclick={() => addStep('highlight')}>+ Highlight selected</button>
+          <button class="pbtn" onclick={() => addStep('camera')}>+ Camera here</button>
+          <button class="pbtn" onclick={addFocusStep}>+ Focus selected</button>
+        {/if}
         <button class="pbtn" onclick={() => addStep('wait')}>+ Pause</button>
       </div>
       {#if parameters.length}
