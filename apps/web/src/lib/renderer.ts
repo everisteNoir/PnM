@@ -1,4 +1,5 @@
 import { fadeEdges } from './edgeFade';
+import { lowQuality } from './quality';
 import { isPointObject, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
@@ -421,7 +422,7 @@ export function drawConstruction(
 
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
-  fadeEdges(context, width, height);
+  if (!lowQuality()) fadeEdges(context, width, height);
 }
 
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
@@ -597,9 +598,11 @@ function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, styl
   context.setLineDash(pattern);
   // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.
   // One halo pass instead of two: a wide stroke is the most expensive thing drawn per frame.
-  context.strokeStyle = `rgba(${rgb},${emphasised ? .13 : .08})`;
-  context.lineWidth = core * (emphasised ? 4.4 : 4.2);
-  context.stroke();
+  if (!lowQuality()) {
+    context.strokeStyle = `rgba(${rgb},${emphasised ? .13 : .08})`;
+    context.lineWidth = core * (emphasised ? 4.4 : 4.2);
+    context.stroke();
+  }
   context.strokeStyle = `rgba(${rgb},${emphasised ? 1 : .9})`;
   context.lineWidth = core;
   context.stroke();

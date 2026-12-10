@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- Adaptive drawing quality: on a machine that cannot keep about 28 fps, the curve halo and the edge fade are skipped while panning, zooming or dragging and drawn again when you stop (a pan frame in the curve benchmark takes about half as long). Fast machines are unaffected.
 - Panning and hovering over function graphs and equation curves no longer resample them: samples are cached over a box slightly larger than the screen (pan about 15x faster in the curve benchmark). Curve halos use one wide stroke instead of two.
 - Function graphs and equation curves are evaluated through a compiled stack program (`Expr::compile`) instead of walking the expression tree for every sample; values are identical, and zooming a curve-heavy scene is about 25% faster.
 - 3D: dragging a point and refreshing the object count no longer serialise the whole scene to JSON (`space_item_count`, `space_point`).

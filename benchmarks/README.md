@@ -94,3 +94,9 @@ Zoom improved by about a quarter, not more: what remains is probably drawing (th
 A pan frame with samples cached costs 2 ms to record but 72–99 ms rasterised, so the cost of a frame is mostly the canvas rasterising the strokes. Skipping the halo pass alone saved about a third of it, the edge fade about 8 ms; the rest is the core strokes of 25 curves.
 
 Integer powers (`x^2`, `y^-1`) now compile to `powi`, which took the equation sampling from 18 to 15 ms. Cutting the 27,000 evaluations per equation needs adaptive (quadtree) sampling, which can miss a loop smaller than a coarse cell, so it is not done yet.
+
+### Adaptive quality
+
+`apps/web/src/lib/quality.ts` watches the gap between animation frames (rasterisation cost shows up there, not in our drawing code). When the smoothed gap exceeds 36 ms (below roughly 28 fps) it skips the curve halo and the edge fade for the rest of that interaction, and draws one full-quality frame 180 ms after the motion stops. A new interaction starts at full quality, so a fast machine never drops.
+
+Same curve scene, pan, rasterised, one run each: 75 ms full quality, 37 ms reduced (halo and edge fade skipped). The state logic was checked by feeding it frame gaps; the real frame loop could not be timed because this pane throttles `requestAnimationFrame` to about 2 fps, so the end-to-end frame rate with the feature on is not yet measured.

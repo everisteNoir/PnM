@@ -9,6 +9,7 @@
   import { startCosmos } from './lib/cosmos';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
+  import { noteFrame, takeSkipped, drawFull } from './lib/quality';
   import { readGeogebraXml, writeGgb } from './lib/ggb';
   import { pngFromSvg } from './lib/png';
   import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type ObjectStyle, type DashKind, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
@@ -301,6 +302,7 @@
       observer?.disconnect();
       stopCosmos();
       cancelAnimationFrame(raf);
+      clearTimeout(settleTimer);
       clearTimeout(saveTimer);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
@@ -907,8 +909,16 @@
     if (!raf) raf = requestAnimationFrame(frame);
   }
 
+  /** After a stretch of reduced-quality frames, draws one complete frame once the motion has stopped. */
+  let settleTimer = 0;
+  function settleSoon(): void {
+    clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(() => drawFull(redraw), 180);
+  }
+
   function frame(now: number): void {
     raf = 0;
+    noteFrame(now);
     const dt = Math.min(48, lastFrame ? now - lastFrame : 16);
     lastFrame = now;
     let busy = false;
@@ -933,6 +943,7 @@
     ghosts = ghosts.filter((ghost) => now - ghost.t0 < GHOST_MS);
     if (ghosts.length) busy = true;
     redraw();
+    if (takeSkipped()) settleSoon();
     if (busy) kick(); else lastFrame = 0;
   }
 
