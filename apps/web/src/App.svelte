@@ -748,7 +748,11 @@
   function syncTimeline(): void {
     if (!engine) return;
     try { engine.set_timeline(JSON.stringify(timelineSteps)); timelineSteps = JSON.parse(engine.timeline_json()); scheduleSave(); }
-    catch (error) { status = error instanceof Error ? error.message : String(error); }
+    catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+      // Show what the engine kept, not the rejected edit.
+      try { timelineSteps = JSON.parse(engine.timeline_json()); } catch { /* keep what is shown */ }
+    }
     presentTotal = timelineSteps.reduce((sum, step) => sum + step.duration_ms, 0);
     if (presenting) showFrame(Math.min(presentTime, presentTotal));
   }
@@ -2192,6 +2196,13 @@
             <span>{describeStep(step)} · {step.duration_ms} ms</span>
             <input type="text" maxlength="200" placeholder="caption" bind:value={step.caption} onchange={syncTimeline} aria-label="Step caption" />
             <button class="pbtn" aria-label="Remove step" onclick={() => removeStep(index)}>✕</button>
+            <div class="step-edit">
+              <label>seconds <input type="number" min="0.05" max="60" step="0.1" value={step.duration_ms / 1000} onchange={(e) => { step.duration_ms = Math.round(Math.min(60, Math.max(.05, Number(e.currentTarget.value) || 1)) * 1000); syncTimeline(); }} aria-label="Step duration in seconds" /></label>
+              {#if step.action === 'param'}
+                <label>from <input type="number" step="any" bind:value={step.from} onchange={syncTimeline} aria-label="Start value" /></label>
+                <label>to <input type="number" step="any" bind:value={step.to} onchange={syncTimeline} aria-label="End value" /></label>
+              {/if}
+            </div>
           </li>
         {/each}
       </ol>

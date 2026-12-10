@@ -289,6 +289,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .present .param-step { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; }
 .present .param-step input[type=number] { width: 56px; color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 6px; font: inherit; }
 .present .param-step select { color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 4px; font: inherit; }
+.present .step-edit { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; opacity: .8; }
+.present .step-edit input { width: 58px; color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 6px; font: inherit; }
 .present ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .present li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: center; font-size: 12px; opacity: .9; }
 .present li input { min-width: 0; }
