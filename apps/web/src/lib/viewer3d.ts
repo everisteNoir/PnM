@@ -12,6 +12,8 @@ export type SpaceItem = {
   hidden?: boolean;
   color?: string;
   opacity: number;
+  /** 0 is always drawn; a finer layer (1, 2) only when the object is large on screen. */
+  detail?: number;
   kind:
     | { type: 'point'; data: { position: Vec3 } }
     | { type: 'polyline'; data: { runs: Vec3[][] } }
@@ -31,6 +33,8 @@ export interface PointerHandler {
 }
 
 const BORN_MS = 750;
+/** On-screen radius (px) from which each finer grid layer of a sphere fades in; it is fully in 30% further. */
+const DETAIL_FROM = [0, 110, 240];
 const DIE_MS = 480;
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
@@ -425,6 +429,8 @@ export class Viewer3D {
       }
       for (const [id, count] of pieces) if (count < 4) parts.delete(id);
     }
+    // How large each solid with finer layers is on screen, taken from its base layer (which comes first).
+    const reach = new Map<number, { x0: number; x1: number; y0: number; y1: number }>();
     const swell = (id: number | undefined, born: number, fade: number) => {
       const g = id === undefined || (born >= 1 && fade >= 1) ? undefined : parts.get(id);
       if (!g || !g.n) return null;
@@ -444,15 +450,29 @@ export class Viewer3D {
         if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
       } else if (k.type === 'polyline') {
         const sw = swell(item.id, t, fade);
-        const shown = sw ? sw.shown : fade;
         const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
+        let showing = 1;
+        if (item.id !== undefined) {
+          if (!item.detail) {
+            const box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+            for (const run of k.data.runs) for (const v of run) { const p = this.project(v); if (p) { box.x0 = Math.min(box.x0, p.x); box.x1 = Math.max(box.x1, p.x); box.y0 = Math.min(box.y0, p.y); box.y1 = Math.max(box.y1, p.y); } }
+            reach.set(item.id, box);
+          } else {
+            const box = reach.get(item.id);
+            const radius = box ? Math.max(box.x1 - box.x0, box.y1 - box.y0) / 2 : 0;
+            const from = DETAIL_FROM[Math.min(item.detail, DETAIL_FROM.length - 1)];
+            showing = Math.min(1, Math.max(0, (radius - from) / (from * 0.3)));
+            if (showing <= 0) continue;
+          }
+        }
+        const shown = (sw ? sw.shown : fade) * showing;
         const place = (v: Vec3): Screen | null => this.project(sw ? sw.map(v) : v);
         for (const run of k.data.runs) {
           if (run.length === 2) {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
             if (!cut) continue;
-            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade, id: item.id, color: item.color, opacity: item.opacity, thin });
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: item.color, opacity: item.opacity, thin });
             continue;
           }
           const pts = run.map(place);
