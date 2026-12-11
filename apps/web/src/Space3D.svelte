@@ -11,6 +11,10 @@
   export let onstatus: (text: string) => void = () => {};
   export let onchange: () => void = () => {};
   /** View switches owned by the shared bars in App. */
+  /** Numbers typed next to the dock for the tools that need one (rotation angle, scale factor, sphere radius). */
+  export let angle = 90;
+  export let factor = 2;
+  export let radius = 2;
   export let perspective = true;
   export let showHidden = false;
   export let technical = true;
@@ -24,8 +28,8 @@
   export let onplanedone: (id: number) => void = () => {};
   export let onzoom: (zoom: number) => void = () => {};
 
-  type Cat = 'point' | 'straight' | 'plane' | 'sphere';
-  interface Tool { id: string; label: string; title: string; picks: Cat[]; hints: string[]; variable?: boolean; build: (ids: number[]) => object[]; }
+  type Cat = 'point' | 'straight' | 'plane' | 'sphere' | 'any';
+  interface Tool { id: string; label: string; title: string; picks: Cat[]; hints: string[]; variable?: boolean; param?: 'angle' | 'factor' | 'radius'; build: (ids: number[], param: number) => object[]; }
 
   const kind = (type: string, data: object) => ({ type, data });
   const TOOLS: Tool[] = [
@@ -46,13 +50,24 @@
     { id: 'pyramid', label: 'Pyramid', title: 'Pyramid: base points, Enter, then the apex', picks: ['point'], variable: true, hints: ['Choose the base points, then press Enter (the next point is the apex)'], build: (ids) => [kind('pyramid', { base: ids.slice(0, -1), apex: ids[ids.length - 1] })] },
     { id: 'prism', label: 'Prism', title: 'Prism: base points, Enter, then the top of the first vertex', picks: ['point'], variable: true, hints: ['Choose the base points, then press Enter (the next point is the first vertex moved up)'], build: (ids) => [kind('prism', { base: ids.slice(0, -1), top: ids[ids.length - 1] })] },
     { id: 'cube', label: 'Cube', title: 'Cube on an edge, standing on the side of the third point', picks: ['point', 'point', 'point'], hints: ['Choose one end of an edge', 'choose the other end', 'choose a point on the side where the base lies'], build: ([a, b, c]) => [kind('cube', { a, b, c })] },
+    { id: 'bisector_plane', label: 'Bisector plane', title: 'Plane through the middle of a segment, perpendicular to it', picks: ['point', 'point'], hints: ['Choose one end of the segment', 'choose the other end'], build: ([a, b]) => [kind('bisector_plane', { a, b })] },
+    { id: 'angle_bisector', label: 'Angle bisector', title: 'Line splitting an angle', picks: ['point', 'point', 'point'], hints: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side'], build: ([a, vertex, b]) => [kind('angle_bisector', { a, vertex, b })] },
+    { id: 'reflect', label: 'Reflect', title: 'Mirror image of a point in a plane', picks: ['point', 'plane'], hints: ['Choose the point to reflect', 'choose the mirror plane'], build: ([point, plane]) => [kind('reflect', { point, plane })] },
+    { id: 'rotate', label: 'Rotate', title: 'Turn a point about a line', picks: ['point', 'straight'], param: 'angle', hints: ['Choose the point to rotate', 'choose the axis (a line, segment or ray)'], build: ([point, axis], degrees) => [kind('rotate', { point, axis, degrees })] },
+    { id: 'translate', label: 'Translate', title: 'Move a point by the vector between two points', picks: ['point', 'point', 'point'], hints: ['Choose the point to move', 'choose the start of the vector', 'choose the end of the vector'], build: ([point, from, to]) => [kind('translate', { point, from, to })] },
+    { id: 'dilate', label: 'Dilate', title: 'Scale a point about a centre', picks: ['point', 'point'], param: 'factor', hints: ['Choose the point to scale', 'choose the centre'], build: ([point, center], factor) => [kind('dilate', { point, center, factor })] },
+    { id: 'sphere_radius', label: 'Sphere with radius', title: 'Sphere from its centre and a radius', picks: ['point'], param: 'radius', hints: ['Choose the centre'], build: ([center], radius) => [kind('sphere_radius', { center, radius })] },
+    { id: 'measure_distance', label: 'Distance', title: 'Distance between two points', picks: ['point', 'point'], hints: ['Choose the first point', 'choose the second point'], build: (targets) => [kind('measure', { quantity: 'distance', targets })] },
+    { id: 'measure_angle', label: 'Angle', title: 'Angle between three points, at the middle one', picks: ['point', 'point', 'point'], hints: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side'], build: (targets) => [kind('measure', { quantity: 'angle', targets })] },
+    ...(['length', 'perimeter', 'area', 'volume', 'radius'] as const).map((quantity): Tool => ({ id: `measure_${quantity}`, label: quantity[0].toUpperCase() + quantity.slice(1), title: `Measure the ${quantity} of a segment, circle, polygon or solid`, picks: ['any'], hints: [`Choose what to measure the ${quantity} of`], build: (targets) => [kind('measure', { quantity, targets })] })),
     { id: 'intersect', label: 'Intersect', title: 'Intersection of two objects', picks: [], hints: ['Choose the first object', 'choose the second object'], build: () => [] },
   ];
 
   const CATEGORY: Record<string, Cat | 'shape' | 'circle'> = {
     point: 'point', midpoint: 'point', line_plane: 'point', line_sphere: 'point',
     segment: 'straight', line: 'straight', ray: 'straight', parallel_line: 'straight', perp_line: 'straight', plane_plane: 'straight',
-    plane: 'plane', perp_plane: 'plane', parallel_plane: 'plane',
+    plane: 'plane', perp_plane: 'plane', parallel_plane: 'plane', bisector_plane: 'plane',
+    angle_bisector: 'straight', reflect: 'point', rotate: 'point', translate: 'point', dilate: 'point',
     sphere: 'sphere', sphere_radius: 'sphere', circle: 'circle', plane_sphere: 'circle',
     polygon: 'shape', pyramid: 'shape', prism: 'shape', cube: 'shape',
   };
@@ -149,6 +164,8 @@
     select: 'select', point: 'point', midpoint: 'midpoint', intersection: 'intersect', line: 'line', segment: 'segment', ray: 'ray',
     perpendicular: 'perp_line', parallel: 'parallel_line', circle: 'sphere', circle_three: 'circle', polygon: 'polygon',
     plane: 'plane', perp_plane: 'perp_plane', parallel_plane: 'parallel_plane', cube: 'cube', pyramid: 'pyramid', prism: 'prism',
+    perpendicular_bisector: 'bisector_plane', angle_bisector: 'angle_bisector', reflect: 'reflect', rotate: 'rotate', translate: 'translate', dilate: 'dilate', circle_radius: 'sphere_radius',
+    measure_distance: 'measure_distance', angle: 'measure_angle', measure_length: 'measure_length', measure_perimeter: 'measure_perimeter', measure_area: 'measure_area', measure_volume: 'measure_volume', measure_radius: 'measure_radius',
   };
 
   /** Called by the dock; returns the prompt to show. */
@@ -181,6 +198,7 @@
     return engine.add_solid_point(round(world.x), round(world.y), workZ);
   }
 
+  const paramOf = (t: Tool) => (t.param === 'angle' ? angle : t.param === 'factor' ? factor : t.param === 'radius' ? radius : 0);
   const round = (v: number) => Math.round(v * 100) / 100;
 
   function onClick(x: number, y: number): void {
@@ -197,12 +215,13 @@
       const want = t.picks[picked.length];
       let id: number | null;
       if (want === 'point') id = pointAt(x, y);
-      else { id = hit(x, y); if (id !== null && categoryOf(id) !== want) id = null; }
-      if (id === null) { say(`Choose ${want === 'straight' ? 'a line, segment or ray' : `a ${want}`}`); return; }
+      else { id = hit(x, y); if (id !== null && want !== 'any' && categoryOf(id) !== want) id = null; }
+      if (id !== null && want === 'any' && kinds.get(id) === 'measure') id = null;
+      if (id === null) { say(want === 'any' ? 'Choose a segment, circle, polygon, sphere or solid' : `Choose ${want === 'straight' ? 'a line, segment or ray' : `a ${want}`}`); return; }
       picked = [...picked, id];
       viewer.setSelected(id);
       if (picked.length < t.picks.length) { sync(); say(t.hints[picked.length]); return; }
-      const made = t.build(picked).map((k) => engine!.add_solid(JSON.stringify(k)));
+      const made = t.build(picked, paramOf(t)).map((k) => engine!.add_solid(JSON.stringify(k)));
       picked = [];
       selected = made[made.length - 1];
       changed(`Created ${t.label.toLowerCase()} #${selected}`);
@@ -238,7 +257,7 @@
         say(t.id === 'pyramid' ? 'Now choose the apex' : 'Now choose where the first vertex moves to');
         return;
       }
-      const made = t.build(picked).map((k) => engine!.add_solid(JSON.stringify(k)));
+      const made = t.build(picked, paramOf(t)).map((k) => engine!.add_solid(JSON.stringify(k)));
       selected = made[made.length - 1];
       changed(`Created ${t.label.toLowerCase()} #${selected}`);
     } catch (error) { fail(error); sync(); }

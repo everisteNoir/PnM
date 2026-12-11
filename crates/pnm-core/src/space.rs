@@ -79,6 +79,10 @@ pub enum ItemKind {
     Polygon {
         ring: Vec<Vec3>,
     },
+    /// Text standing at a place in space (a measurement); the text is the item's `label`.
+    Label {
+        position: Vec3,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,7 +177,9 @@ impl Space {
         let mut far = 0.0f64;
         for item in &self.items {
             match &item.kind {
-                ItemKind::Point { position } => far = far.max(position.length()),
+                ItemKind::Point { position } | ItemKind::Label { position } => {
+                    far = far.max(position.length())
+                }
                 ItemKind::Polyline { runs } => runs
                     .iter()
                     .flatten()
@@ -235,6 +241,14 @@ impl Space {
                         ));
                     }
                 }
+                ItemKind::Label { position } => {
+                    if let (Some((x, y)), Some(text)) = (at(*position), &item.label) {
+                        let text = text.replace('&', "&amp;").replace('<', "&lt;");
+                        out.push_str(&format!(
+                            "<text x=\"{x:.2}\" y=\"{y:.2}\" font-family=\"sans-serif\" font-size=\"12\" text-anchor=\"middle\" fill=\"{ink}\">{text}</text>\n"
+                        ));
+                    }
+                }
             }
         }
         out.push_str("</svg>\n");
@@ -290,7 +304,7 @@ impl Item {
             return Err(GeometryError::InvalidProject("3D label is invalid".into()));
         }
         let points_ok = match &self.kind {
-            ItemKind::Point { position } => position.is_valid(),
+            ItemKind::Point { position } | ItemKind::Label { position } => position.is_valid(),
             ItemKind::Polyline { runs } => {
                 runs.iter().map(Vec::len).sum::<usize>() <= MAX_RUN_POINTS
                     && runs.iter().flatten().all(|p| p.is_valid())

@@ -16,6 +16,7 @@ export type SpaceItem = {
   detail?: number;
   kind:
     | { type: 'point'; data: { position: Vec3 } }
+    | { type: 'label'; data: { position: Vec3 } }
     | { type: 'polyline'; data: { runs: Vec3[][] } }
     | { type: 'polygon'; data: { ring: Vec3[] } };
 };
@@ -23,7 +24,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -160,7 +161,7 @@ export class Viewer3D {
       }
       if (item.hidden) continue;
       // Lines and planes reach far beyond the points; fit to the points and finite shapes only.
-      if (item.kind.type === 'point') see(item.kind.data.position);
+      if (item.kind.type === 'point' || item.kind.type === 'label') see(item.kind.data.position);
       else if (item.kind.type === 'polygon') item.kind.data.ring.forEach(see);
       else if (item.id === undefined) item.kind.data.runs.forEach((run) => run.forEach(see));
     }
@@ -290,6 +291,7 @@ export class Viewer3D {
       const color = ink(d.color);
       if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${color}" stroke-opacity=".5"/>`);
       else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity)}"/>`);
+      else if (d.textOnly) body.push(`<text x="${d.pts[0].x.toFixed(1)}" y="${d.pts[0].y.toFixed(1)}" font-size="12" text-anchor="middle" fill="${color}">${(d.label ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
     }, false);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
@@ -452,9 +454,9 @@ export class Viewer3D {
       let t = 1;
       if (animated && item.id !== undefined && this.born.has(item.id)) t = smooth(Math.min(1, (now - this.born.get(item.id)!) / BORN_MS));
       const k = item.kind;
-      if (k.type === 'point') {
+      if (k.type === 'point' || k.type === 'label') {
         const p = this.project(k.data.position);
-        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
+        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
       } else if (k.type === 'polyline') {
         const sw = swell(item.id, t, fade);
         const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
@@ -757,6 +759,15 @@ export class Viewer3D {
         if (d.dashed) { ctx.setLineDash([]); ctx.lineDashOffset = 0; }
       } else {
         const p = d.pts[0];
+        if (d.textOnly) {
+          // A measurement: only its number, standing where the engine put it.
+          ctx.globalAlpha = d.fade;
+          ctx.fillStyle = `rgba(${rgb},${.95 * Math.min(1, d.opacity)})`;
+          ctx.textAlign = 'center';
+          ctx.fillText(d.label ?? '', p.x, p.y);
+          ctx.textAlign = 'start';
+          return;
+        }
         const size = lit ? 48 : 32;
         ctx.globalAlpha = d.fade * Math.min(1, Math.max(0, d.opacity));
         // A cached sprite is cheap, so a point keeps its glow unless the scene is crowded and the machine slow.

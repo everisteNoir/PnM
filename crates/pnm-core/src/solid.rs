@@ -119,7 +119,70 @@ pub enum SolidKind {
         plane: SolidId,
         sphere: SolidId,
     },
+    /// The plane through the middle of `a`-`b`, perpendicular to it (the points equally far from both).
+    BisectorPlane {
+        a: SolidId,
+        b: SolidId,
+    },
+    /// The line through `vertex` that splits the angle `a`-`vertex`-`b` (undefined for a straight angle,
+    /// which has a whole plane of bisecting directions).
+    AngleBisector {
+        a: SolidId,
+        vertex: SolidId,
+        b: SolidId,
+    },
+    /// Mirror image of `point` in `plane`.
+    Reflect {
+        point: SolidId,
+        plane: SolidId,
+    },
+    /// `point` turned by `degrees` about the straight object `axis` (anticlockwise seen from the end
+    /// the axis points to).
+    Rotate {
+        point: SolidId,
+        axis: SolidId,
+        degrees: f64,
+    },
+    /// `point` moved by the vector `from` -> `to`.
+    Translate {
+        point: SolidId,
+        from: SolidId,
+        to: SolidId,
+    },
+    /// `point` scaled by `factor` about `center`.
+    Dilate {
+        point: SolidId,
+        center: SolidId,
+        factor: f64,
+    },
+    /// A measured length, angle, area or volume, shown as a label in space.
+    Measure {
+        quantity: SolidQuantity,
+        targets: Vec<SolidId>,
+    },
 }
+
+/// What a 3D measurement measures, and the objects it needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SolidQuantity {
+    /// Between two points.
+    Distance,
+    /// Of a segment, or the circumference of a circle.
+    Length,
+    /// At the middle one of three points, in degrees.
+    Angle,
+    /// Of a polygon, a circle, a sphere or the faces of a solid.
+    Area,
+    Perimeter,
+    /// Of a sphere, cube, pyramid or prism.
+    Volume,
+    /// Of a sphere or circle.
+    Radius,
+}
+
+/// Largest rotation angle or scale factor accepted.
+const MAX_TRANSFORM_PARAMETER: f64 = 1_000_000.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -143,6 +206,8 @@ enum Cat {
     Straight,
     Plane,
     Sphere,
+    /// Anything that has a value (a measurement looks at shapes and circles too).
+    Any,
 }
 
 impl SolidKind {
@@ -153,14 +218,21 @@ impl SolidKind {
             | Midpoint { .. }
             | ExprPoint { .. }
             | LinePlane { .. }
-            | LineSphere { .. } => Some(Cat::Point),
+            | LineSphere { .. }
+            | Reflect { .. }
+            | Rotate { .. }
+            | Translate { .. }
+            | Dilate { .. } => Some(Cat::Point),
             Segment { .. }
             | Line { .. }
             | Ray { .. }
             | ParallelLine { .. }
             | PerpLine { .. }
-            | PlanePlane { .. } => Some(Cat::Straight),
-            Plane { .. } | PerpPlane { .. } | ParallelPlane { .. } => Some(Cat::Plane),
+            | PlanePlane { .. }
+            | AngleBisector { .. } => Some(Cat::Straight),
+            Plane { .. } | PerpPlane { .. } | ParallelPlane { .. } | BisectorPlane { .. } => {
+                Some(Cat::Plane)
+            }
             Sphere { .. } | SphereRadius { .. } => Some(Cat::Sphere),
             _ => None,
         }
@@ -201,6 +273,19 @@ impl SolidKind {
             PlanePlane { a, b } => vec![(*a, Cat::Plane), (*b, Cat::Plane)],
             LineSphere { line, sphere, .. } => vec![(*line, Cat::Straight), (*sphere, Cat::Sphere)],
             PlaneSphere { plane, sphere } => vec![(*plane, Cat::Plane), (*sphere, Cat::Sphere)],
+            BisectorPlane { a, b } => vec![(*a, p), (*b, p)],
+            AngleBisector { a, vertex, b } => vec![(*a, p), (*vertex, p), (*b, p)],
+            Reflect { point, plane } => vec![(*point, p), (*plane, Cat::Plane)],
+            Rotate { point, axis, .. } => vec![(*point, p), (*axis, Cat::Straight)],
+            Translate { point, from, to } => vec![(*point, p), (*from, p), (*to, p)],
+            Dilate { point, center, .. } => vec![(*point, p), (*center, p)],
+            Measure { quantity, targets } => {
+                let want = match quantity {
+                    SolidQuantity::Distance | SolidQuantity::Angle => p,
+                    _ => Cat::Any,
+                };
+                targets.iter().map(|t| (*t, want)).collect()
+            }
         }
     }
 }
@@ -232,6 +317,14 @@ enum Value {
     Shape {
         faces: Vec<Vec<Vec3>>,
         edges: Vec<Vec<Vec3>>,
+        /// The volume of a solid (none for a flat polygon).
+        volume: Option<f64>,
+    },
+    /// A measurement: its value, where its label stands, and whether it is an angle in degrees.
+    Number {
+        value: f64,
+        anchor: Vec3,
+        degrees: bool,
     },
 }
 
@@ -244,6 +337,144 @@ fn basis(n: Vec3) -> Option<(Vec3, Vec3)> {
     };
     let u = n.cross(helper).normalized()?;
     Some((u, n.cross(u)))
+}
+
+/// Area and unit normal of a planar polygon, from its vector area `½ Σ (rᵢ − r₀) × (rᵢ₊₁ − r₀)`.
+fn vector_area(ring: &[Vec3]) -> (f64, Vec3) {
+    let mut sum = Vec3::new(0.0, 0.0, 0.0);
+    for i in 1..ring.len().saturating_sub(1) {
+        sum = sum.add(ring[i].sub(ring[0]).cross(ring[i + 1].sub(ring[0])));
+    }
+    (
+        sum.length() / 2.0,
+        sum.normalized().unwrap_or(Vec3::new(0.0, 0.0, 1.0)),
+    )
+}
+
+fn centroid(points: &[Vec3]) -> Vec3 {
+    points
+        .iter()
+        .fold(Vec3::new(0.0, 0.0, 0.0), |sum, p| sum.add(*p))
+        .scale(1.0 / points.len().max(1) as f64)
+}
+
+/// A 3D measurement: its value, the place for its label and whether it is in degrees. `None` when
+/// the objects do not suit the quantity.
+fn measure(
+    quantity: SolidQuantity,
+    targets: &[SolidId],
+    at: &HashMap<SolidId, Value>,
+) -> Option<(f64, Vec3, bool)> {
+    use std::f64::consts::{PI, TAU};
+    let point = |i: usize| match at.get(targets.get(i)?)? {
+        Value::Point(p) => Some(*p),
+        _ => None,
+    };
+    let one = || at.get(targets.first()?);
+    let needed = match quantity {
+        SolidQuantity::Distance => 2,
+        SolidQuantity::Angle => 3,
+        _ => 1,
+    };
+    if targets.len() != needed {
+        return None;
+    }
+    match quantity {
+        SolidQuantity::Distance => {
+            let (a, b) = (point(0)?, point(1)?);
+            Some((a.sub(b).length(), a.add(b).scale(0.5), false))
+        }
+        SolidQuantity::Angle => {
+            let (a, v, b) = (point(0)?, point(1)?, point(2)?);
+            let (u, w) = (a.sub(v), b.sub(v));
+            let degrees = u.cross(w).length().atan2(u.dot(w)).to_degrees();
+            let near = u.length().min(w.length()) * 0.35;
+            let toward = u.normalized()?.add(w.normalized()?);
+            let anchor = v.add(
+                toward
+                    .normalized()
+                    .unwrap_or(Vec3::new(0.0, 0.0, 0.0))
+                    .scale(near),
+            );
+            Some((degrees, anchor, true))
+        }
+        SolidQuantity::Length => match one()? {
+            Value::Straight {
+                origin,
+                dir,
+                min,
+                max,
+            } if min.is_finite() && max.is_finite() => Some((
+                dir.length() * (max - min),
+                origin.add(dir.scale((min + max) / 2.0)),
+                false,
+            )),
+            Value::Circle {
+                center,
+                normal,
+                radius,
+            } => Some((
+                TAU * radius,
+                center.add(basis(*normal)?.0.scale(*radius)),
+                false,
+            )),
+            _ => None,
+        },
+        SolidQuantity::Radius => match one()? {
+            Value::Sphere { center, radius } | Value::Circle { center, radius, .. } => {
+                Some((*radius, *center, false))
+            }
+            _ => None,
+        },
+        SolidQuantity::Perimeter => match one()? {
+            Value::Shape {
+                faces,
+                edges,
+                volume: None,
+            } => {
+                let run = edges.first()?;
+                let length = run.windows(2).map(|w| w[1].sub(w[0]).length()).sum();
+                Some((length, centroid(faces.first()?), false))
+            }
+            _ => None,
+        },
+        SolidQuantity::Area => match one()? {
+            Value::Sphere { center, radius } => Some((4.0 * PI * radius * radius, *center, false)),
+            Value::Circle { center, radius, .. } => Some((PI * radius * radius, *center, false)),
+            Value::Shape { faces, .. } => Some((
+                faces.iter().map(|f| vector_area(f).0).sum(),
+                centroid(faces.first()?),
+                false,
+            )),
+            _ => None,
+        },
+        SolidQuantity::Volume => match one()? {
+            Value::Sphere { center, radius } => {
+                Some((4.0 / 3.0 * PI * radius.powi(3), *center, false))
+            }
+            Value::Shape {
+                faces,
+                volume: Some(volume),
+                ..
+            } => Some((
+                *volume,
+                centroid(&faces.iter().flatten().copied().collect::<Vec<_>>()),
+                false,
+            )),
+            _ => None,
+        },
+    }
+}
+
+/// A number as shown in a label: at most three decimals, none when it is whole.
+fn label_number(value: f64) -> String {
+    let text = format!("{value:.3}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" || text.is_empty() {
+        "0".into()
+    } else {
+        text.into()
+    }
 }
 
 fn solve(solids: &[Solid], params: &HashMap<String, f64>) -> HashMap<SolidId, Value> {
@@ -401,6 +632,7 @@ fn evaluate(
             Value::Shape {
                 faces: vec![ring],
                 edges: vec![closed],
+                volume: None,
             }
         }
         Pyramid { base, apex } => {
@@ -414,7 +646,13 @@ fn evaluate(
                 edges.push(vec![ring[i], next]);
                 edges.push(vec![ring[i], top]);
             }
-            Value::Shape { faces, edges }
+            let (area, normal) = vector_area(&ring);
+            let volume = area * normal.dot(top.sub(ring[0])).abs() / 3.0;
+            Value::Shape {
+                faces,
+                edges,
+                volume: Some(volume),
+            }
         }
         Prism { base, top } => {
             let ring = ring(base)?;
@@ -429,7 +667,13 @@ fn evaluate(
                 edges.push(vec![upper[i], upper[j]]);
                 edges.push(vec![ring[i], upper[i]]);
             }
-            Value::Shape { faces, edges }
+            let (area, normal) = vector_area(&ring);
+            let volume = area * normal.dot(shift).abs();
+            Value::Shape {
+                faces,
+                edges,
+                volume: Some(volume),
+            }
         }
         Cube { a, b, c } => {
             let (pa, pb, pc) = (point(a)?, point(b)?, point(c)?);
@@ -452,7 +696,78 @@ fn evaluate(
                 edges.push(vec![top[i], top[j]]);
                 edges.push(vec![base[i], top[i]]);
             }
-            Value::Shape { faces, edges }
+            Value::Shape {
+                faces,
+                edges,
+                volume: Some(edge * edge * edge),
+            }
+        }
+        BisectorPlane { a, b } => {
+            let (pa, pb) = (point(a)?, point(b)?);
+            let normal = pb.sub(pa).normalized()?;
+            Value::Plane {
+                center: pa.add(pb).scale(0.5),
+                normal,
+                half: (pb.sub(pa).length() * 0.75).max(2.0),
+            }
+        }
+        AngleBisector { a, vertex, b } => {
+            let v = point(vertex)?;
+            let (u, w) = (
+                point(a)?.sub(v).normalized()?,
+                point(b)?.sub(v).normalized()?,
+            );
+            let sum = u.add(w);
+            // Opposite arms bisect in a whole plane of directions: no single line.
+            (sum.length() > 1e-9).then_some(Value::Straight {
+                origin: v,
+                dir: sum,
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            })?
+        }
+        Reflect {
+            point: p,
+            plane: pl,
+        } => {
+            let (center, normal, _) = plane(pl)?;
+            let q = point(p)?;
+            Value::Point(q.sub(normal.scale(2.0 * q.sub(center).dot(normal))))
+        }
+        Rotate {
+            point: p,
+            axis,
+            degrees,
+        } => {
+            let (origin, dir, ..) = straight(axis)?;
+            let k = dir.normalized()?;
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let v = point(p)?.sub(origin);
+            let turned = v
+                .scale(cos)
+                .add(k.cross(v).scale(sin))
+                .add(k.scale(k.dot(v) * (1.0 - cos)));
+            Value::Point(origin.add(turned))
+        }
+        Translate { point: p, from, to } => {
+            let shift = point(to)?.sub(point(from)?);
+            (shift.length() > 0.0).then_some(Value::Point(point(p)?.add(shift)))?
+        }
+        Dilate {
+            point: p,
+            center,
+            factor,
+        } => {
+            let c = point(center)?;
+            Value::Point(c.add(point(p)?.sub(c).scale(*factor)))
+        }
+        Measure { quantity, targets } => {
+            let (value, anchor, degrees) = measure(*quantity, targets, at)?;
+            Value::Number {
+                value,
+                anchor,
+                degrees,
+            }
         }
         LinePlane { line, plane: p } => {
             let (origin, dir, min, max) = straight(line)?;
@@ -541,6 +856,7 @@ fn evaluate(
             radius,
         } => center.is_valid() && normal.is_valid() && radius.is_finite(),
         Value::Shape { faces, .. } => faces.iter().flatten().all(|p| p.is_valid()),
+        Value::Number { value, anchor, .. } => value.is_finite() && anchor.is_valid(),
     };
     valid.then_some(value)
 }
@@ -568,6 +884,11 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
             SolidKind::LineSphere { index, .. } if *index > 1 => {
                 return Err(GeometryError::InvalidIntersectionIndex)
             }
+            SolidKind::Rotate { degrees: x, .. } | SolidKind::Dilate { factor: x, .. }
+                if !(x.is_finite() && x.abs() <= MAX_TRANSFORM_PARAMETER) =>
+            {
+                return bad("a rotation angle or scale factor is out of range")
+            }
             SolidKind::Polygon { vertices } if !(3..=MAX_BASE).contains(&vertices.len()) => {
                 return bad("a polygon needs 3 to 64 points")
             }
@@ -584,7 +905,7 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
         for (dep, want) in kind.needs() {
             match seen.get(&dep) {
                 None => return bad("an object may only use objects created before it"),
-                Some(cat) if *cat != Some(want) => {
+                Some(cat) if want != Cat::Any && *cat != Some(want) => {
                     return bad("an object is built from the wrong kind of object")
                 }
                 _ => {}
@@ -938,7 +1259,17 @@ impl Construction {
                         out.push(item(id, solid, ItemKind::Polyline { runs: vec![run] }, 1.0));
                     }
                 }
-                Value::Shape { faces, edges } => {
+                Value::Number {
+                    value,
+                    anchor,
+                    degrees,
+                } => {
+                    let mut text = item(id, solid, ItemKind::Label { position: *anchor }, 1.0);
+                    let unit = if *degrees { "°" } else { "" };
+                    text.label = Some(format!("{}{unit}", label_number(*value)));
+                    out.push(text);
+                }
+                Value::Shape { faces, edges, .. } => {
                     for face in faces {
                         out.push(item(
                             id,
@@ -968,6 +1299,208 @@ mod tests {
 
     fn v(x: f64, y: f64, z: f64) -> Vec3 {
         Vec3::new(x, y, z)
+    }
+
+    fn label_of(c: &Construction, id: SolidId) -> String {
+        c.solid_items(10.0)
+            .into_iter()
+            .find(|i| i.id == Some(id))
+            .and_then(|i| i.label)
+            .unwrap()
+    }
+
+    #[test]
+    fn transformations_move_points_the_way_they_do_in_the_plane() {
+        let mut c = Construction::new();
+        let o = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let x = c.add_solid_point(v(1.0, 0.0, 0.0)).unwrap();
+        let z = c.add_solid_point(v(0.0, 0.0, 1.0)).unwrap();
+        let p = c.add_solid_point(v(2.0, 0.0, 3.0)).unwrap();
+        let at = |c: &Construction, id| c.solid_point(id).unwrap();
+        // A quarter turn about the vertical axis takes (2, 0, 3) to (0, 2, 3).
+        let axis = c.add_solid(SolidKind::Line { a: o, b: z }).unwrap();
+        let turned = c
+            .add_solid(SolidKind::Rotate {
+                point: p,
+                axis,
+                degrees: 90.0,
+            })
+            .unwrap();
+        assert!(at(&c, turned).sub(v(0.0, 2.0, 3.0)).length() < 1e-9);
+        // The axis direction decides the sense: the opposite axis turns the other way.
+        let down = c.add_solid(SolidKind::Line { a: z, b: o }).unwrap();
+        let back = c
+            .add_solid(SolidKind::Rotate {
+                point: p,
+                axis: down,
+                degrees: 90.0,
+            })
+            .unwrap();
+        assert!(at(&c, back).sub(v(0.0, -2.0, 3.0)).length() < 1e-9);
+        // Reflection in the plane z = 0 flips the height; reflecting twice gives the point back.
+        let b = c.add_solid_point(v(0.0, 1.0, 0.0)).unwrap();
+        let ground = c.add_solid(SolidKind::Plane { a: o, b: x, c: b }).unwrap();
+        let mirrored = c
+            .add_solid(SolidKind::Reflect {
+                point: p,
+                plane: ground,
+            })
+            .unwrap();
+        assert!(at(&c, mirrored).sub(v(2.0, 0.0, -3.0)).length() < 1e-9);
+        let again = c
+            .add_solid(SolidKind::Reflect {
+                point: mirrored,
+                plane: ground,
+            })
+            .unwrap();
+        assert!(at(&c, again).sub(at(&c, p)).length() < 1e-9);
+        // Translation by o -> x and dilation by 2 about o.
+        let moved = c
+            .add_solid(SolidKind::Translate {
+                point: p,
+                from: o,
+                to: x,
+            })
+            .unwrap();
+        assert!(at(&c, moved).sub(v(3.0, 0.0, 3.0)).length() < 1e-9);
+        let scaled = c
+            .add_solid(SolidKind::Dilate {
+                point: p,
+                center: o,
+                factor: 2.0,
+            })
+            .unwrap();
+        assert!(at(&c, scaled).sub(v(4.0, 0.0, 6.0)).length() < 1e-9);
+        // They follow their points.
+        c.move_solid_point(p, v(0.0, 5.0, 1.0)).unwrap();
+        assert!(at(&c, scaled).sub(v(0.0, 10.0, 2.0)).length() < 1e-9);
+        // A translation by a null vector, or a plane that is not one, is refused.
+        assert!(c
+            .add_solid(SolidKind::Translate {
+                point: p,
+                from: o,
+                to: o
+            })
+            .is_err());
+        assert!(c
+            .add_solid(SolidKind::Reflect {
+                point: p,
+                plane: axis
+            })
+            .is_err());
+        assert!(c
+            .add_solid(SolidKind::Dilate {
+                point: p,
+                center: o,
+                factor: f64::NAN
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn bisectors_are_equidistant_and_even() {
+        let mut c = Construction::new();
+        let a = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let b = c.add_solid_point(v(4.0, 0.0, 0.0)).unwrap();
+        let plane = c.add_solid(SolidKind::BisectorPlane { a, b }).unwrap();
+        // The mirror image of a in that plane is b.
+        let image = c.add_solid(SolidKind::Reflect { point: a, plane }).unwrap();
+        assert!(c.solid_point(image).unwrap().sub(v(4.0, 0.0, 0.0)).length() < 1e-9);
+        // Angle bisector of a right angle in the Oxy plane runs along (1, 1, 0).
+        let (p, q) = (
+            c.add_solid_point(v(3.0, 0.0, 0.0)).unwrap(),
+            c.add_solid_point(v(0.0, 2.0, 0.0)).unwrap(),
+        );
+        let bisector = c
+            .add_solid(SolidKind::AngleBisector {
+                a: p,
+                vertex: a,
+                b: q,
+            })
+            .unwrap();
+        let on = c.add_solid_point(v(1.0, 1.0, 0.0)).unwrap();
+        let off = c.add_solid_point(v(1.0, 0.0, 0.0)).unwrap();
+        let ids = |x| c.solid_items(10.0).into_iter().any(|i| i.id == Some(x));
+        assert!(ids(bisector));
+        let _ = (on, off);
+        // Opposite arms have no single bisector.
+        let opposite = c.add_solid_point(v(-1.0, 0.0, 0.0)).unwrap();
+        assert!(c
+            .add_solid(SolidKind::AngleBisector {
+                a: p,
+                vertex: a,
+                b: opposite
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn measurements_read_lengths_angles_areas_and_volumes() {
+        let mut c = Construction::new();
+        let o = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let x = c.add_solid_point(v(3.0, 0.0, 0.0)).unwrap();
+        let y = c.add_solid_point(v(0.0, 4.0, 0.0)).unwrap();
+        let measure = |c: &mut Construction, quantity, targets: Vec<SolidId>| {
+            c.add_solid(SolidKind::Measure { quantity, targets })
+        };
+        let d = measure(&mut c, SolidQuantity::Distance, vec![x, y]).unwrap();
+        assert_eq!(label_of(&c, d), "5");
+        let angle = measure(&mut c, SolidQuantity::Angle, vec![x, o, y]).unwrap();
+        assert_eq!(label_of(&c, angle), "90°");
+        let triangle = c
+            .add_solid(SolidKind::Polygon {
+                vertices: vec![o, x, y],
+            })
+            .unwrap();
+        let area = measure(&mut c, SolidQuantity::Area, vec![triangle]).unwrap();
+        assert_eq!(label_of(&c, area), "6");
+        let perimeter = measure(&mut c, SolidQuantity::Perimeter, vec![triangle]).unwrap();
+        assert_eq!(label_of(&c, perimeter), "12");
+        let segment = c.add_solid(SolidKind::Segment { a: x, b: y }).unwrap();
+        let length = measure(&mut c, SolidQuantity::Length, vec![segment]).unwrap();
+        assert_eq!(label_of(&c, length), "5");
+        // A pyramid over the triangle with its apex 3 above the right angle: V = 6 * 3 / 3.
+        let apex = c.add_solid_point(v(0.0, 0.0, 3.0)).unwrap();
+        let pyramid = c
+            .add_solid(SolidKind::Pyramid {
+                base: vec![o, x, y],
+                apex,
+            })
+            .unwrap();
+        let volume = measure(&mut c, SolidQuantity::Volume, vec![pyramid]).unwrap();
+        assert_eq!(label_of(&c, volume), "6");
+        // A cube of edge 3; a sphere of radius 3 (4/3 pi r^3 = 113.097...).
+        let side = c.add_solid_point(v(0.0, 3.0, 0.0)).unwrap();
+        let cube = c
+            .add_solid(SolidKind::Cube {
+                a: o,
+                b: x,
+                c: side,
+            })
+            .unwrap();
+        let cube_volume = measure(&mut c, SolidQuantity::Volume, vec![cube]).unwrap();
+        assert_eq!(label_of(&c, cube_volume), "27");
+        let cube_area = measure(&mut c, SolidQuantity::Area, vec![cube]).unwrap();
+        assert_eq!(label_of(&c, cube_area), "54");
+        let sphere = c
+            .add_solid(SolidKind::Sphere {
+                center: o,
+                through: x,
+            })
+            .unwrap();
+        let ball = measure(&mut c, SolidQuantity::Volume, vec![sphere]).unwrap();
+        assert_eq!(label_of(&c, ball), "113.097");
+        let radius = measure(&mut c, SolidQuantity::Radius, vec![sphere]).unwrap();
+        assert_eq!(label_of(&c, radius), "3");
+        // Measures follow their points, wrong objects are refused, and deleting a point deletes them.
+        c.move_solid_point(y, v(0.0, 8.0, 0.0)).unwrap();
+        assert_eq!(label_of(&c, area), "12");
+        assert!(measure(&mut c, SolidQuantity::Volume, vec![triangle]).is_err());
+        assert!(measure(&mut c, SolidQuantity::Distance, vec![x]).is_err());
+        assert!(measure(&mut c, SolidQuantity::Radius, vec![segment]).is_err());
+        assert!(c.delete_solid(y).unwrap().contains(&d));
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
     }
 
     #[test]
