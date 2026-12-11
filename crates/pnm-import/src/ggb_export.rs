@@ -104,6 +104,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 Some(cmd("Circle", ins(&[*center, *through]), "conic"))
             }
             ObjectKind::Midpoint { a, b } => Some(cmd("Midpoint", ins(&[*a, *b]), "point")),
+            ObjectKind::Center { of } => Some(cmd("Center", ins(&[*of]), "point")),
             ObjectKind::Perpendicular { through, reference } => Some(cmd(
                 "PerpendicularLine",
                 ins(&[*through, *reference]),
@@ -211,9 +212,12 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 }
             }
             ObjectKind::TangentAt { .. }
+            | ObjectKind::Offset { .. }
+            | ObjectKind::LimitingParallel { .. }
             | ObjectKind::CircleCompass { .. }
             | ObjectKind::ConicMatrix { .. }
-            | ObjectKind::Translate { .. } => {
+            | ObjectKind::Translate { .. }
+            | ObjectKind::Measure { .. } => {
                 skipped.push(format!(
                     "{tag}: this kind of object has no GeoGebra command here"
                 ));
@@ -387,5 +391,17 @@ mod tests {
             .unwrap();
         let exported = export_geogebra(&c);
         assert_eq!(exported.skipped.len(), 1);
+    }
+
+    #[test]
+    fn measurements_are_reported_as_skipped_not_dropped_silently() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(3.0, 4.0)).unwrap();
+        c.add_measure(pnm_core::measure::Quantity::Distance, vec![a, b])
+            .unwrap();
+        let exported = export_geogebra(&c);
+        assert_eq!(exported.skipped.len(), 1, "{:?}", exported.skipped);
+        assert!(exported.skipped[0].contains("no GeoGebra command"));
     }
 }

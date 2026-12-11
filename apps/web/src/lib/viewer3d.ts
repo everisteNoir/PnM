@@ -16,6 +16,8 @@ export type SpaceItem = {
   detail?: number;
   kind:
     | { type: 'point'; data: { position: Vec3 } }
+    | { type: 'label'; data: { position: Vec3 } }
+    | { type: 'cone'; data: { tip: Vec3; direction: Vec3 } }
     | { type: 'polyline'; data: { runs: Vec3[][] } }
     | { type: 'polygon'; data: { ring: Vec3[] } };
 };
@@ -23,7 +25,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -160,8 +162,9 @@ export class Viewer3D {
       }
       if (item.hidden) continue;
       // Lines and planes reach far beyond the points; fit to the points and finite shapes only.
-      if (item.kind.type === 'point') see(item.kind.data.position);
+      if (item.kind.type === 'point' || item.kind.type === 'label') see(item.kind.data.position);
       else if (item.kind.type === 'polygon') item.kind.data.ring.forEach(see);
+      else if (item.kind.type === 'cone') see(item.kind.data.tip);
       else if (item.id === undefined) item.kind.data.runs.forEach((run) => run.forEach(see));
     }
     if (animate) {
@@ -290,6 +293,7 @@ export class Viewer3D {
       const color = ink(d.color);
       if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${color}" stroke-opacity=".5"/>`);
       else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity)}"/>`);
+      else if (d.textOnly) body.push(`<text x="${d.pts[0].x.toFixed(1)}" y="${d.pts[0].y.toFixed(1)}" font-size="12" text-anchor="middle" fill="${color}">${(d.label ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
     }, false);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
@@ -319,7 +323,14 @@ export class Viewer3D {
   /** Draws one frame immediately (benchmarks; the app draws through `kick`). */
   renderNow(now = performance.now()): void { cancelAnimationFrame(this.frame); this.frame = 0; this.draw(now); }
 
-  kick(): void { if (!this.frame) this.frame = requestAnimationFrame((t) => this.draw(t)); }
+  /** A hidden view draws nothing: the 3D canvas sits behind the 2D one, and its idle orbit would otherwise redraw it every frame. */
+  private shown = true;
+  setVisible(on: boolean): void {
+    this.shown = on;
+    if (on) this.kick();
+  }
+
+  kick(): void { if (this.shown && !this.frame) this.frame = requestAnimationFrame((t) => this.draw(t)); }
 
   private size(): { width: number; height: number } {
     return { width: this.canvas.clientWidth || 800, height: this.canvas.clientHeight || 600 };
@@ -335,6 +346,46 @@ export class Viewer3D {
       width, height, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
       unit: (Math.min(width, height) * 0.42 / this.extent) * zoom, distance: this.extent * 3.2, perspective,
     };
+  }
+
+  /**
+   * An arrow head: a round cone of one fixed size on the screen (18 px long, a little over 2.3 times
+   * as long as it is wide), however long the arrow is or far the view is zoomed. Its faces are ordinary
+   * solid polygons, so they hide the edges behind them like any other surface.
+   */
+  private coneFaces(tip: Vec3, direction: Vec3, fade: number, item: SpaceItem): Drawable[] {
+    const HEIGHT_PX = 18, RATIO = 2.4, SIDES = 14;
+    const p = this.project(tip);
+    const len = Math.hypot(direction.x, direction.y, direction.z);
+    if (!p || len === 0) return [];
+    // Pixels per world unit at the tip: for three perpendicular unit steps the squared lengths on screen add up to twice the square of the scale.
+    let sum = 0;
+    for (const e of [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }]) {
+      const q = this.project({ x: tip.x + e.x, y: tip.y + e.y, z: tip.z + e.z });
+      if (q) sum += (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
+    }
+    const scale = Math.sqrt(sum / 2);
+    if (!(scale > 0)) return [];
+    const h = HEIGHT_PX / scale, r = h / RATIO / 2;
+    const a = { x: direction.x / len, y: direction.y / len, z: direction.z / len };
+    // Any two unit vectors perpendicular to the axis.
+    const seed = Math.abs(a.x) < 0.8 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+    let u = { x: a.y * seed.z - a.z * seed.y, y: a.z * seed.x - a.x * seed.z, z: a.x * seed.y - a.y * seed.x };
+    const un = Math.hypot(u.x, u.y, u.z);
+    u = { x: u.x / un, y: u.y / un, z: u.z / un };
+    const w = { x: a.y * u.z - a.z * u.y, y: a.z * u.x - a.x * u.z, z: a.x * u.y - a.y * u.x };
+    const base = { x: tip.x - a.x * h, y: tip.y - a.y * h, z: tip.z - a.z * h };
+    const rim: Vec3[] = [];
+    for (let i = 0; i < SIDES; i++) {
+      const t = (i / SIDES) * Math.PI * 2, c = Math.cos(t) * r, s = Math.sin(t) * r;
+      rim.push({ x: base.x + u.x * c + w.x * s, y: base.y + u.y * c + w.y * s, z: base.z + u.z * c + w.z * s });
+    }
+    const out: Drawable[] = [];
+    for (let i = 0; i < SIDES; i++) {
+      const ring = this.visibleRing([tip, rim[i], rim[(i + 1) % SIDES]]);
+      if (ring) out.push({ kind: 'polygon', pts: ring, depth: ring.reduce((s, q) => s + q.depth, 0) / ring.length, fade, id: item.id, color: item.color, opacity: item.opacity, head: true });
+    }
+    return out;
   }
 
   private project(p: Vec3): Screen | null {
@@ -445,9 +496,11 @@ export class Viewer3D {
       let t = 1;
       if (animated && item.id !== undefined && this.born.has(item.id)) t = smooth(Math.min(1, (now - this.born.get(item.id)!) / BORN_MS));
       const k = item.kind;
-      if (k.type === 'point') {
+      if (k.type === 'point' || k.type === 'label') {
         const p = this.project(k.data.position);
-        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
+        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
+      } else if (k.type === 'cone') {
+        list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
       } else if (k.type === 'polyline') {
         const sw = swell(item.id, t, fade);
         const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
@@ -490,7 +543,7 @@ export class Viewer3D {
       }
     }
     // Painter's order: far first, so near faces cover far ones and points stay on top.
-    const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    const rank = (d: Drawable) => (d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
     if (this.technical && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
@@ -526,7 +579,7 @@ export class Viewer3D {
       }
     }
     // Lines are drawn after the faces, so the order of the pieces is kept stable by depth within each kind.
-    const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    const rank = (d: Drawable) => (d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     return out.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
   }
 
@@ -714,10 +767,12 @@ export class Viewer3D {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
         ctx.closePath();
-        ctx.fillStyle = `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
+        // A solid face (a vector's head) is filled opaque and needs no outline; the others are translucent glass.
+        const solid = d.opacity >= 0.9;
+        ctx.fillStyle = solid ? `rgb(${rgb})` : `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
         ctx.fill();
         // Faint faces (a sphere's many facets) get a faint edge; ordinary ones keep theirs.
-        if (!d.bare && d.opacity >= 0.3) { // the faint facets of a sphere have no outline: its grid lines carry the shape
+        if (!solid && !d.bare && d.opacity >= 0.3) { // the faint facets of a sphere have no outline: its grid lines carry the shape
           ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : Math.min(.35, d.opacity * .9)})`;
           ctx.lineWidth = lit ? 1.8 : 1;
           ctx.stroke();
@@ -750,13 +805,22 @@ export class Viewer3D {
         if (d.dashed) { ctx.setLineDash([]); ctx.lineDashOffset = 0; }
       } else {
         const p = d.pts[0];
-        const size = lit ? 48 : 32;
+        if (d.textOnly) {
+          // A measurement: only its number, standing where the engine put it.
+          ctx.globalAlpha = d.fade;
+          ctx.fillStyle = `rgba(${rgb},${.95 * Math.min(1, d.opacity)})`;
+          ctx.textAlign = 'center';
+          ctx.fillText(d.label ?? '', p.x, p.y);
+          ctx.textAlign = 'start';
+          return;
+        }
+        const size = lit ? 40 : 26;
         ctx.globalAlpha = d.fade * Math.min(1, Math.max(0, d.opacity));
         // A cached sprite is cheap, so a point keeps its glow unless the scene is crowded and the machine slow.
         if (!(reduced && crowded)) ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
         ctx.globalAlpha = d.fade;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, (strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
         ctx.fill();
         if (d.fade < 1) {
@@ -769,7 +833,7 @@ export class Viewer3D {
         }
         if (lit) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, 7.5, 0, Math.PI * 2);
           ctx.strokeStyle = 'rgba(255,255,255,.8)';
           ctx.lineWidth = 1;
           ctx.stroke();

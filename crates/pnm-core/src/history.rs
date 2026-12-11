@@ -98,6 +98,14 @@ impl History {
             .get(id)
             .cloned()
             .expect("a created object exists");
+        if !construction.kind_supported(&object.kind) {
+            // Undo the creation: this kind has no meaning in the document's geometry.
+            construction.objects.retain(|o| o.id != id);
+            construction.next_id = next_id_before;
+            return Err(GeometryError::InvalidProject(
+                "this object is not available in the document's geometry".into(),
+            ));
+        }
         self.push(Operation::Add {
             object,
             next_id_before,
@@ -588,5 +596,26 @@ mod tests {
         assert!(h.record_remove_many(&mut c, &[b, ObjectId(99)]).is_err());
         assert_eq!(c.objects.len(), 1);
         assert_eq!(h.undo_len(), undo_len);
+    }
+
+    #[test]
+    fn creating_an_object_the_geometry_cannot_express_is_rolled_back() {
+        let mut c = Construction::new_hyperbolic();
+        let mut history = History::new();
+        let a = history
+            .record_add(&mut c, |c| c.add_point(Vec2::new(0.1, 0.1)))
+            .unwrap();
+        let b = history
+            .record_add(&mut c, |c| c.add_point(Vec2::new(0.4, 0.1)))
+            .unwrap();
+        let before = c.clone();
+        assert!(history
+            .record_add(&mut c, |c| c.add_dilation(a, b, 2.0))
+            .is_err());
+        assert_eq!(
+            c, before,
+            "the refused dilation leaves no trace, not even a used ID"
+        );
+        assert!(history.record_add(&mut c, |c| c.add_segment(a, b)).is_ok());
     }
 }

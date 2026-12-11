@@ -115,6 +115,11 @@ impl Scene {
 /// Builds the scene for `construction`, framing all defined points and circles with a margin.
 pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> {
     construction.validate()?;
+    if construction.geometry.family != crate::geometry::GeometryFamily::Euclidean {
+        return Err(GeometryError::InvalidProject(
+            "export is not supported yet for this geometry".into(),
+        ));
+    }
     let positions = construction.positions();
     let straights = construction.straight_geometries();
     let circles = construction.circle_geometries();

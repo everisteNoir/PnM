@@ -289,6 +289,30 @@ Prioritize in this order, subject to test coverage:
 
 Do not imply that a tool is supported until its construction semantics, degeneracy behavior, and tests exist.
 
+#### 7.3.1 Non-Euclidean and projective geometry
+
+Geometry **family**, **curvature** and **representation model** are separate concepts (`pnm-core::geometry`). Projective geometry is an incidence geometry with its own kernel; it is not a curvature value.
+
+**Current implementation**
+
+- Euclidean 2D geometry (everything above) and the 3D view. A document with no `geometry` field is Euclidean and is read and written unchanged.
+
+**Planned / active work** (kernels in `pnm-core`; nothing is exposed in the UI or WASM yet)
+
+- Geometry-family and model separation, stored as an optional `geometry` field (schema version unchanged) — implemented, tested.
+- Hyperbolic foundations in the Poincaré disk, `K = -1` (`hyperbolic.rs`: points, geodesics, distance, midpoint, angle, intersection, perpendicular, limiting parallels, tessellation) — implemented, tested; not yet usable in constructions.
+- Spherical foundations on the unit sphere, `K = +1` (`spherical.rs`: points, great circles, distance, midpoint, intersection, orthographic and stereographic projection) — implemented, tested; not yet usable in constructions.
+- Projective incidence foundations in P²(ℝ) (`projective.rs`: homogeneous points and lines, join, meet, points at infinity, 3×3 transformations) — implemented, tested; not yet usable in constructions.
+- Hyperbolic constructions (`hconstruct.rs`): one geometry per document; Point, Line, Segment, Midpoint, Intersection (lines, segments and circles), Perpendicular, Circle (three kinds), Polygon, Angle, Line angle and Measure reuse the existing object kinds with hyperbolic meaning, points may also be ideal (on the boundary circle, at infinity: infinite distance, no midpoint, they end geodesics), every other kind is refused when created and when a file is loaded. Exposed through WASM (`new_document`, `hyperbolic_curves` — lines, segments and polygon outlines —, `hyperbolic_angles`, `hyperbolic_circle_preview`, `circle_geometries`) and drawn on Canvas 2D with a curvature button next to the 3D button — implemented; exports (SVG, PDF, TikZ, PNG, `.ggb`) and constraints are not available in hyperbolic documents.
+- Next: hyperbolic arcs, sectors, rays, bisectors, reflections, rotations, translations and the limiting-parallel tool; spherical (shown in the 3D view and projected on Canvas 2D) and projective constructions, each only once its engine support is tested.
+
+**Future wishes**
+
+- Arbitrary real-valued constant curvature `K ∈ ℝ`, and variable curvature `K(x, y)` (a separate Riemannian-geometry phase).
+- Elliptic geometry (spherical with antipodes identified) and further hyperbolic models (Klein disk, upper half-plane).
+- Advanced projective geometry: conics, cross-ratio and other invariants.
+- Evaluating Shewchuk-style robust predicates (the `robust` crate) if a predicate shows a measured need; none is a dependency today.
+
 ### 7.4 Numeric correctness
 
 - Use `f64` as the default coordinate representation in the core.

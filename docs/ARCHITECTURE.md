@@ -34,6 +34,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 - Reference validation and dependency-aware deletion.
 - Project JSON validation and serialization.
 - Basic deterministic SVG export.
+- Geometry kernels beyond Euclid, as stateless functions that do not touch the Euclidean engine: `hyperbolic` (Poincaré disk), `spherical` (unit sphere) and `projective` (P²(ℝ)). `geometry` holds the family and model of a document (default Euclidean). Only `hyperbolic` is wired into constructions (`hconstruct`, reusing the Euclidean object kinds with hyperbolic meaning), WASM and the UI; `spherical` and `projective` are not yet.
 - Input limit: 16 MiB of JSON text; maximum 100,000 objects and a maximum absolute coordinate of 1,000,000,000 units.
 
 ### `pnm-wasm`
@@ -74,6 +75,8 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 - `RELATIVE_TOLERANCE` (1e-12, scaled by operand size) decides "parallel", "tangent", "concentric" and "touching". Nearly tangent or nearly parallel input is treated as exactly so; anything visibly different is not.
 - `PARAMETER_TOLERANCE` (1e-9) is absolute slack on a segment/ray parameter so an intersection at an end point is still found.
 - Do not add other ad-hoc epsilons; add or reuse a named constant and a test.
+- Non-Euclidean kernels add named constants, each with its own meaning: `DISK_BOUNDARY_MARGIN` (1e-9, keeps `1 - |p|²` away from zero in the Poincaré disk; points closer to the boundary are rejected, not clamped), `MATRIX_DETERMINANT_LIMIT` (1e-9, smallest `|det M| / ‖M‖_F³` of a projective transformation), `MAX_TESSELLATION_SEGMENTS` (4096, render budget per arc). Unit-vector and homogeneous-triple degeneracy (coincident, antipodal, equal up to scale) uses `RELATIVE_TOLERANCE`. Clamping is used only where a value is mathematically bounded.
+- Projective triples are stored scaled to unit norm with a fixed sign and compared up to scale with a tolerance, never with `==`; a point at infinity (`z ≈ 0`) is valid, never replaced by a huge coordinate.
 - Grid snapping (`Vec2::snapped`) rounds to a step and normalizes negative zero.
 
 ## Renderer strategy

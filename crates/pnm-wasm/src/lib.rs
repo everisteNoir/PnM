@@ -201,6 +201,120 @@ impl PnmEngine {
             .collect()
     }
 
+    /// Replaces the document with an empty one in the named geometry:
+    /// `"euclidean"` or `"hyperbolic"` (the Poincaré disk, curvature -1).
+    pub fn new_document(&mut self, family: &str) -> Result<(), JsValue> {
+        let fresh = match family {
+            "euclidean" => Construction::new(),
+            "hyperbolic" => Construction::new_hyperbolic(),
+            other => {
+                return Err(JsValue::from_str(&format!(
+                    "{other} geometry is not supported yet"
+                )))
+            }
+        };
+        self.construction = fresh;
+        self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
+        Ok(())
+    }
+
+    /// Lines, segments and polygon outlines of a hyperbolic document as polylines, flat:
+    /// `[id, count, x0, y0, x1, y1, ..., id, count, ...]`. `pixels_per_unit` is the screen
+    /// scale; the polyline stays within `tolerance_px` of the true geodesic.
+    pub fn hyperbolic_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (id, points) in self
+            .construction
+            .hyperbolic_curves(pixels_per_unit, tolerance_px)
+        {
+            out.push(f64::from(id.0));
+            out.push((points.len() / 2) as f64);
+            out.extend(points);
+        }
+        out
+    }
+
+    /// Every angle of a hyperbolic document as `[id, vertex_x, vertex_y, first, sweep, ...]`: the first arm
+    /// leaves at `first` radians and the angle opens counter-clockwise by `sweep` radians.
+    pub fn hyperbolic_angles(&self) -> Vec<f64> {
+        self.construction
+            .hyperbolic_angles()
+            .into_iter()
+            .flat_map(|(id, vertex, first, sweep)| {
+                [f64::from(id.0), vertex.x, vertex.y, first, sweep]
+            })
+            .collect()
+    }
+
+    /// Polyline `[x0, y0, x1, y1, ...]` of the hyperbolic `line`, `segment` or `ray` through two loose
+    /// points `[x0, y0, x1, y1]`, for the rubber band; empty when it cannot be drawn.
+    pub fn hyperbolic_preview(
+        &self,
+        ends: &[f64],
+        kind: &str,
+        pixels_per_unit: f64,
+        tolerance_px: f64,
+    ) -> Vec<f64> {
+        let [x0, y0, x1, y1] = *ends else {
+            return Vec::new();
+        };
+        let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        if kind == "ray" {
+            return Construction::hyperbolic_ray_preview(a, b, pixels_per_unit, tolerance_px);
+        }
+        Construction::hyperbolic_preview(a, b, kind == "segment", pixels_per_unit, tolerance_px)
+    }
+
+    /// `[cx, cy, radius]` of the hyperbolic circle about the first point of `ends` `[x0, y0, x1, y1]` through the
+    /// second, as drawn in the disk (for the rubber band); empty when there is no such circle.
+    pub fn hyperbolic_circle_preview(&self, ends: &[f64]) -> Vec<f64> {
+        let [x0, y0, x1, y1] = *ends else {
+            return Vec::new();
+        };
+        Construction::hyperbolic_circle_preview(Vec2::new(x0, y0), Vec2::new(x1, y1))
+            .map_or_else(Vec::new, |(center, radius)| {
+                vec![center.x, center.y, radius]
+            })
+    }
+
+    /// A measurement (`distance`, `length`, `perimeter`, `area`, `radius` or `slope`) of the given objects.
+    pub fn add_measure(&mut self, quantity: &str, targets: &[u32]) -> Result<u32, JsValue> {
+        let quantity = pnm_core::measure::Quantity::parse(quantity)
+            .ok_or_else(|| JsValue::from_str("unknown measurement"))?;
+        let ids = targets.iter().copied().map(pnm_core::ObjectId).collect();
+        self.create(|c| c.add_measure(quantity, ids))
+    }
+
+    /// Every measurement as a flat list, per measurement: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1`.
+    /// The value is NaN when currently undefined and `(x, y)` is where its label belongs. `n` is the
+    /// number of points of its dimension line (0 when it has none), followed by the two gauge lines
+    /// that join the ends of the measured segment to it. `pixels_per_unit` is the view scale.
+    pub fn measurements(&self, pixels_per_unit: f64) -> Vec<f64> {
+        let mut flat = Vec::new();
+        for m in self.construction.measurements(pixels_per_unit) {
+            flat.extend([
+                f64::from(m.id.0),
+                m.value.unwrap_or(f64::NAN),
+                m.anchor.x,
+                m.anchor.y,
+            ]);
+            match &m.dimension {
+                None => flat.push(0.0),
+                Some(dimension) => {
+                    for path in std::iter::once(&dimension.line).chain(dimension.feet.iter()) {
+                        flat.push(path.len() as f64);
+                        for p in path {
+                            flat.extend([p.x, p.y]);
+                        }
+                    }
+                }
+            }
+        }
+        flat
+    }
+
     /// Start one undoable gesture before a sequence of point-move events.
     pub fn begin_action(&mut self) {
         self.history.begin_gesture();
@@ -397,6 +511,11 @@ impl PnmEngine {
             }
         }
         out
+    }
+
+    /// A regular polygon on the side `a` to `b` with `sides` sides.
+    pub fn add_regular_polygon(&mut self, a: u32, b: u32, sides: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_regular_polygon(oid(a), oid(b), sides))
     }
 
     pub fn add_compass(&mut self, center: u32, a: u32, b: u32) -> Result<u32, JsValue> {
@@ -670,6 +789,23 @@ impl PnmEngine {
 
     pub fn add_circle_radius(&mut self, center: u32, radius: f64) -> Result<u32, JsValue> {
         self.create(|c| c.add_circle_radius(oid(center), radius))
+    }
+
+    pub fn add_offset(&mut self, from: u32, length: f64, degrees: f64) -> Result<u32, JsValue> {
+        self.create(|c| c.add_offset(oid(from), length, degrees))
+    }
+
+    pub fn add_center(&mut self, of: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_center(oid(of)))
+    }
+
+    pub fn add_limiting_parallel(
+        &mut self,
+        through: u32,
+        reference: u32,
+        index: u8,
+    ) -> Result<u32, JsValue> {
+        self.create(|c| c.add_limiting_parallel(oid(through), oid(reference), index))
     }
 
     pub fn add_tangent(&mut self, point: u32, circle: u32, index: u8) -> Result<u32, JsValue> {

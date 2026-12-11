@@ -36,6 +36,10 @@ This matrix is a roadmap and audit record. An empty status does not mean a forma
 - Round-trip export is a separate milestone and must be tested independently.
 - Sample files must be legally shareable before being committed to this repository.
 
+## Native `.pnm.json`: geometry field
+
+`geometry` (`{"family": ..., "model": ...}`) is optional. When it is absent the document is Euclidean, and a Euclidean document is written without it, so existing projects open and save unchanged and the schema version stays 2. Older PnM builds reject a document that carries `geometry` (unknown field). This build also rejects a family and model that do not belong together. `family: "hyperbolic"` (Poincaré disk) is supported: a hyperbolic document may contain only points in the closed unit disk (a point on the boundary circle is an *ideal point*, at infinity: it is stored exactly on the unit circle, and points between the disk and its boundary are rejected), lines, segments (a segment with an ideal end is a ray, with two a whole line), rays, perpendicular and angle bisectors, midpoints, centres of circles (`center`), intersections (of lines, segments and circles), perpendiculars, limiting parallels (`limiting_parallel`: the two lines through a point that approach the ends of a line), reflections, rotations and translations of points, points on objects, tangents (`tangent`, `tangent_at`), arcs, sectors and semicircles, circles (`circle_compass`, `circle`, `circle_radius`, `circle_three`: hyperbolic circles, which must fit inside the disk), polygons (geodesic sides, simple outlines), `angle` and `line_angle` (their vertex inside the disk) and `measure` objects (every quantity except `slope`), and no constraints or 3D objects; anything else is rejected on load. Spherical and projective documents are rejected for now, because opening them as Euclidean would silently reinterpret their coordinates.
+
 ## GeoGebra `.ggb` — what is supported (Phase 3)
 
 `.ggb` is a ZIP archive; the browser unpacks `geogebra.xml` (bounded to 16 MiB, zip-bomb safe) and `pnm-import` converts it. DTDs are refused.

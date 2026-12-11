@@ -56,6 +56,8 @@ export interface ParallelObject {
   kind: { type: 'parallel'; data: { through: number; reference: number } };
 }
 
+export interface CenterObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'center'; data: { of: number } }; }
+export interface OffsetObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'offset'; data: { from: number; length: number; degrees: number } }; }
 export interface MidpointObject {
   id: number;
   label?: string;
@@ -80,6 +82,7 @@ export interface TranslateObject { id: number; label?: string; hidden?: boolean;
 export interface DilateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'dilate'; data: { point: number; center: number; factor: number } }; }
 
 export interface CircleRadiusObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_radius'; data: { center: number; radius: number } }; }
+export interface LimitingParallelObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'limiting_parallel'; data: { through: number; reference: number; index: number } }; }
 export interface TangentObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent'; data: { point: number; circle: number; index: number } }; }
 
 export interface PointOnObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'point_on'; data: { curve: number; parameter: number } }; }
@@ -89,6 +92,7 @@ export interface SemicircleObject { id: number; label?: string; hidden?: boolean
 export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
 export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number } }; }
 export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
+export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string } }; }
@@ -96,7 +100,7 @@ export interface FunctionObject { id: number; label?: string; hidden?: boolean; 
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
 export type GeometryObject = { layer?: number } & (
-  | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | CircleCompassObject
+  | LimitingParallelObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | CircleCompassObject
   | CircleRadiusObject
   | TangentObject
   | PerpendicularBisectorObject
@@ -114,7 +118,7 @@ export type GeometryObject = { layer?: number } & (
   | RayObject
   | PerpendicularObject
   | ParallelObject
-  | MidpointObject
+  | CenterObject | OffsetObject | MidpointObject
   | IntersectionObject);
 
 /** A straight object as `origin + t * direction` for `t` in `min..=max` (bounds may be infinite). */
@@ -130,7 +134,7 @@ export type StraightGeometries = Map<number, StraightGeometry>;
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
 
-const POINT_KINDS = new Set(['point', 'midpoint', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on']);
+const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'offset', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on']);
 
 export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
@@ -148,15 +152,19 @@ export interface Construction {
   next_id: number;
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
+  /** Absent means Euclidean. */
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'projective'; model: string; /** Reserved for real-valued curvature; absent means the family's own value. */ curvature?: number };
   constraints?: { type: string; data: Record<string, number> }[];
 }
 
 export type Tool =
   | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
   | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'tangent_at' | 'locus' | 'envelope' | 'angle' | 'angle_lines' | 'vector'
+  | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope'
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
+  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
@@ -221,6 +229,9 @@ export interface PnmEngine {
   add_tangent_at(point: number): number;
   add_vector(start: number, end: number): number;
   add_line_angle(first: number, second: number): number;
+  add_measure(quantity: string, targets: number[] | Uint32Array): number;
+  /** Flat list, see `readMeasurements` in measure.ts; the value is NaN while undefined. */
+  measurements(pixelsPerUnit: number): Float64Array;
   add_angle(a: number, vertex: number, b: number): number;
   add_locus(tracer: number, mover: number): number;
   add_envelope(path: number, mover: number): number;
@@ -238,6 +249,7 @@ export interface PnmEngine {
   undo_solid(): boolean;
   redo_solid(): boolean;
   add_compass(center: number, a: number, b: number): number;
+  add_regular_polygon(a: number, b: number, sides: number): number;
   add_function(expression: string): number;
   add_formula(text: string): number;
   implicit_segments(id: number, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;
@@ -247,6 +259,9 @@ export interface PnmEngine {
   timeline_frame(timeMs: number, x: number, y: number, zoom: number, yaw: number, pitch: number, orbitZoom: number): string;
   add_circle_radius(center: number, radius: number): number;
   add_tangent(point: number, circle: number, index: number): number;
+  add_center(of: number): number;
+  add_offset(from: number, length: number, degrees: number): number;
+  add_limiting_parallel(through: number, reference: number, index: number): number;
   set_layer(id: number, layer: number): void;
   export_geogebra(): string;
   set_hidden(id: number, hidden: boolean): void;
@@ -273,6 +288,12 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
+  new_document(family: 'euclidean' | 'hyperbolic'): void;
+  /** `[id, count, x0, y0, ...]` per line or segment of a hyperbolic document. */
+  hyperbolic_curves(pixelsPerUnit: number, tolerancePx: number): Float64Array;
+  hyperbolic_angles(): Float64Array;
+  hyperbolic_circle_preview(ends: number[]): Float64Array;
+  hyperbolic_preview(ends: number[], kind: 'line' | 'segment' | 'ray', pixelsPerUnit: number, tolerancePx: number): Float64Array;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;
   delete_objects(ids: number[]): void;

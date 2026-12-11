@@ -5,7 +5,9 @@
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { GEOMETRIES, geometryOf, curvatureLabel, formatK, toolAvailable, placeInDisk, type GeometryId } from './lib/geometries';
+  import { readMeasurements } from './lib/measure';
+  import { drawConstruction, setHyperbolicCurves, readHyperbolicCurves, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -39,12 +41,16 @@
     { id: 'select', label: 'Move', shortcut: 'V' },
     { id: 'point', label: 'Point', shortcut: 'P' },
     { id: 'midpoint', label: 'Midpoint', shortcut: 'M' },
+    { id: 'center', label: 'Centre of a circle or conic', shortcut: '' },
+    { id: 'segment_length', label: 'Segment with given length', shortcut: '' },
+    { id: 'angle_size', label: 'Angle with given size', shortcut: '' },
     { id: 'intersection', label: 'Intersect', shortcut: 'X' },
     { id: 'line', label: 'Line', shortcut: 'L' },
     { id: 'segment', label: 'Segment', shortcut: 'S' },
     { id: 'ray', label: 'Ray', shortcut: 'R' },
     { id: 'perpendicular', label: 'Perpendicular', shortcut: 'N' },
     { id: 'parallel', label: 'Parallel', shortcut: 'A' },
+    { id: 'limiting_parallel', label: 'Limiting parallels', shortcut: '' },
     { id: 'circle', label: 'Circle', shortcut: 'C' },
     { id: 'circle_three', label: 'Circle through 3 points', shortcut: 'K' },
     { id: 'perpendicular_bisector', label: 'Perpendicular bisector', shortcut: 'B' },
@@ -55,6 +61,8 @@
     { id: 'translate', label: 'Translate by vector', shortcut: 'U' },
     { id: 'dilate', label: 'Dilate from point', shortcut: 'D' },
     { id: 'circle_radius', label: 'Circle with radius', shortcut: 'Q' },
+    { id: 'compass', label: 'Compass (radius from two points)', shortcut: '' },
+    { id: 'regular_polygon', label: 'Regular polygon (side, number of sides)', shortcut: '' },
     { id: 'tangent', label: 'Tangent from point', shortcut: 'J' },
     { id: 'arc', label: 'Arc (centre, start, end)', shortcut: 'N' },
     { id: 'sector', label: 'Sector (centre, start, end)', shortcut: 'M' },
@@ -68,6 +76,13 @@
     { id: 'vector', label: 'Vector (two points)', shortcut: '' },
     { id: 'angle', label: 'Angle (point, vertex, point)', shortcut: '' },
     { id: 'angle_lines', label: 'Angle between two lines', shortcut: '' },
+    { id: 'measure_distance', label: 'Distance between two points', shortcut: '' },
+    { id: 'measure_length', label: 'Length of a segment, arc or circle', shortcut: '' },
+    { id: 'measure_perimeter', label: 'Perimeter of a polygon', shortcut: '' },
+    { id: 'measure_area', label: 'Area of a polygon, circle or sector', shortcut: '' },
+    { id: 'measure_radius', label: 'Radius of a circle', shortcut: '' },
+    { id: 'measure_slope', label: 'Slope of a line', shortcut: '' },
+    { id: 'measure_volume', label: 'Volume of a sphere or solid', shortcut: '' },
     { id: 'locus', label: 'Locus (traced point, moving point)', shortcut: 'O' },
     { id: 'envelope', label: 'Envelope (line or circle, moving point)', shortcut: '' },
     { id: 'constrain_on_conic', label: 'Point on conic through five points', shortcut: '' },
@@ -90,33 +105,41 @@
     { id: 'prism', label: 'Prism', shortcut: "'" },
   ];
   /** Tools that exist only in the 3D view, and the 2D tools that have a 3D behaviour. */
-  const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'];
-  const IN_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'perpendicular', 'parallel', 'circle', 'circle_three', 'polygon', 'function', ...SPACE_ONLY]);
+  const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'measure_volume'];
+  const IN_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'perpendicular', 'parallel', 'circle', 'circle_three', 'polygon', 'function', 'vector', 'tangent', 'perpendicular_bisector', 'angle_bisector', 'angle', 'reflect', 'rotate', 'translate', 'dilate', 'circle_radius', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', ...SPACE_ONLY]);
   const LABELS_3D: Record<string, string> = {
     intersection: 'Intersect (line, plane, sphere)', perpendicular: 'Line perpendicular to a plane', parallel: 'Line parallel to a line',
+    vector: 'Vector', tangent: 'Tangent plane to a sphere', perpendicular_bisector: 'Bisector plane of a segment', angle_bisector: 'Angle bisector (line)', angle: 'Angle between three points', reflect: 'Reflect in plane', rotate: 'Rotate about a line', circle_radius: 'Sphere with radius',
     circle: 'Sphere (centre, point)', circle_three: 'Circle through 3 points', polygon: 'Polygon', select: 'Select / move point',
   };
   // GeoGebra-style families: one dock button per family, the others live in its flyout.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
-    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'intersection'] },
-    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray', 'vector'] },
-    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_lines'] },
-    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'semicircle', 'arc', 'sector'] },
+    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'intersection'] },
+    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'vector'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_size', 'angle_lines'] },
+    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
-    { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
+    { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon'] },
+    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'rotate', 'translate', 'dilate'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
   ];
-  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal' };
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
   let menuOpen = false;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
   /** The dock for the current view: 3D hides what has no 3D behaviour, 2D hides the solids. */
+  $: family = (snapshot.geometry?.family ?? 'euclidean') as string;
+  $: hyper = family === 'hyperbolic';
+  $: geometry = geometryOf(family);
+  /** The curvature K of the document: stored with it when it has one, else the family's own value. */
+  $: documentK = snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
+  $: curvatureText = curvatureLabel(geometry, documentK);
   $: groups = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (mode === '3d' ? IN_3D.has(id) : !SPACE_ONLY.includes(id))) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (!toolAvailable(family, id) ? false : mode === '3d' ? IN_3D.has(id) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
@@ -288,6 +311,7 @@
       const el = event.target as HTMLElement | null;
       if (openGroup && !el?.closest('.tool-group')) openGroup = null;
       if (menuOpen && !el?.closest('.menu-wrap')) menuOpen = false;
+      if (curvatureOpen && !el?.closest('.curv-wrap')) curvatureOpen = false;
     };
     const handleKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') spacePressed = false; };
     window.addEventListener('keydown', handleKey);
@@ -308,9 +332,19 @@
     window.addEventListener('pointerup', hideTip);
     window.addEventListener('pointercancel', hideTip);
     void start();
+    // The toolbar and the buttons beside it change width with the tools, the geometry and the file name.
+    const dockObserver = new ResizeObserver(fitDock);
+    for (const selector of ['.dock', '.hud-left', '.hud-right']) {
+      const element = document.querySelector(selector);
+      if (element) dockObserver.observe(element);
+    }
+    window.addEventListener('resize', fitDock);
+    fitDock();
     return () => {
       active = false;
       observer?.disconnect();
+      dockObserver.disconnect();
+      window.removeEventListener('resize', fitDock);
       stopCosmos();
       cancelAnimationFrame(raf);
       clearTimeout(settleTimer);
@@ -341,6 +375,9 @@
       readParameters();
       spaceItems = engine.space_item_count();
       trackHistory();
+      family = snapshot.geometry?.family ?? 'euclidean';
+      hyper = family === 'hyperbolic';
+      followGeometry();
       redraw();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -377,6 +414,20 @@
       conics = readConics(engine.conic_geometries());
     scheduleSave();
     kick();
+  }
+
+  /** The toolbar sits in the top row, centred; when that row is too narrow for it between the buttons on either side, it drops to a row of its own below them. */
+  let stackDock = false;
+  function fitDock(): void {
+    const dock = document.querySelector<HTMLElement>('.dock');
+    const left = document.querySelector<HTMLElement>('.hud-left');
+    const right = document.querySelector<HTMLElement>('.hud-right');
+    // Phones lay the toolbar out on their own (it wraps), so only the single-row layout is judged.
+    if (!dock || !left || !right || window.innerWidth <= 760) { stackDock = false; return; }
+    const gap = 14;
+    const half = dock.offsetWidth / 2;
+    const middle = window.innerWidth / 2;
+    stackDock = middle - half < left.getBoundingClientRect().right + gap || middle + half > right.getBoundingClientRect().left - gap;
   }
 
   /** Lets a mouse drag scroll an overflowing element (the tool rail); a drag never triggers a click. */
@@ -491,7 +542,7 @@
   };
 
   // Tools with more steps or a numeric parameter. `picks` lists what each click chooses, in order.
-  interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance'; constraint?: string; build: (e: PnmEngine, ids: number[], param: number) => number; }
+  interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance' | 'sides'; constraint?: string; build: (e: PnmEngine, ids: number[], param: number) => number; }
   const MULTI_TOOLS: Record<string, MultiTool> = {
     perpendicular_bisector: { picks: ['point', 'point'], prompts: ['Choose two points', 'choose the second point'], noun: 'perpendicular bisector', build: (e, i) => e.add_perpendicular_bisector(i[0], i[1]) },
     angle_bisector: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex', 'choose a point on the second side'], noun: 'angle bisector', build: (e, i) => e.add_angle_bisector(i[0], i[1], i[2]) },
@@ -500,7 +551,13 @@
     reflect: { picks: ['point', 'curve'], prompts: ['Choose the point to reflect', 'choose the mirror line, segment or ray'], noun: 'reflection', build: (e, i) => e.add_reflection(i[0], i[1]) },
     rotate: { picks: ['point', 'point'], prompts: ['Choose the point to rotate', 'choose the centre of rotation'], noun: 'rotated point', param: 'angle', build: (e, i, p) => e.add_rotation(i[0], i[1], p) },
     translate: { picks: ['point', 'point', 'point'], prompts: ['Choose the point to move', 'choose the start of the vector', 'choose the end of the vector'], noun: 'translated point', build: (e, i) => e.add_translation(i[0], i[1], i[2]) },
+    compass: { picks: ['point', 'point', 'point'], prompts: ['Choose two points that give the radius', 'choose the second point', 'choose the centre of the circle'], noun: 'circle', build: (e, i) => e.add_compass(i[2], i[0], i[1]) },
+    regular_polygon: { picks: ['point', 'point'], prompts: ['Choose the first corner of the polygon', 'choose the next corner (the polygon turns anticlockwise)'], noun: 'regular polygon', param: 'sides', build: (e, i, p) => e.add_regular_polygon(i[0], i[1], Math.round(p)) },
     circle_radius: { picks: ['point'], prompts: ['Choose the centre'], noun: 'circle', param: 'radius', build: (e, i, p) => e.add_circle_radius(i[0], p) },
+    center: { picks: ['curve'], prompts: ['Choose a circle, ellipse or hyperbola'], noun: 'centre', build: (e, i) => e.add_center(i[0]) },
+    segment_length: { picks: ['point'], prompts: ['Choose the start of the segment'], noun: 'segment', param: 'distance', build: (e, i, p) => { const end = e.add_offset(i[0], p, 0); return e.add_segment(i[0], end); } },
+    angle_size: { picks: ['point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex'], noun: 'angle', param: 'angle', build: (e, i, p) => { const side = e.add_rotation(i[0], i[1], p); return e.add_angle(i[0], i[1], side); } },
+    limiting_parallel: { picks: ['point', 'curve'], prompts: ['Choose a point off the line', 'choose the line, segment or ray'], noun: 'limiting parallels', build: (e, i) => { const first = e.add_limiting_parallel(i[0], i[1], 0); try { return e.add_limiting_parallel(i[0], i[1], 1); } catch { return first; } } },
     tangent: { picks: ['point', 'curve'], prompts: ['Choose a point outside a circle', 'choose the circle'], noun: 'tangent', build: (e, i) => { const first = e.add_tangent(i[0], i[1], 0); try { return e.add_tangent(i[0], i[1], 1); } catch { return first; } } },
     constrain_fixed: { picks: ['point'], prompts: ['Choose a free point to pin where it is'], noun: 'constraint', constraint: 'fixed', build: () => -1 },
     constrain_horizontal: { picks: ['point', 'point'], prompts: ['Choose two free points', 'choose the second point'], noun: 'constraint', constraint: 'horizontal', build: () => -1 },
@@ -522,6 +579,12 @@
     locus: { picks: ['point', 'point'], prompts: ['Choose the point that leaves the trace', 'choose the point that moves along a curve'], noun: 'locus', build: (e, i) => e.add_locus(i[0], i[1]) },
     envelope: { picks: ['curve', 'point'], prompts: ['Choose the line or circle that sweeps', 'choose the point that moves along a curve'], noun: 'envelope', build: (e, i) => e.add_envelope(i[0], i[1]) },
     tangent_at: { picks: ['point'], prompts: ['Choose a point that lies on a conic or circle'], noun: 'tangent', build: (e, i) => e.add_tangent_at(i[0]) },
+    measure_distance: { picks: ['point', 'point'], prompts: ['Choose two points', 'choose the second point'], noun: 'measurement', build: (e, i) => e.add_measure('distance', i) },
+    measure_length: { picks: ['curve'], prompts: ['Choose a segment, an arc or a circle'], noun: 'measurement', build: (e, i) => e.add_measure('length', i) },
+    measure_perimeter: { picks: ['curve'], prompts: ['Choose a polygon'], noun: 'measurement', build: (e, i) => e.add_measure('perimeter', i) },
+    measure_area: { picks: ['curve'], prompts: ['Choose a polygon, a circle or a sector'], noun: 'measurement', build: (e, i) => e.add_measure('area', i) },
+    measure_radius: { picks: ['curve'], prompts: ['Choose a circle'], noun: 'measurement', build: (e, i) => e.add_measure('radius', i) },
+    measure_slope: { picks: ['curve'], prompts: ['Choose a line, a segment or a ray'], noun: 'measurement', build: (e, i) => e.add_measure('slope', i) },
     constrain_on_conic: { picks: ['point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the conic', 'first of the five points', 'second', 'third', 'fourth', 'fifth'], noun: 'constraint', constraint: 'on_conic5', build: () => -1 },
     constrain_on_ellipse: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the ellipse', 'first focus', 'second focus', 'a point the ellipse passes through'], noun: 'constraint', constraint: 'on_ellipse', build: () => -1 },
     constrain_on_hyperbola: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the hyperbola', 'first focus', 'second focus', 'a point the hyperbola passes through'], noun: 'constraint', constraint: 'on_hyperbola', build: () => -1 },
@@ -633,7 +696,43 @@
     space3d?.sync();
   }
 
+  const DISK_HINT = 'Click inside the disk, or on its edge for a point at infinity';
+  const outsideDisk = (world: Vec2) => hyper && placeInDisk(world.x, world.y, WORLD_SCALE * view.zoom) === null;
+
+  // --- Geometry (curvature) ---
+  let curvatureOpen = false;
+  let lastFamily = 'euclidean';
+
+  /** Starts a new, empty construction in another geometry; the current one is kept unless the person agrees to replace it. */
+  function chooseGeometry(next: GeometryId): void {
+    curvatureOpen = false;
+    const target = geometryOf(next);
+    if (!engine || next === family || !target.available || (next !== 'euclidean' && next !== 'hyperbolic')) return;
+    if (snapshot.objects.length && !window.confirm(`Switching to ${target.name} geometry starts a new empty construction. Replace the current one?`)) return;
+    engine.new_document(next);
+    selectedId = null;
+    anchorId = null;
+    draggingId = null;
+    filename = 'untitled.pnm.json';
+    if (mode === '3d') mode = '2d';
+    setTool('select');
+    status = next === 'hyperbolic' ? `Hyperbolic geometry (${curvatureLabel(target)}) in the Poincaré disk — lines are geodesics` : `Euclidean geometry (${curvatureLabel(target)})`;
+    refresh();
+    space3d?.reloaded();
+  }
+
+  /** Brings the whole Poincaré disk into view whenever the document's geometry changes. */
+  function followGeometry(): void {
+    if (family === lastFamily) return;
+    lastFamily = family;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (hyper) glideTo({ x: 0, y: 0, zoom: (0.42 * Math.min(rect.width, rect.height)) / WORLD_SCALE });
+    else glideTo({ x: 0, y: 0, zoom: 1 });
+  }
+
   function setMode(next: '2d' | '3d'): void {
+    if (next === '3d' && hyper) { status = '3D is not available in hyperbolic geometry'; return; }
     if (next === '3d') {
       mode = '3d';
       setTool('select');
@@ -908,9 +1007,12 @@
   let angleDegrees = 90;
   let dilationFactor = 2;
   let radiusValue = 2;
+  let sidesValue = 5;
   let distanceValue = 3;
   let solveReport: SolveReport | null = null;
-  $: multi = MULTI_TOOLS[tool] ?? null;
+  // In 3D the three tools that need a number take it from the same boxes.
+  const PARAM_3D: Partial<Record<Tool, 'angle' | 'factor' | 'radius'>> = { rotate: 'angle', dilate: 'factor', circle_radius: 'radius' };
+  $: multi = mode === '3d' ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
 
   function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; }
@@ -926,13 +1028,14 @@
       // A polygon is closed by clicking its first vertex again.
       if (tool === 'polygon' && target !== null && target === picked[0] && picked.length >= 3) { finishMulti(); return; }
       if (target === null && expected === 'point') {
+        if (outsideDisk(position.world)) { status = DISK_HINT; return; }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
         target = engine.add_point(x, y);
         createdByTool.push(target);
         refresh();
         pulseAt({ x, y });
       }
-      if (target === null) { status = 'Click a line, segment or ray'; return; }
+      if (target === null) { status = spec.noun === 'measurement' ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'Click a line, segment or ray'; return; }
       if (picked.includes(target)) { status = 'Choose a different object'; return; }
       picked = [...picked, target];
       selectedId = target;
@@ -950,7 +1053,7 @@
     if (!engine) return;
     const spec = MULTI_TOOLS[tool];
     try {
-      const param = spec.param === 'angle' ? angleDegrees : spec.param === 'factor' ? dilationFactor : spec.param === 'radius' ? radiusValue : spec.param === 'distance' ? distanceValue : 0;
+      const param = spec.param === 'angle' ? angleDegrees : spec.param === 'factor' ? dilationFactor : spec.param === 'radius' ? radiusValue : spec.param === 'distance' ? distanceValue : spec.param === 'sides' ? sidesValue : 0;
       if (spec.constraint) {
         const report = JSON.parse(engine.add_constraint(spec.constraint, picked, param)) as SolveReport;
         solveReport = report;
@@ -977,19 +1080,47 @@
     }
   }
 
+  let mcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
+  let hcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
+
   function redraw(): void {
     if (!canvas || !engine) return;
     let preview: Preview | null = null;
     const anchor = anchorId === null ? null : positions.get(anchorId);
     if (anchor && cursorWorld && (tool === 'line' || tool === 'segment' || tool === 'ray' || tool === 'circle')) {
       preview = { kind: tool, from: anchor, to: (hoverId !== null && positions.get(hoverId)) || cursorWorld };
+      if (hyper && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
+        // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; near the edge the cursor
+        // lands on the boundary circle, where the line would end at infinity.
+        const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
+        const to = { x: tx, y: ty };
+        preview = { ...preview, to, geodesic: engine.hyperbolic_preview([anchor.x, anchor.y, to.x, to.y], tool, WORLD_SCALE * view.zoom, 0.25) };
+      }
+      if (hyper && tool === 'circle') {
+        // The circle about the first point through the cursor is a smaller Euclidean circle in the disk; it exists only when it fits.
+        const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
+        const ring = engine.hyperbolic_circle_preview([anchor.x, anchor.y, tx, ty]);
+        preview = ring.length === 3 ? { ...preview, ring: { center: { x: ring[0], y: ring[1] }, radius: ring[2] } } : null;
+      }
+    }
+    if (!hyper) { setHyperbolicCurves(null); hcCache = null; }
+    else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
+      // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
+      hcCache = { snapshot, positions, zoom: view.zoom };
+      setHyperbolicCurves(readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)));
+      setHyperbolicAngles(readHyperbolicAngles(snapshot.objects.some((o) => o.kind.type === 'angle' || o.kind.type === 'line_angle') ? engine.hyperbolic_angles() : []));
+    }
+    if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
+      // Values change only with the construction; panning, zooming and hovering reuse them.
+      mcCache = { snapshot, positions, zoom: view.zoom };
+      setMeasurements(snapshot.objects.some((o) => o.kind.type === 'measure') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map());
     }
     setCircleGeometries(circles);
     setArcGeometries(arcs);
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
-    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !hyper, showAxes: axesP > 0 && !hyper, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
   }
 
   /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
@@ -1017,7 +1148,7 @@
       view = settled ? viewTarget : next;
       if (settled) viewTarget = null; else busy = true;
     }
-    const gridTarget = showGrid && !landing ? 1 : 0, axesTarget = showAxes && !landing ? 1 : 0, step = dt / 800;
+    const gridTarget = showGrid && !landing && !hyper ? 1 : 0, axesTarget = showAxes && !landing && !hyper ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
@@ -1204,7 +1335,8 @@
 
   function dockClick(group: { id: string; tools: DockItem[] }): void {
     if (longPressed) { longPressed = false; return; }
-    const current = groupTool[group.id];
+    // The tool the button shows, which is not the remembered one when this view or geometry does not offer it.
+    const current = shownTool(group, groupTool);
     if (isActive(current) && group.tools.length > 1) openGroup = openGroup === group.id ? null : group.id;
     else activate(current);
   }
@@ -1348,6 +1480,7 @@
           pulseAt(positions.get(selectedId) ?? position.world);
           return;
         }
+        if (outsideDisk(position.world)) { status = DISK_HINT; return; }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
         selectedId = engine.add_point(x, y);
         status = `Created point #${selectedId}`;
@@ -1366,6 +1499,7 @@
       let madePoint = false;
       if (targetId === null && expected === 'point') {
         // Empty space: the tool makes the point itself.
+        if (outsideDisk(position.world)) { status = DISK_HINT; return; }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
         targetId = engine.add_point(x, y);
         madePoint = true;
@@ -1600,6 +1734,7 @@
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
+    if (hyper) { glideTo({ x: 0, y: 0, zoom: (0.42 * Math.min(rect.width, rect.height)) / WORLD_SCALE }); status = 'The whole disk'; return; }
     const points = [...positions.values()];
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
@@ -1622,6 +1757,14 @@
   /** Applies grid snapping (when enabled) to a world position. */
   function snapWorld(x: number, y: number, excludeId: number | null): [number, number] {
     if (!engine) return [x, y];
+    if (hyper) {
+      // The disk has no grid. A point near the boundary circle snaps onto it (a point at infinity); one dragged
+      // beyond it stays on it.
+      const placed = placeInDisk(x, y, WORLD_SCALE * view.zoom);
+      if (placed) return [placed.x, placed.y];
+      const r = Math.hypot(x, y);
+      return [x / r, y / r];
+    }
     // Snapping to an object wins over the grid.
     if (objectSnap) {
       const hit = engine.snap_to_object(x, y, 8 / (WORLD_SCALE * view.zoom), excludeId ?? undefined);
@@ -2007,12 +2150,15 @@
     switch (object.kind.type) {
       case 'point': return `Point P${object.id}`;
       case 'midpoint': return `Midpoint P${object.id}`;
+      case 'center': return `Centre P${object.id}`;
+      case 'offset': return `Point P${object.id}`;
       case 'intersection': return `Intersection P${object.id}`;
       case 'line': return `Line ${object.id}`;
       case 'segment': return `Segment ${object.id}`;
       case 'ray': return `Ray ${object.id}`;
       case 'perpendicular': return `Perpendicular ${object.id}`;
       case 'parallel': return `Parallel ${object.id}`;
+      case 'limiting_parallel': return `Limiting parallel ${object.id}`;
       case 'perpendicular_bisector': return `Perpendicular bisector ${object.id}`;
       case 'angle_bisector': return `Angle bisector ${object.id}`;
       case 'circle_through_three': return `Circle ${object.id}`;
@@ -2030,6 +2176,7 @@
       case 'parabola': return `Parabola ${object.id}`;
       case 'tangent_at': return `Tangent ${object.id}`;
       case 'angle': case 'line_angle': return `Angle ${object.id}`;
+      case 'measure': return `Measurement ${object.id}`;
       case 'locus': return `Locus ${object.id}`;
       case 'envelope': return `Envelope ${object.id}`;
       case 'conic_five': case 'conic_matrix': return `Conic ${object.id}`;
@@ -2046,12 +2193,15 @@
     switch (object.kind.type) {
       case 'point': return '•';
       case 'midpoint': return '◦';
+      case 'center': return '◦';
+      case 'offset': return '◦';
       case 'intersection': return '×';
       case 'line': return '／';
       case 'segment': return '⎯';
       case 'ray': return '↗';
       case 'perpendicular': return '⊥';
       case 'parallel': return '∥';
+      case 'limiting_parallel': return '∥';
       case 'perpendicular_bisector': return '⊥';
       case 'angle_bisector': return '∠';
       case 'polygon': return '▱';
@@ -2067,12 +2217,15 @@
         return `x ${x.toFixed(3)} · y ${y.toFixed(3)}`;
       }
       case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
+      case 'center': return `Centre of #${object.kind.data.of}`;
+      case 'offset': return `${object.kind.data.length} from P${object.kind.data.from} at ${object.kind.data.degrees}°`;
       case 'intersection': return `Intersection of #${object.kind.data.first} and #${object.kind.data.second}`;
       case 'line': return `Through P${object.kind.data.start} and P${object.kind.data.end}`;
       case 'segment': return `From P${object.kind.data.start} to P${object.kind.data.end}`;
       case 'ray': return `From P${object.kind.data.start} through P${object.kind.data.through}`;
       case 'perpendicular': return `Through P${object.kind.data.through}, perpendicular to #${object.kind.data.reference}`;
       case 'parallel': return `Through P${object.kind.data.through}, parallel to #${object.kind.data.reference}`;
+      case 'limiting_parallel': return `Through P${object.kind.data.through}, limiting parallel to #${object.kind.data.reference}`;
       case 'perpendicular_bisector': return `Bisects P${object.kind.data.a}–P${object.kind.data.b}`;
       case 'angle_bisector': return `Angle P${object.kind.data.a} P${object.kind.data.vertex} P${object.kind.data.b}`;
       case 'circle_through_three': return `Through P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c}`;
@@ -2087,6 +2240,7 @@
       case 'tangent_at': return `At P${object.kind.data.point}`;
       case 'line_angle': return `#${object.kind.data.first}, #${object.kind.data.second}`;
       case 'angle': return `P${object.kind.data.a}, P${object.kind.data.vertex}, P${object.kind.data.b}`;
+      case 'measure': return `${object.kind.data.quantity} of ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
       case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
       case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
       case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;
@@ -2110,7 +2264,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:landing class:mode-3d={mode === '3d'} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
+<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" aria-hidden="true"></canvas>
@@ -2127,7 +2281,7 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid && !landing} axes={showAxes && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid && !landing} axes={showAxes && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -2151,7 +2305,7 @@
         <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
       </button>
       {#if menuOpen}
-        <div class="menu" role="menu" out:glide={{ y: -6, duration: 170 }}>
+        <div class="menu" role="menu" use:dragScroll out:glide={{ y: -6, duration: 170 }}>
           <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
           <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb</small></button>
           <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
@@ -2195,7 +2349,27 @@
   <div class="hud hud-right">
     <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
     <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
-    <button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Back to 2D' : '3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '2D' : '3D'}</button>
+    <div class="curv-wrap" class:open={curvatureOpen}>
+      <button class:active={curvatureOpen || hyper} class="glass-button curv-toggle" aria-label={`Geometry: ${geometry.name}`} aria-haspopup="menu" aria-expanded={curvatureOpen} data-tip={curvatureOpen ? undefined : `${geometry.name} geometry${curvatureText ? ' · ' + curvatureText : ''}`} onclick={() => (curvatureOpen = !curvatureOpen)}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometry.icon}</svg>
+        <span>{geometry.name}</span>
+      </button>
+      {#if curvatureOpen}
+        <div class="menu curv-menu" role="menu" aria-label="Geometry" transition:glide>
+          <p class="menu-keys curv-title">Geometry</p>
+          {#each GEOMETRIES as info (info.id)}
+            <button role="menuitemradio" aria-checked={info.id === family} class:current={info.id === family} disabled={!info.available || (info.id !== 'euclidean' && mode === '3d')} onclick={() => chooseGeometry(info.id)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html info.icon}</svg>
+              <span>{info.name}<small>{info.available ? info.model : `${info.model} · soon`}</small></span>
+              <em>{curvatureLabel(info, info.id === family ? documentK : undefined) ?? 'no K'}</em>
+            </button>
+            {#if info.id === 'spherical'}<hr />{/if}
+          {/each}
+          <p class="curv-note">{geometry.curvature.kind === 'none' ? 'Projective geometry has no curvature: it studies incidence, not distance.' : geometry.curvature.kind === 'fixed' ? `Curvature is fixed at ${formatK(documentK)} in this version.` : 'Curvature can be changed.'}</p>
+        </div>
+      {/if}
+    </div>
+    <button class:active={mode === '3d'} class="glass-button mode-toggle" disabled={hyper} aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={hyper ? '3D is not available in hyperbolic geometry' : mode === '3d' ? 'Back to 2D' : '3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '2D' : '3D'}</button>
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
@@ -2206,8 +2380,8 @@
     <i></i>
     {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
-    <button class:on={showGrid} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
-    <button class:on={showAxes} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
+    <button class:on={showGrid && !hyper} disabled={hyper} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
+    <button class:on={showAxes && !hyper} disabled={hyper} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
     <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
   </div>
 
@@ -2372,6 +2546,8 @@
       <label class="param" transition:glide={{ y: 0, duration: 180 }}>radius <input type="number" min="0" step="any" bind:value={radiusValue} aria-label="Circle radius" /></label>
     {:else if multi?.param === 'distance'}
       <label class="param" transition:glide={{ y: 0, duration: 180 }}>distance <input type="number" min="0" step="any" bind:value={distanceValue} aria-label="Distance" /></label>
+    {:else if multi?.param === 'sides'}
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>sides <input type="number" min="3" max="64" step="1" bind:value={sidesValue} aria-label="Number of sides" /></label>
     {:else if multi?.param === 'factor'}
       <label class="param" transition:glide={{ y: 0, duration: 180 }}>factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
     {/if}
@@ -2419,7 +2595,7 @@
           <svg viewBox="0 0 24 24">{@html iconOf(current.id, mode)}</svg>
         </button>
         {#if openGroup === group.id}
-          <div class="flyout glass" role="menu" aria-label={group.label} out:glide={{ y: 8, duration: 150 }}>
+          <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll out:glide={{ y: 8, duration: 150 }}>
             {#each group.tools as id (id)}
               {@const item = toolMeta(id)}
               <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>

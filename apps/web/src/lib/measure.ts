@@ -1,0 +1,47 @@
+/**
+ * Measurements are computed by the engine; this file only decodes them and decides how a value reads.
+ * Nothing here knows any geometry: a distance is a distance in whatever space the document lives in.
+ */
+export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope';
+
+/** A dimension line as in technical drawing: world-space polylines `[x0, y0, x1, y1, ...]`, curved when the space is. */
+export interface Dimension { line: Float64Array; feet: [Float64Array, Float64Array]; }
+
+export interface MeasureValue { value: number; x: number; y: number; dimension: Dimension | null; }
+
+/** The short name written before the number on the canvas. */
+export const QUANTITY_SYMBOL: Record<Quantity, string> = {
+  distance: 'd', length: 'ℓ', perimeter: 'P', area: 'A', radius: 'r', slope: 'm',
+};
+
+/** Decodes the engine's flat list: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1` per measurement. */
+export function readMeasurements(flat: ArrayLike<number>): Map<number, MeasureValue> {
+  const map = new Map<number, MeasureValue>();
+  let i = 0;
+  const path = (): Float64Array => {
+    const count = flat[i++];
+    const points = new Float64Array(count * 2);
+    for (let k = 0; k < count * 2; k++) points[k] = flat[i++];
+    return points;
+  };
+  while (i + 4 < flat.length) {
+    const id = flat[i], value = flat[i + 1], x = flat[i + 2], y = flat[i + 3];
+    i += 4;
+    if (flat[i] === 0) { i++; map.set(id, { value, x, y, dimension: null }); continue; }
+    const line = path();
+    const feet: [Float64Array, Float64Array] = [path(), path()];
+    map.set(id, { value, x, y, dimension: { line, feet } });
+  }
+  return map;
+}
+
+/** The number alone, four significant digits at most and no trailing zeros: `5`, `12.57`, `undefined`. */
+export function measureNumber(value: number): string {
+  if (value === Infinity) return '∞';
+  if (!Number.isFinite(value)) return 'undefined';
+  const rounded = Math.abs(value) >= 1e5 || (value !== 0 && Math.abs(value) < 1e-3) ? value.toExponential(3) : String(Number(value.toPrecision(4)));
+  return rounded.replace('-', '−');
+}
+
+/** `d = 5`, `A = 12.57`, `m = undefined`. */
+export const measureText = (quantity: Quantity, value: number): string => `${QUANTITY_SYMBOL[quantity]} = ${measureNumber(value)}`;
