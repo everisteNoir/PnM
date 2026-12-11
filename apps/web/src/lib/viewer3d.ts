@@ -723,10 +723,12 @@ export class Viewer3D {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
         ctx.closePath();
-        ctx.fillStyle = `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
+        // A solid face (a vector's head) is filled opaque and needs no outline; the others are translucent glass.
+        const solid = d.opacity >= 0.9;
+        ctx.fillStyle = solid ? `rgb(${rgb})` : `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
         ctx.fill();
         // Faint faces (a sphere's many facets) get a faint edge; ordinary ones keep theirs.
-        if (!d.bare && d.opacity >= 0.3) { // the faint facets of a sphere have no outline: its grid lines carry the shape
+        if (!solid && !d.bare && d.opacity >= 0.3) { // the faint facets of a sphere have no outline: its grid lines carry the shape
           ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : Math.min(.35, d.opacity * .9)})`;
           ctx.lineWidth = lit ? 1.8 : 1;
           ctx.stroke();

@@ -533,18 +533,19 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     for (let i = 0; i < head.length; i += 2) stampGlow(context, head[i], head[i + 1], 22, 1 - sweep, ACCENT);
   }
   for (let i = 0; i < tips.length; i += 2) stampGlow(context, tips[i], tips[i + 1], 16, 1);
-  if (object.style?.arrow && object.kind.type === 'segment' && progress >= 1) drawArrowhead(context, maps, object, width, height, view);
+  if (object.style?.arrow && object.kind.type === 'segment' && progress > 0) drawArrowhead(context, maps, object, width, height, view, progress);
   context.restore();
 }
 
-/** The head of a vector: a filled triangle at the segment's end. */
-function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView): void {
+/** The head of a vector: a filled triangle at the segment's end. While the vector is drawn in, the head rides the growing tip and swells to full size. */
+function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress = 1): void {
   const data = object.kind.data as { start: number; end: number };
   const a = maps.positions.get(data.start), b = maps.positions.get(data.end);
   if (!a || !b) return;
   const p = screenPoint(a, width, height, view);
   let q = screenPoint(b, width, height, view);
   let angle = Math.atan2(q.y - p.y, q.x - p.x);
+  if (progress < 1) q = { x: p.x + (q.x - p.x) * progress, y: p.y + (q.y - p.y) * progress };
   // In the disk the segment is a curve: the head points along it where it ends, so it is read off the last stretch of the outline.
   const run = hyperbolicShapes?.get(object.id);
   if (run && run.length >= 4) {
@@ -552,7 +553,10 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
     const before = screenPoint({ x: run[run.length - 4], y: run[run.length - 3] }, width, height, view);
     angle = Math.atan2(q.y - before.y, q.x - before.x);
   }
-  const size = 11 + (object.style?.width ?? 1.5) * 1.5;
+  // A curved vector has no straight tip to follow, so its head swells in over the last stretch instead.
+  const swell = run ? Math.max(0, (progress - .6) / .4) : Math.min(1, progress * 4);
+  if (swell <= 0) return;
+  const size = (11 + (object.style?.width ?? 1.5) * 1.5) * easeOut(swell);
   context.beginPath();
   context.moveTo(q.x, q.y);
   context.lineTo(q.x - size * Math.cos(angle - .38), q.y - size * Math.sin(angle - .38));

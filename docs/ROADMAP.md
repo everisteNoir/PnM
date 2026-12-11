@@ -80,3 +80,28 @@ Branch `claude/phase1-constructions` (not yet merged to `main`) is the working l
 - [ ] Still-frame export and later animation/video evaluation.
 - [ ] 3D feasibility audit and renderer abstraction extension.
 - [ ] Limited 3D prototype after stable 2D foundations.
+
+## Backlog: tools and geometries still missing (2026-12-11)
+
+Not scheduled; each item needs its own construction, tests and UI. A tool is only listed in a geometry's dock once the engine has it and tests for it (see `lib/geometries.ts`).
+
+**Spherical and projective geometry** (planned phases G3 and G4 in the curvature guide)
+- [ ] Spherical: points as longitude/latitude, great circles, segments, rays, perpendicular and angle bisectors, small circles, polygons, isometries, measurements (area = angle sum − π), antipode, pole/polar. Shown on the 2D canvas and in the 3D view. The geometry menu entry stays locked until then.
+- [ ] Projective: homogeneous points (including points at infinity), join and meet, cross-ratio, harmonic conjugate, projective map from four point pairs. Drawn in an affine frame; labelled as "not a curvature".
+
+**Hyperbolic**
+- [ ] Common perpendicular of two ultra-parallel lines, angle of parallelism.
+- [ ] Conics, locus, envelope, function graphs, constraints, 3D objects.
+- [ ] Point at a given hyperbolic distance (segment with given length), dilation has no meaning there.
+- [ ] Export to `.ggb`, SVG and PDF.
+- [ ] Limiting-parallel order (index 0/1) can swap when the reference line is moved across a diameter; the same holds for the two tangents.
+
+**Euclidean 2D**
+- [ ] Pole/polar of a conic.
+- [ ] `.ggb` export of `Offset` (segment with given length), `Translate`, `TangentAt`, `CircleCompass` and measurements (listed as skipped today).
+
+**3D**
+- [ ] Tangent line from a point to a sphere; the tangent plane needs the point on the sphere.
+- [ ] Point on an object (needs picking by the viewing ray).
+- [ ] Arc, sector and semicircle in space.
+- [ ] Measurements as selectable objects in the Objects tab with their own style.
