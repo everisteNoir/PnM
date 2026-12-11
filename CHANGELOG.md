@@ -10,6 +10,7 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- 3D: the dissolve at the borders of the view is now a CSS gradient mask on the canvas instead of four gradient strips painted every frame; an empty frame went from about 10 ms to 3-4 ms in the benchmark, and the dissolve no longer drops out while the machine is struggling. Hidden-edge lookups always go through the screen grid (30% less occlusion time on sparse scenes), and colour parsing is cached.
 - 3D: where a face covers an edge is now solved exactly along the edge (`lib/hiddenLines.ts`) instead of sampled at 13 or 49 points, so the dashed/solid change falls exactly where the edge crosses the face's outline. In the benchmark, 30 cubes drawn with hidden edges dashed went from 24 to about 10 ms of drawing work per frame (spread out) and from 50 to about 10 ms (overlapping). Dashes keep their rhythm across a hidden stretch, a face's own edges no longer count it as covering them, and hidden edges stay dashed while the machine is too slow for the other effects. The 3D benchmark gained cube scenes (`/?bench=100`).
 - 3D: a sphere now swells out of its centre when it is made and shrinks back as it fades when deleted. A deleted solid made of several pieces (a sphere's faces and rings) used to leave only its first piece fading while the rest vanished at once.
 - Look: a very faint cold-blue nebula drifts behind the stars (painted once into a cached canvas and slid with `drawImage`), and the stage has a soft lighter centre fading to black at the edges.

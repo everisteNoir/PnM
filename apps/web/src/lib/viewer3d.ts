@@ -1,4 +1,4 @@
-import { fadeEdges } from './edgeFade';
+import { fadeEdgesWithMask } from './edgeFade';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { drawFull, lowQuality, noteFrame, takeSkipped } from './quality';
 
@@ -64,6 +64,7 @@ export class Viewer3D {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not available');
     this.ctx = ctx;
+    fadeEdgesWithMask(canvas); // what reaches the borders dissolves; the compositor does it, not every frame
     const local = (e: PointerEvent | WheelEvent) => {
       const r = canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -599,16 +600,13 @@ export class Viewer3D {
           if (hix < face.minX || lox > face.maxX || hiy < face.minY || loy > face.maxY) return;
           for (const t of face.tris) hiddenInTriangle(a.x, a.y, b.x, b.y, na, nb, t, eps, face.keep, covers);
         };
-        if (faces.length <= 400) for (const face of faces) test(face); // few faces: a plain scan beats walking the grid
-        else {
-          for (let k = 0; k <= steps; k++) {
-            const gx = Math.floor((a.x + (b.x - a.x) * (k / steps)) / CELL), gy = Math.floor((a.y + (b.y - a.y) * (k / steps)) / CELL);
-            if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) continue;
-            for (const face of grid[gy * cols + gx]) {
-              if (face.stamp === stamp) continue;
-              face.stamp = stamp;
-              test(face);
-            }
+        for (let k = 0; k <= steps; k++) {
+          const gx = Math.floor((a.x + (b.x - a.x) * (k / steps)) / CELL), gy = Math.floor((a.y + (b.y - a.y) * (k / steps)) / CELL);
+          if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) continue;
+          for (const face of grid[gy * cols + gx]) {
+            if (face.stamp === stamp) continue;
+            face.stamp = stamp;
+            test(face);
           }
         }
         const parts = pieces(covers, this.technical);
@@ -762,7 +760,6 @@ export class Viewer3D {
       }
     }, true, !reduced || this.technical); // a technical drawing keeps its dashes while moving: they are what it is for
     ctx.globalAlpha = 1;
-    if (!lowQuality()) fadeEdges(ctx, width, height);
     if (takeSkipped()) this.settleSoon();
     if (this.spin || this.born.size || this.dying.size || moving || this.swingT0) this.kick();
   }
@@ -949,6 +946,13 @@ function ink(color?: string): string {
   return color && /^#[0-9a-f]{6}$/i.test(color) && color.toLowerCase() !== '#ffffff' ? color : '#111111';
 }
 
+const rgbOf = new Map<string, string | null>();
 function hexToRgb(hex?: string): string | null {
-  return hex && /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : null;
+  if (!hex) return null;
+  let rgb = rgbOf.get(hex);
+  if (rgb === undefined) {
+    rgb = /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : null;
+    if (rgbOf.size < 256) rgbOf.set(hex, rgb); // colours are few; the cap only guards against a stream of distinct ones
+  }
+  return rgb;
 }
