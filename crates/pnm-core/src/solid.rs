@@ -948,8 +948,6 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
 
 /// Fill opacity of a sphere's faces and of its grid lines (faint, like the ground grid).
 const SPHERE_FACE_OPACITY: f64 = 0.22;
-/// Triangles in the cone at the tip of a 3D vector.
-const VECTOR_HEAD_SIDES: usize = 6;
 const SPHERE_GRID_OPACITY: f64 = 0.2;
 /// Finer grid layers a sphere offers on top of its base grid (see `Item::detail`).
 const SPHERE_GRID_LEVELS: u32 = 2;
@@ -1212,28 +1210,20 @@ impl Construction {
                     let (lo, hi) = (min.max(-reach / len), max.min(reach / len));
                     let run = vec![origin.add(dir.scale(lo)), origin.add(dir.scale(hi))];
                     out.push(item(id, solid, ItemKind::Polyline { runs: vec![run] }, 1.0));
-                    if matches!(solid.kind, SolidKind::Vector { .. }) {
-                        // The head: a small white cone with no base, six triangles from the tip.
+                    if matches!(solid.kind, SolidKind::Vector { .. }) && dir.length() > 0.0 {
+                        // The head is a small cone the viewer sizes on the screen.
                         let tip = origin.add(dir.scale(*max));
-                        if let (Some(back), Some((u, w))) =
-                            (dir.scale(-1.0).normalized(), basis(*dir))
-                        {
-                            let height = (dir.length() * 0.14).min(reach * 0.04);
-                            let rim: Vec<Vec3> = (0..VECTOR_HEAD_SIDES)
-                                .map(|k| {
-                                    let turn =
-                                        std::f64::consts::TAU * k as f64 / VECTOR_HEAD_SIDES as f64;
-                                    let radial = u.scale(turn.cos()).add(w.scale(turn.sin()));
-                                    tip.add(back.scale(height)).add(radial.scale(height * 0.35))
-                                })
-                                .collect();
-                            for k in 0..rim.len() {
-                                let ring = vec![tip, rim[k], rim[(k + 1) % rim.len()]];
-                                let mut face = item(id, solid, ItemKind::Polygon { ring }, 0.9);
-                                face.color = Some("#ffffff".into());
-                                out.push(face);
-                            }
-                        }
+                        let mut head = item(
+                            id,
+                            solid,
+                            ItemKind::Cone {
+                                tip,
+                                direction: *dir,
+                            },
+                            1.0,
+                        );
+                        head.color = Some("#ffffff".into());
+                        out.push(head);
                     }
                 }
                 Value::Plane {
@@ -1458,21 +1448,18 @@ mod tests {
         let o = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
         let x = c.add_solid_point(v(3.0, 0.0, 0.0)).unwrap();
         let arrow = c.add_solid(SolidKind::Vector { a: o, b: x }).unwrap();
-        // A shaft, and a white cone of six triangles that all meet at the tip.
+        // A shaft, and a white cone at the far end that points along the arrow.
         let parts: Vec<Item> = c
             .solid_items(10.0)
             .into_iter()
             .filter(|i| i.id == Some(arrow))
             .collect();
-        assert_eq!(parts.len(), 1 + VECTOR_HEAD_SIDES);
-        for face in &parts[1..] {
-            assert_eq!(face.color.as_deref(), Some("#ffffff"));
-            let ItemKind::Polygon { ring } = &face.kind else {
-                panic!("a head face is a polygon")
-            };
-            assert!(ring[0].sub(v(3.0, 0.0, 0.0)).length() < 1e-12);
-            assert!(ring[1].x < 3.0 && ring[2].x < 3.0);
-        }
+        assert_eq!(parts.len(), 2);
+        let ItemKind::Cone { tip, direction } = &parts[1].kind else {
+            panic!("the head is a cone")
+        };
+        assert!(tip.sub(v(3.0, 0.0, 0.0)).length() < 1e-12 && direction.x > 0.0);
+        assert_eq!(parts[1].color.as_deref(), Some("#ffffff"));
         // A vector can serve as a rotation axis like any straight object.
         let p = c.add_solid_point(v(0.0, 1.0, 0.0)).unwrap();
         assert!(c

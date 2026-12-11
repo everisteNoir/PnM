@@ -17,6 +17,7 @@ export type SpaceItem = {
   kind:
     | { type: 'point'; data: { position: Vec3 } }
     | { type: 'label'; data: { position: Vec3 } }
+    | { type: 'cone'; data: { tip: Vec3; direction: Vec3 } }
     | { type: 'polyline'; data: { runs: Vec3[][] } }
     | { type: 'polygon'; data: { ring: Vec3[] } };
 };
@@ -24,7 +25,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -163,6 +164,7 @@ export class Viewer3D {
       // Lines and planes reach far beyond the points; fit to the points and finite shapes only.
       if (item.kind.type === 'point' || item.kind.type === 'label') see(item.kind.data.position);
       else if (item.kind.type === 'polygon') item.kind.data.ring.forEach(see);
+      else if (item.kind.type === 'cone') see(item.kind.data.tip);
       else if (item.id === undefined) item.kind.data.runs.forEach((run) => run.forEach(see));
     }
     if (animate) {
@@ -346,6 +348,46 @@ export class Viewer3D {
     };
   }
 
+  /**
+   * An arrow head: a round cone of one fixed size on the screen (18 px long, a little over 2.3 times
+   * as long as it is wide), however long the arrow is or far the view is zoomed. Its faces are ordinary
+   * solid polygons, so they hide the edges behind them like any other surface.
+   */
+  private coneFaces(tip: Vec3, direction: Vec3, fade: number, item: SpaceItem): Drawable[] {
+    const HEIGHT_PX = 18, RATIO = 2.4, SIDES = 14;
+    const p = this.project(tip);
+    const len = Math.hypot(direction.x, direction.y, direction.z);
+    if (!p || len === 0) return [];
+    // Pixels per world unit at the tip: for three perpendicular unit steps the squared lengths on screen add up to twice the square of the scale.
+    let sum = 0;
+    for (const e of [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }]) {
+      const q = this.project({ x: tip.x + e.x, y: tip.y + e.y, z: tip.z + e.z });
+      if (q) sum += (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
+    }
+    const scale = Math.sqrt(sum / 2);
+    if (!(scale > 0)) return [];
+    const h = HEIGHT_PX / scale, r = h / RATIO / 2;
+    const a = { x: direction.x / len, y: direction.y / len, z: direction.z / len };
+    // Any two unit vectors perpendicular to the axis.
+    const seed = Math.abs(a.x) < 0.8 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+    let u = { x: a.y * seed.z - a.z * seed.y, y: a.z * seed.x - a.x * seed.z, z: a.x * seed.y - a.y * seed.x };
+    const un = Math.hypot(u.x, u.y, u.z);
+    u = { x: u.x / un, y: u.y / un, z: u.z / un };
+    const w = { x: a.y * u.z - a.z * u.y, y: a.z * u.x - a.x * u.z, z: a.x * u.y - a.y * u.x };
+    const base = { x: tip.x - a.x * h, y: tip.y - a.y * h, z: tip.z - a.z * h };
+    const rim: Vec3[] = [];
+    for (let i = 0; i < SIDES; i++) {
+      const t = (i / SIDES) * Math.PI * 2, c = Math.cos(t) * r, s = Math.sin(t) * r;
+      rim.push({ x: base.x + u.x * c + w.x * s, y: base.y + u.y * c + w.y * s, z: base.z + u.z * c + w.z * s });
+    }
+    const out: Drawable[] = [];
+    for (let i = 0; i < SIDES; i++) {
+      const ring = this.visibleRing([tip, rim[i], rim[(i + 1) % SIDES]]);
+      if (ring) out.push({ kind: 'polygon', pts: ring, depth: ring.reduce((s, q) => s + q.depth, 0) / ring.length, fade, id: item.id, color: item.color, opacity: item.opacity, head: true });
+    }
+    return out;
+  }
+
   private project(p: Vec3): Screen | null {
     const c = this.pc;
     const x1 = p.x * c.cy + p.y * c.sy;
@@ -457,6 +499,8 @@ export class Viewer3D {
       if (k.type === 'point' || k.type === 'label') {
         const p = this.project(k.data.position);
         if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
+      } else if (k.type === 'cone') {
+        list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
       } else if (k.type === 'polyline') {
         const sw = swell(item.id, t, fade);
         const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
@@ -499,7 +543,7 @@ export class Viewer3D {
       }
     }
     // Painter's order: far first, so near faces cover far ones and points stay on top.
-    const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    const rank = (d: Drawable) => (d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
     if (this.technical && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
@@ -535,7 +579,7 @@ export class Viewer3D {
       }
     }
     // Lines are drawn after the faces, so the order of the pieces is kept stable by depth within each kind.
-    const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    const rank = (d: Drawable) => (d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     return out.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
   }
 

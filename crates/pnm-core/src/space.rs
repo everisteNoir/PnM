@@ -83,6 +83,12 @@ pub enum ItemKind {
     Label {
         position: Vec3,
     },
+    /// A small solid cone whose apex is `tip`, pointing along `direction` (an arrow head). Its size is
+    /// fixed on screen and chosen by the viewer, so it does not belong to the figure's scale.
+    Cone {
+        tip: Vec3,
+        direction: Vec3,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -180,6 +186,7 @@ impl Space {
                 ItemKind::Point { position } | ItemKind::Label { position } => {
                     far = far.max(position.length())
                 }
+                ItemKind::Cone { tip, .. } => far = far.max(tip.length()),
                 ItemKind::Polyline { runs } => runs
                     .iter()
                     .flatten()
@@ -239,6 +246,24 @@ impl Space {
                         out.push_str(&format!(
                             "<circle cx=\"{x:.2}\" cy=\"{y:.2}\" r=\"3\" fill=\"{ink}\"/>\n"
                         ));
+                    }
+                }
+                ItemKind::Cone { tip, direction } => {
+                    // A flat head of fixed size: 10 px long, 4.5 px across, along the arrow on the page.
+                    if let (Some((x, y)), Some((bx, by))) = (
+                        at(*tip),
+                        at(tip.sub(direction.normalized().unwrap_or(*direction).scale(1e-3))),
+                    ) {
+                        let (dx, dy) = (bx - x, by - y);
+                        let n = dx.hypot(dy);
+                        if n > 0.0 {
+                            let (ux, uy) = (dx / n, dy / n);
+                            let (cx, cy) = (x + ux * 10.0, y + uy * 10.0);
+                            out.push_str(&format!(
+                                "<polygon points=\"{x:.2},{y:.2} {:.2},{:.2} {:.2},{:.2}\" fill=\"{ink}\"/>\n",
+                                cx - uy * 2.25, cy + ux * 2.25, cx + uy * 2.25, cy - ux * 2.25
+                            ));
+                        }
                     }
                 }
                 ItemKind::Label { position } => {
@@ -305,6 +330,9 @@ impl Item {
         }
         let points_ok = match &self.kind {
             ItemKind::Point { position } | ItemKind::Label { position } => position.is_valid(),
+            ItemKind::Cone { tip, direction } => {
+                tip.is_valid() && direction.is_valid() && direction.length() > 0.0
+            }
             ItemKind::Polyline { runs } => {
                 runs.iter().map(Vec::len).sum::<usize>() <= MAX_RUN_POINTS
                     && runs.iter().flatten().all(|p| p.is_valid())
