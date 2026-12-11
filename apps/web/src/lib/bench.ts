@@ -171,5 +171,30 @@ function bench3d(report: (line: string) => void): void {
   for (let i = 0; i < 4; i++) noteFrame(t0 + i * 90);
   report(`3D orbit frame, rasterised, reduced quality: ${fmt(time(60, () => { orbit(); flush3d(); }))}`);
   resetQuality();
+  // Closed solids, the case hidden-line drawing is for: cubes (6 translucent faces and 12 edges each), alone, 30 spread out, and
+  // 30 stacked into each other. Each is timed with the default view, with hidden edges dashed, and with occlusion skipped.
+  const cube = (c: Vec3, h: number, firstId: number): SpaceData['items'] => {
+    const v = (i: number): Vec3 => ({ x: c.x + (i & 1 ? h : -h), y: c.y + (i & 2 ? h : -h), z: c.z + (i & 4 ? h : -h) });
+    const faces = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+    const edges = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+    return [
+      ...faces.map((f) => ({ id: firstId, opacity: .4, kind: { type: 'polygon' as const, data: { ring: f.map(v) } } })),
+      ...edges.map((e) => ({ id: firstId, opacity: 1, kind: { type: 'polyline' as const, data: { runs: [[v(e[0]), v(e[1])]] } } })),
+    ];
+  };
+  const cubes = (count: number, spread: number): SpaceData['items'] => Array.from({ length: count }, (_, i) => cube({ x: (random() - .5) * spread, y: (random() - .5) * spread, z: (random() - .5) * spread }, 1.2, 10_000 + i)).flat();
+  for (const [name, scene] of [['1 cube', cubes(1, 0)], ['30 cubes, spread out', cubes(30, 16)], ['30 cubes, overlapping', cubes(30, 4)]] as const) {
+    viewer.setData({ items: scene }, false);
+    for (const [mode, technical] of [['default', false], ['dashed hidden edges', true]] as const) {
+      viewer.setTechnical(technical);
+      report(`3D ${name} (${scene.length} items), ${mode}: recorded ${fmt(time(60, orbit))}`);
+    }
+    viewer.setTechnical(false);
+    resetQuality();
+    const t1 = performance.now() + 2e7;
+    for (let i = 0; i < 4; i++) noteFrame(t1 + i * 90);
+    report(`3D ${name}, occlusion skipped (reduced quality): recorded ${fmt(time(60, orbit))}`);
+    resetQuality();
+  }
   viewer.dispose();
 }

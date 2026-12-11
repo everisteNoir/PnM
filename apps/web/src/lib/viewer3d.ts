@@ -1,4 +1,5 @@
 import { fadeEdges } from './edgeFade';
+import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { drawFull, lowQuality, noteFrame, takeSkipped } from './quality';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
@@ -20,7 +21,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; dashed?: boolean; bare?: boolean; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -493,12 +494,13 @@ export class Viewer3D {
     const out: Drawable[] = [];
     for (const d of list) {
       if (d.kind !== 'polygon' || d.opacity < 0.3) { out.push(d); continue; }
-      out.push({ ...d, bare: true });
+      const own: Drawable = { ...d, bare: true };
+      out.push(own);
       for (let i = 0; i < d.pts.length; i++) {
         const a = d.pts[i], b = d.pts[(i + 1) % d.pts.length], k = key(a, b);
         if (seen.has(k)) continue;
         seen.add(k);
-        out.push({ kind: 'line', pts: [a, b], depth: (a.depth + b.depth) / 2, fade: d.fade, id: d.id, color: d.color, opacity: 1 });
+        out.push({ kind: 'line', pts: [a, b], depth: (a.depth + b.depth) / 2, fade: d.fade, id: d.id, color: d.color, opacity: 1, own });
       }
     }
     // Lines are drawn after the faces, so the order of the pieces is kept stable by depth within each kind.
@@ -510,7 +512,7 @@ export class Viewer3D {
     const c = this.pc;
     const near = (p: Screen) => (c.perspective ? 1 / (c.distance + p.depth) : -p.depth);
     const eps = c.perspective ? (0.004 * this.extent) / (c.distance * c.distance) : 0.004 * this.extent;
-    type Face = { minX: number; maxX: number; minY: number; maxY: number; tris: number[][]; keep: number };
+    type Face = { minX: number; maxX: number; minY: number; maxY: number; tris: number[][]; keep: number; src: Drawable; stamp: number; nmax: number };
     const faces: Face[] = [];
     let items = 0;
     for (const d of list) {
@@ -538,7 +540,8 @@ export class Viewer3D {
       faces.push({
         minX: Math.min(...d.pts.map((p) => p.x)), maxX: Math.max(...d.pts.map((p) => p.x)),
         minY: Math.min(...d.pts.map((p) => p.y)), maxY: Math.max(...d.pts.map((p) => p.y)),
-        tris, keep: 1 - 1.4 * alpha,
+        tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0,
+        nmax: Math.max(...d.pts.map(near)),
       });
     }
     if (!faces.length || faces.length * items > 1_500_000) return list;
@@ -571,6 +574,8 @@ export class Viewer3D {
     };
 
     const out: Drawable[] = [];
+    const covers: Cover[] = [];
+    let stamp = 0;
     for (const d of list) {
       if (d.kind === 'polygon') { out.push(d); continue; }
       if (d.kind === 'point') {
@@ -578,18 +583,49 @@ export class Viewer3D {
         out.push(f < 1 ? { ...d, fade: d.fade * f } : d);
         continue;
       }
-      // A straight line is sampled along its length, so a crossing in the middle is found; a curve is read at its vertices.
-      // Nearness is what is affine along a straight line on screen (not depth), so it is interpolated, never derived from a sampled depth.
-      const steps = this.technical ? 48 : 12;
-      const line = d.pts.length === 2;
-      const pts = line
-        ? Array.from({ length: steps + 1 }, (_, i): Screen => {
-            const t = i / steps, [a, b] = d.pts;
-            return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: a.depth + (b.depth - a.depth) * t };
-          })
-        : d.pts;
-      const na = line ? near(d.pts[0]) : 0, nb = line ? near(d.pts[1]) : 0;
-      const f = pts.map((p, i) => { const v = factor(p.x, p.y, line ? na + (nb - na) * (i / steps) : near(p)); return this.technical ? (v < 1 ? 0 : 1) : v; });
+      if (d.pts.length === 2) {
+        // A straight edge: where each face covers it, and from which point it is behind, is solved exactly (hiddenLines.ts).
+        const [a, b] = d.pts;
+        const na = near(a), nb = near(b);
+        covers.length = 0;
+        stamp++;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.max(1, Math.ceil(len / (CELL / 2)));
+        const lox = Math.min(a.x, b.x), hix = Math.max(a.x, b.x), loy = Math.min(a.y, b.y), hiy = Math.max(a.y, b.y);
+        // A face nearer than the edge's nearest end can hide it; one entirely behind the edge cannot.
+        const nmin = Math.min(na, nb) - eps;
+        const test = (face: Face): void => {
+          if (face.nmax < nmin || face.src === d.own) return;
+          if (hix < face.minX || lox > face.maxX || hiy < face.minY || loy > face.maxY) return;
+          for (const t of face.tris) hiddenInTriangle(a.x, a.y, b.x, b.y, na, nb, t, eps, face.keep, covers);
+        };
+        if (faces.length <= 400) for (const face of faces) test(face); // few faces: a plain scan beats walking the grid
+        else {
+          for (let k = 0; k <= steps; k++) {
+            const gx = Math.floor((a.x + (b.x - a.x) * (k / steps)) / CELL), gy = Math.floor((a.y + (b.y - a.y) * (k / steps)) / CELL);
+            if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) continue;
+            for (const face of grid[gy * cols + gx]) {
+              if (face.stamp === stamp) continue;
+              face.stamp = stamp;
+              test(face);
+            }
+          }
+        }
+        const parts = pieces(covers, this.technical);
+        if (parts.length === 1 && parts[0].level === 1) { out.push(d); continue; }
+        for (const part of parts) {
+          const at = (t: number): Screen => {
+            const n = na + (nb - na) * t;
+            return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: c.perspective ? 1 / n - c.distance : -n };
+          };
+          const hidden = this.technical && part.level < 0.5;
+          const ends: [boolean, boolean] | undefined = d.open ? [part.t0 <= 0 && d.open[0], part.t1 >= 1 && d.open[1]] : undefined;
+          out.push({ ...d, pts: [at(part.t0), at(part.t1)], fade: hidden ? d.fade : d.fade * part.level, open: ends, dashed: hidden, dashPhase: part.t0 * len });
+        }
+        continue;
+      }
+      const pts = d.pts;
+      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p)); return this.technical ? (v < 1 ? 0 : 1) : v; });
       if (f.every((v) => v === 1)) { out.push(d); continue; }
       let start = 0;
       for (let i = 1; i <= pts.length; i++) {
@@ -683,7 +719,7 @@ export class Viewer3D {
           g.addColorStop(1, `rgba(${rgb},${d.open[1] ? 0 : alpha})`);
           return g;
         };
-        if (d.dashed) ctx.setLineDash([6, 5]);
+        if (d.dashed) { ctx.setLineDash([6, 5]); ctx.lineDashOffset = d.dashPhase ?? 0; }
         if ((!crowded || lit) && !reduced && !d.dashed) {
           ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity));
           ctx.lineWidth = lit ? 9 : 6;
@@ -692,7 +728,7 @@ export class Viewer3D {
         ctx.strokeStyle = ink(Math.max(.05, d.opacity));
         ctx.lineWidth = lit ? 2.2 : 1.4;
         ctx.stroke();
-        if (d.dashed) ctx.setLineDash([]);
+        if (d.dashed) { ctx.setLineDash([]); ctx.lineDashOffset = 0; }
       } else {
         const p = d.pts[0];
         const size = lit ? 48 : 32;
@@ -724,7 +760,7 @@ export class Viewer3D {
           ctx.fillText(d.label, p.x + 9, p.y - 9);
         }
       }
-    }, true, !reduced);
+    }, true, !reduced || this.technical); // a technical drawing keeps its dashes while moving: they are what it is for
     ctx.globalAlpha = 1;
     if (!lowQuality()) fadeEdges(ctx, width, height);
     if (takeSkipped()) this.settleSoon();
