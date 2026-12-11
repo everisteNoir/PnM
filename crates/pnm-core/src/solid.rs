@@ -871,7 +871,8 @@ impl Construction {
                 }
                 Value::Sphere { center, radius } => {
                     // The surface is a polyhedron of translucent faces (15 degree steps), like any other solid's
-                    // faces; the meridians and parallels on top are drawn faint, like a grid.
+                    // faces; a few meridians and parallels on top are drawn as a thin grid, just enough to read
+                    // the shape as a ball.
                     for ring in sphere_faces(*center, *radius) {
                         out.push(item(
                             id,
@@ -881,7 +882,7 @@ impl Construction {
                         ));
                     }
                     let mut runs = Vec::new();
-                    for k in -2..=2 {
+                    for k in -1..=1 {
                         let a = f64::from(k) * std::f64::consts::FRAC_PI_6;
                         let at = center.add(Vec3::new(0.0, 0.0, radius * a.sin() * 1.0));
                         let ring = radius * a.cos();
@@ -889,8 +890,8 @@ impl Construction {
                             runs.extend(circle_run(at, Vec3::new(0.0, 0.0, 1.0), ring, 64));
                         }
                     }
-                    for k in 0..6 {
-                        let t = f64::from(k) * std::f64::consts::PI / 6.0;
+                    for k in 0..4 {
+                        let t = f64::from(k) * std::f64::consts::PI / 4.0;
                         runs.extend(circle_run(
                             *center,
                             Vec3::new(-t.sin(), t.cos(), 0.0),

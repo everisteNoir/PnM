@@ -21,7 +21,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -445,13 +445,14 @@ export class Viewer3D {
       } else if (k.type === 'polyline') {
         const sw = swell(item.id, t, fade);
         const shown = sw ? sw.shown : fade;
+        const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
         const place = (v: Vec3): Screen | null => this.project(sw ? sw.map(v) : v);
         for (const run of k.data.runs) {
           if (run.length === 2) {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
             if (!cut) continue;
-            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade, id: item.id, color: item.color, opacity: item.opacity });
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade, id: item.id, color: item.color, opacity: item.opacity, thin });
             continue;
           }
           const pts = run.map(place);
@@ -459,7 +460,7 @@ export class Viewer3D {
           let ok = pts as Screen[];
           if (t < 1 && !sw) ok = truncate(ok, t);
           if (ok.length < 2) continue;
-          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: item.color, opacity: item.opacity });
+          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: item.color, opacity: item.opacity, thin });
         }
       } else {
         const sw = swell(item.id, t, fade);
@@ -609,14 +610,14 @@ export class Viewer3D {
             test(face);
           }
         }
-        const parts = pieces(covers, this.technical);
+        const parts = pieces(covers, this.technical && !d.thin);
         if (parts.length === 1 && parts[0].level === 1) { out.push(d); continue; }
         for (const part of parts) {
           const at = (t: number): Screen => {
             const n = na + (nb - na) * t;
             return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: c.perspective ? 1 / n - c.distance : -n };
           };
-          const hidden = this.technical && part.level < 0.5;
+          const hidden = this.technical && !d.thin && part.level < 0.5;
           const ends: [boolean, boolean] | undefined = d.open ? [part.t0 <= 0 && d.open[0], part.t1 >= 1 && d.open[1]] : undefined;
           out.push({ ...d, pts: [at(part.t0), at(part.t1)], fade: hidden ? d.fade : d.fade * part.level, open: ends, dashed: hidden, dashPhase: part.t0 * len });
         }
@@ -696,7 +697,7 @@ export class Viewer3D {
         ctx.fillStyle = `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
         ctx.fill();
         // Faint faces (a sphere's many facets) get a faint edge; ordinary ones keep theirs.
-        if (!d.bare) {
+        if (!d.bare && d.opacity >= 0.3) { // the faint facets of a sphere have no outline: its grid lines carry the shape
           ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : Math.min(.35, d.opacity * .9)})`;
           ctx.lineWidth = lit ? 1.8 : 1;
           ctx.stroke();
@@ -718,13 +719,13 @@ export class Viewer3D {
           return g;
         };
         if (d.dashed) { ctx.setLineDash([6, 5]); ctx.lineDashOffset = d.dashPhase ?? 0; }
-        if ((!crowded || lit) && !reduced && !d.dashed) {
+        if ((!crowded || lit) && !reduced && !d.dashed && !(d.thin && !lit)) {
           ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity));
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
         }
         ctx.strokeStyle = ink(Math.max(.05, d.opacity));
-        ctx.lineWidth = lit ? 2.2 : 1.4;
+        ctx.lineWidth = lit ? 2.2 : d.thin ? 0.7 : 1.4;
         ctx.stroke();
         if (d.dashed) { ctx.setLineDash([]); ctx.lineDashOffset = 0; }
       } else {
