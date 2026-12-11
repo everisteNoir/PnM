@@ -378,7 +378,10 @@ export class Viewer3D {
       const r = qq / pp;
       if (pp < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
     }
-    const at = (t: number): Screen => ({ x: p.x + dx * t, y: p.y + dy * t, depth: p.depth + (q.depth - p.depth) * t });
+    // On screen it is 1 / (distance + depth) that is linear along the segment in a perspective view, not the depth.
+    const dist = this.pc.distance, persp = this.pc.perspective;
+    const depthAt = (t: number): number => (persp ? 1 / ((1 - t) / (dist + p.depth) + t / (dist + q.depth)) - dist : p.depth + (q.depth - p.depth) * t);
+    const at = (t: number): Screen => ({ x: p.x + dx * t, y: p.y + dy * t, depth: depthAt(t) });
     return { pts: [at(t0), at(t1)], open };
   }
 
@@ -576,13 +579,17 @@ export class Viewer3D {
         continue;
       }
       // A straight line is sampled along its length, so a crossing in the middle is found; a curve is read at its vertices.
-      const pts = d.pts.length === 2
-        ? Array.from({ length: this.technical ? 49 : 13 }, (_, i): Screen => {
-            const t = i / (this.technical ? 48 : 12), [a, b] = d.pts;
+      // Nearness is what is affine along a straight line on screen (not depth), so it is interpolated, never derived from a sampled depth.
+      const steps = this.technical ? 48 : 12;
+      const line = d.pts.length === 2;
+      const pts = line
+        ? Array.from({ length: steps + 1 }, (_, i): Screen => {
+            const t = i / steps, [a, b] = d.pts;
             return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: a.depth + (b.depth - a.depth) * t };
           })
         : d.pts;
-      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p)); return this.technical ? (v < 1 ? 0 : 1) : v; });
+      const na = line ? near(d.pts[0]) : 0, nb = line ? near(d.pts[1]) : 0;
+      const f = pts.map((p, i) => { const v = factor(p.x, p.y, line ? na + (nb - na) * (i / steps) : near(p)); return this.technical ? (v < 1 ? 0 : 1) : v; });
       if (f.every((v) => v === 1)) { out.push(d); continue; }
       let start = 0;
       for (let i = 1; i <= pts.length; i++) {
