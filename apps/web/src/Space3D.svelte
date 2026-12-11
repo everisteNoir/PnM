@@ -13,7 +13,7 @@
   /** View switches owned by the shared bars in App. */
   export let perspective = true;
   export let showHidden = false;
-  export let technical = false;
+  export let technical = true;
   export let workZ = 0;
   export let count = 0;
   export let grid = true;

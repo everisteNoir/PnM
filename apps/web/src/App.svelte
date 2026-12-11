@@ -537,7 +537,7 @@
   let shadows3d: { x: number; y: number; z: number; label?: string }[] = [];
   let perspective3d = true;
   let showHidden3d = false;
-  let technical3d = false;
+  let technical3d = true;
   let workZ3d = 0;
 
   /** The 2D construction as flat items on the Oxy plane, so the 3D view shows (and follows) what was drawn in 2D, as in GeoGebra. */

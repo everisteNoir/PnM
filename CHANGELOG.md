@@ -6,7 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
-- 3D: "Hidden edges dashed" in the menu draws a technical-drawing view: edges that show are solid, edges hidden behind a face are dashed (found along each line, so a line that passes behind a face changes style exactly where it crosses its outline), and faces lose their own outline in favour of their edges.
+- 3D: hidden edges are dashed by default (switch "Hidden edges dashed" in the menu off to get the plain view). It draws a technical-drawing view: edges that show are solid, edges hidden behind a face are dashed (found along each line, so a line that passes behind a face changes style exactly where it crosses its outline), and faces lose their own outline in favour of their edges.
 
 ### Changed
 
