@@ -324,9 +324,19 @@
     window.addEventListener('pointerup', hideTip);
     window.addEventListener('pointercancel', hideTip);
     void start();
+    // The toolbar and the buttons beside it change width with the tools, the geometry and the file name.
+    const dockObserver = new ResizeObserver(fitDock);
+    for (const selector of ['.dock', '.hud-left', '.hud-right']) {
+      const element = document.querySelector(selector);
+      if (element) dockObserver.observe(element);
+    }
+    window.addEventListener('resize', fitDock);
+    fitDock();
     return () => {
       active = false;
       observer?.disconnect();
+      dockObserver.disconnect();
+      window.removeEventListener('resize', fitDock);
       stopCosmos();
       cancelAnimationFrame(raf);
       clearTimeout(settleTimer);
@@ -396,6 +406,20 @@
       conics = readConics(engine.conic_geometries());
     scheduleSave();
     kick();
+  }
+
+  /** The toolbar sits in the top row, centred; when that row is too narrow for it between the buttons on either side, it drops to a row of its own below them. */
+  let stackDock = false;
+  function fitDock(): void {
+    const dock = document.querySelector<HTMLElement>('.dock');
+    const left = document.querySelector<HTMLElement>('.hud-left');
+    const right = document.querySelector<HTMLElement>('.hud-right');
+    // Phones lay the toolbar out on their own (it wraps), so only the single-row layout is judged.
+    if (!dock || !left || !right || window.innerWidth <= 760) { stackDock = false; return; }
+    const gap = 14;
+    const half = dock.offsetWidth / 2;
+    const middle = window.innerWidth / 2;
+    stackDock = middle - half < left.getBoundingClientRect().right + gap || middle + half > right.getBoundingClientRect().left - gap;
   }
 
   /** Lets a mouse drag scroll an overflowing element (the tool rail); a drag never triggers a click. */
@@ -2214,7 +2238,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:landing class:mode-3d={mode === '3d'} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
+<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" aria-hidden="true"></canvas>
@@ -2255,7 +2279,7 @@
         <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
       </button>
       {#if menuOpen}
-        <div class="menu" role="menu" out:glide={{ y: -6, duration: 170 }}>
+        <div class="menu" role="menu" use:dragScroll out:glide={{ y: -6, duration: 170 }}>
           <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
           <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb</small></button>
           <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
@@ -2543,7 +2567,7 @@
           <svg viewBox="0 0 24 24">{@html iconOf(current.id, mode)}</svg>
         </button>
         {#if openGroup === group.id}
-          <div class="flyout glass" role="menu" aria-label={group.label} out:glide={{ y: 8, duration: 150 }}>
+          <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll out:glide={{ y: 8, duration: 150 }}>
             {#each group.tools as id (id)}
               {@const item = toolMeta(id)}
               <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>

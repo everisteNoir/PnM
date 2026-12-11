@@ -159,12 +159,14 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .tool-group.open [data-tip]::after { display: none; }
 
 .flyout {
-  position: absolute; bottom: calc(100% + 14px); left: 50%; z-index: 12; min-width: 192px; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-radius: 16px;
+  position: absolute; bottom: calc(100% + 14px); left: 50%; z-index: 12; min-width: 232px; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-radius: 16px;
   background: var(--glass-solid); border-color: var(--line-strong); transform-origin: bottom center; animation: flyout-in .45s var(--ease) both;
   translate: -50% 0;
+  /* A long family scrolls (wheel, scrollbar, or a drag / swipe) instead of running off the window. */
+  max-height: calc(100dvh - 118px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent;
 }
 @keyframes flyout-in { from { opacity: 0; transform: translateY(10px) scale(.94); } to { opacity: 1; transform: none; } }
-.flyout-item { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: 11px; color: var(--muted); font-size: 12px; text-align: left; transition: background .2s, color .2s, transform .4s var(--ease); }
+.flyout-item { flex-shrink: 0; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: 11px; color: var(--muted); font-size: 12px; text-align: left; transition: background .2s, color .2s, transform .4s var(--ease); }
 .flyout-item svg { width: 19px; height: 19px; }
 .flyout-item span { flex: 1; }
 .flyout-item:hover { background: rgba(255, 255, 255, .08); color: #fff; transform: translateX(3px); }
@@ -255,6 +257,11 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
   .hint { top: 126px; }
   .inspector { top: 126px; bottom: 76px; }
 }
+/* When the toolbar is too wide for the top row it drops to a row of its own (see `fitDock`), and what hung under it moves down. */
+.stack-dock .dock { top: 64px; }
+.stack-dock .hint, .stack-dock .inspector { top: 126px; }
+.stack-dock .params, .stack-dock .tools3d, .stack-dock .reference, .stack-dock .view3d-bar { top: 128px; }
+.stack-dock .flyout { max-height: calc(100dvh - 176px); }
 .name-input { width: 96px; padding: 3px 8px; color: #fff; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; font: inherit; text-align: right; }
 .mini-toggle { padding: 2px 10px; color: rgba(255,255,255,.8); background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.2); border-radius: 999px; font: inherit; font-size: 11px; cursor: pointer; }
 .mini-toggle[aria-pressed="true"] { color: #000; background: #fff; }
@@ -371,7 +378,7 @@ html, body { touch-action: manipulation; }
   /* The dock wraps instead of overflowing, so every tool stays reachable. */
   .dock { height: auto; max-width: calc(100vw - 20px); flex-wrap: wrap; justify-content: center; padding: 4px; row-gap: 2px; top: calc(max(10px, env(safe-area-inset-top)) + 54px); }
   .tool-group { position: static; }
-  .flyout { left: 0; right: 0; translate: none; min-width: 0; top: calc(100% + 8px); }
+  .flyout { left: 0; right: 0; translate: none; min-width: 0; top: calc(100% + 8px); max-height: calc(100dvh - 210px); }
   .zoom-pill { bottom: max(12px, env(safe-area-inset-bottom)); left: max(10px, env(safe-area-inset-left)); }
   .finish-chip { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px); }
   .hint { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); max-width: calc(100vw - 24px); }
@@ -526,7 +533,7 @@ button:focus-visible { outline-color: var(--accent); }
 .caption .word { display: inline-block; animation: write .55s var(--ease) calc(var(--i) * 70ms) both; }
 
 /* Geometry picker, next to the 3D toggle. It names the geometry; K is secondary. */
-.hud-right:has(.curv-wrap.open) { z-index: 10; }
+.hud-right:has(.curv-wrap.open), .hud-left:has(.menu) { z-index: 10; }
 .curv-wrap { position: relative; display: flex; }
 .curv-toggle { width: auto; padding: 0 13px 0 11px; display: inline-flex; align-items: center; gap: 8px; font: 600 12.5px/1 system-ui, sans-serif; letter-spacing: .01em; white-space: nowrap; }
 .curv-toggle svg { width: 18px; height: 18px; flex: none; }

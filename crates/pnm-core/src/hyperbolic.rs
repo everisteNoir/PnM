@@ -792,6 +792,29 @@ mod tests {
     }
 
     #[test]
+    fn distance_agrees_with_the_logarithmic_formulas() {
+        // d(u, v) = ln((|1 - conj(u) v| + |v - u|) / (|1 - conj(u) v| - |v - u|)), and with a point at
+        // the centre d(O, z) = ln((1 + r) / (1 - r)).
+        for (u, v) in [
+            ((0.3, -0.2), (-0.5, 0.4)),
+            ((0.0, 0.0), (0.6, 0.3)),
+            ((0.9, 0.1), (0.8, -0.3)),
+        ] {
+            let (a, b) = (dp(u.0, u.1), dp(v.0, v.1));
+            // 1 - conj(u) v, with u and v as complex numbers.
+            let (re, im) = (1.0 - (u.0 * v.0 + u.1 * v.1), -(u.0 * v.1 - u.1 * v.0));
+            let (m, d) = (re.hypot(im), (v.0 - u.0).hypot(v.1 - u.1));
+            assert!(close(a.distance(b), ((m + d) / (m - d)).ln(), 1e-9));
+        }
+        let r = 0.7_f64;
+        assert!(close(
+            dp(0.0, 0.0).distance(dp(r, 0.0)),
+            ((1.0 + r) / (1.0 - r)).ln(),
+            1e-12
+        ));
+    }
+
+    #[test]
     fn circles_are_equidistant_from_their_centre() {
         let center = dp(0.3, -0.2);
         let circle = HCircle::new(center, 1.3).unwrap();

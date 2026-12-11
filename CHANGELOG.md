@@ -40,6 +40,8 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Toolbar layout: on windows too narrow to hold the toolbar between the buttons on either side of it (roughly 760–1250 px wide, depending on the tools), it covered the undo, redo, geometry and 3D buttons. It now drops to a row of its own below them whenever it would overlap, and the hints and panels that hang under it move down with it. The file menu and the geometry menu are drawn above the toolbar instead of under it.
+- Long menus scroll: a tool family's menu (for example Constraints) that is taller than the window now scrolls with the mouse wheel, its scrollbar, a mouse drag or a swipe, instead of running off the screen; the file menu can also be dragged. Entries no longer squash into each other, and the menu is a little wider so long names wrap less.
 - Lag while working in 2D: the 3D view kept redrawing itself behind the 2D canvas on every frame (its idle orbit never stopped), about 1,500 canvas strokes a second doing nothing. A hidden 3D view now draws nothing, and the background sky drops to 10 frames a second once it has settled. Measurement dimension lines also no longer recompute every point's position once per measurement.
 - Narrow screens: with the function tool open, the slider panel no longer covers the function list, and the zoom bar now sits above both instead of behind them.
 
