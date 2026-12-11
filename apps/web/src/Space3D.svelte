@@ -427,6 +427,7 @@
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
   $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.intro(); } viewer.kick(); }
+  $: viewer?.setVisible(visible);
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);
   $: viewer?.setTechnical(technical);

@@ -319,7 +319,14 @@ export class Viewer3D {
   /** Draws one frame immediately (benchmarks; the app draws through `kick`). */
   renderNow(now = performance.now()): void { cancelAnimationFrame(this.frame); this.frame = 0; this.draw(now); }
 
-  kick(): void { if (!this.frame) this.frame = requestAnimationFrame((t) => this.draw(t)); }
+  /** A hidden view draws nothing: the 3D canvas sits behind the 2D one, and its idle orbit would otherwise redraw it every frame. */
+  private shown = true;
+  setVisible(on: boolean): void {
+    this.shown = on;
+    if (on) this.kick();
+  }
+
+  kick(): void { if (this.shown && !this.frame) this.frame = requestAnimationFrame((t) => this.draw(t)); }
 
   private size(): { width: number; height: number } {
     return { width: this.canvas.clientWidth || 800, height: this.canvas.clientHeight || 600 };

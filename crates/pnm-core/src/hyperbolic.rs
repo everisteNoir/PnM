@@ -37,6 +37,9 @@ pub enum HyperbolicError {
     PointOnGeodesic,
     /// A point on the boundary circle is at infinity: it has no midpoint and no finite distance.
     AtInfinity,
+    /// No circle of the hyperbolic plane fits the data: the radius is not a positive finite number, the
+    /// circle would reach the boundary, or three points lie on a line, horocycle or hypercycle instead.
+    NotACircle,
 }
 
 impl fmt::Display for HyperbolicError {
@@ -49,6 +52,7 @@ impl fmt::Display for HyperbolicError {
             Self::NoIntersection => write!(f, "the geodesics do not meet inside the disk"),
             Self::PointOnGeodesic => write!(f, "the point lies on the geodesic"),
             Self::AtInfinity => write!(f, "a point at infinity has no midpoint"),
+            Self::NotACircle => write!(f, "these do not make a circle of the hyperbolic plane"),
         }
     }
 }
@@ -126,6 +130,15 @@ impl HPoint {
         geodesic_through(self.position(), other.position())
     }
 
+    /// Unit direction at `self` of the geodesic towards `other`, in the coordinates of the disk. The
+    /// model is conformal, so the angle between two such directions is the hyperbolic angle.
+    /// `self` must be inside: at an ideal point there is no angle.
+    pub fn direction_to(self, other: Self) -> Result<Vec2, HyperbolicError> {
+        let from = self.inside().ok_or(HyperbolicError::AtInfinity)?.position();
+        let geodesic = geodesic_through(from, other.position())?;
+        Ok(geodesic.direction_towards(from, other.position()))
+    }
+
     /// The geodesic through `self` perpendicular to `line`. From an ideal point it joins the point
     /// to its mirror image; an end point of `line` itself has no perpendicular.
     pub fn perpendicular_to(self, line: Geodesic) -> Result<Geodesic, HyperbolicError> {
@@ -140,6 +153,130 @@ impl HPoint {
             }
         }
     }
+}
+
+/// A circle of the hyperbolic plane: the points at one hyperbolic distance from a centre. In the
+/// Poincaré disk it is an ordinary Euclidean circle inside the disk, with a different centre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HCircle {
+    center: DiskPoint,
+    radius: f64,
+}
+
+impl HCircle {
+    /// A circle with a hyperbolic `radius`; it must stay clear of the boundary circle.
+    pub fn new(center: DiskPoint, radius: f64) -> Result<Self, HyperbolicError> {
+        if !radius.is_finite() || radius <= 0.0 {
+            return Err(HyperbolicError::NotACircle);
+        }
+        let circle = Self { center, radius };
+        // The far side of the circle is at Euclidean distance (m + t) / (1 + m t) from the origin.
+        let (m, t) = (center.position().length(), (radius / 2.0).tanh());
+        if 1.0 - (m + t) / (1.0 + m * t) < DISK_BOUNDARY_MARGIN {
+            return Err(HyperbolicError::NotACircle);
+        }
+        Ok(circle)
+    }
+
+    /// The circle about `center` through `p`.
+    pub fn through(center: DiskPoint, p: DiskPoint) -> Result<Self, HyperbolicError> {
+        if center == p {
+            return Err(HyperbolicError::Coincident);
+        }
+        Self::new(center, center.distance(p))
+    }
+
+    /// The circle through three points, when there is one: the Euclidean circumcircle must lie
+    /// wholly inside the disk (otherwise the points lie on a line, a horocycle or a hypercycle).
+    pub fn through_three(
+        a: DiskPoint,
+        b: DiskPoint,
+        c: DiskPoint,
+    ) -> Result<Self, HyperbolicError> {
+        let (pa, pb, pc) = (a.position(), b.position(), c.position());
+        let d = 2.0 * cross(pb - pa, pc - pa);
+        if d.abs() <= RELATIVE_TOLERANCE {
+            return Err(HyperbolicError::NotACircle);
+        }
+        let (ua, ub, uc) = (dot(pa, pa), dot(pb, pb), dot(pc, pc));
+        let o = Vec2::new(
+            (ua * (pb.y - pc.y) + ub * (pc.y - pa.y) + uc * (pa.y - pb.y)) / d,
+            (ua * (pc.x - pb.x) + ub * (pa.x - pc.x) + uc * (pb.x - pa.x)) / d,
+        );
+        let r = (pa - o).length();
+        if !o.is_finite() || !r.is_finite() || o.length() + r >= 1.0 - DISK_BOUNDARY_MARGIN {
+            return Err(HyperbolicError::NotACircle);
+        }
+        // The line through the origin and the centre cuts the circle in a diameter; that diameter is
+        // also a hyperbolic one, so the hyperbolic centre is its midpoint.
+        let Some(axis) = unit(o) else {
+            return Self::new(DiskPoint::new(Vec2::ZERO)?, 2.0 * r.atanh());
+        };
+        let near = DiskPoint::new(axis * (o.length() - r))?;
+        let far = DiskPoint::new(axis * (o.length() + r))?;
+        Self::new(near.midpoint(far), near.distance(far) / 2.0)
+    }
+
+    pub fn center(self) -> DiskPoint {
+        self.center
+    }
+
+    pub fn radius(self) -> f64 {
+        self.radius
+    }
+
+    /// The circle as drawn: Euclidean centre and radius in the disk.
+    pub fn euclidean(self) -> (Vec2, f64) {
+        let c = self.center.position();
+        let (m2, t) = (dot(c, c), (self.radius / 2.0).tanh());
+        let denominator = 1.0 - m2 * t * t;
+        (
+            c * ((1.0 - t * t) / denominator),
+            t * (1.0 - m2) / denominator,
+        )
+    }
+
+    /// `2π sinh r`.
+    pub fn circumference(self) -> f64 {
+        2.0 * PI * self.radius.sinh()
+    }
+
+    /// `2π (cosh r - 1)`, which is `4π sinh²(r/2)`.
+    pub fn area(self) -> f64 {
+        4.0 * PI * (self.radius / 2.0).sinh().powi(2)
+    }
+}
+
+/// Perimeter and area of the hyperbolic polygon with these vertices in order (ideal vertices allowed).
+/// The area is the Gauss–Bonnet one, `(n - 2)π` minus the interior angles, so the polygon must be
+/// simple; an ideal vertex has angle 0. `None` for a degenerate or self-crossing outline.
+pub fn polygon_metrics(points: &[HPoint]) -> Option<(f64, f64)> {
+    let n = points.len();
+    if n < 3 {
+        return None;
+    }
+    let perimeter = (0..n)
+        .map(|i| points[i].distance(points[(i + 1) % n]))
+        .sum::<f64>();
+    // Orientation from the signed area of the vertex polygon.
+    let twice: f64 = (0..n)
+        .map(|i| cross(points[i].position(), points[(i + 1) % n].position()))
+        .sum();
+    let orientation = if twice > 0.0 { 1.0 } else { -1.0 };
+    let mut turning = 0.0;
+    for i in 0..n {
+        let (prev, here, next) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
+        turning += if here.is_ideal() {
+            // Both sides run into the same boundary point: a cusp that turns all the way back.
+            orientation * PI
+        } else {
+            let incoming = here.direction_to(prev).ok()? * -1.0;
+            let outgoing = here.direction_to(next).ok()?;
+            cross(incoming, outgoing).atan2(dot(incoming, outgoing))
+        };
+    }
+    let area = orientation * turning - 2.0 * PI;
+    (area.is_finite() && area > 0.0).then_some((perimeter, area))
 }
 
 /// A point of the open unit disk, at least [`DISK_BOUNDARY_MARGIN`] from the boundary.
@@ -320,8 +457,9 @@ impl Geodesic {
         }
     }
 
-    /// Unit tangent at a point of the geodesic (either orientation).
-    fn tangent_at(self, p: Vec2) -> Vec2 {
+    /// Unit tangent at a point of the geodesic: a fixed orientation along it, counter-clockwise about the
+    /// centre of an arc.
+    pub fn tangent_at(self, p: Vec2) -> Vec2 {
         match self {
             Self::Diameter { direction } => direction,
             Self::Arc { center, .. } => unit(perp(p - center)).unwrap_or(Vec2::new(1.0, 0.0)),
@@ -651,6 +789,128 @@ mod tests {
         // An end point of the line has no perpendicular.
         let [e0, _] = line.ideal_endpoints();
         assert!(HPoint::new(e0).unwrap().perpendicular_to(line).is_err());
+    }
+
+    #[test]
+    fn circles_are_equidistant_from_their_centre() {
+        let center = dp(0.3, -0.2);
+        let circle = HCircle::new(center, 1.3).unwrap();
+        let (c, r) = circle.euclidean();
+        for k in 0..12 {
+            let a = f64::from(k) * 0.5;
+            let p = dp(c.x + r * a.cos(), c.y + r * a.sin());
+            assert!(
+                close(center.distance(p), 1.3, 1e-9),
+                "{}",
+                center.distance(p)
+            );
+        }
+        // Centred at the origin the drawn circle is the Euclidean one of radius tanh(r/2).
+        let (c0, r0) = HCircle::new(dp(0.0, 0.0), 2.0).unwrap().euclidean();
+        assert!(c0.length() < 1e-15 && close(r0, 1.0_f64.tanh(), 1e-15));
+        // Circumference and area: 2π sinh r, 2π (cosh r - 1) and the small-circle limit πr².
+        let unit = HCircle::new(dp(0.0, 0.0), 1.0).unwrap();
+        assert!(close(
+            unit.circumference(),
+            2.0 * PI * 1.0_f64.sinh(),
+            1e-12
+        ));
+        assert!(close(unit.area(), 2.0 * PI * (1.0_f64.cosh() - 1.0), 1e-12));
+        let tiny = HCircle::new(dp(0.0, 0.0), 1e-4).unwrap();
+        assert!(close(tiny.area() / (PI * 1e-8), 1.0, 1e-6));
+        // Too big for the disk, or not a radius at all.
+        assert!(HCircle::new(dp(0.0, 0.0), 40.0).is_err());
+        assert!(HCircle::new(dp(0.0, 0.0), 0.0).is_err());
+        assert!(HCircle::new(dp(0.0, 0.0), f64::NAN).is_err());
+        assert!(HCircle::through(center, center).is_err());
+    }
+
+    #[test]
+    fn a_circle_through_three_points_has_the_right_centre_and_radius() {
+        let center = dp(-0.2, 0.35);
+        let circle = HCircle::new(center, 0.9).unwrap();
+        let (c, r) = circle.euclidean();
+        let at = |a: f64| dp(c.x + r * a.cos(), c.y + r * a.sin());
+        let found = HCircle::through_three(at(0.3), at(2.2), at(4.4)).unwrap();
+        assert!(close(found.radius(), 0.9, 1e-8), "{}", found.radius());
+        assert!(found.center().distance(center) < 1e-8);
+        // Centred at the origin takes the special case.
+        let origin = HCircle::new(dp(0.0, 0.0), 1.5).unwrap();
+        let (c0, r0) = origin.euclidean();
+        let at0 = |a: f64| dp(c0.x + r0 * a.cos(), c0.y + r0 * a.sin());
+        let found0 = HCircle::through_three(at0(0.1), at0(2.0), at0(4.0)).unwrap();
+        assert!(close(found0.radius(), 1.5, 1e-9));
+        // Three points on a geodesic, or whose Euclidean circle leaves the disk, are not on a circle.
+        assert!(HCircle::through_three(dp(-0.5, 0.0), dp(0.0, 0.0), dp(0.5, 0.0)).is_err());
+        let on = |cx: f64, r: f64, a: f64| dp(cx + r * a.cos(), r * a.sin());
+        // Crossing the boundary (a hypercycle) and touching it (a horocycle).
+        assert!(
+            HCircle::through_three(on(0.8, 0.4, 2.0), on(0.8, 0.4, 2.6), on(0.8, 0.4, 3.6))
+                .is_err()
+        );
+        assert!(
+            HCircle::through_three(on(0.5, 0.5, 1.0), on(0.5, 0.5, 2.0), on(0.5, 0.5, 3.0))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn polygon_area_follows_gauss_bonnet() {
+        let (a, b, c) = (dp(-0.4, -0.3), dp(0.5, -0.2), dp(0.1, 0.55));
+        let pts = [HPoint::Inside(a), HPoint::Inside(b), HPoint::Inside(c)];
+        let (perimeter, area) = polygon_metrics(&pts).unwrap();
+        let angles = a.angle(b, c).unwrap() + b.angle(a, c).unwrap() + c.angle(a, b).unwrap();
+        assert!(close(area, PI - angles, 1e-9), "{area} {}", PI - angles);
+        assert!(close(
+            perimeter,
+            a.distance(b) + b.distance(c) + c.distance(a),
+            1e-12
+        ));
+        // The other way round is the same polygon.
+        let rev = [pts[2], pts[1], pts[0]];
+        assert!(close(polygon_metrics(&rev).unwrap().1, area, 1e-12));
+        // Area is additive: a quadrilateral is the sum of the two triangles it splits into.
+        let d = dp(-0.5, 0.3);
+        let quad = [pts[0], pts[1], pts[2], HPoint::Inside(d)];
+        let second = [pts[0], pts[2], HPoint::Inside(d)];
+        let whole = polygon_metrics(&quad).unwrap().1;
+        assert!(close(
+            whole,
+            area + polygon_metrics(&second).unwrap().1,
+            1e-9
+        ));
+        // An ideal triangle has area π and an ideal quadrilateral 2π, however its vertices sit.
+        let ideal = |t: f64| HPoint::new(Vec2::new(t.cos(), t.sin())).unwrap();
+        let tri = [ideal(0.2), ideal(2.3), ideal(4.1)];
+        let (p, tri_area) = polygon_metrics(&tri).unwrap();
+        assert!(close(tri_area, PI, 1e-9) && p == f64::INFINITY);
+        let quad = [ideal(0.2), ideal(1.7), ideal(3.4), ideal(5.0)];
+        assert!(close(polygon_metrics(&quad).unwrap().1, 2.0 * PI, 1e-9));
+        // A mix of inside and ideal vertices stays below that bound.
+        let mixed = [HPoint::Inside(a), ideal(0.5), ideal(2.0)];
+        let m = polygon_metrics(&mixed).unwrap().1;
+        assert!(m > 0.0 && m < PI);
+        assert!(polygon_metrics(&pts[..2]).is_none());
+    }
+
+    #[test]
+    fn directions_give_the_hyperbolic_angle() {
+        let v = dp(0.1, 0.2);
+        let (a, b) = (HPoint::Inside(dp(0.5, 0.3)), HPoint::Inside(dp(-0.3, -0.4)));
+        let (ta, tb) = (
+            HPoint::Inside(v).direction_to(a).unwrap(),
+            HPoint::Inside(v).direction_to(b).unwrap(),
+        );
+        let angle = cross(ta, tb).abs().atan2(dot(ta, tb));
+        assert!(close(
+            angle,
+            v.angle(dp(0.5, 0.3), dp(-0.3, -0.4)).unwrap(),
+            1e-12
+        ));
+        // Towards a point at infinity works too; from one it does not.
+        let rim = HPoint::new(Vec2::new(0.0, 1.0)).unwrap();
+        assert!(HPoint::Inside(v).direction_to(rim).is_ok());
+        assert_eq!(rim.direction_to(a), Err(HyperbolicError::AtInfinity));
     }
 
     #[test]

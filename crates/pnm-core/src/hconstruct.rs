@@ -1,17 +1,20 @@
 //! Constructions in a hyperbolic (Poincaré disk) document.
 //!
 //! A hyperbolic document reuses the object kinds `Point`, `Line`, `Segment`, `Midpoint`,
-//! `Intersection` and `Perpendicular`, but gives them hyperbolic meaning: a line is a
-//! geodesic, a midpoint is the hyperbolic midpoint, and "perpendicular" is orthogonal in
-//! the conformal disk. Every other kind is refused (see [`Construction::kind_supported`]),
-//! because its Euclidean meaning would silently be wrong here.
+//! `Intersection`, `Perpendicular`, the three circles, `Polygon`, `Angle` and `LineAngle`, but gives
+//! them hyperbolic meaning: a line is a geodesic, a midpoint is the hyperbolic midpoint,
+//! "perpendicular" is orthogonal in the conformal disk, a circle is the set of points at one
+//! hyperbolic distance from its centre, and a polygon is bounded by geodesic segments. Every other
+//! kind is refused (see [`Construction::kind_supported`]), because its Euclidean meaning would
+//! silently be wrong here.
 
 use crate::geometry::GeometryFamily;
-use crate::hyperbolic::{DiskPoint, Geodesic, HPoint};
+use crate::hyperbolic::{polygon_metrics, DiskPoint, Geodesic, HCircle, HPoint};
 use crate::{
-    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE,
+    dot, intersect_curves, Construction, Curve, GeometryError, GeometryObject, ObjectId,
+    ObjectKind, Vec2, PARAMETER_TOLERANCE,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A geodesic, optionally limited to the segment between two points.
 #[derive(Clone, Copy)]
@@ -26,6 +29,32 @@ type Index<'a> = HashMap<ObjectId, &'a GeometryObject>;
 /// A point of the closed disk (inside or ideal).
 fn point(positions: &HashMap<ObjectId, Vec2>, id: &ObjectId) -> Option<HPoint> {
     HPoint::new(*positions.get(id)?).ok()
+}
+
+/// The closed outline of a polygon: every side tessellated, each vertex listed once, the last side
+/// returning to (but not repeating) the first vertex.
+fn polygon_outline(
+    positions: &HashMap<ObjectId, Vec2>,
+    vertices: &[ObjectId],
+    pixels_per_unit: f64,
+    tolerance_px: f64,
+) -> Option<Vec<f64>> {
+    let points = polygon_points(positions, vertices)?;
+    let mut outline = Vec::new();
+    for (i, a) in points.iter().enumerate() {
+        let b = points[(i + 1) % points.len()];
+        let mut side = Vec::new();
+        a.geodesic_to(b).ok()?.tessellate(
+            a.position(),
+            b.position(),
+            pixels_per_unit,
+            tolerance_px,
+            &mut side,
+        );
+        side.truncate(side.len().saturating_sub(2));
+        outline.extend(side);
+    }
+    Some(outline)
 }
 
 /// A point strictly inside the disk.
@@ -77,6 +106,142 @@ fn intersection(first: HCurve, second: HCurve) -> Option<DiskPoint> {
     (within(first.geodesic, first.ends, p) && within(second.geodesic, second.ends, p)).then_some(p)
 }
 
+fn hcircle(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> Option<HCircle> {
+    match &index.get(&id)?.kind {
+        ObjectKind::Circle { center, through } => {
+            HCircle::through(disk(positions, center)?, disk(positions, through)?).ok()
+        }
+        ObjectKind::CircleRadius { center, radius } => {
+            HCircle::new(disk(positions, center)?, *radius).ok()
+        }
+        ObjectKind::CircleThroughThree { a, b, c } => HCircle::through_three(
+            disk(positions, a)?,
+            disk(positions, b)?,
+            disk(positions, c)?,
+        )
+        .ok(),
+        _ => None,
+    }
+}
+
+/// A line, segment or circle of a hyperbolic document.
+#[derive(Clone, Copy)]
+enum Shape {
+    Curve(HCurve),
+    Circle(HCircle),
+}
+
+fn shape(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> Option<Shape> {
+    hcurve(index, id, positions)
+        .map(Shape::Curve)
+        .or_else(|| hcircle(index, id, positions).map(Shape::Circle))
+}
+
+/// The shape as the Euclidean curve it is drawn as in the disk: a geodesic is a diameter or a circle
+/// orthogonal to the boundary, and a hyperbolic circle is a smaller Euclidean one.
+fn drawn(shape: Shape) -> Curve {
+    match shape {
+        Shape::Circle(circle) => {
+            let (center, radius) = circle.euclidean();
+            Curve::Circle { center, radius }
+        }
+        Shape::Curve(curve) => match curve.geodesic {
+            Geodesic::Diameter { direction } => Curve::Straight {
+                origin: Vec2::ZERO,
+                direction,
+                min: -1.0,
+                max: 1.0,
+            },
+            Geodesic::Arc { center, radius } => Curve::Circle { center, radius },
+        },
+    }
+}
+
+/// The `index`-th point where two shapes meet. Two lines meet in at most one point (`index` 0); a circle
+/// adds a second. The disk is conformal and every shape is a Euclidean circle or line there, so the
+/// Euclidean meeting points are the hyperbolic ones: those of a hyperbolic circle always lie inside it.
+fn meet(first: Shape, second: Shape, index: u8) -> Option<DiskPoint> {
+    if let (Shape::Curve(a), Shape::Curve(b)) = (first, second) {
+        return if index == 0 { intersection(a, b) } else { None };
+    }
+    let p = DiskPoint::new(intersect_curves(drawn(first), drawn(second), index)?).ok()?;
+    let reaches = |shape: Shape| match shape {
+        Shape::Curve(curve) => within(curve.geodesic, curve.ends, p),
+        Shape::Circle(_) => true,
+    };
+    (reaches(first) && reaches(second)).then_some(p)
+}
+
+/// The points of a polygon, ideal ones included, or `None` when one of them is undefined.
+fn polygon_points(
+    positions: &HashMap<ObjectId, Vec2>,
+    vertices: &[ObjectId],
+) -> Option<Vec<HPoint>> {
+    vertices.iter().map(|v| point(positions, v)).collect()
+}
+
+/// Perimeter and area of a polygon of a hyperbolic document; see [`polygon_metrics`].
+pub(crate) fn polygon_values(
+    positions: &HashMap<ObjectId, Vec2>,
+    vertices: &[ObjectId],
+) -> Option<(f64, f64)> {
+    polygon_metrics(&polygon_points(positions, vertices)?)
+}
+
+/// Direction of a line, segment or perpendicular at `p` on it, following its orientation: from its first
+/// point towards its second when it has them.
+fn heading(
+    index: &Index,
+    positions: &HashMap<ObjectId, Vec2>,
+    id: ObjectId,
+    geodesic: Geodesic,
+    p: Vec2,
+) -> Vec2 {
+    let tangent = geodesic.tangent_at(p);
+    let ends = match index.get(&id).map(|o| &o.kind) {
+        Some(ObjectKind::Line { start, end } | ObjectKind::Segment { start, end }) => {
+            positions.get(start).zip(positions.get(end))
+        }
+        _ => None,
+    };
+    match ends {
+        Some((s, e)) if dot(geodesic.tangent_at(*s), *e - *s) < 0.0 => tangent * -1.0,
+        _ => tangent,
+    }
+}
+
+/// Vertex of an angle object and the unit directions of its two arms there (conformal, so they are
+/// the true hyperbolic directions too).
+fn angle_at(
+    index: &Index,
+    positions: &HashMap<ObjectId, Vec2>,
+    kind: &ObjectKind,
+) -> Option<(Vec2, Vec2, Vec2)> {
+    match kind {
+        ObjectKind::Angle { a, vertex, b } => {
+            let v = HPoint::from(disk(positions, vertex)?);
+            Some((
+                v.position(),
+                v.direction_to(point(positions, a)?).ok()?,
+                v.direction_to(point(positions, b)?).ok()?,
+            ))
+        }
+        ObjectKind::LineAngle { first, second } => {
+            let (f, s) = (
+                hcurve(index, *first, positions)?.geodesic,
+                hcurve(index, *second, positions)?.geodesic,
+            );
+            let p = f.intersect(s).ok()?.position();
+            Some((
+                p,
+                heading(index, positions, *first, f, p),
+                heading(index, positions, *second, s, p),
+            ))
+        }
+        _ => None,
+    }
+}
+
 impl Construction {
     pub(crate) fn is_hyperbolic(&self) -> bool {
         self.geometry.family == GeometryFamily::Hyperbolic
@@ -101,6 +266,12 @@ impl Construction {
                     | ObjectKind::Midpoint { .. }
                     | ObjectKind::Intersection { .. }
                     | ObjectKind::Perpendicular { .. }
+                    | ObjectKind::Circle { .. }
+                    | ObjectKind::CircleRadius { .. }
+                    | ObjectKind::CircleThroughThree { .. }
+                    | ObjectKind::Polygon { .. }
+                    | ObjectKind::Angle { .. }
+                    | ObjectKind::LineAngle { .. }
                     | ObjectKind::Measure { .. }
             ),
             GeometryFamily::Spherical | GeometryFamily::Projective => false,
@@ -153,15 +324,13 @@ impl Construction {
                     first,
                     second,
                     index: which,
-                } if *which == 0 => {
-                    match (
-                        hcurve(&index, *first, &positions),
-                        hcurve(&index, *second, &positions),
-                    ) {
-                        (Some(a), Some(b)) => intersection(a, b).map(DiskPoint::position),
-                        _ => None,
-                    }
-                }
+                } => match (
+                    shape(&index, *first, &positions),
+                    shape(&index, *second, &positions),
+                ) {
+                    (Some(a), Some(b)) => meet(a, b, *which).map(DiskPoint::position),
+                    _ => None,
+                },
                 _ => None,
             };
             if let Some(p) = position.filter(|p| HPoint::new(*p).is_ok()) {
@@ -188,22 +357,109 @@ impl Construction {
         hcurve(&index, id, &positions).is_some()
     }
 
-    /// Whether two hyperbolic lines or segments meet (used when creating an intersection).
-    pub(crate) fn hyperbolic_curves_meet(&self, first: ObjectId, second: ObjectId) -> bool {
+    /// Whether the geometry of the object `id` exists with the current points: a line has a geodesic, a
+    /// circle fits inside the disk, a polygon is a simple outline, an angle has its vertex inside the
+    /// disk. Objects of other kinds are always defined. Used to refuse a new object that would be empty.
+    pub(crate) fn hyperbolic_object_defined(&self, id: ObjectId) -> bool {
+        let Some(object) = self.get(id) else {
+            return false;
+        };
+        if !matches!(
+            object.kind,
+            ObjectKind::Line { .. }
+                | ObjectKind::Segment { .. }
+                | ObjectKind::Perpendicular { .. }
+                | ObjectKind::Circle { .. }
+                | ObjectKind::CircleRadius { .. }
+                | ObjectKind::CircleThroughThree { .. }
+                | ObjectKind::Polygon { .. }
+                | ObjectKind::Angle { .. }
+                | ObjectKind::LineAngle { .. }
+        ) {
+            return true;
+        }
         let positions = self.hyperbolic_positions();
         let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        match &object.kind {
+            ObjectKind::Line { .. }
+            | ObjectKind::Segment { .. }
+            | ObjectKind::Perpendicular { .. } => hcurve(&index, id, &positions).is_some(),
+            ObjectKind::Circle { .. }
+            | ObjectKind::CircleRadius { .. }
+            | ObjectKind::CircleThroughThree { .. } => hcircle(&index, id, &positions).is_some(),
+            ObjectKind::Polygon { vertices } => polygon_values(&positions, vertices).is_some(),
+            ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
+                angle_at(&index, &positions, &object.kind).is_some()
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether two hyperbolic shapes (lines, segments or circles) meet in their `index`-th point (used
+    /// when creating an intersection).
+    pub(crate) fn hyperbolic_curves_meet(
+        &self,
+        first: ObjectId,
+        second: ObjectId,
+        index: u8,
+    ) -> bool {
+        let positions = self.hyperbolic_positions();
+        let objects: Index = self.objects.iter().map(|o| (o.id, o)).collect();
         match (
-            hcurve(&index, first, &positions),
-            hcurve(&index, second, &positions),
+            shape(&objects, first, &positions),
+            shape(&objects, second, &positions),
         ) {
-            (Some(a), Some(b)) => intersection(a, b).is_some(),
+            (Some(a), Some(b)) => meet(a, b, index).is_some(),
             _ => false,
         }
     }
 
-    /// Polylines `(id, [x0, y0, x1, y1, ...])` of every defined line and segment, at most
+    /// Every defined circle of a hyperbolic document, by id.
+    pub(crate) fn hyperbolic_circles(&self) -> BTreeMap<ObjectId, HCircle> {
+        if !self.is_hyperbolic() {
+            return BTreeMap::new();
+        }
+        let positions = self.hyperbolic_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        self.objects
+            .iter()
+            .filter_map(|o| Some((o.id, hcircle(&index, o.id, &positions)?)))
+            .collect()
+    }
+
+    /// Hyperbolic circles as drawn in the disk: Euclidean `(centre, radius)`, so that drawing and picking
+    /// treat them like the circles of the plane.
+    pub(crate) fn hyperbolic_circle_images(&self) -> BTreeMap<ObjectId, (Vec2, f64)> {
+        self.hyperbolic_circles()
+            .into_iter()
+            .map(|(id, circle)| (id, circle.euclidean()))
+            .collect()
+    }
+
+    /// Every angle of a hyperbolic document as `(id, vertex, first, sweep)`: the arm towards the first
+    /// point leaves at `first` radians, and the angle opens counter-clockwise by `sweep` (in `[0, 2π)`),
+    /// as in the plane. Directions are those of the disk, which is conformal.
+    pub fn hyperbolic_angles(&self) -> Vec<(ObjectId, Vec2, f64, f64)> {
+        if !self.is_hyperbolic() {
+            return Vec::new();
+        }
+        let positions = self.hyperbolic_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        self.objects
+            .iter()
+            .filter_map(|o| {
+                let (vertex, from, to) = angle_at(&index, &positions, &o.kind)?;
+                let first = from.y.atan2(from.x);
+                let sweep = (to.y.atan2(to.x) - first).rem_euclid(std::f64::consts::TAU);
+                Some((o.id, vertex, first, sweep))
+            })
+            .collect()
+    }
+
+    /// Polylines `(id, [x0, y0, x1, y1, ...])` of every defined line, segment and polygon, at most
     /// `tolerance_px` from the true geodesic on a screen of `pixels_per_unit` pixels per
-    /// unit. Lines run to the boundary circle; segments between their end points.
+    /// unit. Lines run to the boundary circle; segments between their end points; a polygon is
+    /// the closed outline of its geodesic sides, each vertex listed once.
     pub fn hyperbolic_curves(
         &self,
         pixels_per_unit: f64,
@@ -216,6 +472,14 @@ impl Construction {
         let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
         let mut out = Vec::new();
         for object in &self.objects {
+            if let ObjectKind::Polygon { vertices } = &object.kind {
+                if let Some(outline) =
+                    polygon_outline(&positions, vertices, pixels_per_unit, tolerance_px)
+                {
+                    out.push((object.id, outline));
+                }
+                continue;
+            }
             if !matches!(
                 object.kind,
                 ObjectKind::Line { .. }
@@ -268,6 +532,15 @@ impl Construction {
         let mut points = Vec::new();
         geodesic.tessellate(from, to, pixels_per_unit, tolerance_px, &mut points);
         points
+    }
+
+    /// The circle about `center` through `through`, as drawn in the disk (Euclidean centre and radius), for the
+    /// rubber band of the circle tool. `None` when either point is outside the disk, they coincide, or the
+    /// circle would not fit.
+    pub fn hyperbolic_circle_preview(center: Vec2, through: Vec2) -> Option<(Vec2, f64)> {
+        let circle =
+            HCircle::through(DiskPoint::new(center).ok()?, DiskPoint::new(through).ok()?).ok()?;
+        Some(circle.euclidean())
     }
 
     /// Hyperbolic distance between two points of a hyperbolic document: infinite when either is ideal.
@@ -440,10 +713,6 @@ mod tests {
     fn unsupported_kinds_are_refused() {
         let (c, a, b, ..) = doc();
         for kind in [
-            ObjectKind::Circle {
-                center: a,
-                through: b,
-            },
             ObjectKind::Ray {
                 start: a,
                 through: b,
@@ -455,10 +724,12 @@ mod tests {
         ] {
             assert!(!c.kind_supported(&kind));
         }
-        assert!(Construction::new().kind_supported(&ObjectKind::Circle {
+        let circle = ObjectKind::Circle {
             center: a,
-            through: b
-        }));
+            through: b,
+        };
+        assert!(c.kind_supported(&circle));
+        assert!(Construction::new().kind_supported(&circle));
     }
 
     #[test]
@@ -468,12 +739,287 @@ mod tests {
         let json = c.to_json().unwrap();
         assert!(json.contains("\"hyperbolic\""));
         assert_eq!(Construction::from_json(&json).unwrap(), c);
-        // A circle smuggled into a hyperbolic file is rejected, not drawn as Euclidean.
-        let bad = json.replace("\"type\": \"segment\"", "\"type\": \"circle\"");
-        assert!(Construction::from_json(&bad).is_err());
+        // A ray (which the disk has no meaning for yet) smuggled into a hyperbolic file is rejected, not
+        // drawn as Euclidean.
+        let bad = json
+            .replace("\"type\": \"segment\"", "\"type\": \"ray\"")
+            .replace("\"end\"", "\"through\"");
+        assert!(bad.contains("\"ray\""));
+        assert_eq!(
+            Construction::from_json(&bad).map_err(|e| e.to_string()),
+            Err(
+                "invalid project: some of these objects are not supported in hyperbolic geometry"
+                    .into()
+            )
+        );
         // A point outside the disk is rejected.
         let outside = json.replace("\"x\": 0.5", "\"x\": 5.0");
         assert!(Construction::from_json(&outside).is_err());
+    }
+
+    /// Hyperbolic distance from the centre of a circle object to a point, through the public engine.
+    fn dist(c: &Construction, a: ObjectId, b: ObjectId) -> f64 {
+        c.hyperbolic_distance(a, b).unwrap()
+    }
+
+    #[test]
+    fn circles_are_drawn_as_their_image_and_refuse_what_does_not_fit() {
+        let mut c = Construction::new_hyperbolic();
+        let center = c.add_point(Vec2::new(0.2, 0.1)).unwrap();
+        let on = c.add_point(Vec2::new(0.5, 0.4)).unwrap();
+        let rim = c.add_point(Vec2::new(0.0, 1.0)).unwrap();
+        let circle = c.add_circle(center, on).unwrap();
+        let (middle, r) = c.circle_geometries()[&circle];
+        // The through point is on the drawn circle (a Euclidean one in the disk), which is not centred on `center`.
+        let through = c.positions()[&on];
+        assert!(((through - middle).length() - r).abs() < 1e-12);
+        assert!((middle - c.positions()[&center]).length() > 1e-3);
+        // A circle needs a centre inside the disk and a point that is not at infinity.
+        assert_eq!(
+            c.add_circle(rim, on),
+            Err(GeometryError::DegenerateDefinition)
+        );
+        assert_eq!(
+            c.add_circle(center, rim),
+            Err(GeometryError::DegenerateDefinition)
+        );
+        assert_eq!(
+            c.add_circle(center, center),
+            Err(GeometryError::IdenticalPoints)
+        );
+        // The radius is a hyperbolic distance: the circle must still fit in the disk.
+        let radius = c.add_circle_radius(center, 0.8).unwrap();
+        let (m, r) = c.circle_geometries()[&radius];
+        assert!(m.length() + r < 1.0);
+        assert!(c.add_circle_radius(center, 30.0).is_err());
+        assert!(c.add_circle_radius(center, -1.0).is_err());
+        // Nothing is left behind by a refusal.
+        let count = c.objects.len();
+        assert!(c.add_circle_radius(center, 30.0).is_err());
+        assert_eq!(c.objects.len(), count);
+    }
+
+    #[test]
+    fn a_circle_preview_is_the_circle_the_tool_would_make() {
+        let (centre, through) = (Vec2::new(0.2, 0.1), Vec2::new(0.5, 0.4));
+        let (middle, r) = Construction::hyperbolic_circle_preview(centre, through).unwrap();
+        assert!(((through - middle).length() - r).abs() < 1e-12);
+        assert!(Construction::hyperbolic_circle_preview(centre, centre).is_none());
+        assert!(Construction::hyperbolic_circle_preview(centre, Vec2::new(0.0, 1.0)).is_none());
+        assert!(Construction::hyperbolic_circle_preview(Vec2::new(2.0, 0.0), through).is_none());
+    }
+
+    #[test]
+    fn a_circle_through_three_points_is_refused_off_a_circle() {
+        let mut c = Construction::new_hyperbolic();
+        let o = c.add_point(Vec2::ZERO).unwrap();
+        let on = c.add_point(Vec2::new(0.4, 0.0)).unwrap();
+        let ring = c.add_circle(o, on).unwrap();
+        let (mid, r) = c.circle_geometries()[&ring];
+        let at = |a: f64| Vec2::new(mid.x + r * a.cos(), mid.y + r * a.sin());
+        let (p, q, s) = (
+            c.add_point(at(0.4)).unwrap(),
+            c.add_point(at(2.5)).unwrap(),
+            c.add_point(at(4.3)).unwrap(),
+        );
+        let three = c.add_circle_three(p, q, s).unwrap();
+        let (m3, r3) = c.circle_geometries()[&three];
+        assert!((m3 - mid).length() < 1e-9 && (r3 - r).abs() < 1e-9);
+        // Three points on one geodesic are on no circle.
+        let (x, y, z) = (
+            c.add_point(Vec2::new(-0.3, 0.0)).unwrap(),
+            c.add_point(Vec2::new(0.1, 0.0)).unwrap(),
+            c.add_point(Vec2::new(0.6, 0.0)).unwrap(),
+        );
+        assert_eq!(
+            c.add_circle_three(x, y, z),
+            Err(GeometryError::DegenerateDefinition)
+        );
+    }
+
+    #[test]
+    fn circles_meet_lines_and_circles_hyperbolically() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(-0.3, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.3, 0.0)).unwrap();
+        let ra = c.add_circle_radius(a, 1.2).unwrap();
+        let rb = c.add_circle_radius(b, 1.2).unwrap();
+        // The classic construction: two circles centred on both ends meet in two points, each
+        // 1.2 from both centres (an equilateral triangle on the segment, in the hyperbolic sense).
+        let up = c.add_intersection(ra, rb, 0).unwrap();
+        let down = c.add_intersection(ra, rb, 1).unwrap();
+        for p in [up, down] {
+            assert!((dist(&c, a, p) - 1.2).abs() < 1e-9, "{}", dist(&c, a, p));
+            assert!((dist(&c, b, p) - 1.2).abs() < 1e-9);
+        }
+        assert!((c.positions()[&up].y + c.positions()[&down].y).abs() < 1e-9);
+        assert!(c.positions()[&up].y.abs() > 0.1);
+        assert_eq!(
+            c.add_intersection(ra, rb, 2),
+            Err(GeometryError::InvalidIntersectionIndex)
+        );
+        // A line through the centre meets the circle in two points, both at the radius.
+        let line = c.add_line(a, b).unwrap();
+        let (left, right) = (
+            c.add_intersection(line, ra, 0).unwrap(),
+            c.add_intersection(line, ra, 1).unwrap(),
+        );
+        assert!((dist(&c, a, left) - 1.2).abs() < 1e-9 && (dist(&c, a, right) - 1.2).abs() < 1e-9);
+        assert!((c.positions()[&left] - c.positions()[&right]).length() > 0.1);
+        // A segment that stops short of the circle does not reach it; two lines still meet only once.
+        let stop = c.add_point(Vec2::new(-0.2, 0.0)).unwrap();
+        let short = c.add_segment(a, stop).unwrap();
+        assert_eq!(
+            c.add_intersection(short, ra, 0),
+            Err(GeometryError::NoIntersection)
+        );
+        assert_eq!(
+            c.add_intersection(line, line, 0),
+            Err(GeometryError::NoIntersection)
+        );
+        // Two circles that do not touch have no common point.
+        let far = c.add_point(Vec2::new(0.9, 0.0)).unwrap();
+        let tiny = c.add_circle_radius(far, 0.2).unwrap();
+        assert_eq!(
+            c.add_intersection(ra, tiny, 0),
+            Err(GeometryError::NoIntersection)
+        );
+        // Moving a centre carries the intersection along, and it stays on both circles.
+        c.move_point(b, Vec2::new(0.2, 0.1)).unwrap();
+        let p = up;
+        assert!((dist(&c, a, p) - 1.2).abs() < 1e-9 && (dist(&c, b, p) - 1.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn polygons_have_a_geodesic_outline_and_refuse_to_cross_themselves() {
+        let mut c = Construction::new_hyperbolic();
+        let ids: Vec<ObjectId> = [(-0.5, -0.4), (0.6, -0.3), (0.5, 0.5), (-0.4, 0.4)]
+            .iter()
+            .map(|&(x, y)| c.add_point(Vec2::new(x, y)).unwrap())
+            .collect();
+        let square = c.add_polygon(&ids).unwrap();
+        let curves = c.hyperbolic_curves(500.0, 0.25);
+        let outline = &curves.iter().find(|(id, _)| *id == square).unwrap().1;
+        // Each side bulges: far more vertices than corners, and each corner is on it once.
+        assert!(outline.len() / 2 > 4 * 3);
+        for id in &ids {
+            let p = c.positions()[id];
+            let hits = outline
+                .chunks(2)
+                .filter(|q| (q[0] - p.x).abs() < 1e-12 && (q[1] - p.y).abs() < 1e-12)
+                .count();
+            assert_eq!(hits, 1);
+        }
+        // A bow tie crosses itself.
+        let tie = [ids[0], ids[2], ids[1], ids[3]];
+        assert_eq!(
+            c.add_polygon(&tie),
+            Err(GeometryError::DegenerateDefinition)
+        );
+        // Triangles with a vertex at infinity are polygons too.
+        let rim = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        assert!(c.add_polygon(&[ids[0], ids[1], rim]).is_ok());
+        assert!(c.add_polygon(&[ids[0], ids[1]]).is_err());
+    }
+
+    #[test]
+    fn angles_are_read_from_the_disk_and_open_counter_clockwise() {
+        let mut c = Construction::new_hyperbolic();
+        let v = c.add_point(Vec2::new(0.1, 0.1)).unwrap();
+        let a = c.add_point(Vec2::new(0.6, 0.1)).unwrap();
+        let b = c.add_point(Vec2::new(0.1, 0.6)).unwrap();
+        let angle = c.add_angle(a, v, b).unwrap();
+        let (_, vertex, first, sweep) = c
+            .hyperbolic_angles()
+            .into_iter()
+            .find(|(id, ..)| *id == angle)
+            .unwrap();
+        assert_eq!(vertex, Vec2::new(0.1, 0.1));
+        let expected = c.hyperbolic_angle(a, v, b).unwrap();
+        assert!((sweep - expected).abs() < 1e-9, "{sweep} {expected}");
+        assert!(first.is_finite());
+        // At the centre of the disk the geodesics are straight: a quarter turn from east to north.
+        let o = c.add_point(Vec2::ZERO).unwrap();
+        let east = c.add_point(Vec2::new(0.5, 0.0)).unwrap();
+        let north = c.add_point(Vec2::new(0.0, 0.5)).unwrap();
+        let right = c.add_angle(east, o, north).unwrap();
+        let (_, _, east_first, quarter) = c
+            .hyperbolic_angles()
+            .into_iter()
+            .find(|(id, ..)| *id == right)
+            .unwrap();
+        assert!(east_first.abs() < 1e-9 && (quarter - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        // The other way round opens the other way.
+        let back = c.add_angle(b, v, a).unwrap();
+        let (_, _, _, reflex) = c
+            .hyperbolic_angles()
+            .into_iter()
+            .find(|(id, ..)| *id == back)
+            .unwrap();
+        assert!((reflex + sweep - std::f64::consts::TAU).abs() < 1e-9);
+        // The vertex cannot be at infinity; the arms can end there.
+        let rim = c.add_point(Vec2::new(0.0, 1.0)).unwrap();
+        assert_eq!(
+            c.add_angle(a, rim, b),
+            Err(GeometryError::DegenerateDefinition)
+        );
+        assert!(c.add_angle(a, v, rim).is_ok());
+    }
+
+    #[test]
+    fn the_angle_between_two_lines_is_taken_where_they_cross() {
+        let mut c = Construction::new_hyperbolic();
+        let p = c.add_point(Vec2::new(-0.5, 0.2)).unwrap();
+        let q = c.add_point(Vec2::new(0.5, 0.1)).unwrap();
+        let line = c.add_line(p, q).unwrap();
+        let r = c.add_point(Vec2::new(0.0, 0.6)).unwrap();
+        let perp = c.add_perpendicular(r, line).unwrap();
+        let right = c.add_line_angle(line, perp).unwrap();
+        let (_, vertex, _, sweep) = c
+            .hyperbolic_angles()
+            .into_iter()
+            .find(|(id, ..)| *id == right)
+            .unwrap();
+        // Perpendicular lines make a right angle (a quarter or three quarters turn, by orientation).
+        let quarter = std::f64::consts::FRAC_PI_2;
+        assert!(
+            (sweep - quarter).abs() < 1e-9 || (sweep - 3.0 * quarter).abs() < 1e-9,
+            "{sweep}"
+        );
+        assert!(vertex.length() < 1.0);
+        // Lines that never cross make no angle.
+        let s = c.add_point(Vec2::new(-0.6, -0.5)).unwrap();
+        let t = c.add_point(Vec2::new(0.6, -0.6)).unwrap();
+        let apart = c.add_line(s, t).unwrap();
+        assert_eq!(
+            c.add_line_angle(line, apart),
+            Err(GeometryError::DegenerateDefinition)
+        );
+        // A hyperbolic quadrilateral's angles sum to less than 2π, which the plane would never give.
+        let ids: Vec<ObjectId> = [(-0.5, -0.4), (0.6, -0.3), (0.5, 0.5), (-0.4, 0.4)]
+            .iter()
+            .map(|&(x, y)| c.add_point(Vec2::new(x, y)).unwrap())
+            .collect();
+        let sum: f64 = (0..4)
+            .map(|i| {
+                c.hyperbolic_angle(ids[(i + 3) % 4], ids[i], ids[(i + 1) % 4])
+                    .unwrap()
+            })
+            .sum();
+        assert!(sum < std::f64::consts::TAU - 0.05, "{sum}");
+    }
+
+    #[test]
+    fn hyperbolic_circles_polygons_and_angles_round_trip() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.0)).unwrap();
+        let d = c.add_point(Vec2::new(0.0, 0.5)).unwrap();
+        c.add_circle(a, b).unwrap();
+        c.add_polygon(&[a, b, d]).unwrap();
+        c.add_angle(b, a, d).unwrap();
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
     }
 
     #[test]

@@ -283,6 +283,8 @@ export interface PnmEngine {
   new_document(family: 'euclidean' | 'hyperbolic'): void;
   /** `[id, count, x0, y0, ...]` per line or segment of a hyperbolic document. */
   hyperbolic_curves(pixelsPerUnit: number, tolerancePx: number): Float64Array;
+  hyperbolic_angles(): Float64Array;
+  hyperbolic_circle_preview(ends: number[]): Float64Array;
   hyperbolic_preview(ends: number[], segment: boolean, pixelsPerUnit: number, tolerancePx: number): Float64Array;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;

@@ -33,7 +33,16 @@ export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float
   }
   return map;
 }
-/** Where a point of the Poincaré disk is clamped when dragged: just inside the boundary circle. */
+/** An angle of a hyperbolic document: its vertex, where the first arm leaves (radians) and how far the angle opens counter-clockwise. */
+export interface AngleShape { vertex: Vec2; first: number; sweep: number; }
+let hyperbolicAngleShapes: Map<number, AngleShape> = new Map();
+export function setHyperbolicAngles(angles: Map<number, AngleShape>): void { hyperbolicAngleShapes = angles; }
+/** Reads the engine's flat `[id, x, y, first, sweep, ...]` angle list. */
+export function readHyperbolicAngles(flat: ArrayLike<number>): Map<number, AngleShape> {
+  const map = new Map<number, AngleShape>();
+  for (let i = 0; i + 4 < flat.length; i += 5) map.set(flat[i], { vertex: { x: flat[i + 1], y: flat[i + 2] }, first: flat[i + 3], sweep: flat[i + 4] });
+  return map;
+}
 /** Screen polyline of a conic. */
 function conicRun(id: number, width: number, height: number, view: CanvasView): Vec2[] {
   return (conicShapes.get(id) ?? []).map((p) => (Number.isFinite(p.x) ? screenPoint(p, width, height, view) : p));
@@ -210,8 +219,11 @@ export function hitTestCurve(
       distance = Math.hypot(x - (pa.x + dx * t), y - (pa.y + dy * t));
     } else if (hyperbolicShapes?.has(object.id)) {
       const run = hyperbolicShapes.get(object.id)!;
-      for (let i = 2; i < run.length; i += 2) {
-        const a = screenPoint({ x: run[i - 2], y: run[i - 1] }, width, height, view), b = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view);
+      // A polygon's outline closes on itself.
+      const closed = object.kind.type === 'polygon' && run.length >= 4;
+      for (let i = 2; i < run.length + (closed ? 2 : 0); i += 2) {
+        const j = i % run.length;
+        const a = screenPoint({ x: run[i - 2], y: run[i - 1] }, width, height, view), b = screenPoint({ x: run[j], y: run[j + 1] }, width, height, view);
         const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
         const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
         distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
@@ -273,7 +285,7 @@ export function hitTestCurve(
 /** `gridProgress` / `axesProgress` (0..1) animate toggling: the grid and axes spread out from the origin while fading in or out. */
 export interface DisplayOptions { showGrid: boolean; showAxes: boolean; gridProgress?: number; axesProgress?: number; }
 /** A rubber-band guide shown while the second point of a two-click tool is still to be chosen. */
-export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Vec2; to: Vec2; /** World-space polyline `[x0, y0, ...]` of the hyperbolic geodesic, when the preview is not a straight line. */ geodesic?: Float64Array; }
+export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Vec2; to: Vec2; /** World-space polyline `[x0, y0, ...]` of the hyperbolic geodesic, when the preview is not a straight line. */ geodesic?: Float64Array; /** The circle as drawn in the disk (centre and radius in world units), when a hyperbolic circle is being made. */ ring?: { center: Vec2; radius: number }; }
 export interface Pulse { x: number; y: number; t0: number; }
 /** `reveals` maps an object id to the time its draw-in animation began. */
 /** An object that was just deleted, kept for a moment so it can fade out instead of vanishing. */
@@ -549,7 +561,12 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     let vertex: Vec2 | null = null;
     let first = 0;
     let sweep = 0;
-    if (object.kind.type === 'angle') {
+    if (hyperbolicShapes) {
+      // In the disk the engine reads the arms off the geodesics (conformally, so the screen angle is the true one).
+      const shape = hyperbolicAngleShapes.get(object.id);
+      if (!shape) continue;
+      ({ vertex, first, sweep } = shape);
+    } else if (object.kind.type === 'angle') {
       const { a, vertex: v, b } = object.kind.data;
       const pa = positions.get(a), pv = positions.get(v), pb = positions.get(b);
       if (!pa || !pv || !pb) continue;
@@ -590,6 +607,9 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
  * A dimension line as in a technical drawing: a faint line standing off the measured segment, a gauge line
  * from each end of the segment up to it, small arrowheads, and the number written under the line, turned to
  * run along it. The engine decides the shape, so in a curved space it comes out curved.
+ *
+ * An end with no gauge line is open: the segment goes on to infinity there. The line dissolves towards that
+ * end instead of stopping, and an infinite length is written as a larger ∞.
  */
 function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue, quantity: Quantity, at: Vec2, width: number, height: number, view: CanvasView, on: boolean, ink: string): void {
   const toScreen = (flat: Float64Array): Vec2[] => {
@@ -600,17 +620,34 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
   const { line, feet } = measured.dimension!;
   const path = toScreen(line);
   if (path.length < 2) return;
+  const open = [feet[0].length === 0, feet[1].length === 0];
+  const alpha = on ? .85 : .4;
   context.save();
   context.lineWidth = 1;
-  context.strokeStyle = `rgba(${ink},${on ? .85 : .4})`;
+  let stroke: string | CanvasGradient = `rgba(${ink},${alpha})`;
+  const [first, last] = [path[0], path[path.length - 1]];
+  if ((open[0] || open[1]) && Math.hypot(last.x - first.x, last.y - first.y) > 1) {
+    // Along the chord from one end to the other: clear at an open end, solid after a short fade.
+    const fade = open[0] && open[1] ? .3 : .55;
+    const gradient = context.createLinearGradient(first.x, first.y, last.x, last.y);
+    gradient.addColorStop(0, `rgba(${ink},${open[0] ? 0 : alpha})`);
+    if (open[0]) gradient.addColorStop(fade, `rgba(${ink},${alpha})`);
+    if (open[1]) gradient.addColorStop(1 - fade, `rgba(${ink},${alpha})`);
+    gradient.addColorStop(1, `rgba(${ink},${open[1] ? 0 : alpha})`);
+    stroke = gradient;
+  }
+  context.strokeStyle = stroke;
   context.beginPath();
   path.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
+  context.stroke();
+  context.strokeStyle = `rgba(${ink},${alpha})`;
+  context.beginPath();
   for (const foot of feet) {
     const points = toScreen(foot);
     points.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
   }
   context.stroke();
-  // Arrowheads at both ends, pointing outwards along the line.
+  // Arrowheads at the closed ends, pointing outwards along the line.
   const arrow = (tip: Vec2, from: Vec2) => {
     const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
     context.beginPath();
@@ -621,22 +658,38 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
     context.fillStyle = `rgba(${ink},${on ? .85 : .5})`;
     context.fill();
   };
-  arrow(path[0], path[Math.min(2, path.length - 1)]);
-  arrow(path[path.length - 1], path[Math.max(0, path.length - 3)]);
-  // The number runs along the line near its middle, upright, just below it.
-  const mid = path.length >> 1;
-  const before = path[Math.max(0, mid - 1)], after = path[Math.min(path.length - 1, mid + 1)];
-  let angle = Math.atan2(after.y - before.y, after.x - before.x);
-  if (angle > Math.PI / 2 || angle < -Math.PI / 2) angle += Math.PI;
-  context.translate(at.x, at.y);
-  context.rotate(angle);
-  context.font = '12px system-ui, sans-serif';
-  context.textAlign = 'center';
-  context.textBaseline = 'top';
-  const text = measureNumber(measured.value);
+  if (!open[0]) arrow(path[0], path[Math.min(2, path.length - 1)]);
+  if (!open[1]) arrow(path[path.length - 1], path[Math.max(0, path.length - 3)]);
+  // The number sits where the engine put it, upright, just below the line and turned to run along it there.
+  let nearest = 0;
+  for (let i = 1; i < path.length; i++) if (Math.hypot(path[i].x - at.x, path[i].y - at.y) < Math.hypot(path[nearest].x - at.x, path[nearest].y - at.y)) nearest = i;
+  const before = path[Math.max(0, nearest - 1)], after = path[Math.min(path.length - 1, nearest + 1)];
+  const along = Math.atan2(after.y - before.y, after.x - before.x);
+  const infinite = measured.value === Infinity;
   context.lineJoin = 'round';
   context.lineWidth = 3;
   context.strokeStyle = 'rgba(5,8,14,.75)';
+  context.textAlign = 'center';
+  if (infinite) {
+    // ∞ is a sign, not a number: it stays upright (turned along a steep line it would read as an 8) and stands
+    // off the line on its lower side.
+    let nx = -Math.sin(along), ny = Math.cos(along);
+    if (ny < -1e-6 || (Math.abs(ny) <= 1e-6 && nx < 0)) { nx = -nx; ny = -ny; }
+    context.font = '300 22px system-ui, sans-serif';
+    context.textBaseline = 'middle';
+    context.strokeText('∞', at.x + nx * 14, at.y + ny * 14);
+    context.fillStyle = `rgba(${WHITE},${on ? 1 : .9})`;
+    context.fillText('∞', at.x + nx * 14, at.y + ny * 14);
+    context.restore();
+    return;
+  }
+  // The number is turned to run along the line, and kept the right way up.
+  const angle = along > Math.PI / 2 || along < -Math.PI / 2 ? along + Math.PI : along;
+  context.translate(at.x, at.y);
+  context.rotate(angle);
+  context.font = '12px system-ui, sans-serif';
+  context.textBaseline = 'top';
+  const text = measureNumber(measured.value);
   context.strokeText(text, 0, 6);
   context.fillStyle = Number.isFinite(measured.value) ? `rgba(${WHITE},${on ? 1 : .88})` : `rgba(${WHITE},.45)`;
   context.fillText(text, 0, 6);
@@ -902,6 +955,7 @@ function traceCurve(
       tip = { x: tip.x + (next.x - tip.x) * f, y: tip.y + (next.y - tip.y) * f };
       context.lineTo(tip.x, tip.y);
     }
+    if (!animating && object.kind.type === 'polygon') context.closePath();
   } else if (object.kind.type === 'polygon') {
     const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
     if (corners.some((corner) => !corner)) return;
@@ -1017,6 +1071,18 @@ function drawPreview(context: CanvasRenderingContext2D, preview: Preview, width:
       const p = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view);
       if (i === 0) context.moveTo(p.x, p.y); else context.lineTo(p.x, p.y);
     }
+    context.stroke();
+    context.restore();
+    return;
+  }
+  if (preview.ring) {
+    const c = screenPoint(preview.ring.center, width, height, view);
+    context.save();
+    context.setLineDash([6, 6]);
+    context.lineWidth = 1.4;
+    context.strokeStyle = `rgba(${WHITE},.6)`;
+    context.beginPath();
+    context.arc(c.x, c.y, preview.ring.radius * WORLD_SCALE * view.zoom, 0, Math.PI * 2);
     context.stroke();
     context.restore();
     return;

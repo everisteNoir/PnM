@@ -609,10 +609,10 @@ mod tests {
             .record_add(&mut c, |c| c.add_point(Vec2::new(0.4, 0.1)))
             .unwrap();
         let before = c.clone();
-        assert!(history.record_add(&mut c, |c| c.add_circle(a, b)).is_err());
+        assert!(history.record_add(&mut c, |c| c.add_ray(a, b)).is_err());
         assert_eq!(
             c, before,
-            "the refused circle leaves no trace, not even a used ID"
+            "the refused ray leaves no trace, not even a used ID"
         );
         assert!(history.record_add(&mut c, |c| c.add_segment(a, b)).is_ok());
     }

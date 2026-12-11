@@ -39,7 +39,11 @@ export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.f
  * tool; the 2D/3D split is a view matter, handled by the dock). A tool is listed for a geometry only once
  * the engine has its construction and tests for it, so a geometry's dock grows exactly as the engine does.
  */
-const HYPERBOLIC_TOOLS = ['select', 'point', 'line', 'segment', 'midpoint', 'intersection', 'perpendicular', 'measure_distance', 'measure_length'];
+const HYPERBOLIC_TOOLS = [
+  'select', 'point', 'line', 'segment', 'midpoint', 'intersection', 'perpendicular',
+  'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
+  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+];
 export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> = {
   euclidean: null,
   hyperbolic: new Set(HYPERBOLIC_TOOLS),

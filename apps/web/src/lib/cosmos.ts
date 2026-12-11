@@ -7,6 +7,7 @@ const STAR_COUNT = 30;
 const RESOLUTION = .25;
 const LEVELS = 6;
 const FRAME_MS = 1000 / 24;
+const IDLE_FRAME_MS = 1000 / 10;
 
 export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): () => void {
   const context = canvas.getContext('2d', { alpha: true });
@@ -36,6 +37,7 @@ export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): 
   let height = 0;
   let raf = 0;
   let last = 0;
+  let calm = false;
   const lag = { x: 0, y: 0, zoom: 1 };
 
   // A faint nebula behind the stars: two soft clouds painted once (and again on resize) into a canvas a little larger than
@@ -78,10 +80,12 @@ export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): 
 
   const frame = (now: number) => {
     raf = requestAnimationFrame(frame);
-    if (now - last < FRAME_MS || width < 1 || height < 1) return;
+    if (now - last < (calm && !shot ? IDLE_FRAME_MS : FRAME_MS) || width < 1 || height < 1) return;
     last = now;
     const view = getView();
     const camera = { x: view.x * RESOLUTION, y: view.y * RESOLUTION, zoom: view.zoom };
+    // Once the sky has caught up with the camera only the slow twinkle and nebula remain: a lower rate shows no difference.
+    calm = Math.abs(camera.x - lag.x) + Math.abs(camera.y - lag.y) + Math.abs(view.zoom - lag.zoom) < .05;
     // The sky trails the camera a little, which reads as depth.
     lag.x += (camera.x - lag.x) * .12;
     lag.y += (camera.y - lag.y) * .12;

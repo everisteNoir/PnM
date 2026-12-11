@@ -1899,7 +1899,19 @@ impl Construction {
             layer: 0,
             style: None,
         });
+        self.refuse_if_empty_in_hyperbolic(id)?;
         Ok(id)
+    }
+
+    /// In a hyperbolic document, takes back the object just pushed if it has no geometry (a circle
+    /// that would leave the disk, a polygon that crosses itself, an angle at a point at infinity).
+    fn refuse_if_empty_in_hyperbolic(&mut self, id: ObjectId) -> Result<(), GeometryError> {
+        if self.is_hyperbolic() && !self.hyperbolic_object_defined(id) {
+            self.objects.pop();
+            self.next_id -= 1;
+            return Err(GeometryError::DegenerateDefinition);
+        }
+        Ok(())
     }
 
     /// Adds a derived point and rolls back if it has no position with the current inputs.
@@ -1922,10 +1934,14 @@ impl Construction {
         index: u8,
     ) -> Result<ObjectId, GeometryError> {
         if self.is_hyperbolic() {
-            if index != 0 {
+            // Two lines meet once; a circle adds a second point.
+            let circles = [first, second]
+                .iter()
+                .any(|id| self.get(*id).is_some_and(|o| o.kind.is_circle()));
+            if index > u8::from(circles) {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
-            if first == second || !self.hyperbolic_curves_meet(first, second) {
+            if first == second || !self.hyperbolic_curves_meet(first, second, index) {
                 return Err(GeometryError::NoIntersection);
             }
             return self.push_intersection(first, second, index);
@@ -2175,7 +2191,7 @@ impl Construction {
     /// Centre and radius of every circle that is currently defined.
     pub fn circle_geometries(&self) -> BTreeMap<ObjectId, (Vec2, f64)> {
         if self.is_hyperbolic() {
-            return BTreeMap::new();
+            return self.hyperbolic_circle_images();
         }
         let positions = self.positions();
         let index: HashMap<ObjectId, &GeometryObject> = self
@@ -2650,6 +2666,7 @@ impl Construction {
             layer: 0,
             style: None,
         });
+        self.refuse_if_empty_in_hyperbolic(id)?;
         Ok(id)
     }
 

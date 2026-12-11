@@ -220,7 +220,7 @@ impl PnmEngine {
         Ok(())
     }
 
-    /// Lines and segments of a hyperbolic document as polylines, flat:
+    /// Lines, segments and polygon outlines of a hyperbolic document as polylines, flat:
     /// `[id, count, x0, y0, x1, y1, ..., id, count, ...]`. `pixels_per_unit` is the screen
     /// scale; the polyline stays within `tolerance_px` of the true geodesic.
     pub fn hyperbolic_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
@@ -234,6 +234,18 @@ impl PnmEngine {
             out.extend(points);
         }
         out
+    }
+
+    /// Every angle of a hyperbolic document as `[id, vertex_x, vertex_y, first, sweep, ...]`: the first arm
+    /// leaves at `first` radians and the angle opens counter-clockwise by `sweep` radians.
+    pub fn hyperbolic_angles(&self) -> Vec<f64> {
+        self.construction
+            .hyperbolic_angles()
+            .into_iter()
+            .flat_map(|(id, vertex, first, sweep)| {
+                [f64::from(id.0), vertex.x, vertex.y, first, sweep]
+            })
+            .collect()
     }
 
     /// Polyline `[x0, y0, x1, y1, ...]` of the hyperbolic line (or segment) through two loose
@@ -255,6 +267,18 @@ impl PnmEngine {
             pixels_per_unit,
             tolerance_px,
         )
+    }
+
+    /// `[cx, cy, radius]` of the hyperbolic circle about the first point of `ends` `[x0, y0, x1, y1]` through the
+    /// second, as drawn in the disk (for the rubber band); empty when there is no such circle.
+    pub fn hyperbolic_circle_preview(&self, ends: &[f64]) -> Vec<f64> {
+        let [x0, y0, x1, y1] = *ends else {
+            return Vec::new();
+        };
+        Construction::hyperbolic_circle_preview(Vec2::new(x0, y0), Vec2::new(x1, y1))
+            .map_or_else(Vec::new, |(center, radius)| {
+                vec![center.x, center.y, radius]
+            })
     }
 
     /// A measurement (`distance`, `length`, `perimeter`, `area`, `radius` or `slope`) of the given objects.
