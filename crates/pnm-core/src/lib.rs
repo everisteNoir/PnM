@@ -6,11 +6,15 @@ pub mod conic;
 pub mod constraints;
 pub mod export;
 pub mod expr;
+pub mod geometry;
 pub mod history;
+pub mod hyperbolic;
 pub mod metadata;
 pub mod pdf_font;
+pub mod projective;
 pub mod solid;
 pub mod space;
+pub mod spherical;
 pub mod style;
 pub mod timeline;
 pub mod vecexpr;
@@ -760,6 +764,9 @@ pub struct Construction {
     pub solids: Vec<solid::Solid>,
     #[serde(default = "one_u32", skip_serializing_if = "is_one")]
     pub next_solid_id: u32,
+    /// Geometry family and model; absent means Euclidean.
+    #[serde(default, skip_serializing_if = "geometry::GeometryConfig::is_default")]
+    pub geometry: geometry::GeometryConfig,
 }
 
 fn one_u32() -> u32 {
@@ -846,6 +853,7 @@ impl Construction {
             space: space::Space::default(),
             solids: Vec::new(),
             next_solid_id: 1,
+            geometry: geometry::GeometryConfig::default(),
         }
     }
 
@@ -2267,6 +2275,15 @@ impl Construction {
         }
         if self.schema_version != PROJECT_FORMAT_VERSION {
             return Err(GeometryError::UnsupportedFormatVersion(self.schema_version));
+        }
+        self.geometry.validate()?;
+        // The hyperbolic, spherical and projective kernels exist but constructions do not use
+        // them yet; opening such a document as Euclidean would reinterpret its coordinates.
+        if self.geometry.family != geometry::GeometryFamily::Euclidean {
+            return Err(GeometryError::InvalidProject(format!(
+                "{:?} geometry documents are not supported yet",
+                self.geometry.family
+            )));
         }
 
         let mut ids = BTreeSet::new();
@@ -4355,5 +4372,34 @@ y"
             c.timeline.is_empty(),
             "removing the slider removes its steps"
         );
+    }
+
+    #[test]
+    fn documents_without_geometry_stay_euclidean_and_round_trip_unchanged() {
+        let v2 = r#"{"schema_version":2,"next_id":2,"objects":[
+          {"id":1,"kind":{"type":"point","data":{"position":{"x":1,"y":2}}}}]}"#;
+        let c = Construction::from_json(v2).unwrap();
+        assert!(c.geometry.is_default());
+        let json = c.to_json().unwrap();
+        assert!(
+            !json.contains("geometry"),
+            "default geometry is not written"
+        );
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn non_euclidean_documents_are_rejected_until_constructions_support_them() {
+        let mut c = Construction::new();
+        c.geometry = geometry::GeometryConfig::new(geometry::GeometryFamily::Projective);
+        let json = c.to_json().unwrap();
+        assert!(json.contains("\"projective\""));
+        let error = Construction::from_json(&json).unwrap_err();
+        assert!(error.to_string().contains("not supported yet"));
+        // A mismatched model and an unknown field are rejected as well.
+        let bad = json.replace("\"projective_homogeneous\"", "\"poincare_disk\"");
+        assert!(Construction::from_json(&bad).is_err());
+        let unknown = json.replace("\"family\"", "\"flavour\"");
+        assert!(Construction::from_json(&unknown).is_err());
     }
 }

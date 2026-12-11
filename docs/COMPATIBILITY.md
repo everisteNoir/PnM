@@ -36,6 +36,10 @@ This matrix is a roadmap and audit record. An empty status does not mean a forma
 - Round-trip export is a separate milestone and must be tested independently.
 - Sample files must be legally shareable before being committed to this repository.
 
+## Native `.pnm.json`: geometry field
+
+`geometry` (`{"family": ..., "model": ...}`) is optional. When it is absent the document is Euclidean, and a Euclidean document is written without it, so existing projects open and save unchanged and the schema version stays 2. Older PnM builds reject a document that carries `geometry` (unknown field). This build also rejects a family and model that do not belong together, and rejects every non-Euclidean family for now: the hyperbolic, spherical and projective kernels exist in `pnm-core` but have no constructions or UI yet, so opening such a file as Euclidean would silently reinterpret its coordinates.
+
 ## GeoGebra `.ggb` — what is supported (Phase 3)
 
 `.ggb` is a ZIP archive; the browser unpacks `geogebra.xml` (bounded to 16 MiB, zip-bomb safe) and `pnm-import` converts it. DTDs are refused.

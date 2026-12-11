@@ -1,0 +1,637 @@
+//! Hyperbolic geometry in the Poincaré disk (curvature `K = -1`).
+//!
+//! Points are the open unit disk `x² + y² < 1`; the boundary circle is not part of the
+//! plane. A hyperbolic line (geodesic) is a diameter or an arc of a circle orthogonal to
+//! the boundary. The disk is conformal, so angles are measured on the Euclidean tangents
+//! of the geodesics. Nothing here draws; [`Geodesic::tessellate`] only produces points.
+
+use crate::{cross, dot, Vec2, RELATIVE_TOLERANCE};
+use std::error::Error;
+use std::f64::consts::PI;
+use std::fmt;
+
+/// A point must satisfy `1 - |p|² >= DISK_BOUNDARY_MARGIN`. This keeps the factors
+/// `1 - |p|²` in distance formulas away from zero, so a point this close to the boundary
+/// is about 22 units from the origin and every result stays finite.
+pub const DISK_BOUNDARY_MARGIN: f64 = 1e-9;
+
+/// Most segments [`Geodesic::tessellate`] will emit for one arc.
+pub const MAX_TESSELLATION_SEGMENTS: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HyperbolicError {
+    /// A coordinate is NaN or infinite.
+    InvalidCoordinate,
+    /// The point is on or too close to the boundary circle, or outside the disk.
+    OutsideDisk,
+    /// The two points are the same, so they do not determine a geodesic.
+    Coincident,
+    /// The two geodesics are the same line.
+    CoincidentGeodesics,
+    /// The geodesics do not meet inside the disk (parallel or ultra-parallel).
+    NoIntersection,
+    /// The point lies on the geodesic, so there is no parallel to construct through it.
+    PointOnGeodesic,
+}
+
+impl fmt::Display for HyperbolicError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidCoordinate => write!(f, "coordinates must be finite"),
+            Self::OutsideDisk => write!(f, "the point must lie strictly inside the unit disk"),
+            Self::Coincident => write!(f, "the two points coincide"),
+            Self::CoincidentGeodesics => write!(f, "the two geodesics coincide"),
+            Self::NoIntersection => write!(f, "the geodesics do not meet inside the disk"),
+            Self::PointOnGeodesic => write!(f, "the point lies on the geodesic"),
+        }
+    }
+}
+
+impl Error for HyperbolicError {}
+
+fn unit(v: Vec2) -> Option<Vec2> {
+    let l = v.length();
+    (l > RELATIVE_TOLERANCE).then(|| v * (1.0 / l))
+}
+
+fn perp(v: Vec2) -> Vec2 {
+    Vec2::new(-v.y, v.x)
+}
+
+/// A point of the open unit disk, at least [`DISK_BOUNDARY_MARGIN`] from the boundary.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DiskPoint(Vec2);
+
+impl DiskPoint {
+    pub fn new(p: Vec2) -> Result<Self, HyperbolicError> {
+        if !p.is_finite() {
+            return Err(HyperbolicError::InvalidCoordinate);
+        }
+        if 1.0 - dot(p, p) < DISK_BOUNDARY_MARGIN {
+            return Err(HyperbolicError::OutsideDisk);
+        }
+        Ok(Self(p))
+    }
+
+    pub fn position(self) -> Vec2 {
+        self.0
+    }
+
+    /// `1 - |p|²`, always at least [`DISK_BOUNDARY_MARGIN`].
+    fn gap(self) -> f64 {
+        1.0 - dot(self.0, self.0)
+    }
+
+    /// Hyperbolic distance. With `sinh²(d/2) = |u-v|² / ((1-|u|²)(1-|v|²))` the result is
+    /// `2·asinh(...)`, which is accurate for tiny and for very large distances alike.
+    pub fn distance(self, other: Self) -> f64 {
+        let s = (self.0 - other.0).length() / (self.gap() * other.gap()).sqrt();
+        2.0 * s.asinh()
+    }
+
+    /// The isometry of the disk that sends `self` to the origin.
+    fn to_origin(self, z: Vec2) -> Vec2 {
+        mobius(z, self.0, false)
+    }
+
+    /// Midpoint of the geodesic segment: move one end to the origin, halve the distance
+    /// there, and move back.
+    pub fn midpoint(self, other: Self) -> Self {
+        let m = self.to_origin(other.0);
+        let rho = m.length();
+        let half = m * (1.0 / (1.0 + (1.0 - rho * rho).max(0.0).sqrt()));
+        Self(mobius(half, self.0, true))
+    }
+
+    /// The geodesic through two distinct points.
+    pub fn geodesic_to(self, other: Self) -> Result<Geodesic, HyperbolicError> {
+        geodesic_through(self.0, other.0)
+    }
+
+    /// Angle in `[0, π]` at `self` between the geodesics towards `a` and towards `b`.
+    pub fn angle(self, a: Self, b: Self) -> Result<f64, HyperbolicError> {
+        let ta = self.geodesic_to(a)?.direction_towards(self.0, a.0);
+        let tb = self.geodesic_to(b)?.direction_towards(self.0, b.0);
+        Ok(cross(ta, tb).abs().atan2(dot(ta, tb)))
+    }
+
+    /// The geodesic through `self` perpendicular to `line`.
+    pub fn perpendicular_to(self, line: Geodesic) -> Result<Geodesic, HyperbolicError> {
+        let mirrored = line.reflect(self.0);
+        if (mirrored - self.0).length() > RELATIVE_TOLERANCE {
+            // Off the line: the perpendicular joins the point to its mirror image.
+            return geodesic_through(self.0, mirrored);
+        }
+        // On the line: leave along the normal of the line's tangent.
+        let tangent = line.tangent_at(self.0);
+        Ok(geodesic_with_tangent(self.0, perp(tangent)))
+    }
+
+    /// The two geodesics through `self` that approach the ends of `line` without meeting it
+    /// (the limiting parallels).
+    pub fn limiting_parallels(self, line: Geodesic) -> Result<[Geodesic; 2], HyperbolicError> {
+        if line.contains(self.0) {
+            return Err(HyperbolicError::PointOnGeodesic);
+        }
+        let [e0, e1] = line.ideal_endpoints();
+        Ok([geodesic_through(self.0, e0)?, geodesic_through(self.0, e1)?])
+    }
+}
+
+/// `(z - a)/(1 - conj(a) z)` sends `a` to the origin; with `inverse` it is the map back.
+fn mobius(z: Vec2, a: Vec2, inverse: bool) -> Vec2 {
+    let (num, den) = if inverse {
+        // (z + a) / (1 + conj(a) z)
+        (
+            z + a,
+            Vec2::new(1.0 + (a.x * z.x + a.y * z.y), a.x * z.y - a.y * z.x),
+        )
+    } else {
+        (
+            z - a,
+            Vec2::new(1.0 - (a.x * z.x + a.y * z.y), -(a.x * z.y - a.y * z.x)),
+        )
+    };
+    let d = dot(den, den);
+    Vec2::new(
+        (num.x * den.x + num.y * den.y) / d,
+        (num.y * den.x - num.x * den.y) / d,
+    )
+}
+
+/// A hyperbolic line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Geodesic {
+    /// A diameter, with a unit direction.
+    Diameter { direction: Vec2 },
+    /// An arc of a circle orthogonal to the boundary: `|center|² = radius² + 1`.
+    Arc { center: Vec2, radius: f64 },
+}
+
+/// Geodesic through two distinct points of the closed disk (ideal end points allowed).
+fn geodesic_through(a: Vec2, b: Vec2) -> Result<Geodesic, HyperbolicError> {
+    if !a.is_finite() || !b.is_finite() {
+        return Err(HyperbolicError::InvalidCoordinate);
+    }
+    if (a - b).length() <= RELATIVE_TOLERANCE {
+        return Err(HyperbolicError::Coincident);
+    }
+    let det = cross(a, b);
+    if det.abs() <= RELATIVE_TOLERANCE {
+        // On one line through the origin.
+        let far = if a.length() >= b.length() { a } else { b };
+        let direction = unit(far).ok_or(HyperbolicError::Coincident)?;
+        return Ok(Geodesic::Diameter { direction });
+    }
+    // The circle orthogonal to the unit circle satisfies 2 p·c = |p|² + 1 for its points.
+    let (ra, rb) = ((dot(a, a) + 1.0) / 2.0, (dot(b, b) + 1.0) / 2.0);
+    let center = Vec2::new((ra * b.y - rb * a.y) / det, (a.x * rb - b.x * ra) / det);
+    let radius = (dot(center, center) - 1.0).max(0.0).sqrt();
+    Ok(Geodesic::Arc { center, radius })
+}
+
+/// The geodesic through `p` whose tangent there is the unit vector `t`.
+fn geodesic_with_tangent(p: Vec2, t: Vec2) -> Geodesic {
+    let m = perp(t);
+    let along = dot(p, m);
+    if along.abs() <= RELATIVE_TOLERANCE {
+        return Geodesic::Diameter { direction: t };
+    }
+    // Centre p + λm with |c|² = λ² + 1  =>  λ = (1 - |p|²) / (2 p·m).
+    let lambda = (1.0 - dot(p, p)) / (2.0 * along);
+    Geodesic::Arc {
+        center: p + m * lambda,
+        radius: lambda.abs(),
+    }
+}
+
+impl Geodesic {
+    pub fn contains(self, p: Vec2) -> bool {
+        match self {
+            Self::Diameter { direction } => cross(direction, p).abs() <= RELATIVE_TOLERANCE,
+            Self::Arc { center, radius } => {
+                ((p - center).length() - radius).abs() <= RELATIVE_TOLERANCE * radius.max(1.0)
+            }
+        }
+    }
+
+    /// Unit tangent at a point of the geodesic (either orientation).
+    fn tangent_at(self, p: Vec2) -> Vec2 {
+        match self {
+            Self::Diameter { direction } => direction,
+            Self::Arc { center, .. } => unit(perp(p - center)).unwrap_or(Vec2::new(1.0, 0.0)),
+        }
+    }
+
+    /// Tangent at `from`, oriented towards `to` (both on the geodesic). A geodesic arc
+    /// is shorter than half of its circle, so the chord and the tangent agree in sign.
+    fn direction_towards(self, from: Vec2, to: Vec2) -> Vec2 {
+        let t = self.tangent_at(from);
+        if dot(t, to - from) < 0.0 {
+            t * -1.0
+        } else {
+            t
+        }
+    }
+
+    /// Mirror image of a point in this line (the hyperbolic reflection).
+    fn reflect(self, p: Vec2) -> Vec2 {
+        match self {
+            Self::Diameter { direction } => {
+                let along = dot(p, direction);
+                direction * (2.0 * along) - p
+            }
+            Self::Arc { center, radius } => {
+                let v = p - center;
+                center + v * (radius * radius / dot(v, v))
+            }
+        }
+    }
+
+    /// The two points of the boundary circle where the line ends (not part of the plane).
+    pub fn ideal_endpoints(self) -> [Vec2; 2] {
+        match self {
+            Self::Diameter { direction } => [direction, direction * -1.0],
+            Self::Arc { center, .. } => {
+                // |x| = 1 and c·x = 1.
+                let c2 = dot(center, center);
+                let foot = center * (1.0 / c2);
+                let half = (1.0 - 1.0 / c2).max(0.0).sqrt();
+                let side = perp(center) * (half / c2.sqrt());
+                [foot + side, foot - side]
+            }
+        }
+    }
+
+    /// The point where two geodesics cross.
+    ///
+    /// Two diameters meet at the origin. Otherwise the problem reduces to a diameter and a
+    /// circle: the common points of two orthogonal circles lie on their radical axis, a line
+    /// through the origin.
+    pub fn intersect(self, other: Self) -> Result<DiskPoint, HyperbolicError> {
+        let (direction, circle_center) = match (self, other) {
+            (Self::Diameter { direction: a }, Self::Diameter { direction: b }) => {
+                return if cross(a, b).abs() <= RELATIVE_TOLERANCE {
+                    Err(HyperbolicError::CoincidentGeodesics)
+                } else {
+                    DiskPoint::new(Vec2::ZERO)
+                };
+            }
+            (Self::Diameter { direction }, Self::Arc { center, .. })
+            | (Self::Arc { center, .. }, Self::Diameter { direction }) => (direction, center),
+            (Self::Arc { center: c1, .. }, Self::Arc { center: c2, .. }) => {
+                let axis = c1 - c2;
+                if axis.length() <= RELATIVE_TOLERANCE {
+                    return Err(HyperbolicError::CoincidentGeodesics);
+                }
+                (
+                    unit(perp(axis)).ok_or(HyperbolicError::CoincidentGeodesics)?,
+                    c1,
+                )
+            }
+        };
+        // Points t·d with t² - 2 (d·c) t + 1 = 0; the roots multiply to 1, so a real
+        // pair always has exactly one inside the disk.
+        let s = dot(direction, circle_center);
+        let discriminant = s * s - 1.0;
+        if discriminant <= RELATIVE_TOLERANCE {
+            return Err(HyperbolicError::NoIntersection);
+        }
+        let t = s - s.signum() * discriminant.sqrt();
+        DiskPoint::new(direction * t).map_err(|_| HyperbolicError::NoIntersection)
+    }
+
+    /// Appends the polyline `x0, y0, x1, y1, ...` approximating the geodesic from `from` to
+    /// `to` (both on the line; ideal end points allowed) so that it deviates from the true
+    /// arc by at most `tolerance_px` on a screen showing `pixels_per_unit` pixels per
+    /// disk-radius unit. A circle bends uniformly, so the segment count follows in closed
+    /// form from the sagitta `r(1 - cos(Δθ/2n))` instead of recursive midpoint tests.
+    /// Returns the number of segments, never more than [`MAX_TESSELLATION_SEGMENTS`].
+    pub fn tessellate(
+        self,
+        from: Vec2,
+        to: Vec2,
+        pixels_per_unit: f64,
+        tolerance_px: f64,
+        out: &mut Vec<f64>,
+    ) -> usize {
+        let valid = pixels_per_unit.is_finite()
+            && pixels_per_unit > 0.0
+            && tolerance_px.is_finite()
+            && tolerance_px > 0.0;
+        match self {
+            Self::Arc { center, radius } if valid && radius > 0.0 => {
+                let a = (from - center).y.atan2((from - center).x);
+                let b = (to - center).y.atan2((to - center).x);
+                // Take the short way round: a geodesic arc spans less than π.
+                let mut span = b - a;
+                if span > PI {
+                    span -= 2.0 * PI;
+                } else if span < -PI {
+                    span += 2.0 * PI;
+                }
+                let allowed = (tolerance_px / (pixels_per_unit * radius)).min(1.0);
+                let step = 2.0 * (1.0 - allowed).acos();
+                let n = if step > 0.0 {
+                    ((span.abs() / step).ceil() as usize).clamp(1, MAX_TESSELLATION_SEGMENTS)
+                } else {
+                    MAX_TESSELLATION_SEGMENTS
+                };
+                out.reserve((n + 1) * 2);
+                out.extend_from_slice(&[from.x, from.y]);
+                for i in 1..n {
+                    let angle = a + span * (i as f64 / n as f64);
+                    out.extend_from_slice(&[
+                        center.x + radius * angle.cos(),
+                        center.y + radius * angle.sin(),
+                    ]);
+                }
+                out.extend_from_slice(&[to.x, to.y]);
+                n
+            }
+            _ => {
+                out.extend_from_slice(&[from.x, from.y, to.x, to.y]);
+                1
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dp(x: f64, y: f64) -> DiskPoint {
+        DiskPoint::new(Vec2::new(x, y)).unwrap()
+    }
+
+    fn close(a: f64, b: f64, tol: f64) -> bool {
+        (a - b).abs() <= tol
+    }
+
+    /// An isometry of the disk, used to check that the construction is invariant.
+    fn isometry(p: DiskPoint, a: DiskPoint) -> DiskPoint {
+        DiskPoint::new(mobius(p.0, a.0, false)).unwrap()
+    }
+
+    #[test]
+    fn only_the_open_disk_is_valid() {
+        assert!(DiskPoint::new(Vec2::new(0.0, 0.0)).is_ok());
+        assert!(DiskPoint::new(Vec2::new(0.999, 0.0)).is_ok());
+        assert_eq!(
+            DiskPoint::new(Vec2::new(1.0, 0.0)),
+            Err(HyperbolicError::OutsideDisk)
+        );
+        assert_eq!(
+            DiskPoint::new(Vec2::new(0.8, 0.8)),
+            Err(HyperbolicError::OutsideDisk)
+        );
+        assert_eq!(
+            DiskPoint::new(Vec2::new(f64::NAN, 0.0)),
+            Err(HyperbolicError::InvalidCoordinate)
+        );
+        assert!(DiskPoint::new(Vec2::new(1.0 - 1e-12, 0.0)).is_err());
+    }
+
+    #[test]
+    fn distance_matches_known_values_and_is_a_metric() {
+        let d = 2.0;
+        let z = dp((d / 2.0_f64).tanh(), 0.0);
+        assert!(close(dp(0.0, 0.0).distance(z), d, 1e-12));
+        let (a, b, c) = (dp(0.3, 0.2), dp(-0.5, 0.4), dp(0.1, -0.7));
+        assert_eq!(a.distance(b), b.distance(a));
+        assert_eq!(a.distance(a), 0.0);
+        assert!(a.distance(b) > 0.0);
+        assert!(a.distance(c) <= a.distance(b) + b.distance(c) + 1e-12);
+        // Agrees with the textbook arcosh formula away from the extremes.
+        let (u, v) = (a.0, b.0);
+        let direct =
+            (1.0 + 2.0 * dot(u - v, u - v) / ((1.0 - dot(u, u)) * (1.0 - dot(v, v)))).acosh();
+        assert!(close(a.distance(b), direct, 1e-12));
+    }
+
+    #[test]
+    fn distance_is_stable_near_the_boundary_and_for_tiny_steps() {
+        let near = dp(1.0 - 1e-9 / 2.0 - 1e-12, 0.0);
+        let d = dp(0.0, 0.0).distance(near);
+        assert!(d.is_finite() && d > 15.0);
+        let tiny = dp(0.0, 0.0).distance(dp(1e-12, 0.0));
+        assert!(close(tiny, 2e-12, 1e-24));
+    }
+
+    #[test]
+    fn distances_are_preserved_by_isometries() {
+        let (a, b, c) = (dp(0.3, 0.2), dp(-0.5, 0.4), dp(0.1, -0.7));
+        let (ia, ib) = (isometry(a, c), isometry(b, c));
+        assert!(close(a.distance(b), ia.distance(ib), 1e-12));
+    }
+
+    #[test]
+    fn midpoint_is_equidistant_halves_and_lies_on_the_geodesic() {
+        let (a, b) = (dp(0.3, 0.2), dp(-0.5, 0.4));
+        let m = a.midpoint(b);
+        assert!(close(a.distance(m), m.distance(b), 1e-12));
+        assert!(close(2.0 * a.distance(m), a.distance(b), 1e-12));
+        assert!(a.geodesic_to(b).unwrap().contains(m.0));
+        let m2 = b.midpoint(a);
+        assert!((m.0 - m2.0).length() < 1e-12);
+        assert_eq!(a.midpoint(a), a);
+    }
+
+    #[test]
+    fn diameters_and_arcs_are_distinguished() {
+        let g = dp(0.2, 0.1).geodesic_to(dp(-0.4, -0.2)).unwrap();
+        assert!(matches!(g, Geodesic::Diameter { .. }));
+        let g = dp(0.5, 0.0).geodesic_to(dp(0.0, 0.5)).unwrap();
+        let Geodesic::Arc { center, radius } = g else {
+            panic!("expected an arc");
+        };
+        // Orthogonal to the boundary: |c|² = r² + 1; both points lie on it.
+        assert!(close(dot(center, center), radius * radius + 1.0, 1e-12));
+        assert!(g.contains(Vec2::new(0.5, 0.0)) && g.contains(Vec2::new(0.0, 0.5)));
+        assert_eq!(
+            dp(0.1, 0.1).geodesic_to(dp(0.1, 0.1)),
+            Err(HyperbolicError::Coincident)
+        );
+    }
+
+    #[test]
+    fn geodesics_end_on_the_boundary() {
+        let g = dp(0.5, 0.1).geodesic_to(dp(0.1, 0.5)).unwrap();
+        for e in g.ideal_endpoints() {
+            assert!(close(e.length(), 1.0, 1e-12));
+            assert!(g.contains(e));
+        }
+    }
+
+    #[test]
+    fn angles_are_conformal_and_invariant() {
+        let o = dp(0.0, 0.0);
+        let on_x = dp(0.5, 0.0);
+        let (sin, cos) = 30.0_f64.to_radians().sin_cos();
+        let thirty = dp(0.5 * cos, 0.5 * sin);
+        assert!(close(
+            o.angle(on_x, thirty).unwrap(),
+            30.0_f64.to_radians(),
+            1e-12
+        ));
+        // The angle at a vertex away from the origin is unchanged by an isometry.
+        let (v, a, b) = (dp(0.3, 0.1), dp(0.6, -0.2), dp(0.1, 0.5));
+        let before = v.angle(a, b).unwrap();
+        let after = isometry(v, a)
+            .angle(isometry(a, a), isometry(b, a))
+            .unwrap();
+        assert!(close(before, after, 1e-9));
+        assert!(before > 0.0 && before < PI);
+        assert_eq!(v.angle(v, b), Err(HyperbolicError::Coincident));
+    }
+
+    #[test]
+    fn triangle_angle_sum_is_less_than_pi() {
+        let (a, b, c) = (dp(0.4, 0.0), dp(-0.2, 0.5), dp(-0.3, -0.4));
+        let sum = a.angle(b, c).unwrap() + b.angle(a, c).unwrap() + c.angle(a, b).unwrap();
+        assert!(sum < PI - 1e-3);
+    }
+
+    #[test]
+    fn intersections_lie_on_both_geodesics() {
+        let g1 = dp(0.5, 0.0).geodesic_to(dp(0.0, 0.5)).unwrap();
+        let g2 = dp(0.4, 0.4).geodesic_to(dp(-0.1, 0.1)).unwrap();
+        let x = g1.intersect(g2).unwrap();
+        assert!(g1.contains(x.0) && g2.contains(x.0));
+        assert!(x.0.length() < 1.0);
+        let diameter = dp(0.0, 0.0).geodesic_to(dp(0.3, 0.3)).unwrap();
+        let y = g1.intersect(diameter).unwrap();
+        assert!(g1.contains(y.0) && diameter.contains(y.0));
+        let axes = dp(0.0, 0.0).geodesic_to(dp(0.0, 0.2)).unwrap();
+        assert!(close(
+            axes.intersect(diameter).unwrap().0.length(),
+            0.0,
+            1e-15
+        ));
+        assert_eq!(g1.intersect(g1), Err(HyperbolicError::CoincidentGeodesics));
+        assert_eq!(
+            diameter.intersect(diameter),
+            Err(HyperbolicError::CoincidentGeodesics)
+        );
+    }
+
+    #[test]
+    fn ultra_parallel_geodesics_do_not_meet() {
+        let g1 = dp(0.8, 0.1).geodesic_to(dp(0.8, -0.1)).unwrap();
+        let g2 = dp(-0.8, 0.1).geodesic_to(dp(-0.8, -0.1)).unwrap();
+        assert_eq!(g1.intersect(g2), Err(HyperbolicError::NoIntersection));
+    }
+
+    #[test]
+    fn perpendicular_meets_the_line_at_a_right_angle() {
+        let line = dp(0.5, 0.0).geodesic_to(dp(0.0, 0.5)).unwrap();
+        let p = dp(-0.3, -0.2);
+        let perpendicular = p.perpendicular_to(line).unwrap();
+        assert!(perpendicular.contains(p.0));
+        let foot = line.intersect(perpendicular).unwrap();
+        let (ta, tb) = (line.tangent_at(foot.0), perpendicular.tangent_at(foot.0));
+        assert!(dot(ta, tb).abs() < 1e-9);
+        // Also from a point that is on the line.
+        let on_line = line
+            .intersect(dp(0.0, 0.0).geodesic_to(dp(0.3, 0.3)).unwrap())
+            .unwrap();
+        let through = on_line.perpendicular_to(line).unwrap();
+        assert!(through.contains(on_line.0));
+        assert!(dot(line.tangent_at(on_line.0), through.tangent_at(on_line.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn limiting_parallels_follow_the_angle_of_parallelism() {
+        // Line: the x diameter. Point at distance d above it on the y axis.
+        let line = dp(0.0, 0.0).geodesic_to(dp(0.5, 0.0)).unwrap();
+        let d = 1.3;
+        let p = dp(0.0, (d / 2.0_f64).tanh());
+        let [first, second] = p.limiting_parallels(line).unwrap();
+        for g in [first, second] {
+            assert!(g.contains(p.0));
+            assert_eq!(g.intersect(line), Err(HyperbolicError::NoIntersection));
+        }
+        // Angle between the perpendicular (the y axis) and a limiting parallel satisfies
+        // tan(Π/2) = e^(-d).
+        let down = Vec2::new(0.0, -1.0);
+        let t = first.direction_towards(p.0, first.ideal_endpoints()[0]);
+        let t = if dot(t, down) < 0.0 {
+            second.direction_towards(p.0, second.ideal_endpoints()[0])
+        } else {
+            t
+        };
+        let angle = cross(down, t).abs().atan2(dot(down, t));
+        assert!(close((angle / 2.0).tan(), (-d).exp(), 1e-9));
+        // A point on the line has no parallel to construct.
+        assert_eq!(
+            dp(0.2, 0.0).limiting_parallels(line),
+            Err(HyperbolicError::PointOnGeodesic)
+        );
+    }
+
+    #[test]
+    fn tessellation_stays_within_tolerance_and_budget() {
+        let g = dp(0.5, 0.1).geodesic_to(dp(0.1, 0.5)).unwrap();
+        let [e0, e1] = g.ideal_endpoints();
+        let mut out = Vec::new();
+        let (scale, tol) = (400.0, 0.25);
+        let n = g.tessellate(e0, e1, scale, tol, &mut out);
+        assert_eq!(out.len(), (n + 1) * 2);
+        assert_eq!((out[0], out[1]), (e0.x, e0.y));
+        assert_eq!((out[out.len() - 2], out[out.len() - 1]), (e1.x, e1.y));
+        let Geodesic::Arc { center, radius } = g else {
+            panic!()
+        };
+        for pair in out.chunks(2) {
+            assert!(close(
+                (Vec2::new(pair[0], pair[1]) - center).length(),
+                radius,
+                1e-9
+            ));
+        }
+        for w in out.windows(4).step_by(2) {
+            let mid = Vec2::new((w[0] + w[2]) / 2.0, (w[1] + w[3]) / 2.0);
+            let sagitta = radius - (mid - center).length();
+            assert!(sagitta * scale <= tol * (1.0 + 1e-9));
+        }
+        // A tighter tolerance needs more segments; the budget always holds.
+        let mut finer = Vec::new();
+        assert!(g.tessellate(e0, e1, scale, tol / 100.0, &mut finer) > n);
+        let mut capped = Vec::new();
+        assert!(g.tessellate(e0, e1, 1e12, 1e-9, &mut capped) <= MAX_TESSELLATION_SEGMENTS);
+        assert!(capped.iter().all(|c| c.is_finite()));
+    }
+
+    #[test]
+    fn a_diameter_tessellates_to_one_segment() {
+        let g = dp(0.0, 0.0).geodesic_to(dp(0.5, 0.0)).unwrap();
+        let mut out = Vec::new();
+        let [e0, e1] = g.ideal_endpoints();
+        assert_eq!(g.tessellate(e0, e1, 400.0, 0.25, &mut out), 1);
+        assert_eq!(out.len(), 4);
+    }
+
+    #[test]
+    #[ignore = "timing probe; run with --ignored --nocapture"]
+    fn timing_probe() {
+        for n in [100_usize, 1_000, 10_000, 100_000] {
+            let start = std::time::Instant::now();
+            let mut sum = 0.0;
+            let mut out = Vec::new();
+            for i in 0..n {
+                let t = (i % 997) as f64 / 1000.0;
+                let (a, b) = (dp(0.5 * t, 0.2), dp(-0.4, 0.5 * t));
+                sum += a.distance(b);
+                let g = a.geodesic_to(b).unwrap();
+                out.clear();
+                let [e0, e1] = g.ideal_endpoints();
+                g.tessellate(e0, e1, 400.0, 0.25, &mut out);
+            }
+            println!(
+                "{n} distance+geodesic+tessellate: {:?} ({sum:.3})",
+                start.elapsed()
+            );
+        }
+    }
+}
