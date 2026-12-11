@@ -37,6 +37,7 @@ export function readMeasurements(flat: ArrayLike<number>): Map<number, MeasureVa
 
 /** The number alone, four significant digits at most and no trailing zeros: `5`, `12.57`, `undefined`. */
 export function measureNumber(value: number): string {
+  if (value === Infinity) return '∞';
   if (!Number.isFinite(value)) return 'undefined';
   const rounded = Math.abs(value) >= 1e5 || (value !== 0 && Math.abs(value) < 1e-3) ? value.toExponential(3) : String(Number(value.toPrecision(4)));
   return rounded.replace('-', '−');

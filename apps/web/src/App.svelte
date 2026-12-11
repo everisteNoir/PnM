@@ -5,9 +5,9 @@
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { GEOMETRIES, geometryOf, curvatureLabel, formatK, toolAvailable, type GeometryId } from './lib/geometries';
+  import { GEOMETRIES, geometryOf, curvatureLabel, formatK, toolAvailable, placeInDisk, type GeometryId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
-  import { drawConstruction, setHyperbolicCurves, readHyperbolicCurves, setMeasurements, DISK_DRAG_LIMIT, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setHyperbolicCurves, readHyperbolicCurves, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -658,8 +658,8 @@
     space3d?.sync();
   }
 
-  const DISK_HINT = 'Click inside the disk — the boundary circle is not part of the hyperbolic plane';
-  const outsideDisk = (world: Vec2) => hyper && Math.hypot(world.x, world.y) >= DISK_DRAG_LIMIT;
+  const DISK_HINT = 'Click inside the disk, or on its edge for a point at infinity';
+  const outsideDisk = (world: Vec2) => hyper && placeInDisk(world.x, world.y, WORLD_SCALE * view.zoom) === null;
 
   // --- Geometry (curvature) ---
   let curvatureOpen = false;
@@ -1049,9 +1049,10 @@
     if (anchor && cursorWorld && (tool === 'line' || tool === 'segment' || tool === 'ray' || tool === 'circle')) {
       preview = { kind: tool, from: anchor, to: (hoverId !== null && positions.get(hoverId)) || cursorWorld };
       if (hyper && (tool === 'line' || tool === 'segment')) {
-        // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; the cursor is kept inside the disk.
-        const r = Math.hypot(preview.to.x, preview.to.y);
-        const to = r > DISK_DRAG_LIMIT ? { x: (preview.to.x / r) * DISK_DRAG_LIMIT, y: (preview.to.y / r) * DISK_DRAG_LIMIT } : preview.to;
+        // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; near the edge the cursor
+        // lands on the boundary circle, where the line would end at infinity.
+        const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
+        const to = { x: tx, y: ty };
         preview = { ...preview, to, geodesic: engine.hyperbolic_preview([anchor.x, anchor.y, to.x, to.y], tool === 'segment', WORLD_SCALE * view.zoom, 0.25) };
       }
     }
@@ -1709,9 +1710,12 @@
   function snapWorld(x: number, y: number, excludeId: number | null): [number, number] {
     if (!engine) return [x, y];
     if (hyper) {
-      // The disk has no grid; a dragged point stops just inside the boundary circle.
+      // The disk has no grid. A point near the boundary circle snaps onto it (a point at infinity); one dragged
+      // beyond it stays on it.
+      const placed = placeInDisk(x, y, WORLD_SCALE * view.zoom);
+      if (placed) return [placed.x, placed.y];
       const r = Math.hypot(x, y);
-      return r > DISK_DRAG_LIMIT ? [(x / r) * DISK_DRAG_LIMIT, (y / r) * DISK_DRAG_LIMIT] : [x, y];
+      return [x / r, y / r];
     }
     // Snapping to an object wins over the grid.
     if (objectSnap) {

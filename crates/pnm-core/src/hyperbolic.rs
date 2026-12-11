@@ -17,6 +17,9 @@ pub const DISK_BOUNDARY_MARGIN: f64 = 1e-9;
 
 /// Most segments [`Geodesic::tessellate`] will emit for one arc.
 pub const MAX_TESSELLATION_SEGMENTS: usize = 4096;
+/// How close to the unit circle a point must be to count as ideal (on the boundary, at infinity).
+/// Between this and [`DISK_BOUNDARY_MARGIN`] a point is refused as neither inside nor ideal.
+pub const IDEAL_TOLERANCE: f64 = 1e-12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HyperbolicError {
@@ -32,6 +35,8 @@ pub enum HyperbolicError {
     NoIntersection,
     /// The point lies on the geodesic, so there is no parallel to construct through it.
     PointOnGeodesic,
+    /// A point on the boundary circle is at infinity: it has no midpoint and no finite distance.
+    AtInfinity,
 }
 
 impl fmt::Display for HyperbolicError {
@@ -43,6 +48,7 @@ impl fmt::Display for HyperbolicError {
             Self::CoincidentGeodesics => write!(f, "the two geodesics coincide"),
             Self::NoIntersection => write!(f, "the geodesics do not meet inside the disk"),
             Self::PointOnGeodesic => write!(f, "the point lies on the geodesic"),
+            Self::AtInfinity => write!(f, "a point at infinity has no midpoint"),
         }
     }
 }
@@ -56,6 +62,84 @@ fn unit(v: Vec2) -> Option<Vec2> {
 
 fn perp(v: Vec2) -> Vec2 {
     Vec2::new(-v.y, v.x)
+}
+
+/// A point of the closed disk: inside the plane, or ideal (on the boundary circle, which is at
+/// infinity and not part of the plane). Ideal points end geodesics; they are at infinite
+/// distance from every other point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HPoint {
+    Inside(DiskPoint),
+    /// A unit vector.
+    Ideal(Vec2),
+}
+
+impl From<DiskPoint> for HPoint {
+    fn from(p: DiskPoint) -> Self {
+        Self::Inside(p)
+    }
+}
+
+impl HPoint {
+    /// Classifies `p`: ideal when it is on the unit circle (within [`IDEAL_TOLERANCE`], and then
+    /// made exactly unit), inside when it is in the open disk, an error otherwise.
+    pub fn new(p: Vec2) -> Result<Self, HyperbolicError> {
+        if !p.is_finite() {
+            return Err(HyperbolicError::InvalidCoordinate);
+        }
+        let r = p.length();
+        if (r - 1.0).abs() <= IDEAL_TOLERANCE {
+            return Ok(Self::Ideal(p * (1.0 / r)));
+        }
+        DiskPoint::new(p).map(Self::Inside)
+    }
+
+    pub fn position(self) -> Vec2 {
+        match self {
+            Self::Inside(p) => p.position(),
+            Self::Ideal(p) => p,
+        }
+    }
+
+    pub fn is_ideal(self) -> bool {
+        matches!(self, Self::Ideal(_))
+    }
+
+    pub fn inside(self) -> Option<DiskPoint> {
+        match self {
+            Self::Inside(p) => Some(p),
+            Self::Ideal(_) => None,
+        }
+    }
+
+    /// Hyperbolic distance: infinite as soon as either point is ideal (unless they are the same one).
+    pub fn distance(self, other: Self) -> f64 {
+        match (self, other) {
+            (Self::Inside(a), Self::Inside(b)) => a.distance(b),
+            (Self::Ideal(a), Self::Ideal(b)) if (a - b).length() <= IDEAL_TOLERANCE => 0.0,
+            _ => f64::INFINITY,
+        }
+    }
+
+    /// The geodesic through two distinct points, ideal ones included.
+    pub fn geodesic_to(self, other: Self) -> Result<Geodesic, HyperbolicError> {
+        geodesic_through(self.position(), other.position())
+    }
+
+    /// The geodesic through `self` perpendicular to `line`. From an ideal point it joins the point
+    /// to its mirror image; an end point of `line` itself has no perpendicular.
+    pub fn perpendicular_to(self, line: Geodesic) -> Result<Geodesic, HyperbolicError> {
+        match self {
+            Self::Inside(p) => p.perpendicular_to(line),
+            Self::Ideal(p) => {
+                let mirrored = line.reflect(p);
+                if (mirrored - p).length() <= RELATIVE_TOLERANCE {
+                    return Err(HyperbolicError::PointOnGeodesic);
+                }
+                geodesic_through(p, mirrored)
+            }
+        }
+    }
 }
 
 /// A point of the open unit disk, at least [`DISK_BOUNDARY_MARGIN`] from the boundary.
@@ -107,8 +191,14 @@ impl DiskPoint {
     /// `side` perpendicular to that geodesic (positive to the left of the direction of travel, negative
     /// to the right). Points reached with one `side` and increasing `along` trace a hypercycle, the
     /// curve everywhere `side` away from the geodesic: the hyperbolic "parallel offset".
-    pub fn beside(self, towards: Self, along: f64, side: f64) -> Result<Self, HyperbolicError> {
-        let u = unit(self.to_origin(towards.0)).ok_or(HyperbolicError::Coincident)?;
+    pub fn beside(
+        self,
+        towards: impl Into<HPoint>,
+        along: f64,
+        side: f64,
+    ) -> Result<Self, HyperbolicError> {
+        let u =
+            unit(self.to_origin(towards.into().position())).ok_or(HyperbolicError::Coincident)?;
         // In the frame that puts `self` at the origin the geodesic is the ray along `u`.
         let q = u * (along / 2.0).tanh();
         // Direction of the ray at `q`, seen from `q`: conformal, so a quarter turn of it is the perpendicular.
@@ -260,6 +350,34 @@ impl Geodesic {
                 let v = p - center;
                 center + v * (radius * radius / dot(v, v))
             }
+        }
+    }
+
+    /// A coordinate along the line that grows monotonically from one end to the other, for telling
+    /// which of three points of the line lies between the other two (ideal end points allowed).
+    pub fn parameter(self, p: Vec2) -> f64 {
+        match self {
+            Self::Diameter { direction } => dot(p, direction),
+            Self::Arc { center, .. } => {
+                // The visible arc is centred on the direction from `center` to the origin and spans
+                // less than half the circle, so the angle from that direction never wraps.
+                let from = |v: Vec2| v.y.atan2(v.x);
+                let mut turn = from(p - center) - from(center * -1.0);
+                if turn > PI {
+                    turn -= 2.0 * PI;
+                } else if turn < -PI {
+                    turn += 2.0 * PI;
+                }
+                turn
+            }
+        }
+    }
+
+    /// The point of the line closest to the origin (its middle, as drawn).
+    pub fn nearest_to_origin(self) -> Vec2 {
+        match self {
+            Self::Diameter { .. } => Vec2::ZERO,
+            Self::Arc { center, radius } => center * (1.0 - radius / center.length()),
         }
     }
 
@@ -451,6 +569,88 @@ mod tests {
         let m2 = b.midpoint(a);
         assert!((m.0 - m2.0).length() < 1e-12);
         assert_eq!(a.midpoint(a), a);
+    }
+
+    #[test]
+    fn ideal_points_are_on_the_boundary_and_infinitely_far() {
+        let inside = HPoint::new(Vec2::new(0.3, 0.1)).unwrap();
+        let ideal = HPoint::new(Vec2::new(0.6, 0.8 + 1e-14)).unwrap();
+        assert!(!inside.is_ideal() && ideal.is_ideal());
+        // An ideal point is made exactly unit.
+        assert!((ideal.position().length() - 1.0).abs() < 1e-16);
+        assert_eq!(inside.distance(ideal), f64::INFINITY);
+        assert_eq!(ideal.distance(inside), f64::INFINITY);
+        let other = HPoint::new(Vec2::new(-1.0, 0.0)).unwrap();
+        assert_eq!(ideal.distance(other), f64::INFINITY);
+        assert_eq!(ideal.distance(ideal), 0.0);
+        // Neither inside nor ideal: refused.
+        assert!(HPoint::new(Vec2::new(1.0 - 1e-10, 0.0)).is_err());
+        assert!(HPoint::new(Vec2::new(1.0 + 1e-9, 0.0)).is_err());
+        assert!(HPoint::new(Vec2::new(0.0, 2.0)).is_err());
+        assert!(HPoint::new(Vec2::new(f64::NAN, 0.0)).is_err());
+    }
+
+    #[test]
+    fn a_geodesic_through_an_ideal_point_ends_there() {
+        let p = HPoint::new(Vec2::new(0.2, -0.1)).unwrap();
+        let end = HPoint::new(Vec2::new(0.0, 1.0)).unwrap();
+        let line = p.geodesic_to(end).unwrap();
+        let [e0, e1] = line.ideal_endpoints();
+        assert!([e0, e1]
+            .iter()
+            .any(|e| (*e - end.position()).length() < 1e-9));
+        assert!(line.contains(end.position()) && line.contains(p.position()));
+        // Two ideal points give the geodesic between them.
+        let far = HPoint::new(Vec2::new(1.0, 0.0)).unwrap();
+        let chord = end.geodesic_to(far).unwrap();
+        assert!(chord.contains(end.position()) && chord.contains(far.position()));
+    }
+
+    #[test]
+    fn the_parameter_orders_points_along_a_line() {
+        let a = dp(-0.5, 0.2);
+        let b = dp(0.4, 0.3);
+        let line = a.geodesic_to(b).unwrap();
+        let mid = a.midpoint(b);
+        let (ta, tm, tb) = (
+            line.parameter(a.position()),
+            line.parameter(mid.position()),
+            line.parameter(b.position()),
+        );
+        assert!(
+            (ta < tm && tm < tb) || (ta > tm && tm > tb),
+            "{ta} {tm} {tb}"
+        );
+        // The ends of the whole line lie outside the segment, on either side of it.
+        let [e0, e1] = line.ideal_endpoints();
+        let (t0, t1) = (line.parameter(e0), line.parameter(e1));
+        assert!(t0.min(t1) < ta.min(tb) && t0.max(t1) > ta.max(tb));
+        // A diameter too.
+        let d = dp(0.0, 0.0).geodesic_to(dp(0.5, 0.0)).unwrap();
+        assert!(d.parameter(Vec2::ZERO) < d.parameter(Vec2::new(0.25, 0.0)));
+        assert!(d.parameter(Vec2::new(0.25, 0.0)) < d.parameter(Vec2::new(0.9, 0.0)));
+        assert_eq!(d.nearest_to_origin(), Vec2::ZERO);
+        let n = line.nearest_to_origin();
+        assert!(
+            line.contains(n) && n.length() < a.position().length().min(b.position().length()) + 1.0
+        );
+    }
+
+    #[test]
+    fn the_perpendicular_from_an_ideal_point_meets_the_line_at_a_right_angle() {
+        let line = dp(-0.5, 0.2).geodesic_to(dp(0.4, 0.3)).unwrap();
+        let p = HPoint::new(Vec2::new(0.0, -1.0)).unwrap();
+        let m = p.perpendicular_to(line).unwrap();
+        assert!(m.contains(p.position()));
+        let foot = line.intersect(m).unwrap();
+        let on_line = dp(-0.5, 0.2);
+        // Any point of the perpendicular other than the foot, e.g. the point of m closest to the origin.
+        let q = DiskPoint::new(m.nearest_to_origin()).unwrap();
+        let angle = foot.angle(on_line, q).unwrap();
+        assert!(close(angle, std::f64::consts::FRAC_PI_2, 1e-6), "{angle}");
+        // An end point of the line has no perpendicular.
+        let [e0, _] = line.ideal_endpoints();
+        assert!(HPoint::new(e0).unwrap().perpendicular_to(line).is_err());
     }
 
     #[test]

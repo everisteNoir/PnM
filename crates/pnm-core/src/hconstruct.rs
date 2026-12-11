@@ -7,7 +7,7 @@
 //! because its Euclidean meaning would silently be wrong here.
 
 use crate::geometry::GeometryFamily;
-use crate::hyperbolic::{DiskPoint, Geodesic};
+use crate::hyperbolic::{DiskPoint, Geodesic, HPoint};
 use crate::{
     Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE,
 };
@@ -17,25 +17,32 @@ use std::collections::HashMap;
 #[derive(Clone, Copy)]
 struct HCurve {
     geodesic: Geodesic,
-    ends: Option<(DiskPoint, DiskPoint)>,
+    /// The end points of a segment; either may be ideal, which makes it a ray or a whole line.
+    ends: Option<(HPoint, HPoint)>,
 }
 
 type Index<'a> = HashMap<ObjectId, &'a GeometryObject>;
 
+/// A point of the closed disk (inside or ideal).
+fn point(positions: &HashMap<ObjectId, Vec2>, id: &ObjectId) -> Option<HPoint> {
+    HPoint::new(*positions.get(id)?).ok()
+}
+
+/// A point strictly inside the disk.
 fn disk(positions: &HashMap<ObjectId, Vec2>, id: &ObjectId) -> Option<DiskPoint> {
-    DiskPoint::new(*positions.get(id)?).ok()
+    point(positions, id)?.inside()
 }
 
 fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> Option<HCurve> {
     match &index.get(&id)?.kind {
         ObjectKind::Line { start, end } => Some(HCurve {
-            geodesic: disk(positions, start)?
-                .geodesic_to(disk(positions, end)?)
+            geodesic: point(positions, start)?
+                .geodesic_to(point(positions, end)?)
                 .ok()?,
             ends: None,
         }),
         ObjectKind::Segment { start, end } => {
-            let (a, b) = (disk(positions, start)?, disk(positions, end)?);
+            let (a, b) = (point(positions, start)?, point(positions, end)?);
             Some(HCurve {
                 geodesic: a.geodesic_to(b).ok()?,
                 ends: Some((a, b)),
@@ -44,7 +51,7 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
         ObjectKind::Perpendicular { through, reference } => {
             let reference = hcurve(index, *reference, positions)?;
             Some(HCurve {
-                geodesic: disk(positions, through)?
+                geodesic: point(positions, through)?
                     .perpendicular_to(reference.geodesic)
                     .ok()?,
                 ends: None,
@@ -54,16 +61,20 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
     }
 }
 
-/// Whether `p` (already on the geodesic) lies between the two end points.
-fn within(ends: Option<(DiskPoint, DiskPoint)>, p: DiskPoint) -> bool {
+/// Whether `p` (already on the geodesic) lies between the two end points, ideal ones included.
+fn within(geodesic: Geodesic, ends: Option<(HPoint, HPoint)>, p: DiskPoint) -> bool {
     let Some((a, b)) = ends else { return true };
-    let total = a.distance(b);
-    a.distance(p) + p.distance(b) <= total + PARAMETER_TOLERANCE * total.max(1.0)
+    let (ta, tb) = (
+        geodesic.parameter(a.position()),
+        geodesic.parameter(b.position()),
+    );
+    let t = geodesic.parameter(p.position());
+    t >= ta.min(tb) - PARAMETER_TOLERANCE && t <= ta.max(tb) + PARAMETER_TOLERANCE
 }
 
 fn intersection(first: HCurve, second: HCurve) -> Option<DiskPoint> {
     let p = first.geodesic.intersect(second.geodesic).ok()?;
-    (within(first.ends, p) && within(second.ends, p)).then_some(p)
+    (within(first.geodesic, first.ends, p) && within(second.geodesic, second.ends, p)).then_some(p)
 }
 
 impl Construction {
@@ -90,6 +101,7 @@ impl Construction {
                     | ObjectKind::Midpoint { .. }
                     | ObjectKind::Intersection { .. }
                     | ObjectKind::Perpendicular { .. }
+                    | ObjectKind::Measure { .. }
             ),
             GeometryFamily::Spherical | GeometryFamily::Projective => false,
         }
@@ -112,9 +124,9 @@ impl Construction {
                 return unsupported("some of these objects");
             }
             if let ObjectKind::Point { position } = object.kind {
-                DiskPoint::new(position).map_err(|_| {
+                HPoint::new(position).map_err(|_| {
                     GeometryError::InvalidProject(format!(
-                        "point {} is not inside the Poincaré disk",
+                        "point {} is not in the closed Poincaré disk",
                         object.id
                     ))
                 })?;
@@ -132,6 +144,7 @@ impl Construction {
         for object in ordered {
             let position = match &object.kind {
                 ObjectKind::Point { position } => Some(*position),
+                // A midpoint needs both ends inside: an ideal end makes the segment infinite.
                 ObjectKind::Midpoint { a, b } => match (disk(&positions, a), disk(&positions, b)) {
                     (Some(a), Some(b)) => Some(a.midpoint(b).position()),
                     _ => None,
@@ -151,16 +164,21 @@ impl Construction {
                 }
                 _ => None,
             };
-            if let Some(p) = position.filter(|p| DiskPoint::new(*p).is_ok()) {
+            if let Some(p) = position.filter(|p| HPoint::new(*p).is_ok()) {
                 positions.insert(object.id, p);
             }
         }
         positions
     }
 
-    /// Whether a point may be placed at `position` in this document's geometry.
-    pub(crate) fn position_allowed(&self, position: Vec2) -> bool {
-        !self.is_hyperbolic() || DiskPoint::new(position).is_ok()
+    /// Where a point asked for at `position` goes in this document's geometry, or `None` when it
+    /// cannot go there. In the disk a point must be inside it or on its boundary circle; the
+    /// boundary is at infinity, and a point there is made exactly unit.
+    pub(crate) fn admit_position(&self, position: Vec2) -> Option<Vec2> {
+        if !self.is_hyperbolic() {
+            return Some(position);
+        }
+        HPoint::new(position).ok().map(HPoint::position)
     }
 
     /// Whether `id` is a line, segment or perpendicular with a defined geodesic.
@@ -235,7 +253,7 @@ impl Construction {
         pixels_per_unit: f64,
         tolerance_px: f64,
     ) -> Vec<f64> {
-        let (Ok(a), Ok(b)) = (DiskPoint::new(a), DiskPoint::new(b)) else {
+        let (Ok(a), Ok(b)) = (HPoint::new(a), HPoint::new(b)) else {
             return Vec::new();
         };
         let Ok(geodesic) = a.geodesic_to(b) else {
@@ -252,10 +270,10 @@ impl Construction {
         points
     }
 
-    /// Hyperbolic distance between two points of a hyperbolic document.
+    /// Hyperbolic distance between two points of a hyperbolic document: infinite when either is ideal.
     pub fn hyperbolic_distance(&self, a: ObjectId, b: ObjectId) -> Option<f64> {
         let positions = self.hyperbolic_positions();
-        Some(disk(&positions, &a)?.distance(disk(&positions, &b)?))
+        Some(point(&positions, &a)?.distance(point(&positions, &b)?))
     }
 
     /// Hyperbolic angle in radians at `vertex` between the geodesics towards `a` and `b`.
@@ -281,14 +299,88 @@ mod tests {
     }
 
     #[test]
-    fn points_must_be_inside_the_disk() {
+    fn points_are_inside_the_disk_or_ideal_on_its_boundary() {
         let mut c = Construction::new_hyperbolic();
         assert!(c.add_point(Vec2::new(0.2, 0.3)).is_ok());
-        assert!(c.add_point(Vec2::new(1.0, 0.0)).is_err());
+        // On the boundary circle: an ideal point, stored exactly on the unit circle.
+        let rim = c.add_point(Vec2::new(0.6, 0.8 + 1e-14)).unwrap();
+        let stored = c.positions()[&rim];
+        assert!((stored.length() - 1.0).abs() < 1e-16);
+        // Between the disk and its boundary circle, or outside it, there is nothing.
+        assert!(c.add_point(Vec2::new(1.0 - 1e-10, 0.0)).is_err());
         assert!(c.add_point(Vec2::new(0.9, 0.9)).is_err());
         let id = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
         assert!(c.move_point(id, Vec2::new(2.0, 0.0)).is_err());
         assert!(c.move_point(id, Vec2::new(0.5, 0.5)).is_ok());
+        // A point can be dragged out to the rim and back in.
+        c.move_point(id, Vec2::new(0.0, -1.0)).unwrap();
+        assert!(c.positions()[&id].y == -1.0);
+        c.move_point(id, Vec2::new(0.0, -0.5)).unwrap();
+    }
+
+    #[test]
+    fn ideal_points_end_geodesics_and_have_no_midpoint() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(0.1, 0.1)).unwrap();
+        let rim = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let other = c.add_point(Vec2::new(-1.0, 0.0)).unwrap();
+        let line = c.add_line(a, rim).unwrap();
+        let ray = c.add_segment(a, rim).unwrap();
+        let full = c.add_segment(rim, other).unwrap();
+        // A midpoint of an infinite segment does not exist, and nothing is left behind.
+        let before = c.objects().len();
+        assert!(c.add_midpoint(a, rim).is_err());
+        assert!(c.add_midpoint(rim, other).is_err());
+        assert_eq!(c.objects().len(), before);
+        // The ray from `a` towards the rim is drawn up to the boundary circle, not past it.
+        let curves = c.hyperbolic_curves(300.0, 0.25);
+        let polyline = |id| curves.iter().find(|(i, _)| *i == id).unwrap().1.clone();
+        let end = |id| {
+            let p = polyline(id);
+            Vec2::new(p[p.len() - 2], p[p.len() - 1])
+        };
+        assert!((end(ray) - Vec2::new(1.0, 0.0)).length() < 1e-9);
+        assert!((end(full) - Vec2::new(-1.0, 0.0)).length() < 1e-9);
+        assert!(polyline(line).len() >= 4);
+        // A line may cross the ray; it meets it only inside the ray's extent.
+        let q = c.add_point(Vec2::new(0.6, 0.5)).unwrap();
+        let r = c.add_point(Vec2::new(0.6, -0.5)).unwrap();
+        let across = c.add_line(q, r).unwrap();
+        assert!(c.add_intersection(across, ray, 0).is_ok());
+        let behind = c.add_point(Vec2::new(-0.5, 0.5)).unwrap();
+        let behind2 = c.add_point(Vec2::new(-0.5, -0.5)).unwrap();
+        let cross_behind = c.add_line(behind, behind2).unwrap();
+        // The ray starts at `a` and goes right: this line is on the other side of its start.
+        assert!(c.add_intersection(cross_behind, ray, 0).is_err());
+        assert!(c.add_intersection(cross_behind, line, 0).is_ok());
+    }
+
+    #[test]
+    fn geodesics_sharing_an_ideal_end_do_not_meet_and_perpendiculars_reach_the_rim() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(0.1, 0.4)).unwrap();
+        let b = c.add_point(Vec2::new(0.2, -0.5)).unwrap();
+        let rim = c.add_point(Vec2::new(0.0, 1.0)).unwrap();
+        let l1 = c.add_line(a, rim).unwrap();
+        let l2 = c.add_line(b, rim).unwrap();
+        // Limiting parallels: asymptotic, they never cross.
+        assert!(c.add_intersection(l1, l2, 0).is_err());
+        // The perpendicular to a line from an ideal point exists and meets the line.
+        let far = c.add_point(Vec2::new(0.0, -1.0)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let p = c.add_perpendicular(far, line).unwrap();
+        assert!(c.add_intersection(p, line, 0).is_ok());
+        // ...but not from the line's own end point.
+        let [e0, _] = {
+            let positions = c.positions();
+            let g = DiskPoint::new(positions[&a])
+                .unwrap()
+                .geodesic_to(DiskPoint::new(positions[&b]).unwrap())
+                .unwrap();
+            g.ideal_endpoints()
+        };
+        let end = c.add_point(e0).unwrap();
+        assert!(c.add_perpendicular(end, line).is_err());
     }
 
     #[test]

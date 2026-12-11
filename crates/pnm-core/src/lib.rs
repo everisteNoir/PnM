@@ -878,9 +878,12 @@ impl Construction {
     }
 
     pub fn add_point(&mut self, position: Vec2) -> Result<ObjectId, GeometryError> {
-        if !position.is_valid() || !self.position_allowed(position) {
+        let Some(position) = self
+            .admit_position(position)
+            .filter(|_| position.is_valid())
+        else {
             return Err(GeometryError::InvalidCoordinate);
-        }
+        };
         let id = self.allocate_id()?;
         self.objects.push(GeometryObject {
             id,
@@ -940,6 +943,10 @@ impl Construction {
         self.defined_point(b)?;
         if a == b {
             return Err(GeometryError::IdenticalPoints);
+        }
+        if self.is_hyperbolic() {
+            // The midpoint of a segment with an end at infinity does not exist.
+            return self.push_derived_point(ObjectKind::Midpoint { a, b });
         }
         let id = self.allocate_id()?;
         self.objects.push(GeometryObject {
@@ -1973,9 +1980,12 @@ impl Construction {
     }
 
     pub fn move_point(&mut self, id: ObjectId, position: Vec2) -> Result<(), GeometryError> {
-        if !position.is_valid() || !self.position_allowed(position) {
+        let Some(position) = self
+            .admit_position(position)
+            .filter(|_| position.is_valid())
+        else {
             return Err(GeometryError::InvalidCoordinate);
-        }
+        };
         let kind = self
             .objects
             .iter()
@@ -2672,6 +2682,12 @@ impl Construction {
             layer: 0,
             style: None,
         });
+        if self.is_hyperbolic() && !self.hyperbolic_curve_defined(id) {
+            // E.g. a perpendicular from an end point of the line itself.
+            self.objects.pop();
+            self.next_id -= 1;
+            return Err(GeometryError::DegenerateDefinition);
+        }
         Ok(id)
     }
 

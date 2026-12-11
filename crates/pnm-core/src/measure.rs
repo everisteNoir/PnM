@@ -7,6 +7,7 @@
 //! frontend only formats and places it.
 
 use crate::geometry::GeometryFamily;
+use crate::hyperbolic::{DiskPoint, HPoint};
 use crate::{
     Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE,
 };
@@ -47,22 +48,26 @@ impl Quantity {
     pub fn supported_in(self, family: GeometryFamily) -> bool {
         match family {
             GeometryFamily::Euclidean => true,
-            // Not hyperbolic yet: a point on the boundary of the disk is at infinity, and the engine
-            // does not have ideal points, so a hyperbolic length would be a finite lie near the rim.
-            GeometryFamily::Hyperbolic | GeometryFamily::Spherical | GeometryFamily::Projective => {
-                false
-            }
+            // Lengths only until hyperbolic circles and polygons exist. A length to a point on the
+            // boundary circle is infinite.
+            GeometryFamily::Hyperbolic => matches!(self, Self::Distance | Self::Length),
+            GeometryFamily::Spherical | GeometryFamily::Projective => false,
         }
     }
 }
 
 /// How far, in screen pixels, a dimension line stands off the thing it measures.
 pub const DIMENSION_OFFSET_PX: f64 = 28.0;
+/// Most the hyperbolic offset may reach, so a dimension near the boundary stays readable.
+const MAX_HYPERBOLIC_OFFSET: f64 = 3.0;
+/// Number of straight pieces a curved dimension line is drawn with.
+const DIMENSION_SAMPLES: usize = 32;
 
 /// A dimension line as in technical drawing: a line standing off the measured segment, with a short
 /// gauge line ("foot") from each end of the segment up to it. Both are polylines so that a curved space
 /// can bend them: the line stays everywhere the same distance from the segment, which is a straight
-/// parallel in the plane (`Hyperbolic::beside` gives the curved version when lengths exist there).
+/// parallel in the plane and a hypercycle (`DiskPoint::beside`) in the hyperbolic disk. A segment of
+/// infinite length has no dimension line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dimension {
     pub line: Vec<Vec2>,
@@ -78,6 +83,46 @@ pub struct Measurement {
     pub anchor: Vec2,
     /// Present for the distance between two points and the length of a segment.
     pub dimension: Option<Dimension>,
+}
+
+/// The dimension line of the segment between two points of the Poincaré disk: a hypercycle, the
+/// curve everywhere the same hyperbolic distance from the segment. `offset` is a distance in
+/// world units at the segment's middle, turned into hyperbolic length there.
+fn hyperbolic_dimension(pa: Vec2, pb: Vec2, offset: f64) -> Option<Dimension> {
+    let (da, db) = (DiskPoint::new(pa).ok()?, DiskPoint::new(pb).ok()?);
+    let length = da.distance(db);
+    let middle = da.midpoint(db).position();
+    let side = (2.0 * offset / (1.0 - middle.x * middle.x - middle.y * middle.y))
+        .min(MAX_HYPERBOLIC_OFFSET);
+    // The first probe lands to the left of a -> b; flip it to stand towards the bottom of the screen.
+    let probe = da.beside(db, length / 2.0, side).ok()?.position();
+    let sign = if lower_side(middle, probe) { 1.0 } else { -1.0 };
+    let beside = |along: f64, k: f64| -> Option<Vec2> {
+        Some(da.beside(db, along, sign * side * k).ok()?.position())
+    };
+    let line = (0..=DIMENSION_SAMPLES)
+        .map(|i| beside(length * i as f64 / DIMENSION_SAMPLES as f64, 1.0))
+        .collect::<Option<Vec<_>>>()?;
+    let foot = |along: f64| -> Option<Vec<Vec2>> {
+        (0..=4)
+            .map(|i| beside(along, 1.15 * f64::from(i) / 4.0))
+            .collect()
+    };
+    Some(Dimension {
+        line,
+        feet: [foot(0.0)?, foot(length)?],
+    })
+}
+
+/// Where the label of a hyperbolic distance goes when the segment is infinite (an end is ideal):
+/// one hyperbolic unit from the end that is inside, else the middle of the line as drawn.
+fn infinite_anchor(pa: Vec2, pb: Vec2) -> Option<Vec2> {
+    let (a, b) = (HPoint::new(pa).ok()?, HPoint::new(pb).ok()?);
+    match (a.inside(), b.inside()) {
+        (Some(a), _) => Some(a.beside(b, 1.0, 0.0).ok()?.position()),
+        (None, Some(b)) => Some(b.beside(a, 1.0, 0.0).ok()?.position()),
+        (None, None) => Some(a.geodesic_to(b).ok()?.nearest_to_origin()),
+    }
 }
 
 /// Which way a dimension line stands off: towards the bottom of the screen, or to the right of a vertical segment.
@@ -170,6 +215,9 @@ impl Construction {
         let positions = self.positions();
         let (pa, pb) = (*positions.get(&a)?, *positions.get(&b)?);
         let offset = DIMENSION_OFFSET_PX / pixels_per_unit.max(f64::MIN_POSITIVE);
+        if self.is_hyperbolic() {
+            return hyperbolic_dimension(pa, pb, offset);
+        }
         let direction = (pb - pa) * (1.0 / pa.distance(pb));
         if !direction.x.is_finite() || !direction.y.is_finite() {
             return None;
@@ -201,11 +249,24 @@ impl Construction {
         let straights = self.straight_geometries();
         let by_id: HashMap<ObjectId, &GeometryObject> =
             self.objects.iter().map(|o| (o.id, o)).collect();
+        let hyperbolic = self.is_hyperbolic();
         let distance = |a: ObjectId, b: ObjectId| -> Option<f64> {
-            Some(positions.get(&a)?.distance(*positions.get(&b)?))
+            let (pa, pb) = (*positions.get(&a)?, *positions.get(&b)?);
+            if hyperbolic {
+                Some(HPoint::new(pa).ok()?.distance(HPoint::new(pb).ok()?))
+            } else {
+                Some(pa.distance(pb))
+            }
         };
         let middle = |a: ObjectId, b: ObjectId| -> Option<Vec2> {
-            Some((*positions.get(&a)? + *positions.get(&b)?) * 0.5)
+            let (pa, pb) = (*positions.get(&a)?, *positions.get(&b)?);
+            if !hyperbolic {
+                return Some((pa + pb) * 0.5);
+            }
+            match (DiskPoint::new(pa), DiskPoint::new(pb)) {
+                (Ok(a), Ok(b)) => Some(a.midpoint(b).position()),
+                _ => infinite_anchor(pa, pb),
+            }
         };
         let centroid = |ids: &[ObjectId]| -> Option<Vec2> {
             let mut sum = Vec2::ZERO;
@@ -313,11 +374,20 @@ impl Construction {
             // The number is written on its dimension line when it has one.
             let anchor = dimension
                 .as_ref()
-                .map(|d| (d.line[0] + d.line[d.line.len() - 1]) * 0.5)
+                .map(|d| {
+                    // The middle of the line, which for a curved one is on the curve.
+                    let n = d.line.len();
+                    if n % 2 == 0 {
+                        (d.line[n / 2 - 1] + d.line[n / 2]) * 0.5
+                    } else {
+                        d.line[n / 2]
+                    }
+                })
                 .or(anchor);
             out.push(Measurement {
                 id: object.id,
-                value: value.filter(|v| v.is_finite()),
+                // Infinity is a value (a length to a point at infinity); only NaN is undefined.
+                value: value.filter(|v| !v.is_nan()),
                 anchor: anchor.unwrap_or(Vec2::ZERO),
                 dimension,
             });
@@ -497,26 +567,68 @@ mod tests {
     }
 
     #[test]
-    fn hyperbolic_documents_refuse_measurements_for_now() {
+    fn hyperbolic_lengths_and_infinity() {
         let mut c = Construction::new_hyperbolic();
         let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
         let b = c.add_point(Vec2::new(0.5, 0.0)).unwrap();
+        let rim = c.add_point(Vec2::new(0.0, 1.0)).unwrap();
         let s = c.add_segment(a, b).unwrap();
-        for (quantity, targets) in [
-            (Quantity::Distance, vec![a, b]),
-            (Quantity::Length, vec![s]),
-        ] {
-            assert!(c.add_measure(quantity, targets).is_err());
+        let ray = c.add_segment(a, rim).unwrap();
+        let d = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        let l = c.add_measure(Quantity::Length, vec![s]).unwrap();
+        let to_rim = c.add_measure(Quantity::Distance, vec![b, rim]).unwrap();
+        let ray_length = c.add_measure(Quantity::Length, vec![ray]).unwrap();
+        // d(0, r) = 2 atanh(r) = ln((1+r)/(1-r)).
+        assert!((value(&c, d) - (1.5_f64 / 0.5).ln()).abs() < 1e-12);
+        assert_eq!(value(&c, d), value(&c, l));
+        // Everything that reaches the boundary circle is infinitely long, and still has a label spot.
+        assert_eq!(value(&c, to_rim), f64::INFINITY);
+        assert_eq!(value(&c, ray_length), f64::INFINITY);
+        let ms = c.measurements(200.0);
+        for id in [to_rim, ray_length] {
+            let m = ms.iter().find(|m| m.id == id).unwrap();
+            assert!(m.dimension.is_none());
+            assert!(m.anchor.length() < 1.0 && m.anchor != Vec2::ZERO || id == ray_length);
         }
-        // And a file that smuggles one in is refused on load.
-        let mut e = Construction::new();
-        let p = e.add_point(Vec2::new(0.0, 0.0)).unwrap();
-        let q = e.add_point(Vec2::new(0.5, 0.0)).unwrap();
-        e.add_measure(Quantity::Distance, vec![p, q]).unwrap();
-        let json = e.to_json().unwrap().replace(
-            "\"objects\"",
-            "\"geometry\":{\"family\":\"hyperbolic\",\"model\":\"poincare_disk\"},\"objects\"",
+        // Other quantities do not exist here.
+        assert!(c.add_measure(Quantity::Slope, vec![s]).is_err());
+        assert!(c.add_measure(Quantity::Area, vec![s]).is_err());
+    }
+
+    #[test]
+    fn a_hyperbolic_dimension_line_is_a_curve_equidistant_from_its_segment() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(-0.4, 0.1)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.2)).unwrap();
+        let d = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        let dim = c
+            .measurements(200.0)
+            .into_iter()
+            .find(|m| m.id == d)
+            .unwrap()
+            .dimension
+            .unwrap();
+        assert_eq!(dim.line.len(), DIMENSION_SAMPLES + 1);
+        // Both ends stand off by the same hyperbolic distance, and the gauge lines overshoot by 15 %.
+        let on = |p: Vec2| DiskPoint::new(p).unwrap();
+        let stand = on(dim.feet[0][0]).distance(on(dim.line[0]));
+        let stand_end = on(dim.feet[1][0]).distance(on(*dim.line.last().unwrap()));
+        assert!(
+            stand > 0.0 && (stand - stand_end).abs() < 1e-9,
+            "{stand} {stand_end}"
         );
-        assert!(Construction::from_json(&json).is_err());
+        let overshoot = on(dim.feet[0][0]).distance(on(*dim.feet[0].last().unwrap()));
+        assert!((overshoot - 1.15 * stand).abs() < 1e-9);
+        // A hypercycle is not a geodesic: its middle bulges away from the chord of its ends.
+        let mid = on(dim.line[DIMENSION_SAMPLES / 2]);
+        let chord = on(dim.line[0]).midpoint(on(dim.line[DIMENSION_SAMPLES]));
+        assert!(mid.distance(chord) > 1e-4);
+        let label = c
+            .measurements(200.0)
+            .into_iter()
+            .find(|m| m.id == d)
+            .unwrap()
+            .anchor;
+        assert_eq!(label, dim.line[DIMENSION_SAMPLES / 2]);
     }
 }

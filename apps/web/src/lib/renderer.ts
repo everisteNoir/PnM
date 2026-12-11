@@ -34,7 +34,6 @@ export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float
   return map;
 }
 /** Where a point of the Poincaré disk is clamped when dragged: just inside the boundary circle. */
-export const DISK_DRAG_LIMIT = 0.995;
 /** Screen polyline of a conic. */
 function conicRun(id: number, width: number, height: number, view: CanvasView): Vec2[] {
   return (conicShapes.get(id) ?? []).map((p) => (Number.isFinite(p.x) ? screenPoint(p, width, height, view) : p));
@@ -813,10 +812,20 @@ function drawPoint(
   context.save();
   context.globalAlpha = Math.min(1, alpha);
   stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 4.4), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
+  // A point on the boundary circle of the Poincaré disk is at infinity, not in the plane: drawn hollow.
+  const ideal = hyperbolicShapes !== null && Math.hypot(position.x, position.y) > 1 - 1e-9;
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
-  context.fillStyle = `rgb(${rgb})`;
-  context.fill();
+  if (ideal) {
+    context.fillStyle = 'rgba(6,9,15,.92)';
+    context.fill();
+    context.lineWidth = 1.8;
+    context.strokeStyle = `rgb(${rgb})`;
+    context.stroke();
+  } else {
+    context.fillStyle = `rgb(${rgb})`;
+    context.fill();
+  }
 
   if (derived || emphasised) {
     context.beginPath();

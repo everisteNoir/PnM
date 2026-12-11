@@ -39,7 +39,7 @@ export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.f
  * tool; the 2D/3D split is a view matter, handled by the dock). A tool is listed for a geometry only once
  * the engine has its construction and tests for it, so a geometry's dock grows exactly as the engine does.
  */
-const HYPERBOLIC_TOOLS = ['select', 'point', 'line', 'segment', 'midpoint', 'intersection', 'perpendicular'];
+const HYPERBOLIC_TOOLS = ['select', 'point', 'line', 'segment', 'midpoint', 'intersection', 'perpendicular', 'measure_distance', 'measure_length'];
 export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> = {
   euclidean: null,
   hyperbolic: new Set(HYPERBOLIC_TOOLS),
@@ -50,6 +50,25 @@ export const toolAvailable = (geometry: string | undefined, tool: string): boole
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];
   return tools === null || tools.has(tool);
 };
+
+/** Within this many screen pixels of the boundary circle a point snaps onto it and becomes a point at infinity. */
+export const IDEAL_SNAP_PX = 9;
+/** Farther than this outside the boundary circle a click is not on the hyperbolic plane at all. */
+export const OUTSIDE_DISK_PX = 24;
+
+/**
+ * Where a click or drag at `(x, y)` puts a point in the Poincaré disk: where it is, or exactly on the
+ * boundary circle (an ideal point, at infinity) when it is within `IDEAL_SNAP_PX` of it; `null` when it is
+ * too far outside the disk to mean anything. The snap is in pixels, so zooming in lets points get closer
+ * to the edge without becoming ideal.
+ */
+export function placeInDisk(x: number, y: number, pixelsPerUnit: number): { x: number; y: number; ideal: boolean } | null {
+  const r = Math.hypot(x, y);
+  if (r > 1 + OUTSIDE_DISK_PX / pixelsPerUnit) return null;
+  const snap = Math.min(IDEAL_SNAP_PX / pixelsPerUnit, 0.5);
+  if (r >= 1 - snap) return { x: x / r, y: y / r, ideal: true };
+  return { x, y, ideal: false };
+}
 
 /** −1, 0, +1, −0.25 … with a true minus sign. */
 export function formatK(k: number): string {
