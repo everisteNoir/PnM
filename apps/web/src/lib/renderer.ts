@@ -311,7 +311,7 @@ const NO_EXTRAS: Extras = { hoverId: null, preview: null, pulses: [], reveals: n
 export const GHOST_MS = 520;
 export const FADE_MS = 380;
 const DASH_PATTERNS: Record<DashKind, number[]> = { solid: [], dashed: [5, 3.5], dotted: [.1, 3], dash_dot: [5, 3, .1, 3] };
-const isDefaultStyle = (style?: ObjectStyle) => !style || (!style.color && style.width === undefined && (!style.dash || style.dash === 'solid') && style.opacity === undefined && style.point_size === undefined);
+const isDefaultStyle = (style?: ObjectStyle) => !style || (!style.color && style.width === undefined && (!style.dash || style.dash === 'solid') && style.opacity === undefined && style.point_size === undefined && !style.arrow);
 const rgbOf = (style?: ObjectStyle) => {
   const hex = style?.color;
   return hex && /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : WHITE;
@@ -873,10 +873,10 @@ function drawPoint(
   const derived = object.kind.type !== 'point';
 
   const rgb = inkOf(object.style, emphasised);
-  const size = (object.style?.point_size ?? (derived ? 3.4 : 4.4)) * (1 + .7 * pulse);
+  const size = (object.style?.point_size ?? (derived ? 2.8 : 3.6)) * (1 + .7 * pulse);
   context.save();
   context.globalAlpha = Math.min(1, alpha);
-  stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 4.4), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
+  stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
   // A point on the boundary circle of the Poincaré disk is at infinity, not in the plane: drawn hollow.
   const ideal = hyperbolicShapes !== null && Math.hypot(position.x, position.y) > 1 - 1e-9;
   context.beginPath();
@@ -894,7 +894,7 @@ function drawPoint(
 
   if (derived || emphasised) {
     context.beginPath();
-    context.arc(p.x, p.y, emphasised ? 9 : 6.5, 0, Math.PI * 2);
+    context.arc(p.x, p.y, emphasised ? 7.5 : 5.5, 0, Math.PI * 2);
     context.strokeStyle = `rgba(${emphasised ? rgb : WHITE},${emphasised ? .85 : .5})`;
     context.lineWidth = 1;
     context.stroke();

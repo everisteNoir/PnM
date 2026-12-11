@@ -814,13 +814,13 @@ export class Viewer3D {
           ctx.textAlign = 'start';
           return;
         }
-        const size = lit ? 48 : 32;
+        const size = lit ? 40 : 26;
         ctx.globalAlpha = d.fade * Math.min(1, Math.max(0, d.opacity));
         // A cached sprite is cheap, so a point keeps its glow unless the scene is crowded and the machine slow.
         if (!(reduced && crowded)) ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
         ctx.globalAlpha = d.fade;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, (strong ? 5 : 3.8) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, (strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
         ctx.fill();
         if (d.fade < 1) {
@@ -833,7 +833,7 @@ export class Viewer3D {
         }
         if (lit) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, 7.5, 0, Math.PI * 2);
           ctx.strokeStyle = 'rgba(255,255,255,.8)';
           ctx.lineWidth = 1;
           ctx.stroke();
