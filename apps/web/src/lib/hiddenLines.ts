@@ -55,9 +55,10 @@ export function hiddenInTriangle(ax: number, ay: number, bx: number, by: number,
 /**
  * Turns the covered stretches of one edge into consecutive pieces with a single level each. Where covers overlap their
  * `keep` factors multiply; with `strict` (a technical drawing) any cover makes the piece fully hidden. Neighbouring
- * pieces with nearly the same level are merged.
+ * pieces with nearly the same level are merged. With `flat`, anything covered gets that one level however many faces
+ * cover it (a grid drawn on a surface should not pulse from facet to facet).
  */
-export function pieces(covers: Cover[], strict: boolean): Piece[] {
+export function pieces(covers: Cover[], strict: boolean, flat?: number): Piece[] {
   if (!covers.length) return [{ t0: 0, t1: 1, level: 1 }];
   // A sweep over the ends of the covers: O(k log k) however many faces lie over the edge.
   const events: number[][] = [];
@@ -72,7 +73,7 @@ export function pieces(covers: Cover[], strict: boolean): Piece[] {
   let at = 0, sum = 0, count = 0;
   const emit = (t1: number): void => {
     if (t1 - at < 1e-9) return;
-    const level = count === 0 ? 1 : strict ? 0 : Math.exp(sum);
+    const level = count === 0 ? 1 : flat !== undefined ? flat : strict ? 0 : Math.exp(sum);
     const last = out[out.length - 1];
     if (last && Math.abs(last.level - level) < 0.04) last.t1 = t1;
     else out.push({ t0: at, t1, level });

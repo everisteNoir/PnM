@@ -610,7 +610,7 @@ export class Viewer3D {
             test(face);
           }
         }
-        const parts = pieces(covers, this.technical && !d.thin);
+        const parts = pieces(covers, this.technical && !d.thin, d.thin ? 0.5 : undefined);
         if (parts.length === 1 && parts[0].level === 1) { out.push(d); continue; }
         for (const part of parts) {
           const at = (t: number): Screen => {
@@ -624,7 +624,7 @@ export class Viewer3D {
         continue;
       }
       const pts = d.pts;
-      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p)); return this.technical ? (v < 1 ? 0 : 1) : v; });
+      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p)); return d.thin ? (v < 1 ? 0.5 : 1) : this.technical ? (v < 1 ? 0 : 1) : v; });
       if (f.every((v) => v === 1)) { out.push(d); continue; }
       let start = 0;
       for (let i = 1; i <= pts.length; i++) {
@@ -633,7 +633,7 @@ export class Viewer3D {
         if (piece.length >= 2) {
           const level = f.slice(start, i).reduce((s, v) => s + v, 0) / (i - start);
           const ends: [boolean, boolean] | undefined = d.open && d.pts.length === 2 ? [start === 0 && d.open[0], i >= pts.length && d.open[1]] : d.open;
-          const hidden = this.technical && level < 0.5;
+          const hidden = this.technical && !d.thin && level < 0.5;
           out.push({ ...d, pts: d.pts.length === 2 ? [piece[0], piece[piece.length - 1]] : piece, fade: hidden ? d.fade : d.fade * level, open: ends, dashed: hidden });
         }
         start = i;

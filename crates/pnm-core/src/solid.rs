@@ -882,7 +882,7 @@ impl Construction {
                         ));
                     }
                     let mut runs = Vec::new();
-                    for k in -1..=1 {
+                    for k in -2..=2 {
                         let a = f64::from(k) * std::f64::consts::FRAC_PI_6;
                         let at = center.add(Vec3::new(0.0, 0.0, radius * a.sin() * 1.0));
                         let ring = radius * a.cos();
@@ -890,8 +890,8 @@ impl Construction {
                             runs.extend(circle_run(at, Vec3::new(0.0, 0.0, 1.0), ring, 64));
                         }
                     }
-                    for k in 0..4 {
-                        let t = f64::from(k) * std::f64::consts::PI / 4.0;
+                    for k in 0..5 {
+                        let t = f64::from(k) * std::f64::consts::PI / 5.0;
                         runs.extend(circle_run(
                             *center,
                             Vec3::new(-t.sin(), t.cos(), 0.0),
