@@ -1,4 +1,5 @@
-import { fadeEdges } from './edgeFade';
+import { fadeEdgesWithMask } from './edgeFade';
+import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { drawFull, lowQuality, noteFrame, takeSkipped } from './quality';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
@@ -11,6 +12,8 @@ export type SpaceItem = {
   hidden?: boolean;
   color?: string;
   opacity: number;
+  /** 0 is always drawn; a finer layer (1, 2) only when the object is large on screen. */
+  detail?: number;
   kind:
     | { type: 'point'; data: { position: Vec3 } }
     | { type: 'polyline'; data: { runs: Vec3[][] } }
@@ -20,7 +23,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -30,6 +33,8 @@ export interface PointerHandler {
 }
 
 const BORN_MS = 750;
+/** On-screen radius (px) from which each finer grid layer of a sphere fades in; it is fully in 30% further. */
+const DETAIL_FROM = [0, 110, 240];
 const DIE_MS = 480;
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
@@ -41,6 +46,9 @@ export class Viewer3D {
   private dragging: { x: number; y: number } | null = null;
   private frame = 0;
   private showHidden = false;
+  /** Technical drawing: what is hidden behind a face is dashed, what shows is solid. */
+  private technical = false;
+  setTechnical(on: boolean): void { this.technical = on; this.kick(); }
   private spin = true;
   private last = 0;
   private selected: number | null = null;
@@ -48,7 +56,7 @@ export class Viewer3D {
   private known = new Set<number>();
   private born = new Map<number, number>();
   /** Deleted objects that are still fading out. */
-  private dying = new Map<number, { item: SpaceItem; t0: number }>();
+  private dying = new Map<number, { items: SpaceItem[]; t0: number }>();
   private gridP = 1;
   private axesP = 1;
   private readonly disposers: Array<() => void> = [];
@@ -60,6 +68,7 @@ export class Viewer3D {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not available');
     this.ctx = ctx;
+    fadeEdgesWithMask(canvas); // what reaches the borders dissolves; the compositor does it, not every frame
     const local = (e: PointerEvent | WheelEvent) => {
       const r = canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -157,7 +166,10 @@ export class Viewer3D {
     }
     if (animate) {
       for (const old of before.items) {
-        if (old.id !== undefined && !live.has(old.id) && !old.hidden && !this.dying.has(old.id)) this.dying.set(old.id, { item: old, t0: now });
+        if (old.id === undefined || live.has(old.id) || old.hidden) continue;
+        const gone = this.dying.get(old.id);
+        if (gone) { if (gone.t0 === now) gone.items.push(old); } // a solid is several pieces under one id
+        else this.dying.set(old.id, { items: [old], t0: now });
       }
       for (const id of live) this.dying.delete(id);
     } else this.dying.clear();
@@ -372,7 +384,10 @@ export class Viewer3D {
       const r = qq / pp;
       if (pp < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
     }
-    const at = (t: number): Screen => ({ x: p.x + dx * t, y: p.y + dy * t, depth: p.depth + (q.depth - p.depth) * t });
+    // On screen it is 1 / (distance + depth) that is linear along the segment in a perspective view, not the depth.
+    const dist = this.pc.distance, persp = this.pc.perspective;
+    const depthAt = (t: number): number => (persp ? 1 / ((1 - t) / (dist + p.depth) + t / (dist + q.depth)) - dist : p.depth + (q.depth - p.depth) * t);
+    const at = (t: number): Screen => ({ x: p.x + dx * t, y: p.y + dy * t, depth: depthAt(t) });
     return { pts: [at(t0), at(t1)], open };
   }
 
@@ -398,7 +413,31 @@ export class Viewer3D {
     let list: Drawable[] = [];
     const now = performance.now();
     const now2 = now;
-    const items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].map((d) => d.item)] : this.data.items;
+    const items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].flatMap((d) => d.items)] : this.data.items;
+    // A solid made of many pieces under one id (a sphere: faces and rings) swells out of its centre when it is made
+    // and shrinks back as it goes, instead of each piece fading on its own.
+    const parts = new Map<number, { n: number; x: number; y: number; z: number }>();
+    if (this.born.size || this.dying.size) {
+      const add = (id: number, v: Vec3) => { const g = parts.get(id) ?? { n: 0, x: 0, y: 0, z: 0 }; g.n++; g.x += v.x; g.y += v.y; g.z += v.z; parts.set(id, g); };
+      const pieces = new Map<number, number>();
+      for (const item of items) {
+        if (item.id === undefined || (!this.born.has(item.id) && !this.dying.has(item.id))) continue;
+        pieces.set(item.id, (pieces.get(item.id) ?? 0) + 1);
+        const k = item.kind;
+        if (k.type === 'polygon') k.data.ring.forEach((v) => add(item.id!, v));
+        else if (k.type === 'polyline') k.data.runs.forEach((run) => run.forEach((v) => add(item.id!, v)));
+      }
+      for (const [id, count] of pieces) if (count < 4) parts.delete(id);
+    }
+    // How large each solid with finer layers is on screen, taken from its base layer (which comes first).
+    const reach = new Map<number, { x0: number; x1: number; y0: number; y1: number }>();
+    const swell = (id: number | undefined, born: number, fade: number) => {
+      const g = id === undefined || (born >= 1 && fade >= 1) ? undefined : parts.get(id);
+      if (!g || !g.n) return null;
+      const c = { x: g.x / g.n, y: g.y / g.n, z: g.z / g.n };
+      const size = born < 1 ? born : 0.7 + 0.3 * fade;
+      return { shown: born < 1 ? fade * born : fade, map: (v: Vec3): Vec3 => ({ x: c.x + (v.x - c.x) * size, y: c.y + (v.y - c.y) * size, z: c.z + (v.z - c.z) * size }) };
+    };
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
       let fade = 1;
@@ -410,30 +449,50 @@ export class Viewer3D {
         const p = this.project(k.data.position);
         if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
       } else if (k.type === 'polyline') {
+        const sw = swell(item.id, t, fade);
+        const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
+        let showing = 1;
+        if (item.id !== undefined) {
+          if (!item.detail) {
+            const box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+            for (const run of k.data.runs) for (const v of run) { const p = this.project(v); if (p) { box.x0 = Math.min(box.x0, p.x); box.x1 = Math.max(box.x1, p.x); box.y0 = Math.min(box.y0, p.y); box.y1 = Math.max(box.y1, p.y); } }
+            reach.set(item.id, box);
+          } else {
+            const box = reach.get(item.id);
+            const radius = box ? Math.max(box.x1 - box.x0, box.y1 - box.y0) / 2 : 0;
+            const from = DETAIL_FROM[Math.min(item.detail, DETAIL_FROM.length - 1)];
+            showing = Math.min(1, Math.max(0, (radius - from) / (from * 0.3)));
+            if (showing <= 0) continue;
+          }
+        }
+        const shown = (sw ? sw.shown : fade) * showing;
+        const place = (v: Vec3): Screen | null => this.project(sw ? sw.map(v) : v);
         for (const run of k.data.runs) {
           if (run.length === 2) {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
             if (!cut) continue;
-            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade, id: item.id, color: item.color, opacity: item.opacity });
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: item.color, opacity: item.opacity, thin });
             continue;
           }
-          const pts = run.map((v) => this.project(v));
+          const pts = run.map(place);
           if (pts.some((p) => !p)) continue;
           let ok = pts as Screen[];
-          if (t < 1) ok = truncate(ok, t);
+          if (t < 1 && !sw) ok = truncate(ok, t);
           if (ok.length < 2) continue;
-          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity });
+          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: item.color, opacity: item.opacity, thin });
         }
       } else {
-        const ok = this.visibleRing(k.data.ring);
+        const sw = swell(item.id, t, fade);
+        const ok = this.visibleRing(sw ? k.data.ring.map(sw.map) : k.data.ring);
         if (!ok) continue;
-        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity * t });
+        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: item.color, opacity: item.opacity * (sw ? 1 : t) });
       }
     }
     // Painter's order: far first, so near faces cover far ones and points stay on top.
     const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
+    if (this.technical && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
     list.forEach(visit);
   }
@@ -445,17 +504,43 @@ export class Viewer3D {
    * so is depth in an orthographic view), and what lies behind is faded by the face's fill. A line that passes through
    * a face is split where it does.
    */
+  /** In a technical drawing a face has no outline of its own: its edges are lines (once each), so they can be dashed. */
+  private withFaceEdges(list: Drawable[]): Drawable[] {
+    const key = (a: Screen, b: Screen) => {
+      const k = (p: Screen) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
+      const x = k(a), y = k(b);
+      return x < y ? `${x}|${y}` : `${y}|${x}`;
+    };
+    const seen = new Set<string>();
+    for (const d of list) if (d.kind === 'line') for (let i = 1; i < d.pts.length; i++) seen.add(key(d.pts[i - 1], d.pts[i]));
+    const out: Drawable[] = [];
+    for (const d of list) {
+      if (d.kind !== 'polygon' || d.opacity < 0.3) { out.push(d); continue; }
+      const own: Drawable = { ...d, bare: true };
+      out.push(own);
+      for (let i = 0; i < d.pts.length; i++) {
+        const a = d.pts[i], b = d.pts[(i + 1) % d.pts.length], k = key(a, b);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push({ kind: 'line', pts: [a, b], depth: (a.depth + b.depth) / 2, fade: d.fade, id: d.id, color: d.color, opacity: 1, own });
+      }
+    }
+    // Lines are drawn after the faces, so the order of the pieces is kept stable by depth within each kind.
+    const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    return out.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
+  }
+
   private dimBehindFaces(list: Drawable[]): Drawable[] {
     const c = this.pc;
     const near = (p: Screen) => (c.perspective ? 1 / (c.distance + p.depth) : -p.depth);
     const eps = c.perspective ? (0.004 * this.extent) / (c.distance * c.distance) : 0.004 * this.extent;
-    type Face = { minX: number; maxX: number; minY: number; maxY: number; tris: number[][]; keep: number };
+    type Face = { minX: number; maxX: number; minY: number; maxY: number; tris: number[][]; keep: number; src: Drawable; stamp: number; nmax: number };
     const faces: Face[] = [];
     let items = 0;
     for (const d of list) {
       if (d.kind !== 'polygon') { items += d.pts.length; continue; }
       const alpha = Math.min(0.28, d.opacity * 0.5) * d.fade;
-      if (alpha < 0.02 || d.pts.length < 3 || d.pts.length > 8) continue;
+      if (alpha < (this.technical ? 0.005 : 0.02) || d.pts.length < 3 || d.pts.length > 8) continue;
       // The fan below is only right for a convex outline.
       let sign = 0, convex = true;
       for (let i = 0; i < d.pts.length && convex; i++) {
@@ -477,7 +562,8 @@ export class Viewer3D {
       faces.push({
         minX: Math.min(...d.pts.map((p) => p.x)), maxX: Math.max(...d.pts.map((p) => p.x)),
         minY: Math.min(...d.pts.map((p) => p.y)), maxY: Math.max(...d.pts.map((p) => p.y)),
-        tris, keep: 1 - 1.4 * alpha,
+        tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0,
+        nmax: Math.max(...d.pts.map(near)),
       });
     }
     if (!faces.length || faces.length * items > 1_500_000) return list;
@@ -510,6 +596,8 @@ export class Viewer3D {
     };
 
     const out: Drawable[] = [];
+    const covers: Cover[] = [];
+    let stamp = 0;
     for (const d of list) {
       if (d.kind === 'polygon') { out.push(d); continue; }
       if (d.kind === 'point') {
@@ -517,14 +605,46 @@ export class Viewer3D {
         out.push(f < 1 ? { ...d, fade: d.fade * f } : d);
         continue;
       }
-      // A straight line is sampled along its length, so a crossing in the middle is found; a curve is read at its vertices.
-      const pts = d.pts.length === 2
-        ? Array.from({ length: 13 }, (_, i): Screen => {
-            const t = i / 12, [a, b] = d.pts;
-            return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: a.depth + (b.depth - a.depth) * t };
-          })
-        : d.pts;
-      const f = pts.map((p) => factor(p.x, p.y, near(p)));
+      if (d.pts.length === 2) {
+        // A straight edge: where each face covers it, and from which point it is behind, is solved exactly (hiddenLines.ts).
+        const [a, b] = d.pts;
+        const na = near(a), nb = near(b);
+        covers.length = 0;
+        stamp++;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.max(1, Math.ceil(len / (CELL / 2)));
+        const lox = Math.min(a.x, b.x), hix = Math.max(a.x, b.x), loy = Math.min(a.y, b.y), hiy = Math.max(a.y, b.y);
+        // A face nearer than the edge's nearest end can hide it; one entirely behind the edge cannot.
+        const nmin = Math.min(na, nb) - eps;
+        const test = (face: Face): void => {
+          if (face.nmax < nmin || face.src === d.own) return;
+          if (hix < face.minX || lox > face.maxX || hiy < face.minY || loy > face.maxY) return;
+          for (const t of face.tris) hiddenInTriangle(a.x, a.y, b.x, b.y, na, nb, t, eps, face.keep, covers);
+        };
+        for (let k = 0; k <= steps; k++) {
+          const gx = Math.floor((a.x + (b.x - a.x) * (k / steps)) / CELL), gy = Math.floor((a.y + (b.y - a.y) * (k / steps)) / CELL);
+          if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) continue;
+          for (const face of grid[gy * cols + gx]) {
+            if (face.stamp === stamp) continue;
+            face.stamp = stamp;
+            test(face);
+          }
+        }
+        const parts = pieces(covers, this.technical && !d.thin, d.thin ? 0.5 : undefined);
+        if (parts.length === 1 && parts[0].level === 1) { out.push(d); continue; }
+        for (const part of parts) {
+          const at = (t: number): Screen => {
+            const n = na + (nb - na) * t;
+            return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: c.perspective ? 1 / n - c.distance : -n };
+          };
+          const hidden = this.technical && !d.thin && part.level < 0.5;
+          const ends: [boolean, boolean] | undefined = d.open ? [part.t0 <= 0 && d.open[0], part.t1 >= 1 && d.open[1]] : undefined;
+          out.push({ ...d, pts: [at(part.t0), at(part.t1)], fade: hidden ? d.fade : d.fade * part.level, open: ends, dashed: hidden, dashPhase: part.t0 * len });
+        }
+        continue;
+      }
+      const pts = d.pts;
+      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p)); return d.thin ? (v < 1 ? 0.5 : 1) : this.technical ? (v < 1 ? 0 : 1) : v; });
       if (f.every((v) => v === 1)) { out.push(d); continue; }
       let start = 0;
       for (let i = 1; i <= pts.length; i++) {
@@ -533,7 +653,8 @@ export class Viewer3D {
         if (piece.length >= 2) {
           const level = f.slice(start, i).reduce((s, v) => s + v, 0) / (i - start);
           const ends: [boolean, boolean] | undefined = d.open && d.pts.length === 2 ? [start === 0 && d.open[0], i >= pts.length && d.open[1]] : d.open;
-          out.push({ ...d, pts: d.pts.length === 2 ? [piece[0], piece[piece.length - 1]] : piece, fade: d.fade * level, open: ends });
+          const hidden = this.technical && !d.thin && level < 0.5;
+          out.push({ ...d, pts: d.pts.length === 2 ? [piece[0], piece[piece.length - 1]] : piece, fade: hidden ? d.fade : d.fade * level, open: ends, dashed: hidden });
         }
         start = i;
       }
@@ -596,9 +717,11 @@ export class Viewer3D {
         ctx.fillStyle = `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
         ctx.fill();
         // Faint faces (a sphere's many facets) get a faint edge; ordinary ones keep theirs.
-        ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : Math.min(.35, d.opacity * .9)})`;
-        ctx.lineWidth = lit ? 1.8 : 1;
-        ctx.stroke();
+        if (!d.bare && d.opacity >= 0.3) { // the faint facets of a sphere have no outline: its grid lines carry the shape
+          ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : Math.min(.35, d.opacity * .9)})`;
+          ctx.lineWidth = lit ? 1.8 : 1;
+          ctx.stroke();
+        }
       } else if (d.kind === 'line') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
@@ -615,14 +738,16 @@ export class Viewer3D {
           g.addColorStop(1, `rgba(${rgb},${d.open[1] ? 0 : alpha})`);
           return g;
         };
-        if ((!crowded || lit) && !reduced) {
+        if (d.dashed) { ctx.setLineDash([6, 5]); ctx.lineDashOffset = d.dashPhase ?? 0; }
+        if ((!crowded || lit) && !reduced && !d.dashed && !(d.thin && !lit)) {
           ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity));
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
         }
         ctx.strokeStyle = ink(Math.max(.05, d.opacity));
-        ctx.lineWidth = lit ? 2.2 : 1.4;
+        ctx.lineWidth = lit ? 2.2 : d.thin ? 0.7 : 1.4;
         ctx.stroke();
+        if (d.dashed) { ctx.setLineDash([]); ctx.lineDashOffset = 0; }
       } else {
         const p = d.pts[0];
         const size = lit ? 48 : 32;
@@ -654,9 +779,8 @@ export class Viewer3D {
           ctx.fillText(d.label, p.x + 9, p.y - 9);
         }
       }
-    }, true, !reduced);
+    }, true, !reduced || this.technical); // a technical drawing keeps its dashes while moving: they are what it is for
     ctx.globalAlpha = 1;
-    if (!lowQuality()) fadeEdges(ctx, width, height);
     if (takeSkipped()) this.settleSoon();
     if (this.spin || this.born.size || this.dying.size || moving || this.swingT0) this.kick();
   }
@@ -843,6 +967,13 @@ function ink(color?: string): string {
   return color && /^#[0-9a-f]{6}$/i.test(color) && color.toLowerCase() !== '#ffffff' ? color : '#111111';
 }
 
+const rgbOf = new Map<string, string | null>();
 function hexToRgb(hex?: string): string | null {
-  return hex && /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : null;
+  if (!hex) return null;
+  let rgb = rgbOf.get(hex);
+  if (rgb === undefined) {
+    rgb = /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : null;
+    if (rgbOf.size < 256) rgbOf.set(hex, rgb); // colours are few; the cap only guards against a stream of distinct ones
+  }
+  return rgb;
 }

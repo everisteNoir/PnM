@@ -97,7 +97,15 @@ pub struct Item {
     /// Fill opacity for polygons and wireframes, 0..=1.
     #[serde(default = "one")]
     pub opacity: f64,
+    /// Level of detail: 0 is always drawn; a higher level is a finer layer the view adds only when the object is large on
+    /// screen (more grid lines on a sphere that has been zoomed in on).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub detail: u8,
     pub kind: ItemKind,
+}
+
+fn is_zero(level: &u8) -> bool {
+    *level == 0
 }
 
 fn one() -> f64 {
@@ -242,6 +250,7 @@ impl Item {
             hidden: false,
             color: None,
             opacity: 1.0,
+            detail: 0,
             kind: ItemKind::Point { position },
         }
     }
@@ -253,6 +262,7 @@ impl Item {
             hidden: false,
             color: None,
             opacity: 1.0,
+            detail: 0,
             kind: ItemKind::Polyline { runs },
         }
     }

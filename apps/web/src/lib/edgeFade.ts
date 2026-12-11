@@ -19,3 +19,18 @@ export function fadeEdges(context: CanvasRenderingContext2D, width: number, heig
   strip(0, height, 0, height - d, 0, height - d, width, d);
   context.restore();
 }
+
+/**
+ * The same dissolve as `fadeEdges`, done once by the compositor instead of every frame: two gradient masks (left-right and
+ * top-bottom) intersected on the canvas element. Drawing it as four destination-out strips cost about half of an empty
+ * frame; as a mask it costs the drawing code nothing, and it stays on while the machine is too slow for other effects.
+ */
+export function fadeEdgesWithMask(canvas: HTMLCanvasElement, distance = 96): void {
+  const d = `min(${distance}px, 33.3%)`;
+  const ramp = (to: string) => `linear-gradient(${to}, transparent 0, rgba(0,0,0,.4) calc(${d} * .35), #000 ${d}, #000 calc(100% - ${d}), rgba(0,0,0,.4) calc(100% - ${d} * .35), transparent 100%)`;
+  const style = canvas.style as CSSStyleDeclaration & { webkitMaskComposite?: string };
+  style.maskImage = `${ramp('to right')}, ${ramp('to bottom')}`;
+  style.maskComposite = 'intersect';
+  style.webkitMaskComposite = 'source-in';
+  (style as CSSStyleDeclaration & { webkitMaskImage?: string }).webkitMaskImage = style.maskImage;
+}

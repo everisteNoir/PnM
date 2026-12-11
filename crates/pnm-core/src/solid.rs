@@ -598,6 +598,8 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
 /// Fill opacity of a sphere's faces and of its grid lines (faint, like the ground grid).
 const SPHERE_FACE_OPACITY: f64 = 0.22;
 const SPHERE_GRID_OPACITY: f64 = 0.2;
+/// Finer grid layers a sphere offers on top of its base grid (see `Item::detail`).
+const SPHERE_GRID_LEVELS: u32 = 2;
 /// Faces around the equator and from pole to pole: 24 x 12, 15 degrees each, so the 30 degree grid lines run along face edges.
 const SPHERE_LONGITUDES: usize = 24;
 const SPHERE_LATITUDES: usize = 12;
@@ -637,6 +639,7 @@ fn item(id: SolidId, solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
         hidden: solid.hidden,
         color: solid.color.clone(),
         opacity,
+        detail: 0,
         kind,
     }
 }
@@ -871,7 +874,8 @@ impl Construction {
                 }
                 Value::Sphere { center, radius } => {
                     // The surface is a polyhedron of translucent faces (15 degree steps), like any other solid's
-                    // faces; the meridians and parallels on top are drawn faint, like a grid.
+                    // faces; a few meridians and parallels on top are drawn as a thin grid, just enough to read
+                    // the shape as a ball.
                     for ring in sphere_faces(*center, *radius) {
                         out.push(item(
                             id,
@@ -880,30 +884,50 @@ impl Construction {
                             SPHERE_FACE_OPACITY,
                         ));
                     }
-                    let mut runs = Vec::new();
-                    for k in -2..=2 {
-                        let a = f64::from(k) * std::f64::consts::FRAC_PI_6;
-                        let at = center.add(Vec3::new(0.0, 0.0, radius * a.sin() * 1.0));
-                        let ring = radius * a.cos();
-                        if ring > 1e-9 {
-                            runs.extend(circle_run(at, Vec3::new(0.0, 0.0, 1.0), ring, 64));
+                    // The grid is drawn in layers: level 0 always (every 30 degrees of latitude, 36 of longitude);
+                    // each finer level halves the spacing and is shown by the view only when the sphere is large on screen.
+                    for level in 0..=SPHERE_GRID_LEVELS {
+                        let mut runs = Vec::new();
+                        // Parallels: level 0 is every multiple of 30 degrees, level n the odd multiples of 30 / 2^n.
+                        let lat_step = std::f64::consts::FRAC_PI_6 / f64::from(1u32 << level);
+                        let lat_max = (std::f64::consts::FRAC_PI_2 / lat_step).ceil() as i32;
+                        for k in -lat_max..=lat_max {
+                            if (level > 0 && k % 2 == 0)
+                                || f64::from(k.abs()) * lat_step
+                                    >= std::f64::consts::FRAC_PI_2 - 1e-9
+                            {
+                                continue;
+                            }
+                            if level == 0 && k.abs() > 2 {
+                                continue;
+                            }
+                            let a = f64::from(k) * lat_step;
+                            let ring = radius * a.cos();
+                            if ring > 1e-9 {
+                                let at = center.add(Vec3::new(0.0, 0.0, radius * a.sin()));
+                                runs.extend(circle_run(at, Vec3::new(0.0, 0.0, 1.0), ring, 64));
+                            }
                         }
+                        // Meridian circles (each is two half-meridians): level 0 every 36 degrees, level n the odd multiples of 36 / 2^n.
+                        let lon_step = std::f64::consts::PI / 5.0 / f64::from(1u32 << level);
+                        let lon_count = 5 * (1usize << level);
+                        for k in 0..lon_count {
+                            if level > 0 && k % 2 == 0 {
+                                continue;
+                            }
+                            let t = k as f64 * lon_step;
+                            runs.extend(circle_run(
+                                *center,
+                                Vec3::new(-t.sin(), t.cos(), 0.0),
+                                *radius,
+                                64,
+                            ));
+                        }
+                        let mut grid =
+                            item(id, solid, ItemKind::Polyline { runs }, SPHERE_GRID_OPACITY);
+                        grid.detail = level as u8;
+                        out.push(grid);
                     }
-                    for k in 0..6 {
-                        let t = f64::from(k) * std::f64::consts::PI / 6.0;
-                        runs.extend(circle_run(
-                            *center,
-                            Vec3::new(-t.sin(), t.cos(), 0.0),
-                            *radius,
-                            64,
-                        ));
-                    }
-                    out.push(item(
-                        id,
-                        solid,
-                        ItemKind::Polyline { runs },
-                        SPHERE_GRID_OPACITY,
-                    ));
                 }
                 Value::Circle {
                     center,
@@ -1048,6 +1072,30 @@ mod tests {
         // JSON round trip keeps live objects.
         let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
         assert_eq!(again.solids, c.solids);
+    }
+
+    #[test]
+    fn a_sphere_offers_finer_grid_layers() {
+        let mut c = Construction::new();
+        let centre = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let through = c.add_solid_point(v(2.0, 0.0, 0.0)).unwrap();
+        let sphere = c
+            .add_solid(SolidKind::Sphere {
+                center: centre,
+                through,
+            })
+            .unwrap();
+        let layers: Vec<(u8, usize)> = c
+            .solid_items(10.0)
+            .iter()
+            .filter(|i| i.id == Some(sphere))
+            .filter_map(|i| match &i.kind {
+                ItemKind::Polyline { runs } => Some((i.detail, runs.len())),
+                _ => None,
+            })
+            .collect();
+        // Base: 5 parallels and 5 meridian circles; each finer layer adds the circles halfway between the ones before.
+        assert_eq!(layers, vec![(0, 5 + 5), (1, 6 + 5), (2, 12 + 10)]);
     }
 
     #[test]
