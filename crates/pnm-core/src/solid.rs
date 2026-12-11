@@ -119,6 +119,16 @@ pub enum SolidKind {
         plane: SolidId,
         sphere: SolidId,
     },
+    /// The arrow from `a` to `b`: a segment with an arrowhead at `b`.
+    Vector {
+        a: SolidId,
+        b: SolidId,
+    },
+    /// The plane touching `sphere` at `point`, which must lie on it.
+    TangentPlane {
+        sphere: SolidId,
+        point: SolidId,
+    },
     /// The plane through the middle of `a`-`b`, perpendicular to it (the points equally far from both).
     BisectorPlane {
         a: SolidId,
@@ -229,10 +239,13 @@ impl SolidKind {
             | ParallelLine { .. }
             | PerpLine { .. }
             | PlanePlane { .. }
-            | AngleBisector { .. } => Some(Cat::Straight),
-            Plane { .. } | PerpPlane { .. } | ParallelPlane { .. } | BisectorPlane { .. } => {
-                Some(Cat::Plane)
-            }
+            | AngleBisector { .. }
+            | Vector { .. } => Some(Cat::Straight),
+            Plane { .. }
+            | PerpPlane { .. }
+            | ParallelPlane { .. }
+            | BisectorPlane { .. }
+            | TangentPlane { .. } => Some(Cat::Plane),
             Sphere { .. } | SphereRadius { .. } => Some(Cat::Sphere),
             _ => None,
         }
@@ -273,7 +286,8 @@ impl SolidKind {
             PlanePlane { a, b } => vec![(*a, Cat::Plane), (*b, Cat::Plane)],
             LineSphere { line, sphere, .. } => vec![(*line, Cat::Straight), (*sphere, Cat::Sphere)],
             PlaneSphere { plane, sphere } => vec![(*plane, Cat::Plane), (*sphere, Cat::Sphere)],
-            BisectorPlane { a, b } => vec![(*a, p), (*b, p)],
+            BisectorPlane { a, b } | Vector { a, b } => vec![(*a, p), (*b, p)],
+            TangentPlane { sphere, point } => vec![(*sphere, Cat::Sphere), (*point, p)],
             AngleBisector { a, vertex, b } => vec![(*a, p), (*vertex, p), (*b, p)],
             Reflect { point, plane } => vec![(*point, p), (*plane, Cat::Plane)],
             Rotate { point, axis, .. } => vec![(*point, p), (*axis, Cat::Straight)],
@@ -544,7 +558,23 @@ fn evaluate(
                 crate::vecexpr::Value::Num(_) => return None,
             }
         }
-        Segment { a, b } => two(point(a)?, point(b)?, 0.0, 1.0)?,
+        Segment { a, b } | Vector { a, b } => two(point(a)?, point(b)?, 0.0, 1.0)?,
+        TangentPlane {
+            sphere: s,
+            point: p,
+        } => {
+            let (center, radius) = sphere(s)?;
+            let q = point(p)?;
+            let normal = q.sub(center).normalized()?;
+            // The point has to be on the sphere, within rounding of where it was computed.
+            ((q.sub(center).length() - radius).abs() <= 1e-9 * radius.max(1.0)).then_some(
+                Value::Plane {
+                    center: q,
+                    normal,
+                    half: radius,
+                },
+            )?
+        }
         Line { a, b } => two(point(a)?, point(b)?, f64::NEG_INFINITY, f64::INFINITY)?,
         Ray { a, b } => two(point(a)?, point(b)?, 0.0, f64::INFINITY)?,
         ParallelLine { through, line } => {
@@ -1179,7 +1209,23 @@ impl Construction {
                     let len = dir.length();
                     let (lo, hi) = (min.max(-reach / len), max.min(reach / len));
                     let run = vec![origin.add(dir.scale(lo)), origin.add(dir.scale(hi))];
-                    out.push(item(id, solid, ItemKind::Polyline { runs: vec![run] }, 1.0));
+                    let mut runs = vec![run];
+                    if matches!(solid.kind, SolidKind::Vector { .. }) {
+                        // The arrowhead: four short barbs sweeping back from the tip.
+                        let tip = origin.add(dir.scale(*max));
+                        if let (Some(back), Some((u, w))) =
+                            (dir.scale(-1.0).normalized(), basis(*dir))
+                        {
+                            let h = (dir.length() * 0.12).min(reach * 0.05);
+                            for side in [u, w, u.scale(-1.0), w.scale(-1.0)] {
+                                runs.push(vec![
+                                    tip,
+                                    tip.add(back.scale(h)).add(side.scale(h * 0.4)),
+                                ]);
+                            }
+                        }
+                    }
+                    out.push(item(id, solid, ItemKind::Polyline { runs }, 1.0));
                 }
                 Value::Plane {
                     center,
@@ -1395,6 +1441,67 @@ mod tests {
                 factor: f64::NAN
             })
             .is_err());
+    }
+
+    #[test]
+    fn a_vector_has_an_arrowhead_and_a_tangent_plane_touches_the_sphere() {
+        let mut c = Construction::new();
+        let o = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let x = c.add_solid_point(v(3.0, 0.0, 0.0)).unwrap();
+        let arrow = c.add_solid(SolidKind::Vector { a: o, b: x }).unwrap();
+        let runs = c
+            .solid_items(10.0)
+            .into_iter()
+            .find_map(|i| match i.kind {
+                ItemKind::Polyline { runs } if i.id == Some(arrow) => Some(runs),
+                _ => None,
+            })
+            .unwrap();
+        // The shaft plus four barbs that all start at the tip and lie behind it.
+        assert_eq!(runs.len(), 5);
+        for barb in &runs[1..] {
+            assert!(barb[0].sub(v(3.0, 0.0, 0.0)).length() < 1e-12);
+            assert!(barb[1].x < 3.0);
+        }
+        // A vector can serve as a rotation axis like any straight object.
+        let p = c.add_solid_point(v(0.0, 1.0, 0.0)).unwrap();
+        assert!(c
+            .add_solid(SolidKind::Rotate {
+                point: p,
+                axis: arrow,
+                degrees: 90.0
+            })
+            .is_ok());
+        // The tangent plane at (0, 0, 2) of the sphere about o through that point is z = 2.
+        let top = c.add_solid_point(v(0.0, 0.0, 2.0)).unwrap();
+        let ball = c
+            .add_solid(SolidKind::Sphere {
+                center: o,
+                through: top,
+            })
+            .unwrap();
+        let plane = c
+            .add_solid(SolidKind::TangentPlane {
+                sphere: ball,
+                point: top,
+            })
+            .unwrap();
+        let image = c.add_solid(SolidKind::Reflect { point: o, plane }).unwrap();
+        assert!(c.solid_point(image).unwrap().sub(v(0.0, 0.0, 4.0)).length() < 1e-9);
+        // A point off the sphere has no tangent plane.
+        assert!(c
+            .add_solid(SolidKind::TangentPlane {
+                sphere: ball,
+                point: x
+            })
+            .is_err());
+        assert!(c
+            .add_solid(SolidKind::TangentPlane {
+                sphere: ball,
+                point: o
+            })
+            .is_err());
+        assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
     }
 
     #[test]

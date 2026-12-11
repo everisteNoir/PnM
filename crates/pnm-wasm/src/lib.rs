@@ -791,6 +791,23 @@ impl PnmEngine {
         self.create(|c| c.add_circle_radius(oid(center), radius))
     }
 
+    pub fn add_offset(&mut self, from: u32, length: f64, degrees: f64) -> Result<u32, JsValue> {
+        self.create(|c| c.add_offset(oid(from), length, degrees))
+    }
+
+    pub fn add_center(&mut self, of: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_center(oid(of)))
+    }
+
+    pub fn add_limiting_parallel(
+        &mut self,
+        through: u32,
+        reference: u32,
+        index: u8,
+    ) -> Result<u32, JsValue> {
+        self.create(|c| c.add_limiting_parallel(oid(through), oid(reference), index))
+    }
+
     pub fn add_tangent(&mut self, point: u32, circle: u32, index: u8) -> Result<u32, JsValue> {
         self.create(|c| c.add_tangent(oid(point), oid(circle), index))
     }

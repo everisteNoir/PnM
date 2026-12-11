@@ -50,6 +50,8 @@
     { id: 'pyramid', label: 'Pyramid', title: 'Pyramid: base points, Enter, then the apex', picks: ['point'], variable: true, hints: ['Choose the base points, then press Enter (the next point is the apex)'], build: (ids) => [kind('pyramid', { base: ids.slice(0, -1), apex: ids[ids.length - 1] })] },
     { id: 'prism', label: 'Prism', title: 'Prism: base points, Enter, then the top of the first vertex', picks: ['point'], variable: true, hints: ['Choose the base points, then press Enter (the next point is the first vertex moved up)'], build: (ids) => [kind('prism', { base: ids.slice(0, -1), top: ids[ids.length - 1] })] },
     { id: 'cube', label: 'Cube', title: 'Cube on an edge, standing on the side of the third point', picks: ['point', 'point', 'point'], hints: ['Choose one end of an edge', 'choose the other end', 'choose a point on the side where the base lies'], build: ([a, b, c]) => [kind('cube', { a, b, c })] },
+    { id: 'vector', label: 'Vector', title: 'Arrow from one point to another', picks: ['point', 'point'], hints: ['Choose the start', 'choose the end (the arrow points there)'], build: ([a, b]) => [kind('vector', { a, b })] },
+    { id: 'tangent_plane', label: 'Tangent plane', title: 'Plane touching a sphere at a point on it', picks: ['sphere', 'point'], hints: ['Choose the sphere', 'choose the point of contact (a point on the sphere)'], build: ([sphere, point]) => [kind('tangent_plane', { sphere, point })] },
     { id: 'bisector_plane', label: 'Bisector plane', title: 'Plane through the middle of a segment, perpendicular to it', picks: ['point', 'point'], hints: ['Choose one end of the segment', 'choose the other end'], build: ([a, b]) => [kind('bisector_plane', { a, b })] },
     { id: 'angle_bisector', label: 'Angle bisector', title: 'Line splitting an angle', picks: ['point', 'point', 'point'], hints: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side'], build: ([a, vertex, b]) => [kind('angle_bisector', { a, vertex, b })] },
     { id: 'reflect', label: 'Reflect', title: 'Mirror image of a point in a plane', picks: ['point', 'plane'], hints: ['Choose the point to reflect', 'choose the mirror plane'], build: ([point, plane]) => [kind('reflect', { point, plane })] },
@@ -66,7 +68,7 @@
   const CATEGORY: Record<string, Cat | 'shape' | 'circle'> = {
     point: 'point', midpoint: 'point', line_plane: 'point', line_sphere: 'point',
     segment: 'straight', line: 'straight', ray: 'straight', parallel_line: 'straight', perp_line: 'straight', plane_plane: 'straight',
-    plane: 'plane', perp_plane: 'plane', parallel_plane: 'plane', bisector_plane: 'plane',
+    plane: 'plane', perp_plane: 'plane', parallel_plane: 'plane', bisector_plane: 'plane', tangent_plane: 'plane', vector: 'straight',
     angle_bisector: 'straight', reflect: 'point', rotate: 'point', translate: 'point', dilate: 'point',
     sphere: 'sphere', sphere_radius: 'sphere', circle: 'circle', plane_sphere: 'circle',
     polygon: 'shape', pyramid: 'shape', prism: 'shape', cube: 'shape',
@@ -164,7 +166,7 @@
     select: 'select', point: 'point', midpoint: 'midpoint', intersection: 'intersect', line: 'line', segment: 'segment', ray: 'ray',
     perpendicular: 'perp_line', parallel: 'parallel_line', circle: 'sphere', circle_three: 'circle', polygon: 'polygon',
     plane: 'plane', perp_plane: 'perp_plane', parallel_plane: 'parallel_plane', cube: 'cube', pyramid: 'pyramid', prism: 'prism',
-    perpendicular_bisector: 'bisector_plane', angle_bisector: 'angle_bisector', reflect: 'reflect', rotate: 'rotate', translate: 'translate', dilate: 'dilate', circle_radius: 'sphere_radius',
+    vector: 'vector', tangent: 'tangent_plane', perpendicular_bisector: 'bisector_plane', angle_bisector: 'angle_bisector', reflect: 'reflect', rotate: 'rotate', translate: 'translate', dilate: 'dilate', circle_radius: 'sphere_radius',
     measure_distance: 'measure_distance', angle: 'measure_angle', measure_length: 'measure_length', measure_perimeter: 'measure_perimeter', measure_area: 'measure_area', measure_volume: 'measure_volume', measure_radius: 'measure_radius',
   };
 

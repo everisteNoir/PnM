@@ -95,6 +95,20 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
                 .ok()?,
             ends: None,
         }),
+        ObjectKind::LimitingParallel {
+            through,
+            reference,
+            index: which,
+        } => {
+            let reference = hcurve(index, *reference, positions)?;
+            let [first, second] = disk(positions, through)?
+                .limiting_parallels(reference.geodesic)
+                .ok()?;
+            Some(HCurve {
+                geodesic: if *which == 0 { first } else { second },
+                ends: None,
+            })
+        }
         ObjectKind::TangentAt { point: p } => {
             let ObjectKind::PointOn { curve, .. } = &index.get(p)?.kind else {
                 return None;
@@ -437,6 +451,7 @@ impl Construction {
                     | ObjectKind::Line { .. }
                     | ObjectKind::Segment { .. }
                     | ObjectKind::Midpoint { .. }
+                    | ObjectKind::Center { .. }
                     | ObjectKind::Intersection { .. }
                     | ObjectKind::Ray { .. }
                     | ObjectKind::Perpendicular { .. }
@@ -454,6 +469,7 @@ impl Construction {
                     | ObjectKind::Translate { .. }
                     | ObjectKind::PointOn { .. }
                     | ObjectKind::Tangent { .. }
+                    | ObjectKind::LimitingParallel { .. }
                     | ObjectKind::TangentAt { .. }
                     | ObjectKind::Arc { .. }
                     | ObjectKind::Sector { .. }
@@ -502,6 +518,9 @@ impl Construction {
             let position = match &object.kind {
                 ObjectKind::Point { position } => Some(*position),
                 // A midpoint needs both ends inside: an ideal end makes the segment infinite.
+                ObjectKind::Center { of } => {
+                    hcircle(&index, *of, &positions).map(|c| c.center().position())
+                }
                 ObjectKind::Midpoint { a, b } => match (disk(&positions, a), disk(&positions, b)) {
                     (Some(a), Some(b)) => Some(a.midpoint(b).position()),
                     _ => None,
@@ -584,6 +603,7 @@ impl Construction {
                 | ObjectKind::PerpendicularBisector { .. }
                 | ObjectKind::AngleBisector { .. }
                 | ObjectKind::Tangent { .. }
+                | ObjectKind::LimitingParallel { .. }
                 | ObjectKind::TangentAt { .. }
                 | ObjectKind::Arc { .. }
                 | ObjectKind::Sector { .. }
@@ -608,6 +628,7 @@ impl Construction {
             | ObjectKind::PerpendicularBisector { .. }
             | ObjectKind::AngleBisector { .. }
             | ObjectKind::Tangent { .. }
+            | ObjectKind::LimitingParallel { .. }
             | ObjectKind::TangentAt { .. } => hcurve(&index, id, &positions).is_some(),
             ObjectKind::Arc { .. } | ObjectKind::Sector { .. } | ObjectKind::Semicircle { .. } => {
                 harc(&object.kind, &positions).is_some()
@@ -727,6 +748,7 @@ impl Construction {
                     | ObjectKind::PerpendicularBisector { .. }
                     | ObjectKind::AngleBisector { .. }
                     | ObjectKind::Tangent { .. }
+                    | ObjectKind::LimitingParallel { .. }
                     | ObjectKind::TangentAt { .. }
             ) {
                 continue;
@@ -1024,6 +1046,40 @@ mod tests {
         let foot = c.add_intersection(line, perp, 0).unwrap();
         let angle = c.hyperbolic_angle(a, foot, p).unwrap();
         assert!((angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn limiting_parallels_pass_through_the_point_and_never_meet_the_line() {
+        let (mut c, a, b, p, _) = doc();
+        let line = c.add_line(a, b).unwrap();
+        let first = c.add_limiting_parallel(p, line, 0).unwrap();
+        let second = c.add_limiting_parallel(p, line, 1).unwrap();
+        // Both pass through p, differ from each other, and meet the line at no point of the plane.
+        let positions = c.hyperbolic_positions();
+        let index: Index = c.objects.iter().map(|o| (o.id, o)).collect();
+        let (g0, g1) = (
+            hcurve(&index, first, &positions).unwrap().geodesic,
+            hcurve(&index, second, &positions).unwrap().geodesic,
+        );
+        assert!(g0.contains(positions[&p]) && g1.contains(positions[&p]));
+        assert!((g0.ideal_endpoints()[0] - g1.ideal_endpoints()[0]).length() > 1e-6);
+        assert!(c.add_intersection(line, first, 0).is_err());
+        assert!(c.add_intersection(line, second, 0).is_err());
+        // A point on the line has no parallel to it, an index above 1 is refused, and the kind
+        // does not exist in the Euclidean plane.
+        assert!(c.add_limiting_parallel(a, line, 0).is_err());
+        assert!(c.add_limiting_parallel(p, line, 2).is_err());
+        let mut plane = Construction::new();
+        let (u, v, w) = (
+            plane.add_point(Vec2::new(0.0, 0.0)).unwrap(),
+            plane.add_point(Vec2::new(1.0, 0.0)).unwrap(),
+            plane.add_point(Vec2::new(0.0, 1.0)).unwrap(),
+        );
+        let l = plane.add_line(u, v).unwrap();
+        assert!(plane.add_limiting_parallel(w, l, 0).is_err());
+        // Saved and loaded again.
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
     }
 
     #[test]

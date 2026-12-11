@@ -104,6 +104,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 Some(cmd("Circle", ins(&[*center, *through]), "conic"))
             }
             ObjectKind::Midpoint { a, b } => Some(cmd("Midpoint", ins(&[*a, *b]), "point")),
+            ObjectKind::Center { of } => Some(cmd("Center", ins(&[*of]), "point")),
             ObjectKind::Perpendicular { through, reference } => Some(cmd(
                 "PerpendicularLine",
                 ins(&[*through, *reference]),
@@ -211,6 +212,8 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 }
             }
             ObjectKind::TangentAt { .. }
+            | ObjectKind::Offset { .. }
+            | ObjectKind::LimitingParallel { .. }
             | ObjectKind::CircleCompass { .. }
             | ObjectKind::ConicMatrix { .. }
             | ObjectKind::Translate { .. }

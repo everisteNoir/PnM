@@ -16,8 +16,8 @@ export interface Group { key: string; title: string; rows: Row[]; }
 
 const CATEGORIES: { title: string; kinds: string[] }[] = [
   { title: 'Points', kinds: ['point'] },
-  { title: 'Constructed points', kinds: ['midpoint', 'intersection', 'point_on', 'reflect', 'rotate', 'translate', 'dilate'] },
-  { title: 'Lines', kinds: ['line', 'segment', 'ray', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at'] },
+  { title: 'Constructed points', kinds: ['midpoint', 'center', 'offset', 'intersection', 'point_on', 'reflect', 'rotate', 'translate', 'dilate'] },
+  { title: 'Lines', kinds: ['line', 'segment', 'ray', 'perpendicular', 'parallel', 'limiting_parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at'] },
   { title: 'Circles & arcs', kinds: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle'] },
   { title: 'Conics', kinds: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_matrix'] },
   { title: 'Polygons', kinds: ['polygon'] },

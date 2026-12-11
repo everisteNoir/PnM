@@ -723,6 +723,13 @@ impl<'x> Run<'x> {
                     .map_err(geo)?,
                 n => return Err(format!("Circle with {n} arguments is not supported")),
             },
+            "Center" if inputs.len() == 1 => {
+                let id = self.construction.add_center(ids[0]).map_err(geo)?;
+                let expected = self.stored_position(outputs, elements, 0);
+                self.accept(first, id, element);
+                self.check_position(first, id, expected);
+                return Ok(());
+            }
             "Midpoint" | "Center" if inputs.len() == 2 => {
                 let id = self
                     .construction

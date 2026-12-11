@@ -40,7 +40,7 @@ export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.f
  * the engine has its construction and tests for it, so a geometry's dock grows exactly as the engine does.
  */
 const HYPERBOLIC_TOOLS = [
-  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular',
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'limiting_parallel', 'center', 'angle_size',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'rotate', 'translate',
   'vector', 'compass', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at',
   'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
@@ -52,7 +52,10 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
   spherical: new Set(),
   projective: new Set(),
 };
+/** Tools that exist in one geometry only; the others do not offer them. */
+const ONLY_IN: Record<string, GeometryId> = { limiting_parallel: 'hyperbolic' };
 export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
+  if (ONLY_IN[tool] && ONLY_IN[tool] !== geometryOf(geometry).id) return false;
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];
   return tools === null || tools.has(tool);
 };

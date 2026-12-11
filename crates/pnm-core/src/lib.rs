@@ -198,6 +198,17 @@ pub enum ObjectKind {
         through: ObjectId,
         reference: ObjectId,
     },
+    /// The centre of a circle, ellipse or hyperbola.
+    Center {
+        of: ObjectId,
+    },
+    /// The point `length` away from `from`, in the direction `degrees` anticlockwise from the x axis
+    /// (a segment of given length ends there). Euclidean only.
+    Offset {
+        from: ObjectId,
+        length: f64,
+        degrees: f64,
+    },
     /// Derived point halfway between two points.
     Midpoint {
         a: ObjectId,
@@ -330,6 +341,13 @@ pub enum ObjectKind {
         circle: ObjectId,
         index: u8,
     },
+    /// Hyperbolic only: one of the two lines through `through` that approach the ends of the straight
+    /// `reference` without meeting it (`index` 0 or 1).
+    LimitingParallel {
+        through: ObjectId,
+        reference: ObjectId,
+        index: u8,
+    },
     /// Closed polygon through at least three points, in order.
     Polygon {
         vertices: Vec<ObjectId>,
@@ -373,6 +391,8 @@ impl ObjectKind {
             Self::Circle { center, through } => vec![*center, *through],
             Self::Ray { start, through } => vec![*start, *through],
             Self::Midpoint { a, b } => vec![*a, *b],
+            Self::Center { of } => vec![*of],
+            Self::Offset { from, .. } => vec![*from],
             Self::Perpendicular { through, reference } | Self::Parallel { through, reference } => {
                 vec![*through, *reference]
             }
@@ -401,6 +421,9 @@ impl ObjectKind {
             Self::CircleRadius { center, .. } => vec![*center],
             Self::CircleCompass { center, a, b } => vec![*center, *a, *b],
             Self::Tangent { point, circle, .. } => vec![*point, *circle],
+            Self::LimitingParallel {
+                through, reference, ..
+            } => vec![*through, *reference],
             Self::Reflect { point, mirror } => vec![*point, *mirror],
             Self::Rotate { point, center, .. } | Self::Dilate { point, center, .. } => {
                 vec![*point, *center]
@@ -428,6 +451,7 @@ impl ObjectKind {
                 | Self::AngleBisector { .. }
                 | Self::Tangent { .. }
                 | Self::TangentAt { .. }
+                | Self::LimitingParallel { .. }
         )
     }
 
@@ -460,6 +484,8 @@ impl ObjectKind {
             self,
             Self::Point { .. }
                 | Self::Midpoint { .. }
+                | Self::Center { .. }
+                | Self::Offset { .. }
                 | Self::Intersection { .. }
                 | Self::Reflect { .. }
                 | Self::Rotate { .. }
@@ -935,6 +961,37 @@ impl Construction {
     ) -> Result<ObjectId, GeometryError> {
         self.add_derived_line(through, reference, |through, reference| {
             ObjectKind::Parallel { through, reference }
+        })
+    }
+
+    /// The centre of a circle, ellipse or hyperbola.
+    pub fn add_center(&mut self, of: ObjectId) -> Result<ObjectId, GeometryError> {
+        let kind = &self.get(of).ok_or(GeometryError::UnknownObject(of))?.kind;
+        let central =
+            kind.is_circle() || (kind.is_conic() && !matches!(kind, ObjectKind::Parabola { .. }));
+        if !central {
+            return Err(GeometryError::ExpectedCurve(of));
+        }
+        self.push_derived_point(ObjectKind::Center { of })
+    }
+
+    /// A point at distance `length` from `from` in direction `degrees` (anticlockwise from the x axis).
+    pub fn add_offset(
+        &mut self,
+        from: ObjectId,
+        length: f64,
+        degrees: f64,
+    ) -> Result<ObjectId, GeometryError> {
+        if self.is_hyperbolic() {
+            return Err(GeometryError::InvalidProject(
+                "a point at a given distance is not supported in hyperbolic geometry".into(),
+            ));
+        }
+        self.defined_point(from)?;
+        self.push_derived_point(ObjectKind::Offset {
+            from,
+            length,
+            degrees,
         })
     }
 
@@ -1867,6 +1924,37 @@ impl Construction {
         }
     }
 
+    /// Hyperbolic only: the limiting parallel (`index` 0 or 1) to a straight object through a point.
+    pub fn add_limiting_parallel(
+        &mut self,
+        through: ObjectId,
+        reference: ObjectId,
+        index: u8,
+    ) -> Result<ObjectId, GeometryError> {
+        if index > 1 {
+            return Err(GeometryError::InvalidIntersectionIndex);
+        }
+        if !self.is_hyperbolic() {
+            return Err(GeometryError::InvalidProject(
+                "limiting parallels exist only in hyperbolic geometry".into(),
+            ));
+        }
+        let id = self.add_derived_line(through, reference, |through, reference| {
+            ObjectKind::LimitingParallel {
+                through,
+                reference,
+                index,
+            }
+        })?;
+        if self.hyperbolic_curve_defined(id) {
+            Ok(id)
+        } else {
+            self.objects.pop();
+            self.next_id -= 1;
+            Err(GeometryError::DegenerateDefinition)
+        }
+    }
+
     /// Sets or clears an object's style. A default (empty) style is stored as none.
     pub fn set_style(&mut self, id: ObjectId, style: Option<Style>) -> Result<(), GeometryError> {
         let style = style.filter(|style| !style.is_default());
@@ -2291,6 +2379,21 @@ impl Construction {
                     (Some(a), Some(b)) => Some((*a + *b) * 0.5),
                     _ => None,
                 },
+                ObjectKind::Offset {
+                    from,
+                    length,
+                    degrees,
+                } => positions.get(from).map(|p| {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    *p + Vec2::new(cos, sin) * *length
+                }),
+                ObjectKind::Center { of } => match curve_of(&index, *of, &positions) {
+                    Some(Curve::Circle { center, .. }) => Some(center),
+                    Some(Curve::Conic(c)) if !matches!(c.kind, conic::ConicKind::Parabola) => {
+                        Some(c.center)
+                    }
+                    _ => None,
+                },
                 ObjectKind::Intersection {
                     first,
                     second,
@@ -2484,6 +2587,7 @@ impl Construction {
                     (
                         ObjectKind::Perpendicular { .. }
                         | ObjectKind::Parallel { .. }
+                        | ObjectKind::LimitingParallel { .. }
                         | ObjectKind::Reflect { .. },
                         1,
                     ) if !kind.is_straight() => {
@@ -2492,10 +2596,15 @@ impl Construction {
                     (
                         ObjectKind::Intersection { .. }
                         | ObjectKind::Perpendicular { .. }
-                        | ObjectKind::Parallel { .. },
+                        | ObjectKind::Parallel { .. }
+                        | ObjectKind::LimitingParallel { .. },
                         _,
                     )
                     | (ObjectKind::Reflect { .. }, 1) => {}
+                    (ObjectKind::Center { .. }, _) if !(kind.is_circle() || kind.is_conic()) => {
+                        return Err(GeometryError::ExpectedCurve(dependency));
+                    }
+                    (ObjectKind::Center { .. }, _) => {}
                     (ObjectKind::Locus { .. }, 0) if !kind.is_point() => {
                         return Err(GeometryError::ExpectedPoint(dependency));
                     }
@@ -2629,10 +2738,32 @@ impl Construction {
                         return Err(GeometryError::InvalidCoordinate);
                     }
                 }
-                ObjectKind::Parabola { .. } | ObjectKind::TangentAt { .. } => {}
+                ObjectKind::Parabola { .. }
+                | ObjectKind::TangentAt { .. }
+                | ObjectKind::Center { .. } => {}
+                ObjectKind::Offset {
+                    length, degrees, ..
+                } => {
+                    if !(length.is_finite() && degrees.is_finite())
+                        || length.abs() > MAX_ABS_COORDINATE
+                        || degrees.abs() > MAX_ABS_COORDINATE
+                    {
+                        return Err(GeometryError::InvalidCoordinate);
+                    }
+                }
                 ObjectKind::Tangent { index, .. } => {
                     if *index > 1 {
                         return Err(GeometryError::InvalidIntersectionIndex);
+                    }
+                }
+                ObjectKind::LimitingParallel { index, .. } => {
+                    if *index > 1 {
+                        return Err(GeometryError::InvalidIntersectionIndex);
+                    }
+                    if !self.is_hyperbolic() {
+                        return Err(GeometryError::InvalidProject(
+                            "limiting parallels exist only in hyperbolic geometry".into(),
+                        ));
                     }
                 }
                 ObjectKind::CircleRadius { radius, .. } => {
@@ -2808,6 +2939,7 @@ impl Construction {
                         | ObjectKind::CircleCompass { .. }
                         | ObjectKind::Tangent { .. }
                         | ObjectKind::TangentAt { .. }
+                        | ObjectKind::LimitingParallel { .. }
                         | ObjectKind::Ellipse { .. }
                         | ObjectKind::Hyperbola { .. }
                         | ObjectKind::Parabola { .. }
@@ -3307,6 +3439,48 @@ fn rotate(direction: Vec2, quarter_turns: u32) -> Option<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_centre_follows_its_circle_or_conic_and_an_offset_its_point() {
+        let mut c = Construction::new();
+        let o = c.add_point(Vec2::new(1.0, 2.0)).unwrap();
+        let q = c.add_point(Vec2::new(4.0, 6.0)).unwrap();
+        let circle = c.add_circle(o, q).unwrap();
+        let centre = c.add_center(circle).unwrap();
+        assert_eq!(c.positions()[&centre], Vec2::new(1.0, 2.0));
+        c.move_point(o, Vec2::new(-2.0, 0.5)).unwrap();
+        assert_eq!(c.positions()[&centre], Vec2::new(-2.0, 0.5));
+        // An ellipse is centred between its foci; a parabola and a line have no centre.
+        let (f1, f2, t) = (
+            c.add_point(Vec2::new(-3.0, 0.0)).unwrap(),
+            c.add_point(Vec2::new(3.0, 0.0)).unwrap(),
+            c.add_point(Vec2::new(0.0, 4.0)).unwrap(),
+        );
+        let ellipse = c.add_ellipse(f1, f2, t).unwrap();
+        let middle = c.add_center(ellipse).unwrap();
+        assert!((c.positions()[&middle] - Vec2::new(0.0, 0.0)).length() < 1e-9);
+        let line = c.add_line(f1, f2).unwrap();
+        assert!(c.add_center(line).is_err());
+        let parabola = c.add_parabola(t, line).unwrap();
+        assert!(c.add_center(parabola).is_err());
+        // A point at distance 5 and 30 degrees from f1 comes back after saving.
+        let far = c.add_offset(f1, 5.0, 30.0).unwrap();
+        let p = c.positions()[&far];
+        assert!((p - Vec2::new(-3.0 + 5.0 * 0.866_025_403_784_438_6, 2.5)).length() < 1e-9);
+        c.add_segment(f1, far).unwrap();
+        assert!(c.add_offset(f1, f64::NAN, 0.0).is_err());
+        assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
+        // Hyperbolic: the centre of a circle is its hyperbolic centre; offsets are refused.
+        let mut h = Construction::new_hyperbolic();
+        let (m, n) = (
+            h.add_point(Vec2::new(0.2, 0.1)).unwrap(),
+            h.add_point(Vec2::new(0.5, 0.3)).unwrap(),
+        );
+        let ring = h.add_circle(m, n).unwrap();
+        let hc = h.add_center(ring).unwrap();
+        assert!((h.positions()[&hc] - Vec2::new(0.2, 0.1)).length() < 1e-9);
+        assert!(h.add_offset(m, 0.1, 0.0).is_err());
+    }
 
     #[test]
     fn a_regular_polygon_has_equal_sides_and_follows_its_first_side() {

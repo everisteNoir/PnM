@@ -41,12 +41,16 @@
     { id: 'select', label: 'Move', shortcut: 'V' },
     { id: 'point', label: 'Point', shortcut: 'P' },
     { id: 'midpoint', label: 'Midpoint', shortcut: 'M' },
+    { id: 'center', label: 'Centre of a circle or conic', shortcut: '' },
+    { id: 'segment_length', label: 'Segment with given length', shortcut: '' },
+    { id: 'angle_size', label: 'Angle with given size', shortcut: '' },
     { id: 'intersection', label: 'Intersect', shortcut: 'X' },
     { id: 'line', label: 'Line', shortcut: 'L' },
     { id: 'segment', label: 'Segment', shortcut: 'S' },
     { id: 'ray', label: 'Ray', shortcut: 'R' },
     { id: 'perpendicular', label: 'Perpendicular', shortcut: 'N' },
     { id: 'parallel', label: 'Parallel', shortcut: 'A' },
+    { id: 'limiting_parallel', label: 'Limiting parallels', shortcut: '' },
     { id: 'circle', label: 'Circle', shortcut: 'C' },
     { id: 'circle_three', label: 'Circle through 3 points', shortcut: 'K' },
     { id: 'perpendicular_bisector', label: 'Perpendicular bisector', shortcut: 'B' },
@@ -102,18 +106,18 @@
   ];
   /** Tools that exist only in the 3D view, and the 2D tools that have a 3D behaviour. */
   const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'measure_volume'];
-  const IN_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'perpendicular', 'parallel', 'circle', 'circle_three', 'polygon', 'function', 'perpendicular_bisector', 'angle_bisector', 'angle', 'reflect', 'rotate', 'translate', 'dilate', 'circle_radius', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', ...SPACE_ONLY]);
+  const IN_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'perpendicular', 'parallel', 'circle', 'circle_three', 'polygon', 'function', 'vector', 'tangent', 'perpendicular_bisector', 'angle_bisector', 'angle', 'reflect', 'rotate', 'translate', 'dilate', 'circle_radius', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', ...SPACE_ONLY]);
   const LABELS_3D: Record<string, string> = {
     intersection: 'Intersect (line, plane, sphere)', perpendicular: 'Line perpendicular to a plane', parallel: 'Line parallel to a line',
-    perpendicular_bisector: 'Bisector plane of a segment', angle_bisector: 'Angle bisector (line)', angle: 'Angle between three points', reflect: 'Reflect in plane', rotate: 'Rotate about a line', circle_radius: 'Sphere with radius',
+    vector: 'Vector', tangent: 'Tangent plane to a sphere', perpendicular_bisector: 'Bisector plane of a segment', angle_bisector: 'Angle bisector (line)', angle: 'Angle between three points', reflect: 'Reflect in plane', rotate: 'Rotate about a line', circle_radius: 'Sphere with radius',
     circle: 'Sphere (centre, point)', circle_three: 'Circle through 3 points', polygon: 'Polygon', select: 'Select / move point',
   };
   // GeoGebra-style families: one dock button per family, the others live in its flyout.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
-    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'intersection'] },
-    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray', 'vector'] },
-    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_lines'] },
+    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'intersection'] },
+    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'vector'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_size', 'angle_lines'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon'] },
@@ -550,6 +554,10 @@
     compass: { picks: ['point', 'point', 'point'], prompts: ['Choose two points that give the radius', 'choose the second point', 'choose the centre of the circle'], noun: 'circle', build: (e, i) => e.add_compass(i[2], i[0], i[1]) },
     regular_polygon: { picks: ['point', 'point'], prompts: ['Choose the first corner of the polygon', 'choose the next corner (the polygon turns anticlockwise)'], noun: 'regular polygon', param: 'sides', build: (e, i, p) => e.add_regular_polygon(i[0], i[1], Math.round(p)) },
     circle_radius: { picks: ['point'], prompts: ['Choose the centre'], noun: 'circle', param: 'radius', build: (e, i, p) => e.add_circle_radius(i[0], p) },
+    center: { picks: ['curve'], prompts: ['Choose a circle, ellipse or hyperbola'], noun: 'centre', build: (e, i) => e.add_center(i[0]) },
+    segment_length: { picks: ['point'], prompts: ['Choose the start of the segment'], noun: 'segment', param: 'distance', build: (e, i, p) => { const end = e.add_offset(i[0], p, 0); return e.add_segment(i[0], end); } },
+    angle_size: { picks: ['point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex'], noun: 'angle', param: 'angle', build: (e, i, p) => { const side = e.add_rotation(i[0], i[1], p); return e.add_angle(i[0], i[1], side); } },
+    limiting_parallel: { picks: ['point', 'curve'], prompts: ['Choose a point off the line', 'choose the line, segment or ray'], noun: 'limiting parallels', build: (e, i) => { const first = e.add_limiting_parallel(i[0], i[1], 0); try { return e.add_limiting_parallel(i[0], i[1], 1); } catch { return first; } } },
     tangent: { picks: ['point', 'curve'], prompts: ['Choose a point outside a circle', 'choose the circle'], noun: 'tangent', build: (e, i) => { const first = e.add_tangent(i[0], i[1], 0); try { return e.add_tangent(i[0], i[1], 1); } catch { return first; } } },
     constrain_fixed: { picks: ['point'], prompts: ['Choose a free point to pin where it is'], noun: 'constraint', constraint: 'fixed', build: () => -1 },
     constrain_horizontal: { picks: ['point', 'point'], prompts: ['Choose two free points', 'choose the second point'], noun: 'constraint', constraint: 'horizontal', build: () => -1 },
@@ -2142,12 +2150,15 @@
     switch (object.kind.type) {
       case 'point': return `Point P${object.id}`;
       case 'midpoint': return `Midpoint P${object.id}`;
+      case 'center': return `Centre P${object.id}`;
+      case 'offset': return `Point P${object.id}`;
       case 'intersection': return `Intersection P${object.id}`;
       case 'line': return `Line ${object.id}`;
       case 'segment': return `Segment ${object.id}`;
       case 'ray': return `Ray ${object.id}`;
       case 'perpendicular': return `Perpendicular ${object.id}`;
       case 'parallel': return `Parallel ${object.id}`;
+      case 'limiting_parallel': return `Limiting parallel ${object.id}`;
       case 'perpendicular_bisector': return `Perpendicular bisector ${object.id}`;
       case 'angle_bisector': return `Angle bisector ${object.id}`;
       case 'circle_through_three': return `Circle ${object.id}`;
@@ -2182,12 +2193,15 @@
     switch (object.kind.type) {
       case 'point': return '•';
       case 'midpoint': return '◦';
+      case 'center': return '◦';
+      case 'offset': return '◦';
       case 'intersection': return '×';
       case 'line': return '／';
       case 'segment': return '⎯';
       case 'ray': return '↗';
       case 'perpendicular': return '⊥';
       case 'parallel': return '∥';
+      case 'limiting_parallel': return '∥';
       case 'perpendicular_bisector': return '⊥';
       case 'angle_bisector': return '∠';
       case 'polygon': return '▱';
@@ -2203,12 +2217,15 @@
         return `x ${x.toFixed(3)} · y ${y.toFixed(3)}`;
       }
       case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
+      case 'center': return `Centre of #${object.kind.data.of}`;
+      case 'offset': return `${object.kind.data.length} from P${object.kind.data.from} at ${object.kind.data.degrees}°`;
       case 'intersection': return `Intersection of #${object.kind.data.first} and #${object.kind.data.second}`;
       case 'line': return `Through P${object.kind.data.start} and P${object.kind.data.end}`;
       case 'segment': return `From P${object.kind.data.start} to P${object.kind.data.end}`;
       case 'ray': return `From P${object.kind.data.start} through P${object.kind.data.through}`;
       case 'perpendicular': return `Through P${object.kind.data.through}, perpendicular to #${object.kind.data.reference}`;
       case 'parallel': return `Through P${object.kind.data.through}, parallel to #${object.kind.data.reference}`;
+      case 'limiting_parallel': return `Through P${object.kind.data.through}, limiting parallel to #${object.kind.data.reference}`;
       case 'perpendicular_bisector': return `Bisects P${object.kind.data.a}–P${object.kind.data.b}`;
       case 'angle_bisector': return `Angle P${object.kind.data.a} P${object.kind.data.vertex} P${object.kind.data.b}`;
       case 'circle_through_three': return `Through P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c}`;
