@@ -26,7 +26,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 
 - Independent Rust `pnm-core` geometry engine, `pnm-import` file adapters and `pnm-wasm` browser bridge.
 - Svelte 5 + TypeScript + Vite web application drawn on Canvas 2D, over a calm starry background.
-- **2D constructions:** points, lines, segments, rays, vectors, circles (centre and point, three points, compass, radius), arcs, sectors, semicircles, polygons, midpoints, intersections, perpendicular and parallel lines, bisectors, tangents, angles, reflections, rotations, translations and dilations.
+- **2D constructions:** points, lines, segments, rays, vectors, circles (centre and point, three points, compass, radius), arcs, sectors, semicircles, polygons, midpoints, intersections, perpendicular and parallel lines, bisectors, tangents, angles, reflections, rotations, translations and dilations, plus measurements (distance, length, perimeter, area, radius, slope).
 - **Conics:** ellipse, hyperbola (both branches), parabola, conic through five points or from its equation, tangent at a point, conic–conic and conic–circle intersections.
 - **Loci and envelopes** that follow the construction live as you drag.
 - **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (parameters).

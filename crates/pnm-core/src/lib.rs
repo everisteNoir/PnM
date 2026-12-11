@@ -10,6 +10,7 @@ pub mod geometry;
 mod hconstruct;
 pub mod history;
 pub mod hyperbolic;
+pub mod measure;
 pub mod metadata;
 pub mod pdf_font;
 pub mod projective;
@@ -356,6 +357,11 @@ pub enum ObjectKind {
         center: ObjectId,
         factor: f64,
     },
+    /// A measured length, area or slope of `targets`; its value is computed on demand.
+    Measure {
+        quantity: measure::Quantity,
+        targets: Vec<ObjectId>,
+    },
 }
 
 impl ObjectKind {
@@ -400,6 +406,7 @@ impl ObjectKind {
                 vec![*point, *center]
             }
             Self::Translate { point, from, to } => vec![*point, *from, *to],
+            Self::Measure { targets, .. } => targets.clone(),
         }
     }
 
@@ -2434,6 +2441,7 @@ impl Construction {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (ObjectKind::Tangent { .. }, 1) => {}
+                    (ObjectKind::Measure { .. }, _) => {}
                     _ if !kind.is_point() => return Err(GeometryError::ExpectedPoint(dependency)),
                     _ => {}
                 }
@@ -2471,6 +2479,9 @@ impl Construction {
                 | ObjectKind::Reflect { .. }
                 | ObjectKind::AngleBisector { .. }
                 | ObjectKind::Translate { .. } => {}
+                ObjectKind::Measure { quantity, targets } => {
+                    self.check_measure(*quantity, targets)?;
+                }
                 ObjectKind::PointOn { parameter, .. } => {
                     if !parameter.is_finite() || parameter.abs() > MAX_ABS_COORDINATE {
                         return Err(GeometryError::InvalidCoordinate);

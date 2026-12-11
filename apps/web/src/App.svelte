@@ -5,8 +5,9 @@
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { GEOMETRIES, geometryOf, curvatureLabel, formatK, type GeometryId } from './lib/geometries';
-  import { drawConstruction, setHyperbolicCurves, readHyperbolicCurves, DISK_DRAG_LIMIT, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { GEOMETRIES, geometryOf, curvatureLabel, formatK, toolAvailable, type GeometryId } from './lib/geometries';
+  import { readMeasurements } from './lib/measure';
+  import { drawConstruction, setHyperbolicCurves, readHyperbolicCurves, setMeasurements, DISK_DRAG_LIMIT, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -69,6 +70,12 @@
     { id: 'vector', label: 'Vector (two points)', shortcut: '' },
     { id: 'angle', label: 'Angle (point, vertex, point)', shortcut: '' },
     { id: 'angle_lines', label: 'Angle between two lines', shortcut: '' },
+    { id: 'measure_distance', label: 'Distance between two points', shortcut: '' },
+    { id: 'measure_length', label: 'Length of a segment, arc or circle', shortcut: '' },
+    { id: 'measure_perimeter', label: 'Perimeter of a polygon', shortcut: '' },
+    { id: 'measure_area', label: 'Area of a polygon, circle or sector', shortcut: '' },
+    { id: 'measure_radius', label: 'Radius of a circle', shortcut: '' },
+    { id: 'measure_slope', label: 'Slope of a line', shortcut: '' },
     { id: 'locus', label: 'Locus (traced point, moving point)', shortcut: 'O' },
     { id: 'envelope', label: 'Envelope (line or circle, moving point)', shortcut: '' },
     { id: 'constrain_on_conic', label: 'Point on conic through five points', shortcut: '' },
@@ -106,18 +113,17 @@
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
+    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'rotate', 'translate', 'dilate'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
   ];
-  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal' };
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
   let menuOpen = false;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
   /** The dock for the current view: 3D hides what has no 3D behaviour, 2D hides the solids. */
-  /** The tools that have a hyperbolic meaning; the rest are hidden in a hyperbolic document. */
-  const IN_HYPERBOLIC = new Set<DockItem>(['select', 'point', 'line', 'segment', 'midpoint', 'intersection', 'perpendicular']);
   $: family = (snapshot.geometry?.family ?? 'euclidean') as string;
   $: hyper = family === 'hyperbolic';
   $: geometry = geometryOf(family);
@@ -125,7 +131,7 @@
   $: documentK = snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
   $: curvatureText = curvatureLabel(geometry, documentK);
   $: groups = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper ? IN_HYPERBOLIC.has(id) : mode === '3d' ? IN_3D.has(id) : !SPACE_ONLY.includes(id))) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (!toolAvailable(family, id) ? false : mode === '3d' ? IN_3D.has(id) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
@@ -535,6 +541,12 @@
     locus: { picks: ['point', 'point'], prompts: ['Choose the point that leaves the trace', 'choose the point that moves along a curve'], noun: 'locus', build: (e, i) => e.add_locus(i[0], i[1]) },
     envelope: { picks: ['curve', 'point'], prompts: ['Choose the line or circle that sweeps', 'choose the point that moves along a curve'], noun: 'envelope', build: (e, i) => e.add_envelope(i[0], i[1]) },
     tangent_at: { picks: ['point'], prompts: ['Choose a point that lies on a conic or circle'], noun: 'tangent', build: (e, i) => e.add_tangent_at(i[0]) },
+    measure_distance: { picks: ['point', 'point'], prompts: ['Choose two points', 'choose the second point'], noun: 'measurement', build: (e, i) => e.add_measure('distance', i) },
+    measure_length: { picks: ['curve'], prompts: ['Choose a segment, an arc or a circle'], noun: 'measurement', build: (e, i) => e.add_measure('length', i) },
+    measure_perimeter: { picks: ['curve'], prompts: ['Choose a polygon'], noun: 'measurement', build: (e, i) => e.add_measure('perimeter', i) },
+    measure_area: { picks: ['curve'], prompts: ['Choose a polygon, a circle or a sector'], noun: 'measurement', build: (e, i) => e.add_measure('area', i) },
+    measure_radius: { picks: ['curve'], prompts: ['Choose a circle'], noun: 'measurement', build: (e, i) => e.add_measure('radius', i) },
+    measure_slope: { picks: ['curve'], prompts: ['Choose a line, a segment or a ray'], noun: 'measurement', build: (e, i) => e.add_measure('slope', i) },
     constrain_on_conic: { picks: ['point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the conic', 'first of the five points', 'second', 'third', 'fourth', 'fifth'], noun: 'constraint', constraint: 'on_conic5', build: () => -1 },
     constrain_on_ellipse: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the ellipse', 'first focus', 'second focus', 'a point the ellipse passes through'], noun: 'constraint', constraint: 'on_ellipse', build: () => -1 },
     constrain_on_hyperbola: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the hyperbola', 'first focus', 'second focus', 'a point the hyperbola passes through'], noun: 'constraint', constraint: 'on_hyperbola', build: () => -1 },
@@ -648,13 +660,6 @@
 
   const DISK_HINT = 'Click inside the disk — the boundary circle is not part of the hyperbolic plane';
   const outsideDisk = (world: Vec2) => hyper && Math.hypot(world.x, world.y) >= DISK_DRAG_LIMIT;
-
-  /** ` · hyperbolic length 1.234` for a selected segment of a hyperbolic document. */
-  function hyperbolicLength(object: GeometryObject): string {
-    if (!engine || !hyper || object.kind.type !== 'segment') return '';
-    const d = engine.hyperbolic_distance(object.kind.data.start, object.kind.data.end);
-    return Number.isFinite(d) ? ` · hyperbolic length ${d.toFixed(4)}` : '';
-  }
 
   // --- Geometry (curvature) ---
   let curvatureOpen = false;
@@ -989,7 +994,7 @@
         refresh();
         pulseAt({ x, y });
       }
-      if (target === null) { status = 'Click a line, segment or ray'; return; }
+      if (target === null) { status = spec.noun === 'measurement' ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'Click a line, segment or ray'; return; }
       if (picked.includes(target)) { status = 'Choose a different object'; return; }
       picked = [...picked, target];
       selectedId = target;
@@ -1034,6 +1039,7 @@
     }
   }
 
+  let mcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
   let hcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
 
   function redraw(): void {
@@ -1054,6 +1060,11 @@
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       hcCache = { snapshot, positions, zoom: view.zoom };
       setHyperbolicCurves(readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)));
+    }
+    if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
+      // Values change only with the construction; panning, zooming and hovering reuse them.
+      mcCache = { snapshot, positions, zoom: view.zoom };
+      setMeasurements(snapshot.objects.some((o) => o.kind.type === 'measure') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map());
     }
     setCircleGeometries(circles);
     setArcGeometries(arcs);
@@ -1275,7 +1286,8 @@
 
   function dockClick(group: { id: string; tools: DockItem[] }): void {
     if (longPressed) { longPressed = false; return; }
-    const current = groupTool[group.id];
+    // The tool the button shows, which is not the remembered one when this view or geometry does not offer it.
+    const current = shownTool(group, groupTool);
     if (isActive(current) && group.tools.length > 1) openGroup = openGroup === group.id ? null : group.id;
     else activate(current);
   }
@@ -1374,7 +1386,7 @@
       } else if (hitObject) {
         selectedId = hit;
         draggingId = null;
-        status = isPointObject(hitObject) ? `Point #${hit} is derived and moves with its parents` : `Selected ${objectTitle(hitObject)}${hyperbolicLength(hitObject)}`;
+        status = isPointObject(hitObject) ? `Point #${hit} is derived and moves with its parents` : `Selected ${objectTitle(hitObject)}`;
       } else {
         selectedId = null;
         draggingId = null;
@@ -2109,6 +2121,7 @@
       case 'parabola': return `Parabola ${object.id}`;
       case 'tangent_at': return `Tangent ${object.id}`;
       case 'angle': case 'line_angle': return `Angle ${object.id}`;
+      case 'measure': return `Measurement ${object.id}`;
       case 'locus': return `Locus ${object.id}`;
       case 'envelope': return `Envelope ${object.id}`;
       case 'conic_five': case 'conic_matrix': return `Conic ${object.id}`;
@@ -2166,6 +2179,7 @@
       case 'tangent_at': return `At P${object.kind.data.point}`;
       case 'line_angle': return `#${object.kind.data.first}, #${object.kind.data.second}`;
       case 'angle': return `P${object.kind.data.a}, P${object.kind.data.vertex}, P${object.kind.data.b}`;
+      case 'measure': return `${object.kind.data.quantity} of ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
       case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
       case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
       case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;

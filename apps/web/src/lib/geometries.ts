@@ -34,6 +34,23 @@ export const GEOMETRIES: GeometryInfo[] = [
 
 export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.find((g) => g.id === id) ?? GEOMETRIES[0];
 
+/**
+ * Which tools mean something in which geometry. `null` is "all of them" (the Euclidean plane has every
+ * tool; the 2D/3D split is a view matter, handled by the dock). A tool is listed for a geometry only once
+ * the engine has its construction and tests for it, so a geometry's dock grows exactly as the engine does.
+ */
+const HYPERBOLIC_TOOLS = ['select', 'point', 'line', 'segment', 'midpoint', 'intersection', 'perpendicular'];
+export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> = {
+  euclidean: null,
+  hyperbolic: new Set(HYPERBOLIC_TOOLS),
+  spherical: new Set(),
+  projective: new Set(),
+};
+export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
+  const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];
+  return tools === null || tools.has(tool);
+};
+
 /** −1, 0, +1, −0.25 … with a true minus sign. */
 export function formatK(k: number): string {
   const text = Number.isInteger(k) ? String(Math.abs(k)) : String(Math.abs(Number(k.toPrecision(4))));

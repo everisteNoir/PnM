@@ -103,6 +103,21 @@ impl DiskPoint {
         Self(mobius(half, self.0, true))
     }
 
+    /// The point reached by going `along` (hyperbolic distance) from `self` towards `towards`, then
+    /// `side` perpendicular to that geodesic (positive to the left of the direction of travel, negative
+    /// to the right). Points reached with one `side` and increasing `along` trace a hypercycle, the
+    /// curve everywhere `side` away from the geodesic: the hyperbolic "parallel offset".
+    pub fn beside(self, towards: Self, along: f64, side: f64) -> Result<Self, HyperbolicError> {
+        let u = unit(self.to_origin(towards.0)).ok_or(HyperbolicError::Coincident)?;
+        // In the frame that puts `self` at the origin the geodesic is the ray along `u`.
+        let q = u * (along / 2.0).tanh();
+        // Direction of the ray at `q`, seen from `q`: conformal, so a quarter turn of it is the perpendicular.
+        let ahead = u * ((along + 1.0) / 2.0).tanh();
+        let forward = unit(mobius(ahead, q, false)).ok_or(HyperbolicError::Coincident)?;
+        let r = mobius(perp(forward) * (side / 2.0).tanh(), q, true);
+        DiskPoint::new(mobius(r, self.0, true))
+    }
+
     /// The geodesic through two distinct points.
     pub fn geodesic_to(self, other: Self) -> Result<Geodesic, HyperbolicError> {
         geodesic_through(self.0, other.0)
@@ -436,6 +451,30 @@ mod tests {
         let m2 = b.midpoint(a);
         assert!((m.0 - m2.0).length() < 1e-12);
         assert_eq!(a.midpoint(a), a);
+    }
+
+    #[test]
+    fn beside_traces_an_equidistant_curve_at_right_angles() {
+        let a = dp(-0.3, 0.2);
+        let b = dp(0.5, -0.4);
+        let d = a.distance(b);
+        let side = 0.4;
+        for i in 0..=8 {
+            let along = d * f64::from(i) / 8.0;
+            let foot = a.beside(b, along, 0.0).unwrap();
+            let off = a.beside(b, along, side).unwrap();
+            assert!(close(a.distance(foot), along, 1e-9));
+            assert!(close(foot.distance(off), side, 1e-9));
+            // The offset point is straight out of the foot: the angle at the foot with the segment is a right angle.
+            let ahead = a.beside(b, along + 0.01, 0.0).unwrap();
+            let angle = foot.angle(ahead, off).unwrap();
+            assert!(close(angle, std::f64::consts::FRAC_PI_2, 1e-6), "{angle}");
+        }
+        // Opposite sides are on opposite sides, the same distance away.
+        let left = a.beside(b, d / 2.0, side).unwrap();
+        let right = a.beside(b, d / 2.0, -side).unwrap();
+        assert!(close(left.distance(right), 2.0 * side, 1e-9));
+        assert_eq!(a.beside(a, 0.1, 0.1), Err(HyperbolicError::Coincident));
     }
 
     #[test]

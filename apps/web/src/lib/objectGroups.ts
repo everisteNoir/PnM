@@ -23,6 +23,7 @@ const CATEGORIES: { title: string; kinds: string[] }[] = [
   { title: 'Polygons', kinds: ['polygon'] },
   { title: 'Functions & curves', kinds: ['function', 'implicit'] },
   { title: 'Angles', kinds: ['angle', 'line_angle'] },
+  { title: 'Measurements', kinds: ['measure'] },
   { title: 'Loci', kinds: ['locus', 'envelope'] },
 ];
 

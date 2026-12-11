@@ -257,11 +257,40 @@ impl PnmEngine {
         )
     }
 
-    /// Hyperbolic distance between two points, or NaN when either is undefined.
-    pub fn hyperbolic_distance(&self, a: u32, b: u32) -> f64 {
-        self.construction
-            .hyperbolic_distance(pnm_core::ObjectId(a), pnm_core::ObjectId(b))
-            .unwrap_or(f64::NAN)
+    /// A measurement (`distance`, `length`, `perimeter`, `area`, `radius` or `slope`) of the given objects.
+    pub fn add_measure(&mut self, quantity: &str, targets: &[u32]) -> Result<u32, JsValue> {
+        let quantity = pnm_core::measure::Quantity::parse(quantity)
+            .ok_or_else(|| JsValue::from_str("unknown measurement"))?;
+        let ids = targets.iter().copied().map(pnm_core::ObjectId).collect();
+        self.create(|c| c.add_measure(quantity, ids))
+    }
+
+    /// Every measurement as a flat list, per measurement: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1`.
+    /// The value is NaN when currently undefined and `(x, y)` is where its label belongs. `n` is the
+    /// number of points of its dimension line (0 when it has none), followed by the two gauge lines
+    /// that join the ends of the measured segment to it. `pixels_per_unit` is the view scale.
+    pub fn measurements(&self, pixels_per_unit: f64) -> Vec<f64> {
+        let mut flat = Vec::new();
+        for m in self.construction.measurements(pixels_per_unit) {
+            flat.extend([
+                f64::from(m.id.0),
+                m.value.unwrap_or(f64::NAN),
+                m.anchor.x,
+                m.anchor.y,
+            ]);
+            match &m.dimension {
+                None => flat.push(0.0),
+                Some(dimension) => {
+                    for path in std::iter::once(&dimension.line).chain(dimension.feet.iter()) {
+                        flat.push(path.len() as f64);
+                        for p in path {
+                            flat.extend([p.x, p.y]);
+                        }
+                    }
+                }
+            }
+        }
+        flat
     }
 
     /// Start one undoable gesture before a sequence of point-move events.

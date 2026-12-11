@@ -1,5 +1,6 @@
 import { fadeEdges } from './edgeFade';
 import { lowQuality } from './quality';
+import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
 import { isPointObject, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
@@ -14,6 +15,9 @@ export function setArcGeometries(arcs: Map<number, ArcShape>): void { arcShapes 
 /** Outlines of ellipses, hyperbolas and parabolas (world coordinates). */
 let conicShapes: Map<number, Vec2[]> = new Map();
 export function setConicGeometries(conics: Map<number, Vec2[]>): void { conicShapes = conics; }
+/** Current value and label position of every measurement, set by the app before each frame. */
+let measureValues: Map<number, MeasureValue> = new Map();
+export function setMeasurements(values: Map<number, MeasureValue>): void { measureValues = values; }
 /** Geodesics of a hyperbolic document as world-space polylines `[x0, y0, x1, y1, ...]`; null when the document is Euclidean. */
 let hyperbolicShapes: Map<number, Float64Array> | null = null;
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
@@ -468,6 +472,7 @@ export function drawConstruction(
     if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha, extras.indicate?.get(object.id) ?? 0);
   }
   drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
+  drawMeasures(context, construction, width, height, view, lit);
   drawGhosts(context, extras, width, height, view, margin);
   drawShadows(context, extras, width, height, view);
   drawPulses(context, extras.pulses, extras.now, width, height, view);
@@ -580,6 +585,96 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     context.fillText(`${(sweep * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
     context.restore();
   }
+}
+
+/**
+ * A dimension line as in a technical drawing: a faint line standing off the measured segment, a gauge line
+ * from each end of the segment up to it, small arrowheads, and the number written under the line, turned to
+ * run along it. The engine decides the shape, so in a curved space it comes out curved.
+ */
+function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue, quantity: Quantity, at: Vec2, width: number, height: number, view: CanvasView, on: boolean, ink: string): void {
+  const toScreen = (flat: Float64Array): Vec2[] => {
+    const out: Vec2[] = [];
+    for (let i = 0; i < flat.length; i += 2) out.push(screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view));
+    return out;
+  };
+  const { line, feet } = measured.dimension!;
+  const path = toScreen(line);
+  if (path.length < 2) return;
+  context.save();
+  context.lineWidth = 1;
+  context.strokeStyle = `rgba(${ink},${on ? .85 : .4})`;
+  context.beginPath();
+  path.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
+  for (const foot of feet) {
+    const points = toScreen(foot);
+    points.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
+  }
+  context.stroke();
+  // Arrowheads at both ends, pointing outwards along the line.
+  const arrow = (tip: Vec2, from: Vec2) => {
+    const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
+    context.beginPath();
+    context.moveTo(tip.x, tip.y);
+    context.lineTo(tip.x - 7 * Math.cos(angle - .3), tip.y - 7 * Math.sin(angle - .3));
+    context.lineTo(tip.x - 7 * Math.cos(angle + .3), tip.y - 7 * Math.sin(angle + .3));
+    context.closePath();
+    context.fillStyle = `rgba(${ink},${on ? .85 : .5})`;
+    context.fill();
+  };
+  arrow(path[0], path[Math.min(2, path.length - 1)]);
+  arrow(path[path.length - 1], path[Math.max(0, path.length - 3)]);
+  // The number runs along the line near its middle, upright, just below it.
+  const mid = path.length >> 1;
+  const before = path[Math.max(0, mid - 1)], after = path[Math.min(path.length - 1, mid + 1)];
+  let angle = Math.atan2(after.y - before.y, after.x - before.x);
+  if (angle > Math.PI / 2 || angle < -Math.PI / 2) angle += Math.PI;
+  context.translate(at.x, at.y);
+  context.rotate(angle);
+  context.font = '12px system-ui, sans-serif';
+  context.textAlign = 'center';
+  context.textBaseline = 'top';
+  const text = measureNumber(measured.value);
+  context.lineJoin = 'round';
+  context.lineWidth = 3;
+  context.strokeStyle = 'rgba(5,8,14,.75)';
+  context.strokeText(text, 0, 6);
+  context.fillStyle = Number.isFinite(measured.value) ? `rgba(${WHITE},${on ? 1 : .88})` : `rgba(${WHITE},.45)`;
+  context.fillText(text, 0, 6);
+  context.restore();
+}
+
+/** Each visible measurement as a small label at the place the engine chose for it. */
+function drawMeasures(context: CanvasRenderingContext2D, construction: Construction, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+  if (!measureValues.size) return;
+  context.save();
+  context.font = '12px system-ui, sans-serif';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  for (const object of construction.objects) {
+    if (object.hidden || object.kind.type !== 'measure') continue;
+    const measured = measureValues.get(object.id);
+    if (!measured) continue;
+    const at = screenPoint({ x: measured.x, y: measured.y }, width, height, view);
+    if (at.x < -80 || at.y < -20 || at.x > width + 80 || at.y > height + 20) continue;
+    const on = lit(object.id);
+    if (measured.dimension) {
+      drawDimension(context, measured, object.kind.data.quantity, at, width, height, view, on, inkOf(object.style, on));
+      continue;
+    }
+    const text = measureText(object.kind.data.quantity, measured.value);
+    const half = context.measureText(text).width / 2 + 7;
+    context.beginPath();
+    context.roundRect(at.x - half, at.y - 10, half * 2, 20, 6);
+    context.fillStyle = on ? 'rgba(20,40,60,.82)' : 'rgba(8,12,20,.62)';
+    context.fill();
+    context.lineWidth = 1;
+    context.strokeStyle = `rgba(${inkOf(object.style, on)},${on ? .9 : .45})`;
+    context.stroke();
+    context.fillStyle = Number.isFinite(measured.value) ? `rgba(${WHITE},${on ? 1 : .88})` : `rgba(${WHITE},.45)`;
+    context.fillText(text, at.x, at.y + .5);
+  }
+  context.restore();
 }
 
 /** Where the 3D points stand over the Oxy plane: a dim ring, with the height when it is not on the plane. */

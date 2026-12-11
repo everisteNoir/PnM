@@ -1,0 +1,522 @@
+//! Measurements: lengths, areas and slopes as ordinary objects of a construction.
+//!
+//! A measurement is an `ObjectKind::Measure` that names the objects it measures, so it
+//! has an id, can be hidden, styled, undone and saved, and is deleted with what it
+//! measures. Its value is recomputed from the current positions whenever it is asked for,
+//! so it follows a dragged point. The value is computed here, per geometry family; the
+//! frontend only formats and places it.
+
+use crate::geometry::GeometryFamily;
+use crate::{
+    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quantity {
+    /// Distance between two points.
+    Distance,
+    /// Length of a segment, an arc or a circle (its circumference).
+    Length,
+    /// Perimeter of a polygon.
+    Perimeter,
+    /// Area of a polygon, a circle or a sector.
+    Area,
+    /// Radius of a circle.
+    Radius,
+    /// Slope `dy/dx` of a straight object.
+    Slope,
+}
+
+impl Quantity {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "distance" => Self::Distance,
+            "length" => Self::Length,
+            "perimeter" => Self::Perimeter,
+            "area" => Self::Area,
+            "radius" => Self::Radius,
+            "slope" => Self::Slope,
+            _ => return None,
+        })
+    }
+
+    /// Whether this quantity means something in a geometry family.
+    pub fn supported_in(self, family: GeometryFamily) -> bool {
+        match family {
+            GeometryFamily::Euclidean => true,
+            // Not hyperbolic yet: a point on the boundary of the disk is at infinity, and the engine
+            // does not have ideal points, so a hyperbolic length would be a finite lie near the rim.
+            GeometryFamily::Hyperbolic | GeometryFamily::Spherical | GeometryFamily::Projective => {
+                false
+            }
+        }
+    }
+}
+
+/// How far, in screen pixels, a dimension line stands off the thing it measures.
+pub const DIMENSION_OFFSET_PX: f64 = 28.0;
+
+/// A dimension line as in technical drawing: a line standing off the measured segment, with a short
+/// gauge line ("foot") from each end of the segment up to it. Both are polylines so that a curved space
+/// can bend them: the line stays everywhere the same distance from the segment, which is a straight
+/// parallel in the plane (`Hyperbolic::beside` gives the curved version when lengths exist there).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dimension {
+    pub line: Vec<Vec2>,
+    pub feet: [Vec<Vec2>; 2],
+}
+
+/// The current value of one measurement and where its label belongs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measurement {
+    pub id: ObjectId,
+    /// `None` when an object it depends on is currently undefined (or the slope is vertical).
+    pub value: Option<f64>,
+    pub anchor: Vec2,
+    /// Present for the distance between two points and the length of a segment.
+    pub dimension: Option<Dimension>,
+}
+
+/// Which way a dimension line stands off: towards the bottom of the screen, or to the right of a vertical segment.
+fn lower_side(from: Vec2, to: Vec2) -> bool {
+    let (dy, dx) = (to.y - from.y, to.x - from.x);
+    dy < -RELATIVE_TOLERANCE * dy.abs().max(dx.abs())
+        || (dy.abs() <= RELATIVE_TOLERANCE && dx > 0.0)
+}
+
+fn mismatch(target: ObjectId) -> GeometryError {
+    GeometryError::InvalidProject(format!("object {target} cannot be measured this way"))
+}
+
+impl Construction {
+    /// Adds a measurement of `targets`.
+    pub fn add_measure(
+        &mut self,
+        quantity: Quantity,
+        targets: Vec<ObjectId>,
+    ) -> Result<ObjectId, GeometryError> {
+        self.check_measure(quantity, &targets)?;
+        self.push_object(ObjectKind::Measure { quantity, targets })
+    }
+
+    /// Whether `targets` suit `quantity` in this document's geometry (used on creation and on load).
+    pub(crate) fn check_measure(
+        &self,
+        quantity: Quantity,
+        targets: &[ObjectId],
+    ) -> Result<(), GeometryError> {
+        if !quantity.supported_in(self.geometry.family) {
+            return Err(GeometryError::InvalidProject(
+                "this measurement is not available in the document's geometry".into(),
+            ));
+        }
+        let kind_of = |id: ObjectId| {
+            self.get(id)
+                .map(|o| &o.kind)
+                .ok_or(GeometryError::UnknownObject(id))
+        };
+        let wanted = if quantity == Quantity::Distance { 2 } else { 1 };
+        if targets.len() != wanted {
+            return Err(GeometryError::InvalidProject(format!(
+                "this measurement needs {wanted} object{}",
+                if wanted == 1 { "" } else { "s" }
+            )));
+        }
+        let first = kind_of(targets[0])?;
+        let suits = match quantity {
+            Quantity::Distance => {
+                let second = kind_of(targets[1])?;
+                if targets[0] == targets[1] {
+                    return Err(GeometryError::IdenticalPoints);
+                }
+                first.is_point() && second.is_point()
+            }
+            Quantity::Length => {
+                matches!(
+                    first,
+                    ObjectKind::Segment { .. }
+                        | ObjectKind::Arc { .. }
+                        | ObjectKind::Semicircle { .. }
+                ) || first.is_circle()
+            }
+            Quantity::Perimeter => matches!(first, ObjectKind::Polygon { .. }),
+            Quantity::Area => {
+                matches!(
+                    first,
+                    ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
+                ) || first.is_circle()
+            }
+            Quantity::Radius => first.is_circle(),
+            Quantity::Slope => first.is_straight(),
+        };
+        if suits {
+            Ok(())
+        } else {
+            Err(mismatch(targets[0]))
+        }
+    }
+
+    /// The dimension line of the segment between two points, standing off by `DIMENSION_OFFSET_PX`
+    /// at `pixels_per_unit`; `None` when the two points have no segment in this geometry.
+    fn dimension_between(
+        &self,
+        a: ObjectId,
+        b: ObjectId,
+        pixels_per_unit: f64,
+    ) -> Option<Dimension> {
+        let positions = self.positions();
+        let (pa, pb) = (*positions.get(&a)?, *positions.get(&b)?);
+        let offset = DIMENSION_OFFSET_PX / pixels_per_unit.max(f64::MIN_POSITIVE);
+        let direction = (pb - pa) * (1.0 / pa.distance(pb));
+        if !direction.x.is_finite() || !direction.y.is_finite() {
+            return None;
+        }
+        let mut normal = Vec2::new(-direction.y, direction.x);
+        if !lower_side(Vec2::ZERO, normal) {
+            normal = normal * -1.0;
+        }
+        let at = |p: Vec2, k: f64| p + normal * (offset * k);
+        Some(Dimension {
+            line: vec![at(pa, 1.0), at(pb, 1.0)],
+            feet: [vec![pa, at(pa, 1.15)], vec![pb, at(pb, 1.15)]],
+        })
+    }
+
+    /// Current value and label position of every measurement, in ID order. `pixels_per_unit` is
+    /// the view's scale, which sets how far dimension lines stand off.
+    pub fn measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
+        if !self
+            .objects
+            .iter()
+            .any(|o| matches!(o.kind, ObjectKind::Measure { .. }))
+        {
+            return Vec::new();
+        }
+        let positions = self.positions();
+        let circles = self.circle_geometries();
+        let arcs = self.arc_geometries();
+        let straights = self.straight_geometries();
+        let by_id: HashMap<ObjectId, &GeometryObject> =
+            self.objects.iter().map(|o| (o.id, o)).collect();
+        let distance = |a: ObjectId, b: ObjectId| -> Option<f64> {
+            Some(positions.get(&a)?.distance(*positions.get(&b)?))
+        };
+        let middle = |a: ObjectId, b: ObjectId| -> Option<Vec2> {
+            Some((*positions.get(&a)? + *positions.get(&b)?) * 0.5)
+        };
+        let centroid = |ids: &[ObjectId]| -> Option<Vec2> {
+            let mut sum = Vec2::ZERO;
+            for id in ids {
+                sum = sum + *positions.get(id)?;
+            }
+            Some(sum * (1.0 / ids.len() as f64))
+        };
+
+        let mut out = Vec::new();
+        for object in &self.objects {
+            let ObjectKind::Measure { quantity, targets } = &object.kind else {
+                continue;
+            };
+            let target = targets[0];
+            let kind = by_id.get(&target).map(|o| &o.kind);
+            let (value, anchor): (Option<f64>, Option<Vec2>) = match quantity {
+                Quantity::Distance => (
+                    distance(targets[0], targets[1]),
+                    middle(targets[0], targets[1]),
+                ),
+                Quantity::Length => match kind {
+                    Some(ObjectKind::Segment { start, end }) => {
+                        (distance(*start, *end), middle(*start, *end))
+                    }
+                    Some(k) if k.is_circle() => {
+                        circles.get(&target).map_or((None, None), |(c, r)| {
+                            (
+                                Some(std::f64::consts::TAU * r),
+                                Some(*c + Vec2::new(0.0, *r)),
+                            )
+                        })
+                    }
+                    _ => arcs
+                        .get(&target)
+                        .map_or((None, None), |(c, r, from, sweep)| {
+                            let mid = from + sweep / 2.0;
+                            (
+                                Some(r * sweep),
+                                Some(*c + Vec2::new(mid.cos(), mid.sin()) * *r),
+                            )
+                        }),
+                },
+                Quantity::Perimeter => match kind {
+                    Some(ObjectKind::Polygon { vertices }) => {
+                        let mut total = Some(0.0);
+                        for (i, v) in vertices.iter().enumerate() {
+                            let next = vertices[(i + 1) % vertices.len()];
+                            total = total.and_then(|t| distance(*v, next).map(|d| t + d));
+                        }
+                        (total, centroid(vertices))
+                    }
+                    _ => (None, None),
+                },
+                Quantity::Area => match kind {
+                    Some(ObjectKind::Polygon { vertices }) => {
+                        let area = vertices
+                            .iter()
+                            .enumerate()
+                            .try_fold(0.0, |sum, (i, v)| {
+                                let a = positions.get(v)?;
+                                let b = positions.get(&vertices[(i + 1) % vertices.len()])?;
+                                Some(sum + a.x * b.y - b.x * a.y)
+                            })
+                            .map(|twice| twice.abs() / 2.0);
+                        (area, centroid(vertices))
+                    }
+                    Some(ObjectKind::Sector { .. }) => {
+                        arcs.get(&target)
+                            .map_or((None, None), |(c, r, from, sweep)| {
+                                let mid = from + sweep / 2.0;
+                                (
+                                    Some(r * r * sweep / 2.0),
+                                    Some(*c + Vec2::new(mid.cos(), mid.sin()) * (*r * 0.5)),
+                                )
+                            })
+                    }
+                    Some(k) if k.is_circle() => {
+                        circles.get(&target).map_or((None, None), |(c, r)| {
+                            (Some(std::f64::consts::PI * r * r), Some(*c))
+                        })
+                    }
+                    _ => (None, None),
+                },
+                Quantity::Radius => circles.get(&target).map_or((None, None), |(c, r)| {
+                    (Some(*r), Some(*c + Vec2::new(r / 2.0, 0.0)))
+                }),
+                Quantity::Slope => straights.get(&target).map_or((None, None), |s| {
+                    let vertical =
+                        s.direction.x.abs() <= crate::RELATIVE_TOLERANCE * s.direction.length();
+                    (
+                        (!vertical).then(|| s.direction.y / s.direction.x),
+                        Some(s.origin + s.direction * 0.5),
+                    )
+                }),
+            };
+            let ends = match (quantity, kind) {
+                (Quantity::Distance, _) => Some((targets[0], targets[1])),
+                (Quantity::Length, Some(ObjectKind::Segment { start, end })) => {
+                    Some((*start, *end))
+                }
+                _ => None,
+            };
+            let dimension = ends.and_then(|(a, b)| self.dimension_between(a, b, pixels_per_unit));
+            // The number is written on its dimension line when it has one.
+            let anchor = dimension
+                .as_ref()
+                .map(|d| (d.line[0] + d.line[d.line.len() - 1]) * 0.5)
+                .or(anchor);
+            out.push(Measurement {
+                id: object.id,
+                value: value.filter(|v| v.is_finite()),
+                anchor: anchor.unwrap_or(Vec2::ZERO),
+                dimension,
+            });
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::{PI, TAU};
+
+    fn value(c: &Construction, id: ObjectId) -> f64 {
+        c.measurements(100.0)
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.value)
+            .expect("defined measurement")
+    }
+
+    #[test]
+    fn euclidean_distance_length_and_slope() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(3.0, 4.0)).unwrap();
+        let s = c.add_segment(a, b).unwrap();
+        let d = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        let l = c.add_measure(Quantity::Length, vec![s]).unwrap();
+        let m = c.add_measure(Quantity::Slope, vec![s]).unwrap();
+        assert_eq!(value(&c, d), 5.0);
+        assert_eq!(value(&c, l), 5.0);
+        assert!((value(&c, m) - 4.0 / 3.0).abs() < 1e-12);
+        // The label sits on the dimension line, 28 px (0.28 units at 100 px/unit) below the segment's middle.
+        let label = c
+            .measurements(100.0)
+            .iter()
+            .find(|x| x.id == d)
+            .unwrap()
+            .anchor;
+        assert!((label - Vec2::new(1.5 + 0.8 * 0.28, 2.0 - 0.6 * 0.28)).length() < 1e-12);
+    }
+
+    #[test]
+    fn a_euclidean_dimension_line_is_a_parallel_with_gauge_lines() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let d = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        let ms = c.measurements(100.0);
+        let dim = ms
+            .iter()
+            .find(|m| m.id == d)
+            .unwrap()
+            .dimension
+            .clone()
+            .unwrap();
+        // Below a horizontal segment, the same length, 0.28 away; the gauge lines are perpendicular.
+        assert_eq!(dim.line, vec![Vec2::new(0.0, -0.28), Vec2::new(4.0, -0.28)]);
+        assert_eq!(dim.feet[0][0], Vec2::new(0.0, 0.0));
+        assert!((dim.feet[1][1] - Vec2::new(4.0, -0.28 * 1.15)).length() < 1e-12);
+        // The offset is a screen distance: zooming in brings it closer in world units.
+        let zoomed = c.measurements(200.0)[0].dimension.clone().unwrap();
+        assert!((zoomed.line[0].y + 0.14).abs() < 1e-12);
+        // A vertical segment is dimensioned on its right.
+        let up = c.add_point(Vec2::new(0.0, 3.0)).unwrap();
+        let v = c.add_measure(Quantity::Distance, vec![a, up]).unwrap();
+        let vd = c
+            .measurements(100.0)
+            .into_iter()
+            .find(|m| m.id == v)
+            .unwrap()
+            .dimension
+            .unwrap();
+        assert!(vd.line[0].x > 0.0);
+        // Other quantities have no dimension line.
+        let s = c.add_segment(a, b).unwrap();
+        let slope = c.add_measure(Quantity::Slope, vec![s]).unwrap();
+        assert!(c
+            .measurements(100.0)
+            .into_iter()
+            .find(|m| m.id == slope)
+            .unwrap()
+            .dimension
+            .is_none());
+    }
+
+    #[test]
+    fn a_vertical_line_has_no_slope() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 5.0)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let m = c.add_measure(Quantity::Slope, vec![line]).unwrap();
+        let measured = c
+            .measurements(100.0)
+            .into_iter()
+            .find(|x| x.id == m)
+            .unwrap();
+        assert_eq!(measured.value, None);
+    }
+
+    #[test]
+    fn circle_polygon_and_sector_measures() {
+        let mut c = Construction::new();
+        let o = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let p = c.add_point(Vec2::new(2.0, 0.0)).unwrap();
+        let circle = c.add_circle(o, p).unwrap();
+        let r = c.add_measure(Quantity::Radius, vec![circle]).unwrap();
+        let circumference = c.add_measure(Quantity::Length, vec![circle]).unwrap();
+        let disk = c.add_measure(Quantity::Area, vec![circle]).unwrap();
+        assert_eq!(value(&c, r), 2.0);
+        assert!((value(&c, circumference) - TAU * 2.0).abs() < 1e-12);
+        assert!((value(&c, disk) - PI * 4.0).abs() < 1e-12);
+
+        let a = c.add_point(Vec2::new(0.0, 5.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 5.0)).unwrap();
+        let d = c.add_point(Vec2::new(4.0, 8.0)).unwrap();
+        let triangle = c.add_polygon(&[a, b, d]).unwrap();
+        let area = c.add_measure(Quantity::Area, vec![triangle]).unwrap();
+        let perimeter = c.add_measure(Quantity::Perimeter, vec![triangle]).unwrap();
+        assert_eq!(value(&c, area), 6.0);
+        assert_eq!(value(&c, perimeter), 12.0);
+
+        let end = c.add_point(Vec2::new(0.0, 2.0)).unwrap();
+        let sector = c.add_sector(o, p, end).unwrap();
+        let sector_area = c.add_measure(Quantity::Area, vec![sector]).unwrap();
+        assert!(
+            (value(&c, sector_area) - PI).abs() < 1e-12,
+            "a quarter of the disk"
+        );
+        let arc = c.add_arc(o, p, end).unwrap();
+        let arc_length = c.add_measure(Quantity::Length, vec![arc]).unwrap();
+        assert!((value(&c, arc_length) - PI).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_measurement_follows_a_dragged_point_and_dies_with_its_target() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(3.0, 4.0)).unwrap();
+        let d = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        c.move_point(b, Vec2::new(6.0, 8.0)).unwrap();
+        assert_eq!(value(&c, d), 10.0);
+        let graph = c.dependency_graph();
+        assert!(graph.descendants(b).contains(&d));
+        c.remove_object(b).unwrap();
+        assert!(c.get(d).is_none());
+    }
+
+    #[test]
+    fn wrong_targets_are_rejected() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let s = c.add_segment(a, b).unwrap();
+        assert!(c.add_measure(Quantity::Distance, vec![a]).is_err());
+        assert!(c.add_measure(Quantity::Distance, vec![a, a]).is_err());
+        assert!(c.add_measure(Quantity::Distance, vec![a, s]).is_err());
+        assert!(c.add_measure(Quantity::Area, vec![s]).is_err());
+        assert!(c.add_measure(Quantity::Radius, vec![s]).is_err());
+        assert!(c.add_measure(Quantity::Slope, vec![a]).is_err());
+        assert!(c.add_measure(Quantity::Length, vec![ObjectId(99)]).is_err());
+    }
+
+    #[test]
+    fn measurements_round_trip_and_loading_checks_their_targets() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(3.0, 4.0)).unwrap();
+        c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        let json = c.to_json().unwrap();
+        assert!(json.contains("\"measure\""));
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+        let bad = json.replace("\"distance\"", "\"area\"");
+        assert!(Construction::from_json(&bad).is_err());
+    }
+
+    #[test]
+    fn hyperbolic_documents_refuse_measurements_for_now() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.0)).unwrap();
+        let s = c.add_segment(a, b).unwrap();
+        for (quantity, targets) in [
+            (Quantity::Distance, vec![a, b]),
+            (Quantity::Length, vec![s]),
+        ] {
+            assert!(c.add_measure(quantity, targets).is_err());
+        }
+        // And a file that smuggles one in is refused on load.
+        let mut e = Construction::new();
+        let p = e.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let q = e.add_point(Vec2::new(0.5, 0.0)).unwrap();
+        e.add_measure(Quantity::Distance, vec![p, q]).unwrap();
+        let json = e.to_json().unwrap().replace(
+            "\"objects\"",
+            "\"geometry\":{\"family\":\"hyperbolic\",\"model\":\"poincare_disk\"},\"objects\"",
+        );
+        assert!(Construction::from_json(&json).is_err());
+    }
+}
