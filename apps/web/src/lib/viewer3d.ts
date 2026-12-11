@@ -48,7 +48,7 @@ export class Viewer3D {
   private known = new Set<number>();
   private born = new Map<number, number>();
   /** Deleted objects that are still fading out. */
-  private dying = new Map<number, { item: SpaceItem; t0: number }>();
+  private dying = new Map<number, { items: SpaceItem[]; t0: number }>();
   private gridP = 1;
   private axesP = 1;
   private readonly disposers: Array<() => void> = [];
@@ -157,7 +157,10 @@ export class Viewer3D {
     }
     if (animate) {
       for (const old of before.items) {
-        if (old.id !== undefined && !live.has(old.id) && !old.hidden && !this.dying.has(old.id)) this.dying.set(old.id, { item: old, t0: now });
+        if (old.id === undefined || live.has(old.id) || old.hidden) continue;
+        const gone = this.dying.get(old.id);
+        if (gone) { if (gone.t0 === now) gone.items.push(old); } // a solid is several pieces under one id
+        else this.dying.set(old.id, { items: [old], t0: now });
       }
       for (const id of live) this.dying.delete(id);
     } else this.dying.clear();
@@ -398,7 +401,29 @@ export class Viewer3D {
     let list: Drawable[] = [];
     const now = performance.now();
     const now2 = now;
-    const items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].map((d) => d.item)] : this.data.items;
+    const items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].flatMap((d) => d.items)] : this.data.items;
+    // A solid made of many pieces under one id (a sphere: faces and rings) swells out of its centre when it is made
+    // and shrinks back as it goes, instead of each piece fading on its own.
+    const parts = new Map<number, { n: number; x: number; y: number; z: number }>();
+    if (this.born.size || this.dying.size) {
+      const add = (id: number, v: Vec3) => { const g = parts.get(id) ?? { n: 0, x: 0, y: 0, z: 0 }; g.n++; g.x += v.x; g.y += v.y; g.z += v.z; parts.set(id, g); };
+      const pieces = new Map<number, number>();
+      for (const item of items) {
+        if (item.id === undefined || (!this.born.has(item.id) && !this.dying.has(item.id))) continue;
+        pieces.set(item.id, (pieces.get(item.id) ?? 0) + 1);
+        const k = item.kind;
+        if (k.type === 'polygon') k.data.ring.forEach((v) => add(item.id!, v));
+        else if (k.type === 'polyline') k.data.runs.forEach((run) => run.forEach((v) => add(item.id!, v)));
+      }
+      for (const [id, count] of pieces) if (count < 4) parts.delete(id);
+    }
+    const swell = (id: number | undefined, born: number, fade: number) => {
+      const g = id === undefined || (born >= 1 && fade >= 1) ? undefined : parts.get(id);
+      if (!g || !g.n) return null;
+      const c = { x: g.x / g.n, y: g.y / g.n, z: g.z / g.n };
+      const size = born < 1 ? born : 0.7 + 0.3 * fade;
+      return { shown: born < 1 ? fade * born : fade, map: (v: Vec3): Vec3 => ({ x: c.x + (v.x - c.x) * size, y: c.y + (v.y - c.y) * size, z: c.z + (v.z - c.z) * size }) };
+    };
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
       let fade = 1;
@@ -410,6 +435,9 @@ export class Viewer3D {
         const p = this.project(k.data.position);
         if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label });
       } else if (k.type === 'polyline') {
+        const sw = swell(item.id, t, fade);
+        const shown = sw ? sw.shown : fade;
+        const place = (v: Vec3): Screen | null => this.project(sw ? sw.map(v) : v);
         for (const run of k.data.runs) {
           if (run.length === 2) {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
@@ -418,17 +446,18 @@ export class Viewer3D {
             list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade, id: item.id, color: item.color, opacity: item.opacity });
             continue;
           }
-          const pts = run.map((v) => this.project(v));
+          const pts = run.map(place);
           if (pts.some((p) => !p)) continue;
           let ok = pts as Screen[];
-          if (t < 1) ok = truncate(ok, t);
+          if (t < 1 && !sw) ok = truncate(ok, t);
           if (ok.length < 2) continue;
-          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity });
+          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: item.color, opacity: item.opacity });
         }
       } else {
-        const ok = this.visibleRing(k.data.ring);
+        const sw = swell(item.id, t, fade);
+        const ok = this.visibleRing(sw ? k.data.ring.map(sw.map) : k.data.ring);
         if (!ok) continue;
-        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade, id: item.id, color: item.color, opacity: item.opacity * t });
+        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: item.color, opacity: item.opacity * (sw ? 1 : t) });
       }
     }
     // Painter's order: far first, so near faces cover far ones and points stay on top.

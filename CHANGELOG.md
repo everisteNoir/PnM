@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- 3D: a sphere now swells out of its centre when it is made and shrinks back as it fades when deleted. A deleted solid made of several pieces (a sphere's faces and rings) used to leave only its first piece fading while the rest vanished at once.
 - Look: a very faint cold-blue nebula drifts behind the stars (painted once into a cached canvas and slid with `drawImage`), and the stage has a soft lighter centre fading to black at the edges.
 - Look: one accent colour (a cold light blue, `--accent` in `app.css` and `ACCENT` in `renderer.ts`) now marks what you are touching: the selected or hovered object (unless you gave it a colour), its handles, the pulse when a point is placed, focus rings, active tools and sliders. A picked curve also gets a spark of white-hot light that runs once along it (about 0.9 s, skipped on a slow machine). Everything else stays black and white.
 - View bar: the presentation button is now the last one, and grid and axes sit next to each other.
