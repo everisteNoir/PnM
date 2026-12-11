@@ -13,6 +13,7 @@
   /** View switches owned by the shared bars in App. */
   export let perspective = true;
   export let showHidden = false;
+  export let technical = false;
   export let workZ = 0;
   export let count = 0;
   export let grid = true;
@@ -428,6 +429,7 @@
   $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.intro(); } viewer.kick(); }
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);
+  $: viewer?.setTechnical(technical);
   $: viewer?.setGround(grid);
   $: viewer?.setAxes(axes);
 </script>

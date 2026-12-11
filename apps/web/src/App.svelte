@@ -537,6 +537,7 @@
   let shadows3d: { x: number; y: number; z: number; label?: string }[] = [];
   let perspective3d = true;
   let showHidden3d = false;
+  let technical3d = false;
   let workZ3d = 0;
 
   /** The 2D construction as flat items on the Oxy plane, so the 3D view shows (and follows) what was drawn in 2D, as in GeoGebra. */
@@ -2126,7 +2127,7 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid && !landing} axes={showAxes && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={showGrid && !landing} axes={showAxes && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -2172,6 +2173,7 @@
           {#if mode === '3d'}
             <button role="menuitemcheckbox" aria-checked={perspective3d} onclick={() => (perspective3d = !perspective3d)}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg>Perspective view<i class:on={perspective3d}></i></button>
             <button role="menuitemcheckbox" aria-checked={showHidden3d} onclick={() => (showHidden3d = !showHidden3d)}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg>Show hidden objects<i class:on={showHidden3d}></i></button>
+            <button role="menuitemcheckbox" aria-checked={technical3d} onclick={() => (technical3d = !technical3d)}><svg viewBox="0 0 24 24">{@html ICONS.cube}</svg>Hidden edges dashed<i class:on={technical3d}></i></button>
             <hr />
           {/if}
           <button role="menuitemcheckbox" aria-checked={gridSnap} onclick={toggleGridSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to grid<kbd>G</kbd><i class:on={gridSnap}></i></button>

@@ -4,6 +4,10 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- 3D: "Hidden edges dashed" in the menu draws a technical-drawing view: edges that show are solid, edges hidden behind a face are dashed (found along each line, so a line that passes behind a face changes style exactly where it crosses its outline), and faces lose their own outline in favour of their edges.
+
 ### Changed
 
 - 3D: a sphere now swells out of its centre when it is made and shrinks back as it fades when deleted. A deleted solid made of several pieces (a sphere's faces and rings) used to leave only its first piece fading while the rest vanished at once.

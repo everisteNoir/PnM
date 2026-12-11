@@ -20,7 +20,7 @@ export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; dashed?: boolean; bare?: boolean; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -41,6 +41,9 @@ export class Viewer3D {
   private dragging: { x: number; y: number } | null = null;
   private frame = 0;
   private showHidden = false;
+  /** Technical drawing: what is hidden behind a face is dashed, what shows is solid. */
+  private technical = false;
+  setTechnical(on: boolean): void { this.technical = on; this.kick(); }
   private spin = true;
   private last = 0;
   private selected: number | null = null;
@@ -463,6 +466,7 @@ export class Viewer3D {
     // Painter's order: far first, so near faces cover far ones and points stay on top.
     const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
+    if (this.technical && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
     list.forEach(visit);
   }
@@ -474,6 +478,31 @@ export class Viewer3D {
    * so is depth in an orthographic view), and what lies behind is faded by the face's fill. A line that passes through
    * a face is split where it does.
    */
+  /** In a technical drawing a face has no outline of its own: its edges are lines (once each), so they can be dashed. */
+  private withFaceEdges(list: Drawable[]): Drawable[] {
+    const key = (a: Screen, b: Screen) => {
+      const k = (p: Screen) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
+      const x = k(a), y = k(b);
+      return x < y ? `${x}|${y}` : `${y}|${x}`;
+    };
+    const seen = new Set<string>();
+    for (const d of list) if (d.kind === 'line') for (let i = 1; i < d.pts.length; i++) seen.add(key(d.pts[i - 1], d.pts[i]));
+    const out: Drawable[] = [];
+    for (const d of list) {
+      if (d.kind !== 'polygon' || d.opacity < 0.3) { out.push(d); continue; }
+      out.push({ ...d, bare: true });
+      for (let i = 0; i < d.pts.length; i++) {
+        const a = d.pts[i], b = d.pts[(i + 1) % d.pts.length], k = key(a, b);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push({ kind: 'line', pts: [a, b], depth: (a.depth + b.depth) / 2, fade: d.fade, id: d.id, color: d.color, opacity: 1 });
+      }
+    }
+    // Lines are drawn after the faces, so the order of the pieces is kept stable by depth within each kind.
+    const rank = (d: Drawable) => (d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    return out.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
+  }
+
   private dimBehindFaces(list: Drawable[]): Drawable[] {
     const c = this.pc;
     const near = (p: Screen) => (c.perspective ? 1 / (c.distance + p.depth) : -p.depth);
@@ -484,7 +513,7 @@ export class Viewer3D {
     for (const d of list) {
       if (d.kind !== 'polygon') { items += d.pts.length; continue; }
       const alpha = Math.min(0.28, d.opacity * 0.5) * d.fade;
-      if (alpha < 0.02 || d.pts.length < 3 || d.pts.length > 8) continue;
+      if (alpha < (this.technical ? 0.005 : 0.02) || d.pts.length < 3 || d.pts.length > 8) continue;
       // The fan below is only right for a convex outline.
       let sign = 0, convex = true;
       for (let i = 0; i < d.pts.length && convex; i++) {
@@ -548,12 +577,12 @@ export class Viewer3D {
       }
       // A straight line is sampled along its length, so a crossing in the middle is found; a curve is read at its vertices.
       const pts = d.pts.length === 2
-        ? Array.from({ length: 13 }, (_, i): Screen => {
-            const t = i / 12, [a, b] = d.pts;
+        ? Array.from({ length: this.technical ? 49 : 13 }, (_, i): Screen => {
+            const t = i / (this.technical ? 48 : 12), [a, b] = d.pts;
             return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: a.depth + (b.depth - a.depth) * t };
           })
         : d.pts;
-      const f = pts.map((p) => factor(p.x, p.y, near(p)));
+      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p)); return this.technical ? (v < 1 ? 0 : 1) : v; });
       if (f.every((v) => v === 1)) { out.push(d); continue; }
       let start = 0;
       for (let i = 1; i <= pts.length; i++) {
@@ -562,7 +591,8 @@ export class Viewer3D {
         if (piece.length >= 2) {
           const level = f.slice(start, i).reduce((s, v) => s + v, 0) / (i - start);
           const ends: [boolean, boolean] | undefined = d.open && d.pts.length === 2 ? [start === 0 && d.open[0], i >= pts.length && d.open[1]] : d.open;
-          out.push({ ...d, pts: d.pts.length === 2 ? [piece[0], piece[piece.length - 1]] : piece, fade: d.fade * level, open: ends });
+          const hidden = this.technical && level < 0.5;
+          out.push({ ...d, pts: d.pts.length === 2 ? [piece[0], piece[piece.length - 1]] : piece, fade: hidden ? d.fade : d.fade * level, open: ends, dashed: hidden });
         }
         start = i;
       }
@@ -625,9 +655,11 @@ export class Viewer3D {
         ctx.fillStyle = `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
         ctx.fill();
         // Faint faces (a sphere's many facets) get a faint edge; ordinary ones keep theirs.
-        ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : Math.min(.35, d.opacity * .9)})`;
-        ctx.lineWidth = lit ? 1.8 : 1;
-        ctx.stroke();
+        if (!d.bare) {
+          ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : Math.min(.35, d.opacity * .9)})`;
+          ctx.lineWidth = lit ? 1.8 : 1;
+          ctx.stroke();
+        }
       } else if (d.kind === 'line') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
@@ -644,7 +676,8 @@ export class Viewer3D {
           g.addColorStop(1, `rgba(${rgb},${d.open[1] ? 0 : alpha})`);
           return g;
         };
-        if ((!crowded || lit) && !reduced) {
+        if (d.dashed) ctx.setLineDash([6, 5]);
+        if ((!crowded || lit) && !reduced && !d.dashed) {
           ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity));
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
@@ -652,6 +685,7 @@ export class Viewer3D {
         ctx.strokeStyle = ink(Math.max(.05, d.opacity));
         ctx.lineWidth = lit ? 2.2 : 1.4;
         ctx.stroke();
+        if (d.dashed) ctx.setLineDash([]);
       } else {
         const p = d.pts[0];
         const size = lit ? 48 : 32;
