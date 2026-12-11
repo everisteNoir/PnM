@@ -77,6 +77,26 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
                 ends: Some((a, b)),
             })
         }
+        ObjectKind::Ray { start, through } => {
+            let (a, b) = (point(positions, start)?, point(positions, through)?);
+            Some(HCurve {
+                geodesic: a.geodesic_to(b).ok()?,
+                // A ray runs from its start through the second point to the boundary circle.
+                ends: Some((a, a.ray_end(b).ok()?)),
+            })
+        }
+        ObjectKind::PerpendicularBisector { a, b } => Some(HCurve {
+            geodesic: disk(positions, a)?
+                .bisector_with(disk(positions, b)?)
+                .ok()?,
+            ends: None,
+        }),
+        ObjectKind::AngleBisector { a, vertex, b } => Some(HCurve {
+            geodesic: disk(positions, vertex)?
+                .bisector(point(positions, a)?, point(positions, b)?)
+                .ok()?,
+            ends: None,
+        }),
         ObjectKind::Perpendicular { through, reference } => {
             let reference = hcurve(index, *reference, positions)?;
             Some(HCurve {
@@ -265,13 +285,19 @@ impl Construction {
                     | ObjectKind::Segment { .. }
                     | ObjectKind::Midpoint { .. }
                     | ObjectKind::Intersection { .. }
+                    | ObjectKind::Ray { .. }
                     | ObjectKind::Perpendicular { .. }
+                    | ObjectKind::PerpendicularBisector { .. }
+                    | ObjectKind::AngleBisector { .. }
                     | ObjectKind::Circle { .. }
                     | ObjectKind::CircleRadius { .. }
                     | ObjectKind::CircleThroughThree { .. }
                     | ObjectKind::Polygon { .. }
                     | ObjectKind::Angle { .. }
                     | ObjectKind::LineAngle { .. }
+                    | ObjectKind::Reflect { .. }
+                    | ObjectKind::Rotate { .. }
+                    | ObjectKind::Translate { .. }
                     | ObjectKind::Measure { .. }
             ),
             GeometryFamily::Spherical | GeometryFamily::Projective => false,
@@ -331,6 +357,28 @@ impl Construction {
                     (Some(a), Some(b)) => meet(a, b, *which).map(DiskPoint::position),
                     _ => None,
                 },
+                ObjectKind::Reflect { point: p, mirror } => {
+                    match (positions.get(p), hcurve(&index, *mirror, &positions)) {
+                        (Some(p), Some(mirror)) => Some(mirror.geodesic.reflect(*p)),
+                        _ => None,
+                    }
+                }
+                ObjectKind::Rotate {
+                    point: p,
+                    center,
+                    degrees,
+                } => match (positions.get(p), disk(&positions, center)) {
+                    (Some(p), Some(c)) => Some(c.rotate(*p, degrees.to_radians())),
+                    _ => None,
+                },
+                ObjectKind::Translate { point: p, from, to } => match (
+                    positions.get(p),
+                    disk(&positions, from),
+                    disk(&positions, to),
+                ) {
+                    (Some(p), Some(f), Some(t)) => Some(f.translate(t, *p)),
+                    _ => None,
+                },
                 _ => None,
             };
             if let Some(p) = position.filter(|p| HPoint::new(*p).is_ok()) {
@@ -368,7 +416,10 @@ impl Construction {
             object.kind,
             ObjectKind::Line { .. }
                 | ObjectKind::Segment { .. }
+                | ObjectKind::Ray { .. }
                 | ObjectKind::Perpendicular { .. }
+                | ObjectKind::PerpendicularBisector { .. }
+                | ObjectKind::AngleBisector { .. }
                 | ObjectKind::Circle { .. }
                 | ObjectKind::CircleRadius { .. }
                 | ObjectKind::CircleThroughThree { .. }
@@ -383,7 +434,10 @@ impl Construction {
         match &object.kind {
             ObjectKind::Line { .. }
             | ObjectKind::Segment { .. }
-            | ObjectKind::Perpendicular { .. } => hcurve(&index, id, &positions).is_some(),
+            | ObjectKind::Ray { .. }
+            | ObjectKind::Perpendicular { .. }
+            | ObjectKind::PerpendicularBisector { .. }
+            | ObjectKind::AngleBisector { .. } => hcurve(&index, id, &positions).is_some(),
             ObjectKind::Circle { .. }
             | ObjectKind::CircleRadius { .. }
             | ObjectKind::CircleThroughThree { .. } => hcircle(&index, id, &positions).is_some(),
@@ -484,7 +538,10 @@ impl Construction {
                 object.kind,
                 ObjectKind::Line { .. }
                     | ObjectKind::Segment { .. }
+                    | ObjectKind::Ray { .. }
                     | ObjectKind::Perpendicular { .. }
+                    | ObjectKind::PerpendicularBisector { .. }
+                    | ObjectKind::AngleBisector { .. }
             ) {
                 continue;
             }
@@ -531,6 +588,31 @@ impl Construction {
         };
         let mut points = Vec::new();
         geodesic.tessellate(from, to, pixels_per_unit, tolerance_px, &mut points);
+        points
+    }
+
+    /// Polyline of the ray from `start` through `through`, to the boundary circle (rubber band of the
+    /// ray tool). Empty when either point is outside the disk or they coincide.
+    pub fn hyperbolic_ray_preview(
+        start: Vec2,
+        through: Vec2,
+        pixels_per_unit: f64,
+        tolerance_px: f64,
+    ) -> Vec<f64> {
+        let (Ok(a), Ok(b)) = (HPoint::new(start), HPoint::new(through)) else {
+            return Vec::new();
+        };
+        let (Ok(geodesic), Ok(end)) = (a.geodesic_to(b), a.ray_end(b)) else {
+            return Vec::new();
+        };
+        let mut points = Vec::new();
+        geodesic.tessellate(
+            a.position(),
+            end.position(),
+            pixels_per_unit,
+            tolerance_px,
+            &mut points,
+        );
         points
     }
 
@@ -713,13 +795,14 @@ mod tests {
     fn unsupported_kinds_are_refused() {
         let (c, a, b, ..) = doc();
         for kind in [
-            ObjectKind::Ray {
-                start: a,
-                through: b,
-            },
             ObjectKind::Parallel {
                 through: a,
                 reference: b,
+            },
+            ObjectKind::Dilate {
+                point: a,
+                center: b,
+                factor: 2.0,
             },
         ] {
             assert!(!c.kind_supported(&kind));
@@ -739,12 +822,13 @@ mod tests {
         let json = c.to_json().unwrap();
         assert!(json.contains("\"hyperbolic\""));
         assert_eq!(Construction::from_json(&json).unwrap(), c);
-        // A ray (which the disk has no meaning for yet) smuggled into a hyperbolic file is rejected, not
-        // drawn as Euclidean.
+        // A parallel (which the disk has no single meaning for) smuggled into a hyperbolic file is
+        // rejected, not drawn as Euclidean.
         let bad = json
-            .replace("\"type\": \"segment\"", "\"type\": \"ray\"")
-            .replace("\"end\"", "\"through\"");
-        assert!(bad.contains("\"ray\""));
+            .replace("\"type\": \"segment\"", "\"type\": \"parallel\"")
+            .replace("\"start\": 1", "\"through\": 1")
+            .replace("\"end\"", "\"reference\"");
+        assert!(bad.contains("\"parallel\""));
         assert_eq!(
             Construction::from_json(&bad).map_err(|e| e.to_string()),
             Err(
@@ -1018,6 +1102,109 @@ mod tests {
         c.add_circle(a, b).unwrap();
         c.add_polygon(&[a, b, d]).unwrap();
         c.add_angle(b, a, d).unwrap();
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn a_ray_runs_from_its_start_through_the_second_point_to_the_boundary() {
+        let (mut c, a, b, ..) = doc();
+        let ray = c.add_ray(a, b).unwrap();
+        let line = c.hyperbolic_curves(200.0, 0.25);
+        let (_, points) = line.iter().find(|(id, _)| *id == ray).unwrap();
+        let (first, last) = (
+            Vec2::new(points[0], points[1]),
+            Vec2::new(points[points.len() - 2], points[points.len() - 1]),
+        );
+        assert!((first - c.positions()[&a]).length() < 1e-9);
+        assert!((last.length() - 1.0).abs() < 1e-9);
+        // The other half of the line is not part of the ray: a perpendicular behind its start meets the
+        // line but not the ray.
+        let whole = c.add_line(a, b).unwrap();
+        let behind = c.add_translation(a, b, a).unwrap();
+        let across = c.add_perpendicular(behind, whole).unwrap();
+        assert!(c.add_intersection(whole, across, 0).is_ok());
+        assert!(c.add_intersection(ray, across, 0).is_err());
+        let ahead = c.add_translation(b, a, b).unwrap();
+        let across = c.add_perpendicular(ahead, whole).unwrap();
+        assert!(c.add_intersection(ray, across, 0).is_ok());
+    }
+
+    #[test]
+    fn bisectors_pass_through_the_midpoint_and_split_the_angle() {
+        let (mut c, a, b, p, _) = doc();
+        let bisector = c.add_perpendicular_bisector(a, b).unwrap();
+        let segment = c.add_segment(a, b).unwrap();
+        let mid = c.add_midpoint(a, b).unwrap();
+        let cross = c.add_intersection(bisector, segment, 0).unwrap();
+        let positions = c.positions();
+        assert!((positions[&cross] - positions[&mid]).length() < 1e-9);
+        // Reflecting in it swaps the two points.
+        let image = c.add_reflection(a, bisector).unwrap();
+        assert!((c.positions()[&image] - c.positions()[&b]).length() < 1e-9);
+        // The bisector of the angle at `a` meets the opposite side of the triangle a, b, p.
+        let angle = c.add_angle_bisector(b, a, p).unwrap();
+        let side = c.add_segment(b, p).unwrap();
+        assert!(c.add_intersection(angle, side, 0).is_ok());
+    }
+
+    #[test]
+    fn reflections_rotations_and_translations_keep_hyperbolic_distances() {
+        let (mut c, a, b, p, q) = doc();
+        let mirror = c.add_line(a, b).unwrap();
+        let (rp, rq) = (
+            c.add_reflection(p, mirror).unwrap(),
+            c.add_reflection(q, mirror).unwrap(),
+        );
+        assert!(close(
+            c.hyperbolic_distance(p, q).unwrap(),
+            c.hyperbolic_distance(rp, rq).unwrap()
+        ));
+        // Reflecting twice gives the point back.
+        let back = c.add_reflection(rp, mirror).unwrap();
+        assert!((c.positions()[&back] - c.positions()[&p]).length() < 1e-9);
+        let (tp, tq) = (
+            c.add_rotation(p, a, 70.0).unwrap(),
+            c.add_rotation(q, a, 70.0).unwrap(),
+        );
+        assert!(close(
+            c.hyperbolic_distance(p, q).unwrap(),
+            c.hyperbolic_distance(tp, tq).unwrap()
+        ));
+        assert!(close(
+            c.hyperbolic_distance(a, p).unwrap(),
+            c.hyperbolic_distance(a, tp).unwrap()
+        ));
+        let (sp, sq) = (
+            c.add_translation(p, a, b).unwrap(),
+            c.add_translation(q, a, b).unwrap(),
+        );
+        assert!(close(
+            c.hyperbolic_distance(p, q).unwrap(),
+            c.hyperbolic_distance(sp, sq).unwrap()
+        ));
+        let start = c.add_translation(a, a, b).unwrap();
+        assert!((c.positions()[&start] - c.positions()[&b]).length() < 1e-9);
+        // Dragging the mirror's point moves the image with it.
+        let before = c.positions()[&rp];
+        c.move_point(a, Vec2::new(0.45, -0.1)).unwrap();
+        assert!((c.positions()[&rp] - before).length() > 1e-3);
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn the_new_constructions_survive_saving_and_loading() {
+        let (mut c, a, b, p, _) = doc();
+        let line = c.add_line(a, b).unwrap();
+        c.add_ray(a, p).unwrap();
+        c.add_perpendicular_bisector(a, b).unwrap();
+        c.add_angle_bisector(b, a, p).unwrap();
+        c.add_reflection(p, line).unwrap();
+        c.add_rotation(p, a, 30.0).unwrap();
+        c.add_translation(p, a, b).unwrap();
         let json = c.to_json().unwrap();
         assert_eq!(Construction::from_json(&json).unwrap(), c);
     }

@@ -40,7 +40,8 @@ export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.f
  * the engine has its construction and tests for it, so a geometry's dock grows exactly as the engine does.
  */
 const HYPERBOLIC_TOOLS = [
-  'select', 'point', 'line', 'segment', 'midpoint', 'intersection', 'perpendicular',
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular',
+  'perpendicular_bisector', 'angle_bisector', 'reflect', 'rotate', 'translate',
   'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
 ];

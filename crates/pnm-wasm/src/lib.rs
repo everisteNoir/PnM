@@ -248,25 +248,23 @@ impl PnmEngine {
             .collect()
     }
 
-    /// Polyline `[x0, y0, x1, y1, ...]` of the hyperbolic line (or segment) through two loose
+    /// Polyline `[x0, y0, x1, y1, ...]` of the hyperbolic `line`, `segment` or `ray` through two loose
     /// points `[x0, y0, x1, y1]`, for the rubber band; empty when it cannot be drawn.
     pub fn hyperbolic_preview(
         &self,
         ends: &[f64],
-        segment: bool,
+        kind: &str,
         pixels_per_unit: f64,
         tolerance_px: f64,
     ) -> Vec<f64> {
         let [x0, y0, x1, y1] = *ends else {
             return Vec::new();
         };
-        Construction::hyperbolic_preview(
-            Vec2::new(x0, y0),
-            Vec2::new(x1, y1),
-            segment,
-            pixels_per_unit,
-            tolerance_px,
-        )
+        let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        if kind == "ray" {
+            return Construction::hyperbolic_ray_preview(a, b, pixels_per_unit, tolerance_px);
+        }
+        Construction::hyperbolic_preview(a, b, kind == "segment", pixels_per_unit, tolerance_px)
     }
 
     /// `[cx, cy, radius]` of the hyperbolic circle about the first point of `ends` `[x0, y0, x1, y1]` through the

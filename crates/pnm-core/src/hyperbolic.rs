@@ -139,6 +139,16 @@ impl HPoint {
         Ok(geodesic.direction_towards(from, other.position()))
     }
 
+    /// The end of the ray from `self` through `through` that lies on the boundary circle.
+    pub fn ray_end(self, through: Self) -> Result<Self, HyperbolicError> {
+        let g = self.geodesic_to(through)?;
+        let sign = (g.parameter(through.position()) - g.parameter(self.position())).signum();
+        let [e0, e1] = g.ideal_endpoints();
+        let beyond = |e: Vec2| (g.parameter(e) - g.parameter(through.position())) * sign > 0.0;
+        let end = if beyond(e0) { e0 } else { e1 };
+        Ok(Self::Ideal(end))
+    }
+
     /// The geodesic through `self` perpendicular to `line`. From an ideal point it joins the point
     /// to its mirror image; an end point of `line` itself has no perpendicular.
     pub fn perpendicular_to(self, line: Geodesic) -> Result<Geodesic, HyperbolicError> {
@@ -369,6 +379,42 @@ impl DiskPoint {
         Ok(geodesic_with_tangent(self.0, perp(tangent)))
     }
 
+    /// The geodesic bisecting the angle from the arm towards `a` to the arm towards `b`; a straight
+    /// angle is bisected by the perpendicular, as in the plane.
+    pub fn bisector(self, a: HPoint, b: HPoint) -> Result<Geodesic, HyperbolicError> {
+        let here = HPoint::from(self);
+        let (ta, tb) = (here.direction_to(a)?, here.direction_to(b)?);
+        let sum = ta + tb;
+        let direction = unit(sum)
+            .or_else(|| unit(perp(ta)))
+            .ok_or(HyperbolicError::Coincident)?;
+        Ok(geodesic_with_tangent(self.0, direction))
+    }
+
+    /// The perpendicular bisector of the segment to `other`: perpendicular to it at its midpoint.
+    pub fn bisector_with(self, other: Self) -> Result<Geodesic, HyperbolicError> {
+        self.midpoint(other)
+            .perpendicular_to(self.geodesic_to(other)?)
+    }
+
+    /// `p` turned about `self` by `radians` (anticlockwise), an isometry of the disk. `p` may be ideal.
+    pub fn rotate(self, p: Vec2, radians: f64) -> Vec2 {
+        let (sin, cos) = radians.sin_cos();
+        let q = self.to_origin(p);
+        mobius(
+            Vec2::new(q.x * cos - q.y * sin, q.x * sin + q.y * cos),
+            self.0,
+            true,
+        )
+    }
+
+    /// `p` carried by the translation along the geodesic from `self` to `to`, by their distance: the
+    /// isometry that sends `self` to `to` and keeps that geodesic. `p` may be ideal.
+    pub fn translate(self, to: Self, p: Vec2) -> Vec2 {
+        let u = self.to_origin(to.0);
+        mobius(mobius(self.to_origin(p), u, true), self.0, true)
+    }
+
     /// The two geodesics through `self` that approach the ends of `line` without meeting it
     /// (the limiting parallels).
     pub fn limiting_parallels(self, line: Geodesic) -> Result<[Geodesic; 2], HyperbolicError> {
@@ -478,7 +524,7 @@ impl Geodesic {
     }
 
     /// Mirror image of a point in this line (the hyperbolic reflection).
-    fn reflect(self, p: Vec2) -> Vec2 {
+    pub fn reflect(self, p: Vec2) -> Vec2 {
         match self {
             Self::Diameter { direction } => {
                 let along = dot(p, direction);
@@ -789,6 +835,87 @@ mod tests {
         // An end point of the line has no perpendicular.
         let [e0, _] = line.ideal_endpoints();
         assert!(HPoint::new(e0).unwrap().perpendicular_to(line).is_err());
+    }
+
+    #[test]
+    fn rotations_and_translations_are_isometries() {
+        let (a, b, c) = (dp(0.3, 0.1), dp(-0.4, 0.5), dp(0.5, -0.2));
+        let image = |p: Vec2| HPoint::new(p).unwrap().inside().unwrap();
+        let turned = |p: DiskPoint| image(c.rotate(p.position(), 1.1));
+        assert!(close(a.distance(b), turned(a).distance(turned(b)), 1e-9));
+        let moved = |p: DiskPoint| image(a.translate(b, p.position()));
+        assert!(close(c.distance(a), moved(c).distance(moved(a)), 1e-9));
+        // The translation takes its start to its end, and a full turn is the identity.
+        assert!((a.translate(b, a.position()) - b.position()).length() < 1e-9);
+        assert!((c.rotate(a.position(), std::f64::consts::TAU) - a.position()).length() < 1e-9);
+        // The centre stays put, and a quarter turn at the origin is the plain quarter turn.
+        assert!((c.rotate(c.position(), 0.7) - c.position()).length() < 1e-9);
+        let o = dp(0.0, 0.0);
+        assert!(
+            (o.rotate(Vec2::new(0.5, 0.0), std::f64::consts::FRAC_PI_2) - Vec2::new(0.0, 0.5))
+                .length()
+                < 1e-9
+        );
+        // Ideal points stay on the boundary.
+        let rim = Vec2::new(0.6, 0.8);
+        assert!((c.rotate(rim, 0.9).length() - 1.0).abs() < 1e-9);
+        assert!((a.translate(b, rim).length() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bisectors_are_equidistant_and_split_the_angle() {
+        let (a, b) = (dp(0.5, 0.2), dp(-0.3, 0.6));
+        let mid = a.bisector_with(b).unwrap();
+        // Every point of the perpendicular bisector is as far from a as from b: its mirror image swaps them.
+        assert!((mid.reflect(a.position()) - b.position()).length() < 1e-9);
+        let p = mid.nearest_to_origin();
+        let p = dp(p.x, p.y);
+        assert!(close(p.distance(a), p.distance(b), 1e-9));
+        // The angle bisector makes equal angles with both arms.
+        let (v, x, y) = (
+            dp(-0.1, -0.2),
+            HPoint::from(dp(0.6, -0.1)),
+            HPoint::from(dp(0.2, 0.7)),
+        );
+        let g = v.bisector(x, y).unwrap();
+        let half = |arm: HPoint| {
+            let along = g.tangent_at(v.position());
+            let t = HPoint::from(v).direction_to(arm).unwrap();
+            cross(along, t).abs().atan2(dot(along, t).abs())
+        };
+        assert!(close(half(x), half(y), 1e-9));
+        // A straight angle is bisected by the perpendicular.
+        let straight = dp(-0.4, 0.0)
+            .bisector(HPoint::from(dp(-0.8, 0.0)), HPoint::from(dp(0.1, 0.0)))
+            .unwrap();
+        assert!(straight.contains(Vec2::new(-0.4, 0.0)));
+        assert!(
+            dot(
+                straight.tangent_at(Vec2::new(-0.4, 0.0)),
+                Vec2::new(1.0, 0.0)
+            )
+            .abs()
+                < 1e-9
+        );
+    }
+
+    #[test]
+    fn a_ray_ends_on_the_boundary_beyond_its_second_point() {
+        let (a, b) = (HPoint::from(dp(0.1, 0.1)), HPoint::from(dp(0.3, -0.2)));
+        let end = a.ray_end(b).unwrap();
+        assert!(end.is_ideal());
+        let g = a.geodesic_to(b).unwrap();
+        // Walking from a through b reaches the end, not the opposite end.
+        let (pa, pb, pe) = (
+            g.parameter(a.position()),
+            g.parameter(b.position()),
+            g.parameter(end.position()),
+        );
+        assert!((pb - pa) * (pe - pb) > 0.0);
+        assert!(g.contains(end.position()));
+        // Swapping the points sends the ray the other way.
+        let back = b.ray_end(a).unwrap();
+        assert!((back.position() - end.position()).length() > 0.5);
     }
 
     #[test]

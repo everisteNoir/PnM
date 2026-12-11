@@ -982,6 +982,11 @@ impl Construction {
             self.defined_point(b)?,
         );
         ensure_distinct(&[a, vertex, b])?;
+        if self.is_hyperbolic() {
+            let id = self.push_object(ObjectKind::AngleBisector { a, vertex, b })?;
+            self.refuse_if_empty_in_hyperbolic(id)?;
+            return Ok(id);
+        }
         angle_bisector_direction(pa, pv, pb).ok_or(GeometryError::DegenerateDefinition)?;
         self.push_object(ObjectKind::AngleBisector { a, vertex, b })
     }
@@ -1032,7 +1037,13 @@ impl Construction {
         if !object.kind.is_straight() {
             return Err(GeometryError::ExpectedStraight(mirror));
         }
-        self.curve(mirror, &self.positions())?;
+        if self.is_hyperbolic() {
+            if !self.hyperbolic_curve_defined(mirror) {
+                return Err(GeometryError::DegenerateDefinition);
+            }
+        } else {
+            self.curve(mirror, &self.positions())?;
+        }
         self.push_derived_point(ObjectKind::Reflect { point, mirror })
     }
 

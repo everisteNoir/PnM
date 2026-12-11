@@ -285,7 +285,7 @@ export interface PnmEngine {
   hyperbolic_curves(pixelsPerUnit: number, tolerancePx: number): Float64Array;
   hyperbolic_angles(): Float64Array;
   hyperbolic_circle_preview(ends: number[]): Float64Array;
-  hyperbolic_preview(ends: number[], segment: boolean, pixelsPerUnit: number, tolerancePx: number): Float64Array;
+  hyperbolic_preview(ends: number[], kind: 'line' | 'segment' | 'ray', pixelsPerUnit: number, tolerancePx: number): Float64Array;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;
   delete_objects(ids: number[]): void;
