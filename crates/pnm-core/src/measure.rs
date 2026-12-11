@@ -313,6 +313,12 @@ impl Construction {
         let circles = self.circle_geometries();
         let hyperbolic_circles = self.hyperbolic_circles();
         let arcs = self.arc_geometries();
+        let hyperbolic_arcs = self.hyperbolic_arcs();
+        // Where the middle of an arc is drawn (hyperbolic arcs are drawn as their Euclidean image).
+        let arc_middle = |(c, r, from, sweep): (Vec2, f64, f64, f64), scale: f64| {
+            let mid = from + sweep / 2.0;
+            c + Vec2::new(mid.cos(), mid.sin()) * (r * scale)
+        };
         let straights = self.straight_geometries();
         let by_id: HashMap<ObjectId, &GeometryObject> =
             self.objects.iter().map(|o| (o.id, o)).collect();
@@ -369,6 +375,12 @@ impl Construction {
                             (length, Some(*c + Vec2::new(0.0, *r)))
                         })
                     }
+                    _ if hyperbolic => hyperbolic_arcs.get(&target).map_or((None, None), |arc| {
+                        (
+                            Some(arc.circle.radius().sinh() * arc.sweep),
+                            Some(arc_middle(arc.image, 1.0)),
+                        )
+                    }),
                     _ => arcs
                         .get(&target)
                         .map_or((None, None), |(c, r, from, sweep)| {
@@ -406,6 +418,15 @@ impl Construction {
                                 .map(|twice| twice.abs() / 2.0)
                         };
                         (area, centroid(vertices))
+                    }
+                    Some(ObjectKind::Sector { .. }) if hyperbolic => {
+                        hyperbolic_arcs.get(&target).map_or((None, None), |arc| {
+                            (
+                                // The sector is that part of the disk of its circle: (cosh r - 1) per radian.
+                                Some((arc.circle.radius().cosh() - 1.0) * arc.sweep),
+                                Some(arc_middle(arc.image, 0.5)),
+                            )
+                        })
                     }
                     Some(ObjectKind::Sector { .. }) => {
                         arcs.get(&target)

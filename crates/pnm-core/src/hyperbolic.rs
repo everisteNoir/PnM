@@ -231,6 +231,45 @@ impl HCircle {
         self.center
     }
 
+    /// The geodesic through `p` that touches the circle; `which` (0 or 1) picks one of the two tangents
+    /// of a point outside. At a point on the circle there is one, the perpendicular to the radius
+    /// (`which` 0); inside there is none.
+    pub fn tangent_from(self, p: DiskPoint, which: u8) -> Result<Geodesic, HyperbolicError> {
+        if which > 1 {
+            return Err(HyperbolicError::PointOnGeodesic);
+        }
+        // Work where the circle is centred at the origin, with Euclidean radius `rho`.
+        let q = self.center.to_origin(p.position());
+        let (rho, dq) = ((self.radius / 2.0).tanh(), q.length());
+        let slack = RELATIVE_TOLERANCE * rho.max(dq);
+        if dq < rho - slack {
+            return Err(HyperbolicError::OutsideDisk);
+        }
+        let in_frame = if dq <= rho + slack {
+            if which != 0 {
+                return Err(HyperbolicError::PointOnGeodesic);
+            }
+            geodesic_with_tangent(q, perp(unit(q).ok_or(HyperbolicError::Coincident)?))
+        } else {
+            // A geodesic circle (centre `c`, radius `r`, |c|² = r² + 1) touching |z| = rho from outside:
+            // |c| = r + rho, which gives r = (1 - rho²) / (2 rho). It passes through q when
+            // q·c = (|q|² + 1) / 2.
+            let r = (1.0 - rho * rho) / (2.0 * rho);
+            let d = r + rho;
+            let cosine = ((dq * dq + 1.0) / (2.0 * dq * d)).min(1.0);
+            let alpha = q.y.atan2(q.x);
+            let phi = alpha + if which == 0 { 1.0 } else { -1.0 } * cosine.acos();
+            Geodesic::Arc {
+                center: Vec2::new(phi.cos(), phi.sin()) * d,
+                radius: r,
+            }
+        };
+        // Carry it back to the disk: the ends of a geodesic go to the ends of its image.
+        let [e0, e1] = in_frame.ideal_endpoints();
+        let back = |e: Vec2| mobius(e, self.center.position(), true);
+        geodesic_through(back(e0), back(e1))
+    }
+
     pub fn radius(self) -> f64 {
         self.radius
     }
@@ -557,6 +596,24 @@ impl Geodesic {
         }
     }
 
+    /// The point at coordinate `t` (see [`Geodesic::parameter`]); outside the disk when `t` is beyond the ends.
+    pub fn point_at(self, t: f64) -> Vec2 {
+        match self {
+            Self::Diameter { direction } => direction * t,
+            Self::Arc { center, radius } => {
+                let back = center * -1.0;
+                let angle = back.y.atan2(back.x) + t;
+                center + Vec2::new(angle.cos(), angle.sin()) * radius
+            }
+        }
+    }
+
+    /// The point of this line nearest to `p` (the foot of the perpendicular from it); `p` may be ideal.
+    pub fn foot_of(self, p: Vec2) -> Result<DiskPoint, HyperbolicError> {
+        let perpendicular = HPoint::new(p)?.perpendicular_to(self)?;
+        self.intersect(perpendicular)
+    }
+
     /// The point of the line closest to the origin (its middle, as drawn).
     pub fn nearest_to_origin(self) -> Vec2 {
         match self {
@@ -835,6 +892,63 @@ mod tests {
         // An end point of the line has no perpendicular.
         let [e0, _] = line.ideal_endpoints();
         assert!(HPoint::new(e0).unwrap().perpendicular_to(line).is_err());
+    }
+
+    #[test]
+    fn a_tangent_touches_the_circle_once_and_is_orthogonal_to_its_radius() {
+        let circle = HCircle::new(dp(0.2, -0.1), 0.8).unwrap();
+        for p in [dp(0.6, 0.5), dp(-0.5, -0.3), dp(0.0, 0.9)] {
+            for which in 0..2 {
+                let g = circle.tangent_from(p, which).unwrap();
+                assert!(g.contains(p.position()));
+                // The foot of the perpendicular from the centre is on the circle: that is the touching point,
+                // and no other point of the geodesic is closer to the centre.
+                let foot = g.foot_of(circle.center().position()).unwrap();
+                assert!(close(circle.center().distance(foot), circle.radius(), 1e-9));
+            }
+            let (a, b) = (
+                circle.tangent_from(p, 0).unwrap(),
+                circle.tangent_from(p, 1).unwrap(),
+            );
+            assert!(a != b);
+        }
+        // On the circle there is one tangent, and inside there is none.
+        let on =
+            DiskPoint::new(circle.euclidean().0 + Vec2::new(circle.euclidean().1, 0.0)).unwrap();
+        let g = circle.tangent_from(on, 0).unwrap();
+        assert!(close(
+            circle
+                .center()
+                .distance(g.foot_of(circle.center().position()).unwrap()),
+            circle.radius(),
+            1e-9
+        ));
+        assert!(circle.tangent_from(on, 1).is_err());
+        assert!(circle.tangent_from(circle.center(), 0).is_err());
+    }
+
+    #[test]
+    fn points_on_a_geodesic_come_back_from_their_coordinate() {
+        for g in [
+            dp(0.1, 0.1).geodesic_to(dp(0.5, -0.2)).unwrap(),
+            dp(0.1, 0.1).geodesic_to(dp(-0.3, -0.3)).unwrap(),
+        ] {
+            let p = g.nearest_to_origin() + Vec2::ZERO;
+            let t = g.parameter(p);
+            assert!((g.point_at(t) - p).length() < 1e-9);
+            let t = g.parameter(g.point_at(t + 0.2));
+            assert!(g.contains(g.point_at(t)));
+        }
+        let g = dp(0.1, 0.1).geodesic_to(dp(0.5, -0.2)).unwrap();
+        let off = dp(-0.4, 0.4);
+        let foot = g.foot_of(off.position()).unwrap();
+        assert!(g.contains(foot.position()));
+        // Nothing on the line is nearer to `off` than the foot.
+        let t = g.parameter(foot.position());
+        for dt in [-0.05, 0.05] {
+            let other = DiskPoint::new(g.point_at(t + dt)).unwrap();
+            assert!(other.distance(off) > foot.distance(off));
+        }
     }
 
     #[test]

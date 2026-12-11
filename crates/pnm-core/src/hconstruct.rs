@@ -85,6 +85,28 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
                 ends: Some((a, a.ray_end(b).ok()?)),
             })
         }
+        ObjectKind::Tangent {
+            point: p,
+            circle,
+            index: which,
+        } => Some(HCurve {
+            geodesic: hcircle(index, *circle, positions)?
+                .tangent_from(disk(positions, p)?, *which)
+                .ok()?,
+            ends: None,
+        }),
+        ObjectKind::TangentAt { point: p } => {
+            let ObjectKind::PointOn { curve, .. } = &index.get(p)?.kind else {
+                return None;
+            };
+            let circle = hcircle(index, *curve, positions)?;
+            let at = disk(positions, p)?;
+            let radius = circle.center().geodesic_to(at).ok()?;
+            Some(HCurve {
+                geodesic: at.perpendicular_to(radius).ok()?,
+                ends: None,
+            })
+        }
         ObjectKind::PerpendicularBisector { a, b } => Some(HCurve {
             geodesic: disk(positions, a)?
                 .bisector_with(disk(positions, b)?)
@@ -134,6 +156,11 @@ fn hcircle(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> 
         ObjectKind::CircleRadius { center, radius } => {
             HCircle::new(disk(positions, center)?, *radius).ok()
         }
+        ObjectKind::CircleCompass { center, a, b } => HCircle::new(
+            disk(positions, center)?,
+            disk(positions, a)?.distance(disk(positions, b)?),
+        )
+        .ok(),
         ObjectKind::CircleThroughThree { a, b, c } => HCircle::through_three(
             disk(positions, a)?,
             disk(positions, b)?,
@@ -210,6 +237,132 @@ pub(crate) fn polygon_values(
 
 /// Direction of a line, segment or perpendicular at `p` on it, following its orientation: from its first
 /// point towards its second when it has them.
+/// An arc of a hyperbolic circle. It is drawn as the arc of the Euclidean circle that is its image in the disk.
+#[derive(Clone, Copy)]
+pub(crate) struct HArc {
+    pub circle: HCircle,
+    pub center: DiskPoint,
+    pub start: DiskPoint,
+    pub end: DiskPoint,
+    /// The hyperbolic angle at the centre, in `(0, 2π]`.
+    pub sweep: f64,
+    /// Euclidean centre, radius, start angle and sweep of the image.
+    pub image: (Vec2, f64, f64, f64),
+}
+
+/// The arc of an `Arc`, `Sector` or `Semicircle`: anticlockwise about the centre from the start to the
+/// direction of the end point (a semicircle runs from `b` round the midpoint to `a`).
+fn harc(kind: &ObjectKind, positions: &HashMap<ObjectId, Vec2>) -> Option<HArc> {
+    let tau = std::f64::consts::TAU;
+    let (center, start, end, sweep) = match kind {
+        ObjectKind::Arc { center, start, end } | ObjectKind::Sector { center, start, end } => {
+            let (c, s, e) = (
+                disk(positions, center)?,
+                disk(positions, start)?,
+                point(positions, end)?,
+            );
+            let here = HPoint::from(c);
+            let (ds, de) = (
+                here.direction_to(s.into()).ok()?,
+                here.direction_to(e).ok()?,
+            );
+            let sweep = (de.y.atan2(de.x) - ds.y.atan2(ds.x)).rem_euclid(tau);
+            let radius = c.distance(s);
+            let end = c.beside(e, radius, 0.0).ok()?;
+            (c, s, end, if sweep <= 1e-12 { tau } else { sweep })
+        }
+        ObjectKind::Semicircle { a, b } => {
+            let (a, b) = (disk(positions, a)?, disk(positions, b)?);
+            (a.midpoint(b), b, a, std::f64::consts::PI)
+        }
+        _ => return None,
+    };
+    let circle = HCircle::through(center, start).ok()?;
+    let (c, r) = circle.euclidean();
+    let from = (start.position() - c).y.atan2((start.position() - c).x);
+    let to = (end.position() - c).y.atan2((end.position() - c).x);
+    let swept = if sweep >= tau {
+        tau
+    } else {
+        (to - from).rem_euclid(tau)
+    };
+    Some(HArc {
+        circle,
+        center,
+        start,
+        end,
+        sweep,
+        image: (c, r, from, swept),
+    })
+}
+
+/// A sector's outline: the geodesic radius out, the arc, the radius back, each vertex listed once.
+fn sector_outline(arc: HArc, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
+    let mut out = Vec::new();
+    arc.center.geodesic_to(arc.start).ok().map(|g| {
+        g.tessellate(
+            arc.center.position(),
+            arc.start.position(),
+            pixels_per_unit,
+            tolerance_px,
+            &mut out,
+        )
+    });
+    let (c, r, from, sweep) = arc.image;
+    let r_px = r * pixels_per_unit;
+    let step = if r_px > tolerance_px {
+        2.0 * (1.0 - tolerance_px / r_px).acos()
+    } else {
+        std::f64::consts::FRAC_PI_4
+    };
+    let steps = ((sweep / step.max(1e-3)).ceil() as usize).clamp(2, 2000);
+    for i in 1..=steps {
+        let a = from + sweep * i as f64 / steps as f64;
+        out.extend([c.x + r * a.cos(), c.y + r * a.sin()]);
+    }
+    let mut back = Vec::new();
+    if let Ok(g) = arc.end.geodesic_to(arc.center) {
+        g.tessellate(
+            arc.end.position(),
+            arc.center.position(),
+            pixels_per_unit,
+            tolerance_px,
+            &mut back,
+        );
+    }
+    // The last arc vertex is the end point already; the centre is the first vertex.
+    out.extend(back.iter().skip(2).take(back.len().saturating_sub(4)));
+    out
+}
+
+/// The point of a curve of a hyperbolic document at `parameter`: the coordinate along a geodesic (clamped to the
+/// extent of a segment or ray), or the angle on the circle as drawn.
+fn on_curve(
+    index: &Index,
+    curve: ObjectId,
+    positions: &HashMap<ObjectId, Vec2>,
+    parameter: f64,
+) -> Option<Vec2> {
+    if let Some(h) = hcurve(index, curve, positions) {
+        return Some(h.geodesic.point_at(clamp_to_ends(h, parameter)));
+    }
+    let (c, r) = hcircle(index, curve, positions)?.euclidean();
+    Some(c + Vec2::new(parameter.cos(), parameter.sin()) * r)
+}
+
+fn clamp_to_ends(curve: HCurve, t: f64) -> f64 {
+    match curve.ends {
+        Some((a, b)) => {
+            let (ta, tb) = (
+                curve.geodesic.parameter(a.position()),
+                curve.geodesic.parameter(b.position()),
+            );
+            t.clamp(ta.min(tb), ta.max(tb))
+        }
+        None => t,
+    }
+}
+
 fn heading(
     index: &Index,
     positions: &HashMap<ObjectId, Vec2>,
@@ -291,6 +444,7 @@ impl Construction {
                     | ObjectKind::AngleBisector { .. }
                     | ObjectKind::Circle { .. }
                     | ObjectKind::CircleRadius { .. }
+                    | ObjectKind::CircleCompass { .. }
                     | ObjectKind::CircleThroughThree { .. }
                     | ObjectKind::Polygon { .. }
                     | ObjectKind::Angle { .. }
@@ -298,6 +452,12 @@ impl Construction {
                     | ObjectKind::Reflect { .. }
                     | ObjectKind::Rotate { .. }
                     | ObjectKind::Translate { .. }
+                    | ObjectKind::PointOn { .. }
+                    | ObjectKind::Tangent { .. }
+                    | ObjectKind::TangentAt { .. }
+                    | ObjectKind::Arc { .. }
+                    | ObjectKind::Sector { .. }
+                    | ObjectKind::Semicircle { .. }
                     | ObjectKind::Measure { .. }
             ),
             GeometryFamily::Spherical | GeometryFamily::Projective => false,
@@ -357,6 +517,9 @@ impl Construction {
                     (Some(a), Some(b)) => meet(a, b, *which).map(DiskPoint::position),
                     _ => None,
                 },
+                ObjectKind::PointOn { curve, parameter } => {
+                    on_curve(&index, *curve, &positions, *parameter)
+                }
                 ObjectKind::Reflect { point: p, mirror } => {
                     match (positions.get(p), hcurve(&index, *mirror, &positions)) {
                         (Some(p), Some(mirror)) => Some(mirror.geodesic.reflect(*p)),
@@ -420,8 +583,14 @@ impl Construction {
                 | ObjectKind::Perpendicular { .. }
                 | ObjectKind::PerpendicularBisector { .. }
                 | ObjectKind::AngleBisector { .. }
+                | ObjectKind::Tangent { .. }
+                | ObjectKind::TangentAt { .. }
+                | ObjectKind::Arc { .. }
+                | ObjectKind::Sector { .. }
+                | ObjectKind::Semicircle { .. }
                 | ObjectKind::Circle { .. }
                 | ObjectKind::CircleRadius { .. }
+                | ObjectKind::CircleCompass { .. }
                 | ObjectKind::CircleThroughThree { .. }
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::Angle { .. }
@@ -437,9 +606,15 @@ impl Construction {
             | ObjectKind::Ray { .. }
             | ObjectKind::Perpendicular { .. }
             | ObjectKind::PerpendicularBisector { .. }
-            | ObjectKind::AngleBisector { .. } => hcurve(&index, id, &positions).is_some(),
+            | ObjectKind::AngleBisector { .. }
+            | ObjectKind::Tangent { .. }
+            | ObjectKind::TangentAt { .. } => hcurve(&index, id, &positions).is_some(),
+            ObjectKind::Arc { .. } | ObjectKind::Sector { .. } | ObjectKind::Semicircle { .. } => {
+                harc(&object.kind, &positions).is_some()
+            }
             ObjectKind::Circle { .. }
             | ObjectKind::CircleRadius { .. }
+            | ObjectKind::CircleCompass { .. }
             | ObjectKind::CircleThroughThree { .. } => hcircle(&index, id, &positions).is_some(),
             ObjectKind::Polygon { vertices } => polygon_values(&positions, vertices).is_some(),
             ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
@@ -526,6 +701,15 @@ impl Construction {
         let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
         let mut out = Vec::new();
         for object in &self.objects {
+            if let ObjectKind::Sector { .. } = &object.kind {
+                if let Some(arc) = harc(&object.kind, &positions) {
+                    out.push((
+                        object.id,
+                        sector_outline(arc, pixels_per_unit, tolerance_px),
+                    ));
+                }
+                continue;
+            }
             if let ObjectKind::Polygon { vertices } = &object.kind {
                 if let Some(outline) =
                     polygon_outline(&positions, vertices, pixels_per_unit, tolerance_px)
@@ -542,6 +726,8 @@ impl Construction {
                     | ObjectKind::Perpendicular { .. }
                     | ObjectKind::PerpendicularBisector { .. }
                     | ObjectKind::AngleBisector { .. }
+                    | ObjectKind::Tangent { .. }
+                    | ObjectKind::TangentAt { .. }
             ) {
                 continue;
             }
@@ -625,6 +811,54 @@ impl Construction {
         Some(circle.euclidean())
     }
 
+    /// Every arc, sector and semicircle of a hyperbolic document.
+    pub(crate) fn hyperbolic_arcs(&self) -> BTreeMap<ObjectId, HArc> {
+        if !self.is_hyperbolic() {
+            return BTreeMap::new();
+        }
+        let positions = self.hyperbolic_positions();
+        self.objects
+            .iter()
+            .filter_map(|o| Some((o.id, harc(&o.kind, &positions)?)))
+            .collect()
+    }
+
+    /// Arcs and semicircles as the Euclidean arcs they are drawn as `(centre, radius, start angle, sweep)`.
+    /// (A sector is drawn from its outline, see [`Construction::hyperbolic_curves`].)
+    pub(crate) fn hyperbolic_arc_images(&self) -> BTreeMap<ObjectId, (Vec2, f64, f64, f64)> {
+        self.hyperbolic_arcs()
+            .into_iter()
+            .filter(|(id, _)| {
+                !matches!(
+                    self.get(*id).map(|o| &o.kind),
+                    Some(ObjectKind::Sector { .. })
+                )
+            })
+            .map(|(id, arc)| (id, arc.image))
+            .collect()
+    }
+
+    /// The coordinate (or, on a circle, angle) of the point of curve `curve` nearest to `near`, which
+    /// is where a point placed or dragged there goes. `None` when `near` is not in the closed disk or
+    /// the curve has no geodesic or circle.
+    pub(crate) fn hyperbolic_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
+        let positions = self.hyperbolic_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        if let Some(h) = hcurve(&index, curve, &positions) {
+            let foot = h.geodesic.foot_of(near).ok()?;
+            return Some(clamp_to_ends(h, h.geodesic.parameter(foot.position())));
+        }
+        let circle = hcircle(&index, curve, &positions)?;
+        let towards = HPoint::new(near).ok()?;
+        let on = circle
+            .center()
+            .beside(towards, circle.radius(), 0.0)
+            .ok()?
+            .position();
+        let c = circle.euclidean().0;
+        Some((on - c).y.atan2((on - c).x))
+    }
+
     /// Hyperbolic distance between two points of a hyperbolic document: infinite when either is ideal.
     pub fn hyperbolic_distance(&self, a: ObjectId, b: ObjectId) -> Option<f64> {
         let positions = self.hyperbolic_positions();
@@ -643,6 +877,7 @@ impl Construction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::measure::Quantity;
 
     fn doc() -> (Construction, ObjectId, ObjectId, ObjectId, ObjectId) {
         let mut c = Construction::new_hyperbolic();
@@ -1205,6 +1440,147 @@ mod tests {
         c.add_reflection(p, line).unwrap();
         c.add_rotation(p, a, 30.0).unwrap();
         c.add_translation(p, a, b).unwrap();
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn arcs_sectors_and_semicircles_follow_the_hyperbolic_circle() {
+        let mut c = Construction::new_hyperbolic();
+        let o = c.add_point(Vec2::new(0.1, 0.0)).unwrap();
+        let s = c.add_point(Vec2::new(0.4, 0.0)).unwrap();
+        let e = c.add_point(Vec2::new(0.1, 0.5)).unwrap();
+        let arc = c.add_arc(o, s, e).unwrap();
+        let sector = c.add_sector(o, s, e).unwrap();
+        let (image, radius, from, sweep) = c.arc_geometries()[&arc];
+        // The arc is part of the circle about o through s, drawn as its Euclidean image.
+        let ring = HCircle::through(
+            DiskPoint::new(Vec2::new(0.1, 0.0)).unwrap(),
+            DiskPoint::new(Vec2::new(0.4, 0.0)).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            (ring.euclidean().0 - image).length() < 1e-9
+                && (ring.euclidean().1 - radius).abs() < 1e-9
+        );
+        // It starts at s and ends where the ray from o towards e meets the circle (a quarter turn here).
+        let start = image + Vec2::new(from.cos(), from.sin()) * radius;
+        assert!((start - Vec2::new(0.4, 0.0)).length() < 1e-9);
+        let end = image + Vec2::new((from + sweep).cos(), (from + sweep).sin()) * radius;
+        assert!(close(
+            DiskPoint::new(Vec2::new(0.1, 0.0))
+                .unwrap()
+                .distance(DiskPoint::new(end).unwrap()),
+            ring.radius()
+        ));
+        // A sector is outlined from the centre to the arc and back.
+        let outline = c
+            .hyperbolic_curves(300.0, 0.25)
+            .into_iter()
+            .find(|(id, _)| *id == sector)
+            .unwrap()
+            .1;
+        assert!((Vec2::new(outline[0], outline[1]) - Vec2::new(0.1, 0.0)).length() < 1e-9);
+        assert!(outline.len() > 20);
+        // Semicircle: the arc from b half way round the midpoint to a, whose hyperbolic length is pi sinh(d/2).
+        let (a, b) = (
+            c.add_point(Vec2::new(-0.5, -0.4)).unwrap(),
+            c.add_point(Vec2::new(0.3, -0.5)).unwrap(),
+        );
+        let half = c.add_semicircle(a, b).unwrap();
+        let length = c.add_measure(Quantity::Length, vec![half]).unwrap();
+        let d = c.hyperbolic_distance(a, b).unwrap();
+        let value = c
+            .measurements(300.0)
+            .into_iter()
+            .find(|m| m.id == length)
+            .unwrap()
+            .value
+            .unwrap();
+        assert!(close(value, std::f64::consts::PI * (d / 2.0).sinh()));
+        // The sector's area is (cosh r - 1) per radian of the angle at its centre.
+        let area = c.add_measure(Quantity::Area, vec![sector]).unwrap();
+        let angle = c.hyperbolic_angle(s, o, e).unwrap();
+        let value = c
+            .measurements(300.0)
+            .into_iter()
+            .find(|m| m.id == area)
+            .unwrap()
+            .value
+            .unwrap();
+        assert!(close(value, (ring.radius().cosh() - 1.0) * angle));
+    }
+
+    #[test]
+    fn the_compass_makes_a_circle_of_the_distance_between_two_points() {
+        let (mut c, a, b, p, q) = doc();
+        let circle = c.add_compass(p, a, b).unwrap();
+        let on = c.add_point_on(circle, Vec2::new(0.0, 0.0)).unwrap();
+        assert!(close(
+            c.hyperbolic_distance(p, on).unwrap(),
+            c.hyperbolic_distance(a, b).unwrap()
+        ));
+        // A regular polygon needs the Euclidean angle sum, so it is not offered here.
+        assert!(c.add_regular_polygon(a, q, 5).is_err());
+    }
+
+    #[test]
+    fn points_slide_along_geodesics_and_circles() {
+        let (mut c, a, b, p, _) = doc();
+        let line = c.add_segment(a, b).unwrap();
+        let on = c.add_point_on(line, Vec2::new(0.35, 0.28)).unwrap();
+        let q = c.positions()[&on];
+        let g = HPoint::new(c.positions()[&a])
+            .unwrap()
+            .geodesic_to(HPoint::new(c.positions()[&b]).unwrap())
+            .unwrap();
+        assert!(g.contains(q));
+        // Dragging far beyond the segment stops at its end.
+        c.move_point(on, Vec2::new(0.9, -0.2)).unwrap();
+        assert!((c.positions()[&on] - c.positions()[&a]).length() < 1e-9);
+        let circle = c.add_circle(p, a).unwrap();
+        let ring = c.add_point_on(circle, Vec2::new(0.0, 0.0)).unwrap();
+        assert!(close(
+            c.hyperbolic_distance(p, ring).unwrap(),
+            c.hyperbolic_distance(p, a).unwrap()
+        ));
+        let before = c.positions()[&ring];
+        c.move_point(p, Vec2::new(-0.3, -0.2)).unwrap();
+        assert!((c.positions()[&ring] - before).length() > 1e-3);
+        assert!(close(
+            c.hyperbolic_distance(p, ring).unwrap(),
+            c.hyperbolic_distance(p, a).unwrap()
+        ));
+    }
+
+    #[test]
+    fn tangents_touch_a_circle_where_the_radius_meets_them_at_right_angles() {
+        let (mut c, a, b, p, q) = doc();
+        // The circle about p through q; a lies outside it.
+        let circle = c.add_circle(p, q).unwrap();
+        for which in 0..2 {
+            let tangent = c.add_tangent(a, circle, which).unwrap();
+            // The touching point is the foot of the perpendicular from the centre; it lies on the circle.
+            let perpendicular = c.add_perpendicular(p, tangent).unwrap();
+            let touch = c.add_intersection(tangent, perpendicular, 0).unwrap();
+            assert!(close(
+                c.hyperbolic_distance(p, touch).unwrap(),
+                c.hyperbolic_distance(p, q).unwrap()
+            ));
+        }
+        // From a point on the circle there is the tangent at it; inside there is none.
+        assert!(c.add_tangent(q, circle, 0).is_ok());
+        assert!(c.add_tangent(q, circle, 1).is_err());
+        let centre_inside = c
+            .add_point(c.positions()[&p] + Vec2::new(0.01, 0.0))
+            .unwrap();
+        assert!(c.add_tangent(centre_inside, circle, 0).is_err());
+        // Tangent at a point of the circle.
+        let on = c.add_point_on(circle, Vec2::new(0.9, 0.0)).unwrap();
+        let at = c.add_tangent_at(on).unwrap();
+        let radius = c.add_line(p, on).unwrap();
+        assert!(c.add_intersection(at, radius, 0).is_ok());
+        let _ = b;
         let json = c.to_json().unwrap();
         assert_eq!(Construction::from_json(&json).unwrap(), c);
     }

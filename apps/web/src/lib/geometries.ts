@@ -42,6 +42,7 @@ export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.f
 const HYPERBOLIC_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'rotate', 'translate',
+  'vector', 'compass', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at',
   'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
 ];

@@ -1106,10 +1106,13 @@ impl Construction {
         if !near.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
         }
-        let positions = self.positions();
-        let shape = self.curve(curve, &positions)?;
-        let parameter =
-            project_parameter(shape, near).ok_or(GeometryError::DegenerateDefinition)?;
+        let parameter = if self.is_hyperbolic() {
+            self.hyperbolic_project(curve, near)
+        } else {
+            let positions = self.positions();
+            project_parameter(self.curve(curve, &positions)?, near)
+        }
+        .ok_or(GeometryError::DegenerateDefinition)?;
         self.push_derived_point(ObjectKind::PointOn { curve, parameter })
     }
 
@@ -1146,6 +1149,47 @@ impl Construction {
             return Err(GeometryError::IdenticalPoints);
         }
         Ok(())
+    }
+
+    /// A regular polygon with `sides` sides whose first side runs from `a` to `b`, anticlockwise: the
+    /// other corners are rotations (so they follow `a` and `b` when those are dragged), then the polygon.
+    /// Not offered in hyperbolic geometry, where the angle of a regular polygon depends on its size.
+    pub fn add_regular_polygon(
+        &mut self,
+        a: ObjectId,
+        b: ObjectId,
+        sides: u32,
+    ) -> Result<ObjectId, GeometryError> {
+        if self.is_hyperbolic() || !(3..=MAX_REGULAR_POLYGON_SIDES).contains(&sides) {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        let (kept, next) = (self.objects.len(), self.next_id);
+        let built = self.build_regular_polygon(a, b, sides);
+        if built.is_err() {
+            self.objects.truncate(kept);
+            self.next_id = next;
+        }
+        built
+    }
+
+    fn build_regular_polygon(
+        &mut self,
+        a: ObjectId,
+        b: ObjectId,
+        sides: u32,
+    ) -> Result<ObjectId, GeometryError> {
+        let (pa, pb) = (self.defined_point(a)?, self.defined_point(b)?);
+        if a == b || pa == pb {
+            return Err(GeometryError::IdenticalPoints);
+        }
+        // Each corner is the one before the last turned about the last by the exterior angle plus a half turn.
+        let degrees = 180.0 + 360.0 / f64::from(sides);
+        let mut corners = vec![a, b];
+        while corners.len() < sides as usize {
+            let (before, last) = (corners[corners.len() - 2], corners[corners.len() - 1]);
+            corners.push(self.add_rotation(before, last, degrees)?);
+        }
+        self.add_polygon(&corners)
     }
 
     pub fn add_semicircle(&mut self, a: ObjectId, b: ObjectId) -> Result<ObjectId, GeometryError> {
@@ -1341,7 +1385,7 @@ impl Construction {
     /// Tangent line at a point that lies on a conic or circle.
     pub fn add_tangent_at(&mut self, point: ObjectId) -> Result<ObjectId, GeometryError> {
         let id = self.push_object(ObjectKind::TangentAt { point })?;
-        if self.straight_geometries().contains_key(&id) {
+        if self.is_hyperbolic() || self.straight_geometries().contains_key(&id) {
             Ok(id)
         } else {
             self.objects.pop();
@@ -1712,6 +1756,9 @@ impl Construction {
 
     /// Arcs, sectors and semicircles as `(centre, radius, start angle, sweep)` in radians.
     pub fn arc_geometries(&self) -> BTreeMap<ObjectId, ArcGeometry> {
+        if self.is_hyperbolic() {
+            return self.hyperbolic_arc_images();
+        }
         let positions = self.positions();
         self.objects
             .iter()
@@ -1811,7 +1858,7 @@ impl Construction {
             circle,
             index,
         })?;
-        if self.straight_geometries().contains_key(&id) {
+        if self.is_hyperbolic() || self.straight_geometries().contains_key(&id) {
             Ok(id)
         } else {
             self.objects.pop();
@@ -2023,10 +2070,13 @@ impl Construction {
             ObjectKind::Point { .. } => ObjectKind::Point { position },
             ObjectKind::PointOn { curve, .. } => {
                 // A point on an object slides along it: the target is projected onto the curve.
-                let positions = self.positions();
-                let shape = self.curve(curve, &positions)?;
-                let parameter = project_parameter(shape, position)
-                    .ok_or(GeometryError::DegenerateDefinition)?;
+                let parameter = if self.is_hyperbolic() {
+                    self.hyperbolic_project(curve, position)
+                } else {
+                    let positions = self.positions();
+                    project_parameter(self.curve(curve, &positions)?, position)
+                }
+                .ok_or(GeometryError::DegenerateDefinition)?;
                 ObjectKind::PointOn { curve, parameter }
             }
             _ => return Err(GeometryError::ExpectedPoint(id)),
@@ -2818,6 +2868,9 @@ fn migrate(value: &mut serde_json::Value) -> Result<(), GeometryError> {
 }
 
 /// `(centre, radius, start angle, sweep)`; angles in radians, sweep in `(0, 2π]`.
+/// Most sides of a regular polygon made in one step.
+const MAX_REGULAR_POLYGON_SIDES: u32 = 64;
+
 pub type ArcGeometry = (Vec2, f64, f64, f64);
 
 fn arc_of(kind: &ObjectKind, positions: &HashMap<ObjectId, Vec2>) -> Option<ArcGeometry> {
@@ -3254,6 +3307,35 @@ fn rotate(direction: Vec2, quarter_turns: u32) -> Option<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_regular_polygon_has_equal_sides_and_follows_its_first_side() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(2.0, 0.0)).unwrap();
+        let before = c.objects.len();
+        let polygon = c.add_regular_polygon(a, b, 5).unwrap();
+        assert_eq!(c.objects.len(), before + 4);
+        let ObjectKind::Polygon { vertices } = c.get(polygon).unwrap().kind.clone() else {
+            panic!("not a polygon")
+        };
+        let positions = c.positions();
+        for i in 0..5 {
+            let (p, q) = (positions[&vertices[i]], positions[&vertices[(i + 1) % 5]]);
+            assert!((p.distance(q) - 2.0).abs() < 1e-9);
+        }
+        // Anticlockwise: the third corner is above the first side.
+        assert!(positions[&vertices[2]].y > 0.0);
+        c.move_point(b, Vec2::new(0.0, 3.0)).unwrap();
+        let moved = c.positions();
+        assert!((moved[&vertices[2]].distance(moved[&vertices[3]]) - 3.0).abs() < 1e-9);
+        // Too few or too many sides, and the same point twice, make nothing.
+        let count = c.objects.len();
+        assert!(c.add_regular_polygon(a, b, 2).is_err());
+        assert!(c.add_regular_polygon(a, b, 65).is_err());
+        assert!(c.add_regular_polygon(a, a, 5).is_err());
+        assert_eq!(c.objects.len(), count);
+    }
 
     #[test]
     fn locus_and_envelope_follow_the_moving_point() {

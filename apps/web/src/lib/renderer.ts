@@ -220,7 +220,7 @@ export function hitTestCurve(
     } else if (hyperbolicShapes?.has(object.id)) {
       const run = hyperbolicShapes.get(object.id)!;
       // A polygon's outline closes on itself.
-      const closed = object.kind.type === 'polygon' && run.length >= 4;
+      const closed = (object.kind.type === 'polygon' || object.kind.type === 'sector') && run.length >= 4;
       for (let i = 2; i < run.length + (closed ? 2 : 0); i += 2) {
         const j = i % run.length;
         const a = screenPoint({ x: run[i - 2], y: run[i - 1] }, width, height, view), b = screenPoint({ x: run[j], y: run[j + 1] }, width, height, view);
@@ -542,8 +542,16 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
   const data = object.kind.data as { start: number; end: number };
   const a = maps.positions.get(data.start), b = maps.positions.get(data.end);
   if (!a || !b) return;
-  const p = screenPoint(a, width, height, view), q = screenPoint(b, width, height, view);
-  const angle = Math.atan2(q.y - p.y, q.x - p.x);
+  const p = screenPoint(a, width, height, view);
+  let q = screenPoint(b, width, height, view);
+  let angle = Math.atan2(q.y - p.y, q.x - p.x);
+  // In the disk the segment is a curve: the head points along it where it ends, so it is read off the last stretch of the outline.
+  const run = hyperbolicShapes?.get(object.id);
+  if (run && run.length >= 4) {
+    q = screenPoint({ x: run[run.length - 2], y: run[run.length - 1] }, width, height, view);
+    const before = screenPoint({ x: run[run.length - 4], y: run[run.length - 3] }, width, height, view);
+    angle = Math.atan2(q.y - before.y, q.x - before.x);
+  }
   const size = 11 + (object.style?.width ?? 1.5) * 1.5;
   context.beginPath();
   context.moveTo(q.x, q.y);
@@ -955,7 +963,7 @@ function traceCurve(
       tip = { x: tip.x + (next.x - tip.x) * f, y: tip.y + (next.y - tip.y) * f };
       context.lineTo(tip.x, tip.y);
     }
-    if (!animating && object.kind.type === 'polygon') context.closePath();
+    if (!animating && (object.kind.type === 'polygon' || object.kind.type === 'sector')) context.closePath();
   } else if (object.kind.type === 'polygon') {
     const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
     if (corners.some((corner) => !corner)) return;

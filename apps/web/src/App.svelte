@@ -57,6 +57,8 @@
     { id: 'translate', label: 'Translate by vector', shortcut: 'U' },
     { id: 'dilate', label: 'Dilate from point', shortcut: 'D' },
     { id: 'circle_radius', label: 'Circle with radius', shortcut: 'Q' },
+    { id: 'compass', label: 'Compass (radius from two points)', shortcut: '' },
+    { id: 'regular_polygon', label: 'Regular polygon (side, number of sides)', shortcut: '' },
     { id: 'tangent', label: 'Tangent from point', shortcut: 'J' },
     { id: 'arc', label: 'Arc (centre, start, end)', shortcut: 'N' },
     { id: 'sector', label: 'Sector (centre, start, end)', shortcut: 'M' },
@@ -110,9 +112,9 @@
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'intersection'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray', 'vector'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_lines'] },
-    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'semicircle', 'arc', 'sector'] },
+    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
-    { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
+    { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon'] },
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'rotate', 'translate', 'dilate'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
@@ -534,7 +536,7 @@
   };
 
   // Tools with more steps or a numeric parameter. `picks` lists what each click chooses, in order.
-  interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance'; constraint?: string; build: (e: PnmEngine, ids: number[], param: number) => number; }
+  interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance' | 'sides'; constraint?: string; build: (e: PnmEngine, ids: number[], param: number) => number; }
   const MULTI_TOOLS: Record<string, MultiTool> = {
     perpendicular_bisector: { picks: ['point', 'point'], prompts: ['Choose two points', 'choose the second point'], noun: 'perpendicular bisector', build: (e, i) => e.add_perpendicular_bisector(i[0], i[1]) },
     angle_bisector: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex', 'choose a point on the second side'], noun: 'angle bisector', build: (e, i) => e.add_angle_bisector(i[0], i[1], i[2]) },
@@ -543,6 +545,8 @@
     reflect: { picks: ['point', 'curve'], prompts: ['Choose the point to reflect', 'choose the mirror line, segment or ray'], noun: 'reflection', build: (e, i) => e.add_reflection(i[0], i[1]) },
     rotate: { picks: ['point', 'point'], prompts: ['Choose the point to rotate', 'choose the centre of rotation'], noun: 'rotated point', param: 'angle', build: (e, i, p) => e.add_rotation(i[0], i[1], p) },
     translate: { picks: ['point', 'point', 'point'], prompts: ['Choose the point to move', 'choose the start of the vector', 'choose the end of the vector'], noun: 'translated point', build: (e, i) => e.add_translation(i[0], i[1], i[2]) },
+    compass: { picks: ['point', 'point', 'point'], prompts: ['Choose two points that give the radius', 'choose the second point', 'choose the centre of the circle'], noun: 'circle', build: (e, i) => e.add_compass(i[2], i[0], i[1]) },
+    regular_polygon: { picks: ['point', 'point'], prompts: ['Choose the first corner of the polygon', 'choose the next corner (the polygon turns anticlockwise)'], noun: 'regular polygon', param: 'sides', build: (e, i, p) => e.add_regular_polygon(i[0], i[1], Math.round(p)) },
     circle_radius: { picks: ['point'], prompts: ['Choose the centre'], noun: 'circle', param: 'radius', build: (e, i, p) => e.add_circle_radius(i[0], p) },
     tangent: { picks: ['point', 'curve'], prompts: ['Choose a point outside a circle', 'choose the circle'], noun: 'tangent', build: (e, i) => { const first = e.add_tangent(i[0], i[1], 0); try { return e.add_tangent(i[0], i[1], 1); } catch { return first; } } },
     constrain_fixed: { picks: ['point'], prompts: ['Choose a free point to pin where it is'], noun: 'constraint', constraint: 'fixed', build: () => -1 },
@@ -993,6 +997,7 @@
   let angleDegrees = 90;
   let dilationFactor = 2;
   let radiusValue = 2;
+  let sidesValue = 5;
   let distanceValue = 3;
   let solveReport: SolveReport | null = null;
   $: multi = MULTI_TOOLS[tool] ?? null;
@@ -1036,7 +1041,7 @@
     if (!engine) return;
     const spec = MULTI_TOOLS[tool];
     try {
-      const param = spec.param === 'angle' ? angleDegrees : spec.param === 'factor' ? dilationFactor : spec.param === 'radius' ? radiusValue : spec.param === 'distance' ? distanceValue : 0;
+      const param = spec.param === 'angle' ? angleDegrees : spec.param === 'factor' ? dilationFactor : spec.param === 'radius' ? radiusValue : spec.param === 'distance' ? distanceValue : spec.param === 'sides' ? sidesValue : 0;
       if (spec.constraint) {
         const report = JSON.parse(engine.add_constraint(spec.constraint, picked, param)) as SolveReport;
         solveReport = report;
@@ -2520,6 +2525,8 @@
       <label class="param" transition:glide={{ y: 0, duration: 180 }}>radius <input type="number" min="0" step="any" bind:value={radiusValue} aria-label="Circle radius" /></label>
     {:else if multi?.param === 'distance'}
       <label class="param" transition:glide={{ y: 0, duration: 180 }}>distance <input type="number" min="0" step="any" bind:value={distanceValue} aria-label="Distance" /></label>
+    {:else if multi?.param === 'sides'}
+      <label class="param" transition:glide={{ y: 0, duration: 180 }}>sides <input type="number" min="3" max="64" step="1" bind:value={sidesValue} aria-label="Number of sides" /></label>
     {:else if multi?.param === 'factor'}
       <label class="param" transition:glide={{ y: 0, duration: 180 }}>factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
     {/if}

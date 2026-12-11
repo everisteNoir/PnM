@@ -161,6 +161,7 @@ export type Tool =
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
+  | 'compass' | 'regular_polygon'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
@@ -245,6 +246,7 @@ export interface PnmEngine {
   undo_solid(): boolean;
   redo_solid(): boolean;
   add_compass(center: number, a: number, b: number): number;
+  add_regular_polygon(a: number, b: number, sides: number): number;
   add_function(expression: string): number;
   add_formula(text: string): number;
   implicit_segments(id: number, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;

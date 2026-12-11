@@ -513,6 +513,11 @@ impl PnmEngine {
         out
     }
 
+    /// A regular polygon on the side `a` to `b` with `sides` sides.
+    pub fn add_regular_polygon(&mut self, a: u32, b: u32, sides: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_regular_polygon(oid(a), oid(b), sides))
+    }
+
     pub fn add_compass(&mut self, center: u32, a: u32, b: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_compass(oid(center), oid(a), oid(b)))
     }
