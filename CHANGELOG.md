@@ -6,6 +6,9 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Geometry button next to the 3D button, named after the current geometry (**Euclidean**, **Hyperbolic**): its menu lists each geometry with its curvature (K = 0, K = −1, K = +1, none for projective) and picks the geometry of the document. The picker reads from one table (`lib/geometries.ts`) and takes K from the document when it has one, so real-valued curvature can reuse it later. *Hyperbolic* (K = −1) works in the Poincaré disk: the boundary circle is drawn, lines and segments are geodesics (diameters or arcs orthogonal to the boundary), and the Point, Line, Segment, Midpoint, Intersection and Perpendicular tools use hyperbolic meaning (the perpendicular is orthogonal in the disk, a midpoint is the hyperbolic midpoint, selecting a segment shows its hyperbolic length). Other tools, the grid, axes and 3D are unavailable in a hyperbolic document, and exports are refused rather than drawn as Euclidean. Switching geometry starts a new empty construction after a confirmation. Spherical and projective are listed but disabled until their constructions exist; projective geometry is shown as "not a curvature".
+- Engine: hyperbolic, spherical and projective geometry kernels in `pnm-core` (`hyperbolic`, `spherical`, `projective`), with the document's family and model stored in an optional `geometry` field (absent means Euclidean; existing files are unchanged). Only the hyperbolic one is reachable from the app so far.
+
 - 3D: hidden edges are dashed by default (switch "Hidden edges dashed" in the menu off to get the plain view). It draws a technical-drawing view: edges that show are solid, edges hidden behind a face are dashed (found along each line, so a line that passes behind a face changes style exactly where it crosses its outline), and faces lose their own outline in favour of their edges.
 
 ### Changed

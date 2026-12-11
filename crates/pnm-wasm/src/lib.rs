@@ -201,6 +201,69 @@ impl PnmEngine {
             .collect()
     }
 
+    /// Replaces the document with an empty one in the named geometry:
+    /// `"euclidean"` or `"hyperbolic"` (the Poincaré disk, curvature -1).
+    pub fn new_document(&mut self, family: &str) -> Result<(), JsValue> {
+        let fresh = match family {
+            "euclidean" => Construction::new(),
+            "hyperbolic" => Construction::new_hyperbolic(),
+            other => {
+                return Err(JsValue::from_str(&format!(
+                    "{other} geometry is not supported yet"
+                )))
+            }
+        };
+        self.construction = fresh;
+        self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
+        Ok(())
+    }
+
+    /// Lines and segments of a hyperbolic document as polylines, flat:
+    /// `[id, count, x0, y0, x1, y1, ..., id, count, ...]`. `pixels_per_unit` is the screen
+    /// scale; the polyline stays within `tolerance_px` of the true geodesic.
+    pub fn hyperbolic_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (id, points) in self
+            .construction
+            .hyperbolic_curves(pixels_per_unit, tolerance_px)
+        {
+            out.push(f64::from(id.0));
+            out.push((points.len() / 2) as f64);
+            out.extend(points);
+        }
+        out
+    }
+
+    /// Polyline `[x0, y0, x1, y1, ...]` of the hyperbolic line (or segment) through two loose
+    /// points `[x0, y0, x1, y1]`, for the rubber band; empty when it cannot be drawn.
+    pub fn hyperbolic_preview(
+        &self,
+        ends: &[f64],
+        segment: bool,
+        pixels_per_unit: f64,
+        tolerance_px: f64,
+    ) -> Vec<f64> {
+        let [x0, y0, x1, y1] = *ends else {
+            return Vec::new();
+        };
+        Construction::hyperbolic_preview(
+            Vec2::new(x0, y0),
+            Vec2::new(x1, y1),
+            segment,
+            pixels_per_unit,
+            tolerance_px,
+        )
+    }
+
+    /// Hyperbolic distance between two points, or NaN when either is undefined.
+    pub fn hyperbolic_distance(&self, a: u32, b: u32) -> f64 {
+        self.construction
+            .hyperbolic_distance(pnm_core::ObjectId(a), pnm_core::ObjectId(b))
+            .unwrap_or(f64::NAN)
+    }
+
     /// Start one undoable gesture before a sequence of point-move events.
     pub fn begin_action(&mut self) {
         self.history.begin_gesture();

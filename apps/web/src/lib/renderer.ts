@@ -14,6 +14,23 @@ export function setArcGeometries(arcs: Map<number, ArcShape>): void { arcShapes 
 /** Outlines of ellipses, hyperbolas and parabolas (world coordinates). */
 let conicShapes: Map<number, Vec2[]> = new Map();
 export function setConicGeometries(conics: Map<number, Vec2[]>): void { conicShapes = conics; }
+/** Geodesics of a hyperbolic document as world-space polylines `[x0, y0, x1, y1, ...]`; null when the document is Euclidean. */
+let hyperbolicShapes: Map<number, Float64Array> | null = null;
+export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
+/** Decodes the engine's flat `[id, count, x, y, ...]` list. */
+export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float64Array> {
+  const map = new Map<number, Float64Array>();
+  for (let i = 0; i + 1 < flat.length;) {
+    const id = flat[i], count = flat[i + 1];
+    const points = new Float64Array(count * 2);
+    for (let k = 0; k < count * 2; k++) points[k] = flat[i + 2 + k];
+    map.set(id, points);
+    i += 2 + count * 2;
+  }
+  return map;
+}
+/** Where a point of the Poincaré disk is clamped when dragged: just inside the boundary circle. */
+export const DISK_DRAG_LIMIT = 0.995;
 /** Screen polyline of a conic. */
 function conicRun(id: number, width: number, height: number, view: CanvasView): Vec2[] {
   return (conicShapes.get(id) ?? []).map((p) => (Number.isFinite(p.x) ? screenPoint(p, width, height, view) : p));
@@ -188,6 +205,14 @@ export function hitTestCurve(
       if (lengthSquared === 0) continue;
       const t = Math.min(straight.max, Math.max(straight.min, ((x - pa.x) * dx + (y - pa.y) * dy) / lengthSquared));
       distance = Math.hypot(x - (pa.x + dx * t), y - (pa.y + dy * t));
+    } else if (hyperbolicShapes?.has(object.id)) {
+      const run = hyperbolicShapes.get(object.id)!;
+      for (let i = 2; i < run.length; i += 2) {
+        const a = screenPoint({ x: run[i - 2], y: run[i - 1] }, width, height, view), b = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view);
+        const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+        const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
+        distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
+      }
     } else if (object.kind.type === 'polygon') {
       const ring = object.kind.data.vertices.map((id) => positions.get(id));
       if (ring.some((corner) => !corner)) continue;
@@ -245,7 +270,7 @@ export function hitTestCurve(
 /** `gridProgress` / `axesProgress` (0..1) animate toggling: the grid and axes spread out from the origin while fading in or out. */
 export interface DisplayOptions { showGrid: boolean; showAxes: boolean; gridProgress?: number; axesProgress?: number; }
 /** A rubber-band guide shown while the second point of a two-click tool is still to be chosen. */
-export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Vec2; to: Vec2; }
+export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Vec2; to: Vec2; /** World-space polyline `[x0, y0, ...]` of the hyperbolic geodesic, when the preview is not a straight line. */ geodesic?: Float64Array; }
 export interface Pulse { x: number; y: number; t0: number; }
 /** `reveals` maps an object id to the time its draw-in animation began. */
 /** An object that was just deleted, kept for a moment so it can fade out instead of vanishing. */
@@ -408,6 +433,17 @@ export function drawConstruction(
     context.stroke();
   }
 
+  if (hyperbolicShapes) {
+    // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin.
+    context.beginPath();
+    context.arc(cx, cy, scale, 0, Math.PI * 2);
+    context.fillStyle = `rgba(${WHITE},.028)`;
+    context.fill();
+    context.lineWidth = 1.2;
+    context.strokeStyle = `rgba(${WHITE},.38)`;
+    context.stroke();
+  }
+
   // Curves first so points always sit on top of them.
   const margin = 40;
   const lit = (id: number) => selectedId === id || highlightIds.has(id) || extras.hoverId === id;
@@ -470,7 +506,7 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     context.stroke();
   }
   // A picked object: the same path drawn again from its start to its end in white-hot light with an accent glow at the head, then gone.
-  if (sweep < 1 && progress >= 1 && !lowQuality()) {
+  if (sweep < 1 && progress >= 1 && !lowQuality() && !hyperbolicShapes?.has(object.id)) {
     const head: number[] = [];
     context.beginPath();
     traceCurve(context, maps, object, width, height, view, easeOut(sweep), head);
@@ -744,6 +780,24 @@ function traceCurve(
     context.moveTo(x0, y0);
     context.lineTo(x1, y1);
     if (animating && tips) { tips.push(x1, y1); if (bothWays) tips.push(x0, y0); }
+  } else if (hyperbolicShapes?.has(object.id)) {
+    const run = hyperbolicShapes.get(object.id)!;
+    // A geodesic grows from its first end. The head sits between two vertices and is interpolated, so the growth is smooth however few vertices the arc has; no glow follows the head (cheaper, and calmer).
+    const segments = run.length / 2 - 1;
+    const reach = animating ? Math.max(0, Math.min(1, progress)) * segments : segments;
+    const whole = Math.min(segments, Math.floor(reach));
+    let tip = screenPoint({ x: run[0], y: run[1] }, width, height, view);
+    context.moveTo(tip.x, tip.y);
+    for (let i = 1; i <= whole; i++) {
+      tip = screenPoint({ x: run[2 * i], y: run[2 * i + 1] }, width, height, view);
+      context.lineTo(tip.x, tip.y);
+    }
+    if (whole < segments) {
+      const f = reach - whole;
+      const next = screenPoint({ x: run[2 * whole + 2], y: run[2 * whole + 3] }, width, height, view);
+      tip = { x: tip.x + (next.x - tip.x) * f, y: tip.y + (next.y - tip.y) * f };
+      context.lineTo(tip.x, tip.y);
+    }
   } else if (object.kind.type === 'polygon') {
     const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
     if (corners.some((corner) => !corner)) return;
@@ -846,6 +900,23 @@ function traceCurve(
 }
 
 function drawPreview(context: CanvasRenderingContext2D, preview: Preview, width: number, height: number, view: CanvasView): void {
+  if (preview.geodesic) {
+    const run = preview.geodesic;
+    if (run.length < 4) return;
+    context.save();
+    context.setLineDash([6, 6]);
+    context.lineCap = 'round';
+    context.lineWidth = 1.4;
+    context.strokeStyle = `rgba(${WHITE},.6)`;
+    context.beginPath();
+    for (let i = 0; i < run.length; i += 2) {
+      const p = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view);
+      if (i === 0) context.moveTo(p.x, p.y); else context.lineTo(p.x, p.y);
+    }
+    context.stroke();
+    context.restore();
+    return;
+  }
   const a = screenPoint(preview.from, width, height, view);
   const b = screenPoint(preview.to, width, height, view);
   const dx = b.x - a.x;

@@ -7,6 +7,7 @@ pub mod constraints;
 pub mod export;
 pub mod expr;
 pub mod geometry;
+mod hconstruct;
 pub mod history;
 pub mod hyperbolic;
 pub mod metadata;
@@ -870,7 +871,7 @@ impl Construction {
     }
 
     pub fn add_point(&mut self, position: Vec2) -> Result<ObjectId, GeometryError> {
-        if !position.is_valid() {
+        if !position.is_valid() || !self.position_allowed(position) {
             return Err(GeometryError::InvalidCoordinate);
         }
         let id = self.allocate_id()?;
@@ -1906,6 +1907,15 @@ impl Construction {
         second: ObjectId,
         index: u8,
     ) -> Result<ObjectId, GeometryError> {
+        if self.is_hyperbolic() {
+            if index != 0 {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second || !self.hyperbolic_curves_meet(first, second) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
         let conic_involved = [first, second]
             .iter()
             .any(|id| self.get(*id).is_some_and(|o| o.kind.is_conic()));
@@ -1922,6 +1932,15 @@ impl Construction {
         if intersect_curves(a, b, index).is_none() {
             return Err(GeometryError::NoIntersection);
         }
+        self.push_intersection(first, second, index)
+    }
+
+    fn push_intersection(
+        &mut self,
+        first: ObjectId,
+        second: ObjectId,
+        index: u8,
+    ) -> Result<ObjectId, GeometryError> {
         let id = self.allocate_id()?;
         self.objects.push(GeometryObject {
             id,
@@ -1947,7 +1966,7 @@ impl Construction {
     }
 
     pub fn move_point(&mut self, id: ObjectId, position: Vec2) -> Result<(), GeometryError> {
-        if !position.is_valid() {
+        if !position.is_valid() || !self.position_allowed(position) {
             return Err(GeometryError::InvalidCoordinate);
         }
         let kind = self
@@ -1985,6 +2004,9 @@ impl Construction {
         tolerance: f64,
         exclude: Option<ObjectId>,
     ) -> Option<Vec2> {
+        if self.is_hyperbolic() {
+            return None;
+        }
         let positions = self.positions();
         let index: HashMap<ObjectId, &GeometryObject> = self
             .objects
@@ -2102,6 +2124,9 @@ impl Construction {
 
     /// Geometry of every straight object that is currently defined.
     pub fn straight_geometries(&self) -> BTreeMap<ObjectId, StraightGeometry> {
+        if self.is_hyperbolic() {
+            return BTreeMap::new();
+        }
         let positions = self.positions();
         let index: HashMap<ObjectId, &GeometryObject> = self
             .objects
@@ -2132,6 +2157,9 @@ impl Construction {
 
     /// Centre and radius of every circle that is currently defined.
     pub fn circle_geometries(&self) -> BTreeMap<ObjectId, (Vec2, f64)> {
+        if self.is_hyperbolic() {
+            return BTreeMap::new();
+        }
         let positions = self.positions();
         let index: HashMap<ObjectId, &GeometryObject> = self
             .objects
@@ -2151,6 +2179,9 @@ impl Construction {
     /// Derived points that cannot be evaluated (for example an intersection of
     /// curves that no longer meet) are absent.
     pub fn positions(&self) -> HashMap<ObjectId, Vec2> {
+        if self.is_hyperbolic() {
+            return self.hyperbolic_positions();
+        }
         let mut ordered: Vec<&GeometryObject> = self.objects.iter().collect();
         ordered.sort_by_key(|object| object.id);
         let mut positions: HashMap<ObjectId, Vec2> = HashMap::new();
@@ -2277,13 +2308,16 @@ impl Construction {
             return Err(GeometryError::UnsupportedFormatVersion(self.schema_version));
         }
         self.geometry.validate()?;
-        // The hyperbolic, spherical and projective kernels exist but constructions do not use
-        // them yet; opening such a document as Euclidean would reinterpret its coordinates.
-        if self.geometry.family != geometry::GeometryFamily::Euclidean {
-            return Err(GeometryError::InvalidProject(format!(
-                "{:?} geometry documents are not supported yet",
-                self.geometry.family
-            )));
+        // Spherical and projective kernels exist but constructions do not use them yet;
+        // opening such a document as Euclidean would reinterpret its coordinates.
+        match self.geometry.family {
+            geometry::GeometryFamily::Euclidean => {}
+            geometry::GeometryFamily::Hyperbolic => self.validate_hyperbolic()?,
+            family => {
+                return Err(GeometryError::InvalidProject(format!(
+                    "{family:?} geometry documents are not supported yet"
+                )))
+            }
         }
 
         let mut ids = BTreeSet::new();
@@ -2611,7 +2645,13 @@ impl Construction {
         if !object.kind.is_straight() {
             return Err(GeometryError::ExpectedStraight(reference));
         }
-        self.curve(reference, &self.positions())?;
+        if self.is_hyperbolic() {
+            if !self.hyperbolic_curve_defined(reference) {
+                return Err(GeometryError::DegenerateDefinition);
+            }
+        } else {
+            self.curve(reference, &self.positions())?;
+        }
         let id = self.allocate_id()?;
         self.objects.push(GeometryObject {
             id,

@@ -5,7 +5,8 @@
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { drawConstruction, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { GEOMETRIES, geometryOf, curvatureLabel, formatK, type GeometryId } from './lib/geometries';
+  import { drawConstruction, setHyperbolicCurves, readHyperbolicCurves, DISK_DRAG_LIMIT, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -115,8 +116,16 @@
   let menuOpen = false;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
   /** The dock for the current view: 3D hides what has no 3D behaviour, 2D hides the solids. */
+  /** The tools that have a hyperbolic meaning; the rest are hidden in a hyperbolic document. */
+  const IN_HYPERBOLIC = new Set<DockItem>(['select', 'point', 'line', 'segment', 'midpoint', 'intersection', 'perpendicular']);
+  $: family = (snapshot.geometry?.family ?? 'euclidean') as string;
+  $: hyper = family === 'hyperbolic';
+  $: geometry = geometryOf(family);
+  /** The curvature K of the document: stored with it when it has one, else the family's own value. */
+  $: documentK = snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
+  $: curvatureText = curvatureLabel(geometry, documentK);
   $: groups = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (mode === '3d' ? IN_3D.has(id) : !SPACE_ONLY.includes(id))) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper ? IN_HYPERBOLIC.has(id) : mode === '3d' ? IN_3D.has(id) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
@@ -288,6 +297,7 @@
       const el = event.target as HTMLElement | null;
       if (openGroup && !el?.closest('.tool-group')) openGroup = null;
       if (menuOpen && !el?.closest('.menu-wrap')) menuOpen = false;
+      if (curvatureOpen && !el?.closest('.curv-wrap')) curvatureOpen = false;
     };
     const handleKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') spacePressed = false; };
     window.addEventListener('keydown', handleKey);
@@ -341,6 +351,9 @@
       readParameters();
       spaceItems = engine.space_item_count();
       trackHistory();
+      family = snapshot.geometry?.family ?? 'euclidean';
+      hyper = family === 'hyperbolic';
+      followGeometry();
       redraw();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -633,7 +646,50 @@
     space3d?.sync();
   }
 
+  const DISK_HINT = 'Click inside the disk — the boundary circle is not part of the hyperbolic plane';
+  const outsideDisk = (world: Vec2) => hyper && Math.hypot(world.x, world.y) >= DISK_DRAG_LIMIT;
+
+  /** ` · hyperbolic length 1.234` for a selected segment of a hyperbolic document. */
+  function hyperbolicLength(object: GeometryObject): string {
+    if (!engine || !hyper || object.kind.type !== 'segment') return '';
+    const d = engine.hyperbolic_distance(object.kind.data.start, object.kind.data.end);
+    return Number.isFinite(d) ? ` · hyperbolic length ${d.toFixed(4)}` : '';
+  }
+
+  // --- Geometry (curvature) ---
+  let curvatureOpen = false;
+  let lastFamily = 'euclidean';
+
+  /** Starts a new, empty construction in another geometry; the current one is kept unless the person agrees to replace it. */
+  function chooseGeometry(next: GeometryId): void {
+    curvatureOpen = false;
+    const target = geometryOf(next);
+    if (!engine || next === family || !target.available || (next !== 'euclidean' && next !== 'hyperbolic')) return;
+    if (snapshot.objects.length && !window.confirm(`Switching to ${target.name} geometry starts a new empty construction. Replace the current one?`)) return;
+    engine.new_document(next);
+    selectedId = null;
+    anchorId = null;
+    draggingId = null;
+    filename = 'untitled.pnm.json';
+    if (mode === '3d') mode = '2d';
+    setTool('select');
+    status = next === 'hyperbolic' ? `Hyperbolic geometry (${curvatureLabel(target)}) in the Poincaré disk — lines are geodesics` : `Euclidean geometry (${curvatureLabel(target)})`;
+    refresh();
+    space3d?.reloaded();
+  }
+
+  /** Brings the whole Poincaré disk into view whenever the document's geometry changes. */
+  function followGeometry(): void {
+    if (family === lastFamily) return;
+    lastFamily = family;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (hyper) glideTo({ x: 0, y: 0, zoom: (0.42 * Math.min(rect.width, rect.height)) / WORLD_SCALE });
+    else glideTo({ x: 0, y: 0, zoom: 1 });
+  }
+
   function setMode(next: '2d' | '3d'): void {
+    if (next === '3d' && hyper) { status = '3D is not available in hyperbolic geometry'; return; }
     if (next === '3d') {
       mode = '3d';
       setTool('select');
@@ -926,6 +982,7 @@
       // A polygon is closed by clicking its first vertex again.
       if (tool === 'polygon' && target !== null && target === picked[0] && picked.length >= 3) { finishMulti(); return; }
       if (target === null && expected === 'point') {
+        if (outsideDisk(position.world)) { status = DISK_HINT; return; }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
         target = engine.add_point(x, y);
         createdByTool.push(target);
@@ -977,19 +1034,33 @@
     }
   }
 
+  let hcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
+
   function redraw(): void {
     if (!canvas || !engine) return;
     let preview: Preview | null = null;
     const anchor = anchorId === null ? null : positions.get(anchorId);
     if (anchor && cursorWorld && (tool === 'line' || tool === 'segment' || tool === 'ray' || tool === 'circle')) {
       preview = { kind: tool, from: anchor, to: (hoverId !== null && positions.get(hoverId)) || cursorWorld };
+      if (hyper && (tool === 'line' || tool === 'segment')) {
+        // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; the cursor is kept inside the disk.
+        const r = Math.hypot(preview.to.x, preview.to.y);
+        const to = r > DISK_DRAG_LIMIT ? { x: (preview.to.x / r) * DISK_DRAG_LIMIT, y: (preview.to.y / r) * DISK_DRAG_LIMIT } : preview.to;
+        preview = { ...preview, to, geodesic: engine.hyperbolic_preview([anchor.x, anchor.y, to.x, to.y], tool === 'segment', WORLD_SCALE * view.zoom, 0.25) };
+      }
+    }
+    if (!hyper) { setHyperbolicCurves(null); hcCache = null; }
+    else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
+      // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
+      hcCache = { snapshot, positions, zoom: view.zoom };
+      setHyperbolicCurves(readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)));
     }
     setCircleGeometries(circles);
     setArcGeometries(arcs);
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
-    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !hyper, showAxes: axesP > 0 && !hyper, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
   }
 
   /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
@@ -1017,7 +1088,7 @@
       view = settled ? viewTarget : next;
       if (settled) viewTarget = null; else busy = true;
     }
-    const gridTarget = showGrid && !landing ? 1 : 0, axesTarget = showAxes && !landing ? 1 : 0, step = dt / 800;
+    const gridTarget = showGrid && !landing && !hyper ? 1 : 0, axesTarget = showAxes && !landing && !hyper ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
@@ -1303,7 +1374,7 @@
       } else if (hitObject) {
         selectedId = hit;
         draggingId = null;
-        status = isPointObject(hitObject) ? `Point #${hit} is derived and moves with its parents` : `Selected ${objectTitle(hitObject)}`;
+        status = isPointObject(hitObject) ? `Point #${hit} is derived and moves with its parents` : `Selected ${objectTitle(hitObject)}${hyperbolicLength(hitObject)}`;
       } else {
         selectedId = null;
         draggingId = null;
@@ -1348,6 +1419,7 @@
           pulseAt(positions.get(selectedId) ?? position.world);
           return;
         }
+        if (outsideDisk(position.world)) { status = DISK_HINT; return; }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
         selectedId = engine.add_point(x, y);
         status = `Created point #${selectedId}`;
@@ -1366,6 +1438,7 @@
       let madePoint = false;
       if (targetId === null && expected === 'point') {
         // Empty space: the tool makes the point itself.
+        if (outsideDisk(position.world)) { status = DISK_HINT; return; }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
         targetId = engine.add_point(x, y);
         madePoint = true;
@@ -1600,6 +1673,7 @@
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
+    if (hyper) { glideTo({ x: 0, y: 0, zoom: (0.42 * Math.min(rect.width, rect.height)) / WORLD_SCALE }); status = 'The whole disk'; return; }
     const points = [...positions.values()];
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
@@ -1622,6 +1696,11 @@
   /** Applies grid snapping (when enabled) to a world position. */
   function snapWorld(x: number, y: number, excludeId: number | null): [number, number] {
     if (!engine) return [x, y];
+    if (hyper) {
+      // The disk has no grid; a dragged point stops just inside the boundary circle.
+      const r = Math.hypot(x, y);
+      return r > DISK_DRAG_LIMIT ? [(x / r) * DISK_DRAG_LIMIT, (y / r) * DISK_DRAG_LIMIT] : [x, y];
+    }
     // Snapping to an object wins over the grid.
     if (objectSnap) {
       const hit = engine.snap_to_object(x, y, 8 / (WORLD_SCALE * view.zoom), excludeId ?? undefined);
@@ -2195,7 +2274,27 @@
   <div class="hud hud-right">
     <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
     <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
-    <button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Back to 2D' : '3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '2D' : '3D'}</button>
+    <div class="curv-wrap" class:open={curvatureOpen}>
+      <button class:active={curvatureOpen || hyper} class="glass-button curv-toggle" aria-label={`Geometry: ${geometry.name}`} aria-haspopup="menu" aria-expanded={curvatureOpen} data-tip={curvatureOpen ? undefined : `${geometry.name} geometry${curvatureText ? ' · ' + curvatureText : ''}`} onclick={() => (curvatureOpen = !curvatureOpen)}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometry.icon}</svg>
+        <span>{geometry.name}</span>
+      </button>
+      {#if curvatureOpen}
+        <div class="menu curv-menu" role="menu" aria-label="Geometry" transition:glide>
+          <p class="menu-keys curv-title">Geometry</p>
+          {#each GEOMETRIES as info (info.id)}
+            <button role="menuitemradio" aria-checked={info.id === family} class:current={info.id === family} disabled={!info.available || (info.id !== 'euclidean' && mode === '3d')} onclick={() => chooseGeometry(info.id)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html info.icon}</svg>
+              <span>{info.name}<small>{info.available ? info.model : `${info.model} · soon`}</small></span>
+              <em>{curvatureLabel(info, info.id === family ? documentK : undefined) ?? 'no K'}</em>
+            </button>
+            {#if info.id === 'spherical'}<hr />{/if}
+          {/each}
+          <p class="curv-note">{geometry.curvature.kind === 'none' ? 'Projective geometry has no curvature: it studies incidence, not distance.' : geometry.curvature.kind === 'fixed' ? `Curvature is fixed at ${formatK(documentK)} in this version.` : 'Curvature can be changed.'}</p>
+        </div>
+      {/if}
+    </div>
+    <button class:active={mode === '3d'} class="glass-button mode-toggle" disabled={hyper} aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={hyper ? '3D is not available in hyperbolic geometry' : mode === '3d' ? 'Back to 2D' : '3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '2D' : '3D'}</button>
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
@@ -2206,8 +2305,8 @@
     <i></i>
     {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
-    <button class:on={showGrid} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
-    <button class:on={showAxes} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
+    <button class:on={showGrid && !hyper} disabled={hyper} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
+    <button class:on={showAxes && !hyper} disabled={hyper} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
     <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
   </div>
 

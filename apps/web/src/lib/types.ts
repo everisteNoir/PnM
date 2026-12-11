@@ -148,6 +148,8 @@ export interface Construction {
   next_id: number;
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
+  /** Absent means Euclidean. */
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'projective'; model: string; /** Reserved for real-valued curvature; absent means the family's own value. */ curvature?: number };
   constraints?: { type: string; data: Record<string, number> }[];
 }
 
@@ -273,6 +275,11 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
+  new_document(family: 'euclidean' | 'hyperbolic'): void;
+  /** `[id, count, x0, y0, ...]` per line or segment of a hyperbolic document. */
+  hyperbolic_curves(pixelsPerUnit: number, tolerancePx: number): Float64Array;
+  hyperbolic_preview(ends: number[], segment: boolean, pixelsPerUnit: number, tolerancePx: number): Float64Array;
+  hyperbolic_distance(a: number, b: number): number;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;
   delete_objects(ids: number[]): void;

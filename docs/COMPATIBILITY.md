@@ -38,7 +38,7 @@ This matrix is a roadmap and audit record. An empty status does not mean a forma
 
 ## Native `.pnm.json`: geometry field
 
-`geometry` (`{"family": ..., "model": ...}`) is optional. When it is absent the document is Euclidean, and a Euclidean document is written without it, so existing projects open and save unchanged and the schema version stays 2. Older PnM builds reject a document that carries `geometry` (unknown field). This build also rejects a family and model that do not belong together, and rejects every non-Euclidean family for now: the hyperbolic, spherical and projective kernels exist in `pnm-core` but have no constructions or UI yet, so opening such a file as Euclidean would silently reinterpret its coordinates.
+`geometry` (`{"family": ..., "model": ...}`) is optional. When it is absent the document is Euclidean, and a Euclidean document is written without it, so existing projects open and save unchanged and the schema version stays 2. Older PnM builds reject a document that carries `geometry` (unknown field). This build also rejects a family and model that do not belong together. `family: "hyperbolic"` (Poincaré disk) is supported: a hyperbolic document may contain only points inside the open unit disk and lines, segments, midpoints, intersections and perpendiculars, and no constraints or 3D objects; anything else is rejected on load. Spherical and projective documents are rejected for now, because opening them as Euclidean would silently reinterpret their coordinates.
 
 ## GeoGebra `.ggb` — what is supported (Phase 3)
 

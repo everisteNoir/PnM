@@ -303,7 +303,8 @@ Geometry **family**, **curvature** and **representation model** are separate con
 - Hyperbolic foundations in the Poincaré disk, `K = -1` (`hyperbolic.rs`: points, geodesics, distance, midpoint, angle, intersection, perpendicular, limiting parallels, tessellation) — implemented, tested; not yet usable in constructions.
 - Spherical foundations on the unit sphere, `K = +1` (`spherical.rs`: points, great circles, distance, midpoint, intersection, orthographic and stereographic projection) — implemented, tested; not yet usable in constructions.
 - Projective incidence foundations in P²(ℝ) (`projective.rs`: homogeneous points and lines, join, meet, points at infinity, 3×3 transformations) — implemented, tested; not yet usable in constructions.
-- Next: construction integration (`ObjectKind`, one geometry per document; spherical shown in the 3D view and projected on Canvas 2D; hyperbolic "parallel" redefined as limiting parallels) and then UI, each only once its engine support is tested.
+- Hyperbolic constructions (`hconstruct.rs`): one geometry per document; Point, Line, Segment, Midpoint, Intersection and Perpendicular reuse the existing object kinds with hyperbolic meaning, every other kind is refused when created and when a file is loaded. Exposed through WASM (`new_document`, `hyperbolic_curves`, `hyperbolic_distance`) and drawn on Canvas 2D with a curvature button next to the 3D button — implemented; exports (SVG, PDF, TikZ, PNG, `.ggb`) and constraints are not available in hyperbolic documents.
+- Next: hyperbolic circles, angles, limiting-parallel tool and measurements in the UI; spherical (shown in the 3D view and projected on Canvas 2D) and projective constructions, each only once its engine support is tested.
 
 **Future wishes**
 

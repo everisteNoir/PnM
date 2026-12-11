@@ -34,7 +34,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 - Reference validation and dependency-aware deletion.
 - Project JSON validation and serialization.
 - Basic deterministic SVG export.
-- Geometry kernels beyond Euclid, as stateless functions that do not touch the Euclidean engine: `hyperbolic` (Poincaré disk), `spherical` (unit sphere) and `projective` (P²(ℝ)). `geometry` holds the family and model of a document (default Euclidean). They are not yet wired into constructions, WASM or the UI.
+- Geometry kernels beyond Euclid, as stateless functions that do not touch the Euclidean engine: `hyperbolic` (Poincaré disk), `spherical` (unit sphere) and `projective` (P²(ℝ)). `geometry` holds the family and model of a document (default Euclidean). Only `hyperbolic` is wired into constructions (`hconstruct`, reusing the Euclidean object kinds with hyperbolic meaning), WASM and the UI; `spherical` and `projective` are not yet.
 - Input limit: 16 MiB of JSON text; maximum 100,000 objects and a maximum absolute coordinate of 1,000,000,000 units.
 
 ### `pnm-wasm`
