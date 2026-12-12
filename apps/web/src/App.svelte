@@ -52,6 +52,7 @@
     { id: 'conic_polar', label: 'Polar of a point for a conic', shortcut: '' },
     { id: 'conic_pole', label: 'Pole of a line for a conic', shortcut: '' },
     { id: 'harmonic', label: 'Harmonic conjugate of a point', shortcut: '' },
+    { id: 'quadrangle', label: 'Complete quadrangle of four points', shortcut: '' },
     { id: 'projective_map', label: 'Projective map from four pairs of points', shortcut: '' },
     { id: 'measure_cross_ratio', label: 'Cross-ratio of four collinear points', shortcut: '' },
     { id: 'segment_length', label: 'Segment with given length', shortcut: '' },
@@ -137,7 +138,7 @@
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_size', 'angle_lines'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
-    { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center'] },
+    { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle'] },
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate', 'centre_on', 'projective_map'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
@@ -607,6 +608,13 @@
     conic_pole: { picks: ['curve', 'curve'], prompts: ['Choose a line', 'choose the conic'], noun: 'pole', build: (e, i) => e.add_conic_pole(i[0], i[1]) },
     infinity_point: { picks: ['curve'], prompts: ['Choose a line'], noun: 'point at infinity', build: (e, i) => e.add_point_at_infinity(i[0]) },
     harmonic: { picks: ['point', 'point', 'point'], prompts: ['Choose the first of two points', 'choose the second', 'choose a third point on their line'], noun: 'harmonic conjugate', build: (e, i) => e.add_harmonic_conjugate(i[0], i[1], i[2]) },
+    quadrangle: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose four points, no three on a line', 'second', 'third', 'fourth'], noun: 'diagonal point', done: () => 'Created the complete quadrangle: six sides and three diagonal points', build: (e, i) => {
+      // The six sides, then the three points where opposite sides meet (the diagonal points).
+      const side = (a: number, b: number) => { const id = e.add_line(i[a], i[b]); createdByTool.push(id); return id; };
+      const ab = side(0, 1), cd = side(2, 3), ac = side(0, 2), bd = side(1, 3), ad = side(0, 3), bc = side(1, 2);
+      createdByTool.push(e.add_intersection(ab, cd, 0), e.add_intersection(ac, bd, 0));
+      return e.add_intersection(ad, bc, 0);
+    } },
     projective_map: { picks: ['point','point','point','point','point','point','point','point','point'], prompts: ['Choose the point to map', 'first of four points', 'second', 'third', 'fourth (no three on a line)', 'where the first goes', 'where the second goes', 'where the third goes', 'where the fourth goes'], noun: 'image', build: (e, i) => e.add_projective_image(i[0], i.slice(1, 5), i.slice(5, 9)) },
     measure_cross_ratio: { picks: ['point','point','point','point'], prompts: ['Choose four collinear points', 'second', 'third', 'fourth'], noun: 'measurement', build: (e, i) => e.add_measure('cross_ratio', i) },
     segment_length: { picks: ['point'], prompts: ['Choose the start of the segment'], noun: 'segment', param: 'distance', build: (e, i, p) => { const end = e.add_offset(i[0], p, 0); return e.add_segment(i[0], end); } },

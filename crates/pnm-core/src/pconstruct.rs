@@ -1064,6 +1064,40 @@ mod tests {
     }
 
     #[test]
+    fn the_diagonal_points_of_a_complete_quadrangle_are_harmonic() {
+        // The line through two diagonal points cuts a side in the point harmonic to the third diagonal point.
+        let mut c = doc();
+        let [a, b, cc, d] =
+            [(0.0, 0.0), (4.0, 0.3), (3.0, 3.5), (-0.5, 2.0)].map(|(x, y)| point(&mut c, x, y));
+        let [ab, cd, ac, bd, ad, bc] = [(a, b), (cc, d), (a, cc), (b, d), (a, d), (b, cc)]
+            .map(|(u, v)| c.add_line(u, v).unwrap());
+        let p = c.add_intersection(ab, cd, 0).unwrap();
+        let q = c.add_intersection(ac, bd, 0).unwrap();
+        let r = c.add_intersection(ad, bc, 0).unwrap();
+        let qr = c.add_line(q, r).unwrap();
+        let x = c.add_intersection(ab, qr, 0).unwrap();
+        let id = c
+            .add_measure(Quantity::CrossRatio, vec![a, b, p, x])
+            .unwrap();
+        let value = c
+            .measurements(50.0)
+            .iter()
+            .find(|m| m.id == id)
+            .unwrap()
+            .value;
+        assert!((value.unwrap() + 1.0).abs() < 1e-9, "{value:?}");
+        // The harmonic property survives dragging a vertex.
+        c.move_point(d, Vec2::new(-1.5, 3.0)).unwrap();
+        let value = c
+            .measurements(50.0)
+            .iter()
+            .find(|m| m.id == id)
+            .unwrap()
+            .value;
+        assert!((value.unwrap() + 1.0).abs() < 1e-9, "{value:?}");
+    }
+
+    #[test]
     fn deleting_a_point_takes_its_lines_and_measures_with_it() {
         let mut c = doc();
         let (a, b) = (point(&mut c, 0.0, 0.0), point(&mut c, 1.0, 0.0));

@@ -93,7 +93,8 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Projective (done, 2026-12-12): homogeneous points (including points at infinity, drawn on the rim of the view), join and meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four point pairs, point on a line. Drawn in an affine chart; labelled as "not a curvature".
 - [x] Projective, second part (2026-12-12): the sphere model in the 3D view (points as opposite pairs, lines as great circles, the equator as the line at infinity, building and dragging on it), conics through five points, pole and polar, line and conic meet.
 - [x] Projective half-sphere model and disk view (2026-12-12): the closed upper hemisphere in 3D and its orthographic top view as a disk, opposite rim points identified, switchable with the affine chart.
-- [ ] Projective, still open: the complete quadrangle, perspectivity and involutions as tools, two conics meeting (up to four points), conics given by tangents (duality), drawing the line at infinity in the plane view, SVG/PDF export.
+- [x] Projective complete quadrangle tool (2026-12-12): six sides and three diagonal points from four points; the harmonic property is tested.
+- [ ] Projective, still open: perspectivity and involutions as tools, two conics meeting (up to four points), conics given by tangents (duality), drawing the line at infinity in the plane view, SVG/PDF export.
 
 **Hyperbolic**
 - [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).

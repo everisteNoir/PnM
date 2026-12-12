@@ -31,6 +31,7 @@ export const ICONS: Record<string, string> = {
   circle_three: `<circle cx="12" cy="12" r="8"/>${dot(12, 4, 1.7)}${dot(5.1, 16, 1.7)}${dot(18.9, 16, 1.7)}`,
   perpendicular_bisector: `<path d="M4 18L20 18"/><path d="M12 3v18" stroke-dasharray="2.5 2.5"/>${dot(4, 18, 1.5)}${dot(20, 18, 1.5)}${dot(12, 18, 2.2)}`,
   angle_bisector: `<path d="M4 19h16M4 19L19 6"/><path d="M4 19L21 12" stroke-dasharray="2.5 2.5"/>${dot(4, 19, 1.7)}`,
+  quadrangle: `<path d="M5 18L19 6M5 6l14 12M5 18V6M19 18V6M5 6h14M5 18h14" opacity=".55" stroke-width="1.3"/>${dot(5, 6, 1.7)}${dot(19, 6, 1.7)}${dot(5, 18, 1.7)}${dot(19, 18, 1.7)}`,
   polygon: `<path d="M5 17l3-11 10 3 2 8z"/>${dot(5, 17, 1.5)}${dot(8, 6, 1.5)}${dot(18, 9, 1.5)}${dot(20, 17, 1.5)}`,
   reflect: `<path d="M12 3v18" stroke-dasharray="2.5 2.5"/><path d="M4 8l5 4-5 4zM20 8l-5 4 5 4z"/>`,
   reflect_point: `${dot(12, 12, 2.2)}<path d="M5 8l4 2.5-4 2.5zM19 16l-4-2.5 4-2.5z"/>`,
