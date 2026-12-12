@@ -1,6 +1,6 @@
 # Architecture
 
-## 0.2.0 overview
+## Overview
 
 PnM uses a Rust-first hybrid architecture. Rust owns mathematical truth; Svelte/TypeScript owns the UI and browser presentation; Canvas 2D draws the current scene; Tauri 2 hosts the same web application in a desktop WebView.
 
@@ -56,7 +56,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 ### `src-tauri`
 
 - Tauri 2 application shell.
-- Uses the same frontend and WASM engine as the browser build in 0.2.0.
+- Uses the same frontend and WASM engine as the browser build.
 - Starts with a restrictive capability configuration and no native plugin permissions.
 - Future native commands should call the same `pnm-core`, never a second geometry implementation.
 
@@ -87,4 +87,4 @@ Measure Canvas 2D first. Consider WebGL 2 if scene complexity or draw-call cost 
 
 ## Desktop strategy
 
-Tauri hosts the same Svelte build and WebAssembly package. The 0.2.0 app does not enable shell, filesystem, dialog, or updater plugins. New native capabilities must be justified by a user feature, granted with least privilege, and validated on each supported OS.
+Tauri hosts the same Svelte build and WebAssembly package. The app does not enable shell, filesystem, dialog, or updater plugins. New native capabilities must be justified by a user feature, granted with least privilege, and validated on each supported OS.

@@ -1,20 +1,21 @@
 # Roadmap
 
-This roadmap complements `PLAN.md`. The current 0.2.0 release is an experimental hybrid-architecture foundation, not a complete geometry editor.
+This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical and projective geometry. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
 
-## Current progress (2026-12-06)
+## Current progress (2026-12-12)
 
-Branch `claude/phase1-constructions` (not yet merged to `main`) is the working line for 0.3.x.
+Branch `claude/projective-geometry` is the working line for 0.3.1.
 
 | Area | State |
 |---|---|
-| Rust core: points, lines, circles, segments, rays, midpoints, intersections, perpendicular and parallel lines | Done, 31 unit tests passing |
+| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical and projective geometries | Done; 296 unit tests in `pnm-core` and 20 in `pnm-import` passing |
 | Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
 | WASM bridge and web UI for all of the above | Done; exercised by hand in a local browser, not by automated UI tests |
 | Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
 | `npm run check`, `npm run build`, `wasm-pack` build, `cargo fmt`/`clippy -D warnings` | Passing on the author's Windows machine |
 | CI on GitHub for this branch | Not yet confirmed |
-| Operation-based undo/redo, labels and styles, automated UI tests | Not started |
+| Operation-based undo/redo, labels and styles | Done (undo/redo in `pnm-core`/`pnm-wasm`; styles and an inspector in the UI) |
+| Automated UI tests | Not started (the browser is exercised by hand) |
 | Desktop (Tauri) build and smoke test | Not run in this phase |
 | Third-party license compliance | Audit in `docs/COPYRIGHT_AUDIT.md`; MPL-2.0 acceptance and icon provenance still open |
 
