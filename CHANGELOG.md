@@ -6,6 +6,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- A documentation site at `/PnM/docs/` (docsify), published with the app; new Markdown files in `docs/` appear in its sidebar by themselves.
 - A search box in the Objects tab (shown from nine objects up): it matches names, descriptions, kinds and numbers, and opens the groups that hold a match.
 - A list of keyboard shortcuts, opened with `?` or from the menu.
 - Default colours after things in the night sky, the same in every geometry and in 3D: free points and plain lines stay white; a pinned point is red-giant orange, a point sliding on a curve aurora green, a constructed point and an angle Sun gold, a constructed line Neptune blue, a circle Saturn sand, a conic nebula violet, a polygon Jupiter tan, a function graph pink, a locus Uranus cyan. A colour you pick still wins, the white swatch now means white, and **Reset style** returns the default colour. Exports from the engine are unchanged.

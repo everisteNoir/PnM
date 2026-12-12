@@ -32,6 +32,20 @@ The deployed attribution index is available at `https://everistenoir.github.io/P
 
 Pull requests continue to run the normal CI checks, but they do not publish the production site. Merge the pull request into `main` to deploy it.
 
+### Documentation site
+
+The same deployment publishes the documentation at `https://everistenoir.github.io/PnM/docs/`, a [docsify](https://github.com/docsifyjs/docsify) site (MIT). `scripts/build-docs-site.mjs` copies `docs/index.html` and every Markdown file under `docs/` into the site and writes the sidebar from each file's `# Title`, so adding or changing a `.md` file and merging it into `main` is enough.
+
+To see it locally:
+
+```powershell
+npm --prefix apps/web run build
+node scripts/build-docs-site.mjs apps/web/dist/docs
+npx --prefix apps/web vite preview apps/web --port 4180
+```
+
+Then open `http://localhost:4180/docs/`. The page loads docsify 5.1.0 from `cdn.jsdelivr.net`; it is not part of the app, which still loads nothing from other sites.
+
 ### Base path
 
 `apps/web/vite.config.ts` currently uses `base: './'`. This makes generated assets and the WebAssembly loader resolve relative to the deployed project directory (`/PnM/`) and also keeps local Vite and Tauri development paths usable. If the deployment location changes to a root-domain site or a custom base path, re-check the Vite `base` setting and the WebAssembly URL.
