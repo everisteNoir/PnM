@@ -10,9 +10,9 @@
 | Tagline | *A point is where motion begins.* |
 | Repository | <https://github.com/everisteNoir/PnM> |
 | License | MIT |
-| Current version | **0.3.0 — Web-first, local-first workspace** |
+| Current version | **0.3.1 — Web-first, local-first workspace, with hyperbolic, spherical and projective geometry** |
 | Document status | Living product and engineering plan |
-| Last updated | 2026-12-08|
+| Last updated | 2026-12-12 |
 
 ---
 
@@ -297,20 +297,20 @@ Geometry **family**, **curvature** and **representation model** are separate con
 
 - Euclidean 2D geometry (everything above) and the 3D view. A document with no `geometry` field is Euclidean and is read and written unchanged.
 
-**Planned / active work** (kernels in `pnm-core`; nothing is exposed in the UI or WASM yet)
+**Also implemented (0.3.1)** — one geometry per document, chosen in the geometry menu; the tools, animations and effects are the same in each, so an object is drawn, hidden and deleted the same way everywhere.
 
-- Geometry-family and model separation, stored as an optional `geometry` field (schema version unchanged) — implemented, tested.
-- Hyperbolic foundations in the Poincaré disk, `K = -1` (`hyperbolic.rs`: points, geodesics, distance, midpoint, angle, intersection, perpendicular, limiting parallels, tessellation) — implemented, tested; not yet usable in constructions.
-- Spherical foundations on the unit sphere, `K = +1` (`spherical.rs`: points, great circles, distance, midpoint, intersection, orthographic and stereographic projection) — implemented, tested; not yet usable in constructions.
-- Projective incidence foundations in P²(ℝ) (`projective.rs`: homogeneous points and lines, join, meet, points at infinity, 3×3 transformations) — implemented, tested; not yet usable in constructions.
-- Hyperbolic constructions (`hconstruct.rs`): one geometry per document; Point, Line, Segment, Midpoint, Intersection (lines, segments and circles), Perpendicular, Circle (three kinds), Polygon, Angle, Line angle and Measure reuse the existing object kinds with hyperbolic meaning, points may also be ideal (on the boundary circle, at infinity: infinite distance, no midpoint, they end geodesics), every other kind is refused when created and when a file is loaded. Exposed through WASM (`new_document`, `hyperbolic_curves` — lines, segments and polygon outlines —, `hyperbolic_angles`, `hyperbolic_circle_preview`, `circle_geometries`) and drawn on Canvas 2D with a curvature button next to the 3D button — implemented; exports (SVG, PDF, TikZ, PNG, `.ggb`) and constraints are not available in hyperbolic documents.
-- Next: hyperbolic arcs, sectors, rays, bisectors, reflections, rotations, translations and the limiting-parallel tool; spherical (shown in the 3D view and projected on Canvas 2D) and projective constructions, each only once its engine support is tested.
+- Geometry-family and model separation, stored as an optional `geometry` field (schema version unchanged). The projective disk view is stored as model `projective_disk`.
+- Hyperbolic, `K = -1`, in the Poincaré disk (`hyperbolic.rs` kernel, `hconstruct.rs` constructions). Point, Line, Segment, Midpoint, Intersection (lines, segments and circles), Perpendicular, Circle (three kinds), Polygon, Angle, Line angle and Measure reuse the existing object kinds with hyperbolic meaning; points may also be ideal (on the boundary circle, at infinity: infinite distance, no midpoint, they end geodesics). Further tools: limiting parallels, common perpendicular, locus. Every other kind is refused when created and when a file is loaded. Exports (SVG, PDF, TikZ, PNG, `.ggb`) and constraints are not available.
+- Spherical, `K = +1` (`spherical.rs`, `sconstruct.rs`): great circles, segments, rays, bisectors, small circles, arcs and sectors, polygons, isometries, measurements (area is the angle sum minus (n − 2)π), antipode, pole and polar, turning the sphere to put a point at the centre. Drawn on Canvas 2D through the stereographic projection and, in the 3D view, on a globe where figures can be built and moved with the plane's tools. `.ggb` export is refused.
+- Projective, with no curvature (`projective.rs`, `pconstruct.rs`): every point and line is a homogeneous triple and incidence is what counts. Points (also at infinity), join, meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four pairs of points, conic through five points, pole and polar, line–conic intersection, complete quadrangle. The plane is shown as the affine chart (points at infinity on the rim of the view) or as the disk, which is the closed upper half sphere seen from above with opposite rim points identified; the 3D view shows that half sphere. Exports are refused.
+- A **Geometry guide** panel (book button, non-Euclidean documents only) explains what each model is built from.
+- Open work for each geometry is listed in the backlog of `docs/ROADMAP.md`.
 
 **Future wishes**
 
 - Arbitrary real-valued constant curvature `K ∈ ℝ`, and variable curvature `K(x, y)` (a separate Riemannian-geometry phase).
 - Elliptic geometry (spherical with antipodes identified) and further hyperbolic models (Klein disk, upper half-plane).
-- Advanced projective geometry: conics, cross-ratio and other invariants.
+- Advanced projective geometry: perspectivities, involutions, duality (conics given by tangents) and the intersection of two conics.
 - Evaluating Shewchuk-style robust predicates (the `robust` crate) if a predicate shows a measured need; none is a dependency today.
 
 ### 7.4 Numeric correctness

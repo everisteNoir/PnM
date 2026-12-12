@@ -58,6 +58,11 @@ export interface ParallelObject {
 
 export interface AntipodeObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'antipode'; data: { of: number } }; }
 export interface PoleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'pole'; data: { of: number } }; }
+export interface PointAtInfinityObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'point_at_infinity'; data: { of: number } }; }
+export interface HarmonicConjugateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'harmonic_conjugate'; data: { a: number; b: number; c: number } }; }
+export interface ProjectiveImageObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'projective_image'; data: { point: number; from: number[]; to: number[] } }; }
+export interface ConicPolarObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'conic_polar'; data: { point: number; conic: number } }; }
+export interface ConicPoleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'conic_pole'; data: { line: number; conic: number } }; }
 export interface PolarObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'polar'; data: { of: number } }; }
 export interface CenterObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'center'; data: { of: number } }; }
 export interface OffsetObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'offset'; data: { from: number; length: number; degrees: number } }; }
@@ -96,7 +101,7 @@ export interface SemicircleObject { id: number; label?: string; hidden?: boolean
 export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
 export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number } }; }
 export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
-export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope'; targets: number[] } }; }
+export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string } }; }
@@ -122,7 +127,7 @@ export type GeometryObject = { layer?: number } & (
   | RayObject
   | PerpendicularObject
   | ParallelObject
-  | CenterObject | OffsetObject | MidpointObject | AntipodeObject | PoleObject | PolarObject
+  | CenterObject | OffsetObject | MidpointObject | AntipodeObject | PoleObject | PolarObject | PointAtInfinityObject | ConicPolarObject | ConicPoleObject | HarmonicConjugateObject | ProjectiveImageObject
   | IntersectionObject);
 
 /** A straight object as `origin + t * direction` for `t` in `min..=max` (bounds may be infinite). */
@@ -138,7 +143,7 @@ export type StraightGeometries = Map<number, StraightGeometry>;
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
 
-const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on']);
+const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image']);
 
 export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
@@ -164,11 +169,12 @@ export interface Construction {
 export type Tool =
   | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
   | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'tangent_at' | 'locus' | 'envelope' | 'angle' | 'angle_lines' | 'vector'
-  | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope'
+  | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio'
+  | 'harmonic' | 'quadrangle' | 'projective_map' | 'infinity_point'
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
-  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
+  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
@@ -265,6 +271,16 @@ export interface PnmEngine {
   add_tangent(point: number, circle: number, index: number): number;
   add_center(of: number): number;
   add_antipode(of: number): number;
+  /** Projective only: the point at infinity of a line. */
+  add_point_at_infinity(of: number): number;
+  /** Projective only: the harmonic conjugate of the third point with respect to the first two (three collinear points). */
+  add_harmonic_conjugate(a: number, b: number, c: number): number;
+  add_conic_polar(point: number, conic: number): number;
+  add_conic_pole(line: number, conic: number): number;
+  /** Projective only: show the document as the unit disk (true) or in its affine chart (false). */
+  set_projective_view(disk: boolean): void;
+  /** Projective only: the image of a point under the projectivity taking four points to four others. */
+  add_projective_image(point: number, from: number[] | Uint32Array, to: number[] | Uint32Array): number;
   /** Spherical only: turns the whole sphere so that the point is at the centre. */
   recentre_sphere(on: number): void;
   add_pole(of: number): number;
@@ -300,7 +316,7 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical'): void;
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'projective'): void;
   /** `[id, count, x0, y0, ...]` per line or segment of a hyperbolic document. */
   hyperbolic_curves(pixelsPerUnit: number, tolerancePx: number): Float64Array;
   hyperbolic_angles(): Float64Array;

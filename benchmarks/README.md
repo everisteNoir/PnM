@@ -1,6 +1,6 @@
 # PnM Benchmark Suite
 
-The benchmark suite is intentionally a plan and fixture location in 0.2.0; no published performance claim is made yet.
+The benchmark suite is intentionally a plan and fixture location up to 0.3.1; no published performance claim is made yet.
 
 Create deterministic project scenes with approximately:
 

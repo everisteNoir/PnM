@@ -1,6 +1,6 @@
 # Architecture
 
-## 0.2.0 overview
+## Overview
 
 PnM uses a Rust-first hybrid architecture. Rust owns mathematical truth; Svelte/TypeScript owns the UI and browser presentation; Canvas 2D draws the current scene; Tauri 2 hosts the same web application in a desktop WebView.
 
@@ -34,7 +34,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 - Reference validation and dependency-aware deletion.
 - Project JSON validation and serialization.
 - Basic deterministic SVG export.
-- Geometry kernels beyond Euclid, as stateless functions that do not touch the Euclidean engine: `hyperbolic` (Poincaré disk), `spherical` (unit sphere) and `projective` (P²(ℝ)). `geometry` holds the family and model of a document (default Euclidean). `hyperbolic` and `spherical` are wired into constructions (`hconstruct` and `sconstruct`, reusing the Euclidean object kinds with their own meaning), WASM and the UI; `projective` is not yet. A spherical document stores each point as its stereographic image (`sconstruct::from_plane` / `to_plane`), computes with unit vectors, and hands the canvas polylines, circle images and angle shapes through the same channels as the disk; its 3D view is the globe produced by `spherical_items` (the graticule, the figure, filled polygons, measurement numbers and dimension lines). The globe is built on with the plane's tools: `Space3D` turns the pointer into what is under it (`Viewer3D.globeAt`, `pickGlobe`) and the engine turns the spot into a plane position (`globe_to_plane`), so `App.svelte` runs the same `applyTool` as for a plane click.
+- Geometry kernels beyond Euclid, as stateless functions that do not touch the Euclidean engine: `hyperbolic` (Poincaré disk), `spherical` (unit sphere) and `projective` (P²(ℝ)). `geometry` holds the family and model of a document (default Euclidean). `hyperbolic` and `spherical` are wired into constructions (`hconstruct` and `sconstruct`, reusing the Euclidean object kinds with their own meaning), WASM and the UI; `projective` is wired in as well (`pconstruct`: every point and line is a homogeneous triple and incidence is all there is; lines reach the canvas as ordinary straight geometries, and a point at infinity is reported at `INFINITE_REACH` along its direction, a display convention that the renderer draws on the rim of the view while dependent objects keep using the exact triple; in the `projective_disk` view every position is instead read and reported as the orthographic top view of the closed upper hemisphere, the rim being the line at infinity, and lines and conics reach the canvas as the polylines of that picture) A spherical document stores each point as its stereographic image (`sconstruct::from_plane` / `to_plane`), computes with unit vectors, and hands the canvas polylines, circle images and angle shapes through the same channels as the disk; its 3D view is the globe produced by `spherical_items` (the graticule, the figure, filled polygons, measurement numbers and dimension lines). The globe is built on with the plane's tools: `Space3D` turns the pointer into what is under it (`Viewer3D.globeAt`, `pickGlobe`) and the engine turns the spot into a plane position (`globe_to_plane`), so `App.svelte` runs the same `applyTool` as for a plane click.
 - Input limit: 16 MiB of JSON text; maximum 100,000 objects and a maximum absolute coordinate of 1,000,000,000 units.
 
 ### `pnm-wasm`
@@ -56,7 +56,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 ### `src-tauri`
 
 - Tauri 2 application shell.
-- Uses the same frontend and WASM engine as the browser build in 0.2.0.
+- Uses the same frontend and WASM engine as the browser build.
 - Starts with a restrictive capability configuration and no native plugin permissions.
 - Future native commands should call the same `pnm-core`, never a second geometry implementation.
 
@@ -76,7 +76,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 - `PARAMETER_TOLERANCE` (1e-9) is absolute slack on a segment/ray parameter so an intersection at an end point is still found.
 - Do not add other ad-hoc epsilons; add or reuse a named constant and a test.
 - Non-Euclidean kernels add named constants, each with its own meaning: `DISK_BOUNDARY_MARGIN` (1e-9, keeps `1 - |p|²` away from zero in the Poincaré disk; points closer to the boundary are rejected, not clamped), `MATRIX_DETERMINANT_LIMIT` (1e-9, smallest `|det M| / ‖M‖_F³` of a projective transformation), `MAX_TESSELLATION_SEGMENTS` (4096, render budget per arc). Unit-vector and homogeneous-triple degeneracy (coincident, antipodal, equal up to scale) uses `RELATIVE_TOLERANCE`. Clamping is used only where a value is mathematically bounded.
-- Projective triples are stored scaled to unit norm with a fixed sign and compared up to scale with a tolerance, never with `==`; a point at infinity (`z ≈ 0`) is valid, never replaced by a huge coordinate.
+- Projective triples are stored scaled to unit norm with a fixed sign and compared up to scale with a tolerance, never with `==`; a point at infinity (`z ≈ 0`) is valid, never replaced by a huge coordinate in the document (only the position handed to the canvas, which has no other way to place it, is its direction at `INFINITE_REACH`).
 - Grid snapping (`Vec2::snapped`) rounds to a step and normalizes negative zero.
 
 ## Renderer strategy
@@ -87,4 +87,4 @@ Measure Canvas 2D first. Consider WebGL 2 if scene complexity or draw-call cost 
 
 ## Desktop strategy
 
-Tauri hosts the same Svelte build and WebAssembly package. The 0.2.0 app does not enable shell, filesystem, dialog, or updater plugins. New native capabilities must be justified by a user feature, granted with least privilege, and validated on each supported OS.
+Tauri hosts the same Svelte build and WebAssembly package. The app does not enable shell, filesystem, dialog, or updater plugins. New native capabilities must be justified by a user feature, granted with least privilege, and validated on each supported OS.

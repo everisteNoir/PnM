@@ -22,6 +22,13 @@ export function setMeasurements(values: Map<number, MeasureValue>): void { measu
 /** Whether the polylines are those of a spherical document: the unit circle is the equator, not a boundary at infinity. */
 let sphericalView = false;
 export function setSphericalView(on: boolean): void { sphericalView = on; }
+/** The projective plane drawn as a disk: its rim is the line at infinity and opposite rim points are one point, so a point on it is drawn twice. */
+let projectiveDisk = false;
+export function setProjectiveDisk(on: boolean): void { projectiveDisk = on; }
+/** Where the same projective point is drawn a second time (the opposite place on the rim); null for a point inside the disk. */
+function rimTwin(position: Vec2): Vec2 | null {
+  return projectiveDisk && Math.hypot(position.x, position.y) > 1 - 1e-9 ? { x: -position.x, y: -position.y } : null;
+}
 let hyperbolicShapes: Map<number, Float64Array> | null = null;
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
 /** Decodes the engine's flat `[id, count, x, y, ...]` list. */
@@ -159,7 +166,22 @@ function functionRuns(id: number, width: number, height: number, view: CanvasVie
 
 export interface CanvasView { x: number; y: number; zoom: number; }
 
+/** A projective document reports a point at infinity this far out along its direction (the engine's `INFINITE_REACH`). */
+const INFINITY_REACH = 1e8;
+/** Nothing in a real view is this far out, so a position beyond it is a point at infinity. */
+const isAtInfinity = (point: Vec2): boolean => Math.max(Math.abs(point.x), Math.abs(point.y)) >= INFINITY_REACH / 2;
+
+/** Where a point at infinity is drawn: on the rim of the view, in its direction from the middle, just inside the edge fade. */
+function rimPoint(point: Vec2, width: number, height: number): Vec2 {
+  const length = Math.hypot(point.x, point.y);
+  const dx = point.x / length, dy = -point.y / length;
+  const inset = Math.min(110, Math.min(width, height) * 0.3);
+  const reach = Math.min(dx === 0 ? Infinity : (width / 2 - inset) / Math.abs(dx), dy === 0 ? Infinity : (height / 2 - inset) / Math.abs(dy));
+  return { x: width / 2 + dx * reach, y: height / 2 + dy * reach };
+}
+
 function screenPoint(point: Vec2, width: number, height: number, view: CanvasView): Vec2 {
+  if (isAtInfinity(point)) return rimPoint(point, width, height);
   const scale = WORLD_SCALE * view.zoom;
   return { x: width / 2 + view.x + point.x * scale, y: height / 2 + view.y - point.y * scale };
 }
@@ -180,11 +202,14 @@ export function hitTestPoint(
     if (!isPointObject(object) || object.hidden) continue;
     const position = positions.get(object.id);
     if (!position) continue;
-    const p = screenPoint(position, width, height, view);
-    const distance = Math.hypot(x - p.x, y - p.y);
-    if (distance < nearestDistance) {
-      nearestDistance = distance;
-      nearest = object.id;
+    const twin = rimTwin(position);
+    for (const spot of twin ? [position, twin] : [position]) {
+      const p = screenPoint(spot, width, height, view);
+      const distance = Math.hypot(x - p.x, y - p.y);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = object.id;
+      }
     }
   }
   return nearest;
@@ -455,11 +480,27 @@ export function drawConstruction(
     // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin. On the sphere the same circle is the equator, a guide only, and nothing is outside it.
     context.beginPath();
     context.arc(cx, cy, scale, 0, Math.PI * 2);
-    if (sphericalView) context.setLineDash([5, 6]);
-    else { context.fillStyle = `rgba(${WHITE},.028)`; context.fill(); }
-    context.lineWidth = 1.2;
-    context.strokeStyle = `rgba(${WHITE},${sphericalView ? .22 : .38})`;
-    context.stroke();
+    if (projectiveDisk) {
+      // The projective plane: the rim is the line at infinity, in amber like the equator of its sphere model.
+      context.fillStyle = `rgba(${WHITE},.02)`;
+      context.fill();
+      context.lineWidth = 1.6;
+      context.strokeStyle = 'rgba(217,164,65,.62)';
+      context.stroke();
+      if (cy - scale > 22) {
+        context.fillStyle = 'rgba(217,164,65,.7)';
+        context.font = '11px system-ui, sans-serif';
+        context.textAlign = 'center';
+        context.fillText('line at infinity · opposite points are one', cx, cy - scale - 9);
+        context.textAlign = 'start';
+      }
+    } else {
+      if (sphericalView) context.setLineDash([5, 6]);
+      else { context.fillStyle = `rgba(${WHITE},.028)`; context.fill(); }
+      context.lineWidth = 1.2;
+      context.strokeStyle = `rgba(${WHITE},${sphericalView ? .22 : .38})`;
+      context.stroke();
+    }
     context.setLineDash([]);
   }
 
@@ -872,6 +913,24 @@ function drawPoint(
 ): void {
   const position = pointPositions.get(object.id);
   if (!position) return; // A derived point with no current solution is not drawn.
+  drawPointAt(context, position, object, width, height, emphasised, view, margin, alpha, pulse);
+  // On the rim of the projective disk the point is also at the opposite place: the same point, drawn again with the same effects.
+  const twin = rimTwin(position);
+  if (twin) drawPointAt(context, twin, object, width, height, emphasised, view, margin, alpha, pulse);
+}
+
+function drawPointAt(
+  context: CanvasRenderingContext2D,
+  position: Vec2,
+  object: GeometryObject,
+  width: number,
+  height: number,
+  emphasised: boolean,
+  view: CanvasView,
+  margin: number,
+  alpha: number,
+  pulse: number,
+): void {
   const p = screenPoint(position, width, height, view);
   if (p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin) return; // off-screen
   const derived = object.kind.type !== 'point';
@@ -881,8 +940,8 @@ function drawPoint(
   context.save();
   context.globalAlpha = Math.min(1, alpha);
   stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
-  // A point on the boundary circle of the Poincaré disk is at infinity, not in the plane: drawn hollow.
-  const ideal = hyperbolicShapes !== null && !sphericalView && Math.hypot(position.x, position.y) > 1 - 1e-9;
+  // A point on the boundary circle of the Poincaré disk, or a projective point at infinity, is not in the plane: drawn hollow.
+  const ideal = isAtInfinity(position) || (hyperbolicShapes !== null && !sphericalView && Math.hypot(position.x, position.y) > 1 - 1e-9);
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   if (ideal) {

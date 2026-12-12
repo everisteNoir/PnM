@@ -32,6 +32,8 @@ pub enum ProjectiveError {
     Coincident,
     /// The matrix is singular or too close to singular to be a projective transformation.
     SingularMatrix,
+    /// Points that must lie on one line do not.
+    NotCollinear,
 }
 
 impl fmt::Display for ProjectiveError {
@@ -41,6 +43,7 @@ impl fmt::Display for ProjectiveError {
             Self::ZeroVector => write!(f, "(0, 0, 0) is not a projective point or line"),
             Self::Coincident => write!(f, "the two objects coincide"),
             Self::SingularMatrix => write!(f, "the matrix is singular or nearly singular"),
+            Self::NotCollinear => write!(f, "the points are not on one line"),
         }
     }
 }
@@ -154,6 +157,53 @@ impl HPoint {
     pub fn join(self, other: Self) -> Result<HLine, ProjectiveError> {
         cross_canonical(self.0, other.0).map(HLine)
     }
+
+    /// `(α, β)` with `c = α·self + β·b` for the canonical triples, when `self`, `b` and `c` are
+    /// collinear and `self` and `b` differ. The pair depends on the chosen scales of the triples,
+    /// but ratios of these pairs do not.
+    fn coordinates_of(self, b: Self, c: Self) -> Result<(f64, f64), ProjectiveError> {
+        let normal = cross(self.0, b.0);
+        let n2 = dot(normal, normal);
+        if n2.sqrt() <= RELATIVE_TOLERANCE {
+            return Err(ProjectiveError::Coincident);
+        }
+        // `c` is a unit vector, so this is the sine of its angle to the plane of the other two.
+        if dot(c.0, normal).abs() > RELATIVE_TOLERANCE * n2.sqrt() {
+            return Err(ProjectiveError::NotCollinear);
+        }
+        Ok((
+            dot(cross(c.0, b.0), normal) / n2,
+            dot(cross(self.0, c.0), normal) / n2,
+        ))
+    }
+
+    /// The harmonic conjugate of `c` with respect to `self` and `b`: the point `d` on their line
+    /// with cross-ratio `(self, b; c, d) = -1`. It is the point at infinity when `c` is the midpoint.
+    pub fn harmonic_conjugate(self, b: Self, c: Self) -> Result<Self, ProjectiveError> {
+        let (alpha, beta) = self.coordinates_of(b, c)?;
+        canonical(
+            [
+                alpha * self.0[0] - beta * b.0[0],
+                alpha * self.0[1] - beta * b.0[1],
+                alpha * self.0[2] - beta * b.0[2],
+            ],
+            false,
+        )
+        .map(Self)
+    }
+
+    /// The cross-ratio `(self, b; c, d) = (AC · BD) / (BC · AD)` of four collinear points. It is
+    /// undefined (an error) when it would be infinite, that is when `c = b` or `d = self`.
+    pub fn cross_ratio(self, b: Self, c: Self, d: Self) -> Result<f64, ProjectiveError> {
+        let (alpha, beta) = self.coordinates_of(b, c)?;
+        let (gamma, delta) = self.coordinates_of(b, d)?;
+        let denominator = alpha * delta;
+        // The pairs are components of unit vectors, so this is a test against zero at a scale of one.
+        if denominator.abs() <= RELATIVE_TOLERANCE {
+            return Err(ProjectiveError::Coincident);
+        }
+        Ok(beta * gamma / denominator)
+    }
 }
 
 impl HLine {
@@ -186,6 +236,208 @@ impl HLine {
     /// at infinity.
     pub fn meet(self, other: Self) -> Result<HPoint, ProjectiveError> {
         cross_canonical(self.0, other.0).map(HPoint)
+    }
+}
+
+/// Determinant of a small square matrix by elimination with partial pivoting.
+fn determinant_of(mut m: Vec<Vec<f64>>) -> f64 {
+    let n = m.len();
+    let mut det = 1.0;
+    for col in 0..n {
+        let pivot = (col..n).fold(col, |best, row| {
+            if m[row][col].abs() > m[best][col].abs() {
+                row
+            } else {
+                best
+            }
+        });
+        if m[pivot][col] == 0.0 {
+            return 0.0;
+        }
+        if pivot != col {
+            m.swap(pivot, col);
+            det = -det;
+        }
+        det *= m[col][col];
+        for row in col + 1..n {
+            let factor = m[row][col] / m[col][col];
+            for k in col..n {
+                m[row][k] -= factor * m[col][k];
+            }
+        }
+    }
+    det
+}
+
+/// Eigenvalues and eigenvectors (as columns) of a symmetric 3×3 matrix, by Jacobi rotations.
+fn symmetric_eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..64 {
+        let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
+        if off <= f64::EPSILON * (a[0][0].abs() + a[1][1].abs() + a[2][2].abs()).max(1.0) {
+            break;
+        }
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q] == 0.0 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            for row in a.iter_mut() {
+                let (akp, akq) = (row[p], row[q]);
+                row[p] = c * akp - s * akq;
+                row[q] = s * akp + c * akq;
+            }
+            for k in 0..3 {
+                let (apk, aqk) = (a[p][k], a[q][k]);
+                a[p][k] = c * apk - s * aqk;
+                a[q][k] = s * apk + c * aqk;
+            }
+            for row in v.iter_mut() {
+                let (vkp, vkq) = (row[p], row[q]);
+                row[p] = c * vkp - s * vkq;
+                row[q] = s * vkp + c * vkq;
+            }
+        }
+    }
+    ([a[0][0], a[1][1], a[2][2]], v)
+}
+
+/// A non-degenerate conic of the projective plane: the points `p` with `pᵀ M p = 0` for a symmetric 3×3
+/// matrix `M`. Ellipses, parabolas and hyperbolas are all the same curve here, told apart only by how
+/// they meet the line at infinity.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HConic([[f64; 3]; 3]);
+
+impl HConic {
+    /// The conic through five points, no three of them collinear (and so no two equal).
+    pub fn through(points: [HPoint; 5]) -> Result<Self, ProjectiveError> {
+        let rows: Vec<[f64; 6]> = points
+            .iter()
+            .map(|p| {
+                let [x, y, z] = p.coords();
+                [x * x, x * y, y * y, x * z, y * z, z * z]
+            })
+            .collect();
+        // The coefficients are the signed 5×5 minors of the 5×6 system (its null vector).
+        let mut q = [0.0; 6];
+        for (skip, value) in q.iter_mut().enumerate() {
+            let minor = determinant_of(
+                rows.iter()
+                    .map(|row| (0..6).filter(|c| *c != skip).map(|c| row[c]).collect())
+                    .collect(),
+            );
+            *value = if skip % 2 == 0 { minor } else { -minor };
+        }
+        let largest = q.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
+        if largest == 0.0 {
+            return Err(ProjectiveError::SingularMatrix);
+        }
+        let q = q.map(|c| c / largest);
+        // A conic through five points is degenerate (a pair of lines) when three of them are collinear.
+        Matrix3::new([
+            [q[0], q[1] / 2.0, q[3] / 2.0],
+            [q[1] / 2.0, q[2], q[4] / 2.0],
+            [q[3] / 2.0, q[4] / 2.0, q[5]],
+        ])
+        .map(|m| Self(m.rows()))
+    }
+
+    fn matrix(self) -> Matrix3 {
+        Matrix3(self.0)
+    }
+
+    /// The bilinear form `pᵀ M q`; zero for two points that are conjugate, and `form(p, p) = 0` on the conic.
+    pub fn form(self, p: HPoint, q: HPoint) -> f64 {
+        let mq = self.matrix().mul_vec(q.0);
+        p.0[0] * mq[0] + p.0[1] * mq[1] + p.0[2] * mq[2]
+    }
+
+    /// Where the line through the points `p0` and `p1` meets the conic, as weights `(s, t)` of those two
+    /// points (the meet is `s p0 + t p1`): none for a line that misses the conic, one repeated for a tangent.
+    pub fn meet_weights(self, p0: HPoint, p1: HPoint) -> Option<[(f64, f64); 2]> {
+        let (a, b, c) = (self.form(p0, p0), self.form(p0, p1), self.form(p1, p1));
+        let scale = a.abs().max(b.abs()).max(c.abs());
+        if scale == 0.0 {
+            return None;
+        }
+        let (a, b, c) = (a / scale, b / scale, c / scale);
+        let mut disc = b * b - a * c;
+        // A discriminant that is zero up to rounding is a tangent: one double root, not two close ones.
+        if disc.abs() <= RELATIVE_TOLERANCE * (b * b + (a * c).abs()) {
+            disc = 0.0;
+        } else if disc < 0.0 {
+            return None;
+        }
+        let q = -(b + if b < 0.0 { -1.0 } else { 1.0 } * disc.sqrt());
+        if q == 0.0 {
+            // b = 0 and a double root at one end of the line.
+            let root = if a == 0.0 { (1.0, 0.0) } else { (0.0, 1.0) };
+            return Some([root, root]);
+        }
+        Some([(q, a), (c, q)])
+    }
+
+    /// The conic on the unit sphere `x² + y² + z² = 1`, one nappe of the cone `pᵀ M p = 0` as `steps` points of a
+    /// closed curve (the other nappe is the same points negated). In the eigenbasis of `M` the cone is
+    /// `a x² + b y² = c z²` with `a, b, c > 0`, which is parametrized directly, so a branch that runs off to
+    /// infinity in the chart is as round here as an ellipse.
+    pub fn on_sphere(self, steps: usize) -> Option<Vec<[f64; 3]>> {
+        let (values, vectors) = symmetric_eigen(self.0);
+        // The eigenvalue whose sign differs from the other two belongs to the axis of the cone.
+        let positives = values.iter().filter(|v| **v > 0.0).count();
+        let odd_sign = if positives == 1 { 1.0 } else { -1.0 };
+        let axis = (0..3).find(|i| values[*i] * odd_sign > 0.0)?;
+        if positives == 0 || positives == 3 {
+            return None;
+        }
+        let [i, j] = match axis {
+            0 => [1, 2],
+            1 => [0, 2],
+            _ => [0, 1],
+        };
+        let (a, b, c) = (values[i].abs(), values[j].abs(), values[axis].abs());
+        if a == 0.0 || b == 0.0 || c == 0.0 {
+            return None;
+        }
+        let column = |k: usize| [vectors[0][k], vectors[1][k], vectors[2][k]];
+        let (e1, e2, e3) = (column(i), column(j), column(axis));
+        Some(
+            (0..steps)
+                .map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / steps as f64;
+                    let (x, y, z) = (t.cos() / a.sqrt(), t.sin() / b.sqrt(), 1.0 / c.sqrt());
+                    let length = (x * x + y * y + z * z).sqrt();
+                    std::array::from_fn(|n| (x * e1[n] + y * e2[n] + z * e3[n]) / length)
+                })
+                .collect(),
+        )
+    }
+
+    /// The polar line of a point: for a point on the conic it is the tangent there.
+    pub fn polar(self, point: HPoint) -> Result<HLine, ProjectiveError> {
+        canonical(self.matrix().mul_vec(point.0), false).map(HLine)
+    }
+
+    /// The pole of a line: the point whose polar it is.
+    pub fn pole(self, line: HLine) -> Result<HPoint, ProjectiveError> {
+        canonical(self.matrix().inverse()?.mul_vec(line.0), false).map(HPoint)
+    }
+
+    /// `[A, B, C, D, E, F]` of `A x² + B xy + C y² + D x + E y + F = 0` in the affine chart `z = 1`.
+    pub fn chart_coefficients(self) -> [f64; 6] {
+        let m = self.0;
+        [
+            m[0][0],
+            2.0 * m[0][1],
+            m[1][1],
+            2.0 * m[0][2],
+            2.0 * m[1][2],
+            m[2][2],
+        ]
     }
 }
 
@@ -240,6 +492,30 @@ impl Matrix3 {
             }
         }
         out
+    }
+
+    /// The transformation that takes the unit points `(1:0:0)`, `(0:1:0)`, `(0:0:1)` and `(1:1:1)`
+    /// to four points no three of which are collinear.
+    fn from_standard_frame(points: [HPoint; 4]) -> Result<Self, ProjectiveError> {
+        let [a, b, c, d] = points.map(HPoint::coords);
+        let determinant = dot(a, cross(b, c));
+        if determinant.abs() <= RELATIVE_TOLERANCE {
+            return Err(ProjectiveError::SingularMatrix);
+        }
+        // Cramer's rule for d = l0·a + l1·b + l2·c.
+        let l0 = dot(d, cross(b, c)) / determinant;
+        let l1 = dot(a, cross(d, c)) / determinant;
+        let l2 = dot(a, cross(b, d)) / determinant;
+        Self::new([
+            [l0 * a[0], l1 * b[0], l2 * c[0]],
+            [l0 * a[1], l1 * b[1], l2 * c[1]],
+            [l0 * a[2], l1 * b[2], l2 * c[2]],
+        ])
+    }
+
+    /// The one transformation that takes four points (no three collinear) to four others, in order.
+    pub fn taking(from: [HPoint; 4], to: [HPoint; 4]) -> Result<Self, ProjectiveError> {
+        Self::from_standard_frame(to)?.then_after(Self::from_standard_frame(from)?.inverse()?)
     }
 
     /// The inverse transformation (the adjugate, which is the inverse up to scale).
@@ -443,6 +719,235 @@ mod tests {
         );
         // A huge but well-conditioned matrix is fine (scale does not matter).
         assert!(Matrix3::new([[1e200, 0.0, 0.0], [0.0, 1e200, 0.0], [0.0, 0.0, 1e200]]).is_ok());
+    }
+
+    fn affine(x: f64, y: f64) -> HPoint {
+        HPoint::from_affine(Vec2::new(x, y)).unwrap()
+    }
+
+    #[test]
+    fn the_conic_through_five_points_is_the_one_they_lie_on() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let circle = HConic::through([
+            affine(1.0, 0.0),
+            affine(0.0, 1.0),
+            affine(-1.0, 0.0),
+            affine(0.0, -1.0),
+            affine(s, s),
+        ])
+        .unwrap();
+        let [a, b, c, d, e, f] = circle.chart_coefficients();
+        // x² + y² - 1 up to a scale.
+        let k = a;
+        assert!((c / k - 1.0).abs() < 1e-9 && (f / k + 1.0).abs() < 1e-9);
+        assert!(b.abs() < 1e-9 && d.abs() < 1e-9 && e.abs() < 1e-9);
+        // Collinear triples make it degenerate.
+        assert!(HConic::through([
+            affine(0.0, 0.0),
+            affine(1.0, 0.0),
+            affine(2.0, 0.0),
+            affine(0.0, 1.0),
+            affine(1.0, 1.0)
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn a_conic_lies_on_the_sphere_as_a_closed_curve_for_every_kind() {
+        // Ellipse, parabola and hyperbola alike: every sphere point of the curve satisfies pᵀ M p = 0.
+        let sets: [[HPoint; 5]; 3] = [
+            [
+                affine(2.0, 0.0),
+                affine(0.0, 1.0),
+                affine(-2.0, 0.0),
+                affine(0.0, -1.0),
+                affine(1.0, 0.5_f64.sqrt() * 0.75_f64.sqrt() * 2.0_f64.sqrt()),
+            ],
+            [
+                affine(0.0, 0.0),
+                affine(1.0, 1.0),
+                affine(-1.0, 1.0),
+                affine(2.0, 4.0),
+                HPoint::at_infinity(0.0, 1.0).unwrap(),
+            ],
+            [
+                affine(1.0, 1.0),
+                affine(2.0, 0.5),
+                affine(0.5, 2.0),
+                HPoint::at_infinity(1.0, 0.0).unwrap(),
+                HPoint::at_infinity(0.0, 1.0).unwrap(),
+            ],
+        ];
+        for points in sets {
+            let conic = HConic::through(points).unwrap();
+            let curve = conic.on_sphere(90).unwrap();
+            for p in &curve {
+                let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+                assert!((length - 1.0).abs() < 1e-9);
+                let at = HPoint::new(p[0], p[1], p[2]).unwrap();
+                assert!(conic.form(at, at).abs() < 1e-9, "{}", conic.form(at, at));
+            }
+        }
+    }
+
+    #[test]
+    fn a_conic_may_pass_through_points_at_infinity() {
+        // xy = 1 meets the line at infinity at (1:0:0) and (0:1:0).
+        let hyperbola = HConic::through([
+            affine(1.0, 1.0),
+            affine(2.0, 0.5),
+            affine(0.5, 2.0),
+            HPoint::at_infinity(1.0, 0.0).unwrap(),
+            HPoint::at_infinity(0.0, 1.0).unwrap(),
+        ])
+        .unwrap();
+        let [a, b, c, d, e, f] = hyperbola.chart_coefficients();
+        assert!((b / f + 1.0).abs() < 1e-9, "{b} {f}");
+        assert!(a.abs() < 1e-9 && c.abs() < 1e-9 && d.abs() < 1e-9 && e.abs() < 1e-9);
+    }
+
+    #[test]
+    fn polar_and_pole_are_inverse_and_the_polar_of_a_conic_point_is_its_tangent() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let circle = HConic::through([
+            affine(1.0, 0.0),
+            affine(0.0, 1.0),
+            affine(-1.0, 0.0),
+            affine(0.0, -1.0),
+            affine(s, s),
+        ])
+        .unwrap();
+        let outside = affine(2.0, 0.0);
+        let polar = circle.polar(outside).unwrap();
+        assert!(polar.same_as(HLine::new(2.0, 0.0, -1.0).unwrap()));
+        assert!(circle.pole(polar).unwrap().same_as(outside));
+        // On the conic the polar passes through the point itself (the tangent).
+        let on = affine(s, s);
+        assert!(on.lies_on(circle.polar(on).unwrap()));
+        // La Hire: if c lies on the polar of d, then d lies on the polar of c (x = 2 and x = 0.5 are conjugate).
+        let (c, d) = (affine(2.0, 0.0), affine(0.5, 0.0));
+        assert!(c.lies_on(circle.polar(d).unwrap()));
+        assert!(d.lies_on(circle.polar(c).unwrap()));
+    }
+
+    #[test]
+    fn the_harmonic_conjugate_of_a_midpoint_is_at_infinity() {
+        let d = affine(0.0, 0.0)
+            .harmonic_conjugate(affine(2.0, 0.0), affine(1.0, 0.0))
+            .unwrap();
+        assert!(d.is_at_infinity());
+        assert!(d.same_as(HPoint::at_infinity(1.0, 0.0).unwrap()));
+    }
+
+    #[test]
+    fn harmonic_conjugates_have_cross_ratio_minus_one_and_come_back() {
+        let (a, b) = (affine(-1.0, 1.0), affine(3.0, 2.0));
+        // c is 0.3 of the way from a to b on their line.
+        let c = affine(-1.0 + 0.3 * 4.0, 1.0 + 0.3);
+        let d = a.harmonic_conjugate(b, c).unwrap();
+        assert!((a.cross_ratio(b, c, d).unwrap() + 1.0).abs() < 1e-10);
+        // Taking the conjugate twice returns the point, and a and b swap freely.
+        assert!(a.harmonic_conjugate(b, d).unwrap().same_as(c));
+        assert!(b.harmonic_conjugate(a, c).unwrap().same_as(d));
+    }
+
+    #[test]
+    fn the_cross_ratio_matches_the_affine_formula() {
+        // (A, B; C, D) = (c - a)(d - b) / ((c - b)(d - a)) for coordinates on the line.
+        let at = |t: f64| affine(t, 2.0 * t + 1.0);
+        let (a, b, c, d) = (0.0, 1.0, 2.0, 3.0);
+        let expected = (c - a) * (d - b) / ((c - b) * (d - a));
+        let got = at(a).cross_ratio(at(b), at(c), at(d)).unwrap();
+        assert!((got - expected).abs() < 1e-10, "{got} vs {expected}");
+        // A point at infinity works the same: (0, 1; 2, ∞) = (c - a) / (c - b) = 2.
+        let infinity = HPoint::at_infinity(1.0, 2.0).unwrap();
+        let got = at(a).cross_ratio(at(b), at(c), infinity).unwrap();
+        assert!((got - (c - a) / (c - b)).abs() < 1e-10);
+    }
+
+    #[test]
+    fn collinearity_and_degeneracy_are_reported() {
+        let (a, b) = (affine(0.0, 0.0), affine(1.0, 0.0));
+        assert_eq!(
+            a.harmonic_conjugate(b, affine(0.5, 0.1)),
+            Err(ProjectiveError::NotCollinear)
+        );
+        assert_eq!(
+            a.harmonic_conjugate(a, affine(0.5, 0.0)),
+            Err(ProjectiveError::Coincident)
+        );
+        // (A, B; B, D) is zero and (A, B; C, A) is infinite: the second has no value.
+        assert_eq!(
+            a.cross_ratio(b, affine(2.0, 0.0), a),
+            Err(ProjectiveError::Coincident)
+        );
+    }
+
+    #[test]
+    fn the_cross_ratio_is_kept_by_a_transformation() {
+        let h = Matrix3::new([[2.0, 1.0, 0.5], [-1.0, 3.0, 0.2], [0.1, 0.3, 1.0]]).unwrap();
+        let at = |t: f64| affine(-2.0 + t, 1.0 + 0.5 * t);
+        let ps = [at(0.0), at(1.0), at(2.5), at(4.0)];
+        let before = ps[0].cross_ratio(ps[1], ps[2], ps[3]).unwrap();
+        let q = ps.map(|p| h.apply(p).unwrap());
+        let after = q[0].cross_ratio(q[1], q[2], q[3]).unwrap();
+        assert!((before - after).abs() < 1e-9, "{before} vs {after}");
+    }
+
+    #[test]
+    fn four_point_pairs_determine_the_transformation() {
+        let from = [
+            affine(0.0, 0.0),
+            affine(1.0, 0.0),
+            affine(1.0, 1.0),
+            affine(0.0, 1.0),
+        ];
+        let to = [
+            affine(0.0, 0.0),
+            affine(2.0, 0.0),
+            affine(3.0, 2.0),
+            affine(0.0, 1.0),
+        ];
+        let h = Matrix3::taking(from, to).unwrap();
+        for (p, q) in from.iter().zip(to.iter()) {
+            assert!(h.apply(*p).unwrap().same_as(*q));
+        }
+        // It keeps lines, and the centre of the square goes where the diagonals meet.
+        let centre = affine(0.0, 0.0)
+            .join(affine(1.0, 1.0))
+            .unwrap()
+            .meet(affine(1.0, 0.0).join(affine(0.0, 1.0)).unwrap())
+            .unwrap();
+        let image_centre = to[0]
+            .join(to[2])
+            .unwrap()
+            .meet(to[1].join(to[3]).unwrap())
+            .unwrap();
+        assert!(h.apply(centre).unwrap().same_as(image_centre));
+    }
+
+    #[test]
+    fn a_transformation_needs_four_points_in_general_position() {
+        let from = [
+            affine(0.0, 0.0),
+            affine(1.0, 0.0),
+            affine(2.0, 0.0),
+            affine(0.0, 1.0),
+        ];
+        let to = [
+            affine(0.0, 0.0),
+            affine(1.0, 0.0),
+            affine(1.0, 1.0),
+            affine(0.0, 1.0),
+        ];
+        assert_eq!(
+            Matrix3::taking(from, to),
+            Err(ProjectiveError::SingularMatrix)
+        );
+        assert_eq!(
+            Matrix3::taking(to, from),
+            Err(ProjectiveError::SingularMatrix)
+        );
     }
 
     #[test]

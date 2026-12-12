@@ -203,13 +203,19 @@ impl PnmEngine {
     }
 
     /// Replaces the document with an empty one in the named geometry:
-    /// `"euclidean"`, `"hyperbolic"` (the Poincaré disk, curvature -1) or `"spherical"` (the unit sphere, curvature +1,
-    /// drawn by stereographic projection).
+    /// `"euclidean"`, `"hyperbolic"` (the Poincaré disk, curvature -1), `"spherical"` (the unit sphere, curvature +1,
+    /// drawn by stereographic projection) or `"projective"` (the real projective plane in an affine chart).
     pub fn new_document(&mut self, family: &str) -> Result<(), JsValue> {
         let fresh = match family {
             "euclidean" => Construction::new(),
             "hyperbolic" => Construction::new_hyperbolic(),
             "spherical" => Construction::new_spherical(),
+            "projective" => {
+                // The disk is the model the plane is shown in; the affine chart is the other view.
+                let mut fresh = Construction::new_projective();
+                fresh.set_projective_view(true).map_err(js_error)?;
+                fresh
+            }
             other => {
                 return Err(JsValue::from_str(&format!(
                     "{other} geometry is not supported yet"
@@ -231,6 +237,11 @@ impl PnmEngine {
         let curves = if self.construction.geometry.family == GeometryFamily::Spherical {
             self.construction
                 .spherical_curves(pixels_per_unit, tolerance_px)
+        } else if self.construction.geometry.family == GeometryFamily::Projective {
+            self.construction
+                .projective_disk_curves()
+                .into_iter()
+                .collect::<Vec<_>>()
         } else {
             self.construction
                 .hyperbolic_curves(pixels_per_unit, tolerance_px)
@@ -274,6 +285,9 @@ impl PnmEngine {
         let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
         if self.construction.geometry.family == GeometryFamily::Spherical {
             return Construction::spherical_preview(a, b, kind, pixels_per_unit, tolerance_px);
+        }
+        if self.construction.geometry.family == GeometryFamily::Projective {
+            return Construction::projective_disk_preview(a, b);
         }
         if kind == "ray" {
             return Construction::hyperbolic_ray_preview(a, b, pixels_per_unit, tolerance_px);
@@ -653,6 +667,9 @@ impl PnmEngine {
         if self.construction.geometry.family == GeometryFamily::Spherical {
             // A spherical document is shown as a globe: the sphere's graticule with the figure on it.
             space.items.extend(self.construction.spherical_items());
+        } else if self.construction.geometry.family == GeometryFamily::Projective {
+            // A projective one as the sphere model: points are pairs of opposite points, lines great circles.
+            space.items.extend(self.construction.projective_items());
         }
         serde_json::to_string(&space).map_err(js_error)
     }
@@ -660,19 +677,22 @@ impl PnmEngine {
     /// The plane position `[x, y]` of the globe point in direction `(x, y, z)`, or an empty array when
     /// there is none (the south pole). A click on the globe is turned into a plane click with it.
     pub fn globe_to_plane(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
-        Construction::globe_direction_to_plane(x, y, z)
-            .map(|(px, py)| vec![px, py])
-            .unwrap_or_default()
+        let found = if self.construction.geometry.family == GeometryFamily::Projective {
+            self.construction.sphere_click_to_plane(x, y, z)
+        } else {
+            Construction::globe_direction_to_plane(x, y, z)
+        };
+        found.map(|(px, py)| vec![px, py]).unwrap_or_default()
     }
 
     /// Number of 3D items (imported plus live), without building JSON.
     pub fn space_item_count(&self) -> usize {
         self.construction.space.items.len()
             + self.construction.solid_items(1.0e5).len()
-            + if self.construction.geometry.family == GeometryFamily::Spherical {
-                self.construction.spherical_items().len()
-            } else {
-                0
+            + match self.construction.geometry.family {
+                GeometryFamily::Spherical => self.construction.spherical_items().len(),
+                GeometryFamily::Projective => self.construction.projective_items().len(),
+                _ => 0,
             }
     }
 
@@ -844,6 +864,46 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// Projective only: the point at infinity of a line.
+    pub fn add_point_at_infinity(&mut self, of: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_point_at_infinity(oid(of)))
+    }
+
+    /// Projective only: the harmonic conjugate of `c` with respect to `a` and `b` (three collinear points).
+    pub fn add_harmonic_conjugate(&mut self, a: u32, b: u32, c: u32) -> Result<u32, JsValue> {
+        self.create(|d| d.add_harmonic_conjugate(oid(a), oid(b), oid(c)))
+    }
+
+    /// Projective only: the image of `point` under the projectivity taking the four points `from` to the four
+    /// points `to`.
+    pub fn add_projective_image(
+        &mut self,
+        point: u32,
+        from: &[u32],
+        to: &[u32],
+    ) -> Result<u32, JsValue> {
+        let ids = |list: &[u32]| list.iter().map(|id| oid(*id)).collect::<Vec<_>>();
+        self.create(|c| c.add_projective_image(oid(point), ids(from), ids(to)))
+    }
+
+    /// Projective only: draws the document as the unit disk (`true`, opposite rim points are one point) or in the
+    /// affine chart (`false`). The document is the same either way.
+    pub fn set_projective_view(&mut self, disk: bool) -> Result<(), JsValue> {
+        self.construction
+            .set_projective_view(disk)
+            .map_err(js_error)
+    }
+
+    /// Projective only: the polar line of a point with respect to a conic (its tangent when it is on the conic).
+    pub fn add_conic_polar(&mut self, point: u32, conic: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_conic_polar(oid(point), oid(conic)))
+    }
+
+    /// Projective only: the pole of a line with respect to a conic.
+    pub fn add_conic_pole(&mut self, line: u32, conic: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_conic_pole(oid(line), oid(conic)))
+    }
+
     /// Spherical only: the pole of a line (great circle).
     pub fn add_pole(&mut self, of: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_pole(oid(of)))
@@ -903,12 +963,12 @@ impl PnmEngine {
     }
 
     /// The construction as GeoGebra's `geogebra.xml`, with the list of what could not be written. GeoGebra has no
-    /// hyperbolic or spherical plane, so a document of those would be written as a Euclidean one and mean something
-    /// else: it is refused.
+    /// hyperbolic, spherical or projective plane, so a document of those would be written as a Euclidean one and mean
+    /// something else: it is refused.
     pub fn export_geogebra(&self) -> Result<String, JsValue> {
         if self.construction.geometry.family != GeometryFamily::Euclidean {
             return Err(JsValue::from_str(
-                "GeoGebra has no hyperbolic or spherical geometry: save as .pnm.json, or export an image",
+                "GeoGebra has no hyperbolic, spherical or projective geometry: save as .pnm.json",
             ));
         }
         let out = pnm_import::ggb_export::export_geogebra(&self.construction);

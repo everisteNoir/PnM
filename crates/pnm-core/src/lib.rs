@@ -12,6 +12,7 @@ pub mod history;
 pub mod hyperbolic;
 pub mod measure;
 pub mod metadata;
+mod pconstruct;
 pub mod pdf_font;
 pub mod projective;
 mod sconstruct;
@@ -215,6 +216,34 @@ pub enum ObjectKind {
     Polar {
         of: ObjectId,
     },
+    /// Projective only: the point at infinity of a line (its direction).
+    PointAtInfinity {
+        of: ObjectId,
+    },
+    /// Projective only: the point `d` on the line `a`-`b` with cross-ratio `(a, b; c, d) = -1`, for a
+    /// point `c` on that line.
+    HarmonicConjugate {
+        a: ObjectId,
+        b: ObjectId,
+        c: ObjectId,
+    },
+    /// Projective only: the polar line of `point` with respect to the conic (the tangent when the point is on it).
+    ConicPolar {
+        point: ObjectId,
+        conic: ObjectId,
+    },
+    /// Projective only: the pole of the line with respect to the conic.
+    ConicPole {
+        line: ObjectId,
+        conic: ObjectId,
+    },
+    /// Projective only: the image of `point` under the projectivity that takes the four points `from`
+    /// to the four points `to`, in order.
+    ProjectiveImage {
+        point: ObjectId,
+        from: Vec<ObjectId>,
+        to: Vec<ObjectId>,
+    },
     /// The point `length` away from `from`, in the direction `degrees` anticlockwise from the x axis
     /// (a segment of given length ends there). Euclidean only.
     Offset {
@@ -412,7 +441,21 @@ impl ObjectKind {
             Self::Center { of }
             | Self::Antipode { of }
             | Self::Pole { of }
-            | Self::Polar { of } => vec![*of],
+            | Self::Polar { of }
+            | Self::PointAtInfinity { of } => vec![*of],
+            Self::HarmonicConjugate { a, b, c } => vec![*a, *b, *c],
+            Self::ConicPolar {
+                point: first,
+                conic: second,
+            }
+            | Self::ConicPole {
+                line: first,
+                conic: second,
+            } => vec![*first, *second],
+            Self::ProjectiveImage { point, from, to } => std::iter::once(*point)
+                .chain(from.iter().copied())
+                .chain(to.iter().copied())
+                .collect(),
             Self::Offset { from, .. } => vec![*from],
             Self::Perpendicular { through, reference } | Self::Parallel { through, reference } => {
                 vec![*through, *reference]
@@ -476,6 +519,7 @@ impl ObjectKind {
                 | Self::LimitingParallel { .. }
                 | Self::CommonPerpendicular { .. }
                 | Self::Polar { .. }
+                | Self::ConicPolar { .. }
         )
     }
 
@@ -511,6 +555,10 @@ impl ObjectKind {
                 | Self::Center { .. }
                 | Self::Antipode { .. }
                 | Self::Pole { .. }
+                | Self::PointAtInfinity { .. }
+                | Self::HarmonicConjugate { .. }
+                | Self::ProjectiveImage { .. }
+                | Self::ConicPole { .. }
                 | Self::Offset { .. }
                 | Self::Intersection { .. }
                 | Self::Reflect { .. }
@@ -1189,6 +1237,13 @@ impl Construction {
         if !near.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
         }
+        // In the projective disk the position comes in as drawn there; the curve is projected in the chart.
+        let near = if self.projective_disk() {
+            self.chart_from_disk(near)
+                .ok_or(GeometryError::InvalidCoordinate)?
+        } else {
+            near
+        };
         let parameter = if self.is_curved() {
             self.curved_project(curve, near)
         } else {
@@ -1598,6 +1653,9 @@ impl Construction {
 
     /// Outline of every conic that is currently defined, as a polyline.
     pub fn conic_geometries(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
+        if self.is_projective() {
+            return self.projective_conics();
+        }
         let mut traces = self.trace_geometries();
         let positions = self.positions();
         let index: HashMap<ObjectId, &GeometryObject> = self
@@ -1858,7 +1916,7 @@ impl Construction {
 
     /// Arcs, sectors and semicircles as `(centre, radius, start angle, sweep)` in radians.
     pub fn arc_geometries(&self) -> BTreeMap<ObjectId, ArcGeometry> {
-        if self.is_spherical() {
+        if self.is_projective() || self.is_spherical() {
             return BTreeMap::new();
         }
         if self.is_hyperbolic() {
@@ -2161,6 +2219,30 @@ impl Construction {
         second: ObjectId,
         index: u8,
     ) -> Result<ObjectId, GeometryError> {
+        if self.is_projective() {
+            // Two different lines meet in exactly one point, which may be at infinity; a line and a
+            // conic meet in up to two points of the chart.
+            let kinds = [first, second].map(|id| self.get(id).map(|o| o.kind.is_conic()));
+            let conic = kinds.contains(&Some(true));
+            if index > u8::from(conic) {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            for id in [first, second] {
+                let kind = &self.get(id).ok_or(GeometryError::UnknownObject(id))?.kind;
+                if !(kind.is_straight() || kind.is_conic()) {
+                    return Err(GeometryError::ExpectedCurve(id));
+                }
+            }
+            if kinds == [Some(true), Some(true)] {
+                return Err(GeometryError::InvalidProject(
+                    "two conics are not intersected in projective geometry".into(),
+                ));
+            }
+            if first == second || !self.projective_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
         if self.is_spherical() {
             // Two great circles meet in two opposite points; so do a great circle and a circle.
             if index > 1 {
@@ -2398,6 +2480,9 @@ impl Construction {
 
     /// Geometry of every straight object that is currently defined.
     pub fn straight_geometries(&self) -> BTreeMap<ObjectId, StraightGeometry> {
+        if self.is_projective() {
+            return self.projective_straights();
+        }
         if self.is_curved() {
             return BTreeMap::new();
         }
@@ -2431,6 +2516,9 @@ impl Construction {
 
     /// Centre and radius of every circle that is currently defined.
     pub fn circle_geometries(&self) -> BTreeMap<ObjectId, (Vec2, f64)> {
+        if self.is_projective() {
+            return BTreeMap::new();
+        }
         if self.is_spherical() {
             return self.spherical_circle_images();
         }
@@ -2456,6 +2544,9 @@ impl Construction {
     /// Derived points that cannot be evaluated (for example an intersection of
     /// curves that no longer meet) are absent.
     pub fn positions(&self) -> HashMap<ObjectId, Vec2> {
+        if self.is_projective() {
+            return self.projective_positions();
+        }
         if self.is_spherical() {
             return self.spherical_positions();
         }
@@ -2603,17 +2694,13 @@ impl Construction {
             return Err(GeometryError::UnsupportedFormatVersion(self.schema_version));
         }
         self.geometry.validate()?;
-        // Spherical and projective kernels exist but constructions do not use them yet;
+        // Each family checks that its document holds only objects that mean something there;
         // opening such a document as Euclidean would reinterpret its coordinates.
         match self.geometry.family {
             geometry::GeometryFamily::Euclidean => {}
             geometry::GeometryFamily::Hyperbolic => self.validate_hyperbolic()?,
             geometry::GeometryFamily::Spherical => self.validate_spherical()?,
-            family => {
-                return Err(GeometryError::InvalidProject(format!(
-                    "{family:?} geometry documents are not supported yet"
-                )))
-            }
+            geometry::GeometryFamily::Projective => self.validate_projective()?,
         }
 
         let mut ids = BTreeSet::new();
@@ -2712,6 +2799,19 @@ impl Construction {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::Pole { .. }, _) => {}
+                    (ObjectKind::ConicPolar { .. }, 1) | (ObjectKind::ConicPole { .. }, 1)
+                        if !matches!(kind, ObjectKind::ConicFive { .. }) =>
+                    {
+                        return Err(GeometryError::ExpectedCurve(dependency));
+                    }
+                    (ObjectKind::ConicPole { .. }, 0) if !kind.is_straight() => {
+                        return Err(GeometryError::ExpectedStraight(dependency));
+                    }
+                    (ObjectKind::ConicPolar { .. } | ObjectKind::ConicPole { .. }, _) => {}
+                    (ObjectKind::PointAtInfinity { .. }, _) if !kind.is_straight() => {
+                        return Err(GeometryError::ExpectedStraight(dependency));
+                    }
+                    (ObjectKind::PointAtInfinity { .. }, _) => {}
                     (ObjectKind::Locus { .. }, 0) if !kind.is_point() => {
                         return Err(GeometryError::ExpectedPoint(dependency));
                     }
@@ -2870,6 +2970,31 @@ impl Construction {
                         return Err(GeometryError::InvalidProject(
                             "antipodes, poles and polars exist only in spherical geometry".into(),
                         ));
+                    }
+                }
+                ObjectKind::PointAtInfinity { .. }
+                | ObjectKind::HarmonicConjugate { .. }
+                | ObjectKind::ConicPolar { .. }
+                | ObjectKind::ConicPole { .. }
+                | ObjectKind::ProjectiveImage { .. } => {
+                    if !self.is_projective() {
+                        return Err(GeometryError::InvalidProject(
+                            "points at infinity, harmonic conjugates and projective images exist only in projective geometry".into(),
+                        ));
+                    }
+                    if let ObjectKind::ProjectiveImage { from, to, .. } = &object.kind {
+                        if from.len() != 4 || to.len() != 4 {
+                            return Err(GeometryError::InvalidProject(
+                                "a projectivity needs four points and their four images".into(),
+                            ));
+                        }
+                    }
+                    if let ObjectKind::HarmonicConjugate { a, b, .. } = &object.kind {
+                        if a == b {
+                            return Err(GeometryError::InvalidProject(
+                                "a harmonic conjugate needs two different points".into(),
+                            ));
+                        }
                     }
                 }
                 ObjectKind::CommonPerpendicular { first, second } => {
@@ -4864,14 +4989,12 @@ y"
     }
 
     #[test]
-    fn non_euclidean_documents_are_rejected_until_constructions_support_them() {
-        let mut c = Construction::new();
-        c.geometry = geometry::GeometryConfig::new(geometry::GeometryFamily::Projective);
+    fn a_geometry_family_is_written_and_only_a_matching_model_is_read() {
+        let c = Construction::new_projective();
         let json = c.to_json().unwrap();
         assert!(json.contains("\"projective\""));
-        let error = Construction::from_json(&json).unwrap_err();
-        assert!(error.to_string().contains("not supported yet"));
-        // A mismatched model and an unknown field are rejected as well.
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+        // A mismatched model and an unknown field are rejected.
         let bad = json.replace("\"projective_homogeneous\"", "\"poincare_disk\"");
         assert!(Construction::from_json(&bad).is_err());
         let unknown = json.replace("\"family\"", "\"flavour\"");

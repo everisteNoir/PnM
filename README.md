@@ -5,11 +5,11 @@
 > A point is where motion begins.
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
-![Version](https://img.shields.io/badge/version-0.3.0-informational.svg)
+![Version](https://img.shields.io/badge/version-0.3.1-informational.svg)
 ![Core](https://img.shields.io/badge/core-Rust-orange.svg)
 ![Web](https://img.shields.io/badge/app-web--first-4c8.svg)
 
-## 0.3.0 — Open and use
+## Open and use
 
 PnM is a **web-first, local-first geometry workspace**. Open the website and start constructing immediately:
 
@@ -27,6 +27,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - Independent Rust `pnm-core` geometry engine, `pnm-import` file adapters and `pnm-wasm` browser bridge.
 - Svelte 5 + TypeScript + Vite web application drawn on Canvas 2D, over a calm starry background.
 - **2D constructions:** points, lines, segments, rays, vectors, circles (centre and point, three points, compass, radius), arcs, sectors, semicircles, polygons, midpoints, intersections, perpendicular and parallel lines, bisectors, tangents, angles, reflections, rotations, translations and dilations, plus measurements (distance, length, perimeter, area, radius, slope).
+- **Four geometries**, chosen in the geometry menu: Euclidean, **hyperbolic** (Poincaré disk, K = −1), **spherical** (K = +1, drawn on the plane and on a globe in 3D) and **projective** (the real projective plane, shown as an affine chart or as a disk, and as a half sphere in 3D). They share the same tools, animations and effects wherever a tool has a meaning there; the dock only offers what the geometry supports. A book button at the bottom right opens a *Geometry guide* on what each model is built from.
 - **Conics:** ellipse, hyperbola (both branches), parabola, conic through five points or from its equation, tangent at a point, conic–conic and conic–circle intersections.
 - **Loci and envelopes** that follow the construction live as you drag.
 - **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (parameters).
@@ -48,6 +49,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 
 ## Deliberately not included yet
 
+- In hyperbolic, spherical and projective documents: SVG/PDF/TikZ/PNG/`.ggb` export, constraints, conic sections (other than the projective conic through five points), function graphs and 3D objects other than the spherical globe and the projective half sphere. Tools that have no meaning in a geometry are not offered in its dock.
 - Cloud accounts, synchronization, collaboration, sharing links, or server-side storage.
 - Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer skips tangents at a point, compass circles, conic equations and translations.
 - Lists, statistics, spreadsheet, CAS and scripting from GeoGebra files.

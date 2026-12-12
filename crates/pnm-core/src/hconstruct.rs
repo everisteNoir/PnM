@@ -458,6 +458,11 @@ impl Construction {
                     | ObjectKind::Polar { .. }
                     | ObjectKind::CommonPerpendicular { .. }
                     | ObjectKind::LimitingParallel { .. }
+                    | ObjectKind::PointAtInfinity { .. }
+                    | ObjectKind::HarmonicConjugate { .. }
+                    | ObjectKind::ProjectiveImage { .. }
+                    | ObjectKind::ConicPolar { .. }
+                    | ObjectKind::ConicPole { .. }
             ),
             GeometryFamily::Hyperbolic => matches!(
                 kind,
@@ -493,7 +498,7 @@ impl Construction {
                     | ObjectKind::Locus { .. }
             ),
             GeometryFamily::Spherical => Self::spherical_kind_supported(kind),
-            GeometryFamily::Projective => false,
+            GeometryFamily::Projective => Self::projective_kind_supported(kind),
         }
     }
 
@@ -591,6 +596,9 @@ impl Construction {
     /// cannot go there. In the disk a point must be inside it or on its boundary circle; the
     /// boundary is at infinity, and a point there is made exactly unit.
     pub(crate) fn admit_position(&self, position: Vec2) -> Option<Vec2> {
+        if self.projective_disk() {
+            return self.chart_from_disk(position);
+        }
         if !self.is_hyperbolic() {
             return Some(position);
         }
