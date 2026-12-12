@@ -7,6 +7,8 @@
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
   export let engine: PnmEngine | null = null;
   export let visible = false;
+  /** The 3D view of a spherical document: only for looking, so the hint says where to build. */
+  export let globe = false;
   export let filename = 'construction';
   export let onstatus: (text: string) => void = () => {};
   export let onchange: () => void = () => {};
@@ -183,7 +185,7 @@
     tool = id;
     picked = [];
     const t = TOOLS.find((x) => x.id === id)!;
-    say(t.hints[0] ?? 'Drag points to move them · drag empty space to orbit · scroll to zoom');
+    say(globe ? 'The globe · drag to orbit · scroll to zoom · build and move points in the 2D view' : t.hints[0] ?? 'Drag points to move them · drag empty space to orbit · scroll to zoom');
   }
 
   function categoryOf(id: number): string | undefined { return CATEGORY[kinds.get(id) ?? '']; }

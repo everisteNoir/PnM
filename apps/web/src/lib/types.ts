@@ -85,6 +85,7 @@ export interface TranslateObject { id: number; label?: string; hidden?: boolean;
 export interface DilateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'dilate'; data: { point: number; center: number; factor: number } }; }
 
 export interface CircleRadiusObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_radius'; data: { center: number; radius: number } }; }
+export interface CommonPerpendicularObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'common_perpendicular'; data: { first: number; second: number } }; }
 export interface LimitingParallelObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'limiting_parallel'; data: { through: number; reference: number; index: number } }; }
 export interface TangentObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent'; data: { point: number; circle: number; index: number } }; }
 
@@ -103,7 +104,7 @@ export interface FunctionObject { id: number; label?: string; hidden?: boolean; 
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
 export type GeometryObject = { layer?: number } & (
-  | LimitingParallelObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | CircleCompassObject
+  | LimitingParallelObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | CircleCompassObject
   | CircleRadiusObject
   | TangentObject
   | PerpendicularBisectorObject
@@ -167,7 +168,7 @@ export type Tool =
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
-  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'pole' | 'polar'
+  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'pole' | 'polar' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
@@ -268,6 +269,7 @@ export interface PnmEngine {
   add_polar(of: number): number;
   add_offset(from: number, length: number, degrees: number): number;
   add_limiting_parallel(through: number, reference: number, index: number): number;
+  add_common_perpendicular(first: number, second: number): number;
   set_layer(id: number, layer: number): void;
   export_geogebra(): string;
   set_hidden(id: number, hidden: boolean): void;

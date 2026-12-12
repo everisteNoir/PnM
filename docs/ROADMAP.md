@@ -91,13 +91,15 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [ ] Projective: homogeneous points (including points at infinity), join and meet, cross-ratio, harmonic conjugate, projective map from four point pairs. Drawn in an affine frame; labelled as "not a curvature".
 
 **Hyperbolic**
-- [ ] Common perpendicular of two ultra-parallel lines, angle of parallelism.
-- [ ] Conics, locus, envelope, function graphs, constraints, 3D objects.
+- [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).
+- [ ] Angle of parallelism, horocycles and hypercycles.
+- [ ] Conics, envelope, function graphs, constraints, 3D objects.
 - [ ] Point at a given hyperbolic distance (segment with given length), dilation has no meaning there.
 - [ ] Export to `.ggb`, SVG and PDF.
 - [ ] Limiting-parallel order (index 0/1) can swap when the reference line is moved across a diameter; the same holds for the two tangents.
 
 **Euclidean 2D**
+- [ ] Inversion in a circle, triangle centres (circumcentre, incentre, orthocentre) as one-click tools.
 - [ ] Pole/polar of a conic.
 - [ ] `.ggb` export of `Offset` (segment with given length), `Translate`, `TangentAt`, `CircleCompass` and measurements (listed as skipped today).
 

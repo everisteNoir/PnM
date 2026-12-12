@@ -852,6 +852,11 @@ impl PnmEngine {
         self.create(|c| c.add_limiting_parallel(oid(through), oid(reference), index))
     }
 
+    /// Hyperbolic only: the common perpendicular of two lines that never meet.
+    pub fn add_common_perpendicular(&mut self, first: u32, second: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_common_perpendicular(oid(first), oid(second)))
+    }
+
     pub fn add_tangent(&mut self, point: u32, circle: u32, index: u8) -> Result<u32, JsValue> {
         self.create(|c| c.add_tangent(oid(point), oid(circle), index))
     }

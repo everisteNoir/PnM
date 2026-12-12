@@ -361,6 +361,11 @@ pub enum ObjectKind {
         reference: ObjectId,
         index: u8,
     },
+    /// Hyperbolic only: the line perpendicular to both of two straight objects that never meet.
+    CommonPerpendicular {
+        first: ObjectId,
+        second: ObjectId,
+    },
     /// Closed polygon through at least three points, in order.
     Polygon {
         vertices: Vec<ObjectId>,
@@ -440,6 +445,7 @@ impl ObjectKind {
             Self::LimitingParallel {
                 through, reference, ..
             } => vec![*through, *reference],
+            Self::CommonPerpendicular { first, second } => vec![*first, *second],
             Self::Reflect { point, mirror } => vec![*point, *mirror],
             Self::Rotate { point, center, .. } | Self::Dilate { point, center, .. } => {
                 vec![*point, *center]
@@ -468,6 +474,7 @@ impl ObjectKind {
                 | Self::Tangent { .. }
                 | Self::TangentAt { .. }
                 | Self::LimitingParallel { .. }
+                | Self::CommonPerpendicular { .. }
                 | Self::Polar { .. }
         )
     }
@@ -1506,25 +1513,36 @@ impl Construction {
             let base_positions = self.positions();
             let base_index: HashMap<ObjectId, &GeometryObject> =
                 self.objects.iter().map(|o| (o.id, o)).collect();
-            let (lo, hi) = match curve_of(&base_index, curve, &base_positions) {
-                Some(Curve::Circle { .. }) => (0.0, std::f64::consts::TAU),
-                Some(Curve::Straight { min, max, .. }) => (
-                    if min.is_finite() {
-                        min
-                    } else {
-                        parameter - 10.0
+            let (lo, hi) = if self.is_curved() {
+                // Curved geometries trace loci only (an envelope of lines or circles needs the Euclidean plane).
+                if matches!(object.kind, ObjectKind::Envelope { .. }) {
+                    continue;
+                }
+                match self.curved_parameter_range(curve) {
+                    Some(range) => range,
+                    None => continue,
+                }
+            } else {
+                match curve_of(&base_index, curve, &base_positions) {
+                    Some(Curve::Circle { .. }) => (0.0, std::f64::consts::TAU),
+                    Some(Curve::Straight { min, max, .. }) => (
+                        if min.is_finite() {
+                            min
+                        } else {
+                            parameter - 10.0
+                        },
+                        if max.is_finite() {
+                            max
+                        } else {
+                            parameter + 10.0
+                        },
+                    ),
+                    Some(Curve::Conic(c)) => match c.kind {
+                        conic::ConicKind::Ellipse => (0.0, std::f64::consts::TAU),
+                        _ => (-5.0, 5.0),
                     },
-                    if max.is_finite() {
-                        max
-                    } else {
-                        parameter + 10.0
-                    },
-                ),
-                Some(Curve::Conic(c)) => match c.kind {
-                    conic::ConicKind::Ellipse => (0.0, std::f64::consts::TAU),
-                    _ => (-5.0, 5.0),
-                },
-                None => continue,
+                    None => continue,
+                }
             };
             let mut work = self.clone();
             let mut points: Vec<Vec2> = Vec::new();
@@ -1542,7 +1560,13 @@ impl Construction {
                     work.objects.iter().map(|o| (o.id, o)).collect();
                 match &object.kind {
                     ObjectKind::Locus { .. } => {
-                        points.push(positions.get(&subject).copied().unwrap_or(nan));
+                        let at = positions.get(&subject).copied().unwrap_or(nan);
+                        // Far out on the stereographic plane the curve runs off to the south pole: cut it there.
+                        points.push(if self.is_curved() && at.length() > 1.0e4 {
+                            nan
+                        } else {
+                            at
+                        });
                     }
                     _ => {
                         let now = curve_of(&index, subject, &positions);
@@ -1972,6 +1996,38 @@ impl Construction {
                 index,
             }
         })?;
+        if self.hyperbolic_curve_defined(id) {
+            Ok(id)
+        } else {
+            self.objects.pop();
+            self.next_id -= 1;
+            Err(GeometryError::DegenerateDefinition)
+        }
+    }
+
+    /// Hyperbolic only: the common perpendicular of two lines that neither meet nor share an end at infinity.
+    pub fn add_common_perpendicular(
+        &mut self,
+        first: ObjectId,
+        second: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        if !self.is_hyperbolic() {
+            return Err(GeometryError::InvalidProject(
+                "a common perpendicular exists only in hyperbolic geometry".into(),
+            ));
+        }
+        for id in [first, second] {
+            if !self
+                .get(id)
+                .ok_or(GeometryError::UnknownObject(id))?
+                .kind
+                .is_straight()
+            {
+                return Err(GeometryError::ExpectedStraight(id));
+            }
+        }
+        ensure_distinct(&[first, second])?;
+        let id = self.push_object(ObjectKind::CommonPerpendicular { first, second })?;
         if self.hyperbolic_curve_defined(id) {
             Ok(id)
         } else {
@@ -2624,6 +2680,10 @@ impl Construction {
                     .get(&dependency)
                     .ok_or(GeometryError::UnknownObject(dependency))?;
                 match (&object.kind, slot) {
+                    (ObjectKind::CommonPerpendicular { .. }, _) if !kind.is_straight() => {
+                        return Err(GeometryError::ExpectedStraight(dependency));
+                    }
+                    (ObjectKind::CommonPerpendicular { .. }, _) => {}
                     (ObjectKind::Intersection { .. }, _) if !kind.is_curve() => {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
@@ -2812,6 +2872,13 @@ impl Construction {
                         ));
                     }
                 }
+                ObjectKind::CommonPerpendicular { first, second } => {
+                    if first == second || !self.is_hyperbolic() {
+                        return Err(GeometryError::InvalidProject(
+                            "a common perpendicular needs two different lines in a hyperbolic document".into(),
+                        ));
+                    }
+                }
                 ObjectKind::LimitingParallel { index, .. } => {
                     if *index > 1 {
                         return Err(GeometryError::InvalidIntersectionIndex);
@@ -2996,6 +3063,7 @@ impl Construction {
                         | ObjectKind::Tangent { .. }
                         | ObjectKind::TangentAt { .. }
                         | ObjectKind::LimitingParallel { .. }
+                        | ObjectKind::CommonPerpendicular { .. }
                         | ObjectKind::Ellipse { .. }
                         | ObjectKind::Hyperbola { .. }
                         | ObjectKind::Parabola { .. }

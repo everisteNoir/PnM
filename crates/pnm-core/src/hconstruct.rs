@@ -109,6 +109,13 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
                 ends: None,
             })
         }
+        ObjectKind::CommonPerpendicular { first, second } => Some(HCurve {
+            geodesic: hcurve(index, *first, positions)?
+                .geodesic
+                .common_perpendicular(hcurve(index, *second, positions)?.geodesic)
+                .ok()?,
+            ends: None,
+        }),
         ObjectKind::TangentAt { point: p } => {
             let ObjectKind::PointOn { curve, .. } = &index.get(p)?.kind else {
                 return None;
@@ -446,7 +453,11 @@ impl Construction {
         match self.geometry.family {
             GeometryFamily::Euclidean => !matches!(
                 kind,
-                ObjectKind::Antipode { .. } | ObjectKind::Pole { .. } | ObjectKind::Polar { .. }
+                ObjectKind::Antipode { .. }
+                    | ObjectKind::Pole { .. }
+                    | ObjectKind::Polar { .. }
+                    | ObjectKind::CommonPerpendicular { .. }
+                    | ObjectKind::LimitingParallel { .. }
             ),
             GeometryFamily::Hyperbolic => matches!(
                 kind,
@@ -473,11 +484,13 @@ impl Construction {
                     | ObjectKind::PointOn { .. }
                     | ObjectKind::Tangent { .. }
                     | ObjectKind::LimitingParallel { .. }
+                    | ObjectKind::CommonPerpendicular { .. }
                     | ObjectKind::TangentAt { .. }
                     | ObjectKind::Arc { .. }
                     | ObjectKind::Sector { .. }
                     | ObjectKind::Semicircle { .. }
                     | ObjectKind::Measure { .. }
+                    | ObjectKind::Locus { .. }
             ),
             GeometryFamily::Spherical => Self::spherical_kind_supported(kind),
             GeometryFamily::Projective => false,
@@ -584,6 +597,31 @@ impl Construction {
         HPoint::new(position).ok().map(HPoint::position)
     }
 
+    /// The parameters a point sweeps going once along the curve `id`: the angle round a circle as drawn, or the
+    /// coordinate along a geodesic between its ends (just short of an end at infinity).
+    pub(crate) fn hyperbolic_parameter_range(&self, id: ObjectId) -> Option<(f64, f64)> {
+        let positions = self.hyperbolic_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        if let Some(curve) = hcurve(&index, id, &positions) {
+            let (a, b) = match curve.ends {
+                Some((a, b)) => (a.position(), b.position()),
+                None => {
+                    let [a, b] = curve.geodesic.ideal_endpoints();
+                    (a, b)
+                }
+            };
+            let (ta, tb) = (curve.geodesic.parameter(a), curve.geodesic.parameter(b));
+            let (lo, hi) = (ta.min(tb), ta.max(tb));
+            let margin = if curve.ends.is_some() {
+                0.0
+            } else {
+                (hi - lo) * 1.0e-3
+            };
+            return Some((lo + margin, hi - margin));
+        }
+        hcircle(&index, id, &positions).map(|_| (0.0, std::f64::consts::TAU))
+    }
+
     /// Whether `id` is a line, segment or perpendicular with a defined geodesic.
     pub(crate) fn hyperbolic_curve_defined(&self, id: ObjectId) -> bool {
         let positions = self.hyperbolic_positions();
@@ -608,6 +646,7 @@ impl Construction {
                 | ObjectKind::AngleBisector { .. }
                 | ObjectKind::Tangent { .. }
                 | ObjectKind::LimitingParallel { .. }
+                | ObjectKind::CommonPerpendicular { .. }
                 | ObjectKind::TangentAt { .. }
                 | ObjectKind::Arc { .. }
                 | ObjectKind::Sector { .. }
@@ -633,6 +672,7 @@ impl Construction {
             | ObjectKind::AngleBisector { .. }
             | ObjectKind::Tangent { .. }
             | ObjectKind::LimitingParallel { .. }
+            | ObjectKind::CommonPerpendicular { .. }
             | ObjectKind::TangentAt { .. } => hcurve(&index, id, &positions).is_some(),
             ObjectKind::Arc { .. } | ObjectKind::Sector { .. } | ObjectKind::Semicircle { .. } => {
                 harc(&object.kind, &positions).is_some()
@@ -753,6 +793,7 @@ impl Construction {
                     | ObjectKind::AngleBisector { .. }
                     | ObjectKind::Tangent { .. }
                     | ObjectKind::LimitingParallel { .. }
+                    | ObjectKind::CommonPerpendicular { .. }
                     | ObjectKind::TangentAt { .. }
             ) {
                 continue;
@@ -1684,5 +1725,57 @@ mod tests {
         assert!(Construction::new()
             .hyperbolic_curves(400.0, 0.25)
             .is_empty());
+    }
+
+    #[test]
+    fn a_common_perpendicular_needs_two_lines_that_never_meet() {
+        let ideal =
+            |degrees: f64| Vec2::new(degrees.to_radians().cos(), degrees.to_radians().sin());
+        let mut c = Construction::new_hyperbolic();
+        let ends: Vec<_> = [0.0, 180.0, 40.0, 140.0, 90.0, 270.0]
+            .iter()
+            .map(|d| c.add_point(ideal(*d)).unwrap())
+            .collect();
+        let axis = c.add_line(ends[0], ends[1]).unwrap();
+        let across = c.add_line(ends[2], ends[3]).unwrap();
+        let crossing = c.add_line(ends[4], ends[5]).unwrap();
+        let common = c.add_common_perpendicular(axis, across).unwrap();
+        assert!(c.hyperbolic_curve_defined(common));
+        assert!(c.add_common_perpendicular(axis, crossing).is_err());
+        assert!(c.add_common_perpendicular(axis, axis).is_err());
+        // It follows its lines: move an end and it is still perpendicular to the first line.
+        c.move_point(ends[2], ideal(20.0)).unwrap();
+        assert!(c.hyperbolic_curve_defined(common));
+        // A hyperbolic-only kind is refused elsewhere, and saved and loaded back.
+        assert!(
+            !Construction::new().kind_supported(&ObjectKind::CommonPerpendicular {
+                first: axis,
+                second: across
+            })
+        );
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn a_locus_in_the_disk_follows_its_moving_point() {
+        let mut c = Construction::new_hyperbolic();
+        let centre = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let rim = c.add_point(Vec2::new(0.3, 0.0)).unwrap();
+        let ring = c.add_circle(centre, rim).unwrap();
+        let mover = c.add_point_on(ring, Vec2::new(0.0, 0.3)).unwrap();
+        let tracer = c.add_midpoint(mover, centre).unwrap();
+        let locus = c.add_locus(tracer, mover).unwrap();
+        let outline = &c.conic_geometries()[&locus];
+        assert!(outline.len() > 100);
+        // Every traced point is half way to the centre of the circle: a smaller circle about the origin.
+        let radii: Vec<f64> = outline
+            .iter()
+            .filter(|p| p.x.is_finite())
+            .map(|p| p.length())
+            .collect();
+        let first = radii[0];
+        assert!(first > 0.05 && first < 0.3);
+        assert!(radii.iter().all(|r| (r - first).abs() < 1e-9));
     }
 }

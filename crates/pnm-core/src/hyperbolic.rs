@@ -35,6 +35,8 @@ pub enum HyperbolicError {
     NoIntersection,
     /// The point lies on the geodesic, so there is no parallel to construct through it.
     PointOnGeodesic,
+    /// The two lines meet or end at the same point at infinity, so no line is perpendicular to both.
+    NoCommonPerpendicular,
     /// A point on the boundary circle is at infinity: it has no midpoint and no finite distance.
     AtInfinity,
     /// No circle of the hyperbolic plane fits the data: the radius is not a positive finite number, the
@@ -52,6 +54,10 @@ impl fmt::Display for HyperbolicError {
             Self::NoIntersection => write!(f, "the geodesics do not meet inside the disk"),
             Self::PointOnGeodesic => write!(f, "the point lies on the geodesic"),
             Self::AtInfinity => write!(f, "a point at infinity has no midpoint"),
+            Self::NoCommonPerpendicular => write!(
+                f,
+                "these lines meet or end together at infinity, so they have no common perpendicular"
+            ),
             Self::NotACircle => write!(f, "these do not make a circle of the hyperbolic plane"),
         }
     }
@@ -620,6 +626,44 @@ impl Geodesic {
             Self::Diameter { .. } => Vec2::ZERO,
             Self::Arc { center, radius } => center * (1.0 - radius / center.length()),
         }
+    }
+
+    /// The line perpendicular to both `self` and `other`, which must be ultraparallel (they meet neither in the
+    /// disk nor on the boundary). A geodesic is the circle `a|x|² - 2 b·x + a = 0` (a line `b·x = 0` when `a = 0`),
+    /// and two are perpendicular when `b·b' = a a'`: the common perpendicular is the Lorentz cross product.
+    pub fn common_perpendicular(self, other: Self) -> Result<Self, HyperbolicError> {
+        let form = |g: Self| match g {
+            Self::Diameter { direction } => (0.0, perp(direction)),
+            Self::Arc { center, .. } => (1.0, center),
+        };
+        let ((a1, b1), (a2, b2)) = (form(self), form(other));
+        // w ⟂ (b1, -a1) and (b2, -a2), with w = (b, a) of the answer.
+        let (u1, u2) = ([b1.x, b1.y, -a1], [b2.x, b2.y, -a2]);
+        let w = [
+            u1[1] * u2[2] - u1[2] * u2[1],
+            u1[2] * u2[0] - u1[0] * u2[2],
+            u1[0] * u2[1] - u1[1] * u2[0],
+        ];
+        let (b, a) = (Vec2::new(w[0], w[1]), w[2]);
+        let size = (b.x * b.x + b.y * b.y + a * a).sqrt();
+        if size <= RELATIVE_TOLERANCE || !size.is_finite() {
+            return Err(HyperbolicError::CoincidentGeodesics);
+        }
+        // Spacelike (a geodesic) only when the lines are ultraparallel.
+        if dot(b, b) - a * a <= RELATIVE_TOLERANCE * size * size {
+            return Err(HyperbolicError::NoCommonPerpendicular);
+        }
+        let (b, a) = (b * (1.0 / size), a / size);
+        if a.abs() <= RELATIVE_TOLERANCE {
+            let length = b.length();
+            return Ok(Self::Diameter {
+                direction: perp(b) * (1.0 / length),
+            });
+        }
+        Ok(Self::Arc {
+            center: b * (1.0 / a),
+            radius: ((dot(b, b) - a * a) / (a * a)).sqrt(),
+        })
     }
 
     /// The two points of the boundary circle where the line ends (not part of the plane).
@@ -1302,6 +1346,44 @@ mod tests {
         let through = on_line.perpendicular_to(line).unwrap();
         assert!(through.contains(on_line.0));
         assert!(dot(line.tangent_at(on_line.0), through.tangent_at(on_line.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ultraparallel_lines_have_one_common_perpendicular() {
+        let ideal = |degrees: f64| {
+            HPoint::new(Vec2::new(
+                degrees.to_radians().cos(),
+                degrees.to_radians().sin(),
+            ))
+            .unwrap()
+        };
+        let x_axis = ideal(0.0).geodesic_to(ideal(180.0)).unwrap();
+        let across = ideal(40.0).geodesic_to(ideal(140.0)).unwrap();
+        let common = x_axis.common_perpendicular(across).unwrap();
+        // By symmetry it is the y axis.
+        assert!(common.contains(Vec2::new(0.0, 0.3)) && common.contains(Vec2::new(0.0, -0.7)));
+        // Off the symmetric position: the reflection in each line maps the common perpendicular to itself.
+        let slanted = ideal(10.0).geodesic_to(ideal(95.0)).unwrap();
+        let other = ideal(200.0).geodesic_to(ideal(330.0)).unwrap();
+        let common = slanted.common_perpendicular(other).unwrap();
+        for line in [slanted, other] {
+            for t in [-0.4, 0.1, 0.5] {
+                let p = common.point_at(t);
+                assert!(
+                    common.contains(line.reflect(p)),
+                    "perpendicular to both lines"
+                );
+            }
+        }
+        // Lines that meet, or share an end at infinity, have none.
+        assert_eq!(
+            x_axis.common_perpendicular(ideal(90.0).geodesic_to(ideal(270.0)).unwrap()),
+            Err(HyperbolicError::NoCommonPerpendicular)
+        );
+        assert_eq!(
+            x_axis.common_perpendicular(ideal(0.0).geodesic_to(ideal(120.0)).unwrap()),
+            Err(HyperbolicError::NoCommonPerpendicular)
+        );
     }
 
     #[test]

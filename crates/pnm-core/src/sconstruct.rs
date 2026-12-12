@@ -693,6 +693,7 @@ impl Construction {
                 | ObjectKind::Sector { .. }
                 | ObjectKind::Semicircle { .. }
                 | ObjectKind::Measure { .. }
+                | ObjectKind::Locus { .. }
                 | ObjectKind::Antipode { .. }
                 | ObjectKind::Pole { .. }
                 | ObjectKind::Polar { .. }
@@ -1075,6 +1076,19 @@ impl Construction {
             });
         }
         out
+    }
+
+    /// The parameters a point sweeps going once along the curve `id` of a curved document.
+    pub(crate) fn curved_parameter_range(&self, id: ObjectId) -> Option<(f64, f64)> {
+        if !self.is_spherical() {
+            return self.hyperbolic_parameter_range(id);
+        }
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        if let Some(curve) = scurve(&index, id, &positions) {
+            return Some(curve.range());
+        }
+        scircle(&index, id, &positions).map(|_| (0.0, TAU))
     }
 
     /// The checks below are the same question in either curved geometry.
@@ -1558,5 +1572,32 @@ mod tests {
         assert!(c.positions()[&moved].distance(c.positions()[&y]) < 1e-9);
         // The globe lists the graticule plus every visible object.
         assert!(c.spherical_items().len() > 8);
+    }
+
+    #[test]
+    fn a_locus_on_the_sphere_is_traced_by_replaying_the_construction() {
+        let mut c = doc();
+        let centre = c.add_point(at(0.0, 1.0)).unwrap();
+        let rim = c.add_point(at(0.7, 0.2)).unwrap();
+        let ring = c.add_circle(centre, rim).unwrap();
+        let radius = angle_between(
+            from_plane(c.positions()[&centre]).unwrap().vector(),
+            from_plane(c.positions()[&rim]).unwrap().vector(),
+        );
+        let mover = c.add_point_on(ring, c.positions()[&rim]).unwrap();
+        let opposite = c.add_antipode(mover).unwrap();
+        let locus = c.add_locus(opposite, mover).unwrap();
+        let outline = &c.conic_geometries()[&locus];
+        let centre = from_plane(c.positions()[&centre]).unwrap().vector();
+        let mut seen = 0;
+        for p in outline.iter().filter(|p| p.x.is_finite()) {
+            let d = angle_between(centre, from_plane(*p).unwrap().vector());
+            assert!(near(d, PI - radius), "{d}");
+            seen += 1;
+        }
+        assert!(seen > 100, "most of the circle is drawn ({seen})");
+        // An envelope needs the Euclidean plane; it draws nothing here.
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
     }
 }
