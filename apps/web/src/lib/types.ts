@@ -168,7 +168,7 @@ export type Tool =
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
-  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'pole' | 'polar' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
+  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
@@ -265,6 +265,8 @@ export interface PnmEngine {
   add_tangent(point: number, circle: number, index: number): number;
   add_center(of: number): number;
   add_antipode(of: number): number;
+  /** Spherical only: turns the whole sphere so that the point is at the centre. */
+  recentre_sphere(on: number): void;
   add_pole(of: number): number;
   add_polar(of: number): number;
   add_offset(from: number, length: number, degrees: number): number;

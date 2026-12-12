@@ -6,6 +6,7 @@ export const ICONS: Record<string, string> = {
   boxselect: '<rect x="4" y="5" width="16" height="14" rx="1.5" stroke-dasharray="3 2.5"/>',
   pan: '<path d="M12 3v18M3 12h18M12 3l-2.4 2.4M12 3l2.4 2.4M12 21l-2.4-2.4M12 21l2.4-2.4M3 12l2.4-2.4M3 12l2.4 2.4M21 12l-2.4-2.4M21 12l-2.4 2.4"/>',
   point: `<circle cx="12" cy="12" r="7.5" opacity=".35"/>${dot(12, 12, 2.8)}`,
+  centre_on: `<circle cx="12" cy="12" r="8.5" opacity=".4"/>${dot(12, 12, 2.6)}<path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5" stroke-dasharray="2 2"/><path d="M18.5 7.5l2 1.8-2.6.6"/>`,
   antipode: `<circle cx="12" cy="12" r="8.5" opacity=".4"/>${dot(7.5, 8, 2.4)}${dot(16.5, 16, 2.4)}<path d="M7.5 8l9 8" stroke-dasharray="2 2"/>`,
   pole: `<ellipse cx="12" cy="13" rx="8.5" ry="3"/>${dot(12, 4.5, 2.4)}<path d="M12 4.5V13" stroke-dasharray="2 2"/>`,
   polar: `<ellipse cx="12" cy="13" rx="8.5" ry="3"/>${dot(12, 5, 2.4)}`,

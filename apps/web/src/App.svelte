@@ -44,6 +44,7 @@
     { id: 'midpoint', label: 'Midpoint', shortcut: 'M' },
     { id: 'center', label: 'Centre of a circle or conic', shortcut: '' },
     { id: 'antipode', label: 'Antipode of a point', shortcut: '' },
+    { id: 'centre_on', label: 'Turn the sphere to put a point at the centre', shortcut: '' },
     { id: 'pole', label: 'Pole of a line', shortcut: '' },
     { id: 'polar', label: 'Polar of a point', shortcut: '' },
     { id: 'segment_length', label: 'Segment with given length', shortcut: '' },
@@ -131,7 +132,7 @@
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center'] },
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope'] },
-    { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate'] },
+    { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate', 'centre_on'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
@@ -566,7 +567,7 @@
   };
 
   // Tools with more steps or a numeric parameter. `picks` lists what each click chooses, in order.
-  interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance' | 'sides'; constraint?: string; build: (e: PnmEngine, ids: number[], param: number) => number; }
+  interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance' | 'sides'; constraint?: string; /** What the status says when the tool changes the figure without making an object. */ done?: (ids: number[]) => string; build: (e: PnmEngine, ids: number[], param: number) => number; }
   const MULTI_TOOLS: Record<string, MultiTool> = {
     perpendicular_bisector: { picks: ['point', 'point'], prompts: ['Choose two points', 'choose the second point'], noun: 'perpendicular bisector', build: (e, i) => e.add_perpendicular_bisector(i[0], i[1]) },
     angle_bisector: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex', 'choose a point on the second side'], noun: 'angle bisector', build: (e, i) => e.add_angle_bisector(i[0], i[1], i[2]) },
@@ -581,6 +582,7 @@
     circle_radius: { picks: ['point'], prompts: ['Choose the centre'], noun: 'circle', param: 'radius', build: (e, i, p) => e.add_circle_radius(i[0], p) },
     center: { picks: ['curve'], prompts: ['Choose a circle, ellipse or hyperbola'], noun: 'centre', build: (e, i) => e.add_center(i[0]) },
     antipode: { picks: ['point'], prompts: ['Choose a point'], noun: 'antipode', build: (e, i) => e.add_antipode(i[0]) },
+    centre_on: { picks: ['point'], prompts: ['Choose the point to bring to the centre'], noun: 'turn', done: (i) => `Turned the sphere to put #${i[0]} at the centre`, build: (e, i) => { e.recentre_sphere(i[0]); return i[0]; } },
     pole: { picks: ['curve'], prompts: ['Choose a line, segment or ray (a great circle)'], noun: 'pole', build: (e, i) => e.add_pole(i[0]) },
     polar: { picks: ['point'], prompts: ['Choose a point'], noun: 'polar line', build: (e, i) => e.add_polar(i[0]) },
     segment_length: { picks: ['point'], prompts: ['Choose the start of the segment'], noun: 'segment', param: 'distance', build: (e, i, p) => { const end = e.add_offset(i[0], p, 0); return e.add_segment(i[0], end); } },
@@ -1144,8 +1146,9 @@
         refresh();
         return;
       }
+      const used = [...picked];
       selectedId = spec.build(engine, picked, param);
-      status = `Created ${spec.noun} #${selectedId}`;
+      status = spec.done ? spec.done(used) : `Created ${spec.noun} #${selectedId}`;
       resetPicks();
       cursorWorld = null;
       refresh();
@@ -2488,7 +2491,7 @@
           <button role="menuitem" onclick={() => { menuOpen = false; exportAs('pdf'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PDF</button>
           <button role="menuitem" onclick={() => { menuOpen = false; exportAs('tikz'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export TikZ</button>
           <button role="menuitem" onclick={() => { menuOpen = false; exportAs('png'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PNG</button>
-          <button role="menuitem" onclick={() => { menuOpen = false; exportGeogebra(); }} disabled={!ready || mode === '3d'}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export GeoGebra (.ggb)</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; exportGeogebra(); }} disabled={!ready || mode === '3d' || curved} data-tip={curved ? 'GeoGebra has no hyperbolic or spherical geometry' : undefined}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export GeoGebra (.ggb)</button>
           <button role="menuitem" onclick={cycleFace}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>PDF font: {pdfFace === 'custom' ? customFontName : pdfFace[0].toUpperCase() + pdfFace.slice(1)}</button>
           <button role="menuitem" onclick={() => fontInput?.click()}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Choose PDF font file (.ttf)…</button>
           <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>

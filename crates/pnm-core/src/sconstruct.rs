@@ -30,6 +30,9 @@ type Positions = HashMap<ObjectId, Vec2>;
 
 /// How far from the origin a drawn curve is followed towards the south pole; beyond it the image is cut.
 const REACH: f64 = 1.0e4;
+/// A circle whose image in the plane is larger than this (it passes near the south pole, where the image
+/// becomes a line) is drawn as a polyline, which stays exact where a huge arc would lose precision.
+const FLAT_RADIUS: f64 = 500.0;
 /// A circle must be at least this far from being a point or the whole sphere.
 const MIN_RADIUS: f64 = 1.0e-9;
 
@@ -122,10 +125,9 @@ fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
 }
 
 /// The inside of a convex spherical polygon smaller than a hemisphere, as small flat triangles lying on the
-/// sphere: a fan from the middle of the corners, each triangle cut into `FILL_ROWS` rows. Nothing for a polygon
-/// whose corners do not all lie around one middle.
+/// sphere: a fan from the middle of the corners. Nothing for a polygon whose corners do not all lie around one
+/// middle.
 fn fill_pieces(corners: &[Vec3]) -> Vec<Vec<Vec3>> {
-    const FILL_ROWS: usize = 6;
     let sum = corners
         .iter()
         .fold(Vec3::new(0.0, 0.0, 0.0), |sum, c| sum.add(*c));
@@ -135,31 +137,50 @@ fn fill_pieces(corners: &[Vec3]) -> Vec<Vec<Vec3>> {
     if corners.len() < 3 || corners.iter().any(|c| c.dot(centre) < 0.05) {
         return Vec::new();
     }
+    let n = corners.len();
     let mut pieces = Vec::new();
     for (i, a) in corners.iter().enumerate() {
-        let b = corners[(i + 1) % corners.len()];
-        // Row `r` of the triangle (centre, a, b) holds `r + 1` points between the two sides.
-        let at = |r: usize, k: usize| {
-            if r == 0 {
-                centre
-            } else {
-                slerp(
-                    centre,
-                    slerp(*a, b, k as f64 / r as f64),
-                    r as f64 / FILL_ROWS as f64,
-                )
-            }
-        };
-        for r in 0..FILL_ROWS {
-            for k in 0..=r {
-                pieces.push(vec![at(r, k), at(r + 1, k), at(r + 1, k + 1)]);
-                if k < r {
-                    pieces.push(vec![at(r, k), at(r + 1, k + 1), at(r, k + 1)]);
-                }
+        fan_wedge(centre, *a, corners[(i + 1) % n], 6, &mut pieces);
+    }
+    pieces
+}
+
+/// The inside of a sector: a fan from the centre of its circle over the arc.
+fn sector_fill_pieces(arc: &SArc) -> Vec<Vec<Vec3>> {
+    const STEPS: usize = 24;
+    let mut pieces = Vec::new();
+    for i in 0..STEPS {
+        let (a, b) = (
+            arc.point_at(arc.sweep * i as f64 / STEPS as f64),
+            arc.point_at(arc.sweep * (i + 1) as f64 / STEPS as f64),
+        );
+        fan_wedge(arc.centre, a, b, 4, &mut pieces);
+    }
+    pieces
+}
+
+/// The triangle `(centre, a, b)` on the sphere cut into `rows` rows of small flat triangles. Row `r` holds
+/// `r + 1` points between the two sides.
+fn fan_wedge(centre: Vec3, a: Vec3, b: Vec3, rows: usize, pieces: &mut Vec<Vec<Vec3>>) {
+    let at = |r: usize, k: usize| {
+        if r == 0 {
+            centre
+        } else {
+            slerp(
+                centre,
+                slerp(a, b, k as f64 / r as f64),
+                r as f64 / rows as f64,
+            )
+        }
+    };
+    for r in 0..rows {
+        for k in 0..=r {
+            pieces.push(vec![at(r, k), at(r + 1, k), at(r + 1, k + 1)]);
+            if k < r {
+                pieces.push(vec![at(r, k), at(r + 1, k + 1), at(r, k + 1)]);
             }
         }
     }
-    pieces
 }
 
 /// A measured value as the plane view writes it: four significant digits at most, no trailing zeros.
@@ -954,6 +975,7 @@ impl Construction {
         self.objects
             .iter()
             .filter_map(|o| Some((o.id, scircle(&index, o.id, &positions)?.image()?)))
+            .filter(|(_, (_, radius))| *radius <= FLAT_RADIUS)
             .collect()
     }
 
@@ -1027,6 +1049,26 @@ impl Construction {
                     };
                     let (from, to) = curve.range();
                     curve_polyline(&curve, from, to, ppu, tol, &mut points);
+                }
+                ObjectKind::Circle { .. }
+                | ObjectKind::CircleRadius { .. }
+                | ObjectKind::CircleCompass { .. }
+                | ObjectKind::CircleThroughThree { .. } => {
+                    let Some(circle) = scircle(&index, object.id, &positions) else {
+                        continue;
+                    };
+                    // Only the circles that do not fit a Euclidean circle in the plane come this way.
+                    if circle.image().is_some_and(|(_, r)| r <= FLAT_RADIUS) {
+                        continue;
+                    }
+                    tessellate(
+                        &|t| to_plane_cut(circle.point_at(t)),
+                        0.0,
+                        TAU,
+                        ppu,
+                        tol,
+                        &mut points,
+                    );
                 }
                 _ => continue,
             }
@@ -1334,24 +1376,29 @@ impl Construction {
                 item.opacity = opacity;
             }
             out.push(item);
-            if let ObjectKind::Polygon { vertices } = &object.kind {
-                if let Some(corners) = polygon_points(&positions, vertices) {
-                    for piece in fill_pieces(&corners) {
-                        let mut tile = Item {
-                            id: Some(object.id.0),
-                            label: None,
-                            hidden: false,
-                            color: object.style.as_ref().and_then(|s| s.color.clone()),
-                            opacity: 0.16,
-                            detail: 0,
-                            kind: crate::space::ItemKind::Polygon { ring: piece },
-                        };
-                        if let Some(opacity) = object.style.as_ref().and_then(|s| s.opacity) {
-                            tile.opacity = opacity * 0.5;
-                        }
-                        out.push(tile);
-                    }
+            let pieces = match &object.kind {
+                ObjectKind::Polygon { vertices } => polygon_points(&positions, vertices)
+                    .map(|corners| fill_pieces(&corners))
+                    .unwrap_or_default(),
+                ObjectKind::Sector { .. } => sarc(&object.kind, &positions)
+                    .map(|arc| sector_fill_pieces(&arc))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            for piece in pieces {
+                let mut tile = Item {
+                    id: Some(object.id.0),
+                    label: None,
+                    hidden: false,
+                    color: object.style.as_ref().and_then(|s| s.color.clone()),
+                    opacity: 0.16,
+                    detail: 0,
+                    kind: crate::space::ItemKind::Polygon { ring: piece },
+                };
+                if let Some(opacity) = object.style.as_ref().and_then(|s| s.opacity) {
+                    tile.opacity = opacity * 0.5;
                 }
+                out.push(tile);
             }
         }
         self.spherical_measure_items(&index, &mut out);
@@ -1401,6 +1448,66 @@ impl Construction {
                 },
             });
         }
+    }
+
+    /// Turns the whole sphere so that the point `on` lands at the centre of the plane view (the north pole).
+    /// It is an isometry: every free point is rotated by the same rotation, so distances, angles and areas
+    /// stay as they are and everything built on the points follows. It is refused when a point would land
+    /// on the south pole, which no plane position reaches, and when a point slides on a circle that has
+    /// no point of its own to start from (`circle_radius`, `circle_compass`): its place on the circle
+    /// is measured in a frame the rotation does not carry along.
+    pub fn recentre_sphere(&mut self, on: ObjectId) -> Result<(), GeometryError> {
+        self.require_spherical("turning the sphere")?;
+        let positions = self.spherical_positions();
+        let target = vec(&positions, &on).ok_or(GeometryError::UndefinedPoint(on))?;
+        let north = Vec3::new(0.0, 0.0, 1.0);
+        let axis = target.cross(north);
+        // Already at the pole (the opposite one has no plane position): nothing to turn.
+        let Some(axis) = unit(axis) else {
+            return Ok(());
+        };
+        let angle = angle_between(target, north);
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        let frameless = |host: &ObjectId| {
+            matches!(
+                index.get(host).map(|o| &o.kind),
+                Some(ObjectKind::CircleRadius { .. } | ObjectKind::CircleCompass { .. })
+            )
+        };
+        if self
+            .objects
+            .iter()
+            .any(|o| matches!(&o.kind, ObjectKind::PointOn { curve, .. } if frameless(curve)))
+        {
+            return Err(GeometryError::InvalidProject(
+                "a point slides on a circle given by its radius; turn the sphere before adding it"
+                    .into(),
+            ));
+        }
+        let mut moved = Vec::new();
+        for object in &self.objects {
+            if let ObjectKind::Point { position } = &object.kind {
+                let p = from_plane(*position)
+                    .ok_or(GeometryError::UndefinedPoint(object.id))?
+                    .vector();
+                let image =
+                    to_plane(rotated(p, axis, angle)).ok_or(GeometryError::InvalidProject(
+                        "turning the sphere would put a point on the south pole".into(),
+                    ))?;
+                moved.push((object.id, image));
+            }
+        }
+        for (id, image) in moved {
+            if let Some(ObjectKind::Point { position }) = self
+                .objects
+                .iter_mut()
+                .find(|o| o.id == id)
+                .map(|o| &mut o.kind)
+            {
+                *position = image;
+            }
+        }
+        Ok(())
     }
 
     /// Adds the antipode of a point.
@@ -1862,6 +1969,84 @@ mod tests {
             };
             assert!(ring.iter().all(|p| (p.length() - 1.0).abs() < 1e-9));
         }
+    }
+
+    #[test]
+    fn turning_the_sphere_puts_a_point_at_the_centre_and_keeps_every_measure() {
+        use crate::measure::Quantity::{Area, Distance};
+        let mut c = doc();
+        let a = c.add_point(at(0.3, 0.4)).unwrap();
+        let b = c.add_point(at(1.2, -0.3)).unwrap();
+        let d = c.add_point(at(-0.8, 0.1)).unwrap();
+        let triangle = c.add_polygon(&[a, b, d]).unwrap();
+        let distance = c.add_measure(Distance, vec![a, b]).unwrap();
+        let area = c.add_measure(Area, vec![triangle]).unwrap();
+        let value = |c: &Construction, id| {
+            c.measurements(100.0)
+                .into_iter()
+                .find(|m| m.id == id)
+                .and_then(|m| m.value)
+                .unwrap()
+        };
+        let (before_d, before_a) = (value(&c, distance), value(&c, area));
+        c.recentre_sphere(b).unwrap();
+        assert!(
+            c.positions()[&b].length() < 1e-9,
+            "the chosen point is at the centre"
+        );
+        assert!(near(value(&c, distance), before_d) && near(value(&c, area), before_a));
+        // Turning again to another point keeps them too.
+        c.recentre_sphere(d).unwrap();
+        assert!(c.positions()[&d].length() < 1e-9);
+        assert!(near(value(&c, distance), before_d) && near(value(&c, area), before_a));
+    }
+
+    #[test]
+    fn turning_the_sphere_is_refused_when_a_point_would_reach_the_south_pole() {
+        let mut c = doc();
+        let a = c.add_point(at(0.3, 0.4)).unwrap();
+        c.add_point(at(0.3 + PI, -0.4)).unwrap();
+        let before = c.positions().clone();
+        assert!(c.recentre_sphere(a).is_err());
+        assert_eq!(c.positions(), before, "nothing moved");
+        // A point sliding on a circle given by its radius cannot be carried along.
+        let mut c = doc();
+        let centre = c.add_point(at(0.3, 0.4)).unwrap();
+        let other = c.add_point(at(1.0, 0.0)).unwrap();
+        let ring = c.add_circle_radius(centre, 0.5).unwrap();
+        c.add_point_on(ring, at(0.3, 0.9)).unwrap();
+        assert!(c.recentre_sphere(other).is_err());
+    }
+
+    #[test]
+    fn a_circle_through_the_south_pole_is_drawn_as_a_polyline_not_a_huge_circle() {
+        let mut c = doc();
+        let centre = c.add_point(at(0.3, 0.2)).unwrap();
+        let near_pole = c.add_point(at(0.9, -1.5695)).unwrap();
+        let circle = c.add_circle(centre, near_pole).unwrap();
+        assert!(!c.circle_geometries().contains_key(&circle));
+        let curves = c.spherical_curves(100.0, 0.5);
+        let (_, points) = curves
+            .iter()
+            .find(|(id, _)| *id == circle)
+            .expect("drawn as a polyline");
+        assert!(points.len() > 20 && points.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn a_sector_on_the_globe_is_filled() {
+        use crate::space::ItemKind;
+        let mut c = doc();
+        let north = c.add_point(Vec2::ZERO).unwrap();
+        let x = c.add_point(at(0.0, 0.0)).unwrap();
+        let y = c.add_point(at(FRAC_PI_2, 0.0)).unwrap();
+        let sector = c.add_sector(north, x, y).unwrap();
+        let tiles = c
+            .spherical_items()
+            .into_iter()
+            .filter(|i| i.id == Some(sector.0) && matches!(i.kind, ItemKind::Polygon { .. }))
+            .count();
+        assert_eq!(tiles, 24 * 16);
     }
 
     #[test]

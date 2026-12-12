@@ -837,6 +837,13 @@ impl PnmEngine {
         self.create(|c| c.add_antipode(oid(of)))
     }
 
+    /// Spherical only: turns the whole sphere so that a point is at the centre of the plane view. One undo step.
+    pub fn recentre_sphere(&mut self, on: u32) -> Result<(), JsValue> {
+        self.history
+            .record_constraints(&mut self.construction, |c| c.recentre_sphere(oid(on)))
+            .map_err(js_error)
+    }
+
     /// Spherical only: the pole of a line (great circle).
     pub fn add_pole(&mut self, of: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_pole(oid(of)))
@@ -895,10 +902,17 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// The construction as GeoGebra's `geogebra.xml`, with the list of what could not be written.
-    pub fn export_geogebra(&self) -> String {
+    /// The construction as GeoGebra's `geogebra.xml`, with the list of what could not be written. GeoGebra has no
+    /// hyperbolic or spherical plane, so a document of those would be written as a Euclidean one and mean something
+    /// else: it is refused.
+    pub fn export_geogebra(&self) -> Result<String, JsValue> {
+        if self.construction.geometry.family != GeometryFamily::Euclidean {
+            return Err(JsValue::from_str(
+                "GeoGebra has no hyperbolic or spherical geometry: save as .pnm.json, or export an image",
+            ));
+        }
         let out = pnm_import::ggb_export::export_geogebra(&self.construction);
-        serde_json::json!({ "xml": out.xml, "skipped": out.skipped }).to_string()
+        Ok(serde_json::json!({ "xml": out.xml, "skipped": out.skipped }).to_string())
     }
 
     pub fn set_layer(&mut self, id: u32, layer: u8) -> Result<(), JsValue> {

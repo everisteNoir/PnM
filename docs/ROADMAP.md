@@ -88,7 +88,8 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 **Spherical and projective geometry** (planned phases G3 and G4 in the curvature guide)
 - [x] Spherical (done, 2026-12-12): great circles, segments, rays, bisectors, small circles, arcs and sectors, polygons, isometries, measurements (area = angle sum − (n − 2)π), antipode, pole and polar, on the 2D canvas (stereographic) and in a view-only 3D globe.
 - [x] Globe (2026-12-12): place, drag and measure on it with the plane's tools, filled polygons, dimension lines.
-- [ ] Spherical leftovers: rotate the view to put another point at the centre (today the south pole is unreachable), circles through the south pole drawn as true lines, filled sectors and circles on the globe, `.ggb` import and export of spherical documents.
+- [x] Spherical leftovers (2026-12-12): turn the sphere to put a point at the centre, circles through the south pole drawn as lines, filled sectors on the globe, `.ggb` export refused (GeoGebra has no spherical plane).
+- [ ] Spherical, still open: animate the turn of the sphere, carry points that slide on a circle given by its radius through the turn, SVG/PDF export of spherical documents, a ruled grid of latitude and longitude on the plane view.
 - [ ] Projective: homogeneous points (including points at infinity), join and meet, cross-ratio, harmonic conjugate, projective map from four point pairs. Drawn in an affine frame; labelled as "not a curvature".
 
 **Hyperbolic**

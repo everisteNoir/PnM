@@ -52,6 +52,7 @@ const SPHERICAL_TOOLS = [
   'vector', 'compass', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at',
   'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+  'centre_on',
 ];
 export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> = {
   euclidean: null,
@@ -60,7 +61,7 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
   projective: new Set(),
 };
 /** Tools that exist in one geometry only; the others do not offer them. */
-const ONLY_IN: Record<string, GeometryId> = { limiting_parallel: 'hyperbolic', common_perpendicular: 'hyperbolic', antipode: 'spherical', pole: 'spherical', polar: 'spherical' };
+const ONLY_IN: Record<string, GeometryId> = { limiting_parallel: 'hyperbolic', common_perpendicular: 'hyperbolic', antipode: 'spherical', pole: 'spherical', polar: 'spherical', centre_on: 'spherical' };
 export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
   if (ONLY_IN[tool] && ONLY_IN[tool] !== geometryOf(geometry).id) return false;
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];
