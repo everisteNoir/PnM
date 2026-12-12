@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toneOfKind } from './lib/palette';
   import { glide } from './lib/motion';
   import { onDestroy, onMount } from 'svelte';
   import { Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
@@ -12,6 +13,8 @@
    * what is under it (a point, a curve, the plane position of the spot on the globe) and tells `onglobe`.
    */
   export let globe = false;
+  /** Default colours of the document's objects on the globe, by object id. */
+  export let tones: ReadonlyMap<number, string> = new Map();
   export let onglobe: (phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
   export let filename = 'construction';
   export let onstatus: (text: string) => void = () => {};
@@ -152,6 +155,11 @@
       free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
       hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
       if (selected !== null && !kinds.has(selected)) selected = null;
+    }
+    // Items without a colour of their own take the colour of their kind: on the globe the items are the document's objects.
+    for (const item of data.items) {
+      if (item.color || item.id === undefined) continue;
+      item.color = globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
     data.items.push(...plane);
     count = data.items.length;

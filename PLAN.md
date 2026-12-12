@@ -873,7 +873,7 @@ The public web application is the primary PnM product. It must remain usable wit
 - Export: SVG generated from the Rust core and downloaded by the browser.
 - No server-side document processing is required for the current feature set.
 
-The current implementation uses localStorage with a conservative 2 MiB draft threshold. Browser localStorage is not encrypted by PnM and should not contain secrets. Larger projects remain editable but must be downloaded manually; an IndexedDB-backed draft store is a planned improvement for larger documents.
+The current implementation keeps the draft in localStorage and says so when the browser refuses to store it (for example, when its quota is full). Browser localStorage is not encrypted by PnM and should not contain secrets. Larger projects remain editable but must be downloaded manually; an IndexedDB-backed draft store is a planned improvement for larger documents.
 
 
 ## 25. Third-Party Licensing, Attribution, and Repository Hygiene
@@ -960,7 +960,7 @@ Requirements:
 - Support a subtle optional ambient depth treatment, but keep it static or extremely restrained by default.
 - Do not place decorative star particles or moving backgrounds beneath geometry; mathematical content must remain easy to inspect.
 - Provide a light theme as an explicit alternative and ensure both themes preserve construction colors and export fidelity.
-- Respect operating-system reduced-motion preferences and provide accessible focus/selection states.
+- Provide accessible focus/selection states. PnM deliberately does not follow the operating system's reduced-motion setting: motion is part of the app.
 
 ### 20.3 Streamlined toolbar and command organization
 
@@ -1027,7 +1027,7 @@ Drag-and-drop should be treated as a first-class interaction model for both math
 - Prefer transform/opacity animations over layout-heavy animation.
 - Use short, consistent durations for interface feedback; tune through usability testing rather than applying one duration to every interaction.
 - Avoid spring/bounce effects that make a precision geometry editor feel playful or imprecise.
-- Respect `prefers-reduced-motion`; disable ambient motion and reduce transitions when requested.
+- Do not add a reduced-motion mode (decided 2026-12-12): motion is part of the app.
 - Never delay pointer feedback or geometry updates to wait for an animation.
 
 ### 20.5 Responsive and adaptive workspace
@@ -1113,7 +1113,6 @@ Do not mark a feature as complete solely because a UI button or menu item exists
 - Provide visible keyboard focus and meaningful accessible names for icon-only controls.
 - Ensure every drag action has a keyboard or alternative interaction where practical.
 - Do not communicate selection, errors, or snapping only through color.
-- Respect reduced-motion settings.
 - Keep touch targets comfortable and avoid controls that depend on hover.
 - Test with keyboard-only navigation and screen-reader semantics for toolbars, dialogs, and panels.
 
@@ -1138,7 +1137,7 @@ Do not mark a feature as complete solely because a UI button or menu item exists
 - Stabilize pointer capture, drag cancellation, and gesture lifecycle.
 - Add smooth insertion/reorder feedback for customizable toolbar items.
 - Add consistent hover, active, selected, drop-target, and invalid-drop states.
-- Respect reduced motion and preserve direct manipulation latency.
+- Preserve direct manipulation latency.
 
 **Cross-device verification**
 
@@ -1162,4 +1161,4 @@ Do not mark a feature as complete solely because a UI button or menu item exists
 
 ## Implemented UI update — Midnight Universe toolbar
 
-The web application now includes an all-black default dark palette, a compact horizontal toolbar, a core-tools-first default layout, an add-tool picker, removable optional tools, drag-to-reorder interactions, insertion/drop feedback, and persisted toolbar ordering in local storage. The light appearance toggle and reduced-motion preference remain available. Advanced geometry tools are available through the toolbar's `+` picker.
+The web application has an all-black dark palette and a compact horizontal toolbar with one button per family of tools; the other tools of a family are in its flyout. A light theme, toolbar customisation (add, remove, reorder) and a command palette are not implemented.

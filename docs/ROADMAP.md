@@ -115,3 +115,12 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [ ] Point on an object (needs picking by the viewing ray).
 - [ ] Arc, sector and semicircle in space.
 - [ ] Measurements as selectable objects in the Objects tab with their own style.
+
+**Workspace items from `PLAN.md` (§10, §20)**
+- [x] Search in the Objects tab, a keyboard-shortcut list, saving the draft when the page is hidden (2026-12-12).
+- [ ] Duplicate a selection; a context menu on objects.
+- [ ] Layer visibility and locking.
+- [ ] A light theme.
+- [ ] A command palette; toolbar customisation.
+- [ ] A draft store (IndexedDB) for documents too large for localStorage.
+- [ ] Automated UI interaction tests.
