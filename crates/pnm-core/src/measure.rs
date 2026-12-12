@@ -33,6 +33,18 @@ pub enum Quantity {
 }
 
 impl Quantity {
+    /// The short name written before the number (`d = 5`), the same as the plane view's.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Distance => "d",
+            Self::Length => "ℓ",
+            Self::Perimeter => "P",
+            Self::Area => "A",
+            Self::Radius => "r",
+            Self::Slope => "m",
+        }
+    }
+
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "distance" => Self::Distance,
@@ -52,7 +64,9 @@ impl Quantity {
             // Everything but a slope: a length to a point on the boundary circle is infinite, and so is
             // the perimeter of a polygon with a vertex there.
             GeometryFamily::Hyperbolic => self != Self::Slope,
-            GeometryFamily::Spherical | GeometryFamily::Projective => false,
+            // Angles in radians on the unit sphere; no slope.
+            GeometryFamily::Spherical => self != Self::Slope,
+            GeometryFamily::Projective => false,
         }
     }
 }
@@ -62,7 +76,7 @@ pub const DIMENSION_OFFSET_PX: f64 = 28.0;
 /// Most the hyperbolic offset may reach, so a dimension near the boundary stays readable.
 const MAX_HYPERBOLIC_OFFSET: f64 = 3.0;
 /// Number of straight pieces a curved dimension line is drawn with.
-const DIMENSION_SAMPLES: usize = 32;
+pub(crate) const DIMENSION_SAMPLES: usize = 32;
 
 /// A dimension line as in technical drawing: a line standing off the measured segment, with a short
 /// gauge line ("foot") from each end of the segment up to it. Both are polylines so that a curved space
@@ -73,6 +87,67 @@ const DIMENSION_SAMPLES: usize = 32;
 pub struct Dimension {
     pub line: Vec<Vec2>,
     pub feet: [Vec<Vec2>; 2],
+    /// The middle of the line, where the number is written. It is a point of its own, because a curved line is
+    /// drawn with more pieces where it bends, so its middle vertex is not its middle.
+    pub middle: Vec2,
+}
+
+/// How sharply (cosine of the turn) two neighbouring pieces of a dimension line may meet before they are split.
+const MAX_BEND_COS: f64 = 0.995;
+/// The most points a refined dimension line may have.
+const MAX_LINE_POINTS: usize = 400;
+
+/// The middle vertex of a line drawn with evenly spread pieces.
+fn middle_of(line: &[Vec2]) -> Vec2 {
+    let n = line.len();
+    if n.is_multiple_of(2) {
+        (line[n / 2 - 1] + line[n / 2]) * 0.5
+    } else {
+        line[n / 2]
+    }
+}
+
+/// `f` sampled at `DIMENSION_SAMPLES + 1` evenly spread parameters from `t0` to `t1`, then again, halving the
+/// pieces on either side of every vertex where the line turns sharply, so a curve that bends fast (a hypercycle
+/// near the boundary circle) still looks round and not like a polygon.
+pub(crate) fn adaptive_line(
+    f: &dyn Fn(f64) -> Option<Vec2>,
+    t0: f64,
+    t1: f64,
+) -> Option<Vec<Vec2>> {
+    let mut ts: Vec<f64> = (0..=DIMENSION_SAMPLES)
+        .map(|i| t0 + (t1 - t0) * i as f64 / DIMENSION_SAMPLES as f64)
+        .collect();
+    let mut points = ts.iter().map(|&t| f(t)).collect::<Option<Vec<_>>>()?;
+    for _ in 0..6 {
+        if points.len() >= MAX_LINE_POINTS {
+            break;
+        }
+        let mut split = vec![false; ts.len() - 1];
+        for i in 1..points.len() - 1 {
+            let (u, v) = (points[i] - points[i - 1], points[i + 1] - points[i]);
+            let denominator = u.length() * v.length();
+            if denominator > 0.0 && (u.x * v.x + u.y * v.y) / denominator < MAX_BEND_COS {
+                split[i - 1] = true;
+                split[i] = true;
+            }
+        }
+        if !split.contains(&true) {
+            break;
+        }
+        let (mut next_ts, mut next_points) = (vec![ts[0]], vec![points[0]]);
+        for i in 0..split.len() {
+            if split[i] {
+                let t = (ts[i] + ts[i + 1]) / 2.0;
+                next_ts.push(t);
+                next_points.push(f(t)?);
+            }
+            next_ts.push(ts[i + 1]);
+            next_points.push(points[i + 1]);
+        }
+        (ts, points) = (next_ts, next_points);
+    }
+    Some(points)
 }
 
 /// The current value of one measurement and where its label belongs.
@@ -127,15 +202,15 @@ fn hyperbolic_dimension(pa: Vec2, pb: Vec2, offset: f64) -> Option<Dimension> {
             let length = da.distance(db);
             let side = hyperbolic_offset(da.midpoint(db).position(), offset);
             let sign = lower_sign(da, b, length / 2.0, side)? * side;
-            let line = (0..=DIMENSION_SAMPLES)
-                .map(|i| {
-                    let along = length * i as f64 / DIMENSION_SAMPLES as f64;
-                    Some(da.beside(db, along, sign).ok()?.position())
-                })
-                .collect::<Option<Vec<_>>>()?;
+            let line = adaptive_line(
+                &|along| Some(da.beside(db, along, sign).ok()?.position()),
+                0.0,
+                length,
+            )?;
             Some(Dimension {
                 line,
                 feet: [gauge(da, b, 0.0, sign)?, gauge(da, b, length, sign)?],
+                middle: da.beside(db, length / 2.0, sign).ok()?.position(),
             })
         }
         (Some(from), None) | (None, Some(from)) => {
@@ -149,7 +224,8 @@ fn hyperbolic_dimension(pa: Vec2, pb: Vec2, offset: f64) -> Option<Dimension> {
                 line.reverse();
                 feet.reverse();
             }
-            Some(Dimension { line, feet })
+            let middle = middle_of(&line);
+            Some(Dimension { line, feet, middle })
         }
         (None, None) => {
             // A whole line: stand off from the middle of it (the point nearest the origin), both ways.
@@ -160,9 +236,11 @@ fn hyperbolic_dimension(pa: Vec2, pb: Vec2, offset: f64) -> Option<Dimension> {
             let mut line = open_half(middle, a, -sign)?;
             line.reverse();
             line.extend(open_half(middle, b, sign)?.into_iter().skip(1));
+            let middle = middle_of(&line);
             Some(Dimension {
                 line,
                 feet: [Vec::new(), Vec::new()],
+                middle,
             })
         }
     }
@@ -192,7 +270,7 @@ fn infinite_anchor(pa: Vec2, pb: Vec2) -> Option<Vec2> {
 }
 
 /// Which way a dimension line stands off: towards the bottom of the screen, or to the right of a vertical segment.
-fn lower_side(from: Vec2, to: Vec2) -> bool {
+pub(crate) fn lower_side(from: Vec2, to: Vec2) -> bool {
     let (dy, dx) = (to.y - from.y, to.x - from.x);
     dy < -RELATIVE_TOLERANCE * dy.abs().max(dx.abs())
         || (dy.abs() <= RELATIVE_TOLERANCE && dx > 0.0)
@@ -296,6 +374,7 @@ impl Construction {
         Some(Dimension {
             line: vec![at(pa, 1.0), at(pb, 1.0)],
             feet: [vec![pa, at(pa, 1.15)], vec![pb, at(pb, 1.15)]],
+            middle: at((pa + pb) * 0.5, 1.0),
         })
     }
 
@@ -308,6 +387,9 @@ impl Construction {
             .any(|o| matches!(o.kind, ObjectKind::Measure { .. }))
         {
             return Vec::new();
+        }
+        if self.is_spherical() {
+            return self.spherical_measurements(pixels_per_unit);
         }
         let positions = self.positions();
         let circles = self.circle_geometries();
@@ -478,18 +560,7 @@ impl Construction {
             let dimension =
                 ends.and_then(|(a, b)| self.dimension_between(&positions, a, b, pixels_per_unit));
             // The number is written on its dimension line when it has one.
-            let anchor = dimension
-                .as_ref()
-                .map(|d| {
-                    // The middle of the line, which for a curved one is on the curve.
-                    let n = d.line.len();
-                    if n % 2 == 0 {
-                        (d.line[n / 2 - 1] + d.line[n / 2]) * 0.5
-                    } else {
-                        d.line[n / 2]
-                    }
-                })
-                .or(anchor);
+            let anchor = dimension.as_ref().map(|d| d.middle).or(anchor);
             out.push(Measurement {
                 id: object.id,
                 // Infinity is a value (a length to a point at infinity); only NaN is undefined.
@@ -870,5 +941,37 @@ mod tests {
             .unwrap()
             .anchor;
         assert_eq!(label, dim.line[DIMENSION_SAMPLES / 2]);
+    }
+
+    #[test]
+    fn a_hyperbolic_dimension_line_stays_round_however_close_to_the_boundary() {
+        // Points near the boundary circle make the line bend fast in the picture: it is split where it turns,
+        // so no two neighbouring pieces meet at a visible corner.
+        let mut worst = 0.0_f64;
+        for ra in [0.3, 0.9, 0.99] {
+            for rb in [0.9, 0.999, 0.99999] {
+                for da in (0..36).step_by(5) {
+                    let ta = f64::from(da) * 10.0_f64.to_radians();
+                    let a = Vec2::new(ra * ta.cos(), ra * ta.sin());
+                    for k in (0..360).step_by(3) {
+                        let t = f64::from(k).to_radians();
+                        let b = Vec2::new(rb * t.cos(), rb * t.sin());
+                        let Some(d) = hyperbolic_dimension(a, b, 0.28) else {
+                            continue;
+                        };
+                        for w in d.line.windows(3) {
+                            let (u, v) = (w[1] - w[0], w[2] - w[1]);
+                            let c = (u.x * v.x + u.y * v.y) / (u.length() * v.length());
+                            if c.is_finite() {
+                                worst = worst.max(c.clamp(-1.0, 1.0).acos());
+                            }
+                        }
+                        // The number stays on the line it labels.
+                        assert!(d.line.iter().any(|p| p.distance(d.middle) < 0.2));
+                    }
+                }
+            }
+        }
+        assert!(worst < 0.2, "the sharpest corner is {worst} radians");
     }
 }

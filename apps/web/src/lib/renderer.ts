@@ -19,6 +19,9 @@ export function setConicGeometries(conics: Map<number, Vec2[]>): void { conicSha
 let measureValues: Map<number, MeasureValue> = new Map();
 export function setMeasurements(values: Map<number, MeasureValue>): void { measureValues = values; }
 /** Geodesics of a hyperbolic document as world-space polylines `[x0, y0, x1, y1, ...]`; null when the document is Euclidean. */
+/** Whether the polylines are those of a spherical document: the unit circle is the equator, not a boundary at infinity. */
+let sphericalView = false;
+export function setSphericalView(on: boolean): void { sphericalView = on; }
 let hyperbolicShapes: Map<number, Float64Array> | null = null;
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
 /** Decodes the engine's flat `[id, count, x, y, ...]` list. */
@@ -449,14 +452,15 @@ export function drawConstruction(
   }
 
   if (hyperbolicShapes) {
-    // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin.
+    // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin. On the sphere the same circle is the equator, a guide only, and nothing is outside it.
     context.beginPath();
     context.arc(cx, cy, scale, 0, Math.PI * 2);
-    context.fillStyle = `rgba(${WHITE},.028)`;
-    context.fill();
+    if (sphericalView) context.setLineDash([5, 6]);
+    else { context.fillStyle = `rgba(${WHITE},.028)`; context.fill(); }
     context.lineWidth = 1.2;
-    context.strokeStyle = `rgba(${WHITE},.38)`;
+    context.strokeStyle = `rgba(${WHITE},${sphericalView ? .22 : .38})`;
     context.stroke();
+    context.setLineDash([]);
   }
 
   // Curves first so points always sit on top of them.
@@ -522,7 +526,7 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     context.stroke();
   }
   // A picked object: the same path drawn again from its start to its end in white-hot light with an accent glow at the head, then gone.
-  if (sweep < 1 && progress >= 1 && !lowQuality() && !hyperbolicShapes?.has(object.id)) {
+  if (sweep < 1 && progress >= 1 && !lowQuality()) {
     const head: number[] = [];
     context.beginPath();
     traceCurve(context, maps, object, width, height, view, easeOut(sweep), head);
@@ -878,7 +882,7 @@ function drawPoint(
   context.globalAlpha = Math.min(1, alpha);
   stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
   // A point on the boundary circle of the Poincaré disk is at infinity, not in the plane: drawn hollow.
-  const ideal = hyperbolicShapes !== null && Math.hypot(position.x, position.y) > 1 - 1e-9;
+  const ideal = hyperbolicShapes !== null && !sphericalView && Math.hypot(position.x, position.y) > 1 - 1e-9;
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   if (ideal) {
@@ -951,9 +955,12 @@ function traceCurve(
     if (animating && tips) { tips.push(x1, y1); if (bothWays) tips.push(x0, y0); }
   } else if (hyperbolicShapes?.has(object.id)) {
     const run = hyperbolicShapes.get(object.id)!;
-    // A geodesic grows from its first end. The head sits between two vertices and is interpolated, so the growth is smooth however few vertices the arc has; no glow follows the head (cheaper, and calmer).
+    // A curve of a curved space grows from its first end exactly as in the plane (a closed one draws its outline in the first
+    // 55% of the time, then the fill blooms). The head sits between two vertices and is interpolated, so the growth is smooth
+    // however few vertices the arc has, and the same glow rides it.
+    const closed = object.kind.type === 'polygon' || object.kind.type === 'sector';
     const segments = run.length / 2 - 1;
-    const reach = animating ? Math.max(0, Math.min(1, progress)) * segments : segments;
+    const reach = animating ? Math.max(0, Math.min(1, closed ? progress / .55 : progress)) * segments : segments;
     const whole = Math.min(segments, Math.floor(reach));
     let tip = screenPoint({ x: run[0], y: run[1] }, width, height, view);
     context.moveTo(tip.x, tip.y);
@@ -967,7 +974,8 @@ function traceCurve(
       tip = { x: tip.x + (next.x - tip.x) * f, y: tip.y + (next.y - tip.y) * f };
       context.lineTo(tip.x, tip.y);
     }
-    if (!animating && (object.kind.type === 'polygon' || object.kind.type === 'sector')) context.closePath();
+    if (animating && tips && (!closed || progress < .55)) tips.push(tip.x, tip.y);
+    if (!animating && closed) context.closePath();
   } else if (object.kind.type === 'polygon') {
     const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
     if (corners.some((corner) => !corner)) return;

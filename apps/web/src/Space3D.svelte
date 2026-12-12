@@ -1,12 +1,18 @@
 <script lang="ts">
   import { glide } from './lib/motion';
   import { onDestroy, onMount } from 'svelte';
-  import { Viewer3D, type SpaceData, type SpaceItem } from './lib/viewer3d';
+  import { Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
 
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
   export let engine: PnmEngine | null = null;
   export let visible = false;
+  /**
+   * The 3D view of a spherical document. The figure is built with the plane's tools: this view only turns the pointer into
+   * what is under it (a point, a curve, the plane position of the spot on the globe) and tells `onglobe`.
+   */
+  export let globe = false;
+  export let onglobe: (phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
   export let filename = 'construction';
   export let onstatus: (text: string) => void = () => {};
   export let onchange: () => void = () => {};
@@ -94,14 +100,18 @@
     viewer = new Viewer3D(canvas);
     viewer.handler = { down: onDown, move: onMove, up: onUp };
     viewer.onview = (z) => onzoom(z);
-    const key = (e: KeyboardEvent) => { if (visible) onKey(e); };
+    const key = (e: KeyboardEvent) => { if (visible && !globe) onKey(e); };
     window.addEventListener('keydown', key);
     let start: { x: number; y: number; t: number } | null = null;
-    const pdown = (e: PointerEvent) => { start = { x: e.clientX, y: e.clientY, t: performance.now() }; };
+    const pdown = (e: PointerEvent) => { start = { x: e.clientX, y: e.clientY, t: performance.now() }; globeSpent = false; };
     const pup = (e: PointerEvent) => {
       if (!start || e.button !== 0) return;
       const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
       start = null;
+      if (globe) {
+        if (moved < 5 && !globeSpent) { const r = canvas.getBoundingClientRect(); onglobe('click', globeProbe(e.clientX - r.left, e.clientY - r.top, true)); }
+        return;
+      }
       if (moved < 5) { const r = canvas.getBoundingClientRect(); onClick(e.clientX - r.left, e.clientY - r.top); }
     };
     canvas.addEventListener('pointerdown', pdown);
@@ -183,7 +193,7 @@
     tool = id;
     picked = [];
     const t = TOOLS.find((x) => x.id === id)!;
-    say(t.hints[0] ?? 'Drag points to move them · drag empty space to orbit · scroll to zoom');
+    say(globe ? 'The globe · drag to orbit · scroll to zoom · build and move points in the 2D view' : t.hints[0] ?? 'Drag points to move them · drag empty space to orbit · scroll to zoom');
   }
 
   function categoryOf(id: number): string | undefined { return CATEGORY[kinds.get(id) ?? '']; }
@@ -329,7 +339,19 @@
     if (zArmed !== null) { zArmed = null; viewer?.setGuide(null); }
   }
 
+  /** A press the app took for itself (it grabbed a point), so the click that follows it is not another action. */
+  let globeHeld = false;
+  let globeSpent = false;
+
+  function globeProbe(x: number, y: number, full: boolean): GlobeHit {
+    const direction = viewer?.globeAt(x, y);
+    const spot = direction && engine ? engine.globe_to_plane(direction.x, direction.y, direction.z) : [];
+    const near = full && viewer ? viewer.pickGlobe(x, y) : { point: null, curve: null };
+    return { x, y, ...near, world: spot.length === 2 ? { x: spot[0], y: spot[1] } : null };
+  }
+
   function onDown(e: PointerEvent, x: number, y: number): boolean {
+    if (globe) { globeHeld = onglobe('down', globeProbe(x, y, true)) === true; return globeHeld; }
     if (!viewer || !engine || tool !== 'select') return false;
     const id = hit(x, y);
     const wasSelected = id !== null && id === selected;
@@ -355,6 +377,11 @@
 
   function onMove(e: PointerEvent, x: number, y: number): void {
     if (!viewer || !engine) return;
+    if (globe) {
+      if (globeHeld) onglobe('move', globeProbe(x, y, false));
+      else viewer.hoverLater(x, y);
+      return;
+    }
     if (planeDrag) {
       const world = viewer.unproject(x, y, 0);
       if (world) { onplanemove(planeDrag.id, round(world.x), round(world.y), !planeDrag.moved); planeDrag.moved = true; }
@@ -387,6 +414,10 @@
   }
 
   function onUp(): void {
+    if (globe) {
+      if (globeHeld) { globeHeld = false; globeSpent = true; onglobe('up', { x: 0, y: 0, point: null, curve: null, world: null }); }
+      return;
+    }
     if (planeDrag) { const d = planeDrag; planeDrag = null; viewer?.setGuide(null); if (d.moved) onplanedone(d.id); return; }
     if (!drag) return;
     const d = drag;
@@ -438,6 +469,8 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const base = () => filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
+  /** Lights up an object of the globe's figure; the app owns the selection there. */
+  export function select(id: number | null): void { viewer?.setSelected(id); }
   export function zoomBy(factor: number): void { viewer?.zoomBy(factor); }
   export function fit(): void { viewer?.reset(); }
   export function getOrbit(): { yaw: number; pitch: number; zoom: number } { return viewer?.getOrbit() ?? { yaw: 0.9, pitch: 0.45, zoom: 1 }; }
@@ -447,7 +480,8 @@
 
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
-  $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.intro(); } viewer.kick(); }
+  $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } viewer.kick(); }
+  $: if (viewer) { viewer.minExtent = globe ? 1.45 : 3; viewer.globe = globe; }
   $: viewer?.setVisible(visible);
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);

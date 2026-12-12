@@ -1,3 +1,4 @@
+use pnm_core::geometry::GeometryFamily;
 use pnm_core::{Construction, GeometryError, History, Vec2};
 use wasm_bindgen::prelude::*;
 
@@ -202,11 +203,13 @@ impl PnmEngine {
     }
 
     /// Replaces the document with an empty one in the named geometry:
-    /// `"euclidean"` or `"hyperbolic"` (the Poincaré disk, curvature -1).
+    /// `"euclidean"`, `"hyperbolic"` (the Poincaré disk, curvature -1) or `"spherical"` (the unit sphere, curvature +1,
+    /// drawn by stereographic projection).
     pub fn new_document(&mut self, family: &str) -> Result<(), JsValue> {
         let fresh = match family {
             "euclidean" => Construction::new(),
             "hyperbolic" => Construction::new_hyperbolic(),
+            "spherical" => Construction::new_spherical(),
             other => {
                 return Err(JsValue::from_str(&format!(
                     "{other} geometry is not supported yet"
@@ -220,15 +223,19 @@ impl PnmEngine {
         Ok(())
     }
 
-    /// Lines, segments and polygon outlines of a hyperbolic document as polylines, flat:
+    /// Lines, segments and polygon outlines of a hyperbolic or spherical document as polylines, flat:
     /// `[id, count, x0, y0, x1, y1, ..., id, count, ...]`. `pixels_per_unit` is the screen
     /// scale; the polyline stays within `tolerance_px` of the true geodesic.
     pub fn hyperbolic_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
         let mut out = Vec::new();
-        for (id, points) in self
-            .construction
-            .hyperbolic_curves(pixels_per_unit, tolerance_px)
-        {
+        let curves = if self.construction.geometry.family == GeometryFamily::Spherical {
+            self.construction
+                .spherical_curves(pixels_per_unit, tolerance_px)
+        } else {
+            self.construction
+                .hyperbolic_curves(pixels_per_unit, tolerance_px)
+        };
+        for (id, points) in curves {
             out.push(f64::from(id.0));
             out.push((points.len() / 2) as f64);
             out.extend(points);
@@ -239,8 +246,12 @@ impl PnmEngine {
     /// Every angle of a hyperbolic document as `[id, vertex_x, vertex_y, first, sweep, ...]`: the first arm
     /// leaves at `first` radians and the angle opens counter-clockwise by `sweep` radians.
     pub fn hyperbolic_angles(&self) -> Vec<f64> {
-        self.construction
-            .hyperbolic_angles()
+        let angles = if self.construction.geometry.family == GeometryFamily::Spherical {
+            self.construction.spherical_angles()
+        } else {
+            self.construction.hyperbolic_angles()
+        };
+        angles
             .into_iter()
             .flat_map(|(id, vertex, first, sweep)| {
                 [f64::from(id.0), vertex.x, vertex.y, first, sweep]
@@ -261,6 +272,9 @@ impl PnmEngine {
             return Vec::new();
         };
         let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        if self.construction.geometry.family == GeometryFamily::Spherical {
+            return Construction::spherical_preview(a, b, kind, pixels_per_unit, tolerance_px);
+        }
         if kind == "ray" {
             return Construction::hyperbolic_ray_preview(a, b, pixels_per_unit, tolerance_px);
         }
@@ -273,10 +287,15 @@ impl PnmEngine {
         let [x0, y0, x1, y1] = *ends else {
             return Vec::new();
         };
-        Construction::hyperbolic_circle_preview(Vec2::new(x0, y0), Vec2::new(x1, y1))
-            .map_or_else(Vec::new, |(center, radius)| {
-                vec![center.x, center.y, radius]
-            })
+        let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        let preview = if self.construction.geometry.family == GeometryFamily::Spherical {
+            Construction::spherical_circle_preview(a, b)
+        } else {
+            Construction::hyperbolic_circle_preview(a, b)
+        };
+        preview.map_or_else(Vec::new, |(center, radius)| {
+            vec![center.x, center.y, radius]
+        })
     }
 
     /// A measurement (`distance`, `length`, `perimeter`, `area`, `radius` or `slope`) of the given objects.
@@ -631,12 +650,30 @@ impl PnmEngine {
         let mut space = self.construction.space.clone();
         let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
         space.items.extend(self.construction.solid_items(reach));
+        if self.construction.geometry.family == GeometryFamily::Spherical {
+            // A spherical document is shown as a globe: the sphere's graticule with the figure on it.
+            space.items.extend(self.construction.spherical_items());
+        }
         serde_json::to_string(&space).map_err(js_error)
+    }
+
+    /// The plane position `[x, y]` of the globe point in direction `(x, y, z)`, or an empty array when
+    /// there is none (the south pole). A click on the globe is turned into a plane click with it.
+    pub fn globe_to_plane(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
+        Construction::globe_direction_to_plane(x, y, z)
+            .map(|(px, py)| vec![px, py])
+            .unwrap_or_default()
     }
 
     /// Number of 3D items (imported plus live), without building JSON.
     pub fn space_item_count(&self) -> usize {
-        self.construction.space.items.len() + self.construction.solid_items(1.0e5).len()
+        self.construction.space.items.len()
+            + self.construction.solid_items(1.0e5).len()
+            + if self.construction.geometry.family == GeometryFamily::Spherical {
+                self.construction.spherical_items().len()
+            } else {
+                0
+            }
     }
 
     /// `[x, y, z]` of a live 3D point, or an empty array when `id` is not a visible point. Replaces
@@ -795,6 +832,28 @@ impl PnmEngine {
         self.create(|c| c.add_offset(oid(from), length, degrees))
     }
 
+    /// Spherical only: the point opposite another.
+    pub fn add_antipode(&mut self, of: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_antipode(oid(of)))
+    }
+
+    /// Spherical only: turns the whole sphere so that a point is at the centre of the plane view. One undo step.
+    pub fn recentre_sphere(&mut self, on: u32) -> Result<(), JsValue> {
+        self.history
+            .record_constraints(&mut self.construction, |c| c.recentre_sphere(oid(on)))
+            .map_err(js_error)
+    }
+
+    /// Spherical only: the pole of a line (great circle).
+    pub fn add_pole(&mut self, of: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_pole(oid(of)))
+    }
+
+    /// Spherical only: the great circle whose pole is the point.
+    pub fn add_polar(&mut self, of: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_polar(oid(of)))
+    }
+
     pub fn add_center(&mut self, of: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_center(oid(of)))
     }
@@ -806,6 +865,11 @@ impl PnmEngine {
         index: u8,
     ) -> Result<u32, JsValue> {
         self.create(|c| c.add_limiting_parallel(oid(through), oid(reference), index))
+    }
+
+    /// Hyperbolic only: the common perpendicular of two lines that never meet.
+    pub fn add_common_perpendicular(&mut self, first: u32, second: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_common_perpendicular(oid(first), oid(second)))
     }
 
     pub fn add_tangent(&mut self, point: u32, circle: u32, index: u8) -> Result<u32, JsValue> {
@@ -838,10 +902,17 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// The construction as GeoGebra's `geogebra.xml`, with the list of what could not be written.
-    pub fn export_geogebra(&self) -> String {
+    /// The construction as GeoGebra's `geogebra.xml`, with the list of what could not be written. GeoGebra has no
+    /// hyperbolic or spherical plane, so a document of those would be written as a Euclidean one and mean something
+    /// else: it is refused.
+    pub fn export_geogebra(&self) -> Result<String, JsValue> {
+        if self.construction.geometry.family != GeometryFamily::Euclidean {
+            return Err(JsValue::from_str(
+                "GeoGebra has no hyperbolic or spherical geometry: save as .pnm.json, or export an image",
+            ));
+        }
         let out = pnm_import::ggb_export::export_geogebra(&self.construction);
-        serde_json::json!({ "xml": out.xml, "skipped": out.skipped }).to_string()
+        Ok(serde_json::json!({ "xml": out.xml, "skipped": out.skipped }).to_string())
     }
 
     pub fn set_layer(&mut self, id: u32, layer: u8) -> Result<(), JsValue> {

@@ -86,17 +86,22 @@ Branch `claude/phase1-constructions` (not yet merged to `main`) is the working l
 Not scheduled; each item needs its own construction, tests and UI. A tool is only listed in a geometry's dock once the engine has it and tests for it (see `lib/geometries.ts`).
 
 **Spherical and projective geometry** (planned phases G3 and G4 in the curvature guide)
-- [ ] Spherical: points as longitude/latitude, great circles, segments, rays, perpendicular and angle bisectors, small circles, polygons, isometries, measurements (area = angle sum − π), antipode, pole/polar. Shown on the 2D canvas and in the 3D view. The geometry menu entry stays locked until then.
+- [x] Spherical (done, 2026-12-12): great circles, segments, rays, bisectors, small circles, arcs and sectors, polygons, isometries, measurements (area = angle sum − (n − 2)π), antipode, pole and polar, on the 2D canvas (stereographic) and in a view-only 3D globe.
+- [x] Globe (2026-12-12): place, drag and measure on it with the plane's tools, filled polygons, dimension lines.
+- [x] Spherical leftovers (2026-12-12): turn the sphere to put a point at the centre, circles through the south pole drawn as lines, filled sectors on the globe, `.ggb` export refused (GeoGebra has no spherical plane).
+- [ ] Spherical, still open: animate the turn of the sphere, carry points that slide on a circle given by its radius through the turn, SVG/PDF export of spherical documents, a ruled grid of latitude and longitude on the plane view.
 - [ ] Projective: homogeneous points (including points at infinity), join and meet, cross-ratio, harmonic conjugate, projective map from four point pairs. Drawn in an affine frame; labelled as "not a curvature".
 
 **Hyperbolic**
-- [ ] Common perpendicular of two ultra-parallel lines, angle of parallelism.
-- [ ] Conics, locus, envelope, function graphs, constraints, 3D objects.
+- [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).
+- [ ] Angle of parallelism, horocycles and hypercycles.
+- [ ] Conics, envelope, function graphs, constraints, 3D objects.
 - [ ] Point at a given hyperbolic distance (segment with given length), dilation has no meaning there.
 - [ ] Export to `.ggb`, SVG and PDF.
 - [ ] Limiting-parallel order (index 0/1) can swap when the reference line is moved across a diameter; the same holds for the two tangents.
 
 **Euclidean 2D**
+- [ ] Inversion in a circle, triangle centres (circumcentre, incentre, orthocentre) as one-click tools.
 - [ ] Pole/polar of a conic.
 - [ ] `.ggb` export of `Offset` (segment with given length), `Translate`, `TangentAt`, `CircleCompass` and measurements (listed as skipped today).
 
