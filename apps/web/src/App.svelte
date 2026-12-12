@@ -4,6 +4,7 @@
   import { groupObjects, parentMap, isFunctionObject, GROUP_MODES, type GroupMode } from './lib/objectGroups';
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
+  import KnowledgeGuide from './KnowledgeGuide.svelte';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
   import { GEOMETRIES, geometryOf, curvatureLabel, formatK, toolAvailable, placeInDisk, type GeometryId } from './lib/geometries';
@@ -2738,6 +2739,8 @@
       <button onclick={cancelPicks}>Cancel</button>
     </div>
   {/if}
+
+  <KnowledgeGuide {family} hidden={landing || family === 'euclidean'} />
 
   <div class="hint" aria-live="polite">
     {#key status}<span in:glide={{ y: 5, duration: 220 }}>{status}</span>{/key}
