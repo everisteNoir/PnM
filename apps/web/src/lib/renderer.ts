@@ -526,7 +526,7 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     context.stroke();
   }
   // A picked object: the same path drawn again from its start to its end in white-hot light with an accent glow at the head, then gone.
-  if (sweep < 1 && progress >= 1 && !lowQuality() && !hyperbolicShapes?.has(object.id)) {
+  if (sweep < 1 && progress >= 1 && !lowQuality()) {
     const head: number[] = [];
     context.beginPath();
     traceCurve(context, maps, object, width, height, view, easeOut(sweep), head);
@@ -955,9 +955,12 @@ function traceCurve(
     if (animating && tips) { tips.push(x1, y1); if (bothWays) tips.push(x0, y0); }
   } else if (hyperbolicShapes?.has(object.id)) {
     const run = hyperbolicShapes.get(object.id)!;
-    // A geodesic grows from its first end. The head sits between two vertices and is interpolated, so the growth is smooth however few vertices the arc has; no glow follows the head (cheaper, and calmer).
+    // A curve of a curved space grows from its first end exactly as in the plane (a closed one draws its outline in the first
+    // 55% of the time, then the fill blooms). The head sits between two vertices and is interpolated, so the growth is smooth
+    // however few vertices the arc has, and the same glow rides it.
+    const closed = object.kind.type === 'polygon' || object.kind.type === 'sector';
     const segments = run.length / 2 - 1;
-    const reach = animating ? Math.max(0, Math.min(1, progress)) * segments : segments;
+    const reach = animating ? Math.max(0, Math.min(1, closed ? progress / .55 : progress)) * segments : segments;
     const whole = Math.min(segments, Math.floor(reach));
     let tip = screenPoint({ x: run[0], y: run[1] }, width, height, view);
     context.moveTo(tip.x, tip.y);
@@ -971,7 +974,8 @@ function traceCurve(
       tip = { x: tip.x + (next.x - tip.x) * f, y: tip.y + (next.y - tip.y) * f };
       context.lineTo(tip.x, tip.y);
     }
-    if (!animating && (object.kind.type === 'polygon' || object.kind.type === 'sector')) context.closePath();
+    if (animating && tips && (!closed || progress < .55)) tips.push(tip.x, tip.y);
+    if (!animating && closed) context.closePath();
   } else if (object.kind.type === 'polygon') {
     const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
     if (corners.some((corner) => !corner)) return;

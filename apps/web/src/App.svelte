@@ -4,6 +4,7 @@
   import { groupObjects, parentMap, isFunctionObject, GROUP_MODES, type GroupMode } from './lib/objectGroups';
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
+  import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
   import { GEOMETRIES, geometryOf, curvatureLabel, formatK, toolAvailable, placeInDisk, type GeometryId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
@@ -150,7 +151,7 @@
   $: documentK = snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
   $: curvatureText = curvatureLabel(geometry, documentK);
   $: groups = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (!toolAvailable(family, id) ? false : mode === '3d' ? (IN_3D.has(id) && (!sphere || id === 'select')) : !SPACE_ONLY.includes(id))) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (!toolAvailable(family, id) ? false : mode === '3d' ? (sphere ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
@@ -168,6 +169,9 @@
   let globeGrid = false;
   let globeAxes = false;
   $: onGlobe = sphere && mode === '3d';
+  /** Which set of tool names and icons the dock shows: the globe is built with the plane's tools. */
+  $: dockView = mode === '3d' && !sphere ? '3d' : '2d';
+  $: if (onGlobe) space3d?.select(selectedId);
   let showAxes = true;
   /** 0..1 animation state of the grid and axes, easing towards their on/off switches. */
   let gridP = 1;
@@ -288,7 +292,7 @@
         else if (key === 'a') { event.preventDefault(); selectAll(); }
         return;
       }
-      if (mode === '3d') {
+      if (mode === '3d' && !sphere) {
         if (key === 'escape') { openGroup = null; menuOpen = false; return; }
         const item = TOOL_META.find((entry) => entry.shortcut.toLowerCase() === key);
         if (item && !event.shiftKey && IN_3D.has(item.id) && item.id !== 'function') { event.preventDefault(); setTool(item.id as Tool); }
@@ -396,6 +400,7 @@
       curved = hyper || sphere;
       followGeometry();
       redraw();
+      if (onGlobe) space3d?.sync();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -431,6 +436,7 @@
       conics = readConics(engine.conic_geometries());
     scheduleSave();
     kick();
+    if (onGlobe) space3d?.sync(true, true);
   }
 
   /** The toolbar sits in the top row, centred; when that row is too narrow for it between the buttons on either side, it drops to a row of its own below them. */
@@ -708,7 +714,8 @@
 
   /** Points of the 3D view, seen from above, so 2D shows where they stand. */
   function readShadows(): void {
-    if (!engine) { shadows3d = []; return; }
+    // The globe's points are the document's own points, already drawn in the plane: they have no shadow.
+    if (!engine || sphere) { shadows3d = []; return; }
     const data = JSON.parse(engine.space_json()) as SpaceData;
     shadows3d = data.items.filter((i) => i.id !== undefined && !i.hidden && i.kind.type === 'point').map((i) => {
       const p = (i.kind as { data: { position: { x: number; y: number; z: number } } }).data.position;
@@ -1041,7 +1048,7 @@
   let solveReport: SolveReport | null = null;
   // In 3D the three tools that need a number take it from the same boxes.
   const PARAM_3D: Partial<Record<Tool, 'angle' | 'factor' | 'radius'>> = { rotate: 'angle', dilate: 'factor', circle_radius: 'radius' };
-  $: multi = mode === '3d' ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
+  $: multi = mode === '3d' && !sphere ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
 
   function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; }
@@ -1051,7 +1058,7 @@
     const spec = MULTI_TOOLS[tool];
     if (tool === 'tangent_at') { tangentAtClick(position, pointId); return; }
     const expected = spec.picks[picked.length] ?? 'point';
-    const hitCurve = () => hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+    const hitCurve = () => curveAt(position);
     let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : hitCurve();
     try {
       // A polygon is closed by clicking its first vertex again.
@@ -1109,7 +1116,7 @@
     if (!engine) return;
     const attached = pointId !== null && snapshot.objects.some((o) => o.id === pointId && o.kind.type === 'point_on');
     if (attached) { picked = [pointId!]; finishMulti(); return; }
-    const host = hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+    const host = curveAt(position);
     if (host === null) { status = 'Click a circle or conic, or a point on one'; return; }
     // A free point that sits on the curve is where the tangent goes; otherwise the click itself.
     const near = (pointId !== null && positions.get(pointId)) || position.world;
@@ -1418,7 +1425,7 @@
   }
 
   function setTool(next: Tool): void {
-    if (mode === '3d') {
+    if (mode === '3d' && !sphere) {
       tool = next;
       groupTool = { ...groupTool, [groupOf(next).id]: next };
       openGroup = null;
@@ -1542,12 +1549,88 @@
     applyTool(position, pointId);
   }
 
+  /** On the globe the curve under the pointer comes from the 3D view; in the plane it is hit-tested on the canvas. */
+  let globeHit: GlobeHit | null = null;
+  function curveAt(position: { x: number; y: number }, tolerance = 8): number | null {
+    if (globeHit) return globeHit.curve;
+    return hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, tolerance, view);
+  }
+
+  /**
+   * The pointer on the globe drives the same tools as the plane: the spot under it is turned into a plane position
+   * by the engine, and a point or curve under it is the one the 3D view found. Returns true when it took the press.
+   */
+  let globePress: { id: number; x: number; y: number; world: Vec2 | null } | null = null;
+  function globeEvent(phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit): boolean {
+    if (!engine || !ready) return false;
+    if (phase === 'down') {
+      const object = hit.point === null ? null : snapshot.objects.find((o) => o.id === hit.point) ?? null;
+      if (!object || object.kind.type !== 'point') return false;
+      if (tool === 'select') {
+        selectedId = object.id;
+        engine.begin_action();
+        draggingId = object.id;
+        status = `Moving point #${object.id}`;
+        redraw();
+        return true;
+      }
+      // A construction tool: a press that stays put picks the point, one that moves drags it, as in the plane.
+      globePress = { id: object.id, x: hit.x, y: hit.y, world: hit.world };
+      return true;
+    }
+    if (phase === 'move') {
+      if (globePress && Math.hypot(hit.x - globePress.x, hit.y - globePress.y) >= 5) {
+        engine.begin_action();
+        draggingId = selectedId = globePress.id;
+        anchorId = null;
+        globePress = null;
+      }
+      if (draggingId === null || !hit.world) return true;
+      try {
+        engine.move_point(draggingId, hit.world.x, hit.world.y);
+        lastDrag = { x: hit.world.x, y: hit.world.y };
+        if (snapshot.constraints?.length) engine.live_solve();
+        status = `Point #${draggingId}`;
+        refreshGeometry();
+      } catch (error) {
+        status = error instanceof Error ? error.message : String(error);
+      }
+      return true;
+    }
+    if (phase === 'up') {
+      const press = globePress;
+      globePress = null;
+      if (press) { runOnGlobe({ x: press.x, y: press.y, point: press.id, curve: null, world: press.world }); return true; }
+      finishPointer();
+      return true;
+    }
+    // A click on the globe.
+    if (tool === 'select') {
+      const id = hit.point ?? hit.curve;
+      const object = id === null ? null : snapshot.objects.find((o) => o.id === id) ?? null;
+      selectedId = id;
+      status = object ? (isPointObject(object) && object.kind.type !== 'point' ? `Point #${id} is derived and moves with its parents` : `Selected ${objectTitle(object)}`) : 'Drag to turn the globe';
+      redraw();
+      space3d?.select(id);
+      return false;
+    }
+    runOnGlobe(hit);
+    return false;
+  }
+
+  function runOnGlobe(hit: GlobeHit): void {
+    if (!hit.world) { status = 'Click on the near side of the globe'; return; }
+    globeHit = hit;
+    try { applyTool({ x: hit.x, y: hit.y, world: hit.world }, hit.point); } finally { globeHit = null; }
+    space3d?.sync();
+  }
+
   function applyTool(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
     if (!engine) return;
     try {
       if (tool === 'point') {
         // Clicking a line, circle, arc... (not an existing point) puts a point on it that slides along it.
-        const onCurve = pointId === null ? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view) : null;
+        const onCurve = pointId === null ? curveAt(position) : null;
         const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
         if (host && !['polygon', 'sector', 'arc', 'semicircle', 'function'].includes(host.kind.type)) {
           selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
@@ -1571,7 +1654,7 @@
       const expected = step.picks[anchorId === null ? 0 : 1];
       let targetId = expected === 'point'
         ? pointId
-        : hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+        : curveAt(position);
       let madePoint = false;
       if (targetId === null && expected === 'point') {
         // Empty space: the tool makes the point itself.
@@ -2373,7 +2456,7 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={sphere} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(sphere ? globeGrid : showGrid) && !landing} axes={(sphere ? globeAxes : showAxes) && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={sphere} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(sphere ? globeGrid : showGrid) && !landing} axes={(sphere ? globeAxes : showAxes) && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -2431,7 +2514,7 @@
     </div>
     <span class="file-name">{filename.replace(/\.pnm\.json$/i, '')}</span>
     {#if mode === '3d'}
-      <span class="file-name tag3d">{spaceItems} {spaceItems === 1 ? 'object' : 'objects'}</span>
+      <span class="file-name tag3d">{sphere ? snapshot.objects.length : spaceItems} {(sphere ? snapshot.objects.length : spaceItems) === 1 ? 'object' : 'objects'}</span>
       {#if !sphere}<label class="zchip" data-tip="Height of the plane new points are placed on">z <input type="number" step="0.5" bind:value={workZ3d} aria-label="Work plane height" /></label>{/if}
     {/if}
     <input bind:this={fontInput} class="visually-hidden" type="file" accept=".ttf,font/ttf" onchange={handleFontFile} />
@@ -2674,9 +2757,9 @@
         <button
           class:active={activeGroupId === group.id}
           class="dock-button"
-          aria-label={labelOf(current.id, mode)}
+          aria-label={labelOf(current.id, dockView)}
           aria-pressed={activeGroupId === group.id}
-          data-tip={`${labelOf(current.id, mode)} · ${current.shortcut}`}
+          data-tip={`${labelOf(current.id, dockView)} · ${current.shortcut}`}
           onpointerdown={(event) => dockDown(group, event)}
           onpointerup={dockRelease}
           onpointercancel={dockRelease}
@@ -2684,14 +2767,14 @@
           onclick={() => dockClick(group)}
           oncontextmenu={(event) => { if (group.tools.length > 1) { event.preventDefault(); openGroup = openGroup === group.id ? null : group.id; } }}
         >
-          <svg viewBox="0 0 24 24">{@html iconOf(current.id, mode)}</svg>
+          <svg viewBox="0 0 24 24">{@html iconOf(current.id, dockView)}</svg>
         </button>
         {#if openGroup === group.id}
           <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll out:glide={{ y: 8, duration: 150 }}>
             {#each group.tools as id (id)}
               {@const item = toolMeta(id)}
               <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>
-                <svg viewBox="0 0 24 24">{@html iconOf(id, mode)}</svg><span>{labelOf(id, mode)}</span><kbd>{item.shortcut}</kbd>
+                <svg viewBox="0 0 24 24">{@html iconOf(id, dockView)}</svg><span>{labelOf(id, dockView)}</span><kbd>{item.shortcut}</kbd>
               </button>
             {/each}
           </div>

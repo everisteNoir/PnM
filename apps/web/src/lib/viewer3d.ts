@@ -24,6 +24,8 @@ export type SpaceItem = {
 export interface SpaceData { items: SpaceItem[]; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
+/** What is under the pointer on the globe: screen position, the nearest point and curve of the figure, and the plane position of the spot. */
+export interface GlobeHit { x: number; y: number; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
 interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; }
 
@@ -178,10 +180,14 @@ export class Viewer3D {
     } else this.dying.clear();
     this.known = live;
     if (live.size) this.spin = false; // never orbit by itself while someone is building
-    if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, 3);
+    if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     this.kick();
   }
 
+  /** The smallest scene size the view fits (the globe is a unit sphere and fills the window more than a room of solids). */
+  minExtent = 3;
+  /** On a globe only the near side can be hovered, as in `pickGlobe`. */
+  globe = false;
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
   private ground = true;
   private axes = true;
@@ -189,6 +195,8 @@ export class Viewer3D {
   onview: (zoom: number) => void = () => {};
   setGround(on: boolean): void { this.ground = on; this.kick(); }
   setAxes(on: boolean): void { this.axes = on; this.kick(); }
+  /** Puts the grid and axes at once where they are headed, so a view opened with them off does not show them fading out. */
+  snapGuides(): void { this.gridP = this.ground ? 1 : 0; this.axesP = this.axes ? 1 : 0; }
   setPerspective(on: boolean): void { this.camera.perspective = on; this.kick(); }
   get zoom(): number { return this.camera.zoom; }
   /** The orientation the presentation timeline drives. */
@@ -216,7 +224,7 @@ export class Viewer3D {
     if (this.hoverTimer) return;
     this.hoverTimer = requestAnimationFrame(() => {
       this.hoverTimer = 0;
-      if (this.hoverAt) this.setHover(this.pick(this.hoverAt.x, this.hoverAt.y));
+      if (this.hoverAt) this.setHover(this.globe ? this.hoverGlobe(this.hoverAt.x, this.hoverAt.y) : this.pick(this.hoverAt.x, this.hoverAt.y));
     });
   }
   setGuide(guide: { kind: 'plane' | 'axis'; at: Vec3 } | null): void { this.guide = guide; this.kick(); }
@@ -282,6 +290,53 @@ export class Viewer3D {
       if (!best || rank < best.rank || (rank === best.rank && dist < best.d)) best = { id: d.id, d: dist, rank };
     });
     return (best as { id: number } | null)?.id ?? null;
+  }
+
+  /**
+   * The point of the unit sphere under the screen position (the near side), as a direction from its
+   * centre; null when the position is off the globe.
+   */
+  globeAt(px: number, py: number): Vec3 | null {
+    this.prepare();
+    const c = this.pc;
+    const sx = (px - c.width / 2) / c.unit, sy = (c.height / 2 - py) / c.unit;
+    // View space is (across, depth, up); the eye looks along +depth.
+    const o = c.perspective ? { x: 0, y: -c.distance, z: 0 } : { x: sx, y: -c.distance, z: sy };
+    const d = c.perspective ? { x: sx, y: c.distance, z: sy } : { x: 0, y: 1, z: 0 };
+    const a = d.x * d.x + d.y * d.y + d.z * d.z;
+    const b = o.x * d.x + o.y * d.y + o.z * d.z;
+    const disc = b * b - a * (o.x * o.x + o.y * o.y + o.z * o.z - 1);
+    if (disc < 0) return null;
+    const t = (-b - Math.sqrt(disc)) / a;
+    const vx = o.x + t * d.x, vy = o.y + t * d.y, vz = o.z + t * d.z;
+    const y1 = vy * c.cp + vz * c.sp;
+    return { x: vx * c.cy - y1 * c.sy, y: vx * c.sy + y1 * c.cy, z: vz * c.cp - vy * c.sp };
+  }
+
+  private hoverGlobe(px: number, py: number): number | null {
+    const hit = this.pickGlobe(px, py);
+    return hit.point ?? hit.curve;
+  }
+
+  /** On the globe: the nearest point and the nearest curve of the document under the screen position, near side only. */
+  pickGlobe(px: number, py: number, pointTolerance = 11, curveTolerance = 8): { point: number | null; curve: number | null } {
+    let point: { id: number; d: number } | null = null;
+    let curve: { id: number; d: number } | null = null;
+    const near = 0.05;
+    this.forEachDrawable((d) => {
+      // The filled pieces of a polygon are not what is picked: its outline, a line with the same id, is.
+      if (d.id === undefined || d.id < 0 || d.fade < 1 || d.kind === 'polygon') return;
+      if (d.kind === 'point') {
+        if (d.pts[0].depth > near) return;
+        const dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
+        if (dist <= pointTolerance && (!point || dist < point.d)) point = { id: d.id, d: dist };
+        return;
+      }
+      let dist = Infinity;
+      for (let i = 1; i < d.pts.length; i++) if (d.pts[i - 1].depth <= near && d.pts[i].depth <= near) dist = Math.min(dist, segDistance(px, py, d.pts[i - 1], d.pts[i]));
+      if (dist <= curveTolerance && (!curve || dist < curve.d)) curve = { id: d.id, d: dist };
+    });
+    return { point: (point as { id: number } | null)?.id ?? null, curve: (curve as { id: number } | null)?.id ?? null };
   }
 
   /** Flat export of the current view as SVG: white background, dark ink, no glow. */

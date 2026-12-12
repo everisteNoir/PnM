@@ -270,6 +270,8 @@ export interface PnmEngine {
   add_offset(from: number, length: number, degrees: number): number;
   add_limiting_parallel(through: number, reference: number, index: number): number;
   add_common_perpendicular(first: number, second: number): number;
+  /** The plane position `[x, y]` of the globe point in a direction from its centre; empty at the south pole. */
+  globe_to_plane(x: number, y: number, z: number): number[];
   set_layer(id: number, layer: number): void;
   export_geogebra(): string;
   set_hidden(id: number, hidden: boolean): void;

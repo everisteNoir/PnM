@@ -121,6 +121,104 @@ fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
     }
 }
 
+/// The inside of a convex spherical polygon smaller than a hemisphere, as small flat triangles lying on the
+/// sphere: a fan from the middle of the corners, each triangle cut into `FILL_ROWS` rows. Nothing for a polygon
+/// whose corners do not all lie around one middle.
+fn fill_pieces(corners: &[Vec3]) -> Vec<Vec<Vec3>> {
+    const FILL_ROWS: usize = 6;
+    let sum = corners
+        .iter()
+        .fold(Vec3::new(0.0, 0.0, 0.0), |sum, c| sum.add(*c));
+    let Some(centre) = unit(sum) else {
+        return Vec::new();
+    };
+    if corners.len() < 3 || corners.iter().any(|c| c.dot(centre) < 0.05) {
+        return Vec::new();
+    }
+    let mut pieces = Vec::new();
+    for (i, a) in corners.iter().enumerate() {
+        let b = corners[(i + 1) % corners.len()];
+        // Row `r` of the triangle (centre, a, b) holds `r + 1` points between the two sides.
+        let at = |r: usize, k: usize| {
+            if r == 0 {
+                centre
+            } else {
+                slerp(
+                    centre,
+                    slerp(*a, b, k as f64 / r as f64),
+                    r as f64 / FILL_ROWS as f64,
+                )
+            }
+        };
+        for r in 0..FILL_ROWS {
+            for k in 0..=r {
+                pieces.push(vec![at(r, k), at(r + 1, k), at(r + 1, k + 1)]);
+                if k < r {
+                    pieces.push(vec![at(r, k), at(r + 1, k + 1), at(r, k + 1)]);
+                }
+            }
+        }
+    }
+    pieces
+}
+
+/// A measured value as the plane view writes it: four significant digits at most, no trailing zeros.
+fn measure_number(value: f64) -> String {
+    if !value.is_finite() {
+        return "undefined".into();
+    }
+    if value != 0.0 && (value.abs() >= 1e5 || value.abs() < 1e-3) {
+        return format!("{value:.3e}");
+    }
+    let decimals = if value == 0.0 {
+        0
+    } else {
+        (3 - value.abs().log10().floor() as i32).max(0) as usize
+    };
+    let text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        text
+    }
+}
+
+/// Most the spherical offset may reach, in radians, so a dimension line stays close to what it measures.
+const MAX_SPHERICAL_OFFSET: f64 = 0.6;
+
+/// The dimension line of the great arc between two points of the sphere: the small circle everywhere the
+/// same angle from the arc (the sphere's version of a parallel), with a short gauge line from each end up to
+/// it. `offset` is a distance on the plane at the middle of the arc, turned into an angle by the map's scale
+/// there. `None` for equal or antipodal points, which have no single arc between them.
+fn spherical_dimension(a: Vec3, b: Vec3, offset: f64) -> Option<crate::measure::Dimension> {
+    use crate::measure::{adaptive_line, lower_side, Dimension};
+    let normal = unit(a.cross(b))?;
+    let length = angle_between(a, b);
+    let on = |t: f64| rotated(a, normal, length * t);
+    let beside = |p: Vec3, side: f64| p.scale(side.cos()).add(normal.scale(side.sin()));
+    let middle = to_plane_cut(on(0.5));
+    let side = (2.0 * offset / (1.0 + middle.x * middle.x + middle.y * middle.y))
+        .min(MAX_SPHERICAL_OFFSET);
+    // Stand off towards the bottom of the screen.
+    let sign = if lower_side(middle, to_plane_cut(beside(on(0.5), side))) {
+        1.0
+    } else {
+        -1.0
+    };
+    let side = side * sign;
+    let line = adaptive_line(&|t| Some(to_plane_cut(beside(on(t), side))), 0.0, 1.0)?;
+    let foot = |t: f64| -> Vec<Vec2> {
+        (0..=4)
+            .map(|i| to_plane_cut(beside(on(t), side * 1.15 * f64::from(i) / 4.0)))
+            .collect()
+    };
+    Some(Dimension {
+        line,
+        feet: [foot(0.0), foot(1.0)],
+        middle: to_plane_cut(beside(on(0.5), side)),
+    })
+}
+
 fn angle_between(a: Vec3, b: Vec3) -> f64 {
     a.cross(b).length().atan2(a.dot(b))
 }
@@ -992,8 +1090,13 @@ impl Construction {
 
     /// Current value and label position of every measurement in a spherical document. Lengths and
     /// radii are angles in radians on the unit sphere and areas are in steradians; no dimension lines.
-    pub(crate) fn spherical_measurements(&self) -> Vec<crate::measure::Measurement> {
-        use crate::measure::{Measurement, Quantity};
+    pub(crate) fn spherical_measurements(
+        &self,
+        pixels_per_unit: f64,
+    ) -> Vec<crate::measure::Measurement> {
+        use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
+        let offset = DIMENSION_OFFSET_PX / pixels_per_unit.max(f64::MIN_POSITIVE);
+        let mut dimension = None;
         let positions = self.spherical_positions();
         let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
         let place = |v: Option<Vec3>| v.map(to_plane_cut);
@@ -1022,14 +1125,20 @@ impl Construction {
             let (value, anchor): (Option<f64>, Option<Vec2>) = match quantity {
                 Quantity::Distance => {
                     match (vec(&positions, &targets[0]), vec(&positions, &targets[1])) {
-                        (Some(a), Some(b)) => (Some(angle_between(a, b)), place(midway(a, b))),
+                        (Some(a), Some(b)) => {
+                            dimension = spherical_dimension(a, b, offset);
+                            (Some(angle_between(a, b)), place(midway(a, b)))
+                        }
                         _ => (None, None),
                     }
                 }
                 Quantity::Length => match (kind, &ring, &arc) {
                     (Some(ObjectKind::Segment { start, end }), _, _) => {
                         match (vec(&positions, start), vec(&positions, end)) {
-                            (Some(a), Some(b)) => (Some(angle_between(a, b)), place(midway(a, b))),
+                            (Some(a), Some(b)) => {
+                                dimension = spherical_dimension(a, b, offset);
+                                (Some(angle_between(a, b)), place(midway(a, b)))
+                            }
                             _ => (None, None),
                         }
                     }
@@ -1068,11 +1177,16 @@ impl Construction {
                 },
                 Quantity::Slope => (None, None),
             };
+            // The number is written on its dimension line when it has one.
+            let anchor = dimension
+                .as_ref()
+                .map(|d: &crate::measure::Dimension| d.middle)
+                .or(anchor);
             out.push(Measurement {
                 id: object.id,
                 value: value.filter(|v| !v.is_nan()),
                 anchor: anchor.unwrap_or(Vec2::ZERO),
-                dimension: None,
+                dimension: dimension.take(),
             });
         }
         out
@@ -1114,6 +1228,16 @@ impl Construction {
         } else {
             self.hyperbolic_project(curve, near)
         }
+    }
+
+    /// The plane position of the point of the unit sphere in direction `(x, y, z)`, for a click on the
+    /// globe; `None` for a zero vector or at the south pole, which no plane point reaches.
+    pub fn globe_direction_to_plane(x: f64, y: f64, z: f64) -> Option<(f64, f64)> {
+        let length = (x * x + y * y + z * z).sqrt();
+        if !length.is_finite() || length <= 0.0 {
+            return None;
+        }
+        to_plane(Vec3::new(x / length, y / length, z / length)).map(|p| (p.x, p.y))
     }
 
     /// The spherical document as 3D items on the unit sphere: a graticule, the points and the curves as
@@ -1210,8 +1334,73 @@ impl Construction {
                 item.opacity = opacity;
             }
             out.push(item);
+            if let ObjectKind::Polygon { vertices } = &object.kind {
+                if let Some(corners) = polygon_points(&positions, vertices) {
+                    for piece in fill_pieces(&corners) {
+                        let mut tile = Item {
+                            id: Some(object.id.0),
+                            label: None,
+                            hidden: false,
+                            color: object.style.as_ref().and_then(|s| s.color.clone()),
+                            opacity: 0.16,
+                            detail: 0,
+                            kind: crate::space::ItemKind::Polygon { ring: piece },
+                        };
+                        if let Some(opacity) = object.style.as_ref().and_then(|s| s.opacity) {
+                            tile.opacity = opacity * 0.5;
+                        }
+                        out.push(tile);
+                    }
+                }
+            }
         }
+        self.spherical_measure_items(&index, &mut out);
         out
+    }
+
+    /// The measurements of the document on the globe: each one's number, floating just off the sphere where the
+    /// plane view writes it, and its dimension line and gauge lines when it has them.
+    fn spherical_measure_items(&self, index: &Index, out: &mut Vec<crate::space::Item>) {
+        use crate::space::{Item, ItemKind};
+        let up = |p: Vec2| from_plane(p).map(|s| s.vector());
+        for m in self.spherical_measurements(100.0) {
+            let Some(object) = index.get(&m.id).filter(|o| !o.hidden) else {
+                continue;
+            };
+            let ObjectKind::Measure { quantity, .. } = &object.kind else {
+                continue;
+            };
+            let color = object.style.as_ref().and_then(|s| s.color.clone());
+            if let Some(dimension) = &m.dimension {
+                let runs: Vec<Vec<Vec3>> = std::iter::once(&dimension.line)
+                    .chain(dimension.feet.iter())
+                    .map(|run| run.iter().filter_map(|p| up(*p)).collect::<Vec<_>>())
+                    .filter(|run| run.len() > 1)
+                    .collect();
+                let mut line = Item::polyline(None, runs);
+                line.id = Some(m.id.0);
+                line.color = color.clone();
+                line.opacity = 0.7;
+                out.push(line);
+            }
+            let Some(at) = up(m.anchor) else { continue };
+            let text = format!(
+                "{} = {}",
+                quantity.symbol(),
+                m.value.map_or("undefined".into(), measure_number)
+            );
+            out.push(Item {
+                id: Some(m.id.0),
+                label: Some(text),
+                hidden: false,
+                color,
+                opacity: 1.0,
+                detail: 0,
+                kind: ItemKind::Label {
+                    position: Vec3::new(at.x * 1.05, at.y * 1.05, at.z * 1.05),
+                },
+            });
+        }
     }
 
     /// Adds the antipode of a point.
@@ -1572,6 +1761,129 @@ mod tests {
         assert!(c.positions()[&moved].distance(c.positions()[&y]) < 1e-9);
         // The globe lists the graticule plus every visible object.
         assert!(c.spherical_items().len() > 8);
+    }
+
+    #[test]
+    fn a_distance_on_the_sphere_has_a_dimension_line_standing_the_same_angle_off_the_arc() {
+        use crate::measure::Quantity::Distance;
+        let mut c = doc();
+        let a = c.add_point(at(0.2, 0.1)).unwrap();
+        let b = c.add_point(at(1.1, 0.4)).unwrap();
+        let d = c.add_measure(Distance, vec![a, b]).unwrap();
+        let m = c
+            .measurements(100.0)
+            .into_iter()
+            .find(|m| m.id == d)
+            .unwrap();
+        let dim = m
+            .dimension
+            .expect("a distance on the sphere has a dimension line");
+        // Every point of the line is the same angle from the great circle through the two points.
+        let (va, vb) = (
+            from_plane(c.positions()[&a]).unwrap().vector(),
+            from_plane(c.positions()[&b]).unwrap().vector(),
+        );
+        let n = unit(va.cross(vb)).unwrap();
+        let heights: Vec<f64> = dim
+            .line
+            .iter()
+            .map(|p| from_plane(*p).unwrap().vector().dot(n).asin())
+            .collect();
+        assert!(heights.iter().all(|h| (h - heights[0]).abs() < 1e-9) && heights[0].abs() > 1e-3);
+        // Gauge lines start on the two points, and the number sits on the line.
+        assert!(dim.feet[0][0].distance(c.positions()[&a]) < 1e-9);
+        assert!(dim.feet[1][0].distance(c.positions()[&b]) < 1e-9);
+        assert!(dim.line.iter().any(|p| p.distance(dim.middle) < 0.2));
+        assert_eq!(m.anchor, dim.middle);
+        // Antipodal points have no single arc between them, so no line (the value is still π).
+        let z = c.add_point(at(0.3, 0.3)).unwrap();
+        let far = c.add_antipode(z).unwrap();
+        let e = c.add_measure(Distance, vec![z, far]).unwrap();
+        let m = c
+            .measurements(100.0)
+            .into_iter()
+            .find(|m| m.id == e)
+            .unwrap();
+        assert!(m.dimension.is_none() && near(m.value.unwrap(), PI));
+    }
+
+    #[test]
+    fn the_globe_shows_each_measurement_with_its_dimension_line() {
+        use crate::space::ItemKind;
+        let mut c = doc();
+        let a = c.add_point(at(0.2, 0.1)).unwrap();
+        let b = c.add_point(at(1.1, 0.4)).unwrap();
+        let d = c
+            .add_measure(crate::measure::Quantity::Distance, vec![a, b])
+            .unwrap();
+        let items = c.spherical_items();
+        let label = items
+            .iter()
+            .find(|i| i.id == Some(d.0) && matches!(i.kind, ItemKind::Label { .. }))
+            .expect("a number floats over the globe");
+        assert!(label.label.as_deref().unwrap().starts_with("d = 0."));
+        let line = items
+            .iter()
+            .find(|i| i.id == Some(d.0) && matches!(i.kind, ItemKind::Polyline { .. }))
+            .expect("and so does its dimension line");
+        let ItemKind::Polyline { runs } = &line.kind else {
+            unreachable!()
+        };
+        assert_eq!(runs.len(), 3, "the line and two gauge lines");
+        assert!(runs
+            .iter()
+            .flatten()
+            .all(|p| (p.length() - 1.0).abs() < 1e-9));
+        assert_eq!(measure_number(3.1417), "3.142");
+        assert_eq!(measure_number(5.0), "5");
+        assert_eq!(measure_number(12.5664), "12.57");
+        c.set_hidden(d, true).unwrap();
+        assert!(!c.spherical_items().iter().any(|i| i.id == Some(d.0)));
+    }
+
+    #[test]
+    fn a_polygon_on_the_globe_is_filled_with_pieces_lying_on_the_sphere() {
+        use crate::space::ItemKind;
+        let mut c = doc();
+        let ids: Vec<_> = [(0.1, 0.0), (1.0, 0.0), (0.5, 0.9)]
+            .iter()
+            .map(|&(lon, lat)| c.add_point(at(lon, lat)).unwrap())
+            .collect();
+        let triangle = c.add_polygon(&ids).unwrap();
+        let tiles: Vec<_> = c
+            .spherical_items()
+            .into_iter()
+            .filter(|i| i.id == Some(triangle.0) && matches!(i.kind, ItemKind::Polygon { .. }))
+            .collect();
+        assert_eq!(tiles.len(), 3 * 36);
+        for tile in tiles {
+            let ItemKind::Polygon { ring } = tile.kind else {
+                unreachable!()
+            };
+            assert!(ring.iter().all(|p| (p.length() - 1.0).abs() < 1e-9));
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_globe_gives_the_plane_point_that_maps_back_to_it() {
+        // The equator point (1, 0, 0) is the plane point (1, 0); the north pole is the origin.
+        let (x, y) = Construction::globe_direction_to_plane(2.0, 0.0, 0.0).unwrap();
+        assert!((x - 1.0).abs() < 1e-12 && y.abs() < 1e-12);
+        let (x, y) = Construction::globe_direction_to_plane(0.0, 0.0, 3.0).unwrap();
+        assert!(x.abs() < 1e-12 && y.abs() < 1e-12);
+        // The round trip through the plane returns the same direction.
+        let v = (0.3_f64, -0.5_f64, 0.6_f64);
+        let n = (v.0 * v.0 + v.1 * v.1 + v.2 * v.2).sqrt();
+        let (px, py) = Construction::globe_direction_to_plane(v.0, v.1, v.2).unwrap();
+        let back = from_plane(Vec2::new(px, py)).unwrap().vector();
+        assert!(
+            (back.x - v.0 / n).abs() < 1e-12
+                && (back.y - v.1 / n).abs() < 1e-12
+                && (back.z - v.2 / n).abs() < 1e-12
+        );
+        // Nothing on the plane is the south pole, and a zero vector has no direction.
+        assert!(Construction::globe_direction_to_plane(0.0, 0.0, -1.0).is_none());
+        assert!(Construction::globe_direction_to_plane(0.0, 0.0, 0.0).is_none());
     }
 
     #[test]

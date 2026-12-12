@@ -657,6 +657,14 @@ impl PnmEngine {
         serde_json::to_string(&space).map_err(js_error)
     }
 
+    /// The plane position `[x, y]` of the globe point in direction `(x, y, z)`, or an empty array when
+    /// there is none (the south pole). A click on the globe is turned into a plane click with it.
+    pub fn globe_to_plane(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
+        Construction::globe_direction_to_plane(x, y, z)
+            .map(|(px, py)| vec![px, py])
+            .unwrap_or_default()
+    }
+
     /// Number of 3D items (imported plus live), without building JSON.
     pub fn space_item_count(&self) -> usize {
         self.construction.space.items.len()
