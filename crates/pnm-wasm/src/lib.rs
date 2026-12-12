@@ -210,7 +210,12 @@ impl PnmEngine {
             "euclidean" => Construction::new(),
             "hyperbolic" => Construction::new_hyperbolic(),
             "spherical" => Construction::new_spherical(),
-            "projective" => Construction::new_projective(),
+            "projective" => {
+                // The disk is the model the plane is shown in; the affine chart is the other view.
+                let mut fresh = Construction::new_projective();
+                fresh.set_projective_view(true).map_err(js_error)?;
+                fresh
+            }
             other => {
                 return Err(JsValue::from_str(&format!(
                     "{other} geometry is not supported yet"
@@ -232,6 +237,11 @@ impl PnmEngine {
         let curves = if self.construction.geometry.family == GeometryFamily::Spherical {
             self.construction
                 .spherical_curves(pixels_per_unit, tolerance_px)
+        } else if self.construction.geometry.family == GeometryFamily::Projective {
+            self.construction
+                .projective_disk_curves()
+                .into_iter()
+                .collect::<Vec<_>>()
         } else {
             self.construction
                 .hyperbolic_curves(pixels_per_unit, tolerance_px)
@@ -275,6 +285,9 @@ impl PnmEngine {
         let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
         if self.construction.geometry.family == GeometryFamily::Spherical {
             return Construction::spherical_preview(a, b, kind, pixels_per_unit, tolerance_px);
+        }
+        if self.construction.geometry.family == GeometryFamily::Projective {
+            return Construction::projective_disk_preview(a, b);
         }
         if kind == "ray" {
             return Construction::hyperbolic_ray_preview(a, b, pixels_per_unit, tolerance_px);
@@ -665,7 +678,7 @@ impl PnmEngine {
     /// there is none (the south pole). A click on the globe is turned into a plane click with it.
     pub fn globe_to_plane(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
         let found = if self.construction.geometry.family == GeometryFamily::Projective {
-            Construction::sphere_click_to_chart(x, y, z)
+            self.construction.sphere_click_to_plane(x, y, z)
         } else {
             Construction::globe_direction_to_plane(x, y, z)
         };
@@ -871,6 +884,14 @@ impl PnmEngine {
     ) -> Result<u32, JsValue> {
         let ids = |list: &[u32]| list.iter().map(|id| oid(*id)).collect::<Vec<_>>();
         self.create(|c| c.add_projective_image(oid(point), ids(from), ids(to)))
+    }
+
+    /// Projective only: draws the document as the unit disk (`true`, opposite rim points are one point) or in the
+    /// affine chart (`false`). The document is the same either way.
+    pub fn set_projective_view(&mut self, disk: bool) -> Result<(), JsValue> {
+        self.construction
+            .set_projective_view(disk)
+            .map_err(js_error)
     }
 
     /// Projective only: the polar line of a point with respect to a conic (its tangent when it is on the conic).

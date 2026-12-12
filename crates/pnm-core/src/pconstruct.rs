@@ -19,9 +19,10 @@
 //! of two points at infinity) exists and can be intersected, but has no chart image and is not drawn.
 
 use crate::conic::Conic;
-use crate::geometry::GeometryFamily;
+use crate::geometry::{GeometryFamily, GeometryModel};
 use crate::measure::{Measurement, DIMENSION_OFFSET_PX};
 use crate::projective::{HConic, HLine, HPoint, Matrix3};
+use crate::RELATIVE_TOLERANCE;
 use crate::{
     Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, StraightGeometry, Vec2,
 };
@@ -47,9 +48,76 @@ struct Solution {
     conics: HashMap<ObjectId, HConic>,
 }
 
+/// How many samples a conic of the disk view is drawn with.
+const DISK_CONIC_STEPS: usize = 480;
+
+/// How many steps an arc of the disk view is drawn with.
+const DISK_STEPS: usize = 160;
+
 /// How far from the centre of the chart a click on the sphere model may land: a click closer to the equator than
 /// this would be a point too far out to place (the equator itself is the line at infinity).
 const SPHERE_CLICK_REACH: f64 = 1.0e3;
+
+/// The projective plane as the unit disk: a point is the upper-hemisphere one of its two opposite sphere
+/// points, seen by stereographic projection from the south pole (the origin is the north pole, the unit
+/// circle is the equator, which is the line at infinity). A line is then an arc of a circle through two
+/// opposite points of the rim, and a point on the rim is drawn at both of its opposite places.
+fn disk_of_sphere(v: [f64; 3]) -> Vec2 {
+    Vec2::new(v[0] / (1.0 + v[2]), v[1] / (1.0 + v[2]))
+}
+
+/// The sphere direction of the stereographic plane position `p` (see [`disk_of_sphere`]); outside the unit
+/// circle it is in the lower hemisphere, the same projective point as the one inside that is opposite to it.
+fn sphere_of_plane(p: Vec2) -> [f64; 3] {
+    let r2 = p.x * p.x + p.y * p.y;
+    [
+        2.0 * p.x / (1.0 + r2),
+        2.0 * p.y / (1.0 + r2),
+        (1.0 - r2) / (1.0 + r2),
+    ]
+}
+
+/// A point of the disk picture of a homogeneous point: its upper-hemisphere sphere point, projected.
+fn disk_of_point(p: HPoint) -> Vec2 {
+    let [x, y, z] = p.coords();
+    disk_of_sphere(if z < 0.0 { [-x, -y, -z] } else { [x, y, z] })
+}
+
+/// The disk picture of the part of the line with normal `n` that is in the upper hemisphere: an arc from one
+/// point of the rim to the opposite one. The line at infinity is the rim itself, all the way round.
+fn disk_arc(line: HLine, steps: usize) -> Vec<Vec2> {
+    let n = line.coords();
+    if line.is_at_infinity() {
+        return (0..=steps)
+            .map(|i| {
+                let t = std::f64::consts::TAU * i as f64 / steps as f64;
+                Vec2::new(t.cos(), t.sin())
+            })
+            .collect();
+    }
+    let h = n[0].hypot(n[1]);
+    // `a` runs along the equator in the plane of the circle, `k` climbs from it.
+    let a = [n[1] / h, -n[0] / h, 0.0];
+    let mut k = [
+        n[1] * a[2] - n[2] * a[1],
+        n[2] * a[0] - n[0] * a[2],
+        n[0] * a[1] - n[1] * a[0],
+    ];
+    if k[2] < 0.0 {
+        k = [-k[0], -k[1], -k[2]];
+    }
+    (0..=steps)
+        .map(|i| {
+            let t = std::f64::consts::PI * i as f64 / steps as f64;
+            let (c, s) = (t.cos(), t.sin());
+            disk_of_sphere([
+                c * a[0] + s * k[0],
+                c * a[1] + s * k[1],
+                c * a[2] + s * k[2],
+            ])
+        })
+        .collect()
+}
 
 /// Where the line `a x + b y + c z = 0` runs in the chart; none for the line at infinity.
 fn frame_of_line(line: HLine) -> Option<Frame> {
@@ -283,6 +351,94 @@ impl Construction {
     }
 
     /// An empty projective document: the real projective plane, shown in an affine chart.
+    /// Whether the document is shown as the projective disk instead of the affine chart.
+    pub(crate) fn projective_disk(&self) -> bool {
+        self.is_projective() && self.geometry.model == GeometryModel::ProjectiveDisk
+    }
+
+    /// Chooses how a projective document is drawn and how positions given to it are read: in the affine chart,
+    /// or as the unit disk with opposite rim points the same point. The document itself does not change.
+    pub fn set_projective_view(&mut self, disk: bool) -> Result<(), GeometryError> {
+        self.expect_projective()?;
+        self.geometry.model = if disk {
+            GeometryModel::ProjectiveDisk
+        } else {
+            GeometryModel::ProjectiveHomogeneous
+        };
+        Ok(())
+    }
+
+    /// The chart position of the point drawn at `p` in the disk; none when it is at infinity or so near the rim
+    /// that its chart position is out of reach (a free point is a point of the chart).
+    pub(crate) fn chart_from_disk(&self, p: Vec2) -> Option<Vec2> {
+        let r2 = p.x * p.x + p.y * p.y;
+        let scale = 1.0 - r2;
+        if !r2.is_finite() || scale.abs() * SPHERE_CLICK_REACH < 1.0 + r2 {
+            return None;
+        }
+        Some(Vec2::new(2.0 * p.x / scale, 2.0 * p.y / scale))
+    }
+
+    /// The disk picture of the chart position `p`.
+    fn disk_of_chart(p: Vec2) -> Option<Vec2> {
+        HPoint::from_affine(p).ok().map(disk_of_point)
+    }
+
+    /// Where a click on the sphere model, in direction `(x, y, z)`, puts a point: the chart position, or in the
+    /// disk view the disk position (which is what the plane view hands to the engine in that view).
+    pub fn sphere_click_to_plane(&self, x: f64, y: f64, z: f64) -> Option<(f64, f64)> {
+        if self.projective_disk() {
+            let length = (x * x + y * y + z * z).sqrt();
+            if !length.is_finite() || length <= 0.0 {
+                return None;
+            }
+            let up = if z < 0.0 { -1.0 } else { 1.0 };
+            let p = disk_of_sphere([up * x / length, up * y / length, up * z / length]);
+            return Some((p.x, p.y));
+        }
+        Self::sphere_click_to_chart(x, y, z)
+    }
+
+    /// The arc of the disk picture through two plane positions of the disk (for the rubber band of a line
+    /// being drawn); empty when they are the same point.
+    pub fn projective_disk_preview(a: Vec2, b: Vec2) -> Vec<f64> {
+        let (u, v) = (sphere_of_plane(a), sphere_of_plane(b));
+        let cross = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let length = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        if !length.is_finite() || length <= RELATIVE_TOLERANCE {
+            return Vec::new();
+        }
+        match HLine::new(cross[0] / length, cross[1] / length, cross[2] / length) {
+            Ok(line) => disk_arc(line, DISK_STEPS)
+                .into_iter()
+                .flat_map(|p| [p.x, p.y])
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The lines of a projective document in the disk view, each as the arc it is drawn as.
+    pub fn projective_disk_curves(&self) -> BTreeMap<ObjectId, Vec<f64>> {
+        if !self.projective_disk() {
+            return BTreeMap::new();
+        }
+        Solution::solve(self)
+            .lines
+            .into_iter()
+            .map(|(id, line)| {
+                let run = disk_arc(line, DISK_STEPS)
+                    .into_iter()
+                    .flat_map(|p| [p.x, p.y])
+                    .collect();
+                (id, run)
+            })
+            .collect()
+    }
+
     pub fn new_projective() -> Self {
         let mut c = Self::new();
         c.geometry = crate::geometry::GeometryConfig::new(GeometryFamily::Projective);
@@ -330,15 +486,20 @@ impl Construction {
 
     /// The chart position of every defined point (see the module notes for points at infinity), in ID order.
     pub(crate) fn projective_positions(&self) -> HashMap<ObjectId, Vec2> {
+        let disk = self.projective_disk();
         Solution::solve(self)
             .points
             .into_iter()
-            .map(|(id, p)| (id, display(p)))
+            .map(|(id, p)| (id, if disk { disk_of_point(p) } else { display(p) }))
             .collect()
     }
 
     /// Every line that has a chart image, as the straight object it is drawn as.
     pub(crate) fn projective_straights(&self) -> BTreeMap<ObjectId, StraightGeometry> {
+        if self.projective_disk() {
+            // In the disk a line is an arc, handed over as a polyline (see `projective_disk_curves`).
+            return BTreeMap::new();
+        }
         Solution::solve(self)
             .frames
             .into_iter()
@@ -358,10 +519,31 @@ impl Construction {
 
     /// The conics of the document as the chart curves they are drawn as (a hyperbola has both its branches).
     pub(crate) fn projective_conics(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
+        let disk = self.projective_disk();
         Solution::solve(self)
             .conics
             .into_iter()
-            .filter_map(|(id, conic)| Some((id, chart_conic(conic)?.samples())))
+            .filter_map(|(id, conic)| {
+                let chart = chart_conic(conic)?;
+                if !disk {
+                    return Some((id, chart.samples()));
+                }
+                // One nappe of the cone is the whole conic; each sample is drawn at its upper-hemisphere
+                // place, and the run is cut where the curve crosses the equator and comes back on the opposite
+                // side of the rim.
+                let curve = conic.on_sphere(DISK_CONIC_STEPS)?;
+                let mut run = Vec::with_capacity(curve.len() + 2);
+                let mut was_up: Option<bool> = None;
+                for p in curve.iter().chain(curve.first()) {
+                    let up = p[2] >= 0.0;
+                    if was_up.is_some_and(|before| before != up) {
+                        run.push(Vec2::new(f64::NAN, f64::NAN));
+                    }
+                    was_up = Some(up);
+                    run.push(disk_of_sphere(if up { *p } else { [-p[0], -p[1], -p[2]] }));
+                }
+                Some((id, run))
+            })
             .collect()
     }
 
@@ -441,9 +623,13 @@ impl Construction {
                     .flatten()
                     .filter_map(|p| p.to_affine())
                     .collect();
-                let anchor = finite.iter().fold(Vec2::ZERO, |sum, p| sum + *p)
-                    * (1.0 / finite.len().max(1) as f64)
-                    + lift;
+                let centre = finite.iter().fold(Vec2::ZERO, |sum, p| sum + *p)
+                    * (1.0 / finite.len().max(1) as f64);
+                let anchor = if self.projective_disk() {
+                    Self::disk_of_chart(centre).unwrap_or(Vec2::ZERO)
+                } else {
+                    centre
+                } + lift;
                 Some(Measurement {
                     id: object.id,
                     value: value.filter(|v| v.is_finite()),
@@ -1047,5 +1233,131 @@ mod tests {
         assert!(euclid.add_conic_polar(a, conic).is_err());
         assert!(euclid.add_conic_pole(line, conic).is_err());
         assert!(!euclid.kind_supported(&ObjectKind::ConicPolar { point: a, conic }));
+    }
+
+    fn disk_doc() -> Construction {
+        let mut c = doc();
+        c.set_projective_view(true).unwrap();
+        c
+    }
+
+    #[test]
+    fn the_disk_view_reads_and_reports_positions_as_the_disk_shows_them() {
+        let mut c = disk_doc();
+        let p = c.add_point(Vec2::new(0.3, -0.4)).unwrap();
+        assert!((c.positions()[&p] - Vec2::new(0.3, -0.4)).length() < 1e-12);
+        // The same point in the chart view is the point at chart position 2p / (1 - |p|²).
+        c.set_projective_view(false).unwrap();
+        let k = 2.0 / (1.0 - 0.25);
+        assert!((c.positions()[&p] - Vec2::new(0.3 * k, -0.4 * k)).length() < 1e-9);
+        c.set_projective_view(true).unwrap();
+        // Dragging works in the disk's own coordinates.
+        c.move_point(p, Vec2::new(-0.5, 0.1)).unwrap();
+        assert!((c.positions()[&p] - Vec2::new(-0.5, 0.1)).length() < 1e-9);
+        // The rim is the line at infinity: no free point is placed there.
+        assert!(c.add_point(Vec2::new(1.0, 0.0)).is_err());
+    }
+
+    #[test]
+    fn a_position_outside_the_disk_is_the_point_opposite_to_the_one_inside() {
+        let mut c = disk_doc();
+        let outside = Vec2::new(2.0, 1.0);
+        let inside = outside * (-1.0 / (outside.x * outside.x + outside.y * outside.y));
+        let (a, b) = (c.add_point(outside).unwrap(), c.add_point(inside).unwrap());
+        c.set_projective_view(false).unwrap();
+        assert!((c.positions()[&a] - c.positions()[&b]).length() < 1e-9);
+        // Whichever side it was given from, a point is shown inside the disk.
+        c.set_projective_view(true).unwrap();
+        assert!(c.positions()[&a].length() < 1.0 && c.positions()[&b].length() < 1.0);
+        assert!((c.positions()[&a] - inside).length() < 1e-9);
+    }
+
+    #[test]
+    fn a_line_is_an_arc_between_opposite_points_of_the_rim_through_its_points() {
+        let mut c = disk_doc();
+        let (a, b) = (
+            c.add_point(Vec2::new(-0.3, 0.1)).unwrap(),
+            c.add_point(Vec2::new(0.4, 0.3)).unwrap(),
+        );
+        let line = c.add_line(a, b).unwrap();
+        let run = &c.projective_disk_curves()[&line];
+        let points: Vec<Vec2> = run.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
+        let (first, last) = (points[0], points[points.len() - 1]);
+        assert!((first.length() - 1.0).abs() < 1e-9 && (last.length() - 1.0).abs() < 1e-9);
+        assert!((first + last).length() < 1e-9, "the ends are opposite");
+        assert!(points.iter().all(|p| p.length() <= 1.0 + 1e-9));
+        let positions = c.positions();
+        for id in [a, b] {
+            let near = points
+                .iter()
+                .map(|p| (*p - positions[&id]).length())
+                .fold(f64::INFINITY, f64::min);
+            assert!(near < 0.02, "{near}");
+        }
+        // No straight line is handed over in this view.
+        assert!(c.straight_geometries().is_empty());
+    }
+
+    #[test]
+    fn parallel_lines_meet_on_the_rim_and_the_line_at_infinity_is_the_rim() {
+        let mut c = disk_doc();
+        let ids: Vec<ObjectId> = [(-0.6, 0.0), (0.2, 0.0), (-0.6, 0.3), (0.2, 0.3)]
+            .iter()
+            .map(|(x, y)| c.add_point(Vec2::new(*x, *y)).unwrap())
+            .collect();
+        // Chart-parallel lines are not parallel in the disk, so build two lines with one point at infinity.
+        let l1 = c.add_line(ids[0], ids[1]).unwrap();
+        let at_infinity = c.add_point_at_infinity(l1).unwrap();
+        let l2 = c.add_line(ids[2], at_infinity).unwrap();
+        let meet = c.add_intersection(l1, l2, 0).unwrap();
+        assert!((c.positions()[&meet].length() - 1.0).abs() < 1e-9);
+        let l3 = c.add_line(ids[0], ids[3]).unwrap();
+        let other = c.add_point_at_infinity(l3).unwrap();
+        let rim = c.add_line(at_infinity, other);
+        // The join of two points at infinity is the line at infinity, drawn round the whole rim.
+        let rim = rim.unwrap();
+        let run = &c.projective_disk_curves()[&rim];
+        assert!(run.chunks(2).all(|p| (p[0].hypot(p[1]) - 1.0).abs() < 1e-9));
+    }
+
+    #[test]
+    fn a_conic_is_drawn_inside_the_disk_and_a_view_switch_changes_nothing_else() {
+        let mut c = disk_doc();
+        let points: Vec<ObjectId> = [(0.6, 0.0), (0.0, 0.5), (-0.6, 0.0), (0.0, -0.5), (0.4, 0.3)]
+            .iter()
+            .map(|(x, y)| c.add_point(Vec2::new(*x, *y)).unwrap())
+            .collect();
+        let conic = c.add_conic_through(&points).unwrap();
+        let run = c.conic_geometries()[&conic].clone();
+        assert!(run
+            .iter()
+            .filter(|p| p.x.is_finite())
+            .all(|p| p.length() <= 1.0 + 1e-9));
+        assert!(run.len() > 100);
+        let before = c.objects.clone();
+        c.set_projective_view(false).unwrap();
+        assert_eq!(c.objects, before);
+        let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(back, c);
+        // The disk view is saved with the document and read back.
+        c.set_projective_view(true).unwrap();
+        let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert!(back.projective_disk());
+        assert!(Construction::new().set_projective_view(true).is_err());
+    }
+
+    #[test]
+    fn a_click_on_the_sphere_model_follows_the_view() {
+        let c = doc();
+        let (x, y) = c.sphere_click_to_plane(0.0, 0.6, 0.8).unwrap();
+        assert!(x.abs() < 1e-12 && (y - 0.75).abs() < 1e-12, "{x} {y}");
+        let d = disk_doc();
+        // z = 0.8 and y = 0.6 are at (0, 0.6 / 1.8) in the disk; the opposite point is the same one.
+        for sign in [1.0, -1.0] {
+            let (x, y) = d
+                .sphere_click_to_plane(0.0, 0.6 * sign, 0.8 * sign)
+                .unwrap();
+            assert!(x.abs() < 1e-12 && (y - 0.6 / 1.8).abs() < 1e-12, "{x} {y}");
+        }
     }
 }

@@ -1237,6 +1237,13 @@ impl Construction {
         if !near.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
         }
+        // In the projective disk the position comes in as drawn there; the curve is projected in the chart.
+        let near = if self.projective_disk() {
+            self.chart_from_disk(near)
+                .ok_or(GeometryError::InvalidCoordinate)?
+        } else {
+            near
+        };
         let parameter = if self.is_curved() {
             self.curved_project(curve, near)
         } else {

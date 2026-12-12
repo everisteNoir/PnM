@@ -31,6 +31,10 @@ pub enum GeometryModel {
     PoincareDisk,
     Sphere,
     ProjectiveHomogeneous,
+    /// The projective plane as the unit disk with opposite boundary points the same point: the upper hemisphere
+    /// seen by stereographic projection (see `pconstruct`). The same document as the affine chart, drawn
+    /// differently.
+    ProjectiveDisk,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -83,7 +87,9 @@ impl GeometryConfig {
 
     /// Rejects a family combined with a model that cannot represent it.
     pub fn validate(&self) -> Result<(), GeometryError> {
-        if self.model == self.family.default_model() {
+        let projective_view = self.family == GeometryFamily::Projective
+            && self.model == GeometryModel::ProjectiveDisk;
+        if self.model == self.family.default_model() || projective_view {
             Ok(())
         } else {
             Err(GeometryError::InvalidProject(format!(
@@ -129,5 +135,16 @@ mod tests {
             model: GeometryModel::PoincareDisk,
         };
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn the_projective_disk_is_a_view_of_the_projective_family_only() {
+        let disk = |family| GeometryConfig {
+            family,
+            model: GeometryModel::ProjectiveDisk,
+        };
+        assert!(disk(GeometryFamily::Projective).validate().is_ok());
+        assert!(disk(GeometryFamily::Spherical).validate().is_err());
+        assert!(disk(GeometryFamily::Euclidean).validate().is_err());
     }
 }

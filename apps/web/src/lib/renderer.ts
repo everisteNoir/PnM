@@ -22,6 +22,13 @@ export function setMeasurements(values: Map<number, MeasureValue>): void { measu
 /** Whether the polylines are those of a spherical document: the unit circle is the equator, not a boundary at infinity. */
 let sphericalView = false;
 export function setSphericalView(on: boolean): void { sphericalView = on; }
+/** The projective plane drawn as a disk: its rim is the line at infinity and opposite rim points are one point, so a point on it is drawn twice. */
+let projectiveDisk = false;
+export function setProjectiveDisk(on: boolean): void { projectiveDisk = on; }
+/** Where the same projective point is drawn a second time (the opposite place on the rim); null for a point inside the disk. */
+function rimTwin(position: Vec2): Vec2 | null {
+  return projectiveDisk && Math.hypot(position.x, position.y) > 1 - 1e-9 ? { x: -position.x, y: -position.y } : null;
+}
 let hyperbolicShapes: Map<number, Float64Array> | null = null;
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
 /** Decodes the engine's flat `[id, count, x, y, ...]` list. */
@@ -195,11 +202,14 @@ export function hitTestPoint(
     if (!isPointObject(object) || object.hidden) continue;
     const position = positions.get(object.id);
     if (!position) continue;
-    const p = screenPoint(position, width, height, view);
-    const distance = Math.hypot(x - p.x, y - p.y);
-    if (distance < nearestDistance) {
-      nearestDistance = distance;
-      nearest = object.id;
+    const twin = rimTwin(position);
+    for (const spot of twin ? [position, twin] : [position]) {
+      const p = screenPoint(spot, width, height, view);
+      const distance = Math.hypot(x - p.x, y - p.y);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = object.id;
+      }
     }
   }
   return nearest;
@@ -470,11 +480,27 @@ export function drawConstruction(
     // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin. On the sphere the same circle is the equator, a guide only, and nothing is outside it.
     context.beginPath();
     context.arc(cx, cy, scale, 0, Math.PI * 2);
-    if (sphericalView) context.setLineDash([5, 6]);
-    else { context.fillStyle = `rgba(${WHITE},.028)`; context.fill(); }
-    context.lineWidth = 1.2;
-    context.strokeStyle = `rgba(${WHITE},${sphericalView ? .22 : .38})`;
-    context.stroke();
+    if (projectiveDisk) {
+      // The projective plane: the rim is the line at infinity, in amber like the equator of its sphere model.
+      context.fillStyle = `rgba(${WHITE},.02)`;
+      context.fill();
+      context.lineWidth = 1.6;
+      context.strokeStyle = 'rgba(217,164,65,.62)';
+      context.stroke();
+      if (cy - scale > 22) {
+        context.fillStyle = 'rgba(217,164,65,.7)';
+        context.font = '11px system-ui, sans-serif';
+        context.textAlign = 'center';
+        context.fillText('line at infinity · opposite points are one', cx, cy - scale - 9);
+        context.textAlign = 'start';
+      }
+    } else {
+      if (sphericalView) context.setLineDash([5, 6]);
+      else { context.fillStyle = `rgba(${WHITE},.028)`; context.fill(); }
+      context.lineWidth = 1.2;
+      context.strokeStyle = `rgba(${WHITE},${sphericalView ? .22 : .38})`;
+      context.stroke();
+    }
     context.setLineDash([]);
   }
 
@@ -887,6 +913,24 @@ function drawPoint(
 ): void {
   const position = pointPositions.get(object.id);
   if (!position) return; // A derived point with no current solution is not drawn.
+  drawPointAt(context, position, object, width, height, emphasised, view, margin, alpha, pulse);
+  // On the rim of the projective disk the point is also at the opposite place: the same point, drawn again with the same effects.
+  const twin = rimTwin(position);
+  if (twin) drawPointAt(context, twin, object, width, height, emphasised, view, margin, alpha, pulse);
+}
+
+function drawPointAt(
+  context: CanvasRenderingContext2D,
+  position: Vec2,
+  object: GeometryObject,
+  width: number,
+  height: number,
+  emphasised: boolean,
+  view: CanvasView,
+  margin: number,
+  alpha: number,
+  pulse: number,
+): void {
   const p = screenPoint(position, width, height, view);
   if (p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin) return; // off-screen
   const derived = object.kind.type !== 'point';

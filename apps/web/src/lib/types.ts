@@ -277,6 +277,8 @@ export interface PnmEngine {
   add_harmonic_conjugate(a: number, b: number, c: number): number;
   add_conic_polar(point: number, conic: number): number;
   add_conic_pole(line: number, conic: number): number;
+  /** Projective only: show the document as the unit disk (true) or in its affine chart (false). */
+  set_projective_view(disk: boolean): void;
   /** Projective only: the image of a point under the projectivity taking four points to four others. */
   add_projective_image(point: number, from: number[] | Uint32Array, to: number[] | Uint32Array): number;
   /** Spherical only: turns the whole sphere so that the point is at the centre. */

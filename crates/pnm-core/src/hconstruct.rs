@@ -596,6 +596,9 @@ impl Construction {
     /// cannot go there. In the disk a point must be inside it or on its boundary circle; the
     /// boundary is at infinity, and a point there is made exactly unit.
     pub(crate) fn admit_position(&self, position: Vec2) -> Option<Vec2> {
+        if self.projective_disk() {
+            return self.chart_from_disk(position);
+        }
         if !self.is_hyperbolic() {
             return Some(position);
         }
