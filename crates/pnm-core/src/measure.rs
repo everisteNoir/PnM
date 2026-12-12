@@ -30,6 +30,8 @@ pub enum Quantity {
     Radius,
     /// Slope `dy/dx` of a straight object.
     Slope,
+    /// Projective only: the cross-ratio `(A, B; C, D)` of four collinear points.
+    CrossRatio,
 }
 
 impl Quantity {
@@ -42,6 +44,7 @@ impl Quantity {
             Self::Area => "A",
             Self::Radius => "r",
             Self::Slope => "m",
+            Self::CrossRatio => "λ",
         }
     }
 
@@ -53,6 +56,7 @@ impl Quantity {
             "area" => Self::Area,
             "radius" => Self::Radius,
             "slope" => Self::Slope,
+            "cross_ratio" => Self::CrossRatio,
             _ => return None,
         })
     }
@@ -60,13 +64,14 @@ impl Quantity {
     /// Whether this quantity means something in a geometry family.
     pub fn supported_in(self, family: GeometryFamily) -> bool {
         match family {
-            GeometryFamily::Euclidean => true,
+            GeometryFamily::Euclidean => self != Self::CrossRatio,
             // Everything but a slope: a length to a point on the boundary circle is infinite, and so is
             // the perimeter of a polygon with a vertex there.
-            GeometryFamily::Hyperbolic => self != Self::Slope,
+            GeometryFamily::Hyperbolic => !matches!(self, Self::Slope | Self::CrossRatio),
             // Angles in radians on the unit sphere; no slope.
-            GeometryFamily::Spherical => self != Self::Slope,
-            GeometryFamily::Projective => false,
+            GeometryFamily::Spherical => !matches!(self, Self::Slope | Self::CrossRatio),
+            // Incidence only: distances, angles and areas need a metric; the cross-ratio does not.
+            GeometryFamily::Projective => self == Self::CrossRatio,
         }
     }
 }
@@ -288,7 +293,28 @@ impl Construction {
         targets: Vec<ObjectId>,
     ) -> Result<ObjectId, GeometryError> {
         self.check_measure(quantity, &targets)?;
-        self.push_object(ObjectKind::Measure { quantity, targets })
+        let id = self.push_object(ObjectKind::Measure {
+            quantity,
+            targets: targets.clone(),
+        })?;
+        // A cross-ratio of points that are not on one line means nothing; points may leave the line later
+        // (the label then reads "undefined"), but one is not made that way.
+        if quantity == Quantity::CrossRatio
+            && self
+                .measurements(1.0)
+                .iter()
+                .find(|m| m.id == id)
+                .and_then(|m| m.value)
+                .is_none()
+        {
+            self.objects.pop();
+            self.next_id -= 1;
+            return Err(GeometryError::InvalidProject(
+                "the four points must lie on one line, with the third different from the second and the fourth from the first"
+                    .into(),
+            ));
+        }
+        Ok(id)
     }
 
     /// Whether `targets` suit `quantity` in this document's geometry (used on creation and on load).
@@ -307,7 +333,11 @@ impl Construction {
                 .map(|o| &o.kind)
                 .ok_or(GeometryError::UnknownObject(id))
         };
-        let wanted = if quantity == Quantity::Distance { 2 } else { 1 };
+        let wanted = match quantity {
+            Quantity::Distance => 2,
+            Quantity::CrossRatio => 4,
+            _ => 1,
+        };
         if targets.len() != wanted {
             return Err(GeometryError::InvalidProject(format!(
                 "this measurement needs {wanted} object{}",
@@ -322,6 +352,18 @@ impl Construction {
                     return Err(GeometryError::IdenticalPoints);
                 }
                 first.is_point() && second.is_point()
+            }
+            Quantity::CrossRatio => {
+                let mut seen = Vec::new();
+                for id in targets {
+                    if seen.contains(id) {
+                        return Err(GeometryError::IdenticalPoints);
+                    }
+                    seen.push(*id);
+                }
+                targets
+                    .iter()
+                    .all(|id| kind_of(*id).is_ok_and(ObjectKind::is_point))
             }
             Quantity::Length => {
                 matches!(
@@ -387,6 +429,9 @@ impl Construction {
             .any(|o| matches!(o.kind, ObjectKind::Measure { .. }))
         {
             return Vec::new();
+        }
+        if self.is_projective() {
+            return self.projective_measurements(pixels_per_unit);
         }
         if self.is_spherical() {
             return self.spherical_measurements(pixels_per_unit);
@@ -549,6 +594,8 @@ impl Construction {
                         Some(s.origin + s.direction * 0.5),
                     )
                 }),
+                // Only a projective document has cross-ratios, and it measures them itself.
+                Quantity::CrossRatio => (None, None),
             };
             let ends = match (quantity, kind) {
                 (Quantity::Distance, _) => Some((targets[0], targets[1])),

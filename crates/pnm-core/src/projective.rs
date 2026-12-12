@@ -32,6 +32,8 @@ pub enum ProjectiveError {
     Coincident,
     /// The matrix is singular or too close to singular to be a projective transformation.
     SingularMatrix,
+    /// Points that must lie on one line do not.
+    NotCollinear,
 }
 
 impl fmt::Display for ProjectiveError {
@@ -41,6 +43,7 @@ impl fmt::Display for ProjectiveError {
             Self::ZeroVector => write!(f, "(0, 0, 0) is not a projective point or line"),
             Self::Coincident => write!(f, "the two objects coincide"),
             Self::SingularMatrix => write!(f, "the matrix is singular or nearly singular"),
+            Self::NotCollinear => write!(f, "the points are not on one line"),
         }
     }
 }
@@ -154,6 +157,53 @@ impl HPoint {
     pub fn join(self, other: Self) -> Result<HLine, ProjectiveError> {
         cross_canonical(self.0, other.0).map(HLine)
     }
+
+    /// `(α, β)` with `c = α·self + β·b` for the canonical triples, when `self`, `b` and `c` are
+    /// collinear and `self` and `b` differ. The pair depends on the chosen scales of the triples,
+    /// but ratios of these pairs do not.
+    fn coordinates_of(self, b: Self, c: Self) -> Result<(f64, f64), ProjectiveError> {
+        let normal = cross(self.0, b.0);
+        let n2 = dot(normal, normal);
+        if n2.sqrt() <= RELATIVE_TOLERANCE {
+            return Err(ProjectiveError::Coincident);
+        }
+        // `c` is a unit vector, so this is the sine of its angle to the plane of the other two.
+        if dot(c.0, normal).abs() > RELATIVE_TOLERANCE * n2.sqrt() {
+            return Err(ProjectiveError::NotCollinear);
+        }
+        Ok((
+            dot(cross(c.0, b.0), normal) / n2,
+            dot(cross(self.0, c.0), normal) / n2,
+        ))
+    }
+
+    /// The harmonic conjugate of `c` with respect to `self` and `b`: the point `d` on their line
+    /// with cross-ratio `(self, b; c, d) = -1`. It is the point at infinity when `c` is the midpoint.
+    pub fn harmonic_conjugate(self, b: Self, c: Self) -> Result<Self, ProjectiveError> {
+        let (alpha, beta) = self.coordinates_of(b, c)?;
+        canonical(
+            [
+                alpha * self.0[0] - beta * b.0[0],
+                alpha * self.0[1] - beta * b.0[1],
+                alpha * self.0[2] - beta * b.0[2],
+            ],
+            false,
+        )
+        .map(Self)
+    }
+
+    /// The cross-ratio `(self, b; c, d) = (AC · BD) / (BC · AD)` of four collinear points. It is
+    /// undefined (an error) when it would be infinite, that is when `c = b` or `d = self`.
+    pub fn cross_ratio(self, b: Self, c: Self, d: Self) -> Result<f64, ProjectiveError> {
+        let (alpha, beta) = self.coordinates_of(b, c)?;
+        let (gamma, delta) = self.coordinates_of(b, d)?;
+        let denominator = alpha * delta;
+        // The pairs are components of unit vectors, so this is a test against zero at a scale of one.
+        if denominator.abs() <= RELATIVE_TOLERANCE {
+            return Err(ProjectiveError::Coincident);
+        }
+        Ok(beta * gamma / denominator)
+    }
 }
 
 impl HLine {
@@ -240,6 +290,30 @@ impl Matrix3 {
             }
         }
         out
+    }
+
+    /// The transformation that takes the unit points `(1:0:0)`, `(0:1:0)`, `(0:0:1)` and `(1:1:1)`
+    /// to four points no three of which are collinear.
+    fn from_standard_frame(points: [HPoint; 4]) -> Result<Self, ProjectiveError> {
+        let [a, b, c, d] = points.map(HPoint::coords);
+        let determinant = dot(a, cross(b, c));
+        if determinant.abs() <= RELATIVE_TOLERANCE {
+            return Err(ProjectiveError::SingularMatrix);
+        }
+        // Cramer's rule for d = l0·a + l1·b + l2·c.
+        let l0 = dot(d, cross(b, c)) / determinant;
+        let l1 = dot(a, cross(d, c)) / determinant;
+        let l2 = dot(a, cross(b, d)) / determinant;
+        Self::new([
+            [l0 * a[0], l1 * b[0], l2 * c[0]],
+            [l0 * a[1], l1 * b[1], l2 * c[1]],
+            [l0 * a[2], l1 * b[2], l2 * c[2]],
+        ])
+    }
+
+    /// The one transformation that takes four points (no three collinear) to four others, in order.
+    pub fn taking(from: [HPoint; 4], to: [HPoint; 4]) -> Result<Self, ProjectiveError> {
+        Self::from_standard_frame(to)?.then_after(Self::from_standard_frame(from)?.inverse()?)
     }
 
     /// The inverse transformation (the adjugate, which is the inverse up to scale).
@@ -443,6 +517,130 @@ mod tests {
         );
         // A huge but well-conditioned matrix is fine (scale does not matter).
         assert!(Matrix3::new([[1e200, 0.0, 0.0], [0.0, 1e200, 0.0], [0.0, 0.0, 1e200]]).is_ok());
+    }
+
+    fn affine(x: f64, y: f64) -> HPoint {
+        HPoint::from_affine(Vec2::new(x, y)).unwrap()
+    }
+
+    #[test]
+    fn the_harmonic_conjugate_of_a_midpoint_is_at_infinity() {
+        let d = affine(0.0, 0.0)
+            .harmonic_conjugate(affine(2.0, 0.0), affine(1.0, 0.0))
+            .unwrap();
+        assert!(d.is_at_infinity());
+        assert!(d.same_as(HPoint::at_infinity(1.0, 0.0).unwrap()));
+    }
+
+    #[test]
+    fn harmonic_conjugates_have_cross_ratio_minus_one_and_come_back() {
+        let (a, b) = (affine(-1.0, 1.0), affine(3.0, 2.0));
+        // c is 0.3 of the way from a to b on their line.
+        let c = affine(-1.0 + 0.3 * 4.0, 1.0 + 0.3);
+        let d = a.harmonic_conjugate(b, c).unwrap();
+        assert!((a.cross_ratio(b, c, d).unwrap() + 1.0).abs() < 1e-10);
+        // Taking the conjugate twice returns the point, and a and b swap freely.
+        assert!(a.harmonic_conjugate(b, d).unwrap().same_as(c));
+        assert!(b.harmonic_conjugate(a, c).unwrap().same_as(d));
+    }
+
+    #[test]
+    fn the_cross_ratio_matches_the_affine_formula() {
+        // (A, B; C, D) = (c - a)(d - b) / ((c - b)(d - a)) for coordinates on the line.
+        let at = |t: f64| affine(t, 2.0 * t + 1.0);
+        let (a, b, c, d) = (0.0, 1.0, 2.0, 3.0);
+        let expected = (c - a) * (d - b) / ((c - b) * (d - a));
+        let got = at(a).cross_ratio(at(b), at(c), at(d)).unwrap();
+        assert!((got - expected).abs() < 1e-10, "{got} vs {expected}");
+        // A point at infinity works the same: (0, 1; 2, ∞) = (c - a) / (c - b) = 2.
+        let infinity = HPoint::at_infinity(1.0, 2.0).unwrap();
+        let got = at(a).cross_ratio(at(b), at(c), infinity).unwrap();
+        assert!((got - (c - a) / (c - b)).abs() < 1e-10);
+    }
+
+    #[test]
+    fn collinearity_and_degeneracy_are_reported() {
+        let (a, b) = (affine(0.0, 0.0), affine(1.0, 0.0));
+        assert_eq!(
+            a.harmonic_conjugate(b, affine(0.5, 0.1)),
+            Err(ProjectiveError::NotCollinear)
+        );
+        assert_eq!(
+            a.harmonic_conjugate(a, affine(0.5, 0.0)),
+            Err(ProjectiveError::Coincident)
+        );
+        // (A, B; B, D) is zero and (A, B; C, A) is infinite: the second has no value.
+        assert_eq!(
+            a.cross_ratio(b, affine(2.0, 0.0), a),
+            Err(ProjectiveError::Coincident)
+        );
+    }
+
+    #[test]
+    fn the_cross_ratio_is_kept_by_a_transformation() {
+        let h = Matrix3::new([[2.0, 1.0, 0.5], [-1.0, 3.0, 0.2], [0.1, 0.3, 1.0]]).unwrap();
+        let at = |t: f64| affine(-2.0 + t, 1.0 + 0.5 * t);
+        let ps = [at(0.0), at(1.0), at(2.5), at(4.0)];
+        let before = ps[0].cross_ratio(ps[1], ps[2], ps[3]).unwrap();
+        let q = ps.map(|p| h.apply(p).unwrap());
+        let after = q[0].cross_ratio(q[1], q[2], q[3]).unwrap();
+        assert!((before - after).abs() < 1e-9, "{before} vs {after}");
+    }
+
+    #[test]
+    fn four_point_pairs_determine_the_transformation() {
+        let from = [
+            affine(0.0, 0.0),
+            affine(1.0, 0.0),
+            affine(1.0, 1.0),
+            affine(0.0, 1.0),
+        ];
+        let to = [
+            affine(0.0, 0.0),
+            affine(2.0, 0.0),
+            affine(3.0, 2.0),
+            affine(0.0, 1.0),
+        ];
+        let h = Matrix3::taking(from, to).unwrap();
+        for (p, q) in from.iter().zip(to.iter()) {
+            assert!(h.apply(*p).unwrap().same_as(*q));
+        }
+        // It keeps lines, and the centre of the square goes where the diagonals meet.
+        let centre = affine(0.0, 0.0)
+            .join(affine(1.0, 1.0))
+            .unwrap()
+            .meet(affine(1.0, 0.0).join(affine(0.0, 1.0)).unwrap())
+            .unwrap();
+        let image_centre = to[0]
+            .join(to[2])
+            .unwrap()
+            .meet(to[1].join(to[3]).unwrap())
+            .unwrap();
+        assert!(h.apply(centre).unwrap().same_as(image_centre));
+    }
+
+    #[test]
+    fn a_transformation_needs_four_points_in_general_position() {
+        let from = [
+            affine(0.0, 0.0),
+            affine(1.0, 0.0),
+            affine(2.0, 0.0),
+            affine(0.0, 1.0),
+        ];
+        let to = [
+            affine(0.0, 0.0),
+            affine(1.0, 0.0),
+            affine(1.0, 1.0),
+            affine(0.0, 1.0),
+        ];
+        assert_eq!(
+            Matrix3::taking(from, to),
+            Err(ProjectiveError::SingularMatrix)
+        );
+        assert_eq!(
+            Matrix3::taking(to, from),
+            Err(ProjectiveError::SingularMatrix)
+        );
     }
 
     #[test]

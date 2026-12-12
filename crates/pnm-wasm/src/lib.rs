@@ -203,13 +203,14 @@ impl PnmEngine {
     }
 
     /// Replaces the document with an empty one in the named geometry:
-    /// `"euclidean"`, `"hyperbolic"` (the Poincaré disk, curvature -1) or `"spherical"` (the unit sphere, curvature +1,
-    /// drawn by stereographic projection).
+    /// `"euclidean"`, `"hyperbolic"` (the Poincaré disk, curvature -1), `"spherical"` (the unit sphere, curvature +1,
+    /// drawn by stereographic projection) or `"projective"` (the real projective plane in an affine chart).
     pub fn new_document(&mut self, family: &str) -> Result<(), JsValue> {
         let fresh = match family {
             "euclidean" => Construction::new(),
             "hyperbolic" => Construction::new_hyperbolic(),
             "spherical" => Construction::new_spherical(),
+            "projective" => Construction::new_projective(),
             other => {
                 return Err(JsValue::from_str(&format!(
                     "{other} geometry is not supported yet"
@@ -844,6 +845,28 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// Projective only: the point at infinity of a line.
+    pub fn add_point_at_infinity(&mut self, of: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_point_at_infinity(oid(of)))
+    }
+
+    /// Projective only: the harmonic conjugate of `c` with respect to `a` and `b` (three collinear points).
+    pub fn add_harmonic_conjugate(&mut self, a: u32, b: u32, c: u32) -> Result<u32, JsValue> {
+        self.create(|d| d.add_harmonic_conjugate(oid(a), oid(b), oid(c)))
+    }
+
+    /// Projective only: the image of `point` under the projectivity taking the four points `from` to the four
+    /// points `to`.
+    pub fn add_projective_image(
+        &mut self,
+        point: u32,
+        from: &[u32],
+        to: &[u32],
+    ) -> Result<u32, JsValue> {
+        let ids = |list: &[u32]| list.iter().map(|id| oid(*id)).collect::<Vec<_>>();
+        self.create(|c| c.add_projective_image(oid(point), ids(from), ids(to)))
+    }
+
     /// Spherical only: the pole of a line (great circle).
     pub fn add_pole(&mut self, of: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_pole(oid(of)))
@@ -903,12 +926,12 @@ impl PnmEngine {
     }
 
     /// The construction as GeoGebra's `geogebra.xml`, with the list of what could not be written. GeoGebra has no
-    /// hyperbolic or spherical plane, so a document of those would be written as a Euclidean one and mean something
-    /// else: it is refused.
+    /// hyperbolic, spherical or projective plane, so a document of those would be written as a Euclidean one and mean
+    /// something else: it is refused.
     pub fn export_geogebra(&self) -> Result<String, JsValue> {
         if self.construction.geometry.family != GeometryFamily::Euclidean {
             return Err(JsValue::from_str(
-                "GeoGebra has no hyperbolic or spherical geometry: save as .pnm.json, or export an image",
+                "GeoGebra has no hyperbolic, spherical or projective geometry: save as .pnm.json",
             ));
         }
         let out = pnm_import::ggb_export::export_geogebra(&self.construction);

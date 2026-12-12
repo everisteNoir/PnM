@@ -159,7 +159,22 @@ function functionRuns(id: number, width: number, height: number, view: CanvasVie
 
 export interface CanvasView { x: number; y: number; zoom: number; }
 
+/** A projective document reports a point at infinity this far out along its direction (the engine's `INFINITE_REACH`). */
+const INFINITY_REACH = 1e8;
+/** Nothing in a real view is this far out, so a position beyond it is a point at infinity. */
+const isAtInfinity = (point: Vec2): boolean => Math.max(Math.abs(point.x), Math.abs(point.y)) >= INFINITY_REACH / 2;
+
+/** Where a point at infinity is drawn: on the rim of the view, in its direction from the middle, just inside the edge fade. */
+function rimPoint(point: Vec2, width: number, height: number): Vec2 {
+  const length = Math.hypot(point.x, point.y);
+  const dx = point.x / length, dy = -point.y / length;
+  const inset = Math.min(110, Math.min(width, height) * 0.3);
+  const reach = Math.min(dx === 0 ? Infinity : (width / 2 - inset) / Math.abs(dx), dy === 0 ? Infinity : (height / 2 - inset) / Math.abs(dy));
+  return { x: width / 2 + dx * reach, y: height / 2 + dy * reach };
+}
+
 function screenPoint(point: Vec2, width: number, height: number, view: CanvasView): Vec2 {
+  if (isAtInfinity(point)) return rimPoint(point, width, height);
   const scale = WORLD_SCALE * view.zoom;
   return { x: width / 2 + view.x + point.x * scale, y: height / 2 + view.y - point.y * scale };
 }
@@ -881,8 +896,8 @@ function drawPoint(
   context.save();
   context.globalAlpha = Math.min(1, alpha);
   stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
-  // A point on the boundary circle of the Poincaré disk is at infinity, not in the plane: drawn hollow.
-  const ideal = hyperbolicShapes !== null && !sphericalView && Math.hypot(position.x, position.y) > 1 - 1e-9;
+  // A point on the boundary circle of the Poincaré disk, or a projective point at infinity, is not in the plane: drawn hollow.
+  const ideal = isAtInfinity(position) || (hyperbolicShapes !== null && !sphericalView && Math.hypot(position.x, position.y) > 1 - 1e-9);
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   if (ideal) {

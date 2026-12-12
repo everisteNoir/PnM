@@ -218,6 +218,9 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::Antipode { .. }
             | ObjectKind::Pole { .. }
             | ObjectKind::Polar { .. }
+            | ObjectKind::PointAtInfinity { .. }
+            | ObjectKind::HarmonicConjugate { .. }
+            | ObjectKind::ProjectiveImage { .. }
             | ObjectKind::CircleCompass { .. }
             | ObjectKind::ConicMatrix { .. }
             | ObjectKind::Translate { .. }

@@ -772,7 +772,7 @@ impl Construction {
     /// Whether the document is in a geometry whose objects are computed by a family module rather
     /// than by the Euclidean code.
     pub(crate) fn is_curved(&self) -> bool {
-        self.is_spherical() || self.is_hyperbolic()
+        self.is_spherical() || self.is_hyperbolic() || self.is_projective()
     }
 
     /// An empty spherical document: the unit sphere, shown by its stereographic image.
@@ -1217,7 +1217,7 @@ impl Construction {
                     Some(c) => (Some(c.rho), place(midway(c.center, c.point_at(0.0)))),
                     None => (None, None),
                 },
-                Quantity::Slope => (None, None),
+                Quantity::Slope | Quantity::CrossRatio => (None, None),
             };
             // The number is written on its dimension line when it has one.
             let anchor = dimension
@@ -1236,6 +1236,9 @@ impl Construction {
 
     /// The parameters a point sweeps going once along the curve `id` of a curved document.
     pub(crate) fn curved_parameter_range(&self, id: ObjectId) -> Option<(f64, f64)> {
+        if self.is_projective() {
+            return None;
+        }
         if !self.is_spherical() {
             return self.hyperbolic_parameter_range(id);
         }
@@ -1249,7 +1252,9 @@ impl Construction {
 
     /// The checks below are the same question in either curved geometry.
     pub(crate) fn curved_curve_defined(&self, id: ObjectId) -> bool {
-        if self.is_spherical() {
+        if self.is_projective() {
+            self.projective_curve_defined(id)
+        } else if self.is_spherical() {
             self.spherical_curve_defined(id)
         } else {
             self.hyperbolic_curve_defined(id)
@@ -1257,7 +1262,9 @@ impl Construction {
     }
 
     pub(crate) fn curved_object_defined(&self, id: ObjectId) -> bool {
-        if self.is_spherical() {
+        if self.is_projective() {
+            self.projective_object_defined(id)
+        } else if self.is_spherical() {
             self.spherical_object_defined(id)
         } else {
             self.hyperbolic_object_defined(id)
@@ -1265,7 +1272,9 @@ impl Construction {
     }
 
     pub(crate) fn curved_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
-        if self.is_spherical() {
+        if self.is_projective() {
+            self.projective_project(curve, near)
+        } else if self.is_spherical() {
             self.spherical_project(curve, near)
         } else {
             self.hyperbolic_project(curve, near)
