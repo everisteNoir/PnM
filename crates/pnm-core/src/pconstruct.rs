@@ -58,40 +58,44 @@ const DISK_STEPS: usize = 160;
 /// this would be a point too far out to place (the equator itself is the line at infinity).
 const SPHERE_CLICK_REACH: f64 = 1.0e3;
 
-/// The projective plane as the unit disk: a point is the upper-hemisphere one of its two opposite sphere
-/// points, seen by stereographic projection from the south pole (the origin is the north pole, the unit
-/// circle is the equator, which is the line at infinity). A line is then an arc of a circle through two
-/// opposite points of the rim, and a point on the rim is drawn at both of its opposite places.
+/// The projective plane as the closed upper hemisphere `z >= 0` of the unit sphere, opposite points of its rim
+/// counted as one: every line through the centre of the sphere meets the closed hemisphere in one point, or on
+/// the rim in two opposite ones. The disk view is that hemisphere seen from above (orthographic projection to
+/// `z = 0`), so the rim is the line at infinity and a line is half of an ellipse between two opposite rim points.
 fn disk_of_sphere(v: [f64; 3]) -> Vec2 {
-    Vec2::new(v[0] / (1.0 + v[2]), v[1] / (1.0 + v[2]))
+    Vec2::new(v[0], v[1])
 }
 
-/// The sphere direction of the stereographic plane position `p` (see [`disk_of_sphere`]); outside the unit
-/// circle it is in the lower hemisphere, the same projective point as the one inside that is opposite to it.
-fn sphere_of_plane(p: Vec2) -> [f64; 3] {
+/// The point of the upper hemisphere that is drawn at `p` in the disk; none outside the disk.
+fn sphere_of_plane(p: Vec2) -> Option<[f64; 3]> {
     let r2 = p.x * p.x + p.y * p.y;
-    [
-        2.0 * p.x / (1.0 + r2),
-        2.0 * p.y / (1.0 + r2),
-        (1.0 - r2) / (1.0 + r2),
-    ]
+    (r2 <= 1.0).then(|| [p.x, p.y, (1.0 - r2).sqrt()])
 }
 
-/// A point of the disk picture of a homogeneous point: its upper-hemisphere sphere point, projected.
-fn disk_of_point(p: HPoint) -> Vec2 {
+/// A homogeneous point as its point of the upper hemisphere (on the rim, either of the two it has).
+fn upper_of_point(p: HPoint) -> [f64; 3] {
     let [x, y, z] = p.coords();
-    disk_of_sphere(if z < 0.0 { [-x, -y, -z] } else { [x, y, z] })
+    if z < 0.0 {
+        [-x, -y, -z]
+    } else {
+        [x, y, z]
+    }
 }
 
-/// The disk picture of the part of the line with normal `n` that is in the upper hemisphere: an arc from one
-/// point of the rim to the opposite one. The line at infinity is the rim itself, all the way round.
-fn disk_arc(line: HLine, steps: usize) -> Vec<Vec2> {
+/// A point of the disk picture of a homogeneous point.
+fn disk_of_point(p: HPoint) -> Vec2 {
+    disk_of_sphere(upper_of_point(p))
+}
+
+/// The part of a line in the upper hemisphere: a half great circle from one point of the rim to the opposite
+/// one. The line at infinity is the rim itself, all the way round.
+fn upper_arc(line: HLine, steps: usize) -> Vec<[f64; 3]> {
     let n = line.coords();
     if line.is_at_infinity() {
         return (0..=steps)
             .map(|i| {
                 let t = std::f64::consts::TAU * i as f64 / steps as f64;
-                Vec2::new(t.cos(), t.sin())
+                [t.cos(), t.sin(), 0.0]
             })
             .collect();
     }
@@ -110,13 +114,39 @@ fn disk_arc(line: HLine, steps: usize) -> Vec<Vec2> {
         .map(|i| {
             let t = std::f64::consts::PI * i as f64 / steps as f64;
             let (c, s) = (t.cos(), t.sin());
-            disk_of_sphere([
+            [
                 c * a[0] + s * k[0],
                 c * a[1] + s * k[1],
                 c * a[2] + s * k[2],
-            ])
+            ]
         })
         .collect()
+}
+
+/// The disk picture of the part of a line in the upper hemisphere.
+fn disk_arc(line: HLine, steps: usize) -> Vec<Vec2> {
+    upper_arc(line, steps)
+        .into_iter()
+        .map(disk_of_sphere)
+        .collect()
+}
+
+/// A conic of the sphere (one nappe is all of it) as the runs it makes in the upper hemisphere: each sample is
+/// put in the hemisphere, and the curve is cut where it crosses the rim and comes back on the opposite side.
+fn upper_conic_runs(curve: &[[f64; 3]]) -> Vec<Vec<[f64; 3]>> {
+    let mut runs: Vec<Vec<[f64; 3]>> = vec![Vec::new()];
+    let mut was_up: Option<bool> = None;
+    for p in curve.iter().chain(curve.first()) {
+        let up = p[2] >= 0.0;
+        if was_up.is_some_and(|before| before != up) {
+            runs.push(Vec::new());
+        }
+        was_up = Some(up);
+        let v = if up { *p } else { [-p[0], -p[1], -p[2]] };
+        runs.last_mut().expect("a run is always open").push(v);
+    }
+    runs.retain(|run| run.len() > 1);
+    runs
 }
 
 /// Where the line `a x + b y + c z = 0` runs in the chart; none for the line at infinity.
@@ -371,12 +401,8 @@ impl Construction {
     /// The chart position of the point drawn at `p` in the disk; none when it is at infinity or so near the rim
     /// that its chart position is out of reach (a free point is a point of the chart).
     pub(crate) fn chart_from_disk(&self, p: Vec2) -> Option<Vec2> {
-        let r2 = p.x * p.x + p.y * p.y;
-        let scale = 1.0 - r2;
-        if !r2.is_finite() || scale.abs() * SPHERE_CLICK_REACH < 1.0 + r2 {
-            return None;
-        }
-        Some(Vec2::new(2.0 * p.x / scale, 2.0 * p.y / scale))
+        let up = sphere_of_plane(p)?;
+        (up[2] * SPHERE_CLICK_REACH >= 1.0).then(|| Vec2::new(up[0] / up[2], up[1] / up[2]))
     }
 
     /// The disk picture of the chart position `p`.
@@ -384,17 +410,16 @@ impl Construction {
         HPoint::from_affine(p).ok().map(disk_of_point)
     }
 
-    /// Where a click on the sphere model, in direction `(x, y, z)`, puts a point: the chart position, or in the
-    /// disk view the disk position (which is what the plane view hands to the engine in that view).
+    /// Where a click on the hemisphere model, in direction `(x, y, z)` with `z >= 0`, puts a point: the chart
+    /// position, or in the disk view the disk position (which is what the plane view hands to the engine in that
+    /// view). The lower half of the sphere is not part of the model.
     pub fn sphere_click_to_plane(&self, x: f64, y: f64, z: f64) -> Option<(f64, f64)> {
+        let length = (x * x + y * y + z * z).sqrt();
+        if !length.is_finite() || length <= 0.0 || z < 0.0 {
+            return None;
+        }
         if self.projective_disk() {
-            let length = (x * x + y * y + z * z).sqrt();
-            if !length.is_finite() || length <= 0.0 {
-                return None;
-            }
-            let up = if z < 0.0 { -1.0 } else { 1.0 };
-            let p = disk_of_sphere([up * x / length, up * y / length, up * z / length]);
-            return Some((p.x, p.y));
+            return Some((x / length, y / length));
         }
         Self::sphere_click_to_chart(x, y, z)
     }
@@ -402,7 +427,9 @@ impl Construction {
     /// The arc of the disk picture through two plane positions of the disk (for the rubber band of a line
     /// being drawn); empty when they are the same point.
     pub fn projective_disk_preview(a: Vec2, b: Vec2) -> Vec<f64> {
-        let (u, v) = (sphere_of_plane(a), sphere_of_plane(b));
+        let (Some(u), Some(v)) = (sphere_of_plane(a), sphere_of_plane(b)) else {
+            return Vec::new();
+        };
         let cross = [
             u[1] * v[2] - u[2] * v[1],
             u[2] * v[0] - u[0] * v[2],
@@ -528,19 +555,15 @@ impl Construction {
                 if !disk {
                     return Some((id, chart.samples()));
                 }
-                // One nappe of the cone is the whole conic; each sample is drawn at its upper-hemisphere
-                // place, and the run is cut where the curve crosses the equator and comes back on the opposite
-                // side of the rim.
+                // One nappe of the cone is the whole conic: its runs in the upper hemisphere, seen from above,
+                // with a NaN between two of them.
                 let curve = conic.on_sphere(DISK_CONIC_STEPS)?;
                 let mut run = Vec::with_capacity(curve.len() + 2);
-                let mut was_up: Option<bool> = None;
-                for p in curve.iter().chain(curve.first()) {
-                    let up = p[2] >= 0.0;
-                    if was_up.is_some_and(|before| before != up) {
+                for piece in upper_conic_runs(&curve) {
+                    if !run.is_empty() {
                         run.push(Vec2::new(f64::NAN, f64::NAN));
                     }
-                    was_up = Some(up);
-                    run.push(disk_of_sphere(if up { *p } else { [-p[0], -p[1], -p[2]] }));
+                    run.extend(piece.into_iter().map(disk_of_sphere));
                 }
                 Some((id, run))
             })
@@ -682,97 +705,72 @@ impl Construction {
         Some((x / z, y / z))
     }
 
-    /// The projective document as 3D items on the unit sphere, the model in which a point is a pair of
-    /// opposite points and a line a great circle: the chart is the upper hemisphere seen from the centre and
-    /// the equator is the line at infinity. It is a view of the document, which is still built in the chart.
+    /// The projective document as 3D items on the closed upper hemisphere, the model in which a point is a point of
+    /// the hemisphere (or a pair of opposite points of its rim) and a line is a half great circle between two
+    /// opposite rim points; the rim, the equator, is the line at infinity. It is a view of the document, which
+    /// is still built in the plane.
     pub fn projective_items(&self) -> Vec<crate::space::Item> {
         use crate::space::{Item, Vec3};
         let solved = Solution::solve(self);
-        let sphere = |v: [f64; 3]| Vec3::new(v[0], v[1], v[2]);
-        let negated = |v: [f64; 3]| Vec3::new(-v[0], -v[1], -v[2]);
-        let ring = |u: [f64; 3], v: [f64; 3]| -> Vec<Vec3> {
-            (0..=120)
-                .map(|i| {
-                    let t = std::f64::consts::TAU * i as f64 / 120.0;
-                    let (c, s) = (t.cos(), t.sin());
-                    Vec3::new(
-                        c * u[0] + s * v[0],
-                        c * u[1] + s * v[1],
-                        c * u[2] + s * v[2],
-                    )
-                })
-                .collect()
-        };
+        let vec = |v: [f64; 3]| Vec3::new(v[0], v[1], v[2]);
         let mut out = Vec::new();
-        // Meridians every 30° and the parallels between them; the equator is drawn on its own.
+        // Meridians every 30°, from the rim to the pole, and two parallels; the rim is drawn on its own.
         let mut graticule = Vec::new();
-        for k in 0..6 {
-            let lon = std::f64::consts::PI * k as f64 / 6.0;
-            graticule.push(ring([lon.cos(), lon.sin(), 0.0], [0.0, 0.0, 1.0]));
+        for k in 0..12 {
+            let lon = std::f64::consts::TAU * k as f64 / 12.0;
+            graticule.push(
+                (0..=24)
+                    .map(|i| {
+                        let t = std::f64::consts::FRAC_PI_2 * i as f64 / 24.0;
+                        Vec3::new(lon.cos() * t.cos(), lon.sin() * t.cos(), t.sin())
+                    })
+                    .collect::<Vec<_>>(),
+            );
         }
-        for k in [-2.0, -1.0, 1.0, 2.0] {
+        for k in [1.0, 2.0] {
             let lat = std::f64::consts::FRAC_PI_2 * k / 3.0;
-            let mut parallel = ring([lat.cos(), 0.0, 0.0], [0.0, lat.cos(), 0.0]);
-            for p in &mut parallel {
-                p.z = lat.sin();
-            }
-            graticule.push(parallel);
+            graticule.push(
+                (0..=120)
+                    .map(|i| {
+                        let t = std::f64::consts::TAU * i as f64 / 120.0;
+                        Vec3::new(lat.cos() * t.cos(), lat.cos() * t.sin(), lat.sin())
+                    })
+                    .collect::<Vec<_>>(),
+            );
         }
         let mut grid = Item::polyline(None, graticule);
         grid.opacity = 0.22;
         grid.color = Some("#8aa0b8".into());
         out.push(grid);
-        // The line at infinity: the equator, whether or not a line of the document is on it.
-        let mut equator = Item::polyline(
+        // The line at infinity: the rim, whether or not a line of the document is on it.
+        let mut rim = Item::polyline(
             Some("line at infinity".into()),
-            vec![ring([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])],
+            vec![upper_arc(HLine::at_infinity(), 120)
+                .into_iter()
+                .map(vec)
+                .collect()],
         );
-        equator.opacity = 0.5;
-        equator.color = Some("#d9a441".into());
-        out.push(equator);
+        rim.opacity = 0.5;
+        rim.color = Some("#d9a441".into());
+        out.push(rim);
         for object in &self.objects {
             if object.hidden {
                 continue;
             }
             let runs: Option<Vec<Vec<Vec3>>> = match &object.kind {
-                ObjectKind::Line { .. } | ObjectKind::ConicPolar { .. } => {
-                    solved.lines.get(&object.id).map(|line| {
-                        let n = line.coords();
-                        // Two unit vectors perpendicular to the normal span the great circle.
-                        let helper = if n[0].abs() < 0.9 {
-                            [1.0, 0.0, 0.0]
-                        } else {
-                            [0.0, 1.0, 0.0]
-                        };
-                        let cross = |a: [f64; 3], b: [f64; 3]| {
-                            [
-                                a[1] * b[2] - a[2] * b[1],
-                                a[2] * b[0] - a[0] * b[2],
-                                a[0] * b[1] - a[1] * b[0],
-                            ]
-                        };
-                        let unit = |a: [f64; 3]| {
-                            let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-                            [a[0] / l, a[1] / l, a[2] / l]
-                        };
-                        let u = unit(cross(n, helper));
-                        let v = unit(cross(n, u));
-                        vec![ring(u, v)]
-                    })
-                }
+                ObjectKind::Line { .. } | ObjectKind::ConicPolar { .. } => solved
+                    .lines
+                    .get(&object.id)
+                    .map(|line| vec![upper_arc(*line, 120).into_iter().map(vec).collect()]),
                 ObjectKind::ConicFive { .. } => solved
                     .conics
                     .get(&object.id)
-                    .and_then(|conic| conic.on_sphere(240))
+                    .and_then(|conic| conic.on_sphere(DISK_CONIC_STEPS))
                     .map(|curve| {
-                        let close = |mut run: Vec<Vec3>| {
-                            run.push(run[0]);
-                            run
-                        };
-                        vec![
-                            close(curve.iter().map(|p| sphere(*p)).collect()),
-                            close(curve.iter().map(|p| negated(*p)).collect()),
-                        ]
+                        upper_conic_runs(&curve)
+                            .into_iter()
+                            .map(|run| run.into_iter().map(vec).collect())
+                            .collect()
                     }),
                 _ => None,
             };
@@ -787,9 +785,15 @@ impl Construction {
                 }
                 out.push(item);
             } else if let Some(p) = solved.points.get(&object.id) {
-                // The two opposite points of the sphere are one point of the plane.
-                for v in [sphere(p.coords()), negated(p.coords())] {
-                    let mut point = Item::point(Some(format!("P{}", object.id.0)), v);
+                // A point on the rim is the pair of opposite points there: one point of the plane, shown twice.
+                let up = upper_of_point(*p);
+                let places = if p.is_at_infinity() {
+                    vec![up, [-up[0], -up[1], 0.0]]
+                } else {
+                    vec![up]
+                };
+                for v in places {
+                    let mut point = Item::point(Some(format!("P{}", object.id.0)), vec(v));
                     point.label = object.label.clone().or(point.label);
                     point.id = Some(object.id.0);
                     point.color = color.clone();
@@ -887,6 +891,7 @@ impl Construction {
 mod tests {
     use super::*;
     use crate::measure::Quantity;
+    use crate::space::Vec3;
 
     fn doc() -> Construction {
         Construction::new_projective()
@@ -1246,9 +1251,9 @@ mod tests {
         let mut c = disk_doc();
         let p = c.add_point(Vec2::new(0.3, -0.4)).unwrap();
         assert!((c.positions()[&p] - Vec2::new(0.3, -0.4)).length() < 1e-12);
-        // The same point in the chart view is the point at chart position 2p / (1 - |p|²).
+        // The same point in the chart view is the point at chart position p / z with z = sqrt(1 - |p|²).
         c.set_projective_view(false).unwrap();
-        let k = 2.0 / (1.0 - 0.25);
+        let k = 1.0 / (1.0 - 0.25_f64).sqrt();
         assert!((c.positions()[&p] - Vec2::new(0.3 * k, -0.4 * k)).length() < 1e-9);
         c.set_projective_view(true).unwrap();
         // Dragging works in the disk's own coordinates.
@@ -1259,17 +1264,15 @@ mod tests {
     }
 
     #[test]
-    fn a_position_outside_the_disk_is_the_point_opposite_to_the_one_inside() {
+    fn a_position_outside_the_disk_or_on_its_rim_is_refused() {
         let mut c = disk_doc();
-        let outside = Vec2::new(2.0, 1.0);
-        let inside = outside * (-1.0 / (outside.x * outside.x + outside.y * outside.y));
-        let (a, b) = (c.add_point(outside).unwrap(), c.add_point(inside).unwrap());
+        assert!(c.add_point(Vec2::new(1.2, 0.0)).is_err());
+        assert!(c.add_point(Vec2::new(0.0, 1.0)).is_err());
+        // Just inside the rim is a point far out in the chart, along the same direction.
+        let near = c.add_point(Vec2::new(0.0, 0.999)).unwrap();
         c.set_projective_view(false).unwrap();
-        assert!((c.positions()[&a] - c.positions()[&b]).length() < 1e-9);
-        // Whichever side it was given from, a point is shown inside the disk.
-        c.set_projective_view(true).unwrap();
-        assert!(c.positions()[&a].length() < 1.0 && c.positions()[&b].length() < 1.0);
-        assert!((c.positions()[&a] - inside).length() < 1e-9);
+        let at = c.positions()[&near];
+        assert!(at.x.abs() < 1e-9 && at.y > 20.0);
     }
 
     #[test]
@@ -1347,17 +1350,60 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_sphere_model_follows_the_view() {
+    fn a_click_on_the_hemisphere_model_follows_the_view_and_the_lower_half_is_not_part_of_it() {
         let c = doc();
         let (x, y) = c.sphere_click_to_plane(0.0, 0.6, 0.8).unwrap();
         assert!(x.abs() < 1e-12 && (y - 0.75).abs() < 1e-12, "{x} {y}");
         let d = disk_doc();
-        // z = 0.8 and y = 0.6 are at (0, 0.6 / 1.8) in the disk; the opposite point is the same one.
-        for sign in [1.0, -1.0] {
-            let (x, y) = d
-                .sphere_click_to_plane(0.0, 0.6 * sign, 0.8 * sign)
-                .unwrap();
-            assert!(x.abs() < 1e-12 && (y - 0.6 / 1.8).abs() < 1e-12, "{x} {y}");
+        let (x, y) = d.sphere_click_to_plane(0.0, 0.6, 0.8).unwrap();
+        assert!(x.abs() < 1e-12 && (y - 0.6).abs() < 1e-12, "{x} {y}");
+        assert!(c.sphere_click_to_plane(0.0, 0.6, -0.8).is_none());
+        assert!(d.sphere_click_to_plane(0.0, 0.6, -0.8).is_none());
+    }
+
+    #[test]
+    fn the_hemisphere_model_shows_each_point_once_and_a_rim_point_twice() {
+        use crate::space::ItemKind;
+        let mut c = doc();
+        let ids: Vec<ObjectId> = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (2.0, 1.0)]
+            .iter()
+            .map(|(x, y)| point(&mut c, *x, *y))
+            .collect();
+        let line = c.add_line(ids[0], ids[1]).unwrap();
+        let at_infinity = c.add_point_at_infinity(line).unwrap();
+        let items = c.projective_items();
+        let places = |id: ObjectId| {
+            items
+                .iter()
+                .filter(|item| item.id == Some(id.0))
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Point { position } => Some(*position),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(places(ids[3]).len(), 1);
+        assert!(places(ids[3])[0].z > 0.0);
+        let rim = places(at_infinity);
+        assert_eq!(rim.len(), 2);
+        assert!(rim.iter().all(|p| p.z.abs() < 1e-12));
+        assert!((rim[0].x + rim[1].x).abs() < 1e-12 && (rim[0].y + rim[1].y).abs() < 1e-12);
+        // Nothing of the lower half is drawn.
+        for item in &items {
+            let vertices: Vec<Vec3> = match &item.kind {
+                ItemKind::Point { position } => vec![*position],
+                ItemKind::Polyline { runs } => runs.iter().flatten().copied().collect(),
+                _ => Vec::new(),
+            };
+            assert!(vertices.iter().all(|v| v.z >= -1e-12));
         }
+        // The line is one half great circle, ending on the rim at opposite points.
+        let line_item = items.iter().find(|item| item.id == Some(line.0)).unwrap();
+        let ItemKind::Polyline { runs } = &line_item.kind else {
+            panic!("a line is a polyline");
+        };
+        let (a, b) = (runs[0][0], runs[0][runs[0].len() - 1]);
+        assert!(a.z.abs() < 1e-12 && b.z.abs() < 1e-12);
+        assert!((a.x + b.x).abs() < 1e-9 && (a.y + b.y).abs() < 1e-9);
     }
 }

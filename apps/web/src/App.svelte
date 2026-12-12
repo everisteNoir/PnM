@@ -757,8 +757,10 @@
     space3d?.sync();
   }
 
-  const DISK_HINT = 'Click inside the disk, or on its edge for a point at infinity';
-  const outsideDisk = (world: Vec2) => hyper && placeInDisk(world.x, world.y, WORLD_SCALE * view.zoom) === null;
+  /** A free point of the projective disk must stay a little inside its rim, the line at infinity, where a point has no place in the chart. */
+  const PROJECTIVE_EDGE = 0.999;
+  $: DISK_HINT = projDisk ? 'Click inside the disk: its edge is the line at infinity, and a point there comes from a construction' : 'Click inside the disk, or on its edge for a point at infinity';
+  const outsideDisk = (world: Vec2) => (hyper && placeInDisk(world.x, world.y, WORLD_SCALE * view.zoom) === null) || (projDisk && Math.hypot(world.x, world.y) >= PROJECTIVE_EDGE);
 
   // --- Geometry (curvature) ---
   let curvatureOpen = false;
@@ -1964,6 +1966,11 @@
   /** Applies grid snapping (when enabled) to a world position. */
   function snapWorld(x: number, y: number, excludeId: number | null): [number, number] {
     if (!engine) return [x, y];
+    if (projDisk) {
+      // A point dragged to or beyond the rim stays just inside it.
+      const r = Math.hypot(x, y);
+      return r > PROJECTIVE_EDGE ? [(x * PROJECTIVE_EDGE) / r, (y * PROJECTIVE_EDGE) / r] : [x, y];
+    }
     if (sphere || proj) return [x, y];
     if (hyper) {
       // The disk has no grid. A point near the boundary circle snaps onto it (a point at infinity); one dragged
