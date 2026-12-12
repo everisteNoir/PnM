@@ -239,6 +239,208 @@ impl HLine {
     }
 }
 
+/// Determinant of a small square matrix by elimination with partial pivoting.
+fn determinant_of(mut m: Vec<Vec<f64>>) -> f64 {
+    let n = m.len();
+    let mut det = 1.0;
+    for col in 0..n {
+        let pivot = (col..n).fold(col, |best, row| {
+            if m[row][col].abs() > m[best][col].abs() {
+                row
+            } else {
+                best
+            }
+        });
+        if m[pivot][col] == 0.0 {
+            return 0.0;
+        }
+        if pivot != col {
+            m.swap(pivot, col);
+            det = -det;
+        }
+        det *= m[col][col];
+        for row in col + 1..n {
+            let factor = m[row][col] / m[col][col];
+            for k in col..n {
+                m[row][k] -= factor * m[col][k];
+            }
+        }
+    }
+    det
+}
+
+/// Eigenvalues and eigenvectors (as columns) of a symmetric 3×3 matrix, by Jacobi rotations.
+fn symmetric_eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..64 {
+        let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
+        if off <= f64::EPSILON * (a[0][0].abs() + a[1][1].abs() + a[2][2].abs()).max(1.0) {
+            break;
+        }
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q] == 0.0 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            for row in a.iter_mut() {
+                let (akp, akq) = (row[p], row[q]);
+                row[p] = c * akp - s * akq;
+                row[q] = s * akp + c * akq;
+            }
+            for k in 0..3 {
+                let (apk, aqk) = (a[p][k], a[q][k]);
+                a[p][k] = c * apk - s * aqk;
+                a[q][k] = s * apk + c * aqk;
+            }
+            for row in v.iter_mut() {
+                let (vkp, vkq) = (row[p], row[q]);
+                row[p] = c * vkp - s * vkq;
+                row[q] = s * vkp + c * vkq;
+            }
+        }
+    }
+    ([a[0][0], a[1][1], a[2][2]], v)
+}
+
+/// A non-degenerate conic of the projective plane: the points `p` with `pᵀ M p = 0` for a symmetric 3×3
+/// matrix `M`. Ellipses, parabolas and hyperbolas are all the same curve here, told apart only by how
+/// they meet the line at infinity.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HConic([[f64; 3]; 3]);
+
+impl HConic {
+    /// The conic through five points, no three of them collinear (and so no two equal).
+    pub fn through(points: [HPoint; 5]) -> Result<Self, ProjectiveError> {
+        let rows: Vec<[f64; 6]> = points
+            .iter()
+            .map(|p| {
+                let [x, y, z] = p.coords();
+                [x * x, x * y, y * y, x * z, y * z, z * z]
+            })
+            .collect();
+        // The coefficients are the signed 5×5 minors of the 5×6 system (its null vector).
+        let mut q = [0.0; 6];
+        for (skip, value) in q.iter_mut().enumerate() {
+            let minor = determinant_of(
+                rows.iter()
+                    .map(|row| (0..6).filter(|c| *c != skip).map(|c| row[c]).collect())
+                    .collect(),
+            );
+            *value = if skip % 2 == 0 { minor } else { -minor };
+        }
+        let largest = q.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
+        if largest == 0.0 {
+            return Err(ProjectiveError::SingularMatrix);
+        }
+        let q = q.map(|c| c / largest);
+        // A conic through five points is degenerate (a pair of lines) when three of them are collinear.
+        Matrix3::new([
+            [q[0], q[1] / 2.0, q[3] / 2.0],
+            [q[1] / 2.0, q[2], q[4] / 2.0],
+            [q[3] / 2.0, q[4] / 2.0, q[5]],
+        ])
+        .map(|m| Self(m.rows()))
+    }
+
+    fn matrix(self) -> Matrix3 {
+        Matrix3(self.0)
+    }
+
+    /// The bilinear form `pᵀ M q`; zero for two points that are conjugate, and `form(p, p) = 0` on the conic.
+    pub fn form(self, p: HPoint, q: HPoint) -> f64 {
+        let mq = self.matrix().mul_vec(q.0);
+        p.0[0] * mq[0] + p.0[1] * mq[1] + p.0[2] * mq[2]
+    }
+
+    /// Where the line through the points `p0` and `p1` meets the conic, as weights `(s, t)` of those two
+    /// points (the meet is `s p0 + t p1`): none for a line that misses the conic, one repeated for a tangent.
+    pub fn meet_weights(self, p0: HPoint, p1: HPoint) -> Option<[(f64, f64); 2]> {
+        let (a, b, c) = (self.form(p0, p0), self.form(p0, p1), self.form(p1, p1));
+        let scale = a.abs().max(b.abs()).max(c.abs());
+        if scale == 0.0 {
+            return None;
+        }
+        let (a, b, c) = (a / scale, b / scale, c / scale);
+        let mut disc = b * b - a * c;
+        // A discriminant that is zero up to rounding is a tangent: one double root, not two close ones.
+        if disc.abs() <= RELATIVE_TOLERANCE * (b * b + (a * c).abs()) {
+            disc = 0.0;
+        } else if disc < 0.0 {
+            return None;
+        }
+        let q = -(b + if b < 0.0 { -1.0 } else { 1.0 } * disc.sqrt());
+        if q == 0.0 {
+            // b = 0 and a double root at one end of the line.
+            let root = if a == 0.0 { (1.0, 0.0) } else { (0.0, 1.0) };
+            return Some([root, root]);
+        }
+        Some([(q, a), (c, q)])
+    }
+
+    /// The conic on the unit sphere `x² + y² + z² = 1`, one nappe of the cone `pᵀ M p = 0` as `steps` points of a
+    /// closed curve (the other nappe is the same points negated). In the eigenbasis of `M` the cone is
+    /// `a x² + b y² = c z²` with `a, b, c > 0`, which is parametrized directly, so a branch that runs off to
+    /// infinity in the chart is as round here as an ellipse.
+    pub fn on_sphere(self, steps: usize) -> Option<Vec<[f64; 3]>> {
+        let (values, vectors) = symmetric_eigen(self.0);
+        // The eigenvalue whose sign differs from the other two belongs to the axis of the cone.
+        let positives = values.iter().filter(|v| **v > 0.0).count();
+        let odd_sign = if positives == 1 { 1.0 } else { -1.0 };
+        let axis = (0..3).find(|i| values[*i] * odd_sign > 0.0)?;
+        if positives == 0 || positives == 3 {
+            return None;
+        }
+        let [i, j] = match axis {
+            0 => [1, 2],
+            1 => [0, 2],
+            _ => [0, 1],
+        };
+        let (a, b, c) = (values[i].abs(), values[j].abs(), values[axis].abs());
+        if a == 0.0 || b == 0.0 || c == 0.0 {
+            return None;
+        }
+        let column = |k: usize| [vectors[0][k], vectors[1][k], vectors[2][k]];
+        let (e1, e2, e3) = (column(i), column(j), column(axis));
+        Some(
+            (0..steps)
+                .map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / steps as f64;
+                    let (x, y, z) = (t.cos() / a.sqrt(), t.sin() / b.sqrt(), 1.0 / c.sqrt());
+                    let length = (x * x + y * y + z * z).sqrt();
+                    std::array::from_fn(|n| (x * e1[n] + y * e2[n] + z * e3[n]) / length)
+                })
+                .collect(),
+        )
+    }
+
+    /// The polar line of a point: for a point on the conic it is the tangent there.
+    pub fn polar(self, point: HPoint) -> Result<HLine, ProjectiveError> {
+        canonical(self.matrix().mul_vec(point.0), false).map(HLine)
+    }
+
+    /// The pole of a line: the point whose polar it is.
+    pub fn pole(self, line: HLine) -> Result<HPoint, ProjectiveError> {
+        canonical(self.matrix().inverse()?.mul_vec(line.0), false).map(HPoint)
+    }
+
+    /// `[A, B, C, D, E, F]` of `A x² + B xy + C y² + D x + E y + F = 0` in the affine chart `z = 1`.
+    pub fn chart_coefficients(self) -> [f64; 6] {
+        let m = self.0;
+        [
+            m[0][0],
+            2.0 * m[0][1],
+            m[1][1],
+            2.0 * m[0][2],
+            2.0 * m[1][2],
+            m[2][2],
+        ]
+    }
+}
+
 /// A projective transformation: a nonsingular 3×3 matrix, defined up to nonzero scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Matrix3([[f64; 3]; 3]);
@@ -521,6 +723,111 @@ mod tests {
 
     fn affine(x: f64, y: f64) -> HPoint {
         HPoint::from_affine(Vec2::new(x, y)).unwrap()
+    }
+
+    #[test]
+    fn the_conic_through_five_points_is_the_one_they_lie_on() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let circle = HConic::through([
+            affine(1.0, 0.0),
+            affine(0.0, 1.0),
+            affine(-1.0, 0.0),
+            affine(0.0, -1.0),
+            affine(s, s),
+        ])
+        .unwrap();
+        let [a, b, c, d, e, f] = circle.chart_coefficients();
+        // x² + y² - 1 up to a scale.
+        let k = a;
+        assert!((c / k - 1.0).abs() < 1e-9 && (f / k + 1.0).abs() < 1e-9);
+        assert!(b.abs() < 1e-9 && d.abs() < 1e-9 && e.abs() < 1e-9);
+        // Collinear triples make it degenerate.
+        assert!(HConic::through([
+            affine(0.0, 0.0),
+            affine(1.0, 0.0),
+            affine(2.0, 0.0),
+            affine(0.0, 1.0),
+            affine(1.0, 1.0)
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn a_conic_lies_on_the_sphere_as_a_closed_curve_for_every_kind() {
+        // Ellipse, parabola and hyperbola alike: every sphere point of the curve satisfies pᵀ M p = 0.
+        let sets: [[HPoint; 5]; 3] = [
+            [
+                affine(2.0, 0.0),
+                affine(0.0, 1.0),
+                affine(-2.0, 0.0),
+                affine(0.0, -1.0),
+                affine(1.0, 0.5_f64.sqrt() * 0.75_f64.sqrt() * 2.0_f64.sqrt()),
+            ],
+            [
+                affine(0.0, 0.0),
+                affine(1.0, 1.0),
+                affine(-1.0, 1.0),
+                affine(2.0, 4.0),
+                HPoint::at_infinity(0.0, 1.0).unwrap(),
+            ],
+            [
+                affine(1.0, 1.0),
+                affine(2.0, 0.5),
+                affine(0.5, 2.0),
+                HPoint::at_infinity(1.0, 0.0).unwrap(),
+                HPoint::at_infinity(0.0, 1.0).unwrap(),
+            ],
+        ];
+        for points in sets {
+            let conic = HConic::through(points).unwrap();
+            let curve = conic.on_sphere(90).unwrap();
+            for p in &curve {
+                let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+                assert!((length - 1.0).abs() < 1e-9);
+                let at = HPoint::new(p[0], p[1], p[2]).unwrap();
+                assert!(conic.form(at, at).abs() < 1e-9, "{}", conic.form(at, at));
+            }
+        }
+    }
+
+    #[test]
+    fn a_conic_may_pass_through_points_at_infinity() {
+        // xy = 1 meets the line at infinity at (1:0:0) and (0:1:0).
+        let hyperbola = HConic::through([
+            affine(1.0, 1.0),
+            affine(2.0, 0.5),
+            affine(0.5, 2.0),
+            HPoint::at_infinity(1.0, 0.0).unwrap(),
+            HPoint::at_infinity(0.0, 1.0).unwrap(),
+        ])
+        .unwrap();
+        let [a, b, c, d, e, f] = hyperbola.chart_coefficients();
+        assert!((b / f + 1.0).abs() < 1e-9, "{b} {f}");
+        assert!(a.abs() < 1e-9 && c.abs() < 1e-9 && d.abs() < 1e-9 && e.abs() < 1e-9);
+    }
+
+    #[test]
+    fn polar_and_pole_are_inverse_and_the_polar_of_a_conic_point_is_its_tangent() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let circle = HConic::through([
+            affine(1.0, 0.0),
+            affine(0.0, 1.0),
+            affine(-1.0, 0.0),
+            affine(0.0, -1.0),
+            affine(s, s),
+        ])
+        .unwrap();
+        let outside = affine(2.0, 0.0);
+        let polar = circle.polar(outside).unwrap();
+        assert!(polar.same_as(HLine::new(2.0, 0.0, -1.0).unwrap()));
+        assert!(circle.pole(polar).unwrap().same_as(outside));
+        // On the conic the polar passes through the point itself (the tangent).
+        let on = affine(s, s);
+        assert!(on.lies_on(circle.polar(on).unwrap()));
+        // La Hire: if c lies on the polar of d, then d lies on the polar of c (x = 2 and x = 0.5 are conjugate).
+        let (c, d) = (affine(2.0, 0.0), affine(0.5, 0.0));
+        assert!(c.lies_on(circle.polar(d).unwrap()));
+        assert!(d.lies_on(circle.polar(c).unwrap()));
     }
 
     #[test]

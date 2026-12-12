@@ -13,6 +13,8 @@ export const ICONS: Record<string, string> = {
   measure_cross_ratio: `<path d="M3 15h18"/>${dot(5, 15, 1.7)}${dot(10, 15, 1.7)}${dot(15, 15, 1.7)}${dot(20, 15, 1.7)}<path d="M5 9h5M15 9h5M5 7v4M10 7v4M15 7v4M20 7v4" opacity=".6"/>`,
   antipode: `<circle cx="12" cy="12" r="8.5" opacity=".4"/>${dot(7.5, 8, 2.4)}${dot(16.5, 16, 2.4)}<path d="M7.5 8l9 8" stroke-dasharray="2 2"/>`,
   pole: `<ellipse cx="12" cy="13" rx="8.5" ry="3"/>${dot(12, 4.5, 2.4)}<path d="M12 4.5V13" stroke-dasharray="2 2"/>`,
+  conic_polar: `<ellipse cx="12" cy="12" rx="7" ry="6"/>${dot(19, 5, 2)}<path d="M14 4.5L21 11"/><path d="M19 5l-4 8" stroke-dasharray="2 2" opacity=".6"/>`,
+  conic_pole: `<ellipse cx="12" cy="12" rx="7" ry="6"/><path d="M14 4.5L21 11" opacity=".6"/>${dot(19, 5, 2.4)}`,
   polar: `<ellipse cx="12" cy="13" rx="8.5" ry="3"/>${dot(12, 5, 2.4)}`,
   center: `<circle cx="12" cy="12" r="8.5"/>${dot(12, 12, 2.4)}`,
   segment_length: `<path d="M3 16h18M3 12v8M21 12v8"/><path d="M8 8h8" opacity=".5"/>`,

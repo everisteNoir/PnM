@@ -54,9 +54,10 @@ const SPHERICAL_TOOLS = [
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
   'centre_on',
 ];
-/** Incidence only: points, lines (the join), intersections (the meet), and what the cross-ratio gives. No metric, circle or order. */
+/** Incidence only: points, lines (the join), intersections (the meet), conics through five points with pole and polar, and what the cross-ratio gives. No metric, circle or order. */
 const PROJECTIVE_TOOLS = [
   'select', 'point', 'line', 'intersection', 'infinity_point', 'harmonic', 'projective_map', 'measure_cross_ratio',
+  'conic_five', 'conic_polar', 'conic_pole',
 ];
 export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> = {
   euclidean: null,
@@ -65,7 +66,7 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
   projective: new Set(PROJECTIVE_TOOLS),
 };
 /** Tools that exist in one geometry only; the others do not offer them. */
-const ONLY_IN: Record<string, GeometryId> = { limiting_parallel: 'hyperbolic', common_perpendicular: 'hyperbolic', antipode: 'spherical', pole: 'spherical', polar: 'spherical', centre_on: 'spherical', infinity_point: 'projective', harmonic: 'projective', projective_map: 'projective', measure_cross_ratio: 'projective' };
+const ONLY_IN: Record<string, GeometryId> = { limiting_parallel: 'hyperbolic', common_perpendicular: 'hyperbolic', antipode: 'spherical', pole: 'spherical', polar: 'spherical', centre_on: 'spherical', infinity_point: 'projective', conic_polar: 'projective', conic_pole: 'projective', harmonic: 'projective', projective_map: 'projective', measure_cross_ratio: 'projective' };
 export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
   if (ONLY_IN[tool] && ONLY_IN[tool] !== geometryOf(geometry).id) return false;
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];

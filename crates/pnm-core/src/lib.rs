@@ -227,6 +227,16 @@ pub enum ObjectKind {
         b: ObjectId,
         c: ObjectId,
     },
+    /// Projective only: the polar line of `point` with respect to the conic (the tangent when the point is on it).
+    ConicPolar {
+        point: ObjectId,
+        conic: ObjectId,
+    },
+    /// Projective only: the pole of the line with respect to the conic.
+    ConicPole {
+        line: ObjectId,
+        conic: ObjectId,
+    },
     /// Projective only: the image of `point` under the projectivity that takes the four points `from`
     /// to the four points `to`, in order.
     ProjectiveImage {
@@ -434,6 +444,14 @@ impl ObjectKind {
             | Self::Polar { of }
             | Self::PointAtInfinity { of } => vec![*of],
             Self::HarmonicConjugate { a, b, c } => vec![*a, *b, *c],
+            Self::ConicPolar {
+                point: first,
+                conic: second,
+            }
+            | Self::ConicPole {
+                line: first,
+                conic: second,
+            } => vec![*first, *second],
             Self::ProjectiveImage { point, from, to } => std::iter::once(*point)
                 .chain(from.iter().copied())
                 .chain(to.iter().copied())
@@ -501,6 +519,7 @@ impl ObjectKind {
                 | Self::LimitingParallel { .. }
                 | Self::CommonPerpendicular { .. }
                 | Self::Polar { .. }
+                | Self::ConicPolar { .. }
         )
     }
 
@@ -539,6 +558,7 @@ impl ObjectKind {
                 | Self::PointAtInfinity { .. }
                 | Self::HarmonicConjugate { .. }
                 | Self::ProjectiveImage { .. }
+                | Self::ConicPole { .. }
                 | Self::Offset { .. }
                 | Self::Intersection { .. }
                 | Self::Reflect { .. }
@@ -1626,6 +1646,9 @@ impl Construction {
 
     /// Outline of every conic that is currently defined, as a polyline.
     pub fn conic_geometries(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
+        if self.is_projective() {
+            return self.projective_conics();
+        }
         let mut traces = self.trace_geometries();
         let positions = self.positions();
         let index: HashMap<ObjectId, &GeometryObject> = self
@@ -2190,21 +2213,25 @@ impl Construction {
         index: u8,
     ) -> Result<ObjectId, GeometryError> {
         if self.is_projective() {
-            // Two different lines meet in exactly one point, which may be at infinity.
-            if index != 0 {
+            // Two different lines meet in exactly one point, which may be at infinity; a line and a
+            // conic meet in up to two points of the chart.
+            let kinds = [first, second].map(|id| self.get(id).map(|o| o.kind.is_conic()));
+            let conic = kinds.contains(&Some(true));
+            if index > u8::from(conic) {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
             for id in [first, second] {
-                if !self
-                    .get(id)
-                    .ok_or(GeometryError::UnknownObject(id))?
-                    .kind
-                    .is_straight()
-                {
-                    return Err(GeometryError::ExpectedStraight(id));
+                let kind = &self.get(id).ok_or(GeometryError::UnknownObject(id))?.kind;
+                if !(kind.is_straight() || kind.is_conic()) {
+                    return Err(GeometryError::ExpectedCurve(id));
                 }
             }
-            if first == second || !self.projective_lines_meet(first, second) {
+            if kinds == [Some(true), Some(true)] {
+                return Err(GeometryError::InvalidProject(
+                    "two conics are not intersected in projective geometry".into(),
+                ));
+            }
+            if first == second || !self.projective_curves_meet(first, second, index) {
                 return Err(GeometryError::NoIntersection);
             }
             return self.push_intersection(first, second, index);
@@ -2765,6 +2792,15 @@ impl Construction {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::Pole { .. }, _) => {}
+                    (ObjectKind::ConicPolar { .. }, 1) | (ObjectKind::ConicPole { .. }, 1)
+                        if !matches!(kind, ObjectKind::ConicFive { .. }) =>
+                    {
+                        return Err(GeometryError::ExpectedCurve(dependency));
+                    }
+                    (ObjectKind::ConicPole { .. }, 0) if !kind.is_straight() => {
+                        return Err(GeometryError::ExpectedStraight(dependency));
+                    }
+                    (ObjectKind::ConicPolar { .. } | ObjectKind::ConicPole { .. }, _) => {}
                     (ObjectKind::PointAtInfinity { .. }, _) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
@@ -2931,6 +2967,8 @@ impl Construction {
                 }
                 ObjectKind::PointAtInfinity { .. }
                 | ObjectKind::HarmonicConjugate { .. }
+                | ObjectKind::ConicPolar { .. }
+                | ObjectKind::ConicPole { .. }
                 | ObjectKind::ProjectiveImage { .. } => {
                     if !self.is_projective() {
                         return Err(GeometryError::InvalidProject(

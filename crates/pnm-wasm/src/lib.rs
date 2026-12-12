@@ -654,6 +654,9 @@ impl PnmEngine {
         if self.construction.geometry.family == GeometryFamily::Spherical {
             // A spherical document is shown as a globe: the sphere's graticule with the figure on it.
             space.items.extend(self.construction.spherical_items());
+        } else if self.construction.geometry.family == GeometryFamily::Projective {
+            // A projective one as the sphere model: points are pairs of opposite points, lines great circles.
+            space.items.extend(self.construction.projective_items());
         }
         serde_json::to_string(&space).map_err(js_error)
     }
@@ -661,19 +664,22 @@ impl PnmEngine {
     /// The plane position `[x, y]` of the globe point in direction `(x, y, z)`, or an empty array when
     /// there is none (the south pole). A click on the globe is turned into a plane click with it.
     pub fn globe_to_plane(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
-        Construction::globe_direction_to_plane(x, y, z)
-            .map(|(px, py)| vec![px, py])
-            .unwrap_or_default()
+        let found = if self.construction.geometry.family == GeometryFamily::Projective {
+            Construction::sphere_click_to_chart(x, y, z)
+        } else {
+            Construction::globe_direction_to_plane(x, y, z)
+        };
+        found.map(|(px, py)| vec![px, py]).unwrap_or_default()
     }
 
     /// Number of 3D items (imported plus live), without building JSON.
     pub fn space_item_count(&self) -> usize {
         self.construction.space.items.len()
             + self.construction.solid_items(1.0e5).len()
-            + if self.construction.geometry.family == GeometryFamily::Spherical {
-                self.construction.spherical_items().len()
-            } else {
-                0
+            + match self.construction.geometry.family {
+                GeometryFamily::Spherical => self.construction.spherical_items().len(),
+                GeometryFamily::Projective => self.construction.projective_items().len(),
+                _ => 0,
             }
     }
 
@@ -865,6 +871,16 @@ impl PnmEngine {
     ) -> Result<u32, JsValue> {
         let ids = |list: &[u32]| list.iter().map(|id| oid(*id)).collect::<Vec<_>>();
         self.create(|c| c.add_projective_image(oid(point), ids(from), ids(to)))
+    }
+
+    /// Projective only: the polar line of a point with respect to a conic (its tangent when it is on the conic).
+    pub fn add_conic_polar(&mut self, point: u32, conic: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_conic_polar(oid(point), oid(conic)))
+    }
+
+    /// Projective only: the pole of a line with respect to a conic.
+    pub fn add_conic_pole(&mut self, line: u32, conic: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_conic_pole(oid(line), oid(conic)))
     }
 
     /// Spherical only: the pole of a line (great circle).

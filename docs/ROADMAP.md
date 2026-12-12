@@ -91,7 +91,8 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Spherical leftovers (2026-12-12): turn the sphere to put a point at the centre, circles through the south pole drawn as lines, filled sectors on the globe, `.ggb` export refused (GeoGebra has no spherical plane).
 - [ ] Spherical, still open: animate the turn of the sphere, carry points that slide on a circle given by its radius through the turn, SVG/PDF export of spherical documents, a ruled grid of latitude and longitude on the plane view.
 - [x] Projective (done, 2026-12-12): homogeneous points (including points at infinity, drawn on the rim of the view), join and meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four point pairs, point on a line. Drawn in an affine chart; labelled as "not a curvature".
-- [ ] Projective, still open: conics (five points, polars, tangents), the complete quadrangle, perspectivity and involutions as tools, drawing the line at infinity (as the rim), duality (swap points and lines), SVG/PDF export.
+- [x] Projective, second part (2026-12-12): the sphere model in the 3D view (points as opposite pairs, lines as great circles, the equator as the line at infinity, building and dragging on it), conics through five points, pole and polar, line and conic meet.
+- [ ] Projective, still open: the complete quadrangle, perspectivity and involutions as tools, two conics meeting (up to four points), conics given by tangents (duality), drawing the line at infinity in the plane view, SVG/PDF export.
 
 **Hyperbolic**
 - [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).

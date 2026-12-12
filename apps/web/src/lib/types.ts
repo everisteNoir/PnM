@@ -61,6 +61,8 @@ export interface PoleObject { id: number; label?: string; hidden?: boolean; styl
 export interface PointAtInfinityObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'point_at_infinity'; data: { of: number } }; }
 export interface HarmonicConjugateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'harmonic_conjugate'; data: { a: number; b: number; c: number } }; }
 export interface ProjectiveImageObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'projective_image'; data: { point: number; from: number[]; to: number[] } }; }
+export interface ConicPolarObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'conic_polar'; data: { point: number; conic: number } }; }
+export interface ConicPoleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'conic_pole'; data: { line: number; conic: number } }; }
 export interface PolarObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'polar'; data: { of: number } }; }
 export interface CenterObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'center'; data: { of: number } }; }
 export interface OffsetObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'offset'; data: { from: number; length: number; degrees: number } }; }
@@ -125,7 +127,7 @@ export type GeometryObject = { layer?: number } & (
   | RayObject
   | PerpendicularObject
   | ParallelObject
-  | CenterObject | OffsetObject | MidpointObject | AntipodeObject | PoleObject | PolarObject | PointAtInfinityObject | HarmonicConjugateObject | ProjectiveImageObject
+  | CenterObject | OffsetObject | MidpointObject | AntipodeObject | PoleObject | PolarObject | PointAtInfinityObject | ConicPolarObject | ConicPoleObject | HarmonicConjugateObject | ProjectiveImageObject
   | IntersectionObject);
 
 /** A straight object as `origin + t * direction` for `t` in `min..=max` (bounds may be infinite). */
@@ -141,7 +143,7 @@ export type StraightGeometries = Map<number, StraightGeometry>;
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
 
-const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'harmonic_conjugate', 'projective_image']);
+const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image']);
 
 export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
@@ -172,7 +174,7 @@ export type Tool =
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
-  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
+  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
@@ -273,6 +275,8 @@ export interface PnmEngine {
   add_point_at_infinity(of: number): number;
   /** Projective only: the harmonic conjugate of the third point with respect to the first two (three collinear points). */
   add_harmonic_conjugate(a: number, b: number, c: number): number;
+  add_conic_polar(point: number, conic: number): number;
+  add_conic_pole(line: number, conic: number): number;
   /** Projective only: the image of a point under the projectivity taking four points to four others. */
   add_projective_image(point: number, from: number[] | Uint32Array, to: number[] | Uint32Array): number;
   /** Spherical only: turns the whole sphere so that the point is at the centre. */

@@ -5,7 +5,9 @@
 //! parallel lines meet in one. Incidence is all there is: there is no distance, angle, circle or order, so a
 //! projective document holds points, lines (the join of two points), intersections (the meet of two lines),
 //! points on a line, the point at infinity of a line, harmonic conjugates, images under the projectivity fixed
-//! by four pairs of points, and the cross-ratio of four collinear points.
+//! by four pairs of points, the cross-ratio of four collinear points, conics through five points and the
+//! pole and polar of a point or a line with respect to a conic. Ellipse, parabola and hyperbola are one
+//! curve here, told apart only by how the chart sees it.
 //!
 //! The canvas shows an affine chart, `(x : y : 1)`. A free point is always placed in the chart, so it is a
 //! finite `Point`; a derived point may land at infinity. Such a point has no chart position, so its position
@@ -16,9 +18,10 @@
 //! A line is drawn as the straight line of the chart through its two points. The line at infinity (the join
 //! of two points at infinity) exists and can be intersected, but has no chart image and is not drawn.
 
+use crate::conic::Conic;
 use crate::geometry::GeometryFamily;
 use crate::measure::{Measurement, DIMENSION_OFFSET_PX};
-use crate::projective::{HLine, HPoint, Matrix3};
+use crate::projective::{HConic, HLine, HPoint, Matrix3};
 use crate::{
     Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, StraightGeometry, Vec2,
 };
@@ -41,6 +44,69 @@ struct Solution {
     points: HashMap<ObjectId, HPoint>,
     lines: HashMap<ObjectId, HLine>,
     frames: HashMap<ObjectId, Frame>,
+    conics: HashMap<ObjectId, HConic>,
+}
+
+/// How far from the centre of the chart a click on the sphere model may land: a click closer to the equator than
+/// this would be a point too far out to place (the equator itself is the line at infinity).
+const SPHERE_CLICK_REACH: f64 = 1.0e3;
+
+/// Where the line `a x + b y + c z = 0` runs in the chart; none for the line at infinity.
+fn frame_of_line(line: HLine) -> Option<Frame> {
+    let [a, b, c] = line.coords();
+    let n2 = a * a + b * b;
+    (!line.is_at_infinity() && n2 > 0.0).then(|| {
+        let n = n2.sqrt();
+        Frame {
+            origin: Vec2::new(-a * c / n2, -b * c / n2),
+            direction: Vec2::new(b / n, -a / n),
+        }
+    })
+}
+
+/// The conic's chart curve, which the drawing and the sliding of points on it use; none when the chart
+/// has no proper conic to show.
+fn chart_conic(conic: HConic) -> Option<Conic> {
+    Conic::from_coefficients(conic.chart_coefficients())
+}
+
+/// The points where a conic meets a line, ordered along the line (a point at infinity last).
+fn conic_meets(conic: HConic, frame: Option<Frame>) -> Option<[HPoint; 2]> {
+    let (p0, p1, along) = match frame {
+        Some(f) => (
+            HPoint::from_affine(f.origin).ok()?,
+            HPoint::at_infinity(f.direction.x, f.direction.y).ok()?,
+            Some(f),
+        ),
+        None => (
+            HPoint::at_infinity(1.0, 0.0).ok()?,
+            HPoint::at_infinity(0.0, 1.0).ok()?,
+            None,
+        ),
+    };
+    let weights = conic.meet_weights(p0, p1)?;
+    let [x0, x1] = [p0.coords(), p1.coords()];
+    let mut found = Vec::with_capacity(2);
+    for (s, t) in weights {
+        let at = HPoint::new(
+            s * x0[0] + t * x1[0],
+            s * x0[1] + t * x1[1],
+            s * x0[2] + t * x1[2],
+        )
+        .ok()?;
+        let order = match (along, at.to_affine()) {
+            (Some(f), Some(p)) => {
+                let d = p - f.origin;
+                (d.x * f.direction.x + d.y * f.direction.y)
+                    / (f.direction.x * f.direction.x + f.direction.y * f.direction.y)
+            }
+            (Some(_), None) => f64::INFINITY,
+            (None, _) => at.coords()[0] + 1e-3 * at.coords()[1],
+        };
+        found.push((order, at));
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Some([found[0].1, found[1].1])
 }
 
 /// The chart position of a point; one at infinity (or beyond [`INFINITE_REACH`]) is put at that distance
@@ -96,6 +162,24 @@ impl Solution {
         ])
     }
 
+    /// The meet of two lines, or the `index`-th meet of a line and a conic.
+    fn meet(&self, first: ObjectId, second: ObjectId, index: u8) -> Option<HPoint> {
+        for (line, conic) in [(first, second), (second, first)] {
+            if let (Some(_), Some(c)) = (self.lines.get(&line), self.conics.get(&conic)) {
+                let found = conic_meets(*c, self.frames.get(&line).copied())?;
+                // A tangent touches the conic once: its second meet is the first again, not another point.
+                if index == 1 && found[0].same_as(found[1]) {
+                    return None;
+                }
+                return found.get(usize::from(index)).copied();
+            }
+        }
+        match (self.lines.get(&first), self.lines.get(&second)) {
+            (Some(a), Some(b)) if index == 0 => a.meet(*b).ok(),
+            _ => None,
+        }
+    }
+
     fn solve(construction: &Construction) -> Self {
         let mut ordered: Vec<&GeometryObject> = construction.objects.iter().collect();
         ordered.sort_by_key(|object| object.id);
@@ -114,16 +198,52 @@ impl Solution {
                     }
                     None
                 }
-                ObjectKind::Intersection { first, second, .. } => {
-                    match (solved.lines.get(first), solved.lines.get(second)) {
-                        (Some(a), Some(b)) => a.meet(*b).ok(),
-                        _ => None,
+                ObjectKind::Intersection {
+                    first,
+                    second,
+                    index,
+                } => solved.meet(*first, *second, *index),
+                ObjectKind::PointOn { curve, parameter } => {
+                    if let Some(conic) = solved.conics.get(curve).copied().and_then(chart_conic) {
+                        HPoint::from_affine(conic.point(*parameter)).ok()
+                    } else {
+                        solved.frames.get(curve).and_then(|frame| {
+                            HPoint::from_affine(frame.origin + frame.direction * *parameter).ok()
+                        })
                     }
                 }
-                ObjectKind::PointOn { curve, parameter } => {
-                    solved.frames.get(curve).and_then(|frame| {
-                        HPoint::from_affine(frame.origin + frame.direction * *parameter).ok()
-                    })
+                ObjectKind::ConicFive { points } => {
+                    let found: Option<Vec<HPoint>> = points
+                        .iter()
+                        .map(|id| solved.points.get(id).copied())
+                        .collect();
+                    if let Some(conic) = found
+                        .and_then(|p| <[HPoint; 5]>::try_from(p).ok())
+                        .and_then(|p| HConic::through(p).ok())
+                        .filter(|conic| chart_conic(*conic).is_some())
+                    {
+                        solved.conics.insert(object.id, conic);
+                    }
+                    None
+                }
+                ObjectKind::ConicPolar { point, conic } => {
+                    if let (Some(point), Some(conic)) =
+                        (solved.points.get(point), solved.conics.get(conic))
+                    {
+                        if let Ok(line) = conic.polar(*point) {
+                            solved.lines.insert(object.id, line);
+                            if let Some(frame) = frame_of_line(line) {
+                                solved.frames.insert(object.id, frame);
+                            }
+                        }
+                    }
+                    None
+                }
+                ObjectKind::ConicPole { line, conic } => {
+                    match (solved.lines.get(line), solved.conics.get(conic)) {
+                        (Some(line), Some(conic)) => conic.pole(*line).ok(),
+                        _ => None,
+                    }
                 }
                 ObjectKind::PointAtInfinity { of } => solved
                     .lines
@@ -179,6 +299,9 @@ impl Construction {
                 | ObjectKind::PointAtInfinity { .. }
                 | ObjectKind::HarmonicConjugate { .. }
                 | ObjectKind::ProjectiveImage { .. }
+                | ObjectKind::ConicFive { .. }
+                | ObjectKind::ConicPolar { .. }
+                | ObjectKind::ConicPole { .. }
                 | ObjectKind::Measure { .. }
         )
     }
@@ -233,9 +356,19 @@ impl Construction {
             .collect()
     }
 
-    /// Whether `id` is a line with a defined join (the line at infinity counts).
+    /// The conics of the document as the chart curves they are drawn as (a hyperbola has both its branches).
+    pub(crate) fn projective_conics(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
+        Solution::solve(self)
+            .conics
+            .into_iter()
+            .filter_map(|(id, conic)| Some((id, chart_conic(conic)?.samples())))
+            .collect()
+    }
+
+    /// Whether `id` is a line with a defined join (the line at infinity counts) or a conic.
     pub(crate) fn projective_curve_defined(&self, id: ObjectId) -> bool {
-        Solution::solve(self).lines.contains_key(&id)
+        let solved = Solution::solve(self);
+        solved.lines.contains_key(&id) || solved.conics.contains_key(&id)
     }
 
     /// Whether the geometry of the object `id` exists with the current points. Other kinds always do.
@@ -245,25 +378,34 @@ impl Construction {
         };
         let solved = Solution::solve(self);
         match &object.kind {
-            ObjectKind::Line { .. } => solved.lines.contains_key(&id),
+            ObjectKind::Line { .. } | ObjectKind::ConicPolar { .. } => {
+                solved.lines.contains_key(&id)
+            }
+            ObjectKind::ConicFive { .. } => solved.conics.contains_key(&id),
             kind if kind.is_point() => solved.points.contains_key(&id),
             _ => true,
         }
     }
 
-    /// Whether two lines meet in a point (they are different lines).
-    pub(crate) fn projective_lines_meet(&self, first: ObjectId, second: ObjectId) -> bool {
-        let solved = Solution::solve(self);
-        match (solved.lines.get(&first), solved.lines.get(&second)) {
-            (Some(a), Some(b)) => a.meet(*b).is_ok(),
-            _ => false,
-        }
+    /// Whether the two curves have an `index`-th common point (two different lines meet in one; a line
+    /// meets a conic in up to two).
+    pub(crate) fn projective_curves_meet(
+        &self,
+        first: ObjectId,
+        second: ObjectId,
+        index: u8,
+    ) -> bool {
+        Solution::solve(self).meet(first, second, index).is_some()
     }
 
     /// The parameter of the point of the line `curve` nearest to `near`: where a point placed or dragged
     /// there goes. A line at infinity has none.
     pub(crate) fn projective_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
-        let frame = Solution::solve(self).frames.get(&curve).copied()?;
+        let solved = Solution::solve(self);
+        if let Some(conic) = solved.conics.get(&curve).copied().and_then(chart_conic) {
+            return Some(conic.nearest_param(near));
+        }
+        let frame = solved.frames.get(&curve).copied()?;
         let along = (near - frame.origin).x * frame.direction.x
             + (near - frame.origin).y * frame.direction.y;
         let t =
@@ -341,6 +483,178 @@ impl Construction {
             return Err(GeometryError::IdenticalPoints);
         }
         self.push_derived_point(ObjectKind::HarmonicConjugate { a, b, c })
+    }
+
+    /// The chart position of the point of the sphere model in direction `(x, y, z)`: a point of the projective
+    /// plane is a pair of opposite points of the sphere, so both give the same one. Nothing for the equator
+    /// (the line at infinity) and a click too near it.
+    pub fn sphere_click_to_chart(x: f64, y: f64, z: f64) -> Option<(f64, f64)> {
+        let length = (x * x + y * y + z * z).sqrt();
+        if !length.is_finite() || length <= 0.0 || (z / length).abs() * SPHERE_CLICK_REACH < 1.0 {
+            return None;
+        }
+        Some((x / z, y / z))
+    }
+
+    /// The projective document as 3D items on the unit sphere, the model in which a point is a pair of
+    /// opposite points and a line a great circle: the chart is the upper hemisphere seen from the centre and
+    /// the equator is the line at infinity. It is a view of the document, which is still built in the chart.
+    pub fn projective_items(&self) -> Vec<crate::space::Item> {
+        use crate::space::{Item, Vec3};
+        let solved = Solution::solve(self);
+        let sphere = |v: [f64; 3]| Vec3::new(v[0], v[1], v[2]);
+        let negated = |v: [f64; 3]| Vec3::new(-v[0], -v[1], -v[2]);
+        let ring = |u: [f64; 3], v: [f64; 3]| -> Vec<Vec3> {
+            (0..=120)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * i as f64 / 120.0;
+                    let (c, s) = (t.cos(), t.sin());
+                    Vec3::new(
+                        c * u[0] + s * v[0],
+                        c * u[1] + s * v[1],
+                        c * u[2] + s * v[2],
+                    )
+                })
+                .collect()
+        };
+        let mut out = Vec::new();
+        // Meridians every 30° and the parallels between them; the equator is drawn on its own.
+        let mut graticule = Vec::new();
+        for k in 0..6 {
+            let lon = std::f64::consts::PI * k as f64 / 6.0;
+            graticule.push(ring([lon.cos(), lon.sin(), 0.0], [0.0, 0.0, 1.0]));
+        }
+        for k in [-2.0, -1.0, 1.0, 2.0] {
+            let lat = std::f64::consts::FRAC_PI_2 * k / 3.0;
+            let mut parallel = ring([lat.cos(), 0.0, 0.0], [0.0, lat.cos(), 0.0]);
+            for p in &mut parallel {
+                p.z = lat.sin();
+            }
+            graticule.push(parallel);
+        }
+        let mut grid = Item::polyline(None, graticule);
+        grid.opacity = 0.22;
+        grid.color = Some("#8aa0b8".into());
+        out.push(grid);
+        // The line at infinity: the equator, whether or not a line of the document is on it.
+        let mut equator = Item::polyline(
+            Some("line at infinity".into()),
+            vec![ring([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])],
+        );
+        equator.opacity = 0.5;
+        equator.color = Some("#d9a441".into());
+        out.push(equator);
+        for object in &self.objects {
+            if object.hidden {
+                continue;
+            }
+            let runs: Option<Vec<Vec<Vec3>>> = match &object.kind {
+                ObjectKind::Line { .. } | ObjectKind::ConicPolar { .. } => {
+                    solved.lines.get(&object.id).map(|line| {
+                        let n = line.coords();
+                        // Two unit vectors perpendicular to the normal span the great circle.
+                        let helper = if n[0].abs() < 0.9 {
+                            [1.0, 0.0, 0.0]
+                        } else {
+                            [0.0, 1.0, 0.0]
+                        };
+                        let cross = |a: [f64; 3], b: [f64; 3]| {
+                            [
+                                a[1] * b[2] - a[2] * b[1],
+                                a[2] * b[0] - a[0] * b[2],
+                                a[0] * b[1] - a[1] * b[0],
+                            ]
+                        };
+                        let unit = |a: [f64; 3]| {
+                            let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+                            [a[0] / l, a[1] / l, a[2] / l]
+                        };
+                        let u = unit(cross(n, helper));
+                        let v = unit(cross(n, u));
+                        vec![ring(u, v)]
+                    })
+                }
+                ObjectKind::ConicFive { .. } => solved
+                    .conics
+                    .get(&object.id)
+                    .and_then(|conic| conic.on_sphere(240))
+                    .map(|curve| {
+                        let close = |mut run: Vec<Vec3>| {
+                            run.push(run[0]);
+                            run
+                        };
+                        vec![
+                            close(curve.iter().map(|p| sphere(*p)).collect()),
+                            close(curve.iter().map(|p| negated(*p)).collect()),
+                        ]
+                    }),
+                _ => None,
+            };
+            let color = object.style.as_ref().and_then(|s| s.color.clone());
+            let opacity = object.style.as_ref().and_then(|s| s.opacity);
+            if let Some(runs) = runs {
+                let mut item = Item::polyline(None, runs);
+                item.id = Some(object.id.0);
+                item.color = color;
+                if let Some(opacity) = opacity {
+                    item.opacity = opacity;
+                }
+                out.push(item);
+            } else if let Some(p) = solved.points.get(&object.id) {
+                // The two opposite points of the sphere are one point of the plane.
+                for v in [sphere(p.coords()), negated(p.coords())] {
+                    let mut point = Item::point(Some(format!("P{}", object.id.0)), v);
+                    point.label = object.label.clone().or(point.label);
+                    point.id = Some(object.id.0);
+                    point.color = color.clone();
+                    if let Some(opacity) = opacity {
+                        point.opacity = opacity;
+                    }
+                    out.push(point);
+                }
+            }
+        }
+        out
+    }
+
+    /// The polar line of `point` with respect to `conic`: the tangent when the point is on the conic.
+    pub fn add_conic_polar(
+        &mut self,
+        point: ObjectId,
+        conic: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.expect_projective()?;
+        self.expect_point(point)?;
+        self.expect_conic(conic)?;
+        self.push_object(ObjectKind::ConicPolar { point, conic })
+    }
+
+    /// The pole of `line` with respect to `conic`.
+    pub fn add_conic_pole(
+        &mut self,
+        line: ObjectId,
+        conic: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.expect_projective()?;
+        if !self
+            .get(line)
+            .ok_or(GeometryError::UnknownObject(line))?
+            .kind
+            .is_straight()
+        {
+            return Err(GeometryError::ExpectedStraight(line));
+        }
+        self.expect_conic(conic)?;
+        self.push_derived_point(ObjectKind::ConicPole { line, conic })
+    }
+
+    fn expect_conic(&self, id: ObjectId) -> Result<(), GeometryError> {
+        let object = self.get(id).ok_or(GeometryError::UnknownObject(id))?;
+        if matches!(object.kind, ObjectKind::ConicFive { .. }) {
+            Ok(())
+        } else {
+            Err(GeometryError::ExpectedCurve(id))
+        }
     }
 
     /// The image of `point` under the projectivity that takes the four points `from` to the four points
@@ -605,5 +919,133 @@ mod tests {
         );
         let l = euclid.add_line(p, q).unwrap();
         assert!(euclid.add_point_at_infinity(l).is_err());
+    }
+    /// Five points of the unit circle, the circle through them and a few helpers.
+    fn circle(c: &mut Construction) -> (Vec<ObjectId>, ObjectId) {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let points: Vec<ObjectId> = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (s, s)]
+            .iter()
+            .map(|(x, y)| point(c, *x, *y))
+            .collect();
+        let conic = c.add_conic_through(&points).unwrap();
+        (points, conic)
+    }
+
+    #[test]
+    fn a_conic_through_five_points_is_drawn_and_degenerate_ones_are_refused() {
+        let mut c = doc();
+        let (_, conic) = circle(&mut c);
+        let samples = &c.conic_geometries()[&conic];
+        assert!(samples.len() > 50);
+        assert!(samples.iter().all(|p| (p.length() - 1.0).abs() < 1e-6));
+        // Three of the five in line: not a conic.
+        let line: Vec<ObjectId> = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+            .iter()
+            .map(|(x, y)| point(&mut c, *x, *y))
+            .collect();
+        assert!(c.add_conic_through(&line).is_err());
+    }
+
+    #[test]
+    fn a_line_meets_a_conic_in_two_points_one_or_none() {
+        let mut c = doc();
+        let (_, conic) = circle(&mut c);
+        let (a, b) = (point(&mut c, -2.0, 0.5), point(&mut c, 2.0, 0.5));
+        let secant = c.add_line(a, b).unwrap();
+        let (u, v) = (
+            c.add_intersection(secant, conic, 0).unwrap(),
+            c.add_intersection(secant, conic, 1).unwrap(),
+        );
+        let positions = c.positions();
+        let root = (1.0f64 - 0.25).sqrt();
+        // Ordered along the line from its first point.
+        assert!((positions[&u].x + root).abs() < 1e-9 && (positions[&u].y - 0.5).abs() < 1e-9);
+        assert!((positions[&v].x - root).abs() < 1e-9);
+        assert!(c.add_intersection(secant, conic, 2).is_err());
+        // A line that misses the circle has no meet; a tangent has one.
+        let (m, n) = (point(&mut c, -2.0, 3.0), point(&mut c, 2.0, 3.0));
+        let outside = c.add_line(m, n).unwrap();
+        assert!(c.add_intersection(outside, conic, 0).is_err());
+        let (t, w) = (point(&mut c, -2.0, 1.0), point(&mut c, 2.0, 1.0));
+        let tangent = c.add_line(t, w).unwrap();
+        let touch = c.add_intersection(tangent, conic, 0).unwrap();
+        assert!((c.positions()[&touch].length() - 1.0).abs() < 1e-6);
+        assert!(c.add_intersection(tangent, conic, 1).is_err());
+    }
+
+    #[test]
+    fn a_parallel_line_meets_a_parabola_once_in_the_chart_and_once_at_infinity() {
+        // y = x² passes through the point at infinity (0:1:0).
+        let mut c = doc();
+        let at = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let others: Vec<ObjectId> = [(1.0, 1.0), (-1.0, 1.0), (2.0, 4.0)]
+            .iter()
+            .map(|(x, y)| point(&mut c, *x, *y))
+            .collect();
+        let (p, q) = (point(&mut c, 3.0, 0.0), point(&mut c, 3.0, 1.0));
+        let vertical = c.add_line(p, q).unwrap();
+        let infinity = c.add_point_at_infinity(vertical).unwrap();
+        let parabola = c
+            .add_conic_through(&[at, others[0], others[1], others[2], infinity])
+            .unwrap();
+        let ids: Vec<ObjectId> = (0..2)
+            .map(|i| c.add_intersection(vertical, parabola, i).unwrap())
+            .collect();
+        let positions = c.positions();
+        let hits: Vec<Vec2> = ids.iter().map(|id| positions[id]).collect();
+        // x = 3 meets y = x² at (3, 9) and at infinity.
+        assert!(hits
+            .iter()
+            .any(|h| (h.x - 3.0).abs() < 1e-6 && (h.y - 9.0).abs() < 1e-6));
+        assert!(hits.iter().any(|h| h.length() >= INFINITE_REACH * 0.99));
+    }
+
+    #[test]
+    fn polar_and_pole_follow_the_conic_and_the_points() {
+        let mut c = doc();
+        let (points, conic) = circle(&mut c);
+        let outside = point(&mut c, 2.0, 0.0);
+        let polar = c.add_conic_polar(outside, conic).unwrap();
+        let line = c.straight_geometries()[&polar];
+        // The polar of (2, 0) is x = 1/2.
+        assert!((line.origin.x - 0.5).abs() < 1e-9 && line.direction.x.abs() < 1e-9);
+        let pole = c.add_conic_pole(polar, conic).unwrap();
+        assert!((c.positions()[&pole] - Vec2::new(2.0, 0.0)).length() < 1e-9);
+        // The polar of a point on the conic is its tangent: it touches the circle once.
+        let tangent = c.add_conic_polar(points[1], conic).unwrap();
+        let touch = c.add_intersection(tangent, conic, 0).unwrap();
+        assert!((c.positions()[&touch] - Vec2::new(0.0, 1.0)).length() < 1e-6);
+        // Moving a point of the conic moves the polar of the outside point.
+        c.move_point(points[4], Vec2::new(0.6, 0.8)).unwrap();
+        assert!(c.straight_geometries().contains_key(&polar));
+        // Deleting a point of the conic takes the conic and everything built on it.
+        let removed = c.remove_object(points[0]).unwrap();
+        for id in [conic, polar, pole, tangent, touch] {
+            assert!(removed.contains(&id), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_point_on_a_conic_slides_along_it() {
+        let mut c = doc();
+        let (_, conic) = circle(&mut c);
+        let on = c.add_point_on(conic, Vec2::new(0.6, 0.8)).unwrap();
+        assert!((c.positions()[&on].length() - 1.0).abs() < 1e-6);
+        c.move_point(on, Vec2::new(-3.0, 0.0)).unwrap();
+        assert!((c.positions()[&on] - Vec2::new(-1.0, 0.0)).length() < 1e-6);
+    }
+
+    #[test]
+    fn conic_kinds_are_refused_outside_projective_geometry() {
+        let mut euclid = Construction::new();
+        let a = euclid.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let line = {
+            let b = euclid.add_point(Vec2::new(1.0, 0.0)).unwrap();
+            euclid.add_line(a, b).unwrap()
+        };
+        let conic = ObjectId(1);
+        assert!(euclid.add_conic_polar(a, conic).is_err());
+        assert!(euclid.add_conic_pole(line, conic).is_err());
+        assert!(!euclid.kind_supported(&ObjectKind::ConicPolar { point: a, conic }));
     }
 }

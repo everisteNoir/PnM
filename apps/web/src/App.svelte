@@ -48,6 +48,8 @@
     { id: 'pole', label: 'Pole of a line', shortcut: '' },
     { id: 'polar', label: 'Polar of a point', shortcut: '' },
     { id: 'infinity_point', label: 'Point at infinity of a line', shortcut: '' },
+    { id: 'conic_polar', label: 'Polar of a point for a conic', shortcut: '' },
+    { id: 'conic_pole', label: 'Pole of a line for a conic', shortcut: '' },
     { id: 'harmonic', label: 'Harmonic conjugate of a point', shortcut: '' },
     { id: 'projective_map', label: 'Projective map from four pairs of points', shortcut: '' },
     { id: 'measure_cross_ratio', label: 'Cross-ratio of four collinear points', shortcut: '' },
@@ -129,9 +131,9 @@
   // GeoGebra-style families: one dock button per family, the others live in its flyout.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
-    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'harmonic'] },
+    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'conic_pole', 'harmonic'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'vector'] },
-    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_size', 'angle_lines'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_size', 'angle_lines'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center'] },
@@ -154,12 +156,14 @@
   $: curved = hyper || sphere;
   /** Documents with no grid or axes: a curved space has none, and a projective plane has no distance to measure them by. */
   $: gridless = curved || proj;
+  /** The documents shown in 3D as a sphere with the figure on it (a globe, or the projective plane's sphere model), not as a room of solids. */
+  $: round = sphere || proj;
   $: geometry = geometryOf(family);
   /** The curvature K of the document: stored with it when it has one, else the family's own value. */
   $: documentK = snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
   $: curvatureText = curvatureLabel(geometry, documentK);
   $: groups = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (!toolAvailable(family, id) ? false : mode === '3d' ? (sphere ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (!toolAvailable(family, id) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
@@ -176,9 +180,9 @@
   /** The globe (3D view of a spherical document) starts clean: no Oxyz grid or axes unless asked for. */
   let globeGrid = false;
   let globeAxes = false;
-  $: onGlobe = sphere && mode === '3d';
+  $: onGlobe = round && mode === '3d';
   /** Which set of tool names and icons the dock shows: the globe is built with the plane's tools. */
-  $: dockView = mode === '3d' && !sphere ? '3d' : '2d';
+  $: dockView = mode === '3d' && !round ? '3d' : '2d';
   $: if (onGlobe) space3d?.select(selectedId);
   let showAxes = true;
   /** 0..1 animation state of the grid and axes, easing towards their on/off switches. */
@@ -300,7 +304,7 @@
         else if (key === 'a') { event.preventDefault(); selectAll(); }
         return;
       }
-      if (mode === '3d' && !sphere) {
+      if (mode === '3d' && !round) {
         if (key === 'escape') { openGroup = null; menuOpen = false; return; }
         const item = TOOL_META.find((entry) => entry.shortcut.toLowerCase() === key);
         if (item && !event.shiftKey && IN_3D.has(item.id) && item.id !== 'function') { event.preventDefault(); setTool(item.id as Tool); }
@@ -408,6 +412,7 @@
       proj = family === 'projective';
       curved = hyper || sphere;
       gridless = curved || proj;
+      round = sphere || proj;
       followGeometry();
       redraw();
       if (onGlobe) space3d?.sync();
@@ -594,6 +599,8 @@
     centre_on: { picks: ['point'], prompts: ['Choose the point to bring to the centre'], noun: 'turn', done: (i) => `Turned the sphere to put #${i[0]} at the centre`, build: (e, i) => { e.recentre_sphere(i[0]); return i[0]; } },
     pole: { picks: ['curve'], prompts: ['Choose a line, segment or ray (a great circle)'], noun: 'pole', build: (e, i) => e.add_pole(i[0]) },
     polar: { picks: ['point'], prompts: ['Choose a point'], noun: 'polar line', build: (e, i) => e.add_polar(i[0]) },
+    conic_polar: { picks: ['point', 'curve'], prompts: ['Choose a point', 'choose the conic'], noun: 'polar line', build: (e, i) => e.add_conic_polar(i[0], i[1]) },
+    conic_pole: { picks: ['curve', 'curve'], prompts: ['Choose a line', 'choose the conic'], noun: 'pole', build: (e, i) => e.add_conic_pole(i[0], i[1]) },
     infinity_point: { picks: ['curve'], prompts: ['Choose a line'], noun: 'point at infinity', build: (e, i) => e.add_point_at_infinity(i[0]) },
     harmonic: { picks: ['point', 'point', 'point'], prompts: ['Choose the first of two points', 'choose the second', 'choose a third point on their line'], noun: 'harmonic conjugate', build: (e, i) => e.add_harmonic_conjugate(i[0], i[1], i[2]) },
     projective_map: { picks: ['point','point','point','point','point','point','point','point','point'], prompts: ['Choose the point to map', 'first of four points', 'second', 'third', 'fourth (no three on a line)', 'where the first goes', 'where the second goes', 'where the third goes', 'where the fourth goes'], noun: 'image', build: (e, i) => e.add_projective_image(i[0], i.slice(1, 5), i.slice(5, 9)) },
@@ -653,7 +660,7 @@
   /** The 2D construction as flat items on the Oxy plane, so the 3D view shows (and follows) what was drawn in 2D, as in GeoGebra. */
   function planeItems(): SpaceItem[] {
     // A spherical document is drawn on the globe by the engine; its plane view is a projection, not a floor.
-    if (sphere) return [];
+    if (round) return [];
     const flat = (p: { x: number; y: number }) => ({ x: p.x, y: p.y, z: 0 });
     const clamp = (v: number) => Math.max(-1e5, Math.min(1e5, v));
     const out: SpaceItem[] = [];
@@ -730,7 +737,7 @@
   /** Points of the 3D view, seen from above, so 2D shows where they stand. */
   function readShadows(): void {
     // The globe's points are the document's own points, already drawn in the plane: they have no shadow.
-    if (!engine || sphere) { shadows3d = []; return; }
+    if (!engine || round) { shadows3d = []; return; }
     const data = JSON.parse(engine.space_json()) as SpaceData;
     shadows3d = data.items.filter((i) => i.id !== undefined && !i.hidden && i.kind.type === 'point').map((i) => {
       const p = (i.kind as { data: { position: { x: number; y: number; z: number } } }).data.position;
@@ -766,7 +773,7 @@
     filename = 'untitled.pnm.json';
     if (mode === '3d') mode = '2d';
     setTool('select');
-    status = next === 'hyperbolic' ? `Hyperbolic geometry (${curvatureLabel(target)}) in the Poincaré disk — lines are geodesics` : next === 'spherical' ? `Spherical geometry (${curvatureLabel(target)}) by stereographic projection — lines are great circles, the unit circle is the equator` : next === 'projective' ? 'Projective geometry — only incidence: lines join points, parallel lines meet at a point at infinity (drawn on the rim)' : `Euclidean geometry (${curvatureLabel(target)})`;
+    status = next === 'hyperbolic' ? `Hyperbolic geometry (${curvatureLabel(target)}) in the Poincaré disk — lines are geodesics` : next === 'spherical' ? `Spherical geometry (${curvatureLabel(target)}) by stereographic projection — lines are great circles, the unit circle is the equator` : next === 'projective' ? 'Projective geometry — only incidence: lines join points, parallel lines meet at a point at infinity (drawn on the rim) · the 3D button shows the sphere model of this plane' : `Euclidean geometry (${curvatureLabel(target)})`;
     refresh();
     space3d?.reloaded();
   }
@@ -783,12 +790,12 @@
   }
 
   function setMode(next: '2d' | '3d'): void {
-    if (next === '3d' && (hyper || proj)) { status = `3D is not available in ${hyper ? 'hyperbolic' : 'projective'} geometry`; return; }
+    if (next === '3d' && hyper) { status = '3D is not available in hyperbolic geometry'; return; }
     if (next === '3d') {
       mode = '3d';
       setTool('select');
       refreshSpace();
-      status = sphere ? 'The globe · drag to orbit · scroll to zoom · move and build in the 2D view' : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
+      status = proj ? 'The sphere model · a point is a pair of opposite points, a line a great circle, the equator is the line at infinity · drag to orbit' : sphere ? 'The globe · drag to orbit · scroll to zoom · move and build in the 2D view' : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
     } else {
       mode = '2d';
       readShadows();
@@ -1063,7 +1070,7 @@
   let solveReport: SolveReport | null = null;
   // In 3D the three tools that need a number take it from the same boxes.
   const PARAM_3D: Partial<Record<Tool, 'angle' | 'factor' | 'radius'>> = { rotate: 'angle', dilate: 'factor', circle_radius: 'radius' };
-  $: multi = mode === '3d' && !sphere ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
+  $: multi = mode === '3d' && !round ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
 
   function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; }
@@ -1446,7 +1453,7 @@
   }
 
   function setTool(next: Tool): void {
-    if (mode === '3d' && !sphere) {
+    if (mode === '3d' && !round) {
       tool = next;
       groupTool = { ...groupTool, [groupOf(next).id]: next };
       openGroup = null;
@@ -2339,6 +2346,8 @@
       case 'antipode': return `Antipode P${object.id}`;
       case 'pole': return `Pole P${object.id}`;
       case 'polar': return `Polar ${object.id}`;
+      case 'conic_polar': return `Polar ${object.id}`;
+      case 'conic_pole': return `Pole P${object.id}`;
       case 'point_at_infinity': return `Point at infinity P${object.id}`;
       case 'harmonic_conjugate': return `Harmonic conjugate P${object.id}`;
       case 'projective_image': return `Image P${object.id}`;
@@ -2389,6 +2398,8 @@
       case 'antipode': return '⊗';
       case 'pole': return '⊙';
       case 'polar': return '／';
+      case 'conic_polar': return '／';
+      case 'conic_pole': return '⊙';
       case 'point_at_infinity': return '∞';
       case 'harmonic_conjugate': return '◦';
       case 'projective_image': return '◦';
@@ -2420,6 +2431,8 @@
       case 'antipode': return `Opposite P${object.kind.data.of}`;
       case 'pole': return `Pole of #${object.kind.data.of}`;
       case 'polar': return `Polar of P${object.kind.data.of}`;
+      case 'conic_polar': return `Polar of P${object.kind.data.point} for #${object.kind.data.conic}`;
+      case 'conic_pole': return `Pole of #${object.kind.data.line} for #${object.kind.data.conic}`;
       case 'point_at_infinity': return `Direction of #${object.kind.data.of}`;
       case 'harmonic_conjugate': return `Conjugate of P${object.kind.data.c} for P${object.kind.data.a}, P${object.kind.data.b}`;
       case 'projective_image': return `Image of P${object.kind.data.point} under P${object.kind.data.from.join(' P')} → P${object.kind.data.to.join(' P')}`;
@@ -2487,7 +2500,7 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={sphere} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(sphere ? globeGrid : showGrid) && !landing} axes={(sphere ? globeAxes : showAxes) && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(round ? globeGrid : showGrid) && !landing} axes={(round ? globeAxes : showAxes) && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -2545,8 +2558,8 @@
     </div>
     <span class="file-name">{filename.replace(/\.pnm\.json$/i, '')}</span>
     {#if mode === '3d'}
-      <span class="file-name tag3d">{sphere ? snapshot.objects.length : spaceItems} {(sphere ? snapshot.objects.length : spaceItems) === 1 ? 'object' : 'objects'}</span>
-      {#if !sphere}<label class="zchip" data-tip="Height of the plane new points are placed on">z <input type="number" step="0.5" bind:value={workZ3d} aria-label="Work plane height" /></label>{/if}
+      <span class="file-name tag3d">{round ? snapshot.objects.length : spaceItems} {(round ? snapshot.objects.length : spaceItems) === 1 ? 'object' : 'objects'}</span>
+      {#if !round}<label class="zchip" data-tip="Height of the plane new points are placed on">z <input type="number" step="0.5" bind:value={workZ3d} aria-label="Work plane height" /></label>{/if}
     {/if}
     <input bind:this={fontInput} class="visually-hidden" type="file" accept=".ttf,font/ttf" onchange={handleFontFile} />
     <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,.ggb,application/json" onchange={handleFileOpen} />
@@ -2575,7 +2588,7 @@
         </div>
       {/if}
     </div>
-    <button class:active={mode === '3d'} class="glass-button mode-toggle" disabled={hyper || proj} aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={hyper ? '3D is not available in hyperbolic geometry' : proj ? '3D is not available in projective geometry' : mode === '3d' ? 'Back to 2D' : '3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '2D' : '3D'}</button>
+    <button class:active={mode === '3d'} class="glass-button mode-toggle" disabled={hyper} aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={hyper ? '3D is not available in hyperbolic geometry' : proj ? (mode === '3d' ? 'Back to 2D' : 'Sphere model') : mode === '3d' ? 'Back to 2D' : '3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '2D' : '3D'}</button>
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 

@@ -219,6 +219,8 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::Pole { .. }
             | ObjectKind::Polar { .. }
             | ObjectKind::PointAtInfinity { .. }
+            | ObjectKind::ConicPolar { .. }
+            | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }
             | ObjectKind::CircleCompass { .. }

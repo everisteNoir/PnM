@@ -461,6 +461,8 @@ impl Construction {
                     | ObjectKind::PointAtInfinity { .. }
                     | ObjectKind::HarmonicConjugate { .. }
                     | ObjectKind::ProjectiveImage { .. }
+                    | ObjectKind::ConicPolar { .. }
+                    | ObjectKind::ConicPole { .. }
             ),
             GeometryFamily::Hyperbolic => matches!(
                 kind,
