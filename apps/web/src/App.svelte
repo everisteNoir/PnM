@@ -7,7 +7,7 @@
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
   import { GEOMETRIES, geometryOf, curvatureLabel, formatK, toolAvailable, placeInDisk, type GeometryId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
-  import { drawConstruction, setHyperbolicCurves, readHyperbolicCurves, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setHyperbolicCurves, setSphericalView, readHyperbolicCurves, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -42,6 +42,9 @@
     { id: 'point', label: 'Point', shortcut: 'P' },
     { id: 'midpoint', label: 'Midpoint', shortcut: 'M' },
     { id: 'center', label: 'Centre of a circle or conic', shortcut: '' },
+    { id: 'antipode', label: 'Antipode of a point', shortcut: '' },
+    { id: 'pole', label: 'Pole of a line', shortcut: '' },
+    { id: 'polar', label: 'Polar of a point', shortcut: '' },
     { id: 'segment_length', label: 'Segment with given length', shortcut: '' },
     { id: 'angle_size', label: 'Angle with given size', shortcut: '' },
     { id: 'intersection', label: 'Intersect', shortcut: 'X' },
@@ -115,9 +118,9 @@
   // GeoGebra-style families: one dock button per family, the others live in its flyout.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
-    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'intersection'] },
+    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'antipode', 'pole', 'intersection'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'vector'] },
-    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_size', 'angle_lines'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle', 'angle_size', 'angle_lines'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon'] },
@@ -134,12 +137,15 @@
   /** The dock for the current view: 3D hides what has no 3D behaviour, 2D hides the solids. */
   $: family = (snapshot.geometry?.family ?? 'euclidean') as string;
   $: hyper = family === 'hyperbolic';
+  $: sphere = family === 'spherical';
+  /** Non-Euclidean documents: their curves come from the engine as polylines and have no grid or axes. */
+  $: curved = hyper || sphere;
   $: geometry = geometryOf(family);
   /** The curvature K of the document: stored with it when it has one, else the family's own value. */
   $: documentK = snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
   $: curvatureText = curvatureLabel(geometry, documentK);
   $: groups = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (!toolAvailable(family, id) ? false : mode === '3d' ? IN_3D.has(id) : !SPACE_ONLY.includes(id))) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (!toolAvailable(family, id) ? false : mode === '3d' ? (IN_3D.has(id) && (!sphere || id === 'select')) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
@@ -377,6 +383,8 @@
       trackHistory();
       family = snapshot.geometry?.family ?? 'euclidean';
       hyper = family === 'hyperbolic';
+      sphere = family === 'spherical';
+      curved = hyper || sphere;
       followGeometry();
       redraw();
     } catch (error) {
@@ -555,6 +563,9 @@
     regular_polygon: { picks: ['point', 'point'], prompts: ['Choose the first corner of the polygon', 'choose the next corner (the polygon turns anticlockwise)'], noun: 'regular polygon', param: 'sides', build: (e, i, p) => e.add_regular_polygon(i[0], i[1], Math.round(p)) },
     circle_radius: { picks: ['point'], prompts: ['Choose the centre'], noun: 'circle', param: 'radius', build: (e, i, p) => e.add_circle_radius(i[0], p) },
     center: { picks: ['curve'], prompts: ['Choose a circle, ellipse or hyperbola'], noun: 'centre', build: (e, i) => e.add_center(i[0]) },
+    antipode: { picks: ['point'], prompts: ['Choose a point'], noun: 'antipode', build: (e, i) => e.add_antipode(i[0]) },
+    pole: { picks: ['curve'], prompts: ['Choose a line, segment or ray (a great circle)'], noun: 'pole', build: (e, i) => e.add_pole(i[0]) },
+    polar: { picks: ['point'], prompts: ['Choose a point'], noun: 'polar line', build: (e, i) => e.add_polar(i[0]) },
     segment_length: { picks: ['point'], prompts: ['Choose the start of the segment'], noun: 'segment', param: 'distance', build: (e, i, p) => { const end = e.add_offset(i[0], p, 0); return e.add_segment(i[0], end); } },
     angle_size: { picks: ['point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex'], noun: 'angle', param: 'angle', build: (e, i, p) => { const side = e.add_rotation(i[0], i[1], p); return e.add_angle(i[0], i[1], side); } },
     limiting_parallel: { picks: ['point', 'curve'], prompts: ['Choose a point off the line', 'choose the line, segment or ray'], noun: 'limiting parallels', build: (e, i) => { const first = e.add_limiting_parallel(i[0], i[1], 0); try { return e.add_limiting_parallel(i[0], i[1], 1); } catch { return first; } } },
@@ -605,6 +616,8 @@
 
   /** The 2D construction as flat items on the Oxy plane, so the 3D view shows (and follows) what was drawn in 2D, as in GeoGebra. */
   function planeItems(): SpaceItem[] {
+    // A spherical document is drawn on the globe by the engine; its plane view is a projection, not a floor.
+    if (sphere) return [];
     const flat = (p: { x: number; y: number }) => ({ x: p.x, y: p.y, z: 0 });
     const clamp = (v: number) => Math.max(-1e5, Math.min(1e5, v));
     const out: SpaceItem[] = [];
@@ -707,7 +720,7 @@
   function chooseGeometry(next: GeometryId): void {
     curvatureOpen = false;
     const target = geometryOf(next);
-    if (!engine || next === family || !target.available || (next !== 'euclidean' && next !== 'hyperbolic')) return;
+    if (!engine || next === family || !target.available || (next !== 'euclidean' && next !== 'hyperbolic' && next !== 'spherical')) return;
     if (snapshot.objects.length && !window.confirm(`Switching to ${target.name} geometry starts a new empty construction. Replace the current one?`)) return;
     engine.new_document(next);
     selectedId = null;
@@ -716,7 +729,7 @@
     filename = 'untitled.pnm.json';
     if (mode === '3d') mode = '2d';
     setTool('select');
-    status = next === 'hyperbolic' ? `Hyperbolic geometry (${curvatureLabel(target)}) in the Poincaré disk — lines are geodesics` : `Euclidean geometry (${curvatureLabel(target)})`;
+    status = next === 'hyperbolic' ? `Hyperbolic geometry (${curvatureLabel(target)}) in the Poincaré disk — lines are geodesics` : next === 'spherical' ? `Spherical geometry (${curvatureLabel(target)}) by stereographic projection — lines are great circles, the unit circle is the equator` : `Euclidean geometry (${curvatureLabel(target)})`;
     refresh();
     space3d?.reloaded();
   }
@@ -728,6 +741,7 @@
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     if (hyper) glideTo({ x: 0, y: 0, zoom: (0.42 * Math.min(rect.width, rect.height)) / WORLD_SCALE });
+    else if (sphere) glideTo({ x: 0, y: 0, zoom: (0.2 * Math.min(rect.width, rect.height)) / WORLD_SCALE });
     else glideTo({ x: 0, y: 0, zoom: 1 });
   }
 
@@ -737,7 +751,7 @@
       mode = '3d';
       setTool('select');
       refreshSpace();
-      status = spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
+      status = sphere ? 'The globe · drag to orbit · scroll to zoom · move and build in the 2D view' : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
     } else {
       mode = '2d';
       readShadows();
@@ -1089,21 +1103,22 @@
     const anchor = anchorId === null ? null : positions.get(anchorId);
     if (anchor && cursorWorld && (tool === 'line' || tool === 'segment' || tool === 'ray' || tool === 'circle')) {
       preview = { kind: tool, from: anchor, to: (hoverId !== null && positions.get(hoverId)) || cursorWorld };
-      if (hyper && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
+      if (curved && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
         // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; near the edge the cursor
         // lands on the boundary circle, where the line would end at infinity.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const to = { x: tx, y: ty };
         preview = { ...preview, to, geodesic: engine.hyperbolic_preview([anchor.x, anchor.y, to.x, to.y], tool, WORLD_SCALE * view.zoom, 0.25) };
       }
-      if (hyper && tool === 'circle') {
+      if (curved && tool === 'circle') {
         // The circle about the first point through the cursor is a smaller Euclidean circle in the disk; it exists only when it fits.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const ring = engine.hyperbolic_circle_preview([anchor.x, anchor.y, tx, ty]);
         preview = ring.length === 3 ? { ...preview, ring: { center: { x: ring[0], y: ring[1] }, radius: ring[2] } } : null;
       }
     }
-    if (!hyper) { setHyperbolicCurves(null); hcCache = null; }
+    setSphericalView(sphere);
+    if (!curved) { setHyperbolicCurves(null); hcCache = null; }
     else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       hcCache = { snapshot, positions, zoom: view.zoom };
@@ -1120,7 +1135,7 @@
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
-    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !hyper, showAxes: axesP > 0 && !hyper, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !curved, showAxes: axesP > 0 && !curved, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
   }
 
   /** One animation loop for everything that moves: camera glides and creation pulses. It sleeps when idle. */
@@ -1148,7 +1163,7 @@
       view = settled ? viewTarget : next;
       if (settled) viewTarget = null; else busy = true;
     }
-    const gridTarget = showGrid && !landing && !hyper ? 1 : 0, axesTarget = showAxes && !landing && !hyper ? 1 : 0, step = dt / 800;
+    const gridTarget = showGrid && !landing && !curved ? 1 : 0, axesTarget = showAxes && !landing && !curved ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
@@ -1735,6 +1750,7 @@
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
     if (hyper) { glideTo({ x: 0, y: 0, zoom: (0.42 * Math.min(rect.width, rect.height)) / WORLD_SCALE }); status = 'The whole disk'; return; }
+    if (sphere) { glideTo({ x: 0, y: 0, zoom: (0.2 * Math.min(rect.width, rect.height)) / WORLD_SCALE }); status = 'The northern hemisphere'; return; }
     const points = [...positions.values()];
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
@@ -1757,6 +1773,7 @@
   /** Applies grid snapping (when enabled) to a world position. */
   function snapWorld(x: number, y: number, excludeId: number | null): [number, number] {
     if (!engine) return [x, y];
+    if (sphere) return [x, y];
     if (hyper) {
       // The disk has no grid. A point near the boundary circle snaps onto it (a point at infinity); one dragged
       // beyond it stays on it.
@@ -2151,6 +2168,9 @@
       case 'point': return `Point P${object.id}`;
       case 'midpoint': return `Midpoint P${object.id}`;
       case 'center': return `Centre P${object.id}`;
+      case 'antipode': return `Antipode P${object.id}`;
+      case 'pole': return `Pole P${object.id}`;
+      case 'polar': return `Polar ${object.id}`;
       case 'offset': return `Point P${object.id}`;
       case 'intersection': return `Intersection P${object.id}`;
       case 'line': return `Line ${object.id}`;
@@ -2194,6 +2214,9 @@
       case 'point': return '•';
       case 'midpoint': return '◦';
       case 'center': return '◦';
+      case 'antipode': return '⊗';
+      case 'pole': return '⊙';
+      case 'polar': return '／';
       case 'offset': return '◦';
       case 'intersection': return '×';
       case 'line': return '／';
@@ -2218,6 +2241,9 @@
       }
       case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
       case 'center': return `Centre of #${object.kind.data.of}`;
+      case 'antipode': return `Opposite P${object.kind.data.of}`;
+      case 'pole': return `Pole of #${object.kind.data.of}`;
+      case 'polar': return `Polar of P${object.kind.data.of}`;
       case 'offset': return `${object.kind.data.length} from P${object.kind.data.from} at ${object.kind.data.degrees}°`;
       case 'intersection': return `Intersection of #${object.kind.data.first} and #${object.kind.data.second}`;
       case 'line': return `Through P${object.kind.data.start} and P${object.kind.data.end}`;
@@ -2350,7 +2376,7 @@
     <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
     <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
     <div class="curv-wrap" class:open={curvatureOpen}>
-      <button class:active={curvatureOpen || hyper} class="glass-button curv-toggle" aria-label={`Geometry: ${geometry.name}`} aria-haspopup="menu" aria-expanded={curvatureOpen} data-tip={curvatureOpen ? undefined : `${geometry.name} geometry${curvatureText ? ' · ' + curvatureText : ''}`} onclick={() => (curvatureOpen = !curvatureOpen)}>
+      <button class:active={curvatureOpen || curved} class="glass-button curv-toggle" aria-label={`Geometry: ${geometry.name}`} aria-haspopup="menu" aria-expanded={curvatureOpen} data-tip={curvatureOpen ? undefined : `${geometry.name} geometry${curvatureText ? ' · ' + curvatureText : ''}`} onclick={() => (curvatureOpen = !curvatureOpen)}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometry.icon}</svg>
         <span>{geometry.name}</span>
       </button>
@@ -2380,8 +2406,8 @@
     <i></i>
     {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
-    <button class:on={showGrid && !hyper} disabled={hyper} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
-    <button class:on={showAxes && !hyper} disabled={hyper} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
+    <button class:on={showGrid && !curved} disabled={curved} class="icon" aria-label="Toggle grid" aria-pressed={showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
+    <button class:on={showAxes && !curved} disabled={curved} class="icon" aria-label="Toggle axes" aria-pressed={showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
     <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
   </div>
 

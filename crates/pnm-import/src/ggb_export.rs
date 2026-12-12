@@ -214,6 +214,9 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             ObjectKind::TangentAt { .. }
             | ObjectKind::Offset { .. }
             | ObjectKind::LimitingParallel { .. }
+            | ObjectKind::Antipode { .. }
+            | ObjectKind::Pole { .. }
+            | ObjectKind::Polar { .. }
             | ObjectKind::CircleCompass { .. }
             | ObjectKind::ConicMatrix { .. }
             | ObjectKind::Translate { .. }

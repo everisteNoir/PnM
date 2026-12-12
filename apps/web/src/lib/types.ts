@@ -56,6 +56,9 @@ export interface ParallelObject {
   kind: { type: 'parallel'; data: { through: number; reference: number } };
 }
 
+export interface AntipodeObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'antipode'; data: { of: number } }; }
+export interface PoleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'pole'; data: { of: number } }; }
+export interface PolarObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'polar'; data: { of: number } }; }
 export interface CenterObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'center'; data: { of: number } }; }
 export interface OffsetObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'offset'; data: { from: number; length: number; degrees: number } }; }
 export interface MidpointObject {
@@ -118,7 +121,7 @@ export type GeometryObject = { layer?: number } & (
   | RayObject
   | PerpendicularObject
   | ParallelObject
-  | CenterObject | OffsetObject | MidpointObject
+  | CenterObject | OffsetObject | MidpointObject | AntipodeObject | PoleObject | PolarObject
   | IntersectionObject);
 
 /** A straight object as `origin + t * direction` for `t` in `min..=max` (bounds may be infinite). */
@@ -134,7 +137,7 @@ export type StraightGeometries = Map<number, StraightGeometry>;
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
 
-const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'offset', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on']);
+const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on']);
 
 export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
@@ -164,7 +167,7 @@ export type Tool =
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
-  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size'
+  | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'pole' | 'polar'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
@@ -260,6 +263,9 @@ export interface PnmEngine {
   add_circle_radius(center: number, radius: number): number;
   add_tangent(point: number, circle: number, index: number): number;
   add_center(of: number): number;
+  add_antipode(of: number): number;
+  add_pole(of: number): number;
+  add_polar(of: number): number;
   add_offset(from: number, length: number, degrees: number): number;
   add_limiting_parallel(through: number, reference: number, index: number): number;
   set_layer(id: number, layer: number): void;
@@ -288,7 +294,7 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic'): void;
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical'): void;
   /** `[id, count, x0, y0, ...]` per line or segment of a hyperbolic document. */
   hyperbolic_curves(pixelsPerUnit: number, tolerancePx: number): Float64Array;
   hyperbolic_angles(): Float64Array;

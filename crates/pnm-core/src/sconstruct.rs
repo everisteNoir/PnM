@@ -1,0 +1,1562 @@
+//! Constructions in a spherical document.
+//!
+//! The sphere is the unit sphere (curvature +1). A point is stored as its **stereographic image**: the
+//! plane point `(x, y)` stands for the sphere point `(2x, 2y, 1 - r²) / (1 + r²)`, so the origin is the
+//! north pole and the south pole is the one point at infinity, which has no plane position. This map
+//! is conformal and keeps orientation, so the plane is the canvas, panning and dragging work as in the
+//! Euclidean plane, and angles drawn are the true angles.
+//!
+//! The kinds `Point`, `Line`, `Segment`, `Ray`, `Midpoint`, `Intersection`, `Perpendicular`, the
+//! bisectors, the circles, `Polygon`, `Angle`, `LineAngle`, the transformations and the others listed in
+//! [`Construction::kind_supported`] are given spherical meaning: a line is a great circle, a segment its
+//! shorter arc, a ray the half great circle from its start through its second point, and a circle the set
+//! of points at one angular distance from its centre. Every great circle and every circle of the sphere is
+//! a circle (or a line through the origin) in the plane, which is how they are drawn.
+//!
+//! All the work is done on unit vectors; only the stored positions and the drawn images use the plane.
+
+use crate::geometry::GeometryFamily;
+use crate::space::Vec3;
+use crate::spherical::SpherePoint;
+use crate::{
+    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE,
+    PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
+};
+use std::collections::{BTreeMap, HashMap};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+type Index<'a> = HashMap<ObjectId, &'a GeometryObject>;
+type Positions = HashMap<ObjectId, Vec2>;
+
+/// How far from the origin a drawn curve is followed towards the south pole; beyond it the image is cut.
+const REACH: f64 = 1.0e4;
+/// A circle must be at least this far from being a point or the whole sphere.
+const MIN_RADIUS: f64 = 1.0e-9;
+
+// ---------------------------------------------------------------------------------------------
+// The map between the plane and the sphere
+// ---------------------------------------------------------------------------------------------
+
+/// The sphere point whose stereographic image is `p`.
+pub(crate) fn from_plane(p: Vec2) -> Option<SpherePoint> {
+    let r2 = p.x * p.x + p.y * p.y;
+    SpherePoint::new(Vec3::new(2.0 * p.x, 2.0 * p.y, 1.0 - r2)).ok()
+}
+
+/// The plane position of a sphere point; `None` at (or too near) the south pole.
+pub(crate) fn to_plane(p: Vec3) -> Option<Vec2> {
+    let d = 1.0 + p.z;
+    if d <= RELATIVE_TOLERANCE {
+        return None;
+    }
+    let image = Vec2::new(p.x / d, p.y / d);
+    (image.x.abs() <= MAX_ABS_COORDINATE && image.y.abs() <= MAX_ABS_COORDINATE).then_some(image)
+}
+
+/// Like [`to_plane`], for drawing: near the south pole the image runs off to infinity and is cut at
+/// [`REACH`] along the same direction.
+fn to_plane_cut(p: Vec3) -> Vec2 {
+    let d = 1.0 + p.z;
+    let image = if d > RELATIVE_TOLERANCE {
+        Vec2::new(p.x / d, p.y / d)
+    } else {
+        Vec2::new(p.x, p.y) * (REACH / p.x.hypot(p.y).max(f64::MIN_POSITIVE))
+    };
+    let r = image.length();
+    if r > REACH {
+        image * (REACH / r)
+    } else {
+        image
+    }
+}
+
+/// Image on the plane of the plane direction `t` (a tangent vector at `v`): the angle of the arrow it
+/// becomes. The map is conformal, so this is the true direction.
+fn plane_heading(v: Vec3, t: Vec3) -> Option<f64> {
+    let d = 1.0 + v.z;
+    if d <= RELATIVE_TOLERANCE {
+        return None;
+    }
+    let dx = (t.x - v.x * t.z / d) / d;
+    let dy = (t.y - v.y * t.z / d) / d;
+    Some(dy.atan2(dx))
+}
+
+fn sp(positions: &Positions, id: &ObjectId) -> Option<SpherePoint> {
+    from_plane(*positions.get(id)?)
+}
+
+fn vec(positions: &Positions, id: &ObjectId) -> Option<Vec3> {
+    Some(sp(positions, id)?.vector())
+}
+
+fn unit(v: Vec3) -> Option<Vec3> {
+    v.normalized()
+}
+
+/// Two unit vectors `(u, v)` perpendicular to the unit vector `n` and to each other, with `u × v = n`.
+fn basis_of(n: Vec3) -> (Vec3, Vec3) {
+    let helper = if n.z.abs() < 0.9 {
+        Vec3::new(0.0, 0.0, 1.0)
+    } else {
+        Vec3::new(1.0, 0.0, 0.0)
+    };
+    let u = unit(helper.sub(n.scale(helper.dot(n)))).unwrap_or(Vec3::new(1.0, 0.0, 0.0));
+    (u, n.cross(u))
+}
+
+/// The component of `v` perpendicular to the unit vector `n`, as a unit vector.
+fn perpendicular_part(v: Vec3, n: Vec3) -> Option<Vec3> {
+    let rest = v.sub(n.scale(v.dot(n)));
+    (rest.length() > RELATIVE_TOLERANCE)
+        .then(|| unit(rest))
+        .flatten()
+}
+
+/// The point at fraction `t` of the shorter great arc from `a` to `b`.
+fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
+    match through(a, b) {
+        Some(curve) => rotated(a, curve.n, angle_between(a, b) * t),
+        None => a,
+    }
+}
+
+fn angle_between(a: Vec3, b: Vec3) -> f64 {
+    a.cross(b).length().atan2(a.dot(b))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Great circles and circles
+// ---------------------------------------------------------------------------------------------
+
+/// A great circle, or an arc of one. Points are `cos t · u + sin t · (n × u)`, so `t` runs anticlockwise
+/// about the normal `n`, as seen from outside the sphere, from the base point `u`.
+#[derive(Clone, Copy)]
+struct SCurve {
+    n: Vec3,
+    u: Vec3,
+    /// `(start, sweep)` of an arc (a segment or a ray) with `sweep` in `(0, 2π)`; `None` for a whole circle.
+    arc: Option<(f64, f64)>,
+}
+
+impl SCurve {
+    fn whole(n: Vec3, u: Vec3) -> Self {
+        Self { n, u, arc: None }
+    }
+
+    fn v(&self) -> Vec3 {
+        self.n.cross(self.u)
+    }
+
+    fn point_at(&self, t: f64) -> Vec3 {
+        self.u.scale(t.cos()).add(self.v().scale(t.sin()))
+    }
+
+    fn parameter(&self, p: Vec3) -> f64 {
+        p.dot(self.v()).atan2(p.dot(self.u))
+    }
+
+    /// The range `[from, to]` of parameters the curve covers.
+    fn range(&self) -> (f64, f64) {
+        match self.arc {
+            Some((s, w)) => (s, s + w),
+            None => (0.0, TAU),
+        }
+    }
+
+    fn contains_parameter(&self, t: f64) -> bool {
+        match self.arc {
+            None => true,
+            Some((s, w)) => {
+                let offset = (t - s).rem_euclid(TAU);
+                offset <= w + PARAMETER_TOLERANCE || offset >= TAU - PARAMETER_TOLERANCE
+            }
+        }
+    }
+
+    /// `t` moved to the nearest parameter the curve covers.
+    fn clamp(&self, t: f64) -> f64 {
+        let Some((s, w)) = self.arc else { return t };
+        let offset = (t - s).rem_euclid(TAU);
+        if offset <= w {
+            s + offset
+        } else if offset - w < TAU - offset {
+            s + w
+        } else {
+            s
+        }
+    }
+}
+
+/// A circle of the sphere: the points at angular distance `rho` from `center`.
+#[derive(Clone, Copy)]
+struct SCircle {
+    center: Vec3,
+    rho: f64,
+    /// Direction of parameter 0 (a unit vector perpendicular to the centre).
+    u: Vec3,
+}
+
+impl SCircle {
+    fn new(center: Vec3, rho: f64, towards: Option<Vec3>) -> Option<Self> {
+        if !(MIN_RADIUS..=PI - MIN_RADIUS).contains(&rho) || !rho.is_finite() {
+            return None;
+        }
+        let u = towards
+            .and_then(|p| perpendicular_part(p, center))
+            .unwrap_or_else(|| basis_of(center).0);
+        Some(Self { center, rho, u })
+    }
+
+    fn v(&self) -> Vec3 {
+        self.center.cross(self.u)
+    }
+
+    fn point_at(&self, t: f64) -> Vec3 {
+        self.center
+            .scale(self.rho.cos())
+            .add(self.u.scale(t.cos() * self.rho.sin()))
+            .add(self.v().scale(t.sin() * self.rho.sin()))
+    }
+
+    fn parameter(&self, p: Vec3) -> f64 {
+        p.dot(self.v()).atan2(p.dot(self.u))
+    }
+
+    /// The circle as drawn in the plane: centre and radius of a Euclidean circle. The plane `c·x = cos ρ`
+    /// becomes `(cos ρ + c_z)|z|² - 2 (c_x X + c_y Y) + (cos ρ - c_z) = 0`. A circle through the south
+    /// pole is a line there; it is drawn as a very large circle instead.
+    fn image(&self) -> Option<(Vec2, f64)> {
+        let c = self.center;
+        let mut a = self.rho.cos() + c.z;
+        if a.abs() < 1.0e-9 {
+            a = if a < 0.0 { -1.0e-9 } else { 1.0e-9 };
+        }
+        let center = Vec2::new(c.x / a, c.y / a);
+        let radius = self.rho.sin() / a.abs();
+        (center.length() <= MAX_ABS_COORDINATE && radius <= MAX_ABS_COORDINATE)
+            .then_some((center, radius))
+    }
+}
+
+/// A great circle through two points, oriented from `a` towards `b`.
+fn through(a: Vec3, b: Vec3) -> Option<SCurve> {
+    let normal = a.cross(b);
+    if normal.length() <= RELATIVE_TOLERANCE {
+        return None;
+    }
+    Some(SCurve::whole(unit(normal)?, a))
+}
+
+fn scurve(index: &Index, id: ObjectId, positions: &Positions) -> Option<SCurve> {
+    match &index.get(&id)?.kind {
+        ObjectKind::Line { start, end } => through(vec(positions, start)?, vec(positions, end)?),
+        ObjectKind::Segment { start, end } => {
+            let (a, b) = (vec(positions, start)?, vec(positions, end)?);
+            let mut curve = through(a, b)?;
+            curve.arc = Some((0.0, angle_between(a, b)));
+            Some(curve)
+        }
+        ObjectKind::Ray {
+            start,
+            through: second,
+        } => {
+            let (a, b) = (vec(positions, start)?, vec(positions, second)?);
+            let mut curve = through(a, b)?;
+            curve.arc = Some((0.0, PI));
+            Some(curve)
+        }
+        ObjectKind::Perpendicular {
+            through: p,
+            reference,
+        } => {
+            let reference = scurve(index, *reference, positions)?;
+            let p = vec(positions, p)?;
+            // The great circle through `p` and the poles of the reference; a pole itself has many.
+            let normal = p.cross(reference.n);
+            if normal.length() <= RELATIVE_TOLERANCE {
+                return None;
+            }
+            Some(SCurve::whole(unit(normal)?, p))
+        }
+        ObjectKind::PerpendicularBisector { a, b } => {
+            let (a, b) = (vec(positions, a)?, vec(positions, b)?);
+            let normal = unit(a.sub(b))?;
+            let middle = unit(a.add(b)).unwrap_or_else(|| basis_of(normal).0);
+            Some(SCurve::whole(normal, middle))
+        }
+        ObjectKind::AngleBisector { a, vertex, b } => {
+            let v = vec(positions, vertex)?;
+            let ta = perpendicular_part(vec(positions, a)?, v)?;
+            let tb = perpendicular_part(vec(positions, b)?, v)?;
+            // Opposite arms bisect in every direction at once.
+            let along = unit(ta.add(tb))?;
+            Some(SCurve::whole(unit(v.cross(along))?, v))
+        }
+        ObjectKind::Tangent {
+            point,
+            circle,
+            index: which,
+        } => {
+            let ring = scircle(index, *circle, positions)?;
+            let p = vec(positions, point)?;
+            let e1 = perpendicular_part(ring.center, p)?;
+            let e2 = p.cross(e1);
+            let r = ring.center.dot(e1);
+            let ratio = ring.rho.sin() / r;
+            if ratio > 1.0 + RELATIVE_TOLERANCE {
+                return None;
+            }
+            let phi = ratio.min(1.0).acos();
+            let sign = if *which == 0 { 1.0 } else { -1.0 };
+            let n = e1.scale(phi.cos()).add(e2.scale(sign * phi.sin()));
+            Some(SCurve::whole(unit(n)?, p))
+        }
+        ObjectKind::TangentAt { point } => {
+            let ObjectKind::PointOn { curve, .. } = &index.get(point)?.kind else {
+                return None;
+            };
+            let p = vec(positions, point)?;
+            match scircle(index, *curve, positions) {
+                Some(ring) => Some(SCurve::whole(perpendicular_part(ring.center, p)?, p)),
+                None => {
+                    let mut whole = scurve(index, *curve, positions)?;
+                    whole.arc = None;
+                    Some(whole)
+                }
+            }
+        }
+        ObjectKind::Polar { of } => {
+            let pole = vec(positions, of)?;
+            Some(SCurve::whole(pole, basis_of(pole).0))
+        }
+        _ => None,
+    }
+}
+
+fn scircle(index: &Index, id: ObjectId, positions: &Positions) -> Option<SCircle> {
+    match &index.get(&id)?.kind {
+        ObjectKind::Circle { center, through } => {
+            let (c, p) = (vec(positions, center)?, vec(positions, through)?);
+            SCircle::new(c, angle_between(c, p), Some(p))
+        }
+        ObjectKind::CircleRadius { center, radius } => {
+            SCircle::new(vec(positions, center)?, *radius, None)
+        }
+        ObjectKind::CircleCompass { center, a, b } => SCircle::new(
+            vec(positions, center)?,
+            angle_between(vec(positions, a)?, vec(positions, b)?),
+            None,
+        ),
+        ObjectKind::CircleThroughThree { a, b, c } => {
+            let (a, b, c) = (vec(positions, a)?, vec(positions, b)?, vec(positions, c)?);
+            // The plane of the three points cuts the sphere in the circle; its normal points at the nearer pole.
+            let normal = unit(b.sub(a).cross(c.sub(a)))?;
+            let normal = if normal.dot(a) < 0.0 {
+                normal.scale(-1.0)
+            } else {
+                normal
+            };
+            SCircle::new(normal, normal.dot(a).clamp(-1.0, 1.0).acos(), Some(a))
+        }
+        _ => None,
+    }
+}
+
+/// A line, segment, ray, … or a circle of a spherical document.
+#[derive(Clone, Copy)]
+enum Shape {
+    Curve(SCurve),
+    Circle(SCircle),
+}
+
+fn shape(index: &Index, id: ObjectId, positions: &Positions) -> Option<Shape> {
+    scurve(index, id, positions)
+        .map(Shape::Curve)
+        .or_else(|| scircle(index, id, positions).map(Shape::Circle))
+}
+
+/// The `which`-th point where two shapes meet. Two great circles meet in two opposite points; a great
+/// circle and a circle, or two circles, in up to two; arcs and rays keep only the points they contain.
+fn meet(first: Shape, second: Shape, which: u8) -> Option<Vec3> {
+    let sign = if which == 0 { 1.0 } else { -1.0 };
+    let p = match (first, second) {
+        (Shape::Curve(a), Shape::Curve(b)) => unit(a.n.cross(b.n))?.scale(sign),
+        (Shape::Curve(a), Shape::Circle(c)) | (Shape::Circle(c), Shape::Curve(a)) => {
+            // On the great circle: (c·u) cos t + (c·v) sin t = cos ρ.
+            let (cu, cv) = (c.center.dot(a.u), c.center.dot(a.v()));
+            let r = cu.hypot(cv);
+            let ratio = c.rho.cos() / r;
+            if r <= RELATIVE_TOLERANCE || ratio.abs() > 1.0 + RELATIVE_TOLERANCE {
+                return None;
+            }
+            let t = cv.atan2(cu) + sign * ratio.clamp(-1.0, 1.0).acos();
+            a.point_at(t)
+        }
+        (Shape::Circle(a), Shape::Circle(b)) => {
+            let g = a.center.dot(b.center);
+            let denominator = 1.0 - g * g;
+            if denominator <= RELATIVE_TOLERANCE {
+                return None;
+            }
+            let alpha = (a.rho.cos() - g * b.rho.cos()) / denominator;
+            let beta = (b.rho.cos() - g * a.rho.cos()) / denominator;
+            let base = a.center.scale(alpha).add(b.center.scale(beta));
+            let gamma2 = (1.0 - base.dot(base)) / denominator;
+            if gamma2 < -RELATIVE_TOLERANCE {
+                return None;
+            }
+            let along = unit(a.center.cross(b.center))?;
+            base.add(along.scale(sign * gamma2.max(0.0).sqrt()))
+        }
+    };
+    let reaches = |s: Shape| match s {
+        Shape::Curve(c) => c.contains_parameter(c.parameter(p)),
+        Shape::Circle(_) => true,
+    };
+    (reaches(first) && reaches(second)).then_some(p)
+}
+
+/// The point of the curve or circle `curve` at `parameter`.
+fn on_curve(index: &Index, curve: ObjectId, positions: &Positions, parameter: f64) -> Option<Vec3> {
+    if let Some(c) = scurve(index, curve, positions) {
+        return Some(c.point_at(c.clamp(parameter)));
+    }
+    Some(scircle(index, curve, positions)?.point_at(parameter))
+}
+
+/// Rotation of `p` about the unit axis by `radians`, anticlockwise as seen from the tip of the axis.
+fn rotated(p: Vec3, axis: Vec3, radians: f64) -> Vec3 {
+    let (sin, cos) = radians.sin_cos();
+    p.scale(cos)
+        .add(axis.cross(p).scale(sin))
+        .add(axis.scale(axis.dot(p) * (1.0 - cos)))
+}
+
+/// An arc of a circle: `start` and `sweep` are circle parameters.
+#[derive(Clone, Copy)]
+pub(crate) struct SArc {
+    circle: SCircle,
+    start: f64,
+    sweep: f64,
+    /// The centre of the circle and the end points on it, for outlines and measures.
+    centre: Vec3,
+}
+
+impl SArc {
+    fn point_at(&self, t: f64) -> Vec3 {
+        self.circle.point_at(self.start + t)
+    }
+
+    pub(crate) fn length(&self) -> f64 {
+        self.circle.rho.sin() * self.sweep
+    }
+
+    pub(crate) fn sector_area(&self) -> f64 {
+        (1.0 - self.circle.rho.cos()) * self.sweep
+    }
+}
+
+/// The arc of an `Arc`, `Sector` or `Semicircle`: anticlockwise about the centre from the start to the
+/// direction of the end point (a semicircle runs from `b` round the midpoint to `a`).
+fn sarc(kind: &ObjectKind, positions: &Positions) -> Option<SArc> {
+    match kind {
+        ObjectKind::Arc { center, start, end } | ObjectKind::Sector { center, start, end } => {
+            let (c, s, e) = (
+                vec(positions, center)?,
+                vec(positions, start)?,
+                vec(positions, end)?,
+            );
+            let circle = SCircle::new(c, angle_between(c, s), Some(s))?;
+            let toward = perpendicular_part(e, c)?;
+            let t = toward.dot(circle.v()).atan2(toward.dot(circle.u));
+            let sweep = t.rem_euclid(TAU);
+            Some(SArc {
+                circle,
+                start: 0.0,
+                sweep: if sweep <= 1.0e-12 { TAU } else { sweep },
+                centre: c,
+            })
+        }
+        ObjectKind::Semicircle { a, b } => {
+            let (a, b) = (vec(positions, a)?, vec(positions, b)?);
+            let middle = unit(a.add(b))?;
+            let circle = SCircle::new(middle, angle_between(a, b) / 2.0, Some(b))?;
+            Some(SArc {
+                circle,
+                start: 0.0,
+                sweep: PI,
+                centre: middle,
+            })
+        }
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tessellation
+// ---------------------------------------------------------------------------------------------
+
+/// Appends the points of `f` over `[t0, t1]` as `x, y` pairs, both ends included, so that the polyline
+/// stays within `tolerance_px` of the curve on a screen of `pixels_per_unit` pixels per plane unit.
+fn tessellate(
+    f: &dyn Fn(f64) -> Vec2,
+    t0: f64,
+    t1: f64,
+    pixels_per_unit: f64,
+    tolerance_px: f64,
+    out: &mut Vec<f64>,
+) {
+    const START: usize = 24;
+    let tolerance = tolerance_px / pixels_per_unit.max(f64::MIN_POSITIVE);
+    fn refine(
+        f: &dyn Fn(f64) -> Vec2,
+        (ta, a): (f64, Vec2),
+        (tb, b): (f64, Vec2),
+        tolerance: f64,
+        depth: u32,
+        out: &mut Vec<f64>,
+    ) {
+        let tm = (ta + tb) / 2.0;
+        let m = f(tm);
+        let chord = (a + b) * 0.5;
+        if depth < 12 && m.distance(chord) > tolerance {
+            refine(f, (ta, a), (tm, m), tolerance, depth + 1, out);
+            refine(f, (tm, m), (tb, b), tolerance, depth + 1, out);
+        } else {
+            out.extend([m.x, m.y, b.x, b.y]);
+        }
+    }
+    let first = f(t0);
+    out.extend([first.x, first.y]);
+    let mut previous = (t0, first);
+    for i in 1..=START {
+        let t = t0 + (t1 - t0) * i as f64 / START as f64;
+        let here = (t, f(t));
+        // A midpoint is always added, so a closed loop that returns to its start is not mistaken for a point.
+        refine(f, previous, here, tolerance, 0, out);
+        previous = here;
+    }
+}
+
+/// Outline of the arc from `t0` to `t1` of a great circle.
+fn curve_polyline(curve: &SCurve, t0: f64, t1: f64, ppu: f64, tol: f64, out: &mut Vec<f64>) {
+    tessellate(&|t| to_plane_cut(curve.point_at(t)), t0, t1, ppu, tol, out);
+}
+
+/// The great arc from `a` to `b` (the shorter one), without its last point.
+fn side_polyline(a: Vec3, b: Vec3, ppu: f64, tol: f64, out: &mut Vec<f64>) -> Option<()> {
+    let mut curve = through(a, b)?;
+    let sweep = angle_between(a, b);
+    curve.arc = Some((0.0, sweep));
+    let mut side = Vec::new();
+    curve_polyline(&curve, 0.0, sweep, ppu, tol, &mut side);
+    side.truncate(side.len().saturating_sub(2));
+    out.extend(side);
+    Some(())
+}
+
+fn polygon_points(positions: &Positions, vertices: &[ObjectId]) -> Option<Vec<Vec3>> {
+    vertices.iter().map(|v| vec(positions, v)).collect()
+}
+
+fn polygon_outline(points: &[Vec3], ppu: f64, tol: f64) -> Option<Vec<f64>> {
+    let mut out = Vec::new();
+    for (i, a) in points.iter().enumerate() {
+        side_polyline(*a, points[(i + 1) % points.len()], ppu, tol, &mut out)?;
+    }
+    Some(out)
+}
+
+/// Perimeter and area of the polygon whose corners are `points`: the area is of the smaller of the
+/// two regions the outline cuts the sphere into (the signed triangle areas of a fan from the first corner
+/// add up to the area on the left of the outline).
+pub(crate) fn polygon_metrics(points: &[Vec3]) -> Option<(f64, f64)> {
+    if points.len() < 3 {
+        return None;
+    }
+    let mut perimeter = 0.0;
+    for (i, a) in points.iter().enumerate() {
+        let b = points[(i + 1) % points.len()];
+        if a.cross(b).length() <= RELATIVE_TOLERANCE {
+            return None;
+        }
+        perimeter += angle_between(*a, b);
+    }
+    let mut left = 0.0;
+    for pair in points[1..].windows(2) {
+        // Excess of the triangle (a, b, c): tan(E/2) = a·(b×c) / (1 + a·b + b·c + c·a).
+        let (a, b, c) = (points[0], pair[0], pair[1]);
+        let numerator = a.dot(b.cross(c));
+        let denominator = 1.0 + a.dot(b) + b.dot(c) + c.dot(a);
+        left += 2.0 * numerator.atan2(denominator);
+    }
+    let left = left.rem_euclid(2.0 * TAU);
+    Some((perimeter, left.min(2.0 * TAU - left)))
+}
+
+fn sector_outline(arc: &SArc, ppu: f64, tol: f64) -> Option<Vec<f64>> {
+    let mut out = Vec::new();
+    let (start, end) = (arc.point_at(0.0), arc.point_at(arc.sweep));
+    side_polyline(arc.centre, start, ppu, tol, &mut out)?;
+    let mut rim = Vec::new();
+    tessellate(
+        &|t| to_plane_cut(arc.point_at(t)),
+        0.0,
+        arc.sweep,
+        ppu,
+        tol,
+        &mut rim,
+    );
+    // The first rim point is the start, already listed.
+    out.extend(rim.iter().skip(2));
+    let mut back = Vec::new();
+    side_polyline(end, arc.centre, ppu, tol, &mut back)?;
+    // The last arc point is the end already; the centre is the first vertex.
+    out.extend(back.iter().skip(2));
+    Some(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Construction
+// ---------------------------------------------------------------------------------------------
+
+/// Vertex of an angle object and the directions (in the plane) of its two arms there.
+fn angle_at(index: &Index, positions: &Positions, kind: &ObjectKind) -> Option<(Vec2, f64, f64)> {
+    let (v, ta, tb) = match kind {
+        ObjectKind::Angle { a, vertex, b } => {
+            let v = vec(positions, vertex)?;
+            (
+                v,
+                perpendicular_part(vec(positions, a)?, v)?,
+                perpendicular_part(vec(positions, b)?, v)?,
+            )
+        }
+        ObjectKind::LineAngle { first, second } => {
+            let (f, s) = (
+                scurve(index, *first, positions)?,
+                scurve(index, *second, positions)?,
+            );
+            let v = unit(f.n.cross(s.n))?;
+            (v, unit(f.n.cross(v))?, unit(s.n.cross(v))?)
+        }
+        _ => return None,
+    };
+    Some((to_plane(v)?, plane_heading(v, ta)?, plane_heading(v, tb)?))
+}
+
+impl Construction {
+    pub(crate) fn is_spherical(&self) -> bool {
+        self.geometry.family == GeometryFamily::Spherical
+    }
+
+    /// Whether the document is in a geometry whose objects are computed by a family module rather
+    /// than by the Euclidean code.
+    pub(crate) fn is_curved(&self) -> bool {
+        self.is_spherical() || self.is_hyperbolic()
+    }
+
+    /// An empty spherical document: the unit sphere, shown by its stereographic image.
+    pub fn new_spherical() -> Self {
+        let mut c = Self::new();
+        c.geometry = crate::geometry::GeometryConfig::new(GeometryFamily::Spherical);
+        c
+    }
+
+    pub(crate) fn spherical_kind_supported(kind: &ObjectKind) -> bool {
+        matches!(
+            kind,
+            ObjectKind::Point { .. }
+                | ObjectKind::Line { .. }
+                | ObjectKind::Segment { .. }
+                | ObjectKind::Ray { .. }
+                | ObjectKind::Midpoint { .. }
+                | ObjectKind::Center { .. }
+                | ObjectKind::Intersection { .. }
+                | ObjectKind::Perpendicular { .. }
+                | ObjectKind::PerpendicularBisector { .. }
+                | ObjectKind::AngleBisector { .. }
+                | ObjectKind::Circle { .. }
+                | ObjectKind::CircleRadius { .. }
+                | ObjectKind::CircleCompass { .. }
+                | ObjectKind::CircleThroughThree { .. }
+                | ObjectKind::Polygon { .. }
+                | ObjectKind::Angle { .. }
+                | ObjectKind::LineAngle { .. }
+                | ObjectKind::Reflect { .. }
+                | ObjectKind::Rotate { .. }
+                | ObjectKind::Translate { .. }
+                | ObjectKind::PointOn { .. }
+                | ObjectKind::Tangent { .. }
+                | ObjectKind::TangentAt { .. }
+                | ObjectKind::Arc { .. }
+                | ObjectKind::Sector { .. }
+                | ObjectKind::Semicircle { .. }
+                | ObjectKind::Measure { .. }
+                | ObjectKind::Antipode { .. }
+                | ObjectKind::Pole { .. }
+                | ObjectKind::Polar { .. }
+        )
+    }
+
+    pub(crate) fn validate_spherical(&self) -> Result<(), GeometryError> {
+        let unsupported = |what: &str| {
+            Err(GeometryError::InvalidProject(format!(
+                "{what} are not supported in spherical geometry"
+            )))
+        };
+        if !self.constraints.is_empty() {
+            return unsupported("constraints");
+        }
+        if !self.space.is_empty() || !self.solids.is_empty() {
+            return unsupported("3D objects");
+        }
+        for object in &self.objects {
+            if !Self::spherical_kind_supported(&object.kind) {
+                return unsupported("some of these objects");
+            }
+        }
+        Ok(())
+    }
+
+    /// Positions (plane images) of every defined point of a spherical document, in ID order.
+    pub(crate) fn spherical_positions(&self) -> Positions {
+        let mut ordered: Vec<&GeometryObject> = self.objects.iter().collect();
+        ordered.sort_by_key(|object| object.id);
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        let mut positions: Positions = HashMap::new();
+        for object in ordered {
+            if let ObjectKind::Point { position } = &object.kind {
+                if position.is_finite() {
+                    positions.insert(object.id, *position);
+                }
+                continue;
+            }
+            let at = |id: &ObjectId| vec(&positions, id);
+            let found: Option<Vec3> = match &object.kind {
+                ObjectKind::Midpoint { a, b } => match (sp(&positions, a), sp(&positions, b)) {
+                    (Some(a), Some(b)) => a.midpoint(b).ok().map(SpherePoint::vector),
+                    _ => None,
+                },
+                ObjectKind::Center { of } => scircle(&index, *of, &positions).map(|c| c.center),
+                ObjectKind::Antipode { of } => at(of).map(|p| p.scale(-1.0)),
+                ObjectKind::Pole { of } => scurve(&index, *of, &positions).map(|c| c.n),
+                ObjectKind::Intersection {
+                    first,
+                    second,
+                    index: which,
+                } => match (
+                    shape(&index, *first, &positions),
+                    shape(&index, *second, &positions),
+                ) {
+                    (Some(a), Some(b)) => meet(a, b, *which),
+                    _ => None,
+                },
+                ObjectKind::PointOn { curve, parameter } => {
+                    on_curve(&index, *curve, &positions, *parameter)
+                }
+                ObjectKind::Reflect { point, mirror } => {
+                    match (at(point), scurve(&index, *mirror, &positions)) {
+                        (Some(p), Some(m)) => Some(p.sub(m.n.scale(2.0 * p.dot(m.n)))),
+                        _ => None,
+                    }
+                }
+                ObjectKind::Rotate {
+                    point,
+                    center,
+                    degrees,
+                } => match (at(point), at(center)) {
+                    (Some(p), Some(c)) => Some(rotated(p, c, degrees.to_radians())),
+                    _ => None,
+                },
+                ObjectKind::Translate { point, from, to } => match (at(point), at(from), at(to)) {
+                    (Some(p), Some(f), Some(t)) => {
+                        unit(f.cross(t)).map(|axis| rotated(p, axis, angle_between(f, t)))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(plane) = found
+                .and_then(|v| SpherePoint::new(v).ok())
+                .and_then(|p| to_plane(p.vector()))
+            {
+                positions.insert(object.id, plane);
+            }
+        }
+        positions
+    }
+
+    /// Whether `id` is a line, segment, ray, perpendicular, … with a defined great circle.
+    pub(crate) fn spherical_curve_defined(&self, id: ObjectId) -> bool {
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        scurve(&index, id, &positions).is_some()
+    }
+
+    /// Whether the geometry of the object `id` exists with the current points. Other kinds always do.
+    pub(crate) fn spherical_object_defined(&self, id: ObjectId) -> bool {
+        let Some(object) = self.get(id) else {
+            return false;
+        };
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        match &object.kind {
+            ObjectKind::Line { .. }
+            | ObjectKind::Segment { .. }
+            | ObjectKind::Ray { .. }
+            | ObjectKind::Perpendicular { .. }
+            | ObjectKind::PerpendicularBisector { .. }
+            | ObjectKind::AngleBisector { .. }
+            | ObjectKind::Tangent { .. }
+            | ObjectKind::TangentAt { .. }
+            | ObjectKind::Polar { .. } => scurve(&index, id, &positions).is_some(),
+            ObjectKind::Circle { .. }
+            | ObjectKind::CircleRadius { .. }
+            | ObjectKind::CircleCompass { .. }
+            | ObjectKind::CircleThroughThree { .. } => scircle(&index, id, &positions)
+                .and_then(|c| c.image())
+                .is_some(),
+            ObjectKind::Arc { .. } | ObjectKind::Sector { .. } | ObjectKind::Semicircle { .. } => {
+                sarc(&object.kind, &positions).is_some()
+            }
+            ObjectKind::Polygon { vertices } => polygon_points(&positions, vertices)
+                .and_then(|p| polygon_metrics(&p))
+                .is_some(),
+            ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
+                angle_at(&index, &positions, &object.kind).is_some()
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether two shapes meet in their `index`-th point.
+    pub(crate) fn spherical_curves_meet(
+        &self,
+        first: ObjectId,
+        second: ObjectId,
+        which: u8,
+    ) -> bool {
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        match (
+            shape(&index, first, &positions),
+            shape(&index, second, &positions),
+        ) {
+            (Some(a), Some(b)) => meet(a, b, which).and_then(to_plane).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Circles as drawn in the plane: Euclidean `(centre, radius)`.
+    pub(crate) fn spherical_circle_images(&self) -> BTreeMap<ObjectId, (Vec2, f64)> {
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        self.objects
+            .iter()
+            .filter_map(|o| Some((o.id, scircle(&index, o.id, &positions)?.image()?)))
+            .collect()
+    }
+
+    /// Where the middle of an arc is drawn.
+    pub(crate) fn spherical_arc_middle(arc: &SArc) -> Vec2 {
+        to_plane_cut(arc.point_at(arc.sweep / 2.0))
+    }
+
+    /// Every angle as `(id, vertex, first, sweep)`: the arm towards the first point leaves at `first`
+    /// radians and the angle opens anticlockwise by `sweep`, as in the plane (the map is conformal).
+    pub fn spherical_angles(&self) -> Vec<(ObjectId, Vec2, f64, f64)> {
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        self.objects
+            .iter()
+            .filter_map(|o| {
+                let (vertex, first, second) = angle_at(&index, &positions, &o.kind)?;
+                Some((o.id, vertex, first, (second - first).rem_euclid(TAU)))
+            })
+            .collect()
+    }
+
+    /// Polylines `(id, [x0, y0, ...])` of every defined line, segment, ray, … polygon, arc and sector.
+    pub fn spherical_curves(&self, ppu: f64, tol: f64) -> Vec<(ObjectId, Vec<f64>)> {
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        let mut out = Vec::new();
+        for object in &self.objects {
+            let mut points = Vec::new();
+            match &object.kind {
+                ObjectKind::Polygon { vertices } => {
+                    let Some(outline) = polygon_points(&positions, vertices)
+                        .and_then(|p| polygon_outline(&p, ppu, tol))
+                    else {
+                        continue;
+                    };
+                    points = outline;
+                }
+                ObjectKind::Arc { .. } | ObjectKind::Semicircle { .. } => {
+                    let Some(arc) = sarc(&object.kind, &positions) else {
+                        continue;
+                    };
+                    tessellate(
+                        &|t| to_plane_cut(arc.point_at(t)),
+                        0.0,
+                        arc.sweep,
+                        ppu,
+                        tol,
+                        &mut points,
+                    );
+                }
+                ObjectKind::Sector { .. } => {
+                    let Some(outline) =
+                        sarc(&object.kind, &positions).and_then(|a| sector_outline(&a, ppu, tol))
+                    else {
+                        continue;
+                    };
+                    points = outline;
+                }
+                ObjectKind::Line { .. }
+                | ObjectKind::Segment { .. }
+                | ObjectKind::Ray { .. }
+                | ObjectKind::Perpendicular { .. }
+                | ObjectKind::PerpendicularBisector { .. }
+                | ObjectKind::AngleBisector { .. }
+                | ObjectKind::Tangent { .. }
+                | ObjectKind::TangentAt { .. }
+                | ObjectKind::Polar { .. } => {
+                    let Some(curve) = scurve(&index, object.id, &positions) else {
+                        continue;
+                    };
+                    let (from, to) = curve.range();
+                    curve_polyline(&curve, from, to, ppu, tol, &mut points);
+                }
+                _ => continue,
+            }
+            out.push((object.id, points));
+        }
+        out
+    }
+
+    /// Polyline of the great circle (or its arc or half) through two loose plane points, for the rubber
+    /// band of a line tool. `kind` is `"line"`, `"segment"` or `"ray"`.
+    pub fn spherical_preview(a: Vec2, b: Vec2, kind: &str, ppu: f64, tol: f64) -> Vec<f64> {
+        let (Some(a), Some(b)) = (from_plane(a), from_plane(b)) else {
+            return Vec::new();
+        };
+        let (a, b) = (a.vector(), b.vector());
+        let Some(mut curve) = through(a, b) else {
+            return Vec::new();
+        };
+        match kind {
+            "segment" => curve.arc = Some((0.0, angle_between(a, b))),
+            "ray" => curve.arc = Some((0.0, PI)),
+            _ => {}
+        }
+        let (from, to) = curve.range();
+        let mut points = Vec::new();
+        curve_polyline(&curve, from, to, ppu, tol, &mut points);
+        points
+    }
+
+    /// Centre and radius, in the plane, of the circle about `center` through `through`.
+    pub fn spherical_circle_preview(center: Vec2, through: Vec2) -> Option<(Vec2, f64)> {
+        let (c, p) = (from_plane(center)?.vector(), from_plane(through)?.vector());
+        SCircle::new(c, angle_between(c, p), Some(p))?.image()
+    }
+
+    /// The parameter of the point of `curve` nearest to `near`: where a point placed or dragged there goes.
+    pub(crate) fn spherical_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        let p = from_plane(near)?.vector();
+        if let Some(c) = scurve(&index, curve, &positions) {
+            return Some(c.clamp(c.parameter(p)));
+        }
+        Some(scircle(&index, curve, &positions)?.parameter(p))
+    }
+
+    /// Spherical distance (radians) between two points of a spherical document.
+    pub fn spherical_distance(&self, a: ObjectId, b: ObjectId) -> Option<f64> {
+        let positions = self.spherical_positions();
+        Some(angle_between(vec(&positions, &a)?, vec(&positions, &b)?))
+    }
+
+    /// Spherical angle (radians, anticlockwise from the arm to `a` to the arm to `b`) at `vertex`.
+    pub fn spherical_angle(&self, a: ObjectId, vertex: ObjectId, b: ObjectId) -> Option<f64> {
+        let positions = self.spherical_positions();
+        let v = vec(&positions, &vertex)?;
+        let ta = perpendicular_part(vec(&positions, &a)?, v)?;
+        let tb = perpendicular_part(vec(&positions, &b)?, v)?;
+        Some(ta.cross(tb).dot(v).atan2(ta.dot(tb)).rem_euclid(TAU))
+    }
+
+    /// Current value and label position of every measurement in a spherical document. Lengths and
+    /// radii are angles in radians on the unit sphere and areas are in steradians; no dimension lines.
+    pub(crate) fn spherical_measurements(&self) -> Vec<crate::measure::Measurement> {
+        use crate::measure::{Measurement, Quantity};
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        let place = |v: Option<Vec3>| v.map(to_plane_cut);
+        let midway = |a: Vec3, b: Vec3| unit(a.add(b)).or_else(|| basis_of(a).0.into());
+        let mut out = Vec::new();
+        for object in &self.objects {
+            let ObjectKind::Measure { quantity, targets } = &object.kind else {
+                continue;
+            };
+            let target = targets[0];
+            let kind = index.get(&target).map(|o| &o.kind);
+            let ring = scircle(&index, target, &positions);
+            let arc = kind.and_then(|k| sarc(k, &positions));
+            let polygon = match kind {
+                Some(ObjectKind::Polygon { vertices }) => polygon_points(&positions, vertices),
+                _ => None,
+            };
+            let corner_centre = |points: &Vec<Vec3>| {
+                unit(
+                    points
+                        .iter()
+                        .fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(*p)),
+                )
+                .or_else(|| points.first().copied())
+            };
+            let (value, anchor): (Option<f64>, Option<Vec2>) = match quantity {
+                Quantity::Distance => {
+                    match (vec(&positions, &targets[0]), vec(&positions, &targets[1])) {
+                        (Some(a), Some(b)) => (Some(angle_between(a, b)), place(midway(a, b))),
+                        _ => (None, None),
+                    }
+                }
+                Quantity::Length => match (kind, &ring, &arc) {
+                    (Some(ObjectKind::Segment { start, end }), _, _) => {
+                        match (vec(&positions, start), vec(&positions, end)) {
+                            (Some(a), Some(b)) => (Some(angle_between(a, b)), place(midway(a, b))),
+                            _ => (None, None),
+                        }
+                    }
+                    (_, Some(c), _) => (
+                        Some(TAU * c.rho.sin()),
+                        Some(to_plane_cut(c.point_at(FRAC_PI_2))),
+                    ),
+                    (_, _, Some(a)) => (Some(a.length()), Some(Self::spherical_arc_middle(a))),
+                    _ => (None, None),
+                },
+                Quantity::Perimeter => match &polygon {
+                    Some(points) => (
+                        polygon_metrics(points).map(|(perimeter, _)| perimeter),
+                        place(corner_centre(points)),
+                    ),
+                    None => (None, None),
+                },
+                Quantity::Area => match (&polygon, &ring, &arc) {
+                    (Some(points), _, _) => (
+                        polygon_metrics(points).map(|(_, area)| area),
+                        place(corner_centre(points)),
+                    ),
+                    (_, Some(c), _) => (
+                        Some(TAU * (1.0 - c.rho.cos())),
+                        Some(to_plane_cut(c.center)),
+                    ),
+                    (_, _, Some(a)) => (
+                        Some(a.sector_area()),
+                        place(midway(a.centre, a.point_at(a.sweep / 2.0))),
+                    ),
+                    _ => (None, None),
+                },
+                Quantity::Radius => match &ring {
+                    Some(c) => (Some(c.rho), place(midway(c.center, c.point_at(0.0)))),
+                    None => (None, None),
+                },
+                Quantity::Slope => (None, None),
+            };
+            out.push(Measurement {
+                id: object.id,
+                value: value.filter(|v| !v.is_nan()),
+                anchor: anchor.unwrap_or(Vec2::ZERO),
+                dimension: None,
+            });
+        }
+        out
+    }
+
+    /// The checks below are the same question in either curved geometry.
+    pub(crate) fn curved_curve_defined(&self, id: ObjectId) -> bool {
+        if self.is_spherical() {
+            self.spherical_curve_defined(id)
+        } else {
+            self.hyperbolic_curve_defined(id)
+        }
+    }
+
+    pub(crate) fn curved_object_defined(&self, id: ObjectId) -> bool {
+        if self.is_spherical() {
+            self.spherical_object_defined(id)
+        } else {
+            self.hyperbolic_object_defined(id)
+        }
+    }
+
+    pub(crate) fn curved_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
+        if self.is_spherical() {
+            self.spherical_project(curve, near)
+        } else {
+            self.hyperbolic_project(curve, near)
+        }
+    }
+
+    /// The spherical document as 3D items on the unit sphere: a graticule, the points and the curves as
+    /// polylines. It is a view of the document; the objects are still dragged and built in the plane.
+    pub fn spherical_items(&self) -> Vec<crate::space::Item> {
+        use crate::space::Item;
+        let positions = self.spherical_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        let mut out = Vec::new();
+        // Meridians every 30° and parallels every 30°; the equator is the faint circle |z| = 1 of the plane view.
+        let ring = |f: &dyn Fn(f64) -> Vec3| {
+            (0..=96)
+                .map(|i| f(TAU * i as f64 / 96.0))
+                .collect::<Vec<_>>()
+        };
+        let mut graticule = Vec::new();
+        for k in 0..6 {
+            let lon = PI * k as f64 / 6.0;
+            graticule.push(ring(&|t| {
+                Vec3::new(t.cos() * lon.cos(), t.cos() * lon.sin(), t.sin())
+            }));
+        }
+        for k in 1..6 {
+            let lat = -FRAC_PI_2 + PI * k as f64 / 6.0;
+            graticule.push(ring(&|t| {
+                Vec3::new(lat.cos() * t.cos(), lat.cos() * t.sin(), lat.sin())
+            }));
+        }
+        let mut sphere = Item::polyline(None, graticule);
+        sphere.opacity = 0.22;
+        sphere.color = Some("#8aa0b8".into());
+        out.push(sphere);
+        let on_sphere = |from: f64, to: f64, f: &dyn Fn(f64) -> Vec3| {
+            let steps = (((to - from).abs() / TAU) * 180.0).ceil().max(2.0) as usize;
+            (0..=steps)
+                .map(|i| f(from + (to - from) * i as f64 / steps as f64))
+                .collect::<Vec<_>>()
+        };
+        for object in &self.objects {
+            if object.hidden {
+                continue;
+            }
+            let runs: Option<Vec<Vec<Vec3>>> = match &object.kind {
+                ObjectKind::Line { .. }
+                | ObjectKind::Segment { .. }
+                | ObjectKind::Ray { .. }
+                | ObjectKind::Perpendicular { .. }
+                | ObjectKind::PerpendicularBisector { .. }
+                | ObjectKind::AngleBisector { .. }
+                | ObjectKind::Tangent { .. }
+                | ObjectKind::TangentAt { .. }
+                | ObjectKind::Polar { .. } => scurve(&index, object.id, &positions).map(|c| {
+                    let (from, to) = c.range();
+                    vec![on_sphere(from, to, &|t| c.point_at(t))]
+                }),
+                ObjectKind::Circle { .. }
+                | ObjectKind::CircleRadius { .. }
+                | ObjectKind::CircleCompass { .. }
+                | ObjectKind::CircleThroughThree { .. } => scircle(&index, object.id, &positions)
+                    .map(|c| vec![on_sphere(0.0, TAU, &|t| c.point_at(t))]),
+                ObjectKind::Arc { .. } | ObjectKind::Semicircle { .. } => {
+                    sarc(&object.kind, &positions)
+                        .map(|a| vec![on_sphere(0.0, a.sweep, &|t| a.point_at(t))])
+                }
+                ObjectKind::Sector { .. } => sarc(&object.kind, &positions).map(|a| {
+                    let (start, end) = (a.point_at(0.0), a.point_at(a.sweep));
+                    let mut run = on_sphere(0.0, 1.0, &|t| slerp(a.centre, start, t));
+                    run.extend(on_sphere(0.0, a.sweep, &|t| a.point_at(t)));
+                    run.extend(on_sphere(0.0, 1.0, &|t| slerp(end, a.centre, t)));
+                    vec![run]
+                }),
+                ObjectKind::Polygon { vertices } => polygon_points(&positions, vertices).map(|p| {
+                    let mut run = Vec::new();
+                    for (i, a) in p.iter().enumerate() {
+                        let b = p[(i + 1) % p.len()];
+                        run.extend(on_sphere(0.0, 1.0, &|t| slerp(*a, b, t)));
+                    }
+                    vec![run]
+                }),
+                _ => None,
+            };
+            let mut item = if let Some(runs) = runs {
+                Item::polyline(None, runs)
+            } else if let Some(p) = positions.get(&object.id).and_then(|p| from_plane(*p)) {
+                let mut point = Item::point(Some(format!("P{}", object.id.0)), p.vector());
+                point.label = object.label.clone().or(point.label);
+                point
+            } else {
+                continue;
+            };
+            item.id = Some(object.id.0);
+            item.color = object.style.as_ref().and_then(|s| s.color.clone());
+            if let Some(opacity) = object.style.as_ref().and_then(|s| s.opacity) {
+                item.opacity = opacity;
+            }
+            out.push(item);
+        }
+        out
+    }
+
+    /// Adds the antipode of a point.
+    pub fn add_antipode(&mut self, of: ObjectId) -> Result<ObjectId, GeometryError> {
+        self.require_spherical("the antipode of a point")?;
+        self.defined_point(of)?;
+        self.push_derived_point(ObjectKind::Antipode { of })
+    }
+
+    /// Adds the pole of a great circle (the point at its positive normal).
+    pub fn add_pole(&mut self, of: ObjectId) -> Result<ObjectId, GeometryError> {
+        self.require_spherical("the pole of a line")?;
+        if !self
+            .get(of)
+            .ok_or(GeometryError::UnknownObject(of))?
+            .kind
+            .is_straight()
+        {
+            return Err(GeometryError::ExpectedStraight(of));
+        }
+        if !self.spherical_curve_defined(of) {
+            return Err(GeometryError::DegenerateDefinition);
+        }
+        self.push_derived_point(ObjectKind::Pole { of })
+    }
+
+    /// Adds the polar of a point: the great circle whose pole it is.
+    pub fn add_polar(&mut self, of: ObjectId) -> Result<ObjectId, GeometryError> {
+        self.require_spherical("the polar of a point")?;
+        self.defined_point(of)?;
+        self.push_object(ObjectKind::Polar { of })
+    }
+
+    fn require_spherical(&self, what: &str) -> Result<(), GeometryError> {
+        if self.is_spherical() {
+            Ok(())
+        } else {
+            Err(GeometryError::InvalidProject(format!(
+                "{what} exists only in spherical geometry"
+            )))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    fn doc() -> Construction {
+        Construction::new_spherical()
+    }
+
+    /// The plane position of the point at longitude `lon` and latitude `lat` (radians).
+    fn at(lon: f64, lat: f64) -> Vec2 {
+        to_plane(Vec3::new(
+            lat.cos() * lon.cos(),
+            lat.cos() * lon.sin(),
+            lat.sin(),
+        ))
+        .unwrap()
+    }
+
+    fn value(c: &Construction, id: ObjectId) -> f64 {
+        c.measurements(100.0)
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.value)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_stereographic_map_round_trips_and_is_conformal() {
+        for (x, y) in [(0.0, 0.0), (0.3, -1.2), (5.0, 2.0), (-0.01, 0.4)] {
+            let p = Vec2::new(x, y);
+            let back = to_plane(from_plane(p).unwrap().vector()).unwrap();
+            assert!(p.distance(back) < 1e-9, "{p:?} -> {back:?}");
+        }
+        // The origin is the north pole; the unit circle is the equator; the south pole has no image.
+        assert!(near(from_plane(Vec2::ZERO).unwrap().vector().z, 1.0));
+        assert!(near(
+            from_plane(Vec2::new(1.0, 0.0)).unwrap().vector().z,
+            0.0
+        ));
+        assert!(to_plane(Vec3::new(0.0, 0.0, -1.0)).is_none());
+    }
+
+    #[test]
+    fn an_octant_triangle_has_three_right_angles_and_a_quarter_hemisphere() {
+        let mut c = doc();
+        let north = c.add_point(Vec2::ZERO).unwrap();
+        let x = c.add_point(at(0.0, 0.0)).unwrap();
+        let y = c.add_point(at(FRAC_PI_2, 0.0)).unwrap();
+        let triangle = c.add_polygon(&[north, x, y]).unwrap();
+        let area = c
+            .add_measure(crate::measure::Quantity::Area, vec![triangle])
+            .unwrap();
+        let perimeter = c
+            .add_measure(crate::measure::Quantity::Perimeter, vec![triangle])
+            .unwrap();
+        assert!(near(value(&c, area), FRAC_PI_2));
+        assert!(near(value(&c, perimeter), 3.0 * FRAC_PI_2));
+        // Each corner is a right angle (read in either direction round the corner).
+        let sum = [
+            c.spherical_angle(x, north, y).unwrap(),
+            c.spherical_angle(north, y, x).unwrap(),
+            c.spherical_angle(y, x, north).unwrap(),
+        ];
+        for a in sum {
+            assert!(near(a, FRAC_PI_2) || near(a, 3.0 * FRAC_PI_2), "{a}");
+        }
+    }
+
+    #[test]
+    fn distances_are_angles_and_are_kept_by_rotations() {
+        let mut c = doc();
+        let a = c.add_point(at(0.3, 0.2)).unwrap();
+        let b = c.add_point(at(1.1, -0.4)).unwrap();
+        let before = c.spherical_distance(a, b).unwrap();
+        let axis = c.add_point(at(2.0, 0.9)).unwrap();
+        let ra = c.add_rotation(a, axis, 77.0).unwrap();
+        let rb = c.add_rotation(b, axis, 77.0).unwrap();
+        assert!(near(c.spherical_distance(ra, rb).unwrap(), before));
+        let measure = c
+            .add_measure(crate::measure::Quantity::Distance, vec![a, b])
+            .unwrap();
+        assert!(near(value(&c, measure), before));
+        // A quarter turn about the north pole takes the point on the x axis to the y axis.
+        let north = c.add_point(Vec2::ZERO).unwrap();
+        let x = c.add_point(at(0.0, 0.0)).unwrap();
+        let turned = c.add_rotation(x, north, 90.0).unwrap();
+        assert!(c.positions()[&turned].distance(at(FRAC_PI_2, 0.0)) < 1e-9);
+    }
+
+    #[test]
+    fn two_great_circles_meet_in_two_opposite_points() {
+        let mut c = doc();
+        let a = c.add_point(at(0.0, 0.0)).unwrap();
+        let b = c.add_point(at(1.0, 0.3)).unwrap();
+        let d = c.add_point(at(0.4, 0.8)).unwrap();
+        let e = c.add_point(at(2.0, -0.2)).unwrap();
+        let first = c.add_line(a, b).unwrap();
+        let second = c.add_line(d, e).unwrap();
+        let p = c.add_intersection(first, second, 0).unwrap();
+        let q = c.add_intersection(first, second, 1).unwrap();
+        let positions = c.positions();
+        let (p, q) = (
+            from_plane(positions[&p]).unwrap().vector(),
+            from_plane(positions[&q]).unwrap().vector(),
+        );
+        assert!(p.add(q).length() < 1e-9, "the two points are antipodal");
+        assert!(c.add_intersection(first, second, 2).is_err());
+        // Every great circle meets every other: there are no parallels.
+        let m = c.add_line(a, d).unwrap();
+        assert!(c.add_parallel(e, m).is_err());
+    }
+
+    #[test]
+    fn antipodal_points_do_not_span_a_line_but_have_an_antipode() {
+        let mut c = doc();
+        let a = c.add_point(at(0.7, 0.2)).unwrap();
+        let anti = c.add_antipode(a).unwrap();
+        assert!(near(c.spherical_distance(a, anti).unwrap(), PI));
+        assert!(c.add_line(a, anti).is_err());
+        assert!(c.add_segment(a, anti).is_err());
+        assert!(c.add_midpoint(a, anti).is_err());
+    }
+
+    #[test]
+    fn a_pole_and_its_polar_belong_together() {
+        let mut c = doc();
+        let a = c.add_point(at(0.0, 0.0)).unwrap();
+        let b = c.add_point(at(FRAC_PI_2, 0.0)).unwrap();
+        let equator = c.add_line(a, b).unwrap();
+        let pole = c.add_pole(equator).unwrap();
+        assert!(
+            c.positions()[&pole].length() < 1e-9,
+            "the pole of the equator is the north pole"
+        );
+        let polar = c.add_polar(pole).unwrap();
+        for id in [a, b] {
+            let p = from_plane(c.positions()[&id]).unwrap();
+            let ObjectKind::Polar { of } = c.get(polar).unwrap().kind else {
+                unreachable!()
+            };
+            assert_eq!(of, pole);
+            assert!(near(
+                p.vector()
+                    .dot(from_plane(c.positions()[&pole]).unwrap().vector()),
+                0.0
+            ));
+        }
+    }
+
+    #[test]
+    fn circles_are_measured_on_the_sphere() {
+        use crate::measure::Quantity::{Area, Length, Radius};
+        let mut c = doc();
+        let centre = c.add_point(Vec2::ZERO).unwrap();
+        let rim = c.add_point(at(0.0, 0.0)).unwrap();
+        let circle = c.add_circle(centre, rim).unwrap();
+        // A circle a quarter turn from its centre is a great circle: length 2π, area 2π.
+        let length = c.add_measure(Length, vec![circle]).unwrap();
+        let area = c.add_measure(Area, vec![circle]).unwrap();
+        let radius = c.add_measure(Radius, vec![circle]).unwrap();
+        assert!(near(value(&c, length), TAU));
+        assert!(near(value(&c, area), TAU));
+        assert!(near(value(&c, radius), FRAC_PI_2));
+        let small = c.add_circle_radius(centre, 0.5).unwrap();
+        let length = c.add_measure(Length, vec![small]).unwrap();
+        let area = c.add_measure(Area, vec![small]).unwrap();
+        assert!(near(value(&c, length), TAU * 0.5f64.sin()));
+        assert!(near(value(&c, area), TAU * (1.0 - 0.5f64.cos())));
+        // Drawn in the plane, the small circle about the north pole is a circle about the origin.
+        let (centre_image, r) = c.circle_geometries()[&small];
+        assert!(centre_image.length() < 1e-9);
+        assert!(near(r, (0.25f64).tan()));
+    }
+
+    #[test]
+    fn a_circle_stays_on_the_sphere_and_meets_a_line_where_it_should() {
+        let mut c = doc();
+        let centre = c.add_point(Vec2::ZERO).unwrap();
+        let a = c.add_point(at(0.0, 0.0)).unwrap();
+        let b = c.add_point(at(FRAC_PI_2, 0.0)).unwrap();
+        let equator = c.add_line(a, b).unwrap();
+        let ring = c.add_circle_radius(centre, FRAC_PI_2).unwrap();
+        // The circle a quarter turn from the north pole is the equator itself, so it does not cross it in two points.
+        let tilted = c.add_circle_radius(a, 0.5).unwrap();
+        let p = c.add_intersection(equator, tilted, 0).unwrap();
+        let q = c.add_intersection(equator, tilted, 1).unwrap();
+        let positions = c.positions();
+        for id in [p, q] {
+            let on = from_plane(positions[&id]).unwrap().vector();
+            assert!(near(
+                angle_between(on, from_plane(positions[&a]).unwrap().vector()),
+                0.5
+            ));
+            assert!(on.z.abs() < 1e-9);
+        }
+        let _ = ring;
+    }
+
+    #[test]
+    fn the_curves_drawn_follow_the_great_circles() {
+        let mut c = doc();
+        let a = c.add_point(at(0.0, 0.0)).unwrap();
+        let b = c.add_point(at(FRAC_PI_2, 0.0)).unwrap();
+        let segment = c.add_segment(a, b).unwrap();
+        let curves = c.spherical_curves(100.0, 0.5);
+        let (_, points) = curves.iter().find(|(id, _)| *id == segment).unwrap();
+        assert!(points.len() >= 6);
+        // The quarter of the equator is a quarter of the unit circle in the plane.
+        for xy in points.chunks(2) {
+            assert!(near(Vec2::new(xy[0], xy[1]).length(), 1.0));
+        }
+        assert_eq!((points[0], points[1]), (at(0.0, 0.0).x, at(0.0, 0.0).y));
+    }
+
+    #[test]
+    fn a_line_through_the_north_pole_is_a_line_through_the_origin() {
+        let mut c = doc();
+        let north = c.add_point(Vec2::ZERO).unwrap();
+        let a = c.add_point(at(0.5, 0.4)).unwrap();
+        let line = c.add_line(north, a).unwrap();
+        let curves = c.spherical_curves(100.0, 0.5);
+        let (_, points) = curves.iter().find(|(id, _)| *id == line).unwrap();
+        for xy in points.chunks(2) {
+            // Every drawn point is on the meridian of longitude 0.5 or on its opposite.
+            let cross = xy[0] * 0.5f64.sin() - xy[1] * 0.5f64.cos();
+            assert!(cross.abs() < 1e-6 * (1.0 + xy[0].abs() + xy[1].abs()));
+        }
+    }
+
+    #[test]
+    fn spherical_documents_round_trip_and_reject_foreign_content() {
+        let mut c = doc();
+        let a = c.add_point(at(0.2, 0.1)).unwrap();
+        let b = c.add_point(at(1.0, 0.5)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        c.add_pole(line).unwrap();
+        c.add_antipode(a).unwrap();
+        let json = c.to_json().unwrap();
+        assert!(json.contains("\"spherical\""));
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+        // A parallel smuggled into a spherical file is rejected rather than drawn as Euclidean.
+        let bad = json
+            .replace("\"type\": \"line\"", "\"type\": \"parallel\"")
+            .replace("\"start\"", "\"through\"")
+            .replace("\"end\"", "\"reference\"");
+        assert!(Construction::from_json(&bad).is_err());
+        // The spherical-only kinds do not exist elsewhere.
+        let euclid = Construction::new();
+        assert!(!euclid.kind_supported(&ObjectKind::Antipode { of: ObjectId(1) }));
+        assert!(
+            !Construction::new_hyperbolic().kind_supported(&ObjectKind::Pole { of: ObjectId(1) })
+        );
+        let mut flat = Construction::new();
+        let p = flat.add_point(Vec2::new(1.0, 1.0)).unwrap();
+        assert!(flat.add_antipode(p).is_err());
+    }
+
+    #[test]
+    fn a_dragged_point_stays_a_point_of_the_sphere() {
+        let mut c = doc();
+        let a = c.add_point(at(0.0, 0.0)).unwrap();
+        let b = c.add_point(at(1.0, 0.0)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let on = c.add_point_on(line, at(0.5, 0.0)).unwrap();
+        assert!(c.positions()[&on].distance(at(0.5, 0.0)) < 1e-9);
+        c.move_point(a, at(0.0, 0.3)).unwrap();
+        let p = from_plane(c.positions()[&on]).unwrap().vector();
+        let normal = scurve(
+            &c.objects.iter().map(|o| (o.id, o)).collect(),
+            line,
+            &c.positions(),
+        )
+        .unwrap()
+        .n;
+        assert!(near(p.dot(normal), 0.0), "the point slid along the line");
+    }
+
+    #[test]
+    fn arcs_sectors_angles_and_reflections_follow_the_sphere() {
+        use crate::measure::Quantity::{Area, Length};
+        let mut c = doc();
+        let north = c.add_point(Vec2::ZERO).unwrap();
+        let x = c.add_point(at(0.0, 0.0)).unwrap();
+        let y = c.add_point(at(FRAC_PI_2, 0.0)).unwrap();
+        // A quarter of the equator seen from the north pole's circle: arc a quarter of a unit-radius great circle.
+        let arc = c.add_arc(north, x, y).unwrap();
+        let sector = c.add_sector(north, x, y).unwrap();
+        let length = c.add_measure(Length, vec![arc]).unwrap();
+        let area = c.add_measure(Area, vec![sector]).unwrap();
+        assert!(near(value(&c, length), FRAC_PI_2));
+        // A quarter of the cap of radius π/2 (the hemisphere, 2π).
+        assert!(near(value(&c, area), FRAC_PI_2));
+        // The angle at the pole between the two meridians is a right angle, drawn as such in the plane.
+        let angle = c.add_angle(x, north, y).unwrap();
+        let shapes = c.spherical_angles();
+        let (_, vertex, first, sweep) = shapes.iter().find(|s| s.0 == angle).unwrap();
+        assert!(vertex.length() < 1e-9);
+        assert!(near(*first, 0.0) && near(*sweep, FRAC_PI_2));
+        // The mirror image of a point in the equator is its reflection through the plane z = 0.
+        let equator = c.add_line(x, y).unwrap();
+        let p = c.add_point(at(0.4, 0.5)).unwrap();
+        let q = c.add_reflection(p, equator).unwrap();
+        assert!(c.positions()[&q].distance(at(0.4, -0.5)) < 1e-9);
+        // A rotation keeps the arc's length (an isometry).
+        let turned = c.add_rotation(x, y, 40.0).unwrap();
+        assert!(near(c.spherical_distance(y, turned).unwrap(), FRAC_PI_2));
+        // Translating along the equator by a quarter turn takes the x axis to the y axis.
+        let moved = c.add_translation(x, x, y).unwrap();
+        assert!(c.positions()[&moved].distance(c.positions()[&y]) < 1e-9);
+        // The globe lists the graticule plus every visible object.
+        assert!(c.spherical_items().len() > 8);
+    }
+}

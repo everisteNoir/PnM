@@ -444,7 +444,10 @@ impl Construction {
     /// Whether an object of this kind means something in this document's geometry.
     pub fn kind_supported(&self, kind: &ObjectKind) -> bool {
         match self.geometry.family {
-            GeometryFamily::Euclidean => true,
+            GeometryFamily::Euclidean => !matches!(
+                kind,
+                ObjectKind::Antipode { .. } | ObjectKind::Pole { .. } | ObjectKind::Polar { .. }
+            ),
             GeometryFamily::Hyperbolic => matches!(
                 kind,
                 ObjectKind::Point { .. }
@@ -476,7 +479,8 @@ impl Construction {
                     | ObjectKind::Semicircle { .. }
                     | ObjectKind::Measure { .. }
             ),
-            GeometryFamily::Spherical | GeometryFamily::Projective => false,
+            GeometryFamily::Spherical => Self::spherical_kind_supported(kind),
+            GeometryFamily::Projective => false,
         }
     }
 

@@ -86,7 +86,8 @@ Branch `claude/phase1-constructions` (not yet merged to `main`) is the working l
 Not scheduled; each item needs its own construction, tests and UI. A tool is only listed in a geometry's dock once the engine has it and tests for it (see `lib/geometries.ts`).
 
 **Spherical and projective geometry** (planned phases G3 and G4 in the curvature guide)
-- [ ] Spherical: points as longitude/latitude, great circles, segments, rays, perpendicular and angle bisectors, small circles, polygons, isometries, measurements (area = angle sum − π), antipode, pole/polar. Shown on the 2D canvas and in the 3D view. The geometry menu entry stays locked until then.
+- [x] Spherical (done, 2026-12-12): great circles, segments, rays, bisectors, small circles, arcs and sectors, polygons, isometries, measurements (area = angle sum − (n − 2)π), antipode, pole and polar, on the 2D canvas (stereographic) and in a view-only 3D globe.
+- [ ] Spherical leftovers: rotate the view to put another point at the centre (today the south pole is unreachable), place and drag points on the 3D globe, filled polygons on the globe, circles through the south pole drawn as true lines, `.ggb` import and export of spherical documents.
 - [ ] Projective: homogeneous points (including points at infinity), join and meet, cross-ratio, harmonic conjugate, projective map from four point pairs. Drawn in an affine frame; labelled as "not a curvature".
 
 **Hyperbolic**

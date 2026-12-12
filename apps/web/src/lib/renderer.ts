@@ -19,6 +19,9 @@ export function setConicGeometries(conics: Map<number, Vec2[]>): void { conicSha
 let measureValues: Map<number, MeasureValue> = new Map();
 export function setMeasurements(values: Map<number, MeasureValue>): void { measureValues = values; }
 /** Geodesics of a hyperbolic document as world-space polylines `[x0, y0, x1, y1, ...]`; null when the document is Euclidean. */
+/** Whether the polylines are those of a spherical document: the unit circle is the equator, not a boundary at infinity. */
+let sphericalView = false;
+export function setSphericalView(on: boolean): void { sphericalView = on; }
 let hyperbolicShapes: Map<number, Float64Array> | null = null;
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
 /** Decodes the engine's flat `[id, count, x, y, ...]` list. */
@@ -449,14 +452,15 @@ export function drawConstruction(
   }
 
   if (hyperbolicShapes) {
-    // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin.
+    // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin. On the sphere the same circle is the equator, a guide only, and nothing is outside it.
     context.beginPath();
     context.arc(cx, cy, scale, 0, Math.PI * 2);
-    context.fillStyle = `rgba(${WHITE},.028)`;
-    context.fill();
+    if (sphericalView) context.setLineDash([5, 6]);
+    else { context.fillStyle = `rgba(${WHITE},.028)`; context.fill(); }
     context.lineWidth = 1.2;
-    context.strokeStyle = `rgba(${WHITE},.38)`;
+    context.strokeStyle = `rgba(${WHITE},${sphericalView ? .22 : .38})`;
     context.stroke();
+    context.setLineDash([]);
   }
 
   // Curves first so points always sit on top of them.
@@ -878,7 +882,7 @@ function drawPoint(
   context.globalAlpha = Math.min(1, alpha);
   stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
   // A point on the boundary circle of the Poincaré disk is at infinity, not in the plane: drawn hollow.
-  const ideal = hyperbolicShapes !== null && Math.hypot(position.x, position.y) > 1 - 1e-9;
+  const ideal = hyperbolicShapes !== null && !sphericalView && Math.hypot(position.x, position.y) > 1 - 1e-9;
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   if (ideal) {

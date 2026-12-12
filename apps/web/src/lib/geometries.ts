@@ -28,7 +28,7 @@ export interface GeometryInfo {
 export const GEOMETRIES: GeometryInfo[] = [
   { id: 'euclidean', name: 'Euclidean', model: 'Flat plane', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M4 8h16M4 16h16M8 4v16M16 4v16" />' },
   { id: 'hyperbolic', name: 'Hyperbolic', model: 'Poincaré disk', curvature: { kind: 'fixed', k: -1 }, available: true, icon: '<circle cx="12" cy="12" r="8.5" /><path d="M5.5 8.5c3 2.5 3 4.5 0 7M18.5 8.5c-3 2.5-3 4.5 0 7M3.5 12h17" />' },
-  { id: 'spherical', name: 'Spherical', model: 'Unit sphere', curvature: { kind: 'fixed', k: 1 }, available: false, icon: '<circle cx="12" cy="12" r="8.5" /><ellipse cx="12" cy="12" rx="8.5" ry="3.2" /><path d="M12 3.5v17" />' },
+  { id: 'spherical', name: 'Spherical', model: 'Stereographic sphere', curvature: { kind: 'fixed', k: 1 }, available: true, icon: '<circle cx="12" cy="12" r="8.5" /><ellipse cx="12" cy="12" rx="8.5" ry="3.2" /><path d="M12 3.5v17" />' },
   { id: 'projective', name: 'Projective', model: 'Incidence geometry', curvature: { kind: 'none' }, available: false, icon: '<path d="M3 20 12 4l9 16M7.5 12h9M3 20h18" />' },
 ];
 
@@ -46,14 +46,21 @@ const HYPERBOLIC_TOOLS = [
   'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
 ];
+const SPHERICAL_TOOLS = [
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'antipode', 'pole', 'polar',
+  'perpendicular_bisector', 'angle_bisector', 'reflect', 'rotate', 'translate',
+  'vector', 'compass', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at',
+  'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
+  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+];
 export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> = {
   euclidean: null,
   hyperbolic: new Set(HYPERBOLIC_TOOLS),
-  spherical: new Set(),
+  spherical: new Set(SPHERICAL_TOOLS),
   projective: new Set(),
 };
 /** Tools that exist in one geometry only; the others do not offer them. */
-const ONLY_IN: Record<string, GeometryId> = { limiting_parallel: 'hyperbolic' };
+const ONLY_IN: Record<string, GeometryId> = { limiting_parallel: 'hyperbolic', antipode: 'spherical', pole: 'spherical', polar: 'spherical' };
 export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
   if (ONLY_IN[tool] && ONLY_IN[tool] !== geometryOf(geometry).id) return false;
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];

@@ -52,7 +52,9 @@ impl Quantity {
             // Everything but a slope: a length to a point on the boundary circle is infinite, and so is
             // the perimeter of a polygon with a vertex there.
             GeometryFamily::Hyperbolic => self != Self::Slope,
-            GeometryFamily::Spherical | GeometryFamily::Projective => false,
+            // Angles in radians on the unit sphere; no slope.
+            GeometryFamily::Spherical => self != Self::Slope,
+            GeometryFamily::Projective => false,
         }
     }
 }
@@ -308,6 +310,9 @@ impl Construction {
             .any(|o| matches!(o.kind, ObjectKind::Measure { .. }))
         {
             return Vec::new();
+        }
+        if self.is_spherical() {
+            return self.spherical_measurements();
         }
         let positions = self.positions();
         let circles = self.circle_geometries();

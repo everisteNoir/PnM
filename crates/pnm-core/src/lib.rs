@@ -14,6 +14,7 @@ pub mod measure;
 pub mod metadata;
 pub mod pdf_font;
 pub mod projective;
+mod sconstruct;
 pub mod solid;
 pub mod space;
 pub mod spherical;
@@ -200,6 +201,18 @@ pub enum ObjectKind {
     },
     /// The centre of a circle, ellipse or hyperbola.
     Center {
+        of: ObjectId,
+    },
+    /// Spherical only: the point opposite another on the sphere.
+    Antipode {
+        of: ObjectId,
+    },
+    /// Spherical only: the pole of a great circle (the point at the positive normal of its plane).
+    Pole {
+        of: ObjectId,
+    },
+    /// Spherical only: the great circle whose pole is the point.
+    Polar {
         of: ObjectId,
     },
     /// The point `length` away from `from`, in the direction `degrees` anticlockwise from the x axis
@@ -391,7 +404,10 @@ impl ObjectKind {
             Self::Circle { center, through } => vec![*center, *through],
             Self::Ray { start, through } => vec![*start, *through],
             Self::Midpoint { a, b } => vec![*a, *b],
-            Self::Center { of } => vec![*of],
+            Self::Center { of }
+            | Self::Antipode { of }
+            | Self::Pole { of }
+            | Self::Polar { of } => vec![*of],
             Self::Offset { from, .. } => vec![*from],
             Self::Perpendicular { through, reference } | Self::Parallel { through, reference } => {
                 vec![*through, *reference]
@@ -452,6 +468,7 @@ impl ObjectKind {
                 | Self::Tangent { .. }
                 | Self::TangentAt { .. }
                 | Self::LimitingParallel { .. }
+                | Self::Polar { .. }
         )
     }
 
@@ -485,6 +502,8 @@ impl ObjectKind {
             Self::Point { .. }
                 | Self::Midpoint { .. }
                 | Self::Center { .. }
+                | Self::Antipode { .. }
+                | Self::Pole { .. }
                 | Self::Offset { .. }
                 | Self::Intersection { .. }
                 | Self::Reflect { .. }
@@ -982,9 +1001,9 @@ impl Construction {
         length: f64,
         degrees: f64,
     ) -> Result<ObjectId, GeometryError> {
-        if self.is_hyperbolic() {
+        if self.is_curved() {
             return Err(GeometryError::InvalidProject(
-                "a point at a given distance is not supported in hyperbolic geometry".into(),
+                "a point at a given distance is not supported in curved geometry".into(),
             ));
         }
         self.defined_point(from)?;
@@ -1001,7 +1020,7 @@ impl Construction {
         if a == b {
             return Err(GeometryError::IdenticalPoints);
         }
-        if self.is_hyperbolic() {
+        if self.is_curved() {
             // The midpoint of a segment with an end at infinity does not exist.
             return self.push_derived_point(ObjectKind::Midpoint { a, b });
         }
@@ -1039,7 +1058,7 @@ impl Construction {
             self.defined_point(b)?,
         );
         ensure_distinct(&[a, vertex, b])?;
-        if self.is_hyperbolic() {
+        if self.is_curved() {
             let id = self.push_object(ObjectKind::AngleBisector { a, vertex, b })?;
             self.refuse_if_empty_in_hyperbolic(id)?;
             return Ok(id);
@@ -1094,8 +1113,8 @@ impl Construction {
         if !object.kind.is_straight() {
             return Err(GeometryError::ExpectedStraight(mirror));
         }
-        if self.is_hyperbolic() {
-            if !self.hyperbolic_curve_defined(mirror) {
+        if self.is_curved() {
+            if !self.curved_curve_defined(mirror) {
                 return Err(GeometryError::DegenerateDefinition);
             }
         } else {
@@ -1163,8 +1182,8 @@ impl Construction {
         if !near.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
         }
-        let parameter = if self.is_hyperbolic() {
-            self.hyperbolic_project(curve, near)
+        let parameter = if self.is_curved() {
+            self.curved_project(curve, near)
         } else {
             let positions = self.positions();
             project_parameter(self.curve(curve, &positions)?, near)
@@ -1217,7 +1236,7 @@ impl Construction {
         b: ObjectId,
         sides: u32,
     ) -> Result<ObjectId, GeometryError> {
-        if self.is_hyperbolic() || !(3..=MAX_REGULAR_POLYGON_SIDES).contains(&sides) {
+        if self.is_curved() || !(3..=MAX_REGULAR_POLYGON_SIDES).contains(&sides) {
             return Err(GeometryError::InvalidCoordinate);
         }
         let (kept, next) = (self.objects.len(), self.next_id);
@@ -1442,7 +1461,9 @@ impl Construction {
     /// Tangent line at a point that lies on a conic or circle.
     pub fn add_tangent_at(&mut self, point: ObjectId) -> Result<ObjectId, GeometryError> {
         let id = self.push_object(ObjectKind::TangentAt { point })?;
-        if self.is_hyperbolic() || self.straight_geometries().contains_key(&id) {
+        if (self.is_curved() && self.curved_object_defined(id))
+            || self.straight_geometries().contains_key(&id)
+        {
             Ok(id)
         } else {
             self.objects.pop();
@@ -1813,6 +1834,9 @@ impl Construction {
 
     /// Arcs, sectors and semicircles as `(centre, radius, start angle, sweep)` in radians.
     pub fn arc_geometries(&self) -> BTreeMap<ObjectId, ArcGeometry> {
+        if self.is_spherical() {
+            return BTreeMap::new();
+        }
         if self.is_hyperbolic() {
             return self.hyperbolic_arc_images();
         }
@@ -1915,7 +1939,9 @@ impl Construction {
             circle,
             index,
         })?;
-        if self.is_hyperbolic() || self.straight_geometries().contains_key(&id) {
+        if (self.is_curved() && self.curved_object_defined(id))
+            || self.straight_geometries().contains_key(&id)
+        {
             Ok(id)
         } else {
             self.objects.pop();
@@ -2052,7 +2078,7 @@ impl Construction {
     /// In a hyperbolic document, takes back the object just pushed if it has no geometry (a circle
     /// that would leave the disk, a polygon that crosses itself, an angle at a point at infinity).
     fn refuse_if_empty_in_hyperbolic(&mut self, id: ObjectId) -> Result<(), GeometryError> {
-        if self.is_hyperbolic() && !self.hyperbolic_object_defined(id) {
+        if self.is_curved() && !self.curved_object_defined(id) {
             self.objects.pop();
             self.next_id -= 1;
             return Err(GeometryError::DegenerateDefinition);
@@ -2079,6 +2105,16 @@ impl Construction {
         second: ObjectId,
         index: u8,
     ) -> Result<ObjectId, GeometryError> {
+        if self.is_spherical() {
+            // Two great circles meet in two opposite points; so do a great circle and a circle.
+            if index > 1 {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second || !self.spherical_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
         if self.is_hyperbolic() {
             // Two lines meet once; a circle adds a second point.
             let circles = [first, second]
@@ -2158,8 +2194,8 @@ impl Construction {
             ObjectKind::Point { .. } => ObjectKind::Point { position },
             ObjectKind::PointOn { curve, .. } => {
                 // A point on an object slides along it: the target is projected onto the curve.
-                let parameter = if self.is_hyperbolic() {
-                    self.hyperbolic_project(curve, position)
+                let parameter = if self.is_curved() {
+                    self.curved_project(curve, position)
                 } else {
                     let positions = self.positions();
                     project_parameter(self.curve(curve, &positions)?, position)
@@ -2186,7 +2222,7 @@ impl Construction {
         tolerance: f64,
         exclude: Option<ObjectId>,
     ) -> Option<Vec2> {
-        if self.is_hyperbolic() {
+        if self.is_curved() {
             return None;
         }
         let positions = self.positions();
@@ -2306,7 +2342,7 @@ impl Construction {
 
     /// Geometry of every straight object that is currently defined.
     pub fn straight_geometries(&self) -> BTreeMap<ObjectId, StraightGeometry> {
-        if self.is_hyperbolic() {
+        if self.is_curved() {
             return BTreeMap::new();
         }
         let positions = self.positions();
@@ -2339,6 +2375,9 @@ impl Construction {
 
     /// Centre and radius of every circle that is currently defined.
     pub fn circle_geometries(&self) -> BTreeMap<ObjectId, (Vec2, f64)> {
+        if self.is_spherical() {
+            return self.spherical_circle_images();
+        }
         if self.is_hyperbolic() {
             return self.hyperbolic_circle_images();
         }
@@ -2361,6 +2400,9 @@ impl Construction {
     /// Derived points that cannot be evaluated (for example an intersection of
     /// curves that no longer meet) are absent.
     pub fn positions(&self) -> HashMap<ObjectId, Vec2> {
+        if self.is_spherical() {
+            return self.spherical_positions();
+        }
         if self.is_hyperbolic() {
             return self.hyperbolic_positions();
         }
@@ -2510,6 +2552,7 @@ impl Construction {
         match self.geometry.family {
             geometry::GeometryFamily::Euclidean => {}
             geometry::GeometryFamily::Hyperbolic => self.validate_hyperbolic()?,
+            geometry::GeometryFamily::Spherical => self.validate_spherical()?,
             family => {
                 return Err(GeometryError::InvalidProject(format!(
                     "{family:?} geometry documents are not supported yet"
@@ -2605,6 +2648,10 @@ impl Construction {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (ObjectKind::Center { .. }, _) => {}
+                    (ObjectKind::Pole { .. }, _) if !kind.is_straight() => {
+                        return Err(GeometryError::ExpectedStraight(dependency));
+                    }
+                    (ObjectKind::Pole { .. }, _) => {}
                     (ObjectKind::Locus { .. }, 0) if !kind.is_point() => {
                         return Err(GeometryError::ExpectedPoint(dependency));
                     }
@@ -2756,6 +2803,15 @@ impl Construction {
                         return Err(GeometryError::InvalidIntersectionIndex);
                     }
                 }
+                ObjectKind::Antipode { .. }
+                | ObjectKind::Pole { .. }
+                | ObjectKind::Polar { .. } => {
+                    if !self.is_spherical() {
+                        return Err(GeometryError::InvalidProject(
+                            "antipodes, poles and polars exist only in spherical geometry".into(),
+                        ));
+                    }
+                }
                 ObjectKind::LimitingParallel { index, .. } => {
                     if *index > 1 {
                         return Err(GeometryError::InvalidIntersectionIndex);
@@ -2875,8 +2931,8 @@ impl Construction {
         if !object.kind.is_straight() {
             return Err(GeometryError::ExpectedStraight(reference));
         }
-        if self.is_hyperbolic() {
-            if !self.hyperbolic_curve_defined(reference) {
+        if self.is_curved() {
+            if !self.curved_curve_defined(reference) {
                 return Err(GeometryError::DegenerateDefinition);
             }
         } else {
@@ -2891,7 +2947,7 @@ impl Construction {
             layer: 0,
             style: None,
         });
-        if self.is_hyperbolic() && !self.hyperbolic_curve_defined(id) {
+        if self.is_curved() && !self.curved_curve_defined(id) {
             // E.g. a perpendicular from an end point of the line itself.
             self.objects.pop();
             self.next_id -= 1;
