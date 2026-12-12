@@ -37,6 +37,7 @@ Frontend (in `apps/web`): `npm run check` (svelte-check, also enforces a11y warn
 - Workspace MSRV is 1.90 (`Cargo.toml`; toolchain is `stable`); commits go on `claude/*` branches, and pushes to `main` are denied by `.claude/settings.json`.
 - Dependencies are license-audited (`scripts/license-policy.json`, `docs/LICENSING.md`); adding a Rust or npm dependency means updating `THIRD_PARTY_NOTICES.md` and regenerating reports via `scripts/generate-third-party-licenses.ps1`.
 - User-facing changes are logged in `CHANGELOG.md`; the README feature list and `docs/` should match what is actually implemented.
+- **No reduced motion.** PnM does not honour the system's reduced-motion setting: motion is part of the app. Do not add `prefers-reduced-motion` handling or a "less motion" switch, and do not list it as missing work, even where an older plan asks for it. Animations and effects also stay the same across all geometries.
 
 ## General behavioral guidelines
 

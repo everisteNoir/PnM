@@ -1,6 +1,7 @@
 <script lang="ts">
   import { glide } from './lib/motion';
   import { flip } from 'svelte/animate';
+  import { fixedPoints, toneOf } from './lib/palette';
   import { groupObjects, parentMap, isFunctionObject, GROUP_MODES, type GroupMode } from './lib/objectGroups';
   import { onMount } from 'svelte';
   import Space3D from './Space3D.svelte';
@@ -82,14 +83,14 @@
     { id: 'compass', label: 'Compass (radius from two points)', shortcut: '' },
     { id: 'regular_polygon', label: 'Regular polygon (side, number of sides)', shortcut: '' },
     { id: 'tangent', label: 'Tangent from point', shortcut: 'J' },
-    { id: 'arc', label: 'Arc (centre, start, end)', shortcut: 'N' },
-    { id: 'sector', label: 'Sector (centre, start, end)', shortcut: 'M' },
+    { id: 'arc', label: 'Arc (centre, start, end)', shortcut: '' },
+    { id: 'sector', label: 'Sector (centre, start, end)', shortcut: '' },
     { id: 'semicircle', label: 'Semicircle', shortcut: 'H' },
     { id: 'function', label: 'Function graph y = f(x)', shortcut: 'F' },
-    { id: 'ellipse', label: 'Ellipse (2 foci, point)', shortcut: 'L' },
+    { id: 'ellipse', label: 'Ellipse (2 foci, point)', shortcut: '' },
     { id: 'hyperbola', label: 'Hyperbola (2 foci, point)', shortcut: 'I' },
-    { id: 'parabola', label: 'Parabola (focus, directrix)', shortcut: 'R' },
-    { id: 'conic_five', label: 'Conic through 5 points', shortcut: 'X' },
+    { id: 'parabola', label: 'Parabola (focus, directrix)', shortcut: '' },
+    { id: 'conic_five', label: 'Conic through 5 points', shortcut: '' },
     { id: 'tangent_at', label: 'Tangent at a point on a curve', shortcut: 'Z' },
     { id: 'vector', label: 'Vector (two points)', shortcut: '' },
     { id: 'angle', label: 'Angle (point, vertex, point)', shortcut: '' },
@@ -101,12 +102,12 @@
     { id: 'measure_radius', label: 'Radius of a circle', shortcut: '' },
     { id: 'measure_slope', label: 'Slope of a line', shortcut: '' },
     { id: 'measure_volume', label: 'Volume of a sphere or solid', shortcut: '' },
-    { id: 'locus', label: 'Locus (traced point, moving point)', shortcut: 'O' },
+    { id: 'locus', label: 'Locus (traced point, moving point)', shortcut: '' },
     { id: 'envelope', label: 'Envelope (line or circle, moving point)', shortcut: '' },
     { id: 'constrain_on_conic', label: 'Point on conic through five points', shortcut: '' },
     { id: 'constrain_on_ellipse', label: 'Point on ellipse (point, foci, through)', shortcut: '8' },
     { id: 'constrain_on_hyperbola', label: 'Point on hyperbola (point, foci, through)', shortcut: '9' },
-    { id: 'constrain_on_parabola', label: 'Point on parabola (point, focus, directrix points)', shortcut: '-' },
+    { id: 'constrain_on_parabola', label: 'Point on parabola (point, focus, directrix points)', shortcut: '' },
     { id: 'constrain_fixed', label: 'Fix point', shortcut: '1' },
     { id: 'constrain_horizontal', label: 'Horizontal', shortcut: '2' },
     { id: 'constrain_vertical', label: 'Vertical', shortcut: '3' },
@@ -309,13 +310,14 @@
         return;
       }
       if (mode === '3d' && !round) {
-        if (key === 'escape') { openGroup = null; menuOpen = false; return; }
+        if (key === 'escape') { openGroup = null; menuOpen = false; keysOpen = false; return; }
+        if (key === '?') { keysOpen = !keysOpen; return; }
         const item = TOOL_META.find((entry) => entry.shortcut.toLowerCase() === key);
         if (item && !event.shiftKey && IN_3D.has(item.id) && item.id !== 'function') { event.preventDefault(); setTool(item.id as Tool); }
         return;
       }
       if (key === 'escape') {
-        openGroup = null; menuOpen = false;
+        openGroup = null; menuOpen = false; keysOpen = false;
         if (anchorId !== null || picked.length) { resetPicks(); cursorWorld = null; status = 'Cancelled'; redraw(); }
         else if (tool !== 'select') setTool('select');
         else { selectedId = null; marqueeIds = []; redraw(); }
@@ -332,7 +334,9 @@
       else if (key === 'n') setTool('perpendicular');
       else if (key === 'a') setTool('parallel');
       else if (key === 'enter' && tool === 'polygon' && picked.length >= 3) finishMulti();
-      else if (!event.shiftKey && TOOL_META.some((item) => item.shortcut.toLowerCase() === key)) activate(TOOL_META.find((item) => item.shortcut.toLowerCase() === key)!.id);
+      else if (key === '?') keysOpen = !keysOpen;
+      // The space tools' keys belong to the 3D view; here "=" zooms in.
+      else if (!event.shiftKey && TOOL_META.some((item) => item.shortcut.toLowerCase() === key && !SPACE_ONLY.includes(item.id))) activate(TOOL_META.find((item) => item.shortcut.toLowerCase() === key)!.id);
       else if (key === 'g') toggleGridSnap();
       else if (key === 'o') toggleObjectSnap();
       else if (key === '0' || key === 'f') fitView();
@@ -366,6 +370,7 @@
     window.addEventListener('pointerdown', holdTip);
     window.addEventListener('pointerup', hideTip);
     window.addEventListener('pointercancel', hideTip);
+    window.addEventListener('pagehide', flushDraft);
     void start();
     // The toolbar and the buttons beside it change width with the tools, the geometry and the file name.
     const dockObserver = new ResizeObserver(fitDock);
@@ -384,6 +389,7 @@
       cancelAnimationFrame(raf);
       clearTimeout(settleTimer);
       clearTimeout(saveTimer);
+      window.removeEventListener('pagehide', flushDraft);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('pointerdown', handleDocumentPointer);
@@ -441,10 +447,25 @@
     trackHistory();
     if (benchmarking) return;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      try { if (engine) window.localStorage.setItem('pnm-autosave', documentJson()); } catch { /* Storage may be unavailable or full. */ }
-    }, 350);
+    saveTimer = setTimeout(saveDraft, 350);
   }
+
+  let draftFailed = false;
+  /** Writes the local draft. Storage may be unavailable or full: the user is told once, and can still save a file. */
+  function saveDraft(): void {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    if (!engine) return;
+    try {
+      window.localStorage.setItem('pnm-autosave', documentJson());
+      draftFailed = false;
+    } catch {
+      if (!draftFailed) status = 'The local draft could not be saved in this browser · press Ctrl S to keep a file';
+      draftFailed = true;
+    }
+  }
+  /** An edit still waiting for its delayed write is saved before the page is hidden or closed. */
+  const flushDraft = () => { if (saveTimer !== undefined) saveDraft(); };
 
   /** Cheap refresh for drags: only positions change, so skip the full snapshot until the gesture ends. */
   function refreshGeometry(): void {
@@ -676,7 +697,8 @@
     const flat = (p: { x: number; y: number }) => ({ x: p.x, y: p.y, z: 0 });
     const clamp = (v: number) => Math.max(-1e5, Math.min(1e5, v));
     const out: SpaceItem[] = [];
-    const base = (o: { style?: { color?: string } }) => ({ color: o.style?.color, opacity: 1 });
+    const pinned = fixedPoints(snapshot.constraints);
+    const base = (o: GeometryObject) => ({ color: o.style?.color ?? toneOf(o, pinned), opacity: 1 });
     for (const object of snapshot.objects) {
       if (object.hidden) continue;
       const look = base(object);
@@ -852,6 +874,16 @@
       if (mode === '3d') space3d?.sync(false);
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
+
+  // --- Keyboard shortcuts ---
+  let keysOpen = false;
+  const KEYS: [string, string][] = [
+    ['Space + drag', 'Pan (also middle or right drag)'], ['Scroll, + , −', 'Zoom'], ['0', 'Fit to the construction'],
+    ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Ctrl S', 'Save'], ['Ctrl A', 'Select all'], ['Delete', 'Delete the selection'],
+    ['Esc', 'Cancel'], ['Enter', 'Finish a polygon'], ['⇧ drag', 'Select an area'], ['G', 'Snap to grid'], ['O', 'Snap to objects'],
+    ['⇧ G', 'Grid'], ['⇧ A', 'Axes'], ['?', 'This list'],
+  ];
+  const TOOL_KEYS = TOOL_META.filter((item) => item.shortcut);
 
   // --- Reference of the formula language ---
   interface DocEntry { name: string; aliases: string[]; signature: string; doc: string; }
@@ -2354,8 +2386,14 @@
     if (object.kind.type === 'function') return `y = ${object.kind.data.expression}`;
     return object.kind.type === 'implicit' ? object.kind.data.expression : '';
   }
+  $: pinnedPoints = fixedPoints(snapshot.constraints);
+  $: globeTones = new Map(snapshot.objects.flatMap((o) => { const color = toneOf(o, pinnedPoints); return color ? [[o.id, color] as const] : []; }));
   $: objectParents = parentsFor(snapshot, groupMode);
-  $: objectGroups = groupObjects(snapshot.objects, groupMode, objectParents);
+  /** The Objects tab's search box: matches a row's name, description, kind and number. */
+  let objectFilter = '';
+  $: needle = objectFilter.trim().toLowerCase();
+  $: shownObjects = needle ? snapshot.objects.filter((o) => `${objectTitle(o)} ${objectDetails(o)} ${o.kind.type.replaceAll('_', ' ')} #${o.id}`.toLowerCase().includes(needle)) : snapshot.objects;
+  $: objectGroups = groupObjects(shownObjects, groupMode, objectParents);
   $: functionObjects = snapshot.objects.filter(isFunctionObject);
   function deleteById(id: number): void {
     if (!engine) return;
@@ -2533,7 +2571,7 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(round ? globeGrid : showGrid) && !landing} axes={(round ? globeAxes : showAxes) && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(round ? globeGrid : showGrid) && !landing} axes={(round ? globeAxes : showAxes) && !landing} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -2569,6 +2607,7 @@
           <button role="menuitem" onclick={cycleFace}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>PDF font: {pdfFace === 'custom' ? customFontName : pdfFace[0].toUpperCase() + pdfFace.slice(1)}</button>
           <button role="menuitem" onclick={() => fontInput?.click()}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Choose PDF font file (.ttf)…</button>
           <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>
+          <button role="menuitem" onclick={() => { menuOpen = false; keysOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Keyboard shortcuts<kbd>?</kbd></button>
           <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
           <hr />
           <p class="menu-label">Examples</p>
@@ -2648,6 +2687,22 @@
           <input class="num" type="number" step="any" value={parameter.value} onchange={(e) => changeParameter(parameter, Number(e.currentTarget.value))} aria-label={`Value of ${parameter.name}`} />
         </label>
       {/each}
+    </aside>
+  {/if}
+
+  {#if keysOpen}
+    <aside class="reference glass" aria-label="Keyboard shortcuts" out:glide={{ y: -8, duration: 200 }}>
+      <header>
+        <strong class="ref-title">Keyboard shortcuts</strong>
+        <button class="report-close" aria-label="Close" onclick={() => (keysOpen = false)}>×</button>
+      </header>
+      <dl class="key-list">
+        {#each KEYS as [keys, what] (keys)}<dt><kbd>{keys}</kbd></dt><dd>{what}</dd>{/each}
+      </dl>
+      <p class="menu-label">Tools</p>
+      <dl class="key-list">
+        {#each TOOL_KEYS as item (item.id)}<dt><kbd>{item.shortcut}</kbd></dt><dd>{item.label}{SPACE_ONLY.includes(item.id) ? ' (3D)' : ''}</dd>{/each}
+      </dl>
     </aside>
   {/if}
 
@@ -2839,7 +2894,7 @@
           class="dock-button"
           aria-label={labelOf(current.id, dockView)}
           aria-pressed={activeGroupId === group.id}
-          data-tip={`${labelOf(current.id, dockView)} · ${current.shortcut}`}
+          data-tip={current.shortcut ? `${labelOf(current.id, dockView)} · ${current.shortcut}` : labelOf(current.id, dockView)}
           onpointerdown={(event) => dockDown(group, event)}
           onpointerup={dockRelease}
           onpointercancel={dockRelease}
@@ -2854,7 +2909,7 @@
             {#each group.tools as id (id)}
               {@const item = toolMeta(id)}
               <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>
-                <svg viewBox="0 0 24 24">{@html iconOf(id, dockView)}</svg><span>{labelOf(id, dockView)}</span><kbd>{item.shortcut}</kbd>
+                <svg viewBox="0 0 24 24">{@html iconOf(id, dockView)}</svg><span>{labelOf(id, dockView)}</span>{#if item.shortcut}<kbd>{item.shortcut}</kbd>{/if}
               </button>
             {/each}
           </div>
@@ -2877,7 +2932,7 @@
           {#each functionObjects as object (object.id)}
             <li class:selected={selectedId === object.id} class:dim={object.hidden} animate:flip={{ duration: 220 }} in:glide={{ y: 6, duration: 200 }} out:glide={{ y: 0, duration: 150 }}>
               <button class="function-pick" onclick={() => { selectedId = object.id; redraw(); }}>
-                <i style:background={object.style?.color ?? '#fff'}></i>
+                <i style:background={object.style?.color ?? toneOf(object, pinnedPoints) ?? '#fff'}></i>
                 <span><b>{object.label ?? `#${object.id}`}</b><small>{formulaOf(object)}</small></span>
               </button>
               <button class="row-action" aria-label={object.hidden ? 'Show' : 'Hide'} aria-pressed={!object.hidden} data-tip={object.hidden ? 'Show' : 'Hide'} onclick={() => setVisible([object.id], !!object.hidden)}><svg viewBox="0 0 24 24">{@html object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
@@ -2892,7 +2947,10 @@
   <aside class:inspector-open={showInspector} class="inspector glass" aria-hidden={!showInspector}>
     {#if tool !== 'function'}
     <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
-      <div class="panel-heading"><strong>Objects</strong><span class="count-pill">{snapshot.objects.length}</span></div>
+      <div class="panel-heading"><strong>Objects</strong><span class="count-pill">{needle ? `${shownObjects.length} / ` : ''}{snapshot.objects.length}</span></div>
+      {#if snapshot.objects.length > 8 || objectFilter}
+        <input type="search" class="object-search" placeholder="Search objects" bind:value={objectFilter} onkeydown={(e) => { if (e.key === 'Escape') objectFilter = ''; }} aria-label="Search objects" transition:glide={{ y: -4, duration: 160 }} />
+      {/if}
       <div class="group-switch" role="tablist" aria-label="Group objects by">
         {#each GROUP_MODES as mode (mode.id)}
           <button role="tab" class:on={groupMode === mode.id} aria-selected={groupMode === mode.id} data-tip={mode.hint} onclick={() => setGroupMode(mode.id)}>{mode.label}</button>
@@ -2901,21 +2959,23 @@
       <div class="object-list">
         {#if snapshot.objects.length === 0}
           <div class="empty-list">Nothing yet — press <kbd>P</kbd> and click the canvas.</div>
+        {:else if shownObjects.length === 0}
+          <div class="empty-list">Nothing matches.</div>
         {:else}
           {#each objectGroups as group (group.key)}
             <div class="object-group">
               {#if group.title}
-                <button class="group-head" class:closed={collapsedGroups.has(group.key)} aria-expanded={!collapsedGroups.has(group.key)} onclick={() => toggleGroup(group.key)}>
+                <button class="group-head" class:closed={!needle && collapsedGroups.has(group.key)} aria-expanded={!!needle || !collapsedGroups.has(group.key)} onclick={() => toggleGroup(group.key)}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
                   <span>{group.title}</span><em>{group.rows.length}</em>
                 </button>
               {/if}
-              <div class="group-body" class:closed={collapsedGroups.has(group.key)}>
+              <div class="group-body" class:closed={!needle && collapsedGroups.has(group.key)}>
                 <div class="group-inner">
                   {#each group.rows as row (row.object.id)}
                     <div class="object-row" class:selected={selectedId === row.object.id} class:dim={row.object.hidden} role="button" tabindex="0" style:padding-left="{9 + row.depth * 14}px" animate:flip={{ duration: 220 }} in:glide={{ y: 4, duration: 180 }} out:glide={{ y: 0, duration: 140 }}
                       onclick={() => { selectedId = row.object.id; redraw(); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedId = row.object.id; redraw(); } }}>
-                      <span class="object-dot" style:color={row.object.style?.color}>{objectSymbol(row.object)}</span>
+                      <span class="object-dot" style:color={row.object.style?.color ?? toneOf(row.object, pinnedPoints)}>{objectSymbol(row.object)}</span>
                       <span class="object-text"><span class="object-label">{objectTitle(row.object)}</span><small>{objectDetails(row.object)}</small></span>
                       <button class="row-action" aria-label={row.object.hidden ? 'Show object' : 'Hide object'} aria-pressed={!row.object.hidden} data-tip={row.object.hidden ? 'Show' : 'Hide'} onclick={(e) => { e.stopPropagation(); setVisible([row.object.id], !!row.object.hidden); }}><svg viewBox="0 0 24 24">{@html row.object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
                       <button class="row-action danger" aria-label="Delete object" data-tip="Delete" onclick={(e) => { e.stopPropagation(); deleteById(row.object.id); }}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
@@ -2993,7 +3053,7 @@
             {/if}
             <div class="swatch-row" role="group" aria-label="Colour">
               {#each SWATCHES as swatch}
-                <button class="swatch" class:on={(currentStyle.color ?? '#ffffff') === swatch} style="--c: {swatch}" aria-label="Colour {swatch}" onclick={() => applyStyle({ color: swatch === '#ffffff' ? undefined : swatch })}></button>
+                <button class="swatch" class:on={currentStyle.color === swatch} style="--c: {swatch}" aria-label="Colour {swatch}" onclick={() => applyStyle({ color: swatch })}></button>
               {/each}
               <input class="swatch-custom" type="color" value={currentStyle.color ?? '#ffffff'} aria-label="Custom colour" oninput={(event) => applyStyle({ color: event.currentTarget.value })} />
             </div>

@@ -1,3 +1,4 @@
+import { fixedPoints, toneOf } from './palette';
 import { fadeEdges } from './edgeFade';
 import { lowQuality } from './quality';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
@@ -348,6 +349,15 @@ const rgbOf = (style?: ObjectStyle) => {
 /** The colour an object is drawn in: its own, or white; the accent while it is selected or hovered and has none. */
 const inkOf = (style: ObjectStyle | undefined, emphasised: boolean) => (emphasised && !style?.color ? ACCENT : rgbOf(style));
 
+/** The points pinned by a constraint in the construction being drawn. */
+let pinned: ReadonlySet<number> = new Set();
+/** An object's style with the default colour of its kind filled in. An emphasised object keeps none, so it takes the accent. */
+function toned(object: GeometryObject, emphasised = false): ObjectStyle | undefined {
+  if (object.style?.color || emphasised) return object.style;
+  const color = toneOf(object, pinned);
+  return color ? { ...object.style, color } : object.style;
+}
+
 /** 0..1 opacity of an object right now: its own opacity times any show/hide transition. 0 means "do not draw". */
 function visibility(object: GeometryObject, extras: Extras, lit: boolean): number {
   let alpha = object.style?.opacity ?? 1;
@@ -425,6 +435,7 @@ export function drawConstruction(
 
   const context = canvas.getContext('2d');
   if (!context) return;
+  pinned = fixedPoints(construction.constraints);
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const width = rect.width;
@@ -508,18 +519,26 @@ export function drawConstruction(
   const margin = 40;
   const lit = (id: number) => selectedId === id || highlightIds.has(id) || extras.hoverId === id;
   const maps: SceneMaps = { positions: pointPositions, straights, circles: circleShapes };
-  // Ordinary curves share one path and three strokes, however many there are; only highlighted,
+  // Ordinary curves share one path and three strokes per colour, however many there are; only highlighted,
   // styled, fading or still-animating curves are drawn one by one. That keeps thousands of objects cheap.
   const special: GeometryObject[] = [];
-  context.beginPath();
+  const shared = new Map<string | undefined, GeometryObject[]>();
   for (const object of construction.objects) {
     if (isPointObject(object)) continue;
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
     if (lit(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || !isDefaultStyle(object.style)) special.push(object);
-    else traceCurve(context, maps, object, width, height, view, 1, null);
+    else {
+      const tone = toneOf(object, pinned);
+      const group = shared.get(tone);
+      if (group) group.push(object); else shared.set(tone, [object]);
+    }
   }
-  glowStroke(context, false);
+  for (const [color, group] of shared) {
+    context.beginPath();
+    for (const object of group) traceCurve(context, maps, object, width, height, view, 1, null);
+    glowStroke(context, false, color ? { color } : undefined);
+  }
   for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)), sweepProgress(extras, object.id), extras.indicate?.get(object.id) ?? 0);
   if (extras.preview) drawPreview(context, extras.preview, width, height, view);
   for (const object of construction.objects) {
@@ -552,13 +571,13 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     if (bloom > 0) {
       context.beginPath();
       traceCurve(context, maps, object, width, height, view, 1, null);
-      context.fillStyle = `rgba(${inkOf(object.style, emphasised)},${(emphasised ? .1 : .07) * bloom})`;
+      context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${(emphasised ? .1 : .07) * bloom})`;
       context.fill();
     }
   }
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, progress, tips);
-  glowStroke(context, emphasised, object.style);
+  glowStroke(context, emphasised, toned(object, emphasised));
   // Indicated by the presentation: a wide soft stroke of accent light swells and settles.
   if (pulse > 0 && !lowQuality()) {
     context.setLineDash([]);
@@ -607,7 +626,7 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
   context.lineTo(q.x - size * Math.cos(angle - .38), q.y - size * Math.sin(angle - .38));
   context.lineTo(q.x - size * Math.cos(angle + .38), q.y - size * Math.sin(angle + .38));
   context.closePath();
-  context.fillStyle = `rgb(${rgbOf(object.style)})`;
+  context.fillStyle = `rgb(${rgbOf(toned(object))})`;
   context.fill();
 }
 
@@ -647,7 +666,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     context.save();
     context.beginPath();
     context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
-    context.strokeStyle = `rgba(${inkOf(object.style, lit(object.id))},${lit(object.id) ? 1 : .85})`;
+    context.strokeStyle = `rgba(${inkOf(toned(object, lit(object.id)), lit(object.id))},${lit(object.id) ? 1 : .85})`;
     context.lineWidth = lit(object.id) ? 2 : 1.4;
     context.stroke();
     const mid = first + sweep / 2;
@@ -935,7 +954,7 @@ function drawPointAt(
   if (p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin) return; // off-screen
   const derived = object.kind.type !== 'point';
 
-  const rgb = inkOf(object.style, emphasised);
+  const rgb = inkOf(toned(object, emphasised), emphasised);
   const size = (object.style?.point_size ?? (derived ? 2.8 : 3.6)) * (1 + .7 * pulse);
   context.save();
   context.globalAlpha = Math.min(1, alpha);

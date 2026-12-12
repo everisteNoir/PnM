@@ -4,6 +4,18 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- A documentation site at `/PnM/docs/` (docsify), published with the app; new Markdown files in `docs/` appear in its sidebar by themselves.
+- A search box in the Objects tab (shown from nine objects up): it matches names, descriptions, kinds and numbers, and opens the groups that hold a match.
+- A list of keyboard shortcuts, opened with `?` or from the menu.
+- Default colours after things in the night sky, the same in every geometry and in 3D: free points and plain lines stay white; a pinned point is red-giant orange, a point sliding on a curve aurora green, a constructed point and an angle Sun gold, a constructed line Neptune blue, a circle Saturn sand, a conic nebula violet, a polygon Jupiter tan, a function graph pink, a locus Uranus cyan. A colour you pick still wins, the white swatch now means white, and **Reset style** returns the default colour. Exports from the engine are unchanged.
+
+### Fixed
+
+- Several keys did not do what the toolbar said: `O` picked the Locus tool instead of toggling object snap, `=` picked the 3D plane tool instead of zooming in the 2D view, and `-` picked a parabola constraint instead of zooming out. Hints for keys that were taken by another tool (arc, sector, ellipse, parabola, five-point conic) are gone.
+- A draft edit made just before the page is hidden or closed is now saved, and a draft that cannot be written is reported instead of being dropped silently.
+
 ## [0.3.1] — 2026-12-12
 
 ### Summary

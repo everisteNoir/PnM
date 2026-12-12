@@ -416,6 +416,9 @@ html, body { touch-action: manipulation; }
 
 /* ---- Objects list: grouping, rows and the function dock ---- */
 .zoom-pill { transition: bottom .55s var(--ease); }
+.object-search { width: 100%; margin-bottom: 8px; padding: 6px 10px; box-sizing: border-box; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 10px; font: inherit; font-size: 12px; }
+.key-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 6px 0 12px; align-items: center; }
+.key-list dd { margin: 0; color: rgba(255,255,255,.75); }
 .group-switch { display: flex; gap: 2px; padding: 3px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.03); }
 .group-switch button { flex: 1; min-height: 26px; padding: 0 4px; border-radius: 9px; color: var(--muted); font-size: 10.5px; letter-spacing: .02em; transition: background .25s, color .25s, box-shadow .3s; }
 .group-switch button:hover { color: #fff; background: rgba(255,255,255,.06); }

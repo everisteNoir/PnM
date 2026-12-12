@@ -1,3 +1,4 @@
+import { isTone } from './palette';
 import { fadeEdgesWithMask } from './edgeFade';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { drawFull, lowQuality, noteFrame, takeSkipped } from './quality';
@@ -1083,7 +1084,7 @@ function truncate(pts: Screen[], fraction: number): Screen[] {
 
 /** Light-background ink: the item's colour, or near-black when it is white (the dark theme default). */
 function ink(color?: string): string {
-  return color && /^#[0-9a-f]{6}$/i.test(color) && color.toLowerCase() !== '#ffffff' ? color : '#111111';
+  return color && /^#[0-9a-f]{6}$/i.test(color) && color.toLowerCase() !== '#ffffff' && !isTone(color) ? color : '#111111';
 }
 
 const rgbOf = new Map<string, string | null>();

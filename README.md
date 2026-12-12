@@ -43,6 +43,8 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Import:** GeoGebra `.ggb` files (points, lines, circles, conics, loci, envelopes, vectors, angles, polygons, transformations, styles) with an honest report of what could not be imported. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Export:** `.ggb` (GeoGebra), SVG, PDF (built-in or embedded TrueType font), TikZ and PNG for 2D (publication presets, light and dark), SVG and PNG for 3D.
 - Per-object styles (colour, width, dash, opacity, point size), visibility, labels and an inspector.
+- A keyboard-shortcut list (`?`) and a search box in the Objects tab.
+- Colours by kind of object, after celestial bodies (a pinned point is a red giant, a circle Saturn, a conic a violet nebula); your own colour always wins.
 - Local autosave and restoration without accounts or a server; open `.pnm.json` and `.ggb` by file picker or drag-and-drop.
 - Initial Tauri 2 desktop shell using the same web/WASM frontend.
 - GitHub Actions workflows for checks and GitHub Pages deployment.
