@@ -1,6 +1,6 @@
 # Third-party notices
 
-PnM's original source code is distributed under the MIT License in [`LICENSE`](LICENSE).
+PnM's original source code is distributed under the PolyForm Noncommercial 1.0.0 license in [`LICENSE`](LICENSE).
 That project license does **not** replace or relicense the licenses of third-party
 components. Each dependency retains its own license and copyright notices.
 
@@ -67,7 +67,7 @@ the 2026-12-05 audit (see [docs/COPYRIGHT_AUDIT.md](https://github.com/everisteN
 | `lightningcss` and `lightningcss-*` platform packages | `1.33.0` | npm, Vite build tool | No (build tool; its output is not a copy of its code) | <https://github.com/parcel-bundler/lightningcss> |
 
 PnM has **not modified** these components. Their MPL-2.0 license applies to their own
-files only; it does not change PnM's MIT license. The complete MPL-2.0 text is included
+files only; it does not change PnM's license. The complete MPL-2.0 text is included
 in the generated Rust and npm reports. Anyone who receives a PnM desktop binary may obtain
 the exact source of the Rust crates above from the crates.io links in this table (the
 versions are fixed by `src-tauri/Cargo.lock`). If PnM ever modifies an MPL-covered file and
@@ -102,3 +102,7 @@ After running the license generation script, the repository contains:
 
 Regenerate these files whenever dependency manifests or lockfiles change. Review
 unknown or guessed license results manually; automated detection is not legal advice.
+
+## Documentation site
+
+The page at `/docs/` loads [docsify](https://github.com/docsifyjs/docsify) 5.1.0 (MIT) from `cdn.jsdelivr.net`. PnM does not redistribute it, and the app itself does not use it.

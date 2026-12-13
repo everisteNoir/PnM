@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Hand-written test fixture in the documented GeoGebra XML structure; original work, MIT-licensed with PnM. -->
+<!-- Hand-written test fixture in the documented GeoGebra XML structure; original work, licensed with PnM. -->
 <geogebra format="5.0">
 <construction title="Triangle with circumcircle" author="" date="">
 <element type="point" label="A"><coords x="0" y="0" z="1"/></element>

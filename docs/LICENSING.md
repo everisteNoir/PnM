@@ -2,13 +2,13 @@
 
 ## Project license
 
-Original PnM source code is licensed under MIT. See the root `LICENSE` file.
-Cargo packages declare `license = "MIT"`; the web package also declares
-`"license": "MIT"` in `apps/web/package.json`.
+Original PnM source code is licensed under PolyForm Noncommercial 1.0.0 (SPDX `PolyForm-Noncommercial-1.0.0`); releases up to 0.3.1 were published under MIT. See the root `LICENSE` file.
+Cargo packages declare `license = "PolyForm-Noncommercial-1.0.0"`; the web package also declares
+`"license": "PolyForm-Noncommercial-1.0.0"` in `apps/web/package.json`.
 
-The MIT license applies to PnM-authored code only. It does not convert dependency
+PnM's license applies to PnM-authored code only. It does not convert dependency
 code, trademarks, logos, fonts, datasets, sample documents, or other third-party
-assets into MIT-licensed material.
+assets into material under that license.
 
 ## Dependency policy
 
@@ -34,7 +34,7 @@ copyright notices.
 ## Distribution in web and desktop builds
 
 The frontend build runs `scripts/copy-third-party-notices.mjs` and copies the project
-MIT license, direct dependency notices, the generated report index, any generated
+PnM license, direct dependency notices, the generated report index, any generated
 Rust/npm HTML reports, the npm JSON inventory, and detected npm license texts into
 `apps/web/public/third-party/`. This makes attribution material part of the static
 web deployment. The copied directory is a generated build input and is ignored by
@@ -78,7 +78,7 @@ or out of sync with its manifest; it never generates one.
 - every crate that `cargo tree` resolves for the Windows, Linux, macOS (and, for the core,
   wasm32) targets appears in the matching Rust report, and no report lists a crate that is
   no longer in its lockfile;
-- first-party manifests declare `MIT` and `LICENSE` still contains the full MIT disclaimer.
+- first-party manifests declare `PolyForm-Noncommercial-1.0.0` and `LICENSE` keeps its `Required Notice:` line and liability section.
 
 The npm scan reads the *installed* tree, so optional platform binaries (for example
 `lightningcss-*`, `@rolldown/binding-*`, `@tauri-apps/cli-*`) appear in the report only for

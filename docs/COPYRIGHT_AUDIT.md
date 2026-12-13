@@ -3,6 +3,8 @@
 Audit date: 2026-12-05. Scope: PnM 0.3.0 source tree at `D:\PnM`, lockfiles as committed or present in the working tree on that date.
 This is an engineering audit, not legal advice. Nothing here has been reviewed by a lawyer.
 
+**Change on 2026-12-13:** the owner moved PnM from MIT to PolyForm Noncommercial 1.0.0 (`PolyForm-Noncommercial-1.0.0`). Sections 1–8 below describe the tree as audited, when it was MIT. Releases up to 0.3.1 remain available under MIT. Commits also appear under a second account (`phanuyen2156`, interface work); confirm that this account is the owner's or that its author agrees to the change.
+
 Status words used below:
 
 - **Verified** – checked against files or tool output in this audit.

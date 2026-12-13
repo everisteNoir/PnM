@@ -5,7 +5,7 @@ description = "PnM desktop shell"
 authors = ["PnM contributors"]
 edition = "2021"
 rust-version = "1.90"
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 repository = "https://github.com/everisteNoir/PnM"
 build = "build.rs"
 

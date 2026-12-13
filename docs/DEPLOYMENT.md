@@ -25,7 +25,7 @@ After the one-time Pages setting is enabled, every push to `main` automatically:
 - installs the Svelte/Vite dependencies;
 - runs `svelte-check`;
 - builds `pnm-wasm` and the Vite static bundle;
-- copies the PnM MIT license, direct dependency notices, and any generated full license reports into the web asset directory;
+- copies the PnM license, direct dependency notices, and any generated full license reports into the web asset directory;
 - publishes `apps/web/dist` to GitHub Pages.
 
 The deployed attribution index is available at `https://everistenoir.github.io/PnM/third-party/THIRD_PARTY_LICENSES.html`. The report index links to the complete Rust/npm reports when those have been generated; see [LICENSING.md](LICENSING.md) before making a release.

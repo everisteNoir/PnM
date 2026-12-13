@@ -31,3 +31,18 @@ ignore-dev-dependencies = false
 ignore-transitive-dependencies = false
 
 workarounds = ["ring", "rustls"]
+
+# PnM's own crates are noncommercial; dependencies are not accepted under that license.
+
+[pnm-core]
+accepted = ["PolyForm-Noncommercial-1.0.0"]
+
+[pnm-import]
+accepted = ["PolyForm-Noncommercial-1.0.0"]
+
+[pnm-wasm]
+accepted = ["PolyForm-Noncommercial-1.0.0"]
+
+[pnm-desktop]
+accepted = ["PolyForm-Noncommercial-1.0.0"]
+

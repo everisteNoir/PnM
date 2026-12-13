@@ -9,7 +9,7 @@
 | Meaning | *Point and Motion* |
 | Tagline | *A point is where motion begins.* |
 | Repository | <https://github.com/everisteNoir/PnM> |
-| License | MIT |
+| License | PolyForm Noncommercial 1.0.0 |
 | Current version | **0.3.1 — Web-first, local-first workspace, with hyperbolic, spherical and projective geometry** |
 | Document status | Living product and engineering plan |
 | Last updated | 2026-12-12 |
@@ -18,7 +18,7 @@
 
 ## 1. Vision
 
-PnM is an open-source, lightweight, high-performance geometry workspace for creating, editing, understanding, and presenting mathematical constructions.
+PnM is a source-available, lightweight, high-performance geometry workspace for creating, editing, understanding, and presenting mathematical constructions.
 
 Its long-term purpose is to **extend and interoperate with established geometry tools such as GeoGebra and Angulus rather than replace them**. PnM should let users create constructions from scratch, inspect and open supported files from other tools, continue editing mathematical objects and their relationships where source formats permit it, and prepare clear visuals for teaching, research, and mathematical writing.
 
@@ -47,7 +47,7 @@ The name connects two ideas: the geometric point as a fundamental object and mot
 
 ### 2.2 Positioning
 
-PnM is an open-source geometry workspace and interoperability layer. It is not intended to become a closed ecosystem or require users to abandon their existing construction tools.
+PnM is a source-available geometry workspace and interoperability layer. It is not intended to become a closed ecosystem or require users to abandon their existing construction tools.
 
 PnM should:
 
@@ -878,7 +878,7 @@ The current implementation keeps the draft in localStorage and says so when the 
 
 ## 25. Third-Party Licensing, Attribution, and Repository Hygiene
 
-PnM is an MIT-licensed open-source project, but the repository license applies only to code and assets authored by PnM contributors. Dependencies, fonts, icons, datasets, format specifications, and bundled tools retain their respective terms. Every distributed build must provide clear third-party attribution appropriate to the components it actually ships.
+PnM is source-available under the PolyForm Noncommercial 1.0.0 license (releases up to 0.3.1 were MIT), and the repository license applies only to code and assets authored by PnM contributors. Dependencies, fonts, icons, datasets, format specifications, and bundled tools retain their respective terms. Every distributed build must provide clear third-party attribution appropriate to the components it actually ships.
 
 ### Dependency inventory
 
@@ -917,7 +917,7 @@ PnM is an MIT-licensed open-source project, but the repository license applies o
 
 ### Release requirements
 
-Before tagging a release, verify that the direct dependency inventory matches the manifests, all lockfiles are committed, Rust and npm reports are generated, unknown entries are resolved, and the distribution includes the relevant notices/license texts. Keep the MIT license for PnM-authored code separate from third-party licenses.
+Before tagging a release, verify that the direct dependency inventory matches the manifests, all lockfiles are committed, Rust and npm reports are generated, unknown entries are resolved, and the distribution includes the relevant notices/license texts. Keep the license for PnM-authored code separate from third-party licenses.
 
 
 ## 20. Black Universe Design System and Streamlined Workspace

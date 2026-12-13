@@ -49,6 +49,6 @@
       "../docs/LICENSING.md": "licenses/docs/LICENSING.md",
       "../THIRD_PARTY_NPM_LICENSE_FILES/": "licenses/npm-license-files/"
     },
-    "license": "MIT"
+    "license": "PolyForm-Noncommercial-1.0.0"
   }
 }

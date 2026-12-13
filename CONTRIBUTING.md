@@ -74,11 +74,15 @@ Before adding or upgrading a dependency:
 - Check its declared SPDX license, upstream repository, maintenance status, and any bundled assets.
 - Prefer well-maintained permissive dependencies where they meet the technical requirements.
 - Do not add unknown, non-commercial, source-available, or copyleft-licensed dependencies without documenting and reviewing the implications first.
-- Preserve upstream copyright and license notices; do not assume the repository's MIT license covers third-party code.
+- Preserve upstream copyright and license notices; do not assume the repository's license covers third-party code.
 - Keep `Cargo.lock`, `src-tauri/Cargo.lock`, and `apps/web/package-lock.json` committed and update them with dependency changes.
 - Run `scripts/generate-third-party-licenses.ps1` on Windows or `scripts/generate-third-party-licenses.sh` on Linux/macOS, inspect all generated reports, and commit the updated reports and copied license texts.
 
 See [docs/LICENSING.md](docs/LICENSING.md) for the full policy and tooling details.
+
+## License of contributions
+
+PnM is distributed under the [PolyForm Noncommercial 1.0.0](LICENSE) license. By opening a pull request you agree that your contribution is licensed under it, and you confirm you have the right to contribute it.
 
 ## Pull requests
 

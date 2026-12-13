@@ -1,10 +1,10 @@
 # PnM — Punctum et Motus
 
-**Point and Motion.** An open-source geometry workspace built around a reusable Rust geometry engine.
+**Point and Motion.** A source-available geometry workspace built around a reusable Rust geometry engine.
 
 > A point is where motion begins.
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue.svg)
 ![Version](https://img.shields.io/badge/version-0.3.1-informational.svg)
 ![Core](https://img.shields.io/badge/core-Rust-orange.svg)
 ![Web](https://img.shields.io/badge/app-web--first-4c8.svg)
@@ -76,7 +76,7 @@ See [PLAN.md](PLAN.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/COMPATIBILITY.
 | Native project | Versioned JSON (`.pnm.json`) |
 | Vector export | SVG, generated in Rust |
 | Draft persistence | Browser local storage; no cloud sync |
-| License | MIT |
+| License | PolyForm Noncommercial 1.0.0 |
 
 ## Requirements
 
@@ -164,7 +164,7 @@ PnM/
 ├── .editorconfig           # consistent editor defaults
 ├── PLAN.md
 ├── Cargo.toml
-├── LICENSE                 # MIT for PnM-authored code
+├── LICENSE                 # PolyForm Noncommercial 1.0.0, for PnM-authored code
 ├── THIRD_PARTY_NOTICES.md  # direct dependency attribution inventory
 └── THIRD_PARTY_LICENSES.html # generated-report index
 ```
@@ -189,8 +189,8 @@ Bug reports, focused pull requests, mathematical test cases, and legally shareab
 
 ## License and third-party components
 
-PnM-authored source code is distributed under the MIT License. See [LICENSE](LICENSE).
-Third-party dependencies retain their own licenses; the MIT license does not relicense them.
+PnM-authored source code is distributed under the [PolyForm Noncommercial 1.0.0](LICENSE) license: free to use, change and share for any noncommercial purpose, including personal, educational, research, charity and government use. Commercial use needs separate permission from PnM contributors. This is not an OSI open-source license. Releases up to 0.3.1 were published under MIT and stay available under those terms.
+Third-party dependencies retain their own licenses; PnM's license does not relicense them.
 
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists direct dependencies, report tooling, and upstream sources.
 - [THIRD_PARTY_LICENSES.html](THIRD_PARTY_LICENSES.html) is the index for generated Rust and npm dependency reports.

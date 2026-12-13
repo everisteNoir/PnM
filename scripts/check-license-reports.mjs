@@ -81,9 +81,9 @@ for (const r of rustReports) {
 }
 
 // ---------- First-party manifests ----------
-for (const f of ['Cargo.toml', 'src-tauri/Cargo.toml']) if (!/^license = "MIT"$/m.test(read(f))) fail(`${f}: license must be "MIT"`);
-if (JSON.parse(read('apps/web/package.json')).license !== 'MIT') fail('apps/web/package.json: license must be "MIT"');
-if (!/IN NO EVENT SHALL THE\s+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE/.test(read('LICENSE'))) fail('LICENSE: MIT liability disclaimer is incomplete');
+for (const f of ['Cargo.toml', 'src-tauri/Cargo.toml']) if (!/^license = "PolyForm-Noncommercial-1.0.0"$/m.test(read(f))) fail(`${f}: license must be "PolyForm-Noncommercial-1.0.0"`);
+if (JSON.parse(read('apps/web/package.json')).license !== 'PolyForm-Noncommercial-1.0.0') fail('apps/web/package.json: license must be "PolyForm-Noncommercial-1.0.0"');
+if (!/^Required Notice: Copyright/m.test(read('LICENSE')) || !/## No Liability/.test(read('LICENSE'))) fail('LICENSE: required notice or liability section is missing');
 if (/Copyright \(c\)[^\n]*(TODO|PLACEHOLDER|\[)/i.test(read('LICENSE'))) fail('LICENSE: copyright holder is still a placeholder');
 
 if (errors.length) {

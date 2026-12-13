@@ -4,6 +4,10 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **License:** PnM moved from MIT to [PolyForm Noncommercial 1.0.0](LICENSE). Noncommercial use, change and sharing stay free; commercial use needs separate permission. Releases up to 0.3.1 remain available under MIT.
+
 ### Added
 
 - A documentation site at `/PnM/docs/` (docsify), published with the app; new Markdown files in `docs/` appear in its sidebar by themselves.
