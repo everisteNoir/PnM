@@ -4,9 +4,11 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-13
+
 ### Changed
 
-- **License:** PnM moved from MIT to [PolyForm Noncommercial 1.0.0](LICENSE). Noncommercial use, change and sharing stay free; commercial use needs separate permission. Releases up to 0.3.1 remain available under MIT.
+- **License:** PnM moved from MIT to [PolyForm Noncommercial 1.0.0](LICENSE). Noncommercial use, change and sharing stay free; commercial use needs separate permission. Everything published before 0.4.0, including the changes below as they first appeared on `main`, was under MIT and stays available under those terms.
 
 ### Added
 

@@ -2,7 +2,7 @@
 
 ## Project license
 
-Original PnM source code is licensed under PolyForm Noncommercial 1.0.0 (SPDX `PolyForm-Noncommercial-1.0.0`); releases up to 0.3.1 were published under MIT. See the root `LICENSE` file.
+Original PnM source code is licensed under PolyForm Noncommercial 1.0.0 (SPDX `PolyForm-Noncommercial-1.0.0`); everything published before 0.4.0 was under MIT. See the root `LICENSE` file.
 Cargo packages declare `license = "PolyForm-Noncommercial-1.0.0"`; the web package also declares
 `"license": "PolyForm-Noncommercial-1.0.0"` in `apps/web/package.json`.
 

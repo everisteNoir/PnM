@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical and projective geometry. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
+This roadmap complements `PLAN.md`. The current release is 0.4.0 (0.3.1 plus the license change, object colours, object search and the documentation site): a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical and projective geometry. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
 
 ## Current progress (2026-12-12)
 

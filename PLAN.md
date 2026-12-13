@@ -10,7 +10,7 @@
 | Tagline | *A point is where motion begins.* |
 | Repository | <https://github.com/everisteNoir/PnM> |
 | License | PolyForm Noncommercial 1.0.0 |
-| Current version | **0.3.1 — Web-first, local-first workspace, with hyperbolic, spherical and projective geometry** |
+| Current version | **0.4.0 — Web-first, local-first workspace, with hyperbolic, spherical and projective geometry** |
 | Document status | Living product and engineering plan |
 | Last updated | 2026-12-12 |
 
@@ -878,7 +878,7 @@ The current implementation keeps the draft in localStorage and says so when the 
 
 ## 25. Third-Party Licensing, Attribution, and Repository Hygiene
 
-PnM is source-available under the PolyForm Noncommercial 1.0.0 license (releases up to 0.3.1 were MIT), and the repository license applies only to code and assets authored by PnM contributors. Dependencies, fonts, icons, datasets, format specifications, and bundled tools retain their respective terms. Every distributed build must provide clear third-party attribution appropriate to the components it actually ships.
+PnM is source-available under the PolyForm Noncommercial 1.0.0 license (everything published before 0.4.0 was MIT), and the repository license applies only to code and assets authored by PnM contributors. Dependencies, fonts, icons, datasets, format specifications, and bundled tools retain their respective terms. Every distributed build must provide clear third-party attribution appropriate to the components it actually ships.
 
 ### Dependency inventory
 

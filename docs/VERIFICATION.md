@@ -1,6 +1,6 @@
 # PnM — Source Verification Notes
 
-> Written for 0.3.0. For 0.3.1 the version was set to `0.3.1` in the Rust workspace, the Tauri app (`Cargo.toml`, `tauri.conf.json`), the web package and the lockfiles, and the checks listed in `CLAUDE.md` (`cargo fmt`, `cargo test`, `cargo clippy`, `cargo check` for wasm, `npm run check`, `npm run build`) were run. The Tauri desktop build was not run.
+> Written for 0.3.0. For 0.3.1 the version was set to `0.3.1` in the Rust workspace, the Tauri app (`Cargo.toml`, `tauri.conf.json`), the web package and the lockfiles, and the checks listed in `CLAUDE.md` (`cargo fmt`, `cargo test`, `cargo clippy`, `cargo check` for wasm, `npm run check`, `npm run build`) were run. The Tauri desktop build was not run. For 0.4.0 (license change) the version was raised in the same places, the license reports were regenerated and the same checks plus `cargo test -p pnm-import` passed locally on 2026-12-13; the desktop build was again not run.
 
 These notes distinguish checks actually performed during source preparation from build and runtime checks that still need a developer or CI runner.
 

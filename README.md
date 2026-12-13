@@ -5,7 +5,7 @@
 > A point is where motion begins.
 
 ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue.svg)
-![Version](https://img.shields.io/badge/version-0.3.1-informational.svg)
+![Version](https://img.shields.io/badge/version-0.4.0-informational.svg)
 ![Core](https://img.shields.io/badge/core-Rust-orange.svg)
 ![Web](https://img.shields.io/badge/app-web--first-4c8.svg)
 
@@ -189,7 +189,7 @@ Bug reports, focused pull requests, mathematical test cases, and legally shareab
 
 ## License and third-party components
 
-PnM-authored source code is distributed under the [PolyForm Noncommercial 1.0.0](LICENSE) license: free to use, change and share for any noncommercial purpose, including personal, educational, research, charity and government use. Commercial use needs separate permission from PnM contributors. This is not an OSI open-source license. Releases up to 0.3.1 were published under MIT and stay available under those terms.
+PnM-authored source code is distributed under the [PolyForm Noncommercial 1.0.0](LICENSE) license: free to use, change and share for any noncommercial purpose, including personal, educational, research, charity and government use. Commercial use needs separate permission from PnM contributors. This is not an OSI open-source license. Everything published before 0.4.0 was under MIT and stays available under those terms.
 Third-party dependencies retain their own licenses; PnM's license does not relicense them.
 
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists direct dependencies, report tooling, and upstream sources.
