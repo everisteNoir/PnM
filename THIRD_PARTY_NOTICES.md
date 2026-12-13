@@ -4,7 +4,7 @@ PnM's original source code is distributed under the MIT License in [`LICENSE`](L
 That project license does **not** replace or relicense the licenses of third-party
 components. Each dependency retains its own license and copyright notices.
 
-This file records the direct dependencies declared by the PnM 0.3.0 manifests.
+This file records the direct dependencies declared by the PnM 0.3.1 manifests.
 It is not a complete transitive inventory: the complete, version-specific inventories
 are the generated reports listed under "Generated reports" below, built from the
 committed lockfiles. See [`docs/LICENSING.md`](docs/LICENSING.md) and

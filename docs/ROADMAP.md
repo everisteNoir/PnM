@@ -1,20 +1,21 @@
 # Roadmap
 
-This roadmap complements `PLAN.md`. The current 0.2.0 release is an experimental hybrid-architecture foundation, not a complete geometry editor.
+This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical and projective geometry. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
 
-## Current progress (2026-12-06)
+## Current progress (2026-12-12)
 
-Branch `claude/phase1-constructions` (not yet merged to `main`) is the working line for 0.3.x.
+Branch `claude/projective-geometry` is the working line for 0.3.1.
 
 | Area | State |
 |---|---|
-| Rust core: points, lines, circles, segments, rays, midpoints, intersections, perpendicular and parallel lines | Done, 31 unit tests passing |
+| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical and projective geometries | Done; 296 unit tests in `pnm-core` and 20 in `pnm-import` passing |
 | Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
 | WASM bridge and web UI for all of the above | Done; exercised by hand in a local browser, not by automated UI tests |
 | Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
 | `npm run check`, `npm run build`, `wasm-pack` build, `cargo fmt`/`clippy -D warnings` | Passing on the author's Windows machine |
 | CI on GitHub for this branch | Not yet confirmed |
-| Operation-based undo/redo, labels and styles, automated UI tests | Not started |
+| Operation-based undo/redo, labels and styles | Done (undo/redo in `pnm-core`/`pnm-wasm`; styles and an inspector in the UI) |
+| Automated UI tests | Not started (the browser is exercised by hand) |
 | Desktop (Tauri) build and smoke test | Not run in this phase |
 | Third-party license compliance | Audit in `docs/COPYRIGHT_AUDIT.md`; MPL-2.0 acceptance and icon provenance still open |
 
@@ -80,3 +81,46 @@ Branch `claude/phase1-constructions` (not yet merged to `main`) is the working l
 - [ ] Still-frame export and later animation/video evaluation.
 - [ ] 3D feasibility audit and renderer abstraction extension.
 - [ ] Limited 3D prototype after stable 2D foundations.
+
+## Backlog: tools and geometries still missing (2026-12-11)
+
+Not scheduled; each item needs its own construction, tests and UI. A tool is only listed in a geometry's dock once the engine has it and tests for it (see `lib/geometries.ts`).
+
+**Spherical and projective geometry** (planned phases G3 and G4 in the curvature guide)
+- [x] Spherical (done, 2026-12-12): great circles, segments, rays, bisectors, small circles, arcs and sectors, polygons, isometries, measurements (area = angle sum − (n − 2)π), antipode, pole and polar, on the 2D canvas (stereographic) and in a view-only 3D globe.
+- [x] Globe (2026-12-12): place, drag and measure on it with the plane's tools, filled polygons, dimension lines.
+- [x] Spherical leftovers (2026-12-12): turn the sphere to put a point at the centre, circles through the south pole drawn as lines, filled sectors on the globe, `.ggb` export refused (GeoGebra has no spherical plane).
+- [ ] Spherical, still open: animate the turn of the sphere, carry points that slide on a circle given by its radius through the turn, SVG/PDF export of spherical documents, a ruled grid of latitude and longitude on the plane view.
+- [x] Projective (done, 2026-12-12): homogeneous points (including points at infinity, drawn on the rim of the view), join and meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four point pairs, point on a line. Drawn in an affine chart; labelled as "not a curvature".
+- [x] Projective, second part (2026-12-12): the sphere model in the 3D view (points as opposite pairs, lines as great circles, the equator as the line at infinity, building and dragging on it), conics through five points, pole and polar, line and conic meet.
+- [x] Projective half-sphere model and disk view (2026-12-12): the closed upper hemisphere in 3D and its orthographic top view as a disk, opposite rim points identified, switchable with the affine chart.
+- [x] Projective complete quadrangle tool (2026-12-12): six sides and three diagonal points from four points; the harmonic property is tested.
+- [ ] Projective, still open: perspectivity and involutions as tools, two conics meeting (up to four points), conics given by tangents (duality), drawing the line at infinity in the plane view, SVG/PDF export.
+
+**Hyperbolic**
+- [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).
+- [ ] Angle of parallelism, horocycles and hypercycles.
+- [ ] Conics, envelope, function graphs, constraints, 3D objects.
+- [ ] Point at a given hyperbolic distance (segment with given length), dilation has no meaning there.
+- [ ] Export to `.ggb`, SVG and PDF.
+- [ ] Limiting-parallel order (index 0/1) can swap when the reference line is moved across a diameter; the same holds for the two tangents.
+
+**Euclidean 2D**
+- [ ] Inversion in a circle, triangle centres (circumcentre, incentre, orthocentre) as one-click tools.
+- [ ] Pole/polar of a conic.
+- [ ] `.ggb` export of `Offset` (segment with given length), `Translate`, `TangentAt`, `CircleCompass` and measurements (listed as skipped today).
+
+**3D**
+- [ ] Tangent line from a point to a sphere; the tangent plane needs the point on the sphere.
+- [ ] Point on an object (needs picking by the viewing ray).
+- [ ] Arc, sector and semicircle in space.
+- [ ] Measurements as selectable objects in the Objects tab with their own style.
+
+**Workspace items from `PLAN.md` (§10, §20)**
+- [x] Search in the Objects tab, a keyboard-shortcut list, saving the draft when the page is hidden (2026-12-12).
+- [ ] Duplicate a selection; a context menu on objects.
+- [ ] Layer visibility and locking.
+- [ ] A light theme.
+- [ ] A command palette; toolbar customisation.
+- [ ] A draft store (IndexedDB) for documents too large for localStorage.
+- [ ] Automated UI interaction tests.

@@ -17,7 +17,7 @@
 <element type="conic" label="k"/>
 <command name="Line"><input a0="C" a1="f"/><output a0="p"/></command>
 <element type="line" label="p"/>
-<command name="Ellipse"><input a0="A" a1="B" a2="C"/><output a0="a"/></command>
+<command name="Envelope"><input a0="A" a1="B" a2="C"/><output a0="a"/></command>
 <element type="conic" label="a"/>
 <command name="Intersect"><input a0="a" a1="f"/><output a0="E"/></command>
 <element type="point" label="E"><coords x="0" y="0" z="1"/></element>

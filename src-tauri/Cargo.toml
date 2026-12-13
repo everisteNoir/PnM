@@ -1,6 +1,6 @@
 [package]
 name = "pnm-desktop"
-version = "0.3.0"
+version = "0.3.1"
 description = "PnM desktop shell"
 authors = ["PnM contributors"]
 edition = "2021"

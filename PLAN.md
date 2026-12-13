@@ -10,9 +10,9 @@
 | Tagline | *A point is where motion begins.* |
 | Repository | <https://github.com/everisteNoir/PnM> |
 | License | MIT |
-| Current version | **0.3.0 — Web-first, local-first workspace** |
+| Current version | **0.3.1 — Web-first, local-first workspace, with hyperbolic, spherical and projective geometry** |
 | Document status | Living product and engineering plan |
-| Last updated | 2026-12-08|
+| Last updated | 2026-12-12 |
 
 ---
 
@@ -288,6 +288,30 @@ Prioritize in this order, subject to test coverage:
 7. Advanced curves and selected 3D primitives.
 
 Do not imply that a tool is supported until its construction semantics, degeneracy behavior, and tests exist.
+
+#### 7.3.1 Non-Euclidean and projective geometry
+
+Geometry **family**, **curvature** and **representation model** are separate concepts (`pnm-core::geometry`). Projective geometry is an incidence geometry with its own kernel; it is not a curvature value.
+
+**Current implementation**
+
+- Euclidean 2D geometry (everything above) and the 3D view. A document with no `geometry` field is Euclidean and is read and written unchanged.
+
+**Also implemented (0.3.1)** — one geometry per document, chosen in the geometry menu; the tools, animations and effects are the same in each, so an object is drawn, hidden and deleted the same way everywhere.
+
+- Geometry-family and model separation, stored as an optional `geometry` field (schema version unchanged). The projective disk view is stored as model `projective_disk`.
+- Hyperbolic, `K = -1`, in the Poincaré disk (`hyperbolic.rs` kernel, `hconstruct.rs` constructions). Point, Line, Segment, Midpoint, Intersection (lines, segments and circles), Perpendicular, Circle (three kinds), Polygon, Angle, Line angle and Measure reuse the existing object kinds with hyperbolic meaning; points may also be ideal (on the boundary circle, at infinity: infinite distance, no midpoint, they end geodesics). Further tools: limiting parallels, common perpendicular, locus. Every other kind is refused when created and when a file is loaded. Exports (SVG, PDF, TikZ, PNG, `.ggb`) and constraints are not available.
+- Spherical, `K = +1` (`spherical.rs`, `sconstruct.rs`): great circles, segments, rays, bisectors, small circles, arcs and sectors, polygons, isometries, measurements (area is the angle sum minus (n − 2)π), antipode, pole and polar, turning the sphere to put a point at the centre. Drawn on Canvas 2D through the stereographic projection and, in the 3D view, on a globe where figures can be built and moved with the plane's tools. `.ggb` export is refused.
+- Projective, with no curvature (`projective.rs`, `pconstruct.rs`): every point and line is a homogeneous triple and incidence is what counts. Points (also at infinity), join, meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four pairs of points, conic through five points, pole and polar, line–conic intersection, complete quadrangle. The plane is shown as the affine chart (points at infinity on the rim of the view) or as the disk, which is the closed upper half sphere seen from above with opposite rim points identified; the 3D view shows that half sphere. Exports are refused.
+- A **Geometry guide** panel (book button, non-Euclidean documents only) explains what each model is built from.
+- Open work for each geometry is listed in the backlog of `docs/ROADMAP.md`.
+
+**Future wishes**
+
+- Arbitrary real-valued constant curvature `K ∈ ℝ`, and variable curvature `K(x, y)` (a separate Riemannian-geometry phase).
+- Elliptic geometry (spherical with antipodes identified) and further hyperbolic models (Klein disk, upper half-plane).
+- Advanced projective geometry: perspectivities, involutions, duality (conics given by tangents) and the intersection of two conics.
+- Evaluating Shewchuk-style robust predicates (the `robust` crate) if a predicate shows a measured need; none is a dependency today.
 
 ### 7.4 Numeric correctness
 
@@ -715,7 +739,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 3 — Document model and first import adapter
 
-> Status: mostly done. Schema v2 + migration, metadata, labels, visibility and the GeoGebra adapter with reports and fixtures are implemented. **Open:** colour/line styles, layers, round-trip, fixtures from third-party sample files.
+> Status: mostly done. Schema v2 + migration, metadata, labels, visibility and the GeoGebra adapter with reports and fixtures are implemented. Styles and real-world sample testing are done. **Open:** layers, round-trip export to `.ggb`.
 
 - Expand the native schema with migrations, metadata, styles, and layers.
 - Audit GeoGebra `.ggb` and choose a legal, maintainable import approach.
@@ -727,7 +751,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 4 — Geometry tools and constraints
 
-> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. **Open:** constraints on derived points, solving while dragging (it runs when the drag ends), constraint visuals on the canvas, conics, vectors, angles, loci and other GeoGebra tools.
+> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. Constraints are solved live while dragging (display only; one undo step is recorded on release) and shown as badges on the canvas. Ellipse, hyperbola and parabola exist (point on curve, tangent at a point, line intersections) with constraints that keep a free point on a conic. 3D now has live constructions (points, planes, spheres, solids, intersections). Loci, envelopes, vectors (a segment with an arrowhead) and three-point angles are done too. Constraints now reach derived points (a midpoint, an intersection...) and can keep a point on a five-point conic; free vectors and angles between two lines import and draw; objects have drawing layers (0–9); the construction exports back to a `.ggb`; PDF labels can use a built-in face or an embedded TrueType font; and transformed points animate from source to image. **Open:** GeoGebra tools outside the supported list (lists, statistics, CAS, scripting), and the objects the `.ggb` writer skips (tangent at a point, compass circles, conic equations, translations).
 
 - Add intersections, perpendicular/parallel lines, midpoints, polygons, and transformations.
 - Define a constraint representation and a small supported solver subset.
@@ -738,7 +762,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 5 — Publication exports and visual refinement
 
-> Status: partly done. TikZ, PDF, PNG, SVG, presets and a dark theme exist. **Open:** custom fonts (PDF labels are ASCII Helvetica), per-object styles, verifying desktop-build parity.
+> Status: partly done. TikZ, PDF, PNG, SVG, presets and a dark theme exist. Per-object styles are done. **Open:** custom fonts (PDF labels are ASCII Helvetica), verifying desktop-build parity.
 
 - Implement TikZ, PDF, and PNG export.
 - Improve SVG fidelity, labels, fonts, clipping, and styles.
@@ -767,7 +791,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Preview at reduced quality if needed and export high-quality still frames.
 - Evaluate animated/video export separately.
 
-**Status:** implemented as a document-level timeline (show, hide, highlight, camera, pause, captions) with deterministic playback and scrubbing in the app. Not done: transform animations, dedicated focus action, still-frame export from a chosen time, animated/video export.
+**Status:** implemented as a document-level timeline (show, hide, highlight, camera, pause, captions) with deterministic playback and scrubbing in the app. Also done: a Focus step (centres the selected object) and still-frame export at the current timeline position. Not done: transform animations, animated/video export.
 
 **Exit criteria:** users can build a polished mathematical explanation without leaving the geometry workspace.
 
@@ -777,7 +801,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Extend the internal scene model behind renderer abstractions.
 - Add a limited 3D model only after the 2D editing, import, and export foundations are robust.
 
-**Status:** not started, deliberately. The sample files show 3D is the largest gap, but a 3D model needs a renderer, a scene abstraction and performance measurements that should follow the 2D foundations. Imports of 3D objects are reported as unsupported rather than flattened.
+**Status:** a live 3D view exists (points, lines, planes, spheres, solids, intersections, dragging in the Oxy plane and along Oz, snapping onto planes, one undo timeline with 2D, the 2D construction shown and draggable on the Oxy plane, SVG/PNG export). Imports of 3D objects from other formats are still reported as unsupported.
 
 **Exit criteria:** a deliberately scoped 3D prototype with measured performance and clear interoperability limitations.
 
@@ -849,7 +873,7 @@ The public web application is the primary PnM product. It must remain usable wit
 - Export: SVG generated from the Rust core and downloaded by the browser.
 - No server-side document processing is required for the current feature set.
 
-The current implementation uses localStorage with a conservative 2 MiB draft threshold. Browser localStorage is not encrypted by PnM and should not contain secrets. Larger projects remain editable but must be downloaded manually; an IndexedDB-backed draft store is a planned improvement for larger documents.
+The current implementation keeps the draft in localStorage and says so when the browser refuses to store it (for example, when its quota is full). Browser localStorage is not encrypted by PnM and should not contain secrets. Larger projects remain editable but must be downloaded manually; an IndexedDB-backed draft store is a planned improvement for larger documents.
 
 
 ## 25. Third-Party Licensing, Attribution, and Repository Hygiene
@@ -936,7 +960,7 @@ Requirements:
 - Support a subtle optional ambient depth treatment, but keep it static or extremely restrained by default.
 - Do not place decorative star particles or moving backgrounds beneath geometry; mathematical content must remain easy to inspect.
 - Provide a light theme as an explicit alternative and ensure both themes preserve construction colors and export fidelity.
-- Respect operating-system reduced-motion preferences and provide accessible focus/selection states.
+- Provide accessible focus/selection states. PnM deliberately does not follow the operating system's reduced-motion setting: motion is part of the app.
 
 ### 20.3 Streamlined toolbar and command organization
 
@@ -1003,7 +1027,7 @@ Drag-and-drop should be treated as a first-class interaction model for both math
 - Prefer transform/opacity animations over layout-heavy animation.
 - Use short, consistent durations for interface feedback; tune through usability testing rather than applying one duration to every interaction.
 - Avoid spring/bounce effects that make a precision geometry editor feel playful or imprecise.
-- Respect `prefers-reduced-motion`; disable ambient motion and reduce transitions when requested.
+- Do not add a reduced-motion mode (decided 2026-12-12): motion is part of the app.
 - Never delay pointer feedback or geometry updates to wait for an animation.
 
 ### 20.5 Responsive and adaptive workspace
@@ -1089,7 +1113,6 @@ Do not mark a feature as complete solely because a UI button or menu item exists
 - Provide visible keyboard focus and meaningful accessible names for icon-only controls.
 - Ensure every drag action has a keyboard or alternative interaction where practical.
 - Do not communicate selection, errors, or snapping only through color.
-- Respect reduced-motion settings.
 - Keep touch targets comfortable and avoid controls that depend on hover.
 - Test with keyboard-only navigation and screen-reader semantics for toolbars, dialogs, and panels.
 
@@ -1114,7 +1137,7 @@ Do not mark a feature as complete solely because a UI button or menu item exists
 - Stabilize pointer capture, drag cancellation, and gesture lifecycle.
 - Add smooth insertion/reorder feedback for customizable toolbar items.
 - Add consistent hover, active, selected, drop-target, and invalid-drop states.
-- Respect reduced motion and preserve direct manipulation latency.
+- Preserve direct manipulation latency.
 
 **Cross-device verification**
 
@@ -1138,4 +1161,4 @@ Do not mark a feature as complete solely because a UI button or menu item exists
 
 ## Implemented UI update — Midnight Universe toolbar
 
-The web application now includes an all-black default dark palette, a compact horizontal toolbar, a core-tools-first default layout, an add-tool picker, removable optional tools, drag-to-reorder interactions, insertion/drop feedback, and persisted toolbar ordering in local storage. The light appearance toggle and reduced-motion preference remain available. Advanced geometry tools are available through the toolbar's `+` picker.
+The web application has an all-black dark palette and a compact horizontal toolbar with one button per family of tools; the other tools of a family are in its flyout. A light theme, toolbar customisation (add, remove, reorder) and a command palette are not implemented.

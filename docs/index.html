@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <!-- The documentation shares its origin with the app, so scripts are limited to this page and one pinned CDN. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data:; font-src 'self' data:; connect-src 'self'">
+  <title>PnM documentation</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/docsify@5.1.0/dist/themes/core.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/docsify@5.1.0/dist/themes/addons/core-dark.min.css">
+  <style>
+    /* The app's "Universe" look: a black sky, white light, glass panels. */
+    :root {
+      --theme-color: #7fd4ff;
+      --color-bg: #000;
+      --color-text: #d8d8e0;
+      --heading-color: #f5f5f7;
+      --strong-color: #fff;
+      --font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif;
+      --font-size: 15px;
+      --serif: "EB Garamond", "Cormorant Garamond", Garamond, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+      --line: rgba(255, 255, 255, .1);
+      --border-color: var(--line);
+      --code-bg: rgba(255, 255, 255, .07);
+      --codeblock-bg: rgba(255, 255, 255, .045);
+      --table-row-alt-bg: rgba(255, 255, 255, .03);
+      --sidebar-bg: rgba(12, 12, 16, .84);
+      --sidebar-border-color: var(--line);
+      --sidebar-link-color: #a4a4b0;
+      --sidebar-link-color-active: #fff;
+      --content-max-width: 62em;
+    }
+    /* Only the root paints the sky, so the stars below (z-index -1) show over it. */
+    html { background: #000; }
+    body { background: transparent; }
+    /* Stars: two layers of fixed dots behind everything, breathing slowly. */
+    body::before, body::after {
+      content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background-image: radial-gradient(1px 1px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 140px 90px, rgba(255,255,255,.7), transparent), radial-gradient(1.5px 1.5px at 260px 170px, #7fd4ff, transparent), radial-gradient(1px 1px at 90px 220px, rgba(255,255,255,.6), transparent), radial-gradient(1px 1px at 310px 40px, #ffd479, transparent);
+      background-size: 360px 280px; opacity: .45; animation: twinkle 7s ease-in-out infinite alternate;
+    }
+    body::after { background-size: 530px 410px; background-position: 110px 70px; animation-delay: -3.5s; }
+    @keyframes twinkle { from { opacity: .2; } to { opacity: .55; } }
+    .sidebar { backdrop-filter: blur(14px); }
+    .app-name-link { font-family: var(--serif); font-size: 22px; font-weight: 400; letter-spacing: .01em; color: #fff; }
+    .search input { border-radius: 999px; background: rgba(255, 255, 255, .06); border: 1px solid var(--line); color: #fff; }
+    .search input:focus { border-color: rgba(127, 212, 255, .5); box-shadow: 0 0 18px rgba(127, 212, 255, .2); }
+    .sidebar-nav li > a, .sidebar-nav li > p > a { border-radius: 10px; transition: background .25s, color .25s, box-shadow .3s; }
+    .sidebar-nav a:hover { color: #fff; background: rgba(255, 255, 255, .06); }
+    .sidebar-nav li.active > a { background: rgba(127, 212, 255, .1); box-shadow: 0 0 0 1px rgba(127, 212, 255, .3) inset, 0 0 18px rgba(127, 212, 255, .12); }
+    .markdown-section h1, .markdown-section h2 { font-family: var(--serif); font-weight: 400; letter-spacing: .005em; }
+    .markdown-section h1 { font-size: 2.6rem; text-shadow: 0 0 28px rgba(255, 255, 255, .25); }
+    .markdown-section h2 { border-bottom: 1px solid var(--line); }
+    .markdown-section a { color: #7fd4ff; }
+    .markdown-section pre, .markdown-section table { border: 1px solid var(--line); border-radius: 12px; }
+  </style>
+</head>
+<body>
+  <div id="app">Loading…</div>
+  <script>
+    window.$docsify = {
+      name: 'PnM · Punctum et Motus',
+      nameLink: '../',
+      repo: 'everisteNoir/PnM',
+      // Written by scripts/build-docs-site.mjs from the Markdown files in docs/.
+      loadSidebar: true,
+      alias: { '/.*/_sidebar.md': '/_sidebar.md' },
+      relativePath: true,
+      subMaxLevel: 2,
+      auto2top: true,
+      search: { placeholder: 'Search', noData: 'Nothing found', depth: 3, namespace: 'pnm-docs' },
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/docsify@5.1.0/dist/docsify.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docsify@5.1.0/dist/plugins/search.min.js"></script>
+</body>
+</html>

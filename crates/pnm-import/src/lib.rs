@@ -5,6 +5,7 @@
 //! represent is listed in the report and its source XML is stored (bounded) in the document metadata.
 
 pub mod geogebra;
+pub mod ggb_export;
 
 use pnm_core::{Construction, GeometryError};
 use serde::Serialize;
