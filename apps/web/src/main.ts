@@ -5,6 +5,8 @@ import './app.css';
 // iOS Safari still zooms the whole page on a pinch whatever the viewport says; the canvases do their own zooming.
 // (Double-tap zoom is turned off with `touch-action: manipulation` in app.css, which keeps quick repeated taps working.)
 for (const type of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(type, (event) => event.preventDefault());
+// Set before the first paint so the light theme does not flash dark.
+try { if (window.localStorage.getItem('pnm-theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch { /* Storage may be unavailable. */ }
 const app = mount(App, {
   target: document.getElementById('app')!,
 });

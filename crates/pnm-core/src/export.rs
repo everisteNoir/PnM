@@ -4,6 +4,7 @@
 //! so every format shows the same drawing. Output is built only from numbers and escaped text; no
 //! user-provided markup is ever embedded verbatim.
 
+use crate::geometry::GeometryFamily;
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
 
 /// Look of an export. `Print` is dark ink on white; `Universe` mirrors the on-screen black theme.
@@ -90,6 +91,16 @@ pub struct ScenePolygon {
     pub style: Style,
 }
 
+/// A piece of writing centred on `position` (or starting there, `from_left`), turned `rotation` radians
+/// anticlockwise.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneText {
+    pub position: Vec2,
+    pub rotation: f64,
+    pub text: String,
+    pub from_left: bool,
+}
+
 /// Everything an exporter draws, in world coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
@@ -100,6 +111,7 @@ pub struct Scene {
     pub circles: Vec<SceneCircle>,
     pub polygons: Vec<ScenePolygon>,
     pub paths: Vec<ScenePath>,
+    pub texts: Vec<SceneText>,
 }
 
 impl Scene {
@@ -115,10 +127,10 @@ impl Scene {
 /// Builds the scene for `construction`, framing all defined points and circles with a margin.
 pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> {
     construction.validate()?;
-    if construction.geometry.family != crate::geometry::GeometryFamily::Euclidean {
-        return Err(GeometryError::InvalidProject(
-            "export is not supported yet for this geometry".into(),
-        ));
+    if construction.geometry.family != GeometryFamily::Euclidean {
+        let mut scene = crate::export_curved::scene(construction);
+        crate::export_marks::add_marks(construction, &mut scene);
+        return Ok(scene);
     }
     let positions = construction.positions();
     let straights = construction.straight_geometries();
@@ -169,6 +181,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         circles: Vec::new(),
         polygons: Vec::new(),
         paths: Vec::new(),
+        texts: Vec::new(),
     };
     for object in construction.objects.iter().filter(|o| !o.hidden) {
         let style = || object.style.clone().unwrap_or_default();
@@ -232,18 +245,8 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
             }
             ObjectKind::Arc { .. } | ObjectKind::Sector { .. } | ObjectKind::Semicircle { .. } => {
                 if let Some((center, radius, start, sweep)) = arcs.get(&object.id) {
-                    let steps = 96;
-                    let mut run: Vec<Vec2> = (0..=steps)
-                        .map(|i| {
-                            let angle = start + sweep * f64::from(i) / f64::from(steps);
-                            *center + Vec2::new(angle.cos(), angle.sin()) * *radius
-                        })
-                        .collect();
                     let filled = matches!(object.kind, ObjectKind::Sector { .. });
-                    if filled {
-                        run.insert(0, *center);
-                        run.push(*center);
-                    }
+                    let run = arc_run((*center, *radius, *start, *sweep), filled);
                     scene.paths.push(ScenePath {
                         runs: vec![run],
                         filled,
@@ -255,26 +258,10 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
             | ObjectKind::Hyperbola { .. }
             | ObjectKind::Parabola { .. }
             | ObjectKind::Locus { .. }
-            | ObjectKind::Envelope { .. } => {
+            | ObjectKind::Envelope { .. }
+            | ObjectKind::Parametric { .. } => {
                 if let Some(run) = conics.get(&object.id) {
-                    // Open branches run off to infinity: keep what lies within a generous margin of the frame.
-                    let (w, h) = (max.x - min.x, max.y - min.y);
-                    let inside = |p: &Vec2| {
-                        p.x > min.x - w && p.x < max.x + w && p.y > min.y - h && p.y < max.y + h
-                    };
-                    let mut runs: Vec<Vec<Vec2>> = Vec::new();
-                    let mut open = false;
-                    for p in run {
-                        if inside(p) {
-                            if !open {
-                                runs.push(Vec::new());
-                                open = true;
-                            }
-                            runs.last_mut().expect("a run exists").push(*p);
-                        } else {
-                            open = false;
-                        }
-                    }
+                    let runs = runs_within(run, min, max);
                     if !runs.is_empty() {
                         scene.paths.push(ScenePath {
                             runs,
@@ -348,11 +335,50 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
             _ => {}
         }
     }
+    crate::export_marks::add_marks(construction, &mut scene);
     Ok(scene)
 }
 
+/// An arc as a polyline; a sector's also runs from and back to the centre.
+pub(crate) fn arc_run(arc: (Vec2, f64, f64, f64), sector: bool) -> Vec<Vec2> {
+    let (center, radius, start, sweep) = arc;
+    let steps = 96;
+    let mut run: Vec<Vec2> = (0..=steps)
+        .map(|i| {
+            let angle = start + sweep * f64::from(i) / f64::from(steps);
+            center + Vec2::new(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    if sector {
+        run.insert(0, center);
+        run.push(center);
+    }
+    run
+}
+
+/// Open branches run off to infinity: keeps what lies within a generous margin of the frame.
+pub(crate) fn runs_within(run: &[Vec2], min: Vec2, max: Vec2) -> Vec<Vec<Vec2>> {
+    let (w, h) = (max.x - min.x, max.y - min.y);
+    let inside =
+        |p: &Vec2| p.x > min.x - w && p.x < max.x + w && p.y > min.y - h && p.y < max.y + h;
+    let mut runs: Vec<Vec<Vec2>> = Vec::new();
+    let mut open = false;
+    for p in run {
+        if inside(p) {
+            if !open {
+                runs.push(Vec::new());
+                open = true;
+            }
+            runs.last_mut().expect("a run exists").push(*p);
+        } else {
+            open = false;
+        }
+    }
+    runs
+}
+
 /// Liang–Barsky: the parameter range of `origin + t * direction` (limited to `min..=max`) inside the rectangle.
-fn clip_parameters(
+pub(crate) fn clip_parameters(
     origin: Vec2,
     direction: Vec2,
     min: f64,
@@ -493,12 +519,23 @@ fn escape_xml(text: &str) -> String {
     out
 }
 
+/// Only the Euclidean plane has a coordinate grid and axes, on screen and on paper.
+fn options_for(construction: &Construction, options: &ExportOptions) -> ExportOptions {
+    let flat = construction.geometry.family == GeometryFamily::Euclidean;
+    ExportOptions {
+        grid: options.grid && flat,
+        axes: options.axes && flat,
+        ..*options
+    }
+}
+
 /// SVG, 1200 px wide, fully self-contained.
 pub fn to_svg(
     construction: &Construction,
     options: &ExportOptions,
 ) -> Result<String, GeometryError> {
     let scene = build_scene(construction)?;
+    let options = &options_for(construction, options);
     let colors = palette(options.theme);
     const WIDTH: f64 = 1200.0;
     let scale = WIDTH / scene.width();
@@ -645,6 +682,28 @@ pub fn to_svg(
             ));
         }
     }
+    for text in &scene.texts {
+        let (tx, ty) = (x(text.position.x), y(text.position.y));
+        let turn = if text.rotation == 0.0 {
+            String::new()
+        } else {
+            format!(
+                " transform=\"rotate({} {} {})\"",
+                num(-text.rotation.to_degrees()),
+                num(tx),
+                num(ty)
+            )
+        };
+        svg.push_str(&format!(
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"{}\" dominant-baseline=\"central\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"15\" fill=\"{}\" stroke=\"none\"{}>{}</text>\n",
+            num(tx),
+            num(ty),
+            if text.from_left { "start" } else { "middle" },
+            colors.text,
+            turn,
+            escape_xml(&text.text)
+        ));
+    }
     svg.push_str("</g>\n</svg>");
     Ok(svg)
 }
@@ -663,6 +722,11 @@ fn escape_latex(text: &str) -> String {
             '%' => out.push_str("\\%"),
             '^' => out.push_str("\\textasciicircum{}"),
             '~' => out.push_str("\\textasciitilde{}"),
+            '°' => out.push_str("$^\\circ$"),
+            '−' => out.push_str("$-$"),
+            '∞' => out.push_str("$\\infty$"),
+            'ℓ' => out.push_str("$\\ell$"),
+            'λ' => out.push_str("$\\lambda$"),
             c => out.push(c),
         }
     }
@@ -675,6 +739,7 @@ pub fn to_tikz(
     options: &ExportOptions,
 ) -> Result<String, GeometryError> {
     let scene = build_scene(construction)?;
+    let options = &options_for(construction, options);
     let unit = (12.0 / scene.width()).min(16.0 / scene.height());
     let pair = |p: Vec2| format!("({},{})", num(p.x), num(p.y));
     let universe = options.theme == Theme::Universe;
@@ -783,6 +848,15 @@ pub fn to_tikz(
         }
         out.push_str(";\n");
     }
+    for text in &scene.texts {
+        out.push_str(&format!(
+            "  \\node[{}rotate={}] at {} {{{}}};\n",
+            if text.from_left { "anchor=west, " } else { "" },
+            num(text.rotation.to_degrees()),
+            pair(text.position),
+            escape_latex(&text.text)
+        ));
+    }
     out.push_str("\\end{tikzpicture}\n");
     Ok(out)
 }
@@ -821,6 +895,24 @@ fn tikz_style(style: &Style) -> String {
         options.push(format!("draw opacity={}", num(opacity)));
     }
     options.join(",")
+}
+
+/// Writes out the few signs of measurements that the chosen font has no glyph for.
+fn pdf_writable(text: &str, font: Option<&crate::pdf_font::TrueType>) -> String {
+    let has = |c: char| match font {
+        Some(font) => font.glyph(c) != 0,
+        None => c.is_ascii() || ('\u{a0}'..='\u{ff}').contains(&c),
+    };
+    text.chars()
+        .map(|c| match c {
+            c if has(c) => c.to_string(),
+            '−' => "-".into(),
+            '∞' => "inf".into(),
+            'ℓ' => "l".into(),
+            'λ' => "cr".into(),
+            c => c.to_string(),
+        })
+        .collect()
 }
 
 fn pdf_text(text: &str) -> String {
@@ -863,6 +955,7 @@ fn build_pdf(
 ) -> Result<Vec<u8>, GeometryError> {
     let mut used: std::collections::BTreeMap<u16, i32> = std::collections::BTreeMap::new();
     let scene = build_scene(construction)?;
+    let options = &options_for(construction, options);
     let colors = palette(options.theme);
     let margin = 20.0;
     let scale = (480.0 / scene.width()).min(720.0 / scene.height());
@@ -1051,6 +1144,44 @@ fn build_pdf(
             ));
             c.push_str(&format!("{} rg\n", rgb(colors.ink)));
         }
+    }
+    const SIZE: f64 = 9.5;
+    for text in &scene.texts {
+        let written = pdf_writable(&text.text, font);
+        let (shown, width) = match font {
+            Some(font) => {
+                let mut hex = String::from("<");
+                let mut width = 0.0;
+                for ch in written.chars() {
+                    let glyph = font.glyph(ch);
+                    let advance = *used.entry(glyph).or_insert_with(|| font.width(glyph));
+                    width += f64::from(advance) / 1000.0 * SIZE;
+                    hex.push_str(&format!("{glyph:04X}"));
+                }
+                hex.push('>');
+                (hex, width)
+            }
+            // The built-in fonts carry no widths here; an average is enough to centre a short number.
+            None => (
+                format!("({})", pdf_text(&written)),
+                written.chars().count() as f64 * 0.53 * SIZE,
+            ),
+        };
+        let (sin, cos) = text.rotation.sin_cos();
+        let back = if text.from_left { 0.0 } else { width / 2.0 };
+        let down = SIZE * 0.35;
+        let (tx, ty) = (x(text.position.x), y(text.position.y));
+        c.push_str(&format!(
+            "BT /F1 {} Tf {} rg {} {} {} {} {} {} Tm {shown} Tj ET\n",
+            num(SIZE),
+            rgb(colors.text),
+            num(cos),
+            num(sin),
+            num(-sin),
+            num(cos),
+            num(tx - back * cos + down * sin),
+            num(ty - back * sin - down * cos),
+        ));
     }
     c.push_str("Q\n");
 

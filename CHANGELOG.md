@@ -6,6 +6,25 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- Hyperbolic tools: **horocycles** (about a point on the boundary), **hypercycles** (of a line, through a point) and the **angle of parallelism** of a point and a line.
+- Hyperbolic tools: **horocycles** (about a point on the boundary), **hypercycles** (of a line, through a point) and the **angle of parallelism** of a point and a line.
+- 3D: **points on objects** (the Point tool on a line, plane, sphere or circle; they stay on it and slide when dragged), **tangent lines** from a point to a sphere, and **arcs, sectors and semicircles**.
+- **Duplicate** (`Ctrl D`): copies the selection with what it is built from, a step to the side, as one undo step.
+- **Right-click menu** on objects and on the empty canvas, and a **command palette** (`Ctrl K`) listing every action and tool available now.
+- **Lock and hide drawing layers** (from the menu, or the Objects tab grouped by layer); objects on a locked layer cannot be moved or deleted, and hidden layers are left out of exports.
+- A **light theme** (menu or command palette), and drafts of documents too large for localStorage are kept in IndexedDB.
+- A pinned point shows a **pushpin**: it is pushed in when you pin the point, fades away, and comes back under the pointer; unpinning pulls it out.
+- **Ctrl A** selects everything on the canvas, in 3D too (Delete removes it in one undo step), also while a checkbox, slider or menu has the focus. Hidden and locked objects are left out of it in 2D. The hyperbolic 3D view no longer draws Euclidean coordinate axes.
+- Hyperbolic **conics** (ellipse, hyperbola, parabola, as loci of hyperbolic distance), **constraints** (fix, distance, perpendicular, equal length, point on a conic), and **3D** in the Poincaré ball: points, midpoints, segments, lines, rays, planes, polygons and spheres, with the flat 2D construction as its equatorial plane.
+- **Texts** (Text tool, edited in Properties, dragged like a point, following a point they are placed on by an import) and **parametric curves**, both in SVG, PDF, TikZ and PNG; read from and written to `.ggb`. A `.ggb` list is reported as a grouping rather than a failure.
+- **Record the presentation as a video** (Presentation panel → Record video): the timeline plays once, with the drawing and its captions, and is saved as WebM or MP4.
+- Interaction tests for the web app (`npm run test:ui`, also in CI).
+- Projective tools: **perspectivity** from a centre onto a line, the **involution** with a given centre and axis, and the meets of **two conics** (up to four points).
+- Spherical plane view: a **latitude and longitude grid** (the grid button), and turning the sphere to bring a point to the centre is now **animated**.
+- Euclidean tools: **inversion** of a point in a circle, the **centroid, circumcentre, incentre and orthocentre** of a triangle, and **pole and polar** for circles and conics (before, only in projective geometry).
+- `.ggb` export now writes translations, compass circles, fixed offsets, tangents at a point, inversions, triangle centres, polars and measurements, which it used to leave out; import reads them back, including `Translate` by a vector between two points.
+- Angle arcs and measurements (with their dimension lines) are now part of SVG, PDF, TikZ and PNG exports in every geometry; they were left out before.
+- SVG, PDF, TikZ and PNG export of hyperbolic, spherical and projective documents in the 2D view: geodesics, circles, polygons and sectors as they are drawn, with the disk rim, the equator or the line at infinity. As on screen there is no grid or axes. On the sphere, what lies more than 20 units out in the plane view falls outside the picture.
 - A documentation site at `/PnM/docs/` (docsify), published with the app; new Markdown files in `docs/` appear in its sidebar by themselves.
 - A search box in the Objects tab (shown from nine objects up): it matches names, descriptions, kinds and numbers, and opens the groups that hold a match.
 - A list of keyboard shortcuts, opened with `?` or from the menu.
@@ -13,6 +32,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Hyperbolic limiting parallels could swap their numbers when the reference line was moved across the centre of the disk, carrying whatever was built on one over to the other.
 - Several keys did not do what the toolbar said: `O` picked the Locus tool instead of toggling object snap, `=` picked the 3D plane tool instead of zooming in the 2D view, and `-` picked a parabola constraint instead of zooming out. Hints for keys that were taken by another tool (arc, sector, ellipse, parabola, five-point conic) are gone.
 - A draft edit made just before the page is hidden or closed is now saved, and a draft that cannot be written is reported instead of being dropped silently.
 

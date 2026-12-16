@@ -4,10 +4,18 @@
 
 pub mod conic;
 pub mod constraints;
+mod drawn;
+mod edit;
+pub mod euclid;
 pub mod export;
+mod export_curved;
+mod export_marks;
 pub mod expr;
 pub mod geometry;
+mod hconic;
 mod hconstruct;
+mod hsolid;
+pub use hsolid::boundary as hyperbolic_boundary;
 pub mod history;
 pub mod hyperbolic;
 pub mod measure;
@@ -153,6 +161,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_no_layer(layers: &u16) -> bool {
+    *layers == 0
+}
+
 fn is_zero(value: &u8) -> bool {
     *value == 0
 }
@@ -227,12 +239,25 @@ pub enum ObjectKind {
         b: ObjectId,
         c: ObjectId,
     },
-    /// Projective only: the polar line of `point` with respect to the conic (the tangent when the point is on it).
+    /// Euclidean only: the image of `point` under inversion in `circle`.
+    Inversion {
+        point: ObjectId,
+        circle: ObjectId,
+    },
+    /// Euclidean only: a classical centre of the triangle `abc`.
+    TriangleCentre {
+        a: ObjectId,
+        b: ObjectId,
+        c: ObjectId,
+        centre: euclid::CentreKind,
+    },
+    /// Projective and Euclidean: the polar line of `point` with respect to the conic (the tangent when
+    /// the point is on it). In the Euclidean plane the conic may be a circle.
     ConicPolar {
         point: ObjectId,
         conic: ObjectId,
     },
-    /// Projective only: the pole of the line with respect to the conic.
+    /// Projective and Euclidean: the pole of the line with respect to the conic.
     ConicPole {
         line: ObjectId,
         conic: ObjectId,
@@ -383,6 +408,29 @@ pub enum ObjectKind {
         circle: ObjectId,
         index: u8,
     },
+    /// Projective only: the image of `point` under the perspectivity from `center` onto `line`.
+    Perspectivity {
+        point: ObjectId,
+        center: ObjectId,
+        line: ObjectId,
+    },
+    /// Projective only: the image of `point` under the involution with this centre and axis.
+    Involution {
+        point: ObjectId,
+        center: ObjectId,
+        axis: ObjectId,
+    },
+    /// Hyperbolic only: the horocycle (a circle of infinite radius) about the ideal point `center`,
+    /// through `through`.
+    Horocycle {
+        center: ObjectId,
+        through: ObjectId,
+    },
+    /// Hyperbolic only: the hypercycle through `through`, the curve that keeps one distance from the line.
+    Hypercycle {
+        line: ObjectId,
+        through: ObjectId,
+    },
     /// Hyperbolic only: one of the two lines through `through` that approach the ends of the straight
     /// `reference` without meeting it (`index` 0 or 1).
     LimitingParallel {
@@ -422,6 +470,21 @@ pub enum ObjectKind {
         center: ObjectId,
         factor: f64,
     },
+    /// Euclidean only: words on the drawing, at `position` or that far from the point `anchor`.
+    Text {
+        content: String,
+        position: Vec2,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<ObjectId>,
+    },
+    /// Euclidean only: the curve `(x, y)` as `parameter` runs from `from` to `to`.
+    Parametric {
+        x: String,
+        y: String,
+        parameter: String,
+        from: f64,
+        to: f64,
+    },
     /// A measured length, area or slope of `targets`; its value is computed on demand.
     Measure {
         quantity: measure::Quantity,
@@ -443,7 +506,10 @@ impl ObjectKind {
             | Self::Pole { of }
             | Self::Polar { of }
             | Self::PointAtInfinity { of } => vec![*of],
-            Self::HarmonicConjugate { a, b, c } => vec![*a, *b, *c],
+            Self::HarmonicConjugate { a, b, c } | Self::TriangleCentre { a, b, c, .. } => {
+                vec![*a, *b, *c]
+            }
+            Self::Inversion { point, circle } => vec![*point, *circle],
             Self::ConicPolar {
                 point: first,
                 conic: second,
@@ -474,7 +540,8 @@ impl ObjectKind {
                 vec![*center, *start, *end]
             }
             Self::Semicircle { a, b } => vec![*a, *b],
-            Self::Function { .. } | Self::Implicit { .. } => Vec::new(),
+            Self::Function { .. } | Self::Implicit { .. } | Self::Parametric { .. } => Vec::new(),
+            Self::Text { anchor, .. } => anchor.iter().copied().collect(),
             Self::Ellipse { f1, f2, through } | Self::Hyperbola { f1, f2, through } => {
                 vec![*f1, *f2, *through]
             }
@@ -489,6 +556,18 @@ impl ObjectKind {
                 through, reference, ..
             } => vec![*through, *reference],
             Self::CommonPerpendicular { first, second } => vec![*first, *second],
+            Self::Horocycle { center, through } => vec![*center, *through],
+            Self::Perspectivity {
+                point,
+                center,
+                line,
+            } => vec![*point, *center, *line],
+            Self::Involution {
+                point,
+                center,
+                axis,
+            } => vec![*point, *center, *axis],
+            Self::Hypercycle { line, through } => vec![*line, *through],
             Self::Reflect { point, mirror } => vec![*point, *mirror],
             Self::Rotate { point, center, .. } | Self::Dilate { point, center, .. } => {
                 vec![*point, *center]
@@ -500,7 +579,12 @@ impl ObjectKind {
 
     /// True for lines, segments, rays, derived lines and circles.
     pub fn is_curve(&self) -> bool {
-        self.is_straight() || self.is_circle() || self.is_conic()
+        self.is_straight() || self.is_circle() || self.is_conic() || self.is_cycle()
+    }
+
+    /// True for horocycles and hypercycles, the curves of the hyperbolic plane that are neither.
+    pub fn is_cycle(&self) -> bool {
+        matches!(self, Self::Horocycle { .. } | Self::Hypercycle { .. })
     }
 
     /// True for objects with a direction: lines, segments, rays and derived lines.
@@ -559,6 +643,10 @@ impl ObjectKind {
                 | Self::HarmonicConjugate { .. }
                 | Self::ProjectiveImage { .. }
                 | Self::ConicPole { .. }
+                | Self::Inversion { .. }
+                | Self::TriangleCentre { .. }
+                | Self::Perspectivity { .. }
+                | Self::Involution { .. }
                 | Self::Offset { .. }
                 | Self::Intersection { .. }
                 | Self::Reflect { .. }
@@ -875,6 +963,12 @@ pub struct Construction {
     /// Geometry family and model; absent means Euclidean.
     #[serde(default, skip_serializing_if = "geometry::GeometryConfig::is_default")]
     pub geometry: geometry::GeometryConfig,
+    /// Drawing layers that are not shown, one bit per layer.
+    #[serde(default, skip_serializing_if = "is_no_layer")]
+    pub hidden_layers: u16,
+    /// Drawing layers whose objects cannot be moved or deleted, one bit per layer.
+    #[serde(default, skip_serializing_if = "is_no_layer")]
+    pub locked_layers: u16,
 }
 
 fn one_u32() -> u32 {
@@ -901,6 +995,8 @@ pub enum GeometryError {
     ExpectedStraight(ObjectId),
     /// A derived or referenced point has no position with the current inputs.
     UndefinedPoint(ObjectId),
+    /// On a locked layer.
+    Locked,
     NoIntersection,
     InvalidIntersectionIndex,
     IdenticalPoints,
@@ -928,8 +1024,9 @@ impl fmt::Display for GeometryError {
                 write!(f, "object {id} is not a line, segment or ray")
             }
             Self::UndefinedPoint(id) => write!(f, "point {id} is currently undefined"),
+            Self::Locked => write!(f, "it is on a locked layer: unlock the layer first"),
             Self::NoIntersection => write!(f, "these objects do not intersect"),
-            Self::InvalidIntersectionIndex => write!(f, "intersection index must be 0 or 1"),
+            Self::InvalidIntersectionIndex => write!(f, "there is no such intersection"),
             Self::IdenticalPoints => write!(f, "choose two different points"),
             Self::DegenerateDefinition => {
                 write!(
@@ -962,6 +1059,8 @@ impl Construction {
             solids: Vec::new(),
             next_solid_id: 1,
             geometry: geometry::GeometryConfig::default(),
+            hidden_layers: 0,
+            locked_layers: 0,
         }
     }
 
@@ -1176,6 +1275,48 @@ impl Construction {
             self.curve(mirror, &self.positions())?;
         }
         self.push_derived_point(ObjectKind::Reflect { point, mirror })
+    }
+
+    /// The image of `point` under inversion in `circle` (Euclidean plane).
+    pub fn add_inversion(
+        &mut self,
+        point: ObjectId,
+        circle: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.require_plane()?;
+        self.defined_point(point)?;
+        match self.get(circle) {
+            Some(object) if object.kind.is_circle() => {}
+            Some(_) => return Err(GeometryError::ExpectedCurve(circle)),
+            None => return Err(GeometryError::UnknownObject(circle)),
+        }
+        self.push_derived_point(ObjectKind::Inversion { point, circle })
+    }
+
+    /// The centroid, circumcentre, incentre or orthocentre of the triangle `abc` (Euclidean plane).
+    pub fn add_triangle_centre(
+        &mut self,
+        a: ObjectId,
+        b: ObjectId,
+        c: ObjectId,
+        centre: euclid::CentreKind,
+    ) -> Result<ObjectId, GeometryError> {
+        self.require_plane()?;
+        for id in [a, b, c] {
+            self.defined_point(id)?;
+        }
+        ensure_distinct(&[a, b, c])?;
+        self.push_derived_point(ObjectKind::TriangleCentre { a, b, c, centre })
+    }
+
+    fn require_plane(&self) -> Result<(), GeometryError> {
+        if self.geometry.family == geometry::GeometryFamily::Euclidean {
+            Ok(())
+        } else {
+            Err(GeometryError::InvalidProject(
+                "this construction belongs to the Euclidean plane".into(),
+            ))
+        }
     }
 
     /// Point rotated anticlockwise by `degrees` about `center`.
@@ -1452,17 +1593,21 @@ impl Construction {
         if f1 == through || f2 == through || (hyperbola && f1 == f2) {
             return Err(GeometryError::IdenticalPoints);
         }
+        let kind = if hyperbola {
+            ObjectKind::Hyperbola { f1, f2, through }
+        } else {
+            ObjectKind::Ellipse { f1, f2, through }
+        };
+        if self.is_hyperbolic() {
+            return self.push_conic(kind);
+        }
         let shape = if hyperbola {
             conic::Conic::hyperbola(p1, p2, pt)
         } else {
             conic::Conic::ellipse(p1, p2, pt)
         };
         shape.ok_or(GeometryError::DegenerateDefinition)?;
-        self.push_object(if hyperbola {
-            ObjectKind::Hyperbola { f1, f2, through }
-        } else {
-            ObjectKind::Ellipse { f1, f2, through }
-        })
+        self.push_object(kind)
     }
 
     /// The conic through five points.
@@ -1657,6 +1802,10 @@ impl Construction {
             return self.projective_conics();
         }
         let mut traces = self.trace_geometries();
+        if self.is_hyperbolic() {
+            traces.extend(self.hyperbolic_conics());
+            return traces;
+        }
         let positions = self.positions();
         let index: HashMap<ObjectId, &GeometryObject> = self
             .objects
@@ -1670,6 +1819,7 @@ impl Construction {
                 _ => None,
             })
             .chain(std::mem::take(&mut traces))
+            .chain(self.parametric_runs())
             .collect()
     }
 
@@ -2063,6 +2213,55 @@ impl Construction {
         }
     }
 
+    /// Hyperbolic only: the horocycle about the ideal point `center` through `through`.
+    pub fn add_horocycle(
+        &mut self,
+        center: ObjectId,
+        through: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.require_disk("horocycles")?;
+        self.defined_point(center)?;
+        self.defined_point(through)?;
+        self.push_cycle(ObjectKind::Horocycle { center, through })
+    }
+
+    /// Hyperbolic only: the hypercycle of `line` through `through`.
+    pub fn add_hypercycle(
+        &mut self,
+        line: ObjectId,
+        through: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.require_disk("hypercycles")?;
+        self.defined_point(through)?;
+        match self.get(line) {
+            Some(object) if object.kind.is_straight() => {}
+            Some(_) => return Err(GeometryError::ExpectedStraight(line)),
+            None => return Err(GeometryError::UnknownObject(line)),
+        }
+        self.push_cycle(ObjectKind::Hypercycle { line, through })
+    }
+
+    fn require_disk(&self, what: &str) -> Result<(), GeometryError> {
+        if self.is_hyperbolic() {
+            Ok(())
+        } else {
+            Err(GeometryError::InvalidProject(format!(
+                "{what} exist only in hyperbolic geometry"
+            )))
+        }
+    }
+
+    fn push_cycle(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
+        let id = self.push_object(kind)?;
+        if self.hyperbolic_object_defined(id) {
+            Ok(id)
+        } else {
+            self.objects.pop();
+            self.next_id -= 1;
+            Err(GeometryError::DegenerateDefinition)
+        }
+    }
+
     /// Hyperbolic only: the common perpendicular of two lines that neither meet nor share an end at infinity.
     pub fn add_common_perpendicular(
         &mut self,
@@ -2223,8 +2422,12 @@ impl Construction {
             // Two different lines meet in exactly one point, which may be at infinity; a line and a
             // conic meet in up to two points of the chart.
             let kinds = [first, second].map(|id| self.get(id).map(|o| o.kind.is_conic()));
-            let conic = kinds.contains(&Some(true));
-            if index > u8::from(conic) {
+            let most = match kinds {
+                [Some(true), Some(true)] => 3,
+                [Some(true), _] | [_, Some(true)] => 1,
+                _ => 0,
+            };
+            if index > most {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
             for id in [first, second] {
@@ -2232,11 +2435,6 @@ impl Construction {
                 if !(kind.is_straight() || kind.is_conic()) {
                     return Err(GeometryError::ExpectedCurve(id));
                 }
-            }
-            if kinds == [Some(true), Some(true)] {
-                return Err(GeometryError::InvalidProject(
-                    "two conics are not intersected in projective geometry".into(),
-                ));
             }
             if first == second || !self.projective_curves_meet(first, second, index) {
                 return Err(GeometryError::NoIntersection);
@@ -2316,6 +2514,9 @@ impl Construction {
     }
 
     pub fn move_point(&mut self, id: ObjectId, position: Vec2) -> Result<(), GeometryError> {
+        if self.is_locked(id) {
+            return Err(GeometryError::Locked);
+        }
         let Some(position) = self
             .admit_position(position)
             .filter(|_| position.is_valid())
@@ -2330,6 +2531,22 @@ impl Construction {
             .ok_or(GeometryError::UnknownObject(id))?;
         let new_kind = match kind {
             ObjectKind::Point { .. } => ObjectKind::Point { position },
+            // A text on a point keeps following it, from where it was put.
+            ObjectKind::Text {
+                content, anchor, ..
+            } => {
+                let base = match anchor {
+                    Some(point) => self
+                        .point_position(point)
+                        .ok_or(GeometryError::UndefinedPoint(point))?,
+                    None => Vec2::new(0.0, 0.0),
+                };
+                ObjectKind::Text {
+                    content,
+                    position: position - base,
+                    anchor,
+                }
+            }
             ObjectKind::PointOn { curve, .. } => {
                 // A point on an object slides along it: the target is projected onto the curve.
                 let parameter = if self.is_curved() {
@@ -2609,6 +2826,34 @@ impl Construction {
                         None => None,
                     }
                 }
+                ObjectKind::Inversion { point, circle } => {
+                    match (positions.get(point), curve_of(&index, *circle, &positions)) {
+                        (Some(p), Some(Curve::Circle { center, radius })) => {
+                            euclid::invert(*p, center, radius)
+                        }
+                        _ => None,
+                    }
+                }
+                ObjectKind::TriangleCentre { a, b, c, centre } => {
+                    match (positions.get(a), positions.get(b), positions.get(c)) {
+                        (Some(a), Some(b), Some(c)) => euclid::centre(*centre, *a, *b, *c),
+                        _ => None,
+                    }
+                }
+                ObjectKind::ConicPole { line, conic } => {
+                    match (
+                        curve_of(&index, *line, &positions),
+                        curve_of(&index, *conic, &positions),
+                    ) {
+                        (
+                            Some(Curve::Straight {
+                                origin, direction, ..
+                            }),
+                            Some(curve),
+                        ) => Frame::of(curve).and_then(|f| f.pole(origin, direction)),
+                        _ => None,
+                    }
+                }
                 ObjectKind::Reflect { point, mirror } => {
                     match (positions.get(point), curve_of(&index, *mirror, &positions)) {
                         (
@@ -2780,9 +3025,20 @@ impl Construction {
                         | ObjectKind::LimitingParallel { .. }
                         | ObjectKind::Reflect { .. },
                         1,
-                    ) if !kind.is_straight() => {
+                    )
+                    | (ObjectKind::Hypercycle { .. }, 0)
+                        if !kind.is_straight() =>
+                    {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
+                    (ObjectKind::Hypercycle { .. } | ObjectKind::Horocycle { .. }, i)
+                        if !kind.is_point()
+                            && !(i == 0
+                                && matches!(object.kind, ObjectKind::Hypercycle { .. })) =>
+                    {
+                        return Err(GeometryError::ExpectedPoint(dependency));
+                    }
+                    (ObjectKind::Hypercycle { .. } | ObjectKind::Horocycle { .. }, _) => {}
                     (
                         ObjectKind::Intersection { .. }
                         | ObjectKind::Perpendicular { .. }
@@ -2800,7 +3056,11 @@ impl Construction {
                     }
                     (ObjectKind::Pole { .. }, _) => {}
                     (ObjectKind::ConicPolar { .. }, 1) | (ObjectKind::ConicPole { .. }, 1)
-                        if !matches!(kind, ObjectKind::ConicFive { .. }) =>
+                        if if self.is_projective() {
+                            !matches!(kind, ObjectKind::ConicFive { .. })
+                        } else {
+                            !(kind.is_conic() || kind.is_circle())
+                        } =>
                     {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
@@ -2808,6 +3068,16 @@ impl Construction {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::ConicPolar { .. } | ObjectKind::ConicPole { .. }, _) => {}
+                    (ObjectKind::Inversion { .. }, 1) if !kind.is_circle() => {
+                        return Err(GeometryError::ExpectedCurve(dependency));
+                    }
+                    (ObjectKind::Inversion { .. }, _) => {}
+                    (ObjectKind::Perspectivity { .. } | ObjectKind::Involution { .. }, 2)
+                        if !kind.is_straight() =>
+                    {
+                        return Err(GeometryError::ExpectedStraight(dependency));
+                    }
+                    (ObjectKind::Perspectivity { .. } | ObjectKind::Involution { .. }, 2) => {}
                     (ObjectKind::PointAtInfinity { .. }, _) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
@@ -2915,6 +3185,21 @@ impl Construction {
                     let (scope, _) = self.expr_context(Some(object.id));
                     expr::Expr::parse_in(expression, &scope)?;
                 }
+                ObjectKind::Parametric { .. } => {
+                    self.check_parametric(&object.kind, Some(object.id))?;
+                }
+                ObjectKind::Text {
+                    content, position, ..
+                } => {
+                    if content.trim().is_empty()
+                        || content.chars().count() > drawn::MAX_TEXT_CHARS
+                        || !position.is_valid()
+                    {
+                        return Err(GeometryError::InvalidProject(
+                            "a text is empty, too long or out of range".into(),
+                        ));
+                    }
+                }
                 ObjectKind::Implicit { expression } => {
                     let (scope, _) = self.expr_context(Some(object.id));
                     expr::Expr::parse_equation(expression, &scope)?;
@@ -2972,11 +3257,18 @@ impl Construction {
                         ));
                     }
                 }
+                ObjectKind::Inversion { .. } | ObjectKind::TriangleCentre { .. } => {
+                    self.require_plane()?;
+                }
+                ObjectKind::ConicPolar { .. } | ObjectKind::ConicPole { .. }
+                    if self.geometry.family == geometry::GeometryFamily::Euclidean => {}
                 ObjectKind::PointAtInfinity { .. }
                 | ObjectKind::HarmonicConjugate { .. }
                 | ObjectKind::ConicPolar { .. }
                 | ObjectKind::ConicPole { .. }
-                | ObjectKind::ProjectiveImage { .. } => {
+                | ObjectKind::ProjectiveImage { .. }
+                | ObjectKind::Perspectivity { .. }
+                | ObjectKind::Involution { .. } => {
                     if !self.is_projective() {
                         return Err(GeometryError::InvalidProject(
                             "points at infinity, harmonic conjugates and projective images exist only in projective geometry".into(),
@@ -3013,6 +3305,9 @@ impl Construction {
                             "limiting parallels exist only in hyperbolic geometry".into(),
                         ));
                     }
+                }
+                ObjectKind::Horocycle { .. } | ObjectKind::Hypercycle { .. } => {
+                    self.require_disk("horocycles and hypercycles")?;
                 }
                 ObjectKind::CircleRadius { radius, .. } => {
                     if !radius.is_finite() || *radius <= 0.0 || *radius > MAX_ABS_COORDINATE {
@@ -3432,6 +3727,59 @@ fn circumcircle(a: Vec2, b: Vec2, c: Vec2) -> Option<(Vec2, f64)> {
     (center.is_valid() && radius.is_finite() && radius > 0.0).then_some((center, radius))
 }
 
+/// A circle or conic in its own frame, where pole and polar are read off its matrix.
+struct Frame {
+    matrix: euclid::Quadric,
+    shape: Curve,
+}
+
+impl Frame {
+    fn of(curve: Curve) -> Option<Self> {
+        let matrix = match &curve {
+            Curve::Circle { radius, .. } => euclid::circle_quadric(*radius),
+            Curve::Conic(c) => c.quadric(),
+            Curve::Straight { .. } => return None,
+        };
+        Some(Self {
+            matrix,
+            shape: curve,
+        })
+    }
+
+    fn local(&self, p: Vec2) -> Vec2 {
+        match &self.shape {
+            Curve::Circle { center, .. } => p - *center,
+            Curve::Conic(c) => c.local(p),
+            Curve::Straight { .. } => p,
+        }
+    }
+
+    fn world(&self, p: Vec2) -> Vec2 {
+        match &self.shape {
+            Curve::Circle { center, .. } => p + *center,
+            Curve::Conic(c) => c.world(p),
+            Curve::Straight { .. } => p,
+        }
+    }
+
+    fn polar(&self, point: Vec2) -> Option<Curve> {
+        let (origin, direction) = euclid::polar(&self.matrix, self.local(point))?;
+        let start = self.world(origin);
+        Some(Curve::Straight {
+            origin: start,
+            direction: self.world(origin + direction) - start,
+            min: f64::NEG_INFINITY,
+            max: f64::INFINITY,
+        })
+    }
+
+    fn pole(&self, origin: Vec2, direction: Vec2) -> Option<Vec2> {
+        let start = self.local(origin);
+        let along = self.local(origin + direction) - start;
+        euclid::pole(&self.matrix, start, along).map(|p| self.world(p))
+    }
+}
+
 fn curve_of(
     index: &HashMap<ObjectId, &GeometryObject>,
     id: ObjectId,
@@ -3502,6 +3850,9 @@ fn curve_of(
         }
         ObjectKind::ConicMatrix { coefficients } => {
             conic::Conic::from_coefficients(*coefficients).map(Curve::Conic)
+        }
+        ObjectKind::ConicPolar { point, conic } => {
+            Frame::of(curve_of(index, *conic, positions)?)?.polar(*positions.get(point)?)
         }
         ObjectKind::TangentAt { point } => {
             let (origin, direction) = tangent_at(index, *point, positions)?;

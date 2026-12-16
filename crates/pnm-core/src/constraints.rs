@@ -14,6 +14,8 @@
 //! Degrees of freedom count every coordinate of the constrained points, including rigid motion
 //! of the whole figure, so a single distance between two points reports 3 remaining.
 
+use crate::geometry::GeometryFamily;
+use crate::hyperbolic::DiskPoint;
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -150,7 +152,30 @@ impl Constraint {
         }
     }
 
+    /// Whether the constraint means something in `family`. The hyperbolic plane has no horizontal or
+    /// vertical direction, no single parallel and no Euclidean conic through five points; the sphere and
+    /// the projective plane have no solver.
+    pub(crate) fn applies_in(&self, family: GeometryFamily) -> bool {
+        match family {
+            GeometryFamily::Euclidean => true,
+            GeometryFamily::Hyperbolic => !matches!(
+                self,
+                Self::Horizontal { .. }
+                    | Self::Vertical { .. }
+                    | Self::Parallel { .. }
+                    | Self::OnConic5 { .. }
+            ),
+            GeometryFamily::Spherical | GeometryFamily::Projective => false,
+        }
+    }
+
     pub fn validate(&self, construction: &Construction) -> Result<(), GeometryError> {
+        if !self.applies_in(construction.geometry.family) {
+            return Err(GeometryError::InvalidProject(format!(
+                "this constraint does not apply in this geometry: {}",
+                self.describe()
+            )));
+        }
         for id in self.points() {
             match construction.get(id).map(|o| &o.kind) {
                 Some(kind) if kind.is_point() => {}
@@ -197,6 +222,55 @@ impl Constraint {
                 "invalid constraint arguments".into(),
             ))
         }
+    }
+
+    /// The residuals in the Poincaré disk, with hyperbolic lengths, angles and loci. A position outside
+    /// the disk is as wrong as can be, so the solver turns back from it.
+    fn hyperbolic_residuals(&self, at: &dyn Fn(ObjectId) -> Vec2, out: &mut Vec<f64>) {
+        if let Self::Fixed { .. } = self {
+            self.residuals(at, out);
+            return;
+        }
+        let points: Option<Vec<DiskPoint>> = self
+            .points()
+            .into_iter()
+            .map(|id| DiskPoint::new(at(id)).ok())
+            .collect();
+        let Some(p) = points else {
+            out.push(1e6);
+            return;
+        };
+        let d = |i: usize, j: usize| p[i].distance(p[j]);
+        let value = match self {
+            Self::Distance { value, .. } => d(0, 1) - value,
+            Self::EqualLength { .. } => d(0, 1) - d(2, 3),
+            // Lines are perpendicular when the normals of their planes in the hyperboloid model are.
+            Self::Perpendicular { .. } => {
+                let (m, n) = (line_normal(p[0], p[1]), line_normal(p[2], p[3]));
+                lorentz(m, n)
+                    / (lorentz(m, m).abs() * lorentz(n, n).abs())
+                        .sqrt()
+                        .max(1e-12)
+            }
+            // The points are listed as point, focus, focus, through.
+            Self::OnEllipse { .. } => d(0, 1) + d(0, 2) - d(3, 1) - d(3, 2),
+            Self::OnHyperbola { .. } => (d(0, 1) - d(0, 2)).abs() - (d(3, 1) - d(3, 2)).abs(),
+            // Point, focus and the two points of the directrix.
+            Self::OnParabola { .. } => {
+                let n = line_normal(p[2], p[3]);
+                let to_line = (lorentz(hyperboloid(p[0]), n)
+                    / lorentz(n, n).abs().sqrt().max(1e-12))
+                .abs()
+                .asinh();
+                d(0, 1) - to_line
+            }
+            Self::Fixed { .. }
+            | Self::Horizontal { .. }
+            | Self::Vertical { .. }
+            | Self::Parallel { .. }
+            | Self::OnConic5 { .. } => 1e6,
+        };
+        out.push(value);
     }
 
     /// Residuals (all zero when satisfied) for the given point positions.
@@ -256,6 +330,28 @@ impl Constraint {
             }
         }
     }
+}
+
+/// A disk point on the hyperboloid `t² − x² − y² = 1`.
+fn hyperboloid(p: DiskPoint) -> [f64; 3] {
+    let u = p.position();
+    let square = u.x * u.x + u.y * u.y;
+    let gap = 1.0 - square;
+    [2.0 * u.x / gap, 2.0 * u.y / gap, (1.0 + square) / gap]
+}
+
+fn lorentz(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] - a[2] * b[2]
+}
+
+/// The normal of the plane through the origin that cuts the line `ab` out of the hyperboloid.
+fn line_normal(a: DiskPoint, b: DiskPoint) -> [f64; 3] {
+    let (a, b) = (hyperboloid(a), hyperboloid(b));
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        -(a[0] * b[1] - a[1] * b[0]),
+    ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -363,6 +459,14 @@ pub fn solve(construction: &mut Construction) -> SolveReport {
         out
     };
     let constraints = construction.constraints.clone();
+    let hyperbolic = construction.is_hyperbolic();
+    let residuals = |constraint: &Constraint, at: &dyn Fn(ObjectId) -> Vec2, out: &mut Vec<f64>| {
+        if hyperbolic {
+            constraint.hyperbolic_residuals(at, out);
+        } else {
+            constraint.residuals(at, out);
+        }
+    };
     let n = ids.len() * 2;
 
     let evaluate = |x: &[f64]| -> Vec<f64> {
@@ -370,7 +474,7 @@ pub fn solve(construction: &mut Construction) -> SolveReport {
         let at = |id: ObjectId| map[&id];
         let mut out = Vec::new();
         for constraint in &constraints {
-            constraint.residuals(&at, &mut out);
+            residuals(constraint, &at, &mut out);
         }
         out
     };
@@ -445,7 +549,7 @@ pub fn solve(construction: &mut Construction) -> SolveReport {
             let mut local = Vec::new();
             let map = lookup(&x);
             let at = |id: ObjectId| map[&id];
-            constraint.residuals(&at, &mut local);
+            residuals(constraint, &at, &mut local);
             if local.iter().any(|v| v.abs() > SOLVE_TOLERANCE) {
                 bad.push(i);
             }
@@ -819,5 +923,64 @@ mod tests {
                 through: t
             })
             .is_err());
+    }
+
+    #[test]
+    fn hyperbolic_constraints_use_hyperbolic_lengths_and_angles() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(0.1, 0.05)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.1)).unwrap();
+        let d = c.add_point(Vec2::new(0.2, 0.45)).unwrap();
+        for constraint in [
+            Constraint::Fixed {
+                point: a,
+                x: 0.1,
+                y: 0.05,
+            },
+            Constraint::Distance { a, b, value: 1.2 },
+            Constraint::EqualLength { a, b, c: a, d },
+            Constraint::Perpendicular { a, b, c: a, d },
+        ] {
+            let report = c.add_constraint(constraint).unwrap();
+            assert_ne!(report.status, SolveStatus::Inconsistent, "{report:?}");
+        }
+        let at = |c: &Construction, id| DiskPoint::new(c.positions()[&id]).unwrap();
+        let (pa, pb, pd) = (at(&c, a), at(&c, b), at(&c, d));
+        assert!((pa.distance(pb) - 1.2).abs() < 1e-6);
+        assert!((pa.distance(pd) - 1.2).abs() < 1e-6);
+        assert!((pa.angle(pb, pd).unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!(c.add_constraint(Constraint::Horizontal { a, b }).is_err());
+        let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(back.constraints.len(), 4);
+    }
+
+    #[test]
+    fn hyperbolic_points_can_be_forced_onto_loci() {
+        let mut c = Construction::new_hyperbolic();
+        let ids: Vec<ObjectId> = [(-0.4, 0.0), (0.4, 0.0), (0.0, 0.5), (0.3, -0.2)]
+            .iter()
+            .map(|(x, y)| c.add_point(Vec2::new(*x, *y)).unwrap())
+            .collect();
+        let (f1, f2, through, point) = (ids[0], ids[1], ids[2], ids[3]);
+        for (id, p) in [(f1, (-0.4, 0.0)), (f2, (0.4, 0.0)), (through, (0.0, 0.5))] {
+            c.add_constraint(Constraint::Fixed {
+                point: id,
+                x: p.0,
+                y: p.1,
+            })
+            .unwrap();
+        }
+        let report = c
+            .add_constraint(Constraint::OnEllipse {
+                point,
+                f1,
+                f2,
+                through,
+            })
+            .unwrap();
+        assert_ne!(report.status, SolveStatus::Inconsistent, "{report:?}");
+        let at = |id| DiskPoint::new(c.positions()[&id]).unwrap();
+        let sum = |p: DiskPoint| p.distance(at(f1)) + p.distance(at(f2));
+        assert!((sum(at(point)) - sum(at(through))).abs() < 1e-6);
     }
 }

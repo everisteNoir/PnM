@@ -270,7 +270,7 @@ impl Conic {
         }
     }
 
-    fn world(&self, l: Vec2) -> Vec2 {
+    pub(crate) fn world(&self, l: Vec2) -> Vec2 {
         match self.kind {
             ConicKind::Parabola => self.center + self.v() * l.x + self.u * l.y,
             _ => self.center + self.u * l.x + self.v() * l.y,
@@ -278,6 +278,12 @@ impl Conic {
     }
 
     /// `(cxx, cyy, cy, k)` of the implicit form `cxx·x² + cyy·y² + cy·y + k = 0`.
+    /// The equation in the conic's own frame (the one of [`Self::local`]) as a symmetric matrix.
+    pub(crate) fn quadric(&self) -> [[f64; 3]; 3] {
+        let (cxx, cyy, cy, k) = self.implicit();
+        [[cxx, 0.0, 0.0], [0.0, cyy, cy / 2.0], [0.0, cy / 2.0, k]]
+    }
+
     fn implicit(&self) -> (f64, f64, f64, f64) {
         match self.kind {
             ConicKind::Ellipse => (1.0 / (self.a * self.a), 1.0 / (self.b * self.b), 0.0, -1.0),

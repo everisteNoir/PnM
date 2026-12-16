@@ -20,6 +20,13 @@ enum Operation {
         object: GeometryObject,
         next_id_before: u32,
     },
+    /// Copies made together, with the constraint lists from before and after.
+    AddMany {
+        added: Vec<GeometryObject>,
+        next_id_before: u32,
+        constraints_before: Vec<Constraint>,
+        constraints_after: Vec<Constraint>,
+    },
     /// Removed objects with their original positions, ascending by index.
     Remove {
         removed: Vec<(usize, GeometryObject)>,
@@ -48,6 +55,7 @@ impl Operation {
     fn cost(&self) -> usize {
         match self {
             Self::Remove { removed, .. } => removed.len(),
+            Self::AddMany { added, .. } => added.len(),
             _ => 1,
         }
     }
@@ -113,6 +121,27 @@ impl History {
         Ok(id)
     }
 
+    /// Copies objects (see [`Construction::duplicate`]) as one undoable step; returns the copies.
+    pub fn record_duplicate(
+        &mut self,
+        construction: &mut Construction,
+        ids: &[ObjectId],
+        offset: Vec2,
+    ) -> Result<Vec<ObjectId>, GeometryError> {
+        let next_id_before = construction.next_id;
+        let constraints_before = construction.constraints.clone();
+        let made = construction.duplicate(ids, offset)?;
+        if !made.objects.is_empty() {
+            self.push(Operation::AddMany {
+                added: made.objects,
+                next_id_before,
+                constraints_before,
+                constraints_after: construction.constraints.clone(),
+            });
+        }
+        Ok(made.copies)
+    }
+
     /// Removes an object and its dependants as one undoable step.
     pub fn record_remove(
         &mut self,
@@ -136,6 +165,9 @@ impl History {
         let mut doomed: BTreeSet<ObjectId> = ids.iter().copied().collect();
         for id in ids {
             doomed.extend(graph.descendants(*id));
+        }
+        if doomed.iter().any(|id| construction.is_locked(*id)) {
+            return Err(GeometryError::Locked);
         }
         let removed: Vec<(usize, GeometryObject)> = construction
             .objects
@@ -238,6 +270,10 @@ impl History {
     ) -> Result<(), GeometryError> {
         let from = match construction.get(id).map(|object| &object.kind) {
             Some(ObjectKind::Point { position }) => *position,
+            Some(ObjectKind::Text { .. }) => *construction
+                .text_positions()
+                .get(&id)
+                .ok_or(GeometryError::UndefinedPoint(id))?,
             // A point on an object is restored by position: projecting it again gives its parameter.
             Some(ObjectKind::PointOn { .. }) => construction
                 .point_position(id)
@@ -278,6 +314,17 @@ impl History {
                 construction.objects.retain(|other| other.id != object.id);
                 construction.next_id = *next_id_before;
             }
+            Operation::AddMany {
+                added,
+                next_id_before,
+                constraints_before,
+                ..
+            } => {
+                let gone: BTreeSet<ObjectId> = added.iter().map(|o| o.id).collect();
+                construction.objects.retain(|o| !gone.contains(&o.id));
+                construction.next_id = *next_id_before;
+                construction.constraints = constraints_before.clone();
+            }
             Operation::Remove {
                 removed,
                 constraints,
@@ -313,6 +360,17 @@ impl History {
             Operation::Add { object, .. } => {
                 construction.objects.push(object.clone());
                 construction.next_id = object.id.0 + 1;
+            }
+            Operation::AddMany {
+                added,
+                constraints_after,
+                ..
+            } => {
+                construction.objects.extend(added.iter().cloned());
+                if let Some(last) = added.last() {
+                    construction.next_id = last.id.0 + 1;
+                }
+                construction.constraints = constraints_after.clone();
             }
             Operation::Remove { removed, .. } => {
                 let doomed: BTreeSet<ObjectId> =

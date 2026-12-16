@@ -32,6 +32,8 @@ pub enum Quantity {
     Slope,
     /// Projective only: the cross-ratio `(A, B; C, D)` of four collinear points.
     CrossRatio,
+    /// Hyperbolic only: the angle of parallelism of a point and a line, in degrees.
+    ParallelAngle,
 }
 
 impl Quantity {
@@ -45,6 +47,7 @@ impl Quantity {
             Self::Radius => "r",
             Self::Slope => "m",
             Self::CrossRatio => "λ",
+            Self::ParallelAngle => "Π",
         }
     }
 
@@ -57,6 +60,7 @@ impl Quantity {
             "radius" => Self::Radius,
             "slope" => Self::Slope,
             "cross_ratio" => Self::CrossRatio,
+            "parallel_angle" => Self::ParallelAngle,
             _ => return None,
         })
     }
@@ -64,12 +68,14 @@ impl Quantity {
     /// Whether this quantity means something in a geometry family.
     pub fn supported_in(self, family: GeometryFamily) -> bool {
         match family {
-            GeometryFamily::Euclidean => self != Self::CrossRatio,
+            GeometryFamily::Euclidean => !matches!(self, Self::CrossRatio | Self::ParallelAngle),
             // Everything but a slope: a length to a point on the boundary circle is infinite, and so is
             // the perimeter of a polygon with a vertex there.
             GeometryFamily::Hyperbolic => !matches!(self, Self::Slope | Self::CrossRatio),
             // Angles in radians on the unit sphere; no slope.
-            GeometryFamily::Spherical => !matches!(self, Self::Slope | Self::CrossRatio),
+            GeometryFamily::Spherical => {
+                !matches!(self, Self::Slope | Self::CrossRatio | Self::ParallelAngle)
+            }
             // Incidence only: distances, angles and areas need a metric; the cross-ratio does not.
             GeometryFamily::Projective => self == Self::CrossRatio,
         }
@@ -334,7 +340,7 @@ impl Construction {
                 .ok_or(GeometryError::UnknownObject(id))
         };
         let wanted = match quantity {
-            Quantity::Distance => 2,
+            Quantity::Distance | Quantity::ParallelAngle => 2,
             Quantity::CrossRatio => 4,
             _ => 1,
         };
@@ -382,6 +388,7 @@ impl Construction {
             }
             Quantity::Radius => first.is_circle(),
             Quantity::Slope => first.is_straight(),
+            Quantity::ParallelAngle => first.is_point() && kind_of(targets[1])?.is_straight(),
         };
         if suits {
             Ok(())
@@ -586,6 +593,19 @@ impl Construction {
                     };
                     (radius, Some(*c + Vec2::new(r / 2.0, 0.0)))
                 }),
+                Quantity::ParallelAngle => {
+                    let at = positions.get(&target).copied();
+                    match self.hyperbolic_parallelism(target, targets[1]) {
+                        // The number stands just outside the arc drawn at the point.
+                        Some((angle, towards)) => (
+                            Some(angle.to_degrees()),
+                            at.map(|p| {
+                                p + towards * (46.0 / pixels_per_unit.max(f64::MIN_POSITIVE))
+                            }),
+                        ),
+                        None => (None, at),
+                    }
+                }
                 Quantity::Slope => straights.get(&target).map_or((None, None), |s| {
                     let vertical =
                         s.direction.x.abs() <= crate::RELATIVE_TOLERANCE * s.direction.length();

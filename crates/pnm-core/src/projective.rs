@@ -177,6 +177,22 @@ impl HPoint {
         ))
     }
 
+    /// The image of this point under the involution (harmonic homology) with centre `o` and axis `axis`:
+    /// `(l·o) p − 2 (l·p) o`. The centre may not lie on the axis.
+    pub fn involution(self, o: Self, axis: HLine) -> Result<Self, ProjectiveError> {
+        let (p, o, l) = (self.coords(), o.coords(), axis.coords());
+        let dot = |a: [f64; 3]| a[0] * l[0] + a[1] * l[1] + a[2] * l[2];
+        let (lo, lp) = (dot(o), dot(p));
+        if lo.abs() <= RELATIVE_TOLERANCE {
+            return Err(ProjectiveError::SingularMatrix);
+        }
+        Self::new(
+            lo * p[0] - 2.0 * lp * o[0],
+            lo * p[1] - 2.0 * lp * o[1],
+            lo * p[2] - 2.0 * lp * o[2],
+        )
+    }
+
     /// The harmonic conjugate of `c` with respect to `self` and `b`: the point `d` on their line
     /// with cross-ratio `(self, b; c, d) = -1`. It is the point at infinity when `c` is the midpoint.
     pub fn harmonic_conjugate(self, b: Self, c: Self) -> Result<Self, ProjectiveError> {
@@ -379,6 +395,83 @@ impl HConic {
             return Some([root, root]);
         }
         Some([(q, a), (c, q)])
+    }
+
+    /// The common points of this conic and `other`, at most four, in the order met going round this conic
+    /// from the tangent at `anchor`, a point on it: every line through the anchor meets the conic once more,
+    /// and the direction of that line is the parameter. Empty when the two are one conic.
+    pub fn meet_conic(self, other: Self, anchor: HPoint) -> Vec<HPoint> {
+        const STEPS: usize = 1440;
+        let pi = std::f64::consts::PI;
+        let at = |theta: f64| -> Option<HPoint> {
+            // The line through the anchor and the point at infinity in the direction `theta`.
+            let l = HPoint::new(theta.cos(), theta.sin(), 0.0).ok()?;
+            let (a, b) = (self.form(l, l), self.form(anchor, l));
+            let (p, q) = (anchor.coords(), l.coords());
+            HPoint::new(
+                a * p[0] - 2.0 * b * q[0],
+                a * p[1] - 2.0 * b * q[1],
+                a * p[2] - 2.0 * b * q[2],
+            )
+            .ok()
+        };
+        let value = |theta: f64| at(theta).map_or(0.0, |p| other.form(p, p));
+        let size = other.0.iter().flatten().fold(0.0f64, |m, v| m.max(v.abs()));
+        let step = pi / STEPS as f64;
+        let samples: Vec<f64> = (0..STEPS).map(|i| value(i as f64 * step)).collect();
+        let touching = size * RELATIVE_TOLERANCE;
+        if samples.iter().all(|v| v.abs() <= touching) {
+            return Vec::new();
+        }
+        let mut roots = Vec::new();
+        for i in 0..STEPS {
+            let (here, next) = (samples[i], samples[(i + 1) % STEPS]);
+            let before = samples[(i + STEPS - 1) % STEPS];
+            let theta = i as f64 * step;
+            if here == 0.0 {
+                roots.push(theta);
+            } else if here * next < 0.0 {
+                let (mut lo, mut hi) = (theta, theta + step);
+                for _ in 0..60 {
+                    let mid = (lo + hi) / 2.0;
+                    if (value(mid) < 0.0) == (here < 0.0) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                roots.push((lo + hi) / 2.0);
+            } else if here.abs() < before.abs() && here.abs() <= next.abs() && here * before > 0.0 {
+                // The two may touch without crossing: close in on the least value and see if it is zero.
+                let (mut lo, mut hi) = (theta - step, theta + step);
+                for _ in 0..80 {
+                    let third = (hi - lo) / 3.0;
+                    if value(lo + third).abs() < value(hi - third).abs() {
+                        hi -= third;
+                    } else {
+                        lo += third;
+                    }
+                }
+                if value((lo + hi) / 2.0).abs() <= touching {
+                    roots.push((lo + hi) / 2.0);
+                }
+            }
+        }
+        // Count from the tangent at the anchor, which moves with the conic and not with the screen.
+        let tangent = self.polar(anchor).ok().map_or(0.0, |line| {
+            let [a, b, _] = line.coords();
+            (-a).atan2(b)
+        });
+        let key = |theta: f64| {
+            let turned = (theta - tangent).rem_euclid(pi);
+            if turned > pi - 1e-6 {
+                0.0
+            } else {
+                turned
+            }
+        };
+        roots.sort_by(|a, b| key(*a).total_cmp(&key(*b)));
+        roots.into_iter().filter_map(at).take(4).collect()
     }
 
     /// The conic on the unit sphere `x² + y² + z² = 1`, one nappe of the cone `pᵀ M p = 0` as `steps` points of a

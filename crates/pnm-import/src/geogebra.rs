@@ -8,6 +8,8 @@
 //! editable and keeps its dependencies); everything else is reported as unsupported.
 
 use crate::{Diagnostic, ImportError, ImportReport, Imported, Severity};
+use pnm_core::euclid::CentreKind;
+use pnm_core::measure::Quantity;
 use pnm_core::metadata::{MAX_SKIPPED_ITEMS, MAX_SKIPPED_XML_BYTES};
 use pnm_core::{
     Construction, Dash, GeometryError, ImportSource, ObjectId, ObjectKind, SkippedItem, Style,
@@ -279,6 +281,16 @@ impl<'x> Run<'x> {
             return;
         }
         match kind {
+            // `A + (dx, dy)` is a point at a fixed offset from another; keep it attached.
+            "point" if self.offset_of(label).is_some() => {
+                let Some((from, length, degrees)) = self.offset_of(label) else {
+                    return;
+                };
+                match self.construction.add_offset(from, length, degrees) {
+                    Ok(id) => self.accept(label, id, Some(node)),
+                    Err(error) => self.skip(node, &[label.to_string()], None, error.to_string()),
+                }
+            }
             "point" => match point_coords(node) {
                 Some(position) => match self.construction.add_point(position) {
                     Ok(id) => self.accept(label, id, Some(node)),
@@ -417,6 +429,18 @@ impl<'x> Run<'x> {
                     "3D objects are not supported (3D is a research prototype only)".into(),
                 );
             }
+            "text" if self.import_text(node, label) => {}
+            // A list only groups objects, which are imported on their own.
+            "list" => {
+                self.total += 1;
+                self.note(
+                    Severity::Info,
+                    Some(label),
+                    "a list only groups objects: its members are imported, the grouping is not kept",
+                );
+                self.failed
+                    .insert(label.to_string(), "lists are not imported".into());
+            }
             // Plain numbers and angles are parameters used by other commands; they carry no drawing.
             "numeric" if self.import_parameter(node, label) => {}
             "conic" if self.import_conic_equation(node, label) => {}
@@ -425,9 +449,7 @@ impl<'x> Run<'x> {
                 self.note(
                     Severity::Info,
                     Some(label),
-                    format!(
-                        "{kind} value not imported (PnM has no sliders, texts or measurements yet)"
-                    ),
+                    format!("{kind} value not imported (only sliders and fixed texts are kept)"),
                 );
                 self.failed
                     .insert(label.to_string(), format!("{kind} values are not imported"));
@@ -439,6 +461,75 @@ impl<'x> Run<'x> {
                 format!("free {other} objects are not supported"),
             ),
         }
+    }
+
+    /// A text with fixed words (`"..."`), at a place or on a point. Texts built from values are not
+    /// imported (they are reported by the caller).
+    fn import_text(&mut self, node: Node, label: &str) -> bool {
+        let Some(words) = self
+            .expressions
+            .get(label)
+            .and_then(|e| e.trim().strip_prefix('"')?.strip_suffix('"'))
+            .filter(|words| !words.contains('"') && !words.trim().is_empty())
+            .map(str::to_string)
+        else {
+            return false;
+        };
+        let start = node
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "startPoint");
+        let anchor = start
+            .and_then(|s| s.attribute("exp"))
+            .and_then(|point| self.ids.get(point).copied());
+        let position = match (anchor, start) {
+            (Some(_), _) => Vec2::new(0.0, 0.0),
+            (None, Some(s)) => {
+                let number = |name: &str| s.attribute(name).and_then(|v| v.parse::<f64>().ok());
+                let w = number("z").unwrap_or(1.0);
+                match (number("x"), number("y")) {
+                    (Some(x), Some(y)) if w != 0.0 => Vec2::new(x / w, y / w),
+                    _ => return false,
+                }
+            }
+            // A text pinned to the screen has no place in the plane.
+            (None, None) => return false,
+        };
+        match self.construction.add_text(&words, position, anchor) {
+            Ok(id) => self.accept(label, id, Some(node)),
+            Err(_) => return false,
+        }
+        true
+    }
+
+    /// `CurveCartesian(x(t), y(t), t, from, to)`.
+    fn parametric(&mut self, inputs: &[String]) -> Result<ObjectId, String> {
+        let [x, y, parameter, from, to] = inputs else {
+            return Err("only plane parametric curves are supported".into());
+        };
+        let bound = |text: &str| {
+            pnm_core::expr::Expr::parse(text)
+                .ok()
+                .map(|e| e.eval(0.0))
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("the curve's range \"{text}\" is not a number"))
+        };
+        self.construction
+            .add_parametric(x, y, parameter, bound(from)?, bound(to)?)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The base point, length and direction of a point written as `A + (dx, dy)`.
+    fn offset_of(&self, label: &str) -> Option<(ObjectId, f64, f64)> {
+        let (base, shift) = self.expressions.get(label)?.split_once('+')?;
+        let base = *self.ids.get(base.trim())?;
+        let (x, y) = shift
+            .trim()
+            .strip_prefix('(')?
+            .strip_suffix(')')?
+            .split_once(',')?;
+        let (x, y): (f64, f64) = (x.trim().parse().ok()?, y.trim().parse().ok()?);
+        let length = x.hypot(y);
+        (length > 0.0 && length.is_finite()).then(|| (base, length, y.atan2(x).to_degrees()))
     }
 
     /// A free conic given by its matrix: `A0 x² + A1 y² + A2 + 2 A3 xy + 2 A4 x + 2 A5 y = 0`.
@@ -632,6 +723,11 @@ impl<'x> Run<'x> {
             .map(String::as_str)
             .ok_or("command without output")?;
         let element = elements.get(first).copied();
+        if matches!(name, "CurveCartesian" | "Curve") {
+            let id = self.parametric(inputs)?;
+            self.accept(first, id, element);
+            return Ok(());
+        }
         let kind_of = |label: &str| {
             elements
                 .get(label)
@@ -653,6 +749,10 @@ impl<'x> Run<'x> {
             // Arguments that are numbers or expressions are handled per command below.
             "Rotate" | "Dilate" | "Intersect" | "Intersection" | "IntersectPath" => Vec::new(),
             "Point" if !inputs.is_empty() => vec![self.id_of(&inputs[0])?],
+            "TriangleCenter" if inputs.len() == 4 => inputs[..3]
+                .iter()
+                .map(|l| self.id_of(l))
+                .collect::<Result<_, _>>()?,
             "Circle"
                 if inputs.len() == 2
                     && !self.ids.contains_key(&inputs[1])
@@ -758,15 +858,22 @@ impl<'x> Run<'x> {
                     .add_angle_bisector(ids[0], ids[1], ids[2])
                     .map_err(geo)?
             }
-            "Reflect" => {
+            "Reflect" | "Mirror" => {
                 want(2)?;
                 if kind_of(&inputs[0]) != "point" {
                     return Err("only points can be reflected".into());
                 }
-                let id = self
+                // In a circle, GeoGebra's reflection is the inversion.
+                let circle = self
                     .construction
-                    .add_reflection(ids[0], ids[1])
-                    .map_err(geo)?;
+                    .get(ids[1])
+                    .is_some_and(|o| o.kind.is_circle());
+                let id = if circle {
+                    self.construction.add_inversion(ids[0], ids[1])
+                } else {
+                    self.construction.add_reflection(ids[0], ids[1])
+                }
+                .map_err(geo)?;
                 let expected = self.stored_position(outputs, elements, 0);
                 self.accept(first, id, element);
                 self.check_position(first, id, expected);
@@ -856,6 +963,15 @@ impl<'x> Run<'x> {
                     .add_arc(ids[0], ids[1], ids[2])
                     .map_err(geo)?
             }
+            "Tangent"
+                if inputs.len() == 2
+                    && matches!(
+                        self.construction.get(ids[0]).map(|o| &o.kind),
+                        Some(ObjectKind::PointOn { curve, .. }) if *curve == ids[1]
+                    ) =>
+            {
+                self.construction.add_tangent_at(ids[0]).map_err(geo)?
+            }
             "Tangent" => {
                 want(2)?;
                 if kind_of(&inputs[0]) != "point" {
@@ -872,8 +988,48 @@ impl<'x> Run<'x> {
             }
             "Translate" => {
                 want(2)?;
-                // Translate(point, Vector(A, B)) is stored as a nested command in newer files; plain vectors are not supported.
-                return Err("translation by a vector object is not supported yet".into());
+                // Only a vector given by its two end points keeps the translation live.
+                let (from, to) = match self.construction.get(ids[1]).map(|o| &o.kind) {
+                    Some(ObjectKind::Segment { start, end }) => (*start, *end),
+                    _ => return Err("translation needs a vector between two points".into()),
+                };
+                self.construction
+                    .add_translation(ids[0], from, to)
+                    .map_err(geo)?
+            }
+            "TriangleCenter" => {
+                want(4)?;
+                let centre = match inputs[3].trim() {
+                    "1" => CentreKind::Incentre,
+                    "2" => CentreKind::Centroid,
+                    "3" => CentreKind::Circumcentre,
+                    "4" => CentreKind::Orthocentre,
+                    other => {
+                        return Err(format!("triangle centre number {other} is not supported"))
+                    }
+                };
+                self.construction
+                    .add_triangle_centre(ids[0], ids[1], ids[2], centre)
+                    .map_err(geo)?
+            }
+            "Polar" => {
+                want(2)?;
+                self.construction
+                    .add_conic_polar(ids[0], ids[1])
+                    .map_err(geo)?
+            }
+            "Distance" | "Length" | "Perimeter" | "Area" | "Radius" | "Slope" => {
+                let quantity = match name {
+                    "Distance" => Quantity::Distance,
+                    "Length" => Quantity::Length,
+                    "Perimeter" => Quantity::Perimeter,
+                    "Area" => Quantity::Area,
+                    "Radius" => Quantity::Radius,
+                    _ => Quantity::Slope,
+                };
+                self.construction
+                    .add_measure(quantity, ids.clone())
+                    .map_err(geo)?
             }
             "Rotate" => {
                 want(3)?;

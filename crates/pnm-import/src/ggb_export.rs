@@ -5,6 +5,8 @@
 //! Objects that depend on a skipped object are skipped as well, because GeoGebra could not
 //! rebuild them.
 
+use pnm_core::euclid::CentreKind;
+use pnm_core::measure::Quantity;
 use pnm_core::{Construction, GeometryObject, ObjectId, ObjectKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -199,6 +201,96 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 Some(cmd("Dilate", inputs, "point"))
             }
             ObjectKind::Function { .. } | ObjectKind::Implicit { .. } => None,
+            // A reflection in a circle is the inversion.
+            ObjectKind::Inversion { point, circle } => {
+                Some(cmd("Reflect", ins(&[*point, *circle]), "point"))
+            }
+            ObjectKind::TriangleCentre { a, b, c, centre } => {
+                let mut inputs = ins(&[*a, *b, *c]);
+                // Numbering of the Encyclopedia of Triangle Centers, which `TriangleCenter` follows.
+                inputs.push(
+                    match centre {
+                        CentreKind::Incentre => "1",
+                        CentreKind::Centroid => "2",
+                        CentreKind::Circumcentre => "3",
+                        CentreKind::Orthocentre => "4",
+                    }
+                    .to_string(),
+                );
+                Some(cmd("TriangleCenter", inputs, "point"))
+            }
+            ObjectKind::ConicPolar { point, conic } => {
+                Some(cmd("Polar", ins(&[*point, *conic]), "line"))
+            }
+            ObjectKind::Translate { point, from, to } => {
+                // `Translate` takes a vector, so one is written for it, hidden.
+                let vector = fresh_name(&format!("v{}", id.0), &mut taken);
+                body.push_str(&hidden_helper(
+                    "Vector",
+                    &ins(&[*from, *to]),
+                    &vector,
+                    "vector",
+                ));
+                let mut inputs = ins(&[*point]);
+                inputs.push(vector);
+                Some(cmd("Translate", inputs, "point"))
+            }
+            ObjectKind::CircleCompass { center, a, b } => {
+                // `Circle(centre, segment)` keeps the radius equal to the segment's length.
+                let side = fresh_name(&format!("s{}", id.0), &mut taken);
+                body.push_str(&hidden_helper("Segment", &ins(&[*a, *b]), &side, "segment"));
+                let mut inputs = ins(&[*center]);
+                inputs.push(side);
+                Some(cmd("Circle", inputs, "conic"))
+            }
+            ObjectKind::TangentAt { point } => {
+                // The tangent at a point on a curve is `Tangent(point, curve)`.
+                match construction.get(*point).map(|o| &o.kind) {
+                    Some(ObjectKind::PointOn { curve, .. }) if names.contains_key(curve) => {
+                        Some(cmd("Tangent", ins(&[*point, *curve]), "line"))
+                    }
+                    _ => {
+                        skipped.push(format!(
+                            "{tag}: the tangent is written only at a point made on its curve"
+                        ));
+                        continue;
+                    }
+                }
+            }
+            ObjectKind::Offset {
+                from,
+                length,
+                degrees,
+            } => {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let name = name_for(object, &mut taken);
+                let exp = format!("{} + ({}, {})", label_of(from), length * cos, length * sin);
+                let _ = writeln!(
+                    body,
+                    "<expression label=\"{n}\" exp=\"{}\"/>\n<element type=\"point\" label=\"{n}\">{}</element>",
+                    escape(&exp),
+                    extras(object),
+                    n = escape(&name),
+                );
+                names.insert(id, name);
+                continue;
+            }
+            ObjectKind::Measure { quantity, targets } => {
+                let command = match quantity {
+                    Quantity::Distance => "Distance",
+                    Quantity::Length => "Length",
+                    Quantity::Perimeter => "Perimeter",
+                    Quantity::Area => "Area",
+                    Quantity::Radius => "Radius",
+                    Quantity::Slope => "Slope",
+                    Quantity::CrossRatio => "CrossRatio",
+                    Quantity::ParallelAngle => {
+                        skipped.push(format!("{tag}: GeoGebra has no angle of parallelism"));
+                        continue;
+                    }
+                };
+                Some(cmd(command, ins(targets), "numeric"))
+            }
             ObjectKind::Tangent { point, circle, .. } => {
                 // One `Tangent` command yields both lines; write it once for the pair.
                 if !written_tangents.insert((*point, *circle)) {
@@ -211,22 +303,43 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                     Some(step)
                 }
             }
-            ObjectKind::TangentAt { .. }
-            | ObjectKind::Offset { .. }
-            | ObjectKind::LimitingParallel { .. }
+            // Written below from its content, as texts are not made by a command.
+            ObjectKind::Text { .. } => Some(Step {
+                command: None,
+                element: "text",
+                body: String::new(),
+            }),
+            ObjectKind::Parametric {
+                x,
+                y,
+                parameter,
+                from,
+                to,
+            } => Some(cmd(
+                "CurveCartesian",
+                vec![
+                    x.clone(),
+                    y.clone(),
+                    parameter.clone(),
+                    from.to_string(),
+                    to.to_string(),
+                ],
+                "curvecartesian",
+            )),
+            ObjectKind::LimitingParallel { .. }
+            | ObjectKind::Horocycle { .. }
+            | ObjectKind::Hypercycle { .. }
+            | ObjectKind::Perspectivity { .. }
+            | ObjectKind::Involution { .. }
             | ObjectKind::CommonPerpendicular { .. }
             | ObjectKind::Antipode { .. }
             | ObjectKind::Pole { .. }
             | ObjectKind::Polar { .. }
             | ObjectKind::PointAtInfinity { .. }
-            | ObjectKind::ConicPolar { .. }
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }
-            | ObjectKind::CircleCompass { .. }
-            | ObjectKind::ConicMatrix { .. }
-            | ObjectKind::Translate { .. }
-            | ObjectKind::Measure { .. } => {
+            | ObjectKind::ConicMatrix { .. } => {
                 skipped.push(format!(
                     "{tag}: this kind of object has no GeoGebra command here"
                 ));
@@ -243,6 +356,32 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 "<expression label=\"{n}\" exp=\"{n}(x) = {e}\"/>\n<element type=\"function\" label=\"{n}\">{extras}</element>\n",
                 n = escape(&name),
                 e = escape(expression),
+                extras = extras(object)
+            );
+            continue;
+        }
+        if let ObjectKind::Text {
+            content, anchor, ..
+        } = &object.kind
+        {
+            // GeoGebra's strings cannot hold a straight quote, and a line break must survive XML.
+            let words = escape(&content.replace('"', "”")).replace('\n', "&#10;");
+            let on_point = anchor
+                .filter(|_| matches!(object.kind, ObjectKind::Text { position, .. } if position.length() == 0.0))
+                .and_then(|p| names.get(&p));
+            let start = match (on_point, construction.text_positions().get(&id)) {
+                (Some(point), _) => format!("<startPoint exp=\"{}\"/>", escape(point)),
+                (None, Some(at)) => {
+                    format!("<startPoint x=\"{}\" y=\"{}\" z=\"1\"/>", at.x, at.y)
+                }
+                (None, None) => String::new(),
+            };
+            let _ = write!(
+                body,
+                "<expression label=\"{n}\" exp=\"&quot;{words}&quot;\"/>
+<element type=\"text\" label=\"{n}\">{extras}{start}</element>
+",
+                n = escape(&name),
                 extras = extras(object)
             );
             continue;
@@ -339,6 +478,31 @@ fn cmd(command: &'static str, inputs: Vec<String>, element: &'static str) -> Ste
     }
 }
 
+/// A name not used yet, for a helper object that exists only in the written file.
+fn fresh_name(wanted: &str, taken: &mut BTreeSet<String>) -> String {
+    let mut name = wanted.to_string();
+    let mut counter = 0;
+    while !taken.insert(name.clone()) {
+        counter += 1;
+        name = format!("{wanted}_{counter}");
+    }
+    name
+}
+
+/// A hidden object GeoGebra needs as the input of another command.
+fn hidden_helper(command: &str, inputs: &[String], name: &str, element: &str) -> String {
+    let mut out = format!("<command name=\"{command}\"><input");
+    for (i, input) in inputs.iter().enumerate() {
+        let _ = write!(out, " a{i}=\"{}\"", escape(input));
+    }
+    let _ = writeln!(
+        out,
+        "/><output a0=\"{n}\"/></command>\n<element type=\"{element}\" label=\"{n}\"><show object=\"false\" label=\"false\"/></element>",
+        n = escape(name)
+    );
+    out
+}
+
 /// Visibility, colour and layer of an object, as GeoGebra element children.
 fn extras(object: &GeometryObject) -> String {
     let mut out = String::new();
@@ -403,14 +567,69 @@ mod tests {
     }
 
     #[test]
-    fn measurements_are_reported_as_skipped_not_dropped_silently() {
+    fn translations_compasses_offsets_and_measurements_come_back() {
+        use pnm_core::measure::Quantity;
         let mut c = Construction::new();
         let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
         let b = c.add_point(Vec2::new(3.0, 4.0)).unwrap();
-        c.add_measure(pnm_core::measure::Quantity::Distance, vec![a, b])
+        let p = c.add_point(Vec2::new(1.0, 1.0)).unwrap();
+        c.add_translation(p, a, b).unwrap();
+        let circle = c.add_compass(p, a, b).unwrap();
+        c.add_offset(a, 2.0, 90.0).unwrap();
+        c.add_inversion(b, circle).unwrap();
+        let q = c.add_point(Vec2::new(5.0, 0.0)).unwrap();
+        c.add_triangle_centre(a, b, q, CentreKind::Incentre)
+            .unwrap();
+        c.add_conic_polar(q, circle).unwrap();
+        c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        c.add_measure(Quantity::Radius, vec![circle]).unwrap();
+        let exported = export_geogebra(&c);
+        assert!(exported.skipped.is_empty(), "{:?}", exported.skipped);
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
+        let at = |c: &Construction| {
+            let mut all: Vec<(i64, i64)> = c
+                .positions()
+                .into_iter()
+                .filter(|(id, _)| c.get(*id).is_some_and(|o| !o.hidden))
+                .map(|(_, p)| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64))
+                .collect();
+            all.sort_unstable();
+            all
+        };
+        assert_eq!(at(&back.construction), at(&c));
+    }
+
+    #[test]
+    fn texts_and_parametric_curves_come_back() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(1.0, 2.0)).unwrap();
+        c.add_text("first line\nsecond \"line\"", Vec2::new(-1.0, 3.0), None)
+            .unwrap();
+        c.add_text("on A", Vec2::new(0.0, 0.0), Some(a)).unwrap();
+        c.add_parametric("3cos(u)", "sin(2u)", "u", 0.0, std::f64::consts::TAU)
             .unwrap();
         let exported = export_geogebra(&c);
-        assert_eq!(exported.skipped.len(), 1, "{:?}", exported.skipped);
-        assert!(exported.skipped[0].contains("no GeoGebra command"));
+        assert!(exported.skipped.is_empty(), "{:?}", exported.skipped);
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
+        let kinds: Vec<_> = back
+            .construction
+            .objects()
+            .iter()
+            .map(|o| &o.kind)
+            .collect();
+        assert!(matches!(
+            kinds[1],
+            ObjectKind::Text { content, .. } if content == "first line\nsecond ”line”"
+        ));
+        assert!(matches!(
+            kinds[2],
+            ObjectKind::Text {
+                anchor: Some(_),
+                ..
+            }
+        ));
+        assert!(matches!(kinds[3], ObjectKind::Parametric { parameter, .. } if parameter == "u"));
     }
 }

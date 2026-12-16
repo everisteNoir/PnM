@@ -40,7 +40,8 @@ export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.f
  * the engine has its construction and tests for it, so a geometry's dock grows exactly as the engine does.
  */
 const HYPERBOLIC_TOOLS = [
-  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'limiting_parallel', 'common_perpendicular', 'center', 'angle_size', 'foot', 'median', 'locus',
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'limiting_parallel', 'horocycle', 'hypercycle', 'measure_parallel_angle', 'common_perpendicular', 'center', 'angle_size', 'foot', 'median', 'locus', 'ellipse', 'hyperbola', 'parabola',
+  'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'translate', 'regular_polygon_center',
   'vector', 'compass', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at',
   'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
@@ -66,7 +67,7 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
   projective: new Set(PROJECTIVE_TOOLS),
 };
 /** Tools that exist in one geometry only; the others do not offer them. */
-const ONLY_IN: Record<string, GeometryId> = { limiting_parallel: 'hyperbolic', common_perpendicular: 'hyperbolic', antipode: 'spherical', pole: 'spherical', polar: 'spherical', centre_on: 'spherical', infinity_point: 'projective', conic_polar: 'projective', conic_pole: 'projective', harmonic: 'projective', projective_map: 'projective', measure_cross_ratio: 'projective' };
+const ONLY_IN: Record<string, GeometryId> = { text: 'euclidean', limiting_parallel: 'hyperbolic', horocycle: 'hyperbolic', hypercycle: 'hyperbolic', measure_parallel_angle: 'hyperbolic', common_perpendicular: 'hyperbolic', antipode: 'spherical', pole: 'spherical', polar: 'spherical', centre_on: 'spherical', infinity_point: 'projective', perspectivity: 'projective', involution: 'projective', harmonic: 'projective', projective_map: 'projective', measure_cross_ratio: 'projective' };
 export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
   if (ONLY_IN[tool] && ONLY_IN[tool] !== geometryOf(geometry).id) return false;
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];

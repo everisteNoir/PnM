@@ -102,3 +102,7 @@ After running the license generation script, the repository contains:
 
 Regenerate these files whenever dependency manifests or lockfiles change. Review
 unknown or guessed license results manually; automated detection is not legal advice.
+
+## Documentation site
+
+The page at `/docs/` loads [docsify](https://github.com/docsifyjs/docsify) 5.1.0 (MIT) from `cdn.jsdelivr.net`. PnM does not redistribute it, and the app itself does not use it.

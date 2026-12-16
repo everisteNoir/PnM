@@ -1,0 +1,344 @@
+//! The export scene of a hyperbolic, spherical or projective document.
+//!
+//! It is built from the same geometry the canvas draws: geodesics as polylines, circles and arcs as
+//! their images in the model, and the model's own boundary (disk rim, equator or line at infinity).
+//! As on the canvas these geometries have no grid or axes.
+
+use std::collections::BTreeMap;
+
+use crate::export::{arc_run, clip_parameters, runs_within, Scene, SceneCircle, SceneLine};
+use crate::export::{ScenePath, ScenePoint, ScenePolygon};
+use crate::geometry::GeometryFamily;
+use crate::pconstruct::INFINITE_REACH;
+use crate::{Construction, Dash, ObjectId, ObjectKind, Style, Vec2};
+
+/// Amber of the line at infinity, as on screen.
+const INFINITY_COLOR: &str = "#d9a441";
+
+/// Farther out than this from the origin, a point or curve of the stereographic view does not widen
+/// the frame: the south pole itself is infinitely far away.
+const SPHERE_FRAME_REACH: f64 = 20.0;
+
+/// Curves of the sphere widen the frame up to this distance, so ordinary great circles are not cut.
+const SPHERE_CURVE_REACH: f64 = 8.0;
+
+const WIDTH_PX: f64 = 1200.0;
+
+/// The boundary of the model, when it has one.
+fn rim(construction: &Construction) -> Option<SceneCircle> {
+    let style = match construction.geometry.family {
+        GeometryFamily::Hyperbolic => Style {
+            width: Some(1.6),
+            opacity: Some(0.6),
+            ..Style::default()
+        },
+        GeometryFamily::Spherical => Style {
+            width: Some(1.4),
+            dash: Dash::Dashed,
+            opacity: Some(0.45),
+            ..Style::default()
+        },
+        GeometryFamily::Projective if construction.projective_disk() => Style {
+            color: Some(INFINITY_COLOR.into()),
+            width: Some(2.0),
+            ..Style::default()
+        },
+        _ => return None,
+    };
+    Some(SceneCircle {
+        center: Vec2::ZERO,
+        radius: 1.0,
+        style,
+    })
+}
+
+/// A point the chart cannot hold: one at infinity in the projective chart.
+fn at_infinity(p: Vec2) -> bool {
+    p.x.abs().max(p.y.abs()) >= INFINITE_REACH / 2.0
+}
+
+pub(crate) fn scene(construction: &Construction) -> Scene {
+    let family = construction.geometry.family;
+    let disk = construction.projective_disk();
+    let positions = construction.positions();
+    let circles = construction.circle_geometries();
+    let arcs = construction.arc_geometries();
+    let straights = construction.straight_geometries();
+    let conics = construction.conic_geometries();
+    let rim = rim(construction);
+
+    let framing = |p: Vec2| match family {
+        GeometryFamily::Spherical => p.length() <= SPHERE_FRAME_REACH,
+        _ => !at_infinity(p),
+    };
+    let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
+    let mut hi = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let grow = |lo: &mut Vec2, hi: &mut Vec2, p: Vec2| {
+        *lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
+        *hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
+    };
+    if rim.is_some() {
+        grow(&mut lo, &mut hi, Vec2::new(-1.0, -1.0));
+        grow(&mut lo, &mut hi, Vec2::new(1.0, 1.0));
+    }
+    // The disks show everything inside their rim, so only the other two views grow with the figure.
+    if family == GeometryFamily::Spherical || (family == GeometryFamily::Projective && !disk) {
+        positions
+            .values()
+            .filter(|p| framing(**p))
+            .for_each(|p| grow(&mut lo, &mut hi, *p));
+        for (center, radius) in circles.values() {
+            if center.length() + radius <= SPHERE_FRAME_REACH {
+                grow(&mut lo, &mut hi, *center + Vec2::new(*radius, *radius));
+                grow(&mut lo, &mut hi, *center - Vec2::new(*radius, *radius));
+            }
+        }
+    }
+
+    // The polylines are made as fine as the finished picture needs, so their scale is read off the frame.
+    let span = if lo.is_finite() && hi.is_finite() {
+        (hi.x - lo.x).max(hi.y - lo.y).max(2.0)
+    } else {
+        10.0
+    };
+    let curves: BTreeMap<ObjectId, Vec<f64>> = match family {
+        GeometryFamily::Spherical => construction
+            .spherical_curves(WIDTH_PX / span, 0.25)
+            .into_iter()
+            .collect(),
+        GeometryFamily::Hyperbolic => construction
+            .hyperbolic_curves(WIDTH_PX / span, 0.25)
+            .into_iter()
+            .collect(),
+        _ => construction.projective_disk_curves(),
+    };
+    let curves: BTreeMap<ObjectId, Vec<Vec2>> = curves
+        .into_iter()
+        .map(|(id, flat)| (id, flat.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect()))
+        .collect();
+    if family == GeometryFamily::Spherical {
+        curves
+            .values()
+            .flatten()
+            .filter(|p| p.length() <= SPHERE_CURVE_REACH)
+            .for_each(|p| grow(&mut lo, &mut hi, *p));
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        lo = Vec2::new(-5.0, -4.0);
+        hi = Vec2::new(5.0, 4.0);
+    }
+    let least = if rim.is_some() { 0.12 } else { 1.0 };
+    let pad = Vec2::new(
+        ((hi.x - lo.x) * 0.06).max(least),
+        ((hi.y - lo.y) * 0.06).max(least),
+    );
+    let (min, max) = (lo - pad, hi + pad);
+
+    let mut scene = Scene {
+        min,
+        max,
+        points: Vec::new(),
+        lines: Vec::new(),
+        circles: rim.into_iter().collect(),
+        polygons: Vec::<ScenePolygon>::new(),
+        paths: Vec::new(),
+        texts: Vec::new(),
+    };
+    for object in construction.objects.iter().filter(|o| !o.hidden) {
+        let style = || object.style.clone().unwrap_or_default();
+        if object.kind.is_point() {
+            let Some(&position) = positions.get(&object.id) else {
+                continue;
+            };
+            let label = object
+                .label
+                .clone()
+                .unwrap_or_else(|| format!("P{}", object.id.0));
+            let free = matches!(object.kind, ObjectKind::Point { .. });
+            // Ideal points, points at infinity and the rim of the projective disk are drawn hollow.
+            let (position, ideal) = if at_infinity(position) {
+                (on_frame(position, min, max), true)
+            } else {
+                let on_rim = (disk || family == GeometryFamily::Hyperbolic)
+                    && position.length() > 1.0 - 1e-9;
+                (position, on_rim)
+            };
+            let mut places = vec![position];
+            // Opposite rim points of the projective disk are one point, so it is drawn at both.
+            if disk && ideal {
+                places.push(position * -1.0);
+            }
+            for place in places {
+                scene.points.push(ScenePoint {
+                    label: label.clone(),
+                    position: place,
+                    derived: !free || ideal,
+                    style: style(),
+                });
+            }
+        } else if let Some(run) = curves.get(&object.id) {
+            if run.len() < 2 {
+                continue;
+            }
+            scene.paths.push(ScenePath {
+                runs: vec![run.clone()],
+                filled: matches!(
+                    object.kind,
+                    ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
+                ),
+                style: style(),
+            });
+            if object.style.as_ref().is_some_and(|s| s.arrow)
+                && matches!(object.kind, ObjectKind::Segment { .. })
+            {
+                scene.paths.push(arrowhead(run, min, max, style()));
+            }
+        } else if let Some(&(center, radius)) = circles.get(&object.id) {
+            scene.circles.push(SceneCircle {
+                center,
+                radius,
+                style: style(),
+            });
+        } else if let Some(&arc) = arcs.get(&object.id) {
+            let filled = matches!(object.kind, ObjectKind::Sector { .. });
+            scene.paths.push(ScenePath {
+                runs: vec![arc_run(arc, filled)],
+                filled,
+                style: style(),
+            });
+        } else if let Some(g) = straights.get(&object.id) {
+            if let Some((t0, t1)) = clip_parameters(g.origin, g.direction, g.min, g.max, min, max) {
+                scene.lines.push(SceneLine {
+                    ends: [g.origin + g.direction * t0, g.origin + g.direction * t1],
+                    style: style(),
+                });
+            }
+        } else if let Some(run) = conics.get(&object.id) {
+            let runs = runs_within(run, min, max);
+            if !runs.is_empty() {
+                scene.paths.push(ScenePath {
+                    runs,
+                    filled: false,
+                    style: style(),
+                });
+            }
+        }
+    }
+    scene
+}
+
+/// Where a point at infinity is shown: on the edge of the picture, in its direction from the middle.
+fn on_frame(point: Vec2, min: Vec2, max: Vec2) -> Vec2 {
+    let middle = (min + max) * 0.5;
+    let half = (max - min) * 0.5;
+    let length = point.length();
+    let direction = Vec2::new(point.x / length, point.y / length);
+    let reach = (half.x * 0.94 / direction.x.abs()).min(half.y * 0.94 / direction.y.abs());
+    middle + direction * reach
+}
+
+/// The head of a vector, along the last stretch of its curve.
+fn arrowhead(run: &[Vec2], min: Vec2, max: Vec2, style: Style) -> ScenePath {
+    let tip = run[run.len() - 1];
+    let before = run[run.len() - 2];
+    let along = before - tip;
+    let back = along * (1.0 / along.length().max(f64::MIN_POSITIVE));
+    let size = (max.x - min.x).max(max.y - min.y) * 0.035;
+    let side = Vec2::new(-back.y, back.x);
+    let base = tip + back * size;
+    ScenePath {
+        runs: vec![vec![
+            tip,
+            base + side * (size * 0.38),
+            base - side * (size * 0.38),
+            tip,
+        ]],
+        filled: true,
+        style,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::export::{build_scene, to_pdf, to_svg, to_tikz, ExportOptions};
+
+    fn every_format(c: &Construction) -> (String, String, Vec<u8>) {
+        let options = ExportOptions::default();
+        (
+            to_svg(c, &options).unwrap(),
+            to_tikz(c, &options).unwrap(),
+            to_pdf(c, &options).unwrap(),
+        )
+    }
+
+    #[test]
+    fn hyperbolic_lines_export_as_arcs_inside_the_boundary_circle() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(0.1, 0.5)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.1)).unwrap();
+        c.add_line(a, b).unwrap();
+        let scene = build_scene(&c).unwrap();
+        assert_eq!(scene.circles.len(), 1, "the boundary circle");
+        assert_eq!(scene.paths.len(), 1);
+        let run = &scene.paths[0].runs[0];
+        assert!(run.len() > 8, "a geodesic off a diameter is curved");
+        assert!(run.iter().all(|p| p.length() <= 1.0 + 1e-9));
+        assert!(scene.min.x > -1.3 && scene.max.x < 1.3);
+        let (svg, tikz, pdf) = every_format(&c);
+        assert!(
+            svg.contains("<polyline") && !svg.contains("<line "),
+            "{svg}"
+        );
+        assert!(!tikz.contains("grid"));
+        assert!(pdf.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn spherical_export_keeps_the_frame_when_a_point_is_at_the_south_pole() {
+        let mut c = Construction::new_spherical();
+        let north = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.2)).unwrap();
+        c.add_segment(north, b).unwrap();
+        // The antipode of a point near the pole of the projection is far out in the plane.
+        let near = c.add_point(Vec2::new(0.02, 0.0)).unwrap();
+        c.add_antipode(near).unwrap();
+        let scene = build_scene(&c).unwrap();
+        assert!(scene.width() < 4.0 && scene.height() < 4.0, "{scene:?}");
+        assert!(!scene.circles[0].style.dash.pattern().is_empty(), "equator");
+        every_format(&c);
+    }
+
+    #[test]
+    fn projective_disk_draws_a_point_at_infinity_at_both_ends() {
+        let mut c = Construction::new_projective();
+        c.geometry.model = crate::geometry::GeometryModel::ProjectiveDisk;
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.0)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        c.add_point_at_infinity(line).unwrap();
+        let scene = build_scene(&c).unwrap();
+        assert_eq!(scene.points.len(), 4);
+        assert_eq!(
+            scene.circles[0].style.color.as_deref(),
+            Some(INFINITY_COLOR)
+        );
+        every_format(&c);
+    }
+
+    #[test]
+    fn projective_chart_puts_a_point_at_infinity_on_the_edge() {
+        let mut c = Construction::new_projective();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(2.0, 1.0)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        c.add_point_at_infinity(line).unwrap();
+        let scene = build_scene(&c).unwrap();
+        assert!(scene.circles.is_empty());
+        assert_eq!(scene.lines.len(), 1);
+        let far = scene.points.last().unwrap().position;
+        assert!(far.x.abs() <= scene.max.x.abs().max(scene.min.x.abs()));
+        assert!(far.y.abs() <= scene.max.y.abs().max(scene.min.y.abs()));
+        every_format(&c);
+    }
+}

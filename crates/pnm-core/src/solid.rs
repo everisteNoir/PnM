@@ -119,6 +119,39 @@ pub enum SolidKind {
         plane: SolidId,
         sphere: SolidId,
     },
+    /// A point held on a straight object, a plane, a sphere or a circle. `at` says where, in terms that
+    /// move with the object: on a straight object `at.x` is the multiple of its direction from its origin;
+    /// on a plane `at` is the offset from its middle; on a sphere or circle, the direction from the centre.
+    PointOn {
+        object: SolidId,
+        at: Vec3,
+    },
+    /// The line from `from` touching `sphere`, in the plane of `from`, the sphere's centre and `toward`;
+    /// `index` (0 or 1) picks one of the two.
+    TangentLine {
+        sphere: SolidId,
+        from: SolidId,
+        toward: SolidId,
+        index: u8,
+    },
+    /// The shorter arc about `center` from `start` towards `end` (as far round as `end`'s direction).
+    Arc {
+        center: SolidId,
+        start: SolidId,
+        end: SolidId,
+    },
+    /// [`SolidKind::Arc`] with its two radii, filled.
+    Sector {
+        center: SolidId,
+        start: SolidId,
+        end: SolidId,
+    },
+    /// The half circle on the diameter `a`-`b`, on the side of `toward`.
+    Semicircle {
+        a: SolidId,
+        b: SolidId,
+        toward: SolidId,
+    },
     /// The arrow from `a` to `b`: a segment with an arrowhead at `b`.
     Vector {
         a: SolidId,
@@ -232,7 +265,8 @@ impl SolidKind {
             | Reflect { .. }
             | Rotate { .. }
             | Translate { .. }
-            | Dilate { .. } => Some(Cat::Point),
+            | Dilate { .. }
+            | PointOn { .. } => Some(Cat::Point),
             Segment { .. }
             | Line { .. }
             | Ray { .. }
@@ -240,7 +274,8 @@ impl SolidKind {
             | PerpLine { .. }
             | PlanePlane { .. }
             | AngleBisector { .. }
-            | Vector { .. } => Some(Cat::Straight),
+            | Vector { .. }
+            | TangentLine { .. } => Some(Cat::Straight),
             Plane { .. }
             | PerpPlane { .. }
             | ParallelPlane { .. }
@@ -257,6 +292,17 @@ impl SolidKind {
         let p = Cat::Point;
         match self {
             Point { .. } => vec![],
+            PointOn { object, .. } => vec![(*object, Cat::Any)],
+            TangentLine {
+                sphere,
+                from,
+                toward,
+                ..
+            } => vec![(*sphere, Cat::Sphere), (*from, p), (*toward, p)],
+            Arc { center, start, end } | Sector { center, start, end } => {
+                vec![(*center, p), (*start, p), (*end, p)]
+            }
+            Semicircle { a, b, toward } => vec![(*a, p), (*b, p), (*toward, p)],
             ExprPoint { refs, .. } => refs.iter().map(|(_, id)| (*id, p)).collect(),
             Midpoint { a, b } | Segment { a, b } | Line { a, b } | Ray { a, b } => {
                 vec![(*a, p), (*b, p)]
@@ -501,6 +547,100 @@ fn solve(solids: &[Solid], params: &HashMap<String, f64>) -> HashMap<SolidId, Va
     out
 }
 
+/// Pieces of an arc drawn in space.
+const ARC_STEPS: usize = 64;
+
+/// The arc from the direction `e1` towards `e2` (unit, at right angles) through `sweep` radians.
+fn arc_run(center: Vec3, e1: Vec3, e2: Vec3, radius: f64, sweep: f64) -> Vec<Vec3> {
+    (0..=ARC_STEPS)
+        .map(|i| {
+            let angle = sweep * i as f64 / ARC_STEPS as f64;
+            center
+                .add(e1.scale(radius * angle.cos()))
+                .add(e2.scale(radius * angle.sin()))
+        })
+        .collect()
+}
+
+/// Where a point held on `host` at `at` is now (see [`SolidKind::PointOn`]).
+fn held_point(host: &Value, at: Vec3) -> Option<Vec3> {
+    match host {
+        Value::Straight {
+            origin,
+            dir,
+            min,
+            max,
+        } => Some(origin.add(dir.scale(at.x.clamp(*min, *max)))),
+        Value::Plane { center, normal, .. } => {
+            let n = normal.normalized()?;
+            Some(center.add(at.sub(n.scale(at.dot(n)))))
+        }
+        Value::Sphere { center, radius } => Some(center.add(at.normalized()?.scale(*radius))),
+        Value::Circle {
+            center,
+            normal,
+            radius,
+        } => {
+            let n = normal.normalized()?;
+            let flat = at.sub(n.scale(at.dot(n))).normalized()?;
+            Some(center.add(flat.scale(*radius)))
+        }
+        _ => None,
+    }
+}
+
+/// The `at` of [`SolidKind::PointOn`] for the place on `host` that the viewing ray from `eye` along
+/// `look` points at: where it pierces a plane or sphere, else where it passes closest.
+fn attach(host: &Value, eye: Vec3, look: Vec3) -> Option<Vec3> {
+    let look = look.normalized()?;
+    // The point of the ray nearest to `p`.
+    let beside = |p: Vec3| eye.add(look.scale(p.sub(eye).dot(look)));
+    // Where the ray crosses the plane through `center` with unit normal `n`, unless it runs along it.
+    let pierce = |center: Vec3, n: Vec3| {
+        let along = n.dot(look);
+        (along.abs() > 1e-6).then(|| eye.add(look.scale(n.dot(center.sub(eye)) / along)))
+    };
+    match host {
+        Value::Straight {
+            origin,
+            dir,
+            min,
+            max,
+        } => {
+            let apart = origin.sub(eye);
+            let (a, b) = (dir.dot(*dir), dir.dot(look));
+            let denom = a - b * b;
+            let t = if denom > 1e-12 * a {
+                (b * look.dot(apart) - dir.dot(apart)) / denom
+            } else {
+                0.0
+            };
+            Some(Vec3::new(t.clamp(*min, *max), 0.0, 0.0))
+        }
+        Value::Plane { center, normal, .. } => {
+            let n = normal.normalized()?;
+            Some(pierce(*center, n)?.sub(*center))
+        }
+        Value::Sphere { center, radius } => {
+            let nearest = beside(*center);
+            let off = nearest.sub(*center).length();
+            let hit = if off < *radius {
+                nearest.sub(look.scale((radius * radius - off * off).sqrt()))
+            } else {
+                nearest
+            };
+            hit.sub(*center).normalized()
+        }
+        Value::Circle { center, normal, .. } => {
+            let n = normal.normalized()?;
+            let hit = pierce(*center, n).unwrap_or_else(|| beside(*center));
+            let out = hit.sub(*center);
+            out.sub(n.scale(out.dot(n))).normalized()
+        }
+        _ => None,
+    }
+}
+
 fn evaluate(
     kind: &SolidKind,
     at: &HashMap<SolidId, Value>,
@@ -544,6 +684,75 @@ fn evaluate(
     let ring = |ids: &[SolidId]| ids.iter().map(&point).collect::<Option<Vec<Vec3>>>();
     let value = match kind {
         Point { position } => Value::Point(*position),
+        PointOn { object, at: held } => Value::Point(held_point(at.get(object)?, *held)?),
+        TangentLine {
+            sphere: s,
+            from,
+            toward,
+            index,
+        } => {
+            let (center, radius) = sphere(s)?;
+            let (from, toward) = (point(from)?, point(toward)?);
+            let to_centre = center.sub(from);
+            let distance = to_centre.length();
+            // From inside the sphere nothing touches it.
+            if distance < radius * (1.0 - 1e-12) || distance == 0.0 {
+                return None;
+            }
+            let e1 = to_centre.scale(1.0 / distance);
+            let across = toward.sub(from);
+            let e2 = across.sub(e1.scale(across.dot(e1))).normalized()?;
+            let sine = (radius / distance).min(1.0);
+            let side = if *index == 0 { sine } else { -sine };
+            Value::Straight {
+                origin: from,
+                dir: e1
+                    .scale((1.0 - sine * sine).sqrt())
+                    .add(e2.scale(side))
+                    .scale(distance),
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            }
+        }
+        Arc { center, start, end } | Sector { center, start, end } => {
+            let (c, a, b) = (point(center)?, point(start)?, point(end)?);
+            let (u, w) = (a.sub(c), b.sub(c));
+            let radius = u.length();
+            let e1 = u.normalized()?;
+            let e2 = w.sub(e1.scale(w.dot(e1))).normalized()?;
+            let sweep = u.cross(w).length().atan2(u.dot(w));
+            let run = arc_run(c, e1, e2, radius, sweep);
+            if matches!(kind, Sector { .. }) {
+                let mut outline = vec![c];
+                outline.extend(run);
+                let mut edge = outline.clone();
+                edge.push(c);
+                Value::Shape {
+                    faces: vec![outline],
+                    edges: vec![edge],
+                    volume: None,
+                }
+            } else {
+                Value::Shape {
+                    faces: Vec::new(),
+                    edges: vec![run],
+                    volume: None,
+                }
+            }
+        }
+        Semicircle { a, b, toward } => {
+            let (a, b, t) = (point(a)?, point(b)?, point(toward)?);
+            let c = a.add(b).scale(0.5);
+            let u = a.sub(c);
+            let e1 = u.normalized()?;
+            let w = t.sub(c);
+            let e2 = w.sub(e1.scale(w.dot(e1))).normalized()?;
+            Value::Shape {
+                faces: Vec::new(),
+                edges: vec![arc_run(c, e1, e2, u.length(), std::f64::consts::PI)],
+                volume: None,
+            }
+        }
         Midpoint { a, b } => Value::Point(point(a)?.add(point(b)?).scale(0.5)),
         ExprPoint { expr, refs } => {
             let parsed = crate::vecexpr::Expression::parse(expr).ok()?;
@@ -911,7 +1120,10 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
             {
                 return bad("sphere radius must be positive")
             }
-            SolidKind::LineSphere { index, .. } if *index > 1 => {
+            SolidKind::PointOn { at, .. } if !at.is_valid() => return bad("point out of range"),
+            SolidKind::LineSphere { index, .. } | SolidKind::TangentLine { index, .. }
+                if *index > 1 =>
+            {
                 return Err(GeometryError::InvalidIntersectionIndex)
             }
             SolidKind::Rotate { degrees: x, .. } | SolidKind::Dilate { factor: x, .. }
@@ -956,7 +1168,7 @@ const SPHERE_LONGITUDES: usize = 24;
 const SPHERE_LATITUDES: usize = 12;
 
 /// The faces of a sphere as a polyhedron: quads between the parallels, triangles at the poles.
-fn sphere_faces(center: Vec3, radius: f64) -> Vec<Vec<Vec3>> {
+pub(crate) fn sphere_faces(center: Vec3, radius: f64) -> Vec<Vec<Vec3>> {
     let at = |i: usize, j: usize| {
         let phi = -std::f64::consts::FRAC_PI_2
             + std::f64::consts::PI * i as f64 / SPHERE_LATITUDES as f64;
@@ -1081,6 +1293,16 @@ impl Construction {
             color: None,
             trace: false,
         });
+        if self.is_hyperbolic() {
+            if let Err(error) =
+                validate(&self.solids).and_then(|()| self.check_newest_hyperbolic_solid())
+            {
+                self.solids.pop();
+                return Err(error);
+            }
+            self.next_solid_id = id + 1;
+            return Ok(id);
+        }
         let params = self.parameter_values();
         let ok = validate(&self.solids).is_ok() && solve(&self.solids, &params).contains_key(&id);
         if !ok {
@@ -1100,6 +1322,60 @@ impl Construction {
         self.push_solid(kind)
     }
 
+    /// A point on the object `object` where the viewing ray from `eye` along `look` points.
+    pub fn add_solid_point_on(
+        &mut self,
+        object: SolidId,
+        eye: Vec3,
+        look: Vec3,
+    ) -> Result<SolidId, GeometryError> {
+        let at = self.held_at(object, eye, look)?;
+        self.add_solid(SolidKind::PointOn { object, at })
+    }
+
+    /// Slides a point held on an object to where the viewing ray points.
+    pub fn slide_solid_point(
+        &mut self,
+        id: SolidId,
+        eye: Vec3,
+        look: Vec3,
+    ) -> Result<(), GeometryError> {
+        let Some(SolidKind::PointOn { object, .. }) = self.solid(id).map(|s| &s.kind) else {
+            return Err(GeometryError::InvalidProject(
+                "only a point on an object slides".into(),
+            ));
+        };
+        let found = self.held_at(*object, eye, look)?;
+        if let Some(Solid {
+            kind: SolidKind::PointOn { at, .. },
+            ..
+        }) = self.solids.iter_mut().find(|s| s.id == id)
+        {
+            *at = found;
+        }
+        Ok(())
+    }
+
+    fn held_at(&self, object: SolidId, eye: Vec3, look: Vec3) -> Result<Vec3, GeometryError> {
+        if !eye.is_valid() || !look.is_valid() {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        if self.is_hyperbolic() {
+            return Err(GeometryError::InvalidProject(
+                "a point held on an object is not available in hyperbolic space".into(),
+            ));
+        }
+        solve(&self.solids, &self.parameter_values())
+            .get(&object)
+            .and_then(|host| attach(host, eye, look))
+            .filter(|at| at.is_valid())
+            .ok_or_else(|| {
+                GeometryError::InvalidProject(
+                    "a point goes on a line, segment, ray, plane, sphere or circle".into(),
+                )
+            })
+    }
+
     pub fn add_solid_point(&mut self, position: Vec3) -> Result<SolidId, GeometryError> {
         self.push_solid(SolidKind::Point { position })
     }
@@ -1108,6 +1384,11 @@ impl Construction {
     pub fn move_solid_point(&mut self, id: SolidId, position: Vec3) -> Result<(), GeometryError> {
         if !position.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
+        }
+        if self.is_hyperbolic() && !crate::hsolid::supports(&SolidKind::Point { position }) {
+            return Err(GeometryError::InvalidProject(
+                "a point of hyperbolic space stays inside the ball".into(),
+            ));
         }
         match self.solids.iter_mut().find(|s| s.id == id) {
             Some(Solid {
@@ -1168,6 +1449,9 @@ impl Construction {
 
     /// Current position of a 3D point (free or derived).
     pub fn solid_point(&self, id: SolidId) -> Option<Vec3> {
+        if self.is_hyperbolic() {
+            return self.hyperbolic_solid_point(id);
+        }
         match solve(&self.solids, &self.parameter_values()).get(&id)? {
             Value::Point(p) => Some(*p),
             _ => None,
@@ -1177,6 +1461,9 @@ impl Construction {
     /// Drawable items for every live 3D object that is currently defined. `reach` is how far lines
     /// and rays are drawn from their origin.
     pub fn solid_items(&self, reach: f64) -> Vec<Item> {
+        if self.is_hyperbolic() {
+            return self.hyperbolic_solid_items();
+        }
         let values = solve(&self.solids, &self.parameter_values());
         let mut out = Vec::new();
         for solid in self.solids.iter().filter(|s| s.trace && !s.hidden) {
@@ -1814,5 +2101,96 @@ mod formula_tests {
             .is_err());
         c.set_solid_trace(d, true).unwrap();
         assert_eq!(c.traced_solids(), vec![d]);
+    }
+
+    #[test]
+    fn points_stay_on_what_holds_them_and_tangents_touch_the_sphere() {
+        let v = Vec3::new;
+        let mut c = Construction::new();
+        let o = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let r = c.add_solid_point(v(2.0, 0.0, 0.0)).unwrap();
+        let ball = c
+            .add_solid(SolidKind::Sphere {
+                center: o,
+                through: r,
+            })
+            .unwrap();
+        // Looking straight down at (1, 1) hits the top of the ball.
+        let on = c
+            .add_solid_point_on(ball, v(1.0, 1.0, 10.0), v(0.0, 0.0, -1.0))
+            .unwrap();
+        let p = c.solid_point(on).unwrap();
+        assert!((p.x - 1.0).abs() < 1e-9 && (p.y - 1.0).abs() < 1e-9 && p.z > 1.0);
+        c.move_solid_point(o, v(5.0, 0.0, 0.0)).unwrap();
+        c.move_solid_point(r, v(8.0, 0.0, 0.0)).unwrap();
+        let moved = c.solid_point(on).unwrap();
+        assert!((moved.sub(v(5.0, 0.0, 0.0)).length() - 3.0).abs() < 1e-9);
+
+        let from = c.add_solid_point(v(11.0, 0.0, 0.0)).unwrap();
+        let toward = c.add_solid_point(v(11.0, 4.0, 0.0)).unwrap();
+        for index in 0..2 {
+            let tangent = c
+                .add_solid(SolidKind::TangentLine {
+                    sphere: ball,
+                    from,
+                    toward,
+                    index,
+                })
+                .unwrap();
+            let values = solve(&c.solids, &c.parameter_values());
+            let Some(Value::Straight { origin, dir, .. }) = values.get(&tangent) else {
+                panic!("a line");
+            };
+            // Its distance from the centre is the radius.
+            let unit = dir.normalized().unwrap();
+            let apart = v(5.0, 0.0, 0.0).sub(*origin);
+            assert!((apart.sub(unit.scale(apart.dot(unit))).length() - 3.0).abs() < 1e-9);
+        }
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn arcs_sectors_and_semicircles_keep_their_radius() {
+        let v = Vec3::new;
+        let mut c = Construction::new();
+        let o = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let a = c.add_solid_point(v(2.0, 0.0, 0.0)).unwrap();
+        let b = c.add_solid_point(v(0.0, 0.0, 5.0)).unwrap();
+        let (start, end) = (a, b);
+        let arc = c
+            .add_solid(SolidKind::Arc {
+                center: o,
+                start,
+                end,
+            })
+            .unwrap();
+        let sector = c
+            .add_solid(SolidKind::Sector {
+                center: o,
+                start,
+                end,
+            })
+            .unwrap();
+        let half = c
+            .add_solid(SolidKind::Semicircle {
+                a: o,
+                b: a,
+                toward: b,
+            })
+            .unwrap();
+        let values = solve(&c.solids, &c.parameter_values());
+        let run = |id| match values.get(&id) {
+            Some(Value::Shape { edges, .. }) => edges[0].clone(),
+            _ => panic!("a shape"),
+        };
+        for p in run(arc) {
+            assert!((p.length() - 2.0).abs() < 1e-9 && p.y.abs() < 1e-9);
+        }
+        assert!(run(arc).last().unwrap().sub(v(0.0, 0.0, 2.0)).length() < 1e-9);
+        assert_eq!(run(sector).first(), run(sector).last());
+        for p in run(half) {
+            assert!((p.sub(v(1.0, 0.0, 0.0)).length() - 1.0).abs() < 1e-9 && p.z >= -1e-9);
+        }
     }
 }

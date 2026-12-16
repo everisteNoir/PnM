@@ -2,7 +2,7 @@
  * Measurements are computed by the engine; this file only decodes them and decides how a value reads.
  * Nothing here knows any geometry: a distance is a distance in whatever space the document lives in.
  */
-export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio';
+export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle';
 
 /** A dimension line as in technical drawing: world-space polylines `[x0, y0, x1, y1, ...]`, curved when the space is. */
 export interface Dimension { line: Float64Array; feet: [Float64Array, Float64Array]; }
@@ -11,7 +11,7 @@ export interface MeasureValue { value: number; x: number; y: number; dimension: 
 
 /** The short name written before the number on the canvas. */
 export const QUANTITY_SYMBOL: Record<Quantity, string> = {
-  distance: 'd', length: 'ℓ', perimeter: 'P', area: 'A', radius: 'r', slope: 'm', cross_ratio: 'λ',
+  distance: 'd', length: 'ℓ', perimeter: 'P', area: 'A', radius: 'r', slope: 'm', cross_ratio: 'λ', parallel_angle: 'Π',
 };
 
 /** Decodes the engine's flat list: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1` per measurement. */
@@ -44,4 +44,4 @@ export function measureNumber(value: number): string {
 }
 
 /** `d = 5`, `A = 12.57`, `m = undefined`. */
-export const measureText = (quantity: Quantity, value: number): string => `${QUANTITY_SYMBOL[quantity]} = ${measureNumber(value)}`;
+export const measureText = (quantity: Quantity, value: number): string => `${QUANTITY_SYMBOL[quantity]} = ${measureNumber(value)}${quantity === 'parallel_angle' && Number.isFinite(value) ? '°' : ''}`;

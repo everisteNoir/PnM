@@ -46,6 +46,8 @@ struct Solution {
     lines: HashMap<ObjectId, HLine>,
     frames: HashMap<ObjectId, Frame>,
     conics: HashMap<ObjectId, HConic>,
+    /// The first defining point of each conic, from which its meets with another are counted.
+    anchors: HashMap<ObjectId, HPoint>,
 }
 
 /// How many samples a conic of the disk view is drawn with.
@@ -273,8 +275,13 @@ impl Solution {
             }
         }
         match (self.lines.get(&first), self.lines.get(&second)) {
-            (Some(a), Some(b)) if index == 0 => a.meet(*b).ok(),
-            _ => None,
+            (Some(a), Some(b)) => (index == 0).then(|| a.meet(*b).ok()).flatten(),
+            _ => {
+                let (a, b) = (self.conics.get(&first)?, self.conics.get(&second)?);
+                a.meet_conic(*b, *self.anchors.get(&first)?)
+                    .get(usize::from(index))
+                    .copied()
+            }
         }
     }
 
@@ -315,12 +322,13 @@ impl Solution {
                         .iter()
                         .map(|id| solved.points.get(id).copied())
                         .collect();
-                    if let Some(conic) = found
+                    if let Some((conic, anchor)) = found
                         .and_then(|p| <[HPoint; 5]>::try_from(p).ok())
-                        .and_then(|p| HConic::through(p).ok())
-                        .filter(|conic| chart_conic(*conic).is_some())
+                        .and_then(|p| Some((HConic::through(p).ok()?, p[0])))
+                        .filter(|(conic, _)| chart_conic(*conic).is_some())
                     {
                         solved.conics.insert(object.id, conic);
+                        solved.anchors.insert(object.id, anchor);
                     }
                     None
                 }
@@ -354,6 +362,37 @@ impl Solution {
                         solved.points.get(c),
                     ) {
                         (Some(a), Some(b), Some(c)) => a.harmonic_conjugate(*b, *c).ok(),
+                        _ => None,
+                    }
+                }
+                ObjectKind::Perspectivity {
+                    point,
+                    center,
+                    line,
+                } => {
+                    match (
+                        solved.points.get(point),
+                        solved.points.get(center),
+                        solved.lines.get(line),
+                    ) {
+                        // The ray from the centre through the point, cut by the line.
+                        (Some(p), Some(o), Some(line)) => {
+                            o.join(*p).and_then(|ray| ray.meet(*line)).ok()
+                        }
+                        _ => None,
+                    }
+                }
+                ObjectKind::Involution {
+                    point,
+                    center,
+                    axis,
+                } => {
+                    match (
+                        solved.points.get(point),
+                        solved.points.get(center),
+                        solved.lines.get(axis),
+                    ) {
+                        (Some(p), Some(o), Some(axis)) => p.involution(*o, *axis).ok(),
                         _ => None,
                     }
                 }
@@ -482,6 +521,8 @@ impl Construction {
                 | ObjectKind::PointAtInfinity { .. }
                 | ObjectKind::HarmonicConjugate { .. }
                 | ObjectKind::ProjectiveImage { .. }
+                | ObjectKind::Perspectivity { .. }
+                | ObjectKind::Involution { .. }
                 | ObjectKind::ConicFive { .. }
                 | ObjectKind::ConicPolar { .. }
                 | ObjectKind::ConicPole { .. }
@@ -813,7 +854,6 @@ impl Construction {
         point: ObjectId,
         conic: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
-        self.expect_projective()?;
         self.expect_point(point)?;
         self.expect_conic(conic)?;
         self.push_object(ObjectKind::ConicPolar { point, conic })
@@ -825,7 +865,6 @@ impl Construction {
         line: ObjectId,
         conic: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
-        self.expect_projective()?;
         if !self
             .get(line)
             .ok_or(GeometryError::UnknownObject(line))?
@@ -840,7 +879,19 @@ impl Construction {
 
     fn expect_conic(&self, id: ObjectId) -> Result<(), GeometryError> {
         let object = self.get(id).ok_or(GeometryError::UnknownObject(id))?;
-        if matches!(object.kind, ObjectKind::ConicFive { .. }) {
+        // In the projective plane a conic is given by five points; in the Euclidean one any circle or
+        // conic has poles and polars.
+        let suits = match self.geometry.family {
+            GeometryFamily::Projective => matches!(object.kind, ObjectKind::ConicFive { .. }),
+            GeometryFamily::Euclidean => object.kind.is_conic() || object.kind.is_circle(),
+            _ => {
+                return Err(GeometryError::InvalidProject(
+                    "poles and polars of conics belong to the plane and the projective plane"
+                        .into(),
+                ))
+            }
+        };
+        if suits {
             Ok(())
         } else {
             Err(GeometryError::ExpectedCurve(id))
@@ -865,6 +916,58 @@ impl Construction {
             self.expect_point(*id)?;
         }
         self.push_derived_point(ObjectKind::ProjectiveImage { point, from, to })
+    }
+
+    /// The image of `point` under the perspectivity from `center` onto `line`: where the line through the
+    /// centre and the point cuts it.
+    pub fn add_perspectivity(
+        &mut self,
+        point: ObjectId,
+        center: ObjectId,
+        line: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.check_from_centre(point, center, line)?;
+        self.push_derived_point(ObjectKind::Perspectivity {
+            point,
+            center,
+            line,
+        })
+    }
+
+    /// The image of `point` under the involution with this centre and axis (the harmonic homology): the
+    /// point of the line through the centre and `point` that is its harmonic conjugate there. Applied
+    /// twice it gives `point` back; the centre and every point of the axis stay put.
+    pub fn add_involution(
+        &mut self,
+        point: ObjectId,
+        center: ObjectId,
+        axis: ObjectId,
+    ) -> Result<ObjectId, GeometryError> {
+        self.check_from_centre(point, center, axis)?;
+        self.push_derived_point(ObjectKind::Involution {
+            point,
+            center,
+            axis,
+        })
+    }
+
+    fn check_from_centre(
+        &self,
+        point: ObjectId,
+        center: ObjectId,
+        line: ObjectId,
+    ) -> Result<(), GeometryError> {
+        self.expect_projective()?;
+        self.expect_point(point)?;
+        self.expect_point(center)?;
+        if point == center {
+            return Err(GeometryError::IdenticalPoints);
+        }
+        match self.get(line) {
+            Some(object) if object.kind.is_straight() => Ok(()),
+            Some(_) => Err(GeometryError::ExpectedStraight(line)),
+            None => Err(GeometryError::UnknownObject(line)),
+        }
     }
 
     fn expect_projective(&self) -> Result<(), GeometryError> {
@@ -1261,17 +1364,18 @@ mod tests {
     }
 
     #[test]
-    fn conic_kinds_are_refused_outside_projective_geometry() {
+    fn conic_kinds_are_refused_where_they_mean_nothing() {
         let mut euclid = Construction::new();
         let a = euclid.add_point(Vec2::new(0.0, 0.0)).unwrap();
         let line = {
             let b = euclid.add_point(Vec2::new(1.0, 0.0)).unwrap();
             euclid.add_line(a, b).unwrap()
         };
-        let conic = ObjectId(1);
-        assert!(euclid.add_conic_polar(a, conic).is_err());
-        assert!(euclid.add_conic_pole(line, conic).is_err());
-        assert!(!euclid.kind_supported(&ObjectKind::ConicPolar { point: a, conic }));
+        // A point is not a conic, and a curved plane has no poles of this kind.
+        assert!(euclid.add_conic_polar(a, a).is_err());
+        assert!(euclid.add_conic_pole(line, a).is_err());
+        let kind = ObjectKind::ConicPolar { point: a, conic: a };
+        assert!(!Construction::new_hyperbolic().kind_supported(&kind));
     }
 
     fn disk_doc() -> Construction {
@@ -1439,5 +1543,70 @@ mod tests {
         let (a, b) = (runs[0][0], runs[0][runs[0].len() - 1]);
         assert!(a.z.abs() < 1e-12 && b.z.abs() < 1e-12);
         assert!((a.x + b.x).abs() < 1e-9 && (a.y + b.y).abs() < 1e-9);
+    }
+
+    #[test]
+    fn two_conics_meet_in_up_to_four_points_that_keep_their_numbers() {
+        let mut c = doc();
+        let conic = |c: &mut Construction, a: f64, b: f64| {
+            let ids: Vec<ObjectId> = [0.3f64, 1.5, 2.6, 3.9, 5.2]
+                .iter()
+                .map(|t| c.add_point(Vec2::new(a * t.cos(), b * t.sin())).unwrap())
+                .collect();
+            c.add_conic_through(&ids).unwrap()
+        };
+        let wide = conic(&mut c, 2.0, 1.0);
+        let tall = conic(&mut c, 1.0, 2.0);
+        let meets: Vec<ObjectId> = (0..4)
+            .map(|i| c.add_intersection(wide, tall, i).unwrap())
+            .collect();
+        assert!(c.add_intersection(wide, tall, 4).is_err());
+        let at = c.positions();
+        // x²/4 + y² = 1 and x² + y²/4 = 1 cross where x² = y² = 4/5.
+        for id in &meets {
+            let p = at[id];
+            assert!(
+                (p.x * p.x - 0.8).abs() < 1e-6 && (p.y * p.y - 0.8).abs() < 1e-6,
+                "{p:?}"
+            );
+        }
+        for (i, a) in meets.iter().enumerate() {
+            for b in &meets[i + 1..] {
+                assert!(at[a].distance(at[b]) > 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_perspectivity_and_an_involution_are_what_their_definitions_say() {
+        let mut c = doc();
+        let point = |c: &mut Construction, x, y| c.add_point(Vec2::new(x, y)).unwrap();
+        let (a, b) = (point(&mut c, 0.0, 0.0), point(&mut c, 1.0, 0.0));
+        let line = c.add_line(a, b).unwrap();
+        let centre = point(&mut c, 0.0, 2.0);
+        let p = point(&mut c, 1.0, 1.0);
+        let image = c.add_perspectivity(p, centre, line).unwrap();
+        assert!(c.positions()[&image].distance(Vec2::new(2.0, 0.0)) < 1e-9);
+        let once = c.add_involution(p, centre, line).unwrap();
+        let twice = c.add_involution(once, centre, line).unwrap();
+        assert!(c.positions()[&twice].distance(Vec2::new(1.0, 1.0)) < 1e-9);
+        // (O, Q; P, P') is harmonic, Q being where the line OP meets the axis.
+        let ratio = c
+            .add_measure(
+                crate::measure::Quantity::CrossRatio,
+                vec![centre, image, p, once],
+            )
+            .unwrap();
+        let value = c
+            .measurements(300.0)
+            .iter()
+            .find(|m| m.id == ratio)
+            .unwrap()
+            .value;
+        assert!((value.unwrap() + 1.0).abs() < 1e-9, "{value:?}");
+        // A centre on the axis maps nothing.
+        assert!(c.add_involution(p, a, line).is_err());
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
     }
 }

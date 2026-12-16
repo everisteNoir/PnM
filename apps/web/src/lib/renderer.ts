@@ -1,4 +1,5 @@
-import { fixedPoints, toneOf } from './palette';
+import { fixedPoints, TONES, toneOf } from './palette';
+import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
 import { lowQuality } from './quality';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
@@ -22,7 +23,9 @@ export function setMeasurements(values: Map<number, MeasureValue>): void { measu
 /** Geodesics of a hyperbolic document as world-space polylines `[x0, y0, x1, y1, ...]`; null when the document is Euclidean. */
 /** Whether the polylines are those of a spherical document: the unit circle is the equator, not a boundary at infinity. */
 let sphericalView = false;
-export function setSphericalView(on: boolean): void { sphericalView = on; }
+let latitudeRadii: ArrayLike<number> = [];
+/** `radii` are the latitude circles of the sphere's plane view, from the engine. */
+export function setSphericalView(on: boolean, radii: ArrayLike<number> = []): void { sphericalView = on; latitudeRadii = radii; }
 /** The projective plane drawn as a disk: its rim is the line at infinity and opposite rim points are one point, so a point on it is drawn twice. */
 let projectiveDisk = false;
 export function setProjectiveDisk(on: boolean): void { projectiveDisk = on; }
@@ -318,7 +321,7 @@ export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Ve
 export interface Pulse { x: number; y: number; t0: number; }
 /** `reveals` maps an object id to the time its draw-in animation began. */
 /** An object that was just deleted, kept for a moment so it can fade out instead of vanishing. */
-export interface Ghost { t0: number; objects: GeometryObject[]; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
+export interface Ghost { t0: number; objects: GeometryObject[]; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; }
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
 export interface Extras {
@@ -328,6 +331,8 @@ export interface Extras {
   sweeps?: ReadonlyMap<number, number>;
   /** Points of the 3D view seen from above, drawn faintly in the Oxy plane. */
   shadows?: readonly { x: number; y: number; z: number; label?: string }[];
+  /** The pushpins of pinned points that show right now, by point. */
+  pins?: ReadonlyMap<number, PinDraw>;
   /** Presentation opacity multipliers (0..1) for objects the timeline controls. */
   timeline?: ReadonlyMap<number, number>;
   /** Presentation: draw-in progress (0..1) of objects being drawn by a timeline step, and flash strength (0..1) of objects being indicated. */
@@ -448,7 +453,25 @@ export function drawConstruction(
   context.clearRect(0, 0, width, height);
 
   const gridP = display.showGrid ? easeInOut(display.gridProgress ?? 1) : 0;
-  if (gridP > 0.002) {
+  if (gridP > 0.002 && sphericalView) {
+    // Latitude circles about the north pole and meridians every 30°, revealed outwards like the plane's grid.
+    const reach = Math.hypot(width, height) * gridP;
+    context.beginPath();
+    for (let i = 0; i < latitudeRadii.length; i++) {
+      const radius = latitudeRadii[i] * scale;
+      if (radius > reach) continue;
+      context.moveTo(cx + radius, cy);
+      context.arc(cx, cy, radius, 0, Math.PI * 2);
+    }
+    for (let k = 0; k < 12; k++) {
+      const angle = k * Math.PI / 6;
+      context.moveTo(cx, cy);
+      context.lineTo(cx + Math.cos(angle) * reach, cy - Math.sin(angle) * reach);
+    }
+    context.lineWidth = 1;
+    context.strokeStyle = `rgba(${WHITE},${.07 * Math.min(1, gridP * 1.6)})`;
+    context.stroke();
+  } else if (gridP > 0.002) {
     // Lines appear in rings around the origin; the whole grid also fades with the progress.
     const reach = Math.hypot(width, height) * gridP;
     // The ring's edge is soft: lines fade in over a band instead of snapping on at a hard border.
@@ -524,7 +547,7 @@ export function drawConstruction(
   const special: GeometryObject[] = [];
   const shared = new Map<string | undefined, GeometryObject[]>();
   for (const object of construction.objects) {
-    if (isPointObject(object)) continue;
+    if (isPointObject(object) || object.kind.type === 'text') continue;
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
     if (lit(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || !isDefaultStyle(object.style)) special.push(object);
@@ -548,11 +571,17 @@ export function drawConstruction(
   }
   drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
   drawMeasures(context, construction, width, height, view, lit);
+  for (const object of construction.objects) {
+    const world = object.kind.type === 'text' ? textPositions.get(object.id) : undefined;
+    // A new text fades in as the other objects draw themselves in.
+    if (world) drawText(context, object, screenPoint(world, width, height, view), lit(object.id), visibility(object, extras, lit(object.id)) * Math.min(1, 2 * revealProgress(extras, object.id)));
+  }
   drawGhosts(context, extras, width, height, view, margin);
   drawShadows(context, extras, width, height, view);
   drawPulses(context, extras.pulses, extras.now, width, height, view);
 
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
+  if (extras.pins?.size) drawPins(context, construction, pointPositions, extras, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
   if (!lowQuality()) fadeEdges(context, width, height);
 }
@@ -670,6 +699,8 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     context.lineWidth = lit(object.id) ? 2 : 1.4;
     context.stroke();
     const mid = first + sweep / 2;
+    // The angle of parallelism is a measurement and writes its own number.
+    if (object.kind.type === 'measure') { context.restore(); continue; }
     context.fillStyle = `rgba(${WHITE},.75)`;
     context.font = '11px system-ui, sans-serif';
     context.textAlign = 'center';
@@ -772,6 +803,59 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
   context.restore();
 }
 
+/** The lower left corner of each text object, in world units. Set by the app. */
+let textPositions = new Map<number, Vec2>();
+export function setTextPositions(at: Map<number, Vec2>): void { textPositions = at; }
+export function textPosition(id: number): Vec2 | undefined { return textPositions.get(id); }
+const TEXT_LINE = 18;
+const TEXT_FONT = '14px system-ui, sans-serif';
+let textWidths: CanvasRenderingContext2D | null = null;
+
+/** The box a text covers on screen. */
+function textBox(content: string, at: Vec2): { x: number; y: number; w: number; h: number; lines: string[] } {
+  textWidths ??= document.createElement('canvas').getContext('2d');
+  const lines = content.split('\n');
+  if (textWidths) textWidths.font = TEXT_FONT;
+  const w = Math.max(...lines.map((line) => textWidths?.measureText(line).width ?? line.length * 7)) + 12;
+  const h = lines.length * TEXT_LINE + 6;
+  return { x: at.x, y: at.y - h, w, h, lines };
+}
+
+/** The topmost text under the screen point `(x, y)`. */
+export function hitTestText(construction: Construction, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
+  for (let i = construction.objects.length - 1; i >= 0; i--) {
+    const object = construction.objects[i];
+    if (object.hidden || object.kind.type !== 'text') continue;
+    const world = textPositions.get(object.id);
+    if (!world) continue;
+    const box = textBox(object.kind.data.content, screenPoint(world, width, height, view));
+    if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) return object.id;
+  }
+  return null;
+}
+
+function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at: Vec2, on: boolean, alpha: number): void {
+  if (object.kind.type !== 'text' || alpha <= .003) return;
+  const box = textBox(object.kind.data.content, at);
+  context.save();
+  context.globalAlpha = alpha;
+  context.font = TEXT_FONT;
+  context.textAlign = 'left';
+  context.textBaseline = 'middle';
+  if (on) {
+    context.beginPath();
+    context.roundRect(box.x, box.y, box.w, box.h, 7);
+    context.fillStyle = 'rgba(20,40,60,.82)';
+    context.fill();
+    context.strokeStyle = `rgba(${ACCENT},.6)`;
+    context.lineWidth = 1;
+    context.stroke();
+  }
+  context.fillStyle = `rgba(${inkOf(object.style, false)},${on ? 1 : .92})`;
+  box.lines.forEach((line, row) => context.fillText(line, box.x + 6, box.y + 3 + TEXT_LINE * (row + .5)));
+  context.restore();
+}
+
 /** Each visible measurement as a small label at the place the engine chose for it. */
 function drawMeasures(context: CanvasRenderingContext2D, construction: Construction, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
   if (!measureValues.size) return;
@@ -843,6 +927,9 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         context.strokeStyle = `rgba(${WHITE},${.5 * (1 - t)})`;
         context.lineWidth = 1;
         context.stroke();
+      } else if (object.kind.type === 'text') {
+        const world = ghost.texts?.get(object.id);
+        if (world) drawText(context, object, screenPoint(world, width, height, view), false, alpha);
       } else {
         drawCurve(context, maps, object, width, height, view, 1, false, alpha);
       }
@@ -1243,7 +1330,47 @@ function drawPulses(context: CanvasRenderingContext2D, pulses: readonly Pulse[],
   context.restore();
 }
 
-/** Small badges that show where a constraint acts: pinned, level, plumb, parallel, perpendicular, equal, or a fixed distance. */
+/** A pushpin stuck in each pinned point, leaning away from the label. */
+function drawPins(context: CanvasRenderingContext2D, construction: Construction, positions: PointPositions, extras: Extras, width: number, height: number, view: CanvasView): void {
+  const gone = new Set(construction.objects.filter((o) => o.hidden || (((construction.hidden_layers ?? 0) >> (o.layer ?? 0)) & 1)).map((o) => o.id));
+  for (const [id, pin] of extras.pins ?? []) {
+    const at = positions.get(id);
+    if (!at || gone.has(id) || pin.alpha <= 0) continue;
+    const p = screenPoint(at, width, height, view);
+    const alpha = pin.alpha * (extras.timeline?.get(id) ?? 1);
+    context.save();
+    context.translate(p.x, p.y);
+    if (pin.ring > 0 && pin.ring < 1) {
+      context.beginPath();
+      context.arc(0, 0, 4 + pin.ring * 14, 0, Math.PI * 2);
+      context.strokeStyle = TONES.fixed;
+      context.lineWidth = 1.5;
+      context.globalAlpha = alpha * (1 - pin.ring);
+      context.stroke();
+    }
+    context.globalAlpha = alpha;
+    context.rotate(-0.62);
+    context.translate(0, -pin.lift * 22);
+    context.lineCap = 'round';
+    context.beginPath();
+    context.moveTo(0, -1);
+    context.lineTo(0, -9);
+    context.strokeStyle = `rgb(${WHITE})`;
+    context.lineWidth = 1.5;
+    context.stroke();
+    context.beginPath();
+    context.roundRect(-6, -12, 12, 3.5, 1.75); // the rim against the paper
+    context.moveTo(-2.6, -12); context.lineTo(-2.2, -17); context.lineTo(2.2, -17); context.lineTo(2.6, -12); context.closePath();
+    context.roundRect(-5, -21, 10, 4.5, 2.25); // where the thumb goes
+    context.shadowColor = TONES.fixed;
+    context.shadowBlur = 9;
+    context.fillStyle = TONES.fixed;
+    context.fill();
+    context.restore();
+  }
+}
+
+/** Small badges that show where a constraint acts: plumb, parallel, perpendicular, equal, or a fixed distance. Pins are `drawPins`. */
 function drawConstraintMarks(context: CanvasRenderingContext2D, construction: Construction, positions: PointPositions, width: number, height: number, view: CanvasView): void {
   const list = construction.constraints;
   if (!list?.length) return;
@@ -1272,7 +1399,6 @@ function drawConstraintMarks(context: CanvasRenderingContext2D, construction: Co
   for (const constraint of list) {
     const d = constraint.data as Record<string, number>;
     switch (constraint.type) {
-      case 'fixed': { const p = positions.get(d.point); if (p) badge(p, 'pin', 0, 18); break; }
       case 'horizontal': { const m = mid(d.a, d.b); if (m) badge(m, 'H'); break; }
       case 'vertical': { const m = mid(d.a, d.b); if (m) badge(m, 'V', 16, 0); break; }
       case 'distance': { const m = mid(d.a, d.b); if (m) badge(m, `${Math.round(d.value * 1000) / 1000}`); break; }
