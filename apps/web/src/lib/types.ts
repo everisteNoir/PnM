@@ -84,6 +84,8 @@ export interface PerpendicularBisectorObject { id: number; label?: string; hidde
 export interface AngleBisectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle_bisector'; data: { a: number; vertex: number; b: number } }; }
 export interface CircleThroughThreeObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_through_three'; data: { a: number; b: number; c: number } }; }
 export interface PolygonObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'polygon'; data: { vertices: number[] } }; }
+export interface InversionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'inversion'; data: { point: number; circle: number } }; }
+export interface TriangleCentreObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'triangle_centre'; data: { a: number; b: number; c: number; centre: 'centroid' | 'circumcentre' | 'incentre' | 'orthocentre' } }; }
 export interface ReflectObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'reflect'; data: { point: number; mirror: number } }; }
 export interface RotateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'rotate'; data: { point: number; center: number; degrees: number } }; }
 export interface TranslateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'translate'; data: { point: number; from: number; to: number } }; }
@@ -91,6 +93,10 @@ export interface DilateObject { id: number; label?: string; hidden?: boolean; st
 
 export interface CircleRadiusObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_radius'; data: { center: number; radius: number } }; }
 export interface CommonPerpendicularObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'common_perpendicular'; data: { first: number; second: number } }; }
+export interface PerspectivityObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'perspectivity'; data: { point: number; center: number; line: number } }; }
+export interface InvolutionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'involution'; data: { point: number; center: number; axis: number } }; }
+export interface HorocycleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'horocycle'; data: { center: number; through: number } }; }
+export interface HypercycleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'hypercycle'; data: { line: number; through: number } }; }
 export interface LimitingParallelObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'limiting_parallel'; data: { through: number; reference: number; index: number } }; }
 export interface TangentObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent'; data: { point: number; circle: number; index: number } }; }
 
@@ -101,21 +107,25 @@ export interface SemicircleObject { id: number; label?: string; hidden?: boolean
 export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
 export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number } }; }
 export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
-export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio'; targets: number[] } }; }
+export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string } }; }
+export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; position: Vec2; anchor?: number } }; }
+export interface ParametricObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'parametric'; data: { x: string; y: string; parameter: string; from: number; to: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
 export type GeometryObject = { layer?: number } & (
-  | LimitingParallelObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | CircleCompassObject
+  | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | CircleCompassObject
   | CircleRadiusObject
   | TangentObject
   | PerpendicularBisectorObject
   | AngleBisectorObject
   | CircleThroughThreeObject
   | PolygonObject
+  | InversionObject
+  | TriangleCentreObject
   | ReflectObject
   | RotateObject
   | TranslateObject
@@ -143,7 +153,7 @@ export type StraightGeometries = Map<number, StraightGeometry>;
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
 
-const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'reflect', 'rotate', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image']);
+const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image']);
 
 export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
@@ -164,12 +174,17 @@ export interface Construction {
   /** Absent means Euclidean. */
   geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'projective'; model: string; /** Reserved for real-valued curvature; absent means the family's own value. */ curvature?: number };
   constraints?: { type: string; data: Record<string, number> }[];
+  /** Drawing layers that are hidden or locked, one bit per layer. */
+  hidden_layers?: number;
+  locked_layers?: number;
 }
 
 export type Tool =
   | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
   | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'tangent_at' | 'locus' | 'envelope' | 'angle' | 'angle_lines' | 'vector'
+  | 'text' | 'perspectivity' | 'involution' | 'tangent_line' | 'horocycle' | 'hypercycle' | 'measure_parallel_angle'
   | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio'
+  | 'inversion' | 'circumcentre' | 'incentre' | 'orthocentre' | 'centroid'
   | 'harmonic' | 'quadrangle' | 'projective_map' | 'infinity_point'
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
@@ -251,6 +266,9 @@ export interface PnmEngine {
   add_solid(kindJson: string): number;
   add_solid_point(x: number, y: number, z: number): number;
   move_solid_point(id: number, x: number, y: number, z: number): void;
+  add_solid_point_on(object: number, ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): number;
+  slide_solid_point(id: number, ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): void;
+  delete_solids(ids: Uint32Array): Uint32Array;
   delete_solid(id: number): Uint32Array;
   set_solid_hidden(id: number, hidden: boolean): void;
   history_depths(): Uint32Array;
@@ -277,20 +295,34 @@ export interface PnmEngine {
   add_harmonic_conjugate(a: number, b: number, c: number): number;
   add_conic_polar(point: number, conic: number): number;
   add_conic_pole(line: number, conic: number): number;
+  add_inversion(point: number, circle: number): number;
+  add_triangle_centre(a: number, b: number, c: number, centre: string): number;
   /** Projective only: show the document as the unit disk (true) or in its affine chart (false). */
   set_projective_view(disk: boolean): void;
   /** Projective only: the image of a point under the projectivity taking four points to four others. */
   add_projective_image(point: number, from: number[] | Uint32Array, to: number[] | Uint32Array): number;
   /** Spherical only: turns the whole sphere so that the point is at the centre. */
   recentre_sphere(on: number): void;
+  turn_sphere_frame(on: number, fraction: number): void;
+  end_turn(): void;
+  spherical_latitude(): Float64Array;
   add_pole(of: number): number;
   add_polar(of: number): number;
   add_offset(from: number, length: number, degrees: number): number;
   add_limiting_parallel(through: number, reference: number, index: number): number;
+  add_horocycle(center: number, through: number): number;
+  add_perspectivity(point: number, center: number, line: number): number;
+  add_involution(point: number, center: number, axis: number): number;
+  add_hypercycle(line: number, through: number): number;
   add_common_perpendicular(first: number, second: number): number;
   /** The plane position `[x, y]` of the globe point in a direction from its centre; empty at the south pole. */
   globe_to_plane(x: number, y: number, z: number): number[];
   set_layer(id: number, layer: number): void;
+  add_text(content: string, x: number, y: number): number;
+  set_text(id: number, content: string): void;
+  text_positions(): Float64Array;
+  set_layer_state(layer: number, hidden: boolean, locked: boolean): void;
+  duplicate(ids: Uint32Array, dx: number, dy: number): Uint32Array;
   export_geogebra(): string;
   set_hidden(id: number, hidden: boolean): void;
   set_style(ids: number[] | Uint32Array, styleJson: string): void;

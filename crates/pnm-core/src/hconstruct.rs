@@ -9,7 +9,9 @@
 //! silently be wrong here.
 
 use crate::geometry::GeometryFamily;
+use crate::hconic;
 use crate::hyperbolic::{polygon_metrics, DiskPoint, Geodesic, HCircle, HPoint};
+use crate::measure::Quantity;
 use crate::{
     dot, intersect_curves, Construction, Curve, GeometryError, GeometryObject, ObjectId,
     ObjectKind, Vec2, PARAMETER_TOLERANCE,
@@ -100,12 +102,11 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
             reference,
             index: which,
         } => {
-            let reference = hcurve(index, *reference, positions)?;
-            let [first, second] = disk(positions, through)?
-                .limiting_parallels(reference.geodesic)
-                .ok()?;
+            let from = disk(positions, through)?;
+            let ends = parallel_ends(index, *reference, positions, from)?;
+            let end = HPoint::new(ends[usize::from(*which).min(1)]).ok()?;
             Some(HCurve {
-                geodesic: if *which == 0 { first } else { second },
+                geodesic: HPoint::from(from).geodesic_to(end).ok()?,
                 ends: None,
             })
         }
@@ -153,6 +154,153 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
     }
 }
 
+/// The two ends at infinity of the straight `reference`, seen from `p` off it, in the order the limiting
+/// parallels are numbered. A line defined by two points is numbered by its own heading (first the end
+/// towards the second point); any other by the turn seen from `p`. Neither changes when the line crosses
+/// the centre of the disk, where the way the geodesic is stored does.
+fn parallel_ends(
+    index: &Index,
+    reference: ObjectId,
+    positions: &HashMap<ObjectId, Vec2>,
+    p: DiskPoint,
+) -> Option<[Vec2; 2]> {
+    let geodesic = hcurve(index, reference, positions)?.geodesic;
+    if geodesic.contains(p.position()) {
+        return None;
+    }
+    let [e0, e1] = geodesic.ideal_endpoints();
+    let defining = match &index.get(&reference)?.kind {
+        ObjectKind::Line { start, end } | ObjectKind::Segment { start, end } => Some((start, end)),
+        ObjectKind::Ray { start, through } => Some((start, through)),
+        _ => None,
+    };
+    let keep = match defining {
+        Some((a, b)) => {
+            let heading =
+                geodesic.parameter(*positions.get(b)?) - geodesic.parameter(*positions.get(a)?);
+            (geodesic.parameter(e1) - geodesic.parameter(e0)) * heading < 0.0
+        }
+        None => {
+            let (q0, q1) = (p.to_origin(e0), p.to_origin(e1));
+            q0.x * q1.y - q0.y * q1.x > 0.0
+        }
+    };
+    Some(if keep { [e0, e1] } else { [e1, e0] })
+}
+
+/// A horocycle or hypercycle as the Euclidean circle (or, for a hypercycle through the straight chord of
+/// its line's ends, segment) it is drawn as. Only the part inside the disk belongs to it.
+struct Cycle {
+    curve: Curve,
+    /// The drawn part: the angle it starts at and how far it turns (`TAU` for a horocycle).
+    from: f64,
+    sweep: f64,
+}
+
+fn cycle(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> Option<Cycle> {
+    let tau = std::f64::consts::TAU;
+    match &index.get(&id)?.kind {
+        ObjectKind::Horocycle { center, through } => {
+            let omega = point(positions, center)?;
+            if !omega.is_ideal() {
+                return None;
+            }
+            let (omega, p) = (omega.position(), disk(positions, through)?.position());
+            // Tangent to the boundary at omega: its centre is s·omega and its radius 1 − s.
+            let gap = 1.0 - (p.x * omega.x + p.y * omega.y);
+            let s = (1.0 - p.x * p.x - p.y * p.y) / (2.0 * gap);
+            Some(Cycle {
+                curve: Curve::Circle {
+                    center: omega * s,
+                    radius: 1.0 - s,
+                },
+                from: omega.y.atan2(omega.x),
+                sweep: tau,
+            })
+        }
+        ObjectKind::Hypercycle { line, through } => {
+            let geodesic = hcurve(index, *line, positions)?.geodesic;
+            let p = disk(positions, through)?.position();
+            let [e0, e1] = geodesic.ideal_endpoints();
+            let Some(center) =
+                crate::euclid::centre(crate::euclid::CentreKind::Circumcentre, e0, e1, p)
+            else {
+                return Some(Cycle {
+                    curve: Curve::Straight {
+                        origin: e0,
+                        direction: e1 - e0,
+                        min: 0.0,
+                        max: 1.0,
+                    },
+                    from: 0.0,
+                    sweep: 0.0,
+                });
+            };
+            let angle = |v: Vec2| (v.y - center.y).atan2(v.x - center.x);
+            let (mut from, to) = (angle(e0), angle(e1));
+            let mut sweep = (to - from).rem_euclid(tau);
+            // The arc from one end to the other that passes through `p`.
+            if (angle(p) - from).rem_euclid(tau) > sweep {
+                from = to;
+                sweep = tau - sweep;
+            }
+            Some(Cycle {
+                curve: Curve::Circle {
+                    center,
+                    radius: center.distance(p),
+                },
+                from,
+                sweep,
+            })
+        }
+        _ => None,
+    }
+}
+
+impl Cycle {
+    /// The point at `parameter`: the angle round the circle, or the fraction along the chord.
+    fn at(&self, parameter: f64) -> Option<Vec2> {
+        match &self.curve {
+            Curve::Circle { center, radius } => {
+                Some(*center + Vec2::new(parameter.cos(), parameter.sin()) * *radius)
+            }
+            Curve::Straight {
+                origin, direction, ..
+            } => Some(*origin + *direction * parameter),
+            Curve::Conic(_) => None,
+        }
+    }
+
+    fn polyline(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
+        match &self.curve {
+            Curve::Circle { center, radius } => {
+                let r_px = radius * pixels_per_unit;
+                let step = if r_px > tolerance_px {
+                    2.0 * (1.0 - tolerance_px / r_px).acos()
+                } else {
+                    std::f64::consts::FRAC_PI_4
+                };
+                let steps = ((self.sweep / step.max(1e-3)).ceil() as usize).clamp(8, 2000);
+                (0..=steps)
+                    .flat_map(|i| {
+                        let a = self.from + self.sweep * i as f64 / steps as f64;
+                        [center.x + radius * a.cos(), center.y + radius * a.sin()]
+                    })
+                    .collect()
+            }
+            Curve::Straight {
+                origin, direction, ..
+            } => vec![
+                origin.x,
+                origin.y,
+                origin.x + direction.x,
+                origin.y + direction.y,
+            ],
+            Curve::Conic(_) => Vec::new(),
+        }
+    }
+}
+
 /// Whether `p` (already on the geodesic) lies between the two end points, ideal ones included.
 fn within(geodesic: Geodesic, ends: Option<(HPoint, HPoint)>, p: DiskPoint) -> bool {
     let Some((a, b)) = ends else { return true };
@@ -197,12 +345,30 @@ fn hcircle(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> 
 enum Shape {
     Curve(HCurve),
     Circle(HCircle),
+    /// A horocycle or hypercycle, by what it is drawn as.
+    Cycle(DrawnCycle),
+}
+
+/// The Euclidean curve of a [`Cycle`], copyable like the other shapes.
+#[derive(Clone, Copy)]
+enum DrawnCycle {
+    Circle(Vec2, f64),
+    Chord(Vec2, Vec2),
 }
 
 fn shape(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> Option<Shape> {
     hcurve(index, id, positions)
         .map(Shape::Curve)
         .or_else(|| hcircle(index, id, positions).map(Shape::Circle))
+        .or_else(|| {
+            Some(Shape::Cycle(match cycle(index, id, positions)?.curve {
+                Curve::Circle { center, radius } => DrawnCycle::Circle(center, radius),
+                Curve::Straight {
+                    origin, direction, ..
+                } => DrawnCycle::Chord(origin, direction),
+                Curve::Conic(_) => return None,
+            }))
+        })
 }
 
 /// The shape as the Euclidean curve it is drawn as in the disk: a geodesic is a diameter or a circle
@@ -213,6 +379,13 @@ fn drawn(shape: Shape) -> Curve {
             let (center, radius) = circle.euclidean();
             Curve::Circle { center, radius }
         }
+        Shape::Cycle(DrawnCycle::Circle(center, radius)) => Curve::Circle { center, radius },
+        Shape::Cycle(DrawnCycle::Chord(origin, direction)) => Curve::Straight {
+            origin,
+            direction,
+            min: 0.0,
+            max: 1.0,
+        },
         Shape::Curve(curve) => match curve.geodesic {
             Geodesic::Diameter { direction } => Curve::Straight {
                 origin: Vec2::ZERO,
@@ -235,7 +408,7 @@ fn meet(first: Shape, second: Shape, index: u8) -> Option<DiskPoint> {
     let p = DiskPoint::new(intersect_curves(drawn(first), drawn(second), index)?).ok()?;
     let reaches = |shape: Shape| match shape {
         Shape::Curve(curve) => within(curve.geodesic, curve.ends, p),
-        Shape::Circle(_) => true,
+        Shape::Circle(_) | Shape::Cycle(_) => true,
     };
     (reaches(first) && reaches(second)).then_some(p)
 }
@@ -367,8 +540,11 @@ fn on_curve(
     if let Some(h) = hcurve(index, curve, positions) {
         return Some(h.geodesic.point_at(clamp_to_ends(h, parameter)));
     }
-    let (c, r) = hcircle(index, curve, positions)?.euclidean();
-    Some(c + Vec2::new(parameter.cos(), parameter.sin()) * r)
+    if let Some(circle) = hcircle(index, curve, positions) {
+        let (c, r) = circle.euclidean();
+        return Some(c + Vec2::new(parameter.cos(), parameter.sin()) * r);
+    }
+    cycle(index, curve, positions)?.at(parameter)
 }
 
 fn clamp_to_ends(curve: HCurve, t: f64) -> f64 {
@@ -404,6 +580,32 @@ fn heading(
     }
 }
 
+/// The angle of parallelism of `p` and a line: at `p`, between the perpendicular dropped onto the line and
+/// the first limiting parallel. Returns the two directions, the second anticlockwise from the first, and the
+/// angle itself, `2·atan(e^−d)` for the distance `d` to the line.
+fn parallelism(
+    index: &Index,
+    positions: &HashMap<ObjectId, Vec2>,
+    p: ObjectId,
+    line: ObjectId,
+) -> Option<(Vec2, Vec2, Vec2, f64)> {
+    let from = disk(positions, &p)?;
+    let ends = parallel_ends(index, line, positions, from)?;
+    let foot = hcurve(index, line, positions)?
+        .geodesic
+        .foot_of(from.position())
+        .ok()?;
+    let here = HPoint::from(from);
+    let down = here.direction_to(foot.into()).ok()?;
+    let along = here.direction_to(HPoint::new(ends[0]).ok()?).ok()?;
+    let angle = 2.0 * (-from.distance(foot)).exp().atan();
+    Some(if down.x * along.y - down.y * along.x >= 0.0 {
+        (from.position(), down, along, angle)
+    } else {
+        (from.position(), along, down, angle)
+    })
+}
+
 /// Vertex of an angle object and the unit directions of its two arms there (conformal, so they are
 /// the true hyperbolic directions too).
 fn angle_at(
@@ -419,6 +621,14 @@ fn angle_at(
                 v.direction_to(point(positions, a)?).ok()?,
                 v.direction_to(point(positions, b)?).ok()?,
             ))
+        }
+        ObjectKind::Measure {
+            quantity: Quantity::ParallelAngle,
+            targets,
+        } => {
+            let (vertex, from, to, _) =
+                parallelism(index, positions, *targets.first()?, *targets.get(1)?)?;
+            Some((vertex, from, to))
         }
         ObjectKind::LineAngle { first, second } => {
             let (f, s) = (
@@ -458,11 +668,13 @@ impl Construction {
                     | ObjectKind::Polar { .. }
                     | ObjectKind::CommonPerpendicular { .. }
                     | ObjectKind::LimitingParallel { .. }
+                    | ObjectKind::Horocycle { .. }
+                    | ObjectKind::Hypercycle { .. }
+                    | ObjectKind::Perspectivity { .. }
+                    | ObjectKind::Involution { .. }
                     | ObjectKind::PointAtInfinity { .. }
                     | ObjectKind::HarmonicConjugate { .. }
                     | ObjectKind::ProjectiveImage { .. }
-                    | ObjectKind::ConicPolar { .. }
-                    | ObjectKind::ConicPole { .. }
             ),
             GeometryFamily::Hyperbolic => matches!(
                 kind,
@@ -490,16 +702,47 @@ impl Construction {
                     | ObjectKind::Tangent { .. }
                     | ObjectKind::LimitingParallel { .. }
                     | ObjectKind::CommonPerpendicular { .. }
+                    | ObjectKind::Horocycle { .. }
+                    | ObjectKind::Hypercycle { .. }
                     | ObjectKind::TangentAt { .. }
                     | ObjectKind::Arc { .. }
                     | ObjectKind::Sector { .. }
                     | ObjectKind::Semicircle { .. }
                     | ObjectKind::Measure { .. }
                     | ObjectKind::Locus { .. }
+                    | ObjectKind::Ellipse { .. }
+                    | ObjectKind::Hyperbola { .. }
+                    | ObjectKind::Parabola { .. }
             ),
             GeometryFamily::Spherical => Self::spherical_kind_supported(kind),
             GeometryFamily::Projective => Self::projective_kind_supported(kind),
         }
+    }
+
+    /// The outline of every ellipse, hyperbola and parabola that is defined, in the disk.
+    pub(crate) fn hyperbolic_conics(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
+        let positions = self.positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        let at = |id: &ObjectId| disk(&positions, id);
+        self.objects
+            .iter()
+            .filter_map(|object| {
+                let outline = match &object.kind {
+                    ObjectKind::Ellipse { f1, f2, through } => {
+                        hconic::two_foci(at(f1)?, at(f2)?, at(through)?, false)
+                    }
+                    ObjectKind::Hyperbola { f1, f2, through } => {
+                        hconic::two_foci(at(f1)?, at(f2)?, at(through)?, true)
+                    }
+                    ObjectKind::Parabola { focus, directrix } => hconic::parabola(
+                        at(focus)?,
+                        hcurve(&index, *directrix, &positions)?.geodesic,
+                    ),
+                    _ => None,
+                }?;
+                Some((object.id, outline))
+            })
+            .collect()
     }
 
     pub(crate) fn validate_hyperbolic(&self) -> Result<(), GeometryError> {
@@ -508,11 +751,15 @@ impl Construction {
                 "{what} are not supported in hyperbolic geometry"
             )))
         };
-        if !self.constraints.is_empty() {
-            return unsupported("constraints");
+        if !self
+            .constraints
+            .iter()
+            .all(|c| c.applies_in(GeometryFamily::Hyperbolic))
+        {
+            return unsupported("some of these constraints");
         }
-        if !self.space.is_empty() || !self.solids.is_empty() {
-            return unsupported("3D objects");
+        if !self.space.is_empty() || !self.solids.iter().all(|s| crate::hsolid::supports(&s.kind)) {
+            return unsupported("some of these 3D objects");
         }
         for object in &self.objects {
             if !self.kind_supported(&object.kind) {
@@ -627,7 +874,18 @@ impl Construction {
             };
             return Some((lo + margin, hi - margin));
         }
-        hcircle(&index, id, &positions).map(|_| (0.0, std::f64::consts::TAU))
+        if hcircle(&index, id, &positions).is_some() {
+            return Some((0.0, std::f64::consts::TAU));
+        }
+        let cycle = cycle(&index, id, &positions)?;
+        // Just inside the ends, which are at infinity.
+        Some(match cycle.curve {
+            Curve::Straight { .. } => (1.0e-3, 1.0 - 1.0e-3),
+            _ => {
+                let margin = cycle.sweep * 1.0e-3;
+                (cycle.from + margin, cycle.from + cycle.sweep - margin)
+            }
+        })
     }
 
     /// Whether `id` is a line, segment or perpendicular with a defined geodesic.
@@ -666,6 +924,8 @@ impl Construction {
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::Angle { .. }
                 | ObjectKind::LineAngle { .. }
+                | ObjectKind::Horocycle { .. }
+                | ObjectKind::Hypercycle { .. }
         ) {
             return true;
         }
@@ -690,6 +950,9 @@ impl Construction {
             | ObjectKind::CircleCompass { .. }
             | ObjectKind::CircleThroughThree { .. } => hcircle(&index, id, &positions).is_some(),
             ObjectKind::Polygon { vertices } => polygon_values(&positions, vertices).is_some(),
+            ObjectKind::Horocycle { .. } | ObjectKind::Hypercycle { .. } => {
+                cycle(&index, id, &positions).is_some()
+            }
             ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
                 angle_at(&index, &positions, &object.kind).is_some()
             }
@@ -788,6 +1051,12 @@ impl Construction {
                     polygon_outline(&positions, vertices, pixels_per_unit, tolerance_px)
                 {
                     out.push((object.id, outline));
+                }
+                continue;
+            }
+            if object.kind.is_cycle() {
+                if let Some(cycle) = cycle(&index, object.id, &positions) {
+                    out.push((object.id, cycle.polyline(pixels_per_unit, tolerance_px)));
                 }
                 continue;
             }
@@ -923,6 +1192,20 @@ impl Construction {
             let foot = h.geodesic.foot_of(near).ok()?;
             return Some(clamp_to_ends(h, h.geodesic.parameter(foot.position())));
         }
+        if let Some(cycle) = cycle(&index, curve, &positions) {
+            return match cycle.curve {
+                Curve::Circle { center, .. } => Some((near - center).y.atan2((near - center).x)),
+                Curve::Straight {
+                    origin, direction, ..
+                } => {
+                    let d = near - origin;
+                    let t = (d.x * direction.x + d.y * direction.y)
+                        / (direction.length() * direction.length());
+                    Some(t.clamp(1.0e-3, 1.0 - 1.0e-3))
+                }
+                Curve::Conic(_) => None,
+            };
+        }
         let circle = hcircle(&index, curve, &positions)?;
         let towards = HPoint::new(near).ok()?;
         let on = circle
@@ -932,6 +1215,20 @@ impl Construction {
             .position();
         let c = circle.euclidean().0;
         Some((on - c).y.atan2((on - c).x))
+    }
+
+    /// The angle of parallelism at point `p` for the straight `line`, in radians, with the direction of the
+    /// middle of its arc.
+    pub(crate) fn hyperbolic_parallelism(
+        &self,
+        p: ObjectId,
+        line: ObjectId,
+    ) -> Option<(f64, Vec2)> {
+        let positions = self.hyperbolic_positions();
+        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        let (_, from, _, angle) = parallelism(&index, &positions, p, line)?;
+        let middle = from.y.atan2(from.x) + angle / 2.0;
+        Some((angle, Vec2::new(middle.cos(), middle.sin())))
     }
 
     /// Hyperbolic distance between two points of a hyperbolic document: infinite when either is ideal.
@@ -1785,5 +2082,198 @@ mod tests {
         let first = radii[0];
         assert!(first > 0.05 && first < 0.3);
         assert!(radii.iter().all(|r| (r - first).abs() < 1e-9));
+    }
+}
+
+#[cfg(test)]
+mod cycle_tests {
+    use super::*;
+    use crate::measure::Quantity;
+
+    fn hyperbolic(c: &Construction, a: Vec2, b: Vec2) -> f64 {
+        assert!(c.is_hyperbolic());
+        DiskPoint::new(a)
+            .unwrap()
+            .distance(DiskPoint::new(b).unwrap())
+    }
+
+    #[test]
+    fn a_horocycle_touches_the_boundary_and_runs_through_its_point() {
+        let mut c = Construction::new_hyperbolic();
+        let omega = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let p = c.add_point(Vec2::new(0.2, 0.3)).unwrap();
+        let horocycle = c.add_horocycle(omega, p).unwrap();
+        let curves = c.hyperbolic_curves(400.0, 0.25);
+        let points = &curves.iter().find(|(id, _)| *id == horocycle).unwrap().1;
+        // Every drawn point is at one distance from a centre on the radius to omega.
+        let index: Index = c.objects.iter().map(|o| (o.id, o)).collect();
+        let Curve::Circle { center, radius } =
+            cycle(&index, horocycle, &c.positions()).unwrap().curve
+        else {
+            panic!("a circle");
+        };
+        assert!((center.x + radius - 1.0).abs() < 1e-12 && center.y.abs() < 1e-12);
+        assert!((center.distance(c.positions()[&p]) - radius).abs() < 1e-12);
+        for at in points.as_chunks::<2>().0 {
+            assert!((center.distance(Vec2::new(at[0], at[1])) - radius).abs() < 1e-12);
+        }
+        // A point put on it stays on it; a centre inside the disk is no horocycle.
+        let on = c.add_point_on(horocycle, Vec2::new(0.5, -0.9)).unwrap();
+        assert!((center.distance(c.positions()[&on]) - radius).abs() < 1e-12);
+        assert!(c.add_horocycle(p, on).is_err());
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn a_hypercycle_keeps_one_distance_from_its_line() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(-0.5, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.1)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let p = c.add_point(Vec2::new(0.1, 0.55)).unwrap();
+        let curve = c.add_hypercycle(line, p).unwrap();
+        let positions = c.positions();
+        let index: Index = c.objects.iter().map(|o| (o.id, o)).collect();
+        let geodesic = hcurve(&index, line, &positions).unwrap().geodesic;
+        let away = |q: Vec2| hyperbolic(&c, q, geodesic.foot_of(q).unwrap().position());
+        let wanted = away(positions[&p]);
+        let curves = c.hyperbolic_curves(400.0, 0.25);
+        let points = &curves.iter().find(|(id, _)| *id == curve).unwrap().1;
+        for at in points
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .skip(2)
+            .take(points.len() / 2 - 4)
+        {
+            let q = Vec2::new(at[0], at[1]);
+            assert!((away(q) - wanted).abs() < 1e-6, "{q:?}");
+        }
+        // It never meets its line, and a point on the line makes no hypercycle of another kind.
+        assert!(c.add_intersection(curve, line, 0).is_err());
+    }
+
+    #[test]
+    fn the_angle_of_parallelism_follows_the_distance() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(-0.5, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.0)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let p = c.add_point(Vec2::new(0.0, 0.4)).unwrap();
+        let measure = c
+            .add_measure(Quantity::ParallelAngle, vec![p, line])
+            .unwrap();
+        let read = |c: &Construction| {
+            c.measurements(400.0)
+                .iter()
+                .find(|m| m.id == measure)
+                .unwrap()
+                .value
+        };
+        // At Euclidean height h above a diameter the distance is 2·atanh h.
+        let distance = 2.0 * 0.4f64.atanh();
+        let expected = (2.0 * (-distance).exp().atan()).to_degrees();
+        assert!((read(&c).unwrap() - expected).abs() < 1e-9);
+        let (_, _, _, sweep) = *c
+            .hyperbolic_angles()
+            .iter()
+            .find(|(id, ..)| *id == measure)
+            .unwrap();
+        assert!((sweep.to_degrees() - expected).abs() < 1e-9);
+        // On the line there are no parallels, and no angle.
+        c.move_point(p, Vec2::new(0.1, 0.0)).unwrap();
+        assert!(read(&c).is_none());
+    }
+
+    #[test]
+    fn limiting_parallels_keep_their_numbers_as_the_line_crosses_the_centre() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(-0.4, 0.05)).unwrap();
+        let b = c.add_point(Vec2::new(0.4, 0.05)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let p = c.add_point(Vec2::new(0.0, 0.6)).unwrap();
+        let first = c.add_limiting_parallel(p, line, 0).unwrap();
+        let other = c.add_perpendicular(p, line).unwrap();
+        let derived = c.add_limiting_parallel(a, other, 0).unwrap();
+        let end = |c: &Construction, id: ObjectId| {
+            let positions = c.positions();
+            let index: Index = c.objects.iter().map(|o| (o.id, o)).collect();
+            match &index[&id].kind {
+                ObjectKind::LimitingParallel {
+                    through, reference, ..
+                } => {
+                    let from = disk(&positions, through).unwrap();
+                    parallel_ends(&index, *reference, &positions, from).unwrap()[0]
+                }
+                _ => unreachable!(),
+            }
+        };
+        let (before, before_derived) = (end(&c, first), end(&c, derived));
+        for y in [0.01, 0.0, -0.01, -0.05] {
+            c.move_point(a, Vec2::new(-0.4, y)).unwrap();
+            c.move_point(b, Vec2::new(0.4, y)).unwrap();
+            assert!(end(&c, first).distance(before) < 0.3, "{y}");
+            assert!(end(&c, derived).distance(before_derived) < 0.5, "{y}");
+        }
+    }
+
+    #[test]
+    fn tangents_keep_their_numbers_as_the_circle_crosses_the_centre() {
+        let mut c = Construction::new_hyperbolic();
+        let o = c.add_point(Vec2::new(0.05, -0.2)).unwrap();
+        let r = c.add_point(Vec2::new(0.05, -0.05)).unwrap();
+        let circle = c.add_circle(o, r).unwrap();
+        let p = c.add_point(Vec2::new(0.0, 0.6)).unwrap();
+        let tangent = c.add_tangent(p, circle, 0).unwrap();
+        // Where the tangent leaves the disk moves a little for a little move of the circle.
+        let ends = |c: &Construction| {
+            let positions = c.positions();
+            let index: Index = c.objects.iter().map(|o| (o.id, o)).collect();
+            hcurve(&index, tangent, &positions)
+                .unwrap()
+                .geodesic
+                .ideal_endpoints()
+        };
+        let mut last = ends(&c);
+        for step in 1..=40 {
+            let y = -0.2 + 0.01 * f64::from(step);
+            c.move_point(o, Vec2::new(0.05, y)).unwrap();
+            c.move_point(r, Vec2::new(0.05, y + 0.15)).unwrap();
+            let now = ends(&c);
+            for end in now {
+                let jump = end.distance(last[0]).min(end.distance(last[1]));
+                assert!(jump < 0.2, "{y}: {jump}");
+            }
+            last = now;
+        }
+    }
+
+    #[test]
+    fn hyperbolic_documents_draw_conics_and_export_them() {
+        let mut c = Construction::new_hyperbolic();
+        let f1 = c.add_point(Vec2::new(-0.4, 0.0)).unwrap();
+        let f2 = c.add_point(Vec2::new(0.4, 0.0)).unwrap();
+        let on = c.add_point(Vec2::new(0.1, 0.5)).unwrap();
+        let far = c.add_point(Vec2::new(0.45, 0.3)).unwrap();
+        let low = c.add_point(Vec2::new(-0.5, -0.5)).unwrap();
+        let line = c.add_line(low, f1).unwrap();
+        let ellipse = c.add_ellipse(f1, f2, on).unwrap();
+        let hyperbola = c.add_hyperbola(f1, f2, far).unwrap();
+        let parabola = c.add_parabola(f2, line).unwrap();
+        let outlines = c.conic_geometries();
+        for id in [ellipse, hyperbola, parabola] {
+            assert!(outlines[&id]
+                .iter()
+                .all(|p| !p.is_finite() || p.length() < 1.0));
+        }
+        assert!(
+            c.add_parabola(f1, line).is_err(),
+            "the focus is on the line"
+        );
+        let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(back.conic_geometries().len(), 3);
+        let svg = crate::export::to_svg(&c, &crate::export::ExportOptions::default()).unwrap();
+        assert!(svg.matches("<polyline").count() >= 3);
     }
 }

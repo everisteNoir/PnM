@@ -11,6 +11,7 @@
     "dev": "npm run licenses:copy && npm run wasm:build && vite --host 127.0.0.1 --port 1420",
     "build": "npm run licenses:copy && npm run wasm:build && vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test:ui": "node ../../scripts/ui-test.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "tauri",
     "tauri:dev": "npm run licenses:copy && npm run wasm:build && vite --host 127.0.0.1 --port 1420",

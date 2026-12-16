@@ -8,6 +8,8 @@ pub struct PnmEngine {
     history: History,
     /// Free-point positions before the first live solve of the current drag.
     live_base: Option<Vec<(pnm_core::ObjectId, Vec2)>>,
+    /// The document as it was while a turn of the sphere is being shown.
+    turn_base: Option<Construction>,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
@@ -23,6 +25,7 @@ impl PnmEngine {
             construction: Construction::new(),
             history: History::new(),
             live_base: None,
+            turn_base: None,
             export_time: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
@@ -30,7 +33,7 @@ impl PnmEngine {
     }
 
     pub fn snapshot(&self) -> Result<JsValue, JsValue> {
-        serde_wasm_bindgen::to_value(&self.construction).map_err(js_error)
+        serde_wasm_bindgen::to_value(&*self.construction.shown()).map_err(js_error)
     }
 
     pub fn to_json(&self) -> Result<String, JsValue> {
@@ -363,6 +366,49 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// Copies objects with what they are built from, shifted by `(dx, dy)`; returns the copies.
+    pub fn duplicate(&mut self, ids: Vec<u32>, dx: f64, dy: f64) -> Result<Vec<u32>, JsValue> {
+        let ids: Vec<_> = ids.into_iter().map(pnm_core::ObjectId).collect();
+        self.history
+            .record_duplicate(&mut self.construction, &ids, Vec2::new(dx, dy))
+            .map(|copies| copies.into_iter().map(|id| id.0).collect())
+            .map_err(js_error)
+    }
+
+    /// Hides and locks a drawing layer (not an undo step: it changes no object).
+    pub fn set_layer_state(
+        &mut self,
+        layer: u8,
+        hidden: bool,
+        locked: bool,
+    ) -> Result<(), JsValue> {
+        self.construction
+            .set_layer_state(layer, hidden, locked)
+            .map_err(js_error)
+    }
+
+    /// A text whose lower left corner is at `(x, y)`.
+    pub fn add_text(&mut self, content: &str, x: f64, y: f64) -> Result<u32, JsValue> {
+        self.create(|c| c.add_text(content, Vec2::new(x, y), None))
+    }
+
+    pub fn set_text(&mut self, id: u32, content: &str) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| {
+                c.set_text(oid(id), content)
+            })
+            .map_err(js_error)
+    }
+
+    /// The lower left corner of each text, as flat `[id, x, y, ...]`.
+    pub fn text_positions(&self) -> Vec<f64> {
+        self.construction
+            .text_positions()
+            .into_iter()
+            .flat_map(|(id, p)| [f64::from(id.0), p.x, p.y])
+            .collect()
+    }
+
     pub fn delete_object(&mut self, id: u32) -> Result<(), JsValue> {
         self.history
             .record_remove(&mut self.construction, pnm_core::ObjectId(id))
@@ -664,6 +710,10 @@ impl PnmEngine {
         let mut space = self.construction.space.clone();
         let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
         space.items.extend(self.construction.solid_items(reach));
+        if self.construction.geometry.family == GeometryFamily::Hyperbolic {
+            // The boundary of the ball the space is shown in.
+            space.items.push(pnm_core::hyperbolic_boundary());
+        }
         if self.construction.geometry.family == GeometryFamily::Spherical {
             // A spherical document is shown as a globe: the sphere's graticule with the figure on it.
             space.items.extend(self.construction.spherical_items());
@@ -739,6 +789,42 @@ impl PnmEngine {
         self.solid_edit(|c| c.add_solid_point(pnm_core::space::Vec3::new(x, y, z)))
     }
 
+    /// A point on a 3D object where the viewing ray from `(ex, ey, ez)` along `(dx, dy, dz)` points.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_solid_point_on(
+        &mut self,
+        object: u32,
+        ex: f64,
+        ey: f64,
+        ez: f64,
+        dx: f64,
+        dy: f64,
+        dz: f64,
+    ) -> Result<u32, JsValue> {
+        use pnm_core::space::Vec3;
+        self.solid_edit(|c| {
+            c.add_solid_point_on(object, Vec3::new(ex, ey, ez), Vec3::new(dx, dy, dz))
+        })
+    }
+
+    /// Slides a point on a 3D object; call `solid_checkpoint` once when the drag starts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn slide_solid_point(
+        &mut self,
+        id: u32,
+        ex: f64,
+        ey: f64,
+        ez: f64,
+        dx: f64,
+        dy: f64,
+        dz: f64,
+    ) -> Result<(), JsValue> {
+        use pnm_core::space::Vec3;
+        self.construction
+            .slide_solid_point(id, Vec3::new(ex, ey, ez), Vec3::new(dx, dy, dz))
+            .map_err(js_error)
+    }
+
     /// Moves a free 3D point; call `solid_checkpoint` once when the drag starts.
     pub fn move_solid_point(&mut self, id: u32, x: f64, y: f64, z: f64) -> Result<(), JsValue> {
         self.construction
@@ -755,6 +841,26 @@ impl PnmEngine {
         let removed = self.construction.delete_solid(id).map_err(js_error)?;
         self.solid_undo.push(before);
         self.solid_redo.clear();
+        Ok(removed)
+    }
+
+    /// Deletes several 3D objects and their dependants as one undo step.
+    pub fn delete_solids(&mut self, ids: Vec<u32>) -> Result<Vec<u32>, JsValue> {
+        let before = (
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        );
+        let mut removed = Vec::new();
+        for id in ids {
+            if removed.contains(&id) {
+                continue; // went with an earlier one
+            }
+            removed.extend(self.construction.delete_solid(id).map_err(js_error)?);
+        }
+        if !removed.is_empty() {
+            self.solid_undo.push(before);
+            self.solid_redo.clear();
+        }
         Ok(removed)
     }
 
@@ -859,9 +965,34 @@ impl PnmEngine {
 
     /// Spherical only: turns the whole sphere so that a point is at the centre of the plane view. One undo step.
     pub fn recentre_sphere(&mut self, on: u32) -> Result<(), JsValue> {
+        self.end_turn();
         self.history
             .record_constraints(&mut self.construction, |c| c.recentre_sphere(oid(on)))
             .map_err(js_error)
+    }
+
+    /// Spherical only: shows the turn of [`Self::recentre_sphere`] `fraction` of the way. The document is
+    /// put back by `end_turn` or by the turn itself; nothing else may be edited in between.
+    pub fn turn_sphere_frame(&mut self, on: u32, fraction: f64) -> Result<(), JsValue> {
+        let base = self
+            .turn_base
+            .take()
+            .unwrap_or_else(|| self.construction.clone());
+        let frame = base.turned_sphere(oid(on), fraction);
+        self.turn_base = Some(base);
+        self.construction = frame.map_err(js_error)?;
+        Ok(())
+    }
+
+    pub fn end_turn(&mut self) {
+        if let Some(base) = self.turn_base.take() {
+            self.construction = base;
+        }
+    }
+
+    /// The radii of the latitude circles of the spherical plane view.
+    pub fn spherical_latitude(&self) -> Vec<f64> {
+        Construction::spherical_latitude_radii().to_vec()
     }
 
     /// Projective only: the point at infinity of a line.
@@ -870,6 +1001,19 @@ impl PnmEngine {
     }
 
     /// Projective only: the harmonic conjugate of `c` with respect to `a` and `b` (three collinear points).
+    pub fn add_perspectivity(
+        &mut self,
+        point: u32,
+        center: u32,
+        line: u32,
+    ) -> Result<u32, JsValue> {
+        self.create(|c| c.add_perspectivity(oid(point), oid(center), oid(line)))
+    }
+
+    pub fn add_involution(&mut self, point: u32, center: u32, axis: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_involution(oid(point), oid(center), oid(axis)))
+    }
+
     pub fn add_harmonic_conjugate(&mut self, a: u32, b: u32, c: u32) -> Result<u32, JsValue> {
         self.create(|d| d.add_harmonic_conjugate(oid(a), oid(b), oid(c)))
     }
@@ -899,7 +1043,7 @@ impl PnmEngine {
         self.create(|c| c.add_conic_polar(oid(point), oid(conic)))
     }
 
-    /// Projective only: the pole of a line with respect to a conic.
+    /// The pole of a line with respect to a conic (projective), or a circle or conic (plane).
     pub fn add_conic_pole(&mut self, line: u32, conic: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_conic_pole(oid(line), oid(conic)))
     }
@@ -916,6 +1060,14 @@ impl PnmEngine {
 
     pub fn add_center(&mut self, of: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_center(oid(of)))
+    }
+
+    pub fn add_horocycle(&mut self, center: u32, through: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_horocycle(oid(center), oid(through)))
+    }
+
+    pub fn add_hypercycle(&mut self, line: u32, through: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_hypercycle(oid(line), oid(through)))
     }
 
     pub fn add_limiting_parallel(
@@ -1068,6 +1220,24 @@ impl PnmEngine {
     pub fn add_polygon(&mut self, vertices: Vec<u32>) -> Result<u32, JsValue> {
         let ids: Vec<_> = vertices.into_iter().map(oid).collect();
         self.create(|c| c.add_polygon(&ids))
+    }
+
+    /// The image of a point under inversion in a circle.
+    pub fn add_inversion(&mut self, point: u32, circle: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_inversion(oid(point), oid(circle)))
+    }
+
+    /// `centre` is `centroid`, `circumcentre`, `incentre` or `orthocentre`.
+    pub fn add_triangle_centre(
+        &mut self,
+        a: u32,
+        b: u32,
+        c3: u32,
+        centre: &str,
+    ) -> Result<u32, JsValue> {
+        let kind = pnm_core::euclid::CentreKind::parse(centre)
+            .ok_or_else(|| js_error(format!("unknown triangle centre {centre}")))?;
+        self.create(|c| c.add_triangle_centre(oid(a), oid(b), oid(c3), kind))
     }
 
     pub fn add_reflection(&mut self, point: u32, mirror: u32) -> Result<u32, JsValue> {
@@ -1233,10 +1403,12 @@ fn export_options(
 
 impl PnmEngine {
     fn export_source(&self) -> Construction {
-        match self.export_time {
+        let source = match self.export_time {
             Some(time) => self.construction.at_time(time),
             None => self.construction.clone(),
-        }
+        };
+        let shown = source.shown().into_owned();
+        shown
     }
 
     fn solid_edit(

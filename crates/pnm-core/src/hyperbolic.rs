@@ -366,7 +366,7 @@ impl DiskPoint {
     }
 
     /// The isometry of the disk that sends `self` to the origin.
-    fn to_origin(self, z: Vec2) -> Vec2 {
+    pub(crate) fn to_origin(self, z: Vec2) -> Vec2 {
         mobius(z, self.0, false)
     }
 

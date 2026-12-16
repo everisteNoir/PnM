@@ -1217,7 +1217,7 @@ impl Construction {
                     Some(c) => (Some(c.rho), place(midway(c.center, c.point_at(0.0)))),
                     None => (None, None),
                 },
-                Quantity::Slope | Quantity::CrossRatio => (None, None),
+                Quantity::Slope | Quantity::CrossRatio | Quantity::ParallelAngle => (None, None),
             };
             // The number is written on its dimension line when it has one.
             let anchor = dimension
@@ -1462,50 +1462,84 @@ impl Construction {
     /// Turns the whole sphere so that the point `on` lands at the centre of the plane view (the north pole).
     /// It is an isometry: every free point is rotated by the same rotation, so distances, angles and areas
     /// stay as they are and everything built on the points follows. It is refused when a point would land
-    /// on the south pole, which no plane position reaches, and when a point slides on a circle that has
-    /// no point of its own to start from (`circle_radius`, `circle_compass`): its place on the circle
-    /// is measured in a frame the rotation does not carry along.
+    /// on the south pole, which no plane position reaches.
     pub fn recentre_sphere(&mut self, on: ObjectId) -> Result<(), GeometryError> {
+        let Some((axis, angle)) = self.turn_to_centre(on)? else {
+            return Ok(());
+        };
+        let moved = self.turned_points(axis, angle).ok_or_else(|| {
+            GeometryError::InvalidProject(
+                "turning the sphere would put a point on the south pole".into(),
+            )
+        })?;
+        self.turn(moved, axis, angle);
+        Ok(())
+    }
+
+    /// The construction part way through [`Self::recentre_sphere`], for showing the turn: `fraction` runs
+    /// from 0 (as it is) to 1 (turned). A frame that would put a point on the south pole leaves it where it
+    /// is.
+    pub fn turned_sphere(&self, on: ObjectId, fraction: f64) -> Result<Self, GeometryError> {
+        let mut turned = self.clone();
+        if let Some((axis, angle)) = self.turn_to_centre(on)? {
+            let angle = angle * fraction.clamp(0.0, 1.0);
+            if let Some(moved) = self.turned_points(axis, angle) {
+                turned.turn(moved, axis, angle);
+            }
+        }
+        Ok(turned)
+    }
+
+    /// The rotation that brings `on` to the north pole, `None` when it is there already (or opposite, which
+    /// has no plane position).
+    fn turn_to_centre(&self, on: ObjectId) -> Result<Option<(Vec3, f64)>, GeometryError> {
         self.require_spherical("turning the sphere")?;
         let positions = self.spherical_positions();
         let target = vec(&positions, &on).ok_or(GeometryError::UndefinedPoint(on))?;
         let north = Vec3::new(0.0, 0.0, 1.0);
-        let axis = target.cross(north);
         // Already at the pole (the opposite one has no plane position): nothing to turn.
-        let Some(axis) = unit(axis) else {
-            return Ok(());
+        let Some(axis) = unit(target.cross(north)) else {
+            return Ok(None);
         };
         let angle = angle_between(target, north);
-        let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
-        let frameless = |host: &ObjectId| {
-            matches!(
-                index.get(host).map(|o| &o.kind),
-                Some(ObjectKind::CircleRadius { .. } | ObjectKind::CircleCompass { .. })
-            )
-        };
-        if self
+        Ok(Some((axis, angle)))
+    }
+
+    fn turned_points(&self, axis: Vec3, angle: f64) -> Option<Vec<(ObjectId, Vec2)>> {
+        self.objects
+            .iter()
+            .filter_map(|o| match &o.kind {
+                ObjectKind::Point { position } => Some((o.id, *position)),
+                _ => None,
+            })
+            .map(|(id, position)| {
+                let p = from_plane(position)?.vector();
+                Some((id, to_plane(rotated(p, axis, angle))?))
+            })
+            .collect()
+    }
+
+    /// Puts the free points at their turned positions. A point sliding on a circle given by its radius is
+    /// carried too: its parameter is an angle in a frame the rotation does not turn, so it is read off the
+    /// turned position again.
+    fn turn(&mut self, moved: Vec<(ObjectId, Vec2)>, axis: Vec3, angle: f64) {
+        let positions = self.spherical_positions();
+        let mut sliding: Vec<(ObjectId, ObjectId, Vec2)> = self
             .objects
             .iter()
-            .any(|o| matches!(&o.kind, ObjectKind::PointOn { curve, .. } if frameless(curve)))
-        {
-            return Err(GeometryError::InvalidProject(
-                "a point slides on a circle given by its radius; turn the sphere before adding it"
-                    .into(),
-            ));
-        }
-        let mut moved = Vec::new();
-        for object in &self.objects {
-            if let ObjectKind::Point { position } = &object.kind {
-                let p = from_plane(*position)
-                    .ok_or(GeometryError::UndefinedPoint(object.id))?
-                    .vector();
-                let image =
-                    to_plane(rotated(p, axis, angle)).ok_or(GeometryError::InvalidProject(
-                        "turning the sphere would put a point on the south pole".into(),
-                    ))?;
-                moved.push((object.id, image));
-            }
-        }
+            .filter_map(|o| {
+                let ObjectKind::PointOn { curve, .. } = &o.kind else {
+                    return None;
+                };
+                matches!(
+                    self.get(*curve).map(|host| &host.kind),
+                    Some(ObjectKind::CircleRadius { .. } | ObjectKind::CircleCompass { .. })
+                )
+                .then_some(())?;
+                let p = vec(&positions, &o.id)?;
+                Some((o.id, *curve, to_plane(rotated(p, axis, angle))?))
+            })
+            .collect();
         for (id, image) in moved {
             if let Some(ObjectKind::Point { position }) = self
                 .objects
@@ -1516,7 +1550,27 @@ impl Construction {
                 *position = image;
             }
         }
-        Ok(())
+        // In id order, so that a circle measured from an earlier sliding point is already in place.
+        sliding.sort_by_key(|(id, ..)| *id);
+        for (id, curve, image) in sliding {
+            let Some(found) = self.spherical_project(curve, image) else {
+                continue;
+            };
+            if let Some(ObjectKind::PointOn { parameter, .. }) = self
+                .objects
+                .iter_mut()
+                .find(|o| o.id == id)
+                .map(|o| &mut o.kind)
+            {
+                *parameter = found;
+            }
+        }
+    }
+
+    /// The latitude circles of the plane view, every 30°, as radii about its centre (the north pole): the
+    /// stereographic image of the colatitude θ is `tan(θ/2)`. The equator (radius 1) is drawn on its own.
+    pub fn spherical_latitude_radii() -> [f64; 4] {
+        [30.0f64, 60.0, 120.0, 150.0].map(|colatitude| (colatitude.to_radians() / 2.0).tan())
     }
 
     /// Adds the antipode of a point.
@@ -2018,13 +2072,22 @@ mod tests {
         let before = c.positions().clone();
         assert!(c.recentre_sphere(a).is_err());
         assert_eq!(c.positions(), before, "nothing moved");
-        // A point sliding on a circle given by its radius cannot be carried along.
+    }
+
+    #[test]
+    fn a_point_on_a_circle_given_by_its_radius_is_carried_through_the_turn() {
         let mut c = doc();
         let centre = c.add_point(at(0.3, 0.4)).unwrap();
         let other = c.add_point(at(1.0, 0.0)).unwrap();
         let ring = c.add_circle_radius(centre, 0.5).unwrap();
-        c.add_point_on(ring, at(0.3, 0.9)).unwrap();
-        assert!(c.recentre_sphere(other).is_err());
+        let on = c.add_point_on(ring, at(0.3, 0.9)).unwrap();
+        let before = [
+            c.spherical_distance(on, centre).unwrap(),
+            c.spherical_distance(on, other).unwrap(),
+        ];
+        c.recentre_sphere(other).unwrap();
+        assert!((c.spherical_distance(on, centre).unwrap() - before[0]).abs() < 1e-9);
+        assert!((c.spherical_distance(on, other).unwrap() - before[1]).abs() < 1e-9);
     }
 
     #[test]
@@ -2105,5 +2168,30 @@ mod tests {
         // An envelope needs the Euclidean plane; it draws nothing here.
         let json = c.to_json().unwrap();
         assert_eq!(Construction::from_json(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn a_turn_part_way_is_an_isometry_that_ends_where_the_turn_does() {
+        let mut c = Construction::new_spherical();
+        let a = c.add_point(Vec2::new(0.6, 0.2)).unwrap();
+        let b = c.add_point(Vec2::new(-0.3, 0.5)).unwrap();
+        let measure = c
+            .add_measure(crate::measure::Quantity::Distance, vec![a, b])
+            .unwrap();
+        let distance = |c: &Construction| {
+            c.measurements(300.0)
+                .iter()
+                .find(|m| m.id == measure)
+                .unwrap()
+                .value
+                .unwrap()
+        };
+        let half = c.turned_sphere(a, 0.5).unwrap();
+        assert!((distance(&half) - distance(&c)).abs() < 1e-9);
+        assert!(half.positions()[&a].length() < c.positions()[&a].length());
+        let done = c.turned_sphere(a, 1.0).unwrap();
+        assert!(done.positions()[&a].length() < 1e-9);
+        c.recentre_sphere(a).unwrap();
+        assert_eq!(c, done);
     }
 }

@@ -13,6 +13,8 @@
    * what is under it (a point, a curve, the plane position of the spot on the globe) and tells `onglobe`.
    */
   export let globe = false;
+  /** Hyperbolic space: the unit ball fills the window. */
+  export let ball = false;
   /** Default colours of the document's objects on the globe, by object id. */
   export let tones: ReadonlyMap<number, string> = new Map();
   export let onglobe: (phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
@@ -61,6 +63,10 @@
     { id: 'cube', label: 'Cube', title: 'Cube on an edge, standing on the side of the third point', picks: ['point', 'point', 'point'], hints: ['Choose one end of an edge', 'choose the other end', 'choose a point on the side where the base lies'], build: ([a, b, c]) => [kind('cube', { a, b, c })] },
     { id: 'vector', label: 'Vector', title: 'Arrow from one point to another', picks: ['point', 'point'], hints: ['Choose the start', 'choose the end (the arrow points there)'], build: ([a, b]) => [kind('vector', { a, b })] },
     { id: 'tangent_plane', label: 'Tangent plane', title: 'Plane touching a sphere at a point on it', picks: ['sphere', 'point'], hints: ['Choose the sphere', 'choose the point of contact (a point on the sphere)'], build: ([sphere, point]) => [kind('tangent_plane', { sphere, point })] },
+    { id: 'tangent_line', label: 'Tangent line', title: 'Lines from a point touching a sphere', picks: ['point', 'sphere', 'point'], hints: ['Choose the point the line starts from', 'choose the sphere', 'choose a point fixing the plane of the tangent'], build: ([from, sphere, toward]) => [0, 1].map((index) => kind('tangent_line', { sphere, from, toward, index })) },
+    { id: 'arc', label: 'Arc', title: 'Arc about a centre', picks: ['point', 'point', 'point'], hints: ['Choose the centre', 'choose the start of the arc', 'choose a point towards its end'], build: ([center, start, end]) => [kind('arc', { center, start, end })] },
+    { id: 'sector', label: 'Sector', title: 'Sector about a centre', picks: ['point', 'point', 'point'], hints: ['Choose the centre', 'choose the start of the arc', 'choose a point towards its end'], build: ([center, start, end]) => [kind('sector', { center, start, end })] },
+    { id: 'semicircle', label: 'Semicircle', title: 'Half circle on a diameter', picks: ['point', 'point', 'point'], hints: ['Choose one end of the diameter', 'choose the other end', 'choose a point on the side it bulges to'], build: ([a, b, toward]) => [kind('semicircle', { a, b, toward })] },
     { id: 'bisector_plane', label: 'Bisector plane', title: 'Plane through the middle of a segment, perpendicular to it', picks: ['point', 'point'], hints: ['Choose one end of the segment', 'choose the other end'], build: ([a, b]) => [kind('bisector_plane', { a, b })] },
     { id: 'angle_bisector', label: 'Angle bisector', title: 'Line splitting an angle', picks: ['point', 'point', 'point'], hints: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side'], build: ([a, vertex, b]) => [kind('angle_bisector', { a, vertex, b })] },
     { id: 'reflect', label: 'Reflect', title: 'Mirror image of a point in a plane', picks: ['point', 'plane'], hints: ['Choose the point to reflect', 'choose the mirror plane'], build: ([point, plane]) => [kind('reflect', { point, plane })] },
@@ -80,17 +86,21 @@
     plane: 'plane', perp_plane: 'plane', parallel_plane: 'plane', bisector_plane: 'plane', tangent_plane: 'plane', vector: 'straight',
     angle_bisector: 'straight', reflect: 'point', rotate: 'point', translate: 'point', dilate: 'point',
     sphere: 'sphere', sphere_radius: 'sphere', circle: 'circle', plane_sphere: 'circle',
-    polygon: 'shape', pyramid: 'shape', prism: 'shape', cube: 'shape',
+    polygon: 'shape', pyramid: 'shape', prism: 'shape', cube: 'shape', arc: 'shape', sector: 'shape', semicircle: 'shape',
+    point_on: 'point', tangent_line: 'straight',
   };
 
   let canvas: HTMLCanvasElement;
   let viewer: Viewer3D | null = null;
   let kinds = new Map<number, string>();
   let free = new Set<number>();
+  let held = new Set<number>(); // points that slide on an object
   let hiddenIds = new Set<number>();
   let tool = 'select';
   let picked: number[] = [];
   let selected: number | null = null;
+  /** Every object, after Ctrl+A. A click on one object or Esc drops it. */
+  let marked: number[] = [];
   let canUndo = false;
   let canRedo = false;
   let first = true;
@@ -106,7 +116,7 @@
     const key = (e: KeyboardEvent) => { if (visible && !globe) onKey(e); };
     window.addEventListener('keydown', key);
     let start: { x: number; y: number; t: number } | null = null;
-    const pdown = (e: PointerEvent) => { start = { x: e.clientX, y: e.clientY, t: performance.now() }; globeSpent = false; };
+    const pdown = (e: PointerEvent) => { start = { x: e.clientX, y: e.clientY, t: performance.now() }; globeSpent = false; if (!globe && marked.length) mark([]); };
     const pup = (e: PointerEvent) => {
       if (!start || e.button !== 0) return;
       const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
@@ -153,6 +163,7 @@
     if (!reuse) {
       kinds = typeOf;
       free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
+      held = new Set(solids.filter((s) => s.kind.type === 'point_on').map((s) => s.id));
       hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
       if (selected !== null && !kinds.has(selected)) selected = null;
     }
@@ -171,7 +182,19 @@
     viewer.kick();
   }
 
-  export function reloaded(): void { first = true; selected = null; picked = []; sync(false); }
+  export function reloaded(): void { first = true; selected = null; mark([]); picked = []; sync(false); }
+
+  function mark(ids: number[]): void { marked = ids; viewer?.setMarked(ids); }
+
+  /** Selects every object of the space that is shown. */
+  export function selectAll(): void {
+    const ids = [...kinds.keys()].filter((id) => !hiddenIds.has(id));
+    if (!ids.length) return;
+    selected = null;
+    viewer?.setSelected(null);
+    mark(ids);
+    say(`Selected ${ids.length} object${ids.length === 1 ? '' : 's'}`);
+  }
   export function undo(): void { if (engine?.undo_solid()) { picked = []; changed('Undo completed'); } }
   export function redo(): void { if (engine?.redo_solid()) { picked = []; changed('Redo completed'); } }
 
@@ -184,7 +207,7 @@
     select: 'select', point: 'point', midpoint: 'midpoint', intersection: 'intersect', line: 'line', segment: 'segment', ray: 'ray',
     perpendicular: 'perp_line', parallel: 'parallel_line', circle: 'sphere', circle_three: 'circle', polygon: 'polygon',
     plane: 'plane', perp_plane: 'perp_plane', parallel_plane: 'parallel_plane', cube: 'cube', pyramid: 'pyramid', prism: 'prism',
-    vector: 'vector', tangent: 'tangent_plane', perpendicular_bisector: 'bisector_plane', angle_bisector: 'angle_bisector', reflect: 'reflect', rotate: 'rotate', translate: 'translate', dilate: 'dilate', circle_radius: 'sphere_radius',
+    vector: 'vector', tangent: 'tangent_plane', tangent_line: 'tangent_line', arc: 'arc', sector: 'sector', semicircle: 'semicircle', perpendicular_bisector: 'bisector_plane', angle_bisector: 'angle_bisector', reflect: 'reflect', rotate: 'rotate', translate: 'translate', dilate: 'dilate', circle_radius: 'sphere_radius',
     measure_distance: 'measure_distance', angle: 'measure_angle', measure_length: 'measure_length', measure_perimeter: 'measure_perimeter', measure_area: 'measure_area', measure_volume: 'measure_volume', measure_radius: 'measure_radius',
   };
 
@@ -225,7 +248,11 @@
     if (!engine || !viewer || tool === 'select') return;
     try {
       if (tool === 'point') {
-        const id = pointAt(x, y);
+        // On a line, plane, sphere or circle the new point is held on it.
+        const under = hit(x, y);
+        const holds = under !== null && under > 0 && ['straight', 'plane', 'sphere', 'circle'].includes(categoryOf(under) ?? '');
+        const ray = holds ? viewer.ray(x, y) : null;
+        const id = ray ? engine.add_solid_point_on(under!, ray.eye.x, ray.eye.y, ray.eye.z, ray.look.x, ray.look.y, ray.look.z) : pointAt(x, y);
         if (id !== null) { changed(`Created P${id}`); selected = id; viewer.setSelected(id); }
         return;
       }
@@ -338,7 +365,7 @@
     return best ? { p: best.p, note: `Snapped onto plane #${best.id}` } : { p, note: '' };
   }
 
-  let drag: { id: number; mode: 'xy' | 'z'; z: number; moved: boolean; wasSelected: boolean; lastY: number } | null = null;
+  let drag: { id: number; mode: 'xy' | 'z' | 'held'; z: number; moved: boolean; wasSelected: boolean; lastY: number } | null = null;
   /** A point of the 2D construction (negative id) being slid across the Oxy plane. */
   let planeDrag: { id: number; moved: boolean } | null = null;
   let zArmed: number | null = null;
@@ -368,6 +395,10 @@
     viewer.setSelected(id);
     if (id === null) return false;
     if (id < 0) { planeDrag = { id: -id - 1, moved: false }; viewer.setGuide({ kind: 'plane', at: { x: 0, y: 0, z: 0 } }); return true; }
+    if (held.has(id)) {
+      drag = { id, mode: 'held', z: 0, moved: false, wasSelected, lastY: y };
+      return true;
+    }
     if (free.has(id)) {
       const p = pointPosition(id);
       if (!p) return true;
@@ -400,7 +431,10 @@
       const p = pointPosition(drag.id);
       if (!p) return;
       if (!drag.moved) { engine.solid_checkpoint(); drag.moved = true; }
-      if (drag.mode === 'z' || e.shiftKey) {
+      if (drag.mode === 'held') {
+        const { eye, look } = viewer.ray(x, y);
+        engine.slide_solid_point(drag.id, eye.x, eye.y, eye.z, look.x, look.y, look.z);
+      } else if (drag.mode === 'z' || e.shiftKey) {
         const z = viewer.solveZ(x, y, p.x, p.y, p.z);
         const s = z !== null ? snapPoint(drag.id, { x: p.x, y: p.y, z }, true) : null;
         const zz = s ? s.p.z : null;
@@ -445,7 +479,7 @@
 
   /** Esc, or the Cancel chip on touch screens: drop whatever is half-built. */
   function cancel(): void {
-    disarm(); drag = null; picked = []; waitingForTop = false; selected = null; viewer?.setSelected(null); sync(); say('Cancelled');
+    disarm(); drag = null; picked = []; waitingForTop = false; selected = null; viewer?.setSelected(null); mark([]); sync(); say('Cancelled');
   }
 
   function onKey(e: KeyboardEvent): void {
@@ -453,7 +487,17 @@
     if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
     if (e.key === 'Escape') cancel();
     else if (e.key === 'Enter' && current.variable) { e.preventDefault(); finishVariable(); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && marked.length) { e.preventDefault(); removeMarked(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected !== null) { e.preventDefault(); removeSelected(); }
+  }
+
+  function removeMarked(): void {
+    if (!engine) return;
+    try {
+      const gone = engine.delete_solids(Uint32Array.from(marked));
+      mark([]);
+      changed(`Deleted ${gone.length} object${gone.length === 1 ? '' : 's'}`);
+    } catch (error) { fail(error); }
   }
 
   function removeSelected(): void {
@@ -477,8 +521,8 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const base = () => filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
-  /** Lights up an object of the globe's figure; the app owns the selection there. */
-  export function select(id: number | null): void { viewer?.setSelected(id); }
+  /** Lights up objects of the globe's figure; the app owns the selection there. */
+  export function select(id: number | null, many: number[] = []): void { viewer?.setSelected(id); viewer?.setMarked(many); }
   export function zoomBy(factor: number): void { viewer?.zoomBy(factor); }
   export function fit(): void { viewer?.reset(); }
   export function getOrbit(): { yaw: number; pitch: number; zoom: number } { return viewer?.getOrbit() ?? { yaw: 0.9, pitch: 0.45, zoom: 1 }; }
@@ -489,7 +533,7 @@
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
   $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } viewer.kick(); }
-  $: if (viewer) { viewer.minExtent = globe ? 1.45 : 3; viewer.globe = globe; }
+  $: if (viewer) { viewer.minExtent = globe ? 1.45 : ball ? 1.3 : 3; viewer.globe = globe; }
   $: viewer?.setVisible(visible);
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);

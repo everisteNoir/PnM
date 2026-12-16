@@ -16,14 +16,15 @@ export interface Group { key: string; title: string; rows: Row[]; }
 
 const CATEGORIES: { title: string; kinds: string[] }[] = [
   { title: 'Points', kinds: ['point'] },
-  { title: 'Constructed points', kinds: ['midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'reflect', 'rotate', 'translate', 'dilate'] },
-  { title: 'Lines', kinds: ['line', 'segment', 'ray', 'perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar'] },
+  { title: 'Constructed points', kinds: ['midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'translate', 'dilate'] },
+  { title: 'Lines', kinds: ['line', 'segment', 'ray', 'perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar'] },
   { title: 'Circles & arcs', kinds: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle'] },
   { title: 'Conics', kinds: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_matrix'] },
   { title: 'Polygons', kinds: ['polygon'] },
   { title: 'Functions & curves', kinds: ['function', 'implicit'] },
   { title: 'Angles', kinds: ['angle', 'line_angle'] },
   { title: 'Measurements', kinds: ['measure'] },
+  { title: 'Texts', kinds: ['text'] },
   { title: 'Loci', kinds: ['locus', 'envelope'] },
 ];
 

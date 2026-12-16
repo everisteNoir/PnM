@@ -21,8 +21,8 @@ type Tone = keyof typeof TONES;
 const KINDS: Record<Tone, string[]> = {
   fixed: [],
   glider: ['point_on'],
-  derived: ['midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'reflect', 'rotate', 'translate', 'dilate', 'line_plane', 'line_sphere', 'angle', 'line_angle'],
-  built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane'],
+  derived: ['midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'translate', 'dilate', 'line_plane', 'line_sphere', 'angle', 'line_angle'],
+  built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane'],
   circle: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle', 'sphere', 'sphere_radius', 'plane_sphere'],
   conic: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_matrix'],
   polygon: ['polygon', 'cube', 'pyramid', 'prism'],

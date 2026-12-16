@@ -26,22 +26,23 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 
 - Independent Rust `pnm-core` geometry engine, `pnm-import` file adapters and `pnm-wasm` browser bridge.
 - Svelte 5 + TypeScript + Vite web application drawn on Canvas 2D, over a calm starry background.
-- **2D constructions:** points, lines, segments, rays, vectors, circles (centre and point, three points, compass, radius), arcs, sectors, semicircles, polygons, midpoints, intersections, perpendicular and parallel lines, bisectors, tangents, angles, reflections, rotations, translations and dilations, plus measurements (distance, length, perimeter, area, radius, slope).
-- **Four geometries**, chosen in the geometry menu: Euclidean, **hyperbolic** (Poincaré disk, K = −1), **spherical** (K = +1, drawn on the plane and on a globe in 3D) and **projective** (the real projective plane, shown as an affine chart or as a disk, and as a half sphere in 3D). They share the same tools, animations and effects wherever a tool has a meaning there; the dock only offers what the geometry supports. A book button at the bottom right opens a *Geometry guide* on what each model is built from.
+- **2D constructions:** points, lines, segments, rays, vectors, circles (centre and point, three points, compass, radius), arcs, sectors, semicircles, polygons, midpoints, intersections, perpendicular and parallel lines, bisectors, tangents, angles, reflections, rotations, translations, dilations and inversion in a circle, triangle centres, pole and polar, plus measurements (distance, length, perimeter, area, radius, slope).
+- **Four geometries**, chosen in the geometry menu: Euclidean, **hyperbolic** (Poincaré disk, K = −1, with limiting parallels, horocycles, hypercycles, the angle of parallelism, conics, constraints, and 3D in the Poincaré ball), **spherical** (K = +1, drawn on the plane and on a globe in 3D) and **projective** (the real projective plane, shown as an affine chart or as a disk, and as a half sphere in 3D, with harmonic conjugates, projectivities, perspectivities and involutions). They share the same tools, animations and effects wherever a tool has a meaning there; the dock only offers what the geometry supports. A book button at the bottom right opens a *Geometry guide* on what each model is built from.
 - **Conics:** ellipse, hyperbola (both branches), parabola, conic through five points or from its equation, tangent at a point, conic–conic and conic–circle intersections.
 - **Loci and envelopes** that follow the construction live as you drag.
 - **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (parameters).
 - **Objects tab** grouped by type, creation order, dependency tree, layer or visibility; with the Function tool the plotted functions are listed under the formula bar.
 - **Equations of curves** such as `x^2 + y^2 = 1` or `x*y = 1`, drawn live; *Functions & equations* in the menu lists every function the formula language understands.
 - **Constraints** solved live while dragging, with explanations for under- and over-constrained constructions; smart snapping to objects and the grid.
-- **3D view** (GeoGebra-style): points, lines, planes, spheres, circles, polygons, cubes, pyramids, prisms and intersections; drag a point across the Oxy plane, click it again to move it along Oz, and it snaps onto nearby planes. The 2D construction appears on the Oxy plane and can be dragged from there. 2D and 3D share one toolbar, one bottom-left view pill and one undo timeline.
+- **Editing:** duplicate (`Ctrl D`), a right-click menu, a command palette (`Ctrl K`), drawing layers that can be hidden or locked, and a light theme.
+- **3D view** (GeoGebra-style): points (free or held on an object), lines, planes, spheres, circles, arcs, sectors, tangents to spheres, polygons, cubes, pyramids, prisms and intersections; drag a point across the Oxy plane, click it again to move it along Oz, and it snaps onto nearby planes. The 2D construction appears on the Oxy plane and can be dragged from there. 2D and 3D share one toolbar, one bottom-left view pill and one undo timeline.
 - **Move tool and touch:** one Move tool drags points and pans the canvas; *Select area* (or Shift-drag) draws a selection box. Pinch and two-finger gestures work in 2D and 3D, the dock wraps on phones, and a long press opens a tool group.
 - **Infinite feel:** lines, grids and curves dissolve towards the edges of the view instead of stopping; 3D lines are cut to the screen so they never end short.
 - **Animation:** objects draw themselves in and fade out when deleted or hidden, grid and axes toggles animate, and 2D/3D switch with a cross-fade.
 - **Landing page and examples:** the origin of the coordinate plane opens your latest local draft (or a blank canvas); the menu's *Examples* section opens four ready-made constructions (2D and 3D), each with a presentation to play.
-- **Presentation mode:** a document-level timeline with steps (show, draw-in, hide, highlight, indicate, camera, pause, captions, sliders animated from one value to another with an easing, and in 3D an orbit or full spin of the view) and deterministic playback.
+- **Presentation mode:** a document-level timeline with steps (show, draw-in, hide, highlight, indicate, camera, pause, captions, sliders animated from one value to another with an easing, and in 3D an orbit or full spin of the view) and deterministic playback, which can be recorded as a video (WebM, or MP4 where the browser offers only that).
 - **Import:** GeoGebra `.ggb` files (points, lines, circles, conics, loci, envelopes, vectors, angles, polygons, transformations, styles) with an honest report of what could not be imported. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-- **Export:** `.ggb` (GeoGebra), SVG, PDF (built-in or embedded TrueType font), TikZ and PNG for 2D (publication presets, light and dark), SVG and PNG for 3D.
+- **Export:** `.ggb` (GeoGebra), SVG, PDF (built-in or embedded TrueType font), TikZ and PNG for 2D in all four geometries (publication presets, light and dark; `.ggb` is Euclidean only), SVG and PNG for 3D.
 - Per-object styles (colour, width, dash, opacity, point size), visibility, labels and an inspector.
 - A keyboard-shortcut list (`?`) and a search box in the Objects tab.
 - Colours by kind of object, after celestial bodies (a pinned point is a red giant, a circle Saturn, a conic a violet nebula); your own colour always wins.
@@ -51,7 +52,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 
 ## Deliberately not included yet
 
-- In hyperbolic, spherical and projective documents: SVG/PDF/TikZ/PNG/`.ggb` export, constraints, conic sections (other than the projective conic through five points), function graphs and 3D objects other than the spherical globe and the projective half sphere. Tools that have no meaning in a geometry are not offered in its dock.
+- In hyperbolic, spherical and projective documents: `.ggb` export and function graphs. Spherical and projective documents have no constraints, no conic sections (other than the projective conic through five points) and no 3D objects beyond the globe and the half sphere. Hyperbolic conics cannot yet be intersected or carry points, and hyperbolic 3D has points, midpoints, segments, lines, rays, planes, polygons and spheres only. Tools that have no meaning in a geometry are not offered in its dock.
 - Cloud accounts, synchronization, collaboration, sharing links, or server-side storage.
 - Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer skips tangents at a point, compass circles, conic equations and translations.
 - Lists, statistics, spreadsheet, CAS and scripting from GeoGebra files.
@@ -140,8 +141,11 @@ Frontend checks:
 Set-Location .\apps\web
 npm run check
 npm run build
+npm run test:ui
 Set-Location ..\..
 ```
+
+`test:ui` drives the built app in a headless Chrome or Edge (`BROWSER_PATH` overrides which) and needs no extra packages. `node scripts/ui-test.mjs --bench 1000` prints the built-in benchmark's timings.
 
 ## Native project format
 

@@ -1,0 +1,341 @@
+// Interaction tests and timings for the built web app, driving a headless Chrome or Edge over the
+// DevTools protocol. No dependencies: Node's own HTTP server and WebSocket.
+//
+//   node scripts/ui-test.mjs                 the interaction tests (needs apps/web/dist: npm run build)
+//   node scripts/ui-test.mjs --bench 1000    the built-in benchmark with roughly that many objects
+//
+// Set BROWSER_PATH if the browser is somewhere unusual.
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const dist = resolve(fileURLToPath(new URL('../apps/web/dist', import.meta.url)));
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.png': 'image/png' };
+
+function serve() {
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+    if (path === '/empty') { response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>empty</title>'); return; }
+    let file = resolve(dist, `.${path}`);
+    if (file !== dist && !file.startsWith(dist + sep)) { response.writeHead(403).end(); return; }
+    if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
+    if (!existsSync(file)) { response.writeHead(404).end(); return; }
+    response.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
+    response.end(readFileSync(file));
+  });
+  return new Promise((done) => server.listen(0, '127.0.0.1', () => done(server)));
+}
+
+function findBrowser() {
+  const candidates = [
+    process.env.BROWSER_PATH,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ];
+  const found = candidates.find((path) => path && existsSync(path));
+  if (!found) throw new Error('No Chrome or Edge found; set BROWSER_PATH');
+  return found;
+}
+
+async function launch() {
+  const profile = mkdtempSync(join(tmpdir(), 'pnm-ui-'));
+  const child = spawn(findBrowser(), [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--no-first-run', '--no-default-browser-check', '--window-size=1280,860',
+    // The browser's own extensions write errors into the page, which the tests would take for the app's.
+    '--disable-extensions', '--disable-component-extensions-with-background-pages', '--disable-sync',
+    // A tab the browser takes to be out of sight gets no animation frames, and the app lives on them.
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+    ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank',
+  ], { stdio: 'ignore' });
+  const portFile = join(profile, 'DevToolsActivePort');
+  for (let i = 0; i < 150 && !(existsSync(portFile) && readFileSync(portFile, 'utf8').includes('\n')); i++) await sleep(100);
+  const port = readFileSync(portFile, 'utf8').split('\n')[0];
+  let page;
+  for (let i = 0; i < 100 && !page; i++) {
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    page = targets.find((target) => target.type === 'page');
+    if (!page) await sleep(100);
+  }
+  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(new Error('DevTools connection failed')); });
+  let next = 0;
+  const waiting = new Map();
+  const listeners = [];
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.id === undefined) { for (const listener of listeners) listener(message.method, message.params); return; }
+    if (!waiting.has(message.id)) return;
+    const { done, fail } = waiting.get(message.id);
+    waiting.delete(message.id);
+    if (message.error) fail(new Error(message.error.message)); else done(message.result);
+  };
+  // Nothing may hang the run: a command with no answer within a minute is a failure.
+  const send = (method, params = {}) => new Promise((done, fail) => {
+    const id = ++next;
+    const timer = setTimeout(() => { waiting.delete(id); fail(new Error(`no answer to ${method}`)); }, 60000);
+    waiting.set(id, { done: (value) => { clearTimeout(timer); done(value); }, fail: (error) => { clearTimeout(timer); fail(error); } });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const close = async () => {
+    const exited = new Promise((done) => child.once('exit', done));
+    try { await send('Browser.close'); } catch { child.kill(); }
+    await Promise.race([exited, sleep(5000)]);
+    child.kill();
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* the OS cleans its temp folder */ }
+  };
+  return { send, on: (listener) => listeners.push(listener), close };
+}
+
+/** What a person does to the page. */
+function driver(browser, origin) {
+  const { send } = browser;
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  const until = async (expression, what, timeout = 15000) => {
+    const end = Date.now() + timeout;
+    for (;;) {
+      const value = await evaluate(expression);
+      if (value) return value;
+      if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+      await sleep(80);
+    }
+  };
+  const mouse = (type, x, y, extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, ...extra });
+  const click = async (x, y, button = 'left') => {
+    await mouse('mouseMoved', x, y);
+    await mouse('mousePressed', x, y, { button, clickCount: 1 });
+    await mouse('mouseReleased', x, y, { button, clickCount: 1 });
+    await sleep(120);
+  };
+  const drag = async (from, to) => {
+    await mouse('mouseMoved', ...from);
+    await mouse('mousePressed', ...from, { button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 8; i++) await mouse('mouseMoved', from[0] + ((to[0] - from[0]) * i) / 8, from[1] + ((to[1] - from[1]) * i) / 8, { button: 'left', buttons: 1 });
+    await mouse('mouseReleased', ...to, { button: 'left', clickCount: 1 });
+    await sleep(150);
+  };
+  const CODES = { Escape: 27, Delete: 46, Enter: 13, Tab: 9 };
+  /** `key('p')`, `key('z', 'ctrl')`, `key('Delete')`. */
+  const key = async (name, ...held) => {
+    const modifiers = (held.includes('ctrl') ? 2 : 0) | (held.includes('shift') ? 8 : 0);
+    const printable = name.length === 1;
+    const code = printable ? name.toUpperCase().charCodeAt(0) : CODES[name];
+    const event = { modifiers, key: name, code: printable ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: code };
+    await send('Input.dispatchKeyEvent', { type: printable && !modifiers ? 'keyDown' : 'rawKeyDown', ...(printable && !modifiers ? { text: name } : {}), ...event });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+    await sleep(120);
+  };
+  const type = (text) => send('Input.insertText', { text });
+  /** Clicks the middle of the first visible element matching `selector` (and containing `text`). */
+  const press = async (selector, text = '') => {
+    const at = await until(`(() => {
+      for (const node of document.querySelectorAll(${JSON.stringify(selector)})) {
+        const box = node.getBoundingClientRect();
+        if (box.width && !node.disabled && node.textContent.includes(${JSON.stringify(text)})) return [box.x + box.width / 2, box.y + box.height / 2];
+      }
+      return null;
+    })()`, `${selector} ${text}`);
+    await click(...at);
+  };
+  const load = async (path = '/') => {
+    await send('Page.navigate', { url: origin + path });
+    await send('Page.bringToFront'); // the browser may have opened a tab of its own over ours
+    await sleep(200);
+    await until(`document.readyState === 'complete'`, 'the page to load');
+  };
+  /** The draft the app saved, i.e. the document as it really is. */
+  const draft = () => evaluate(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')`);
+  const objects = async () => (await draft())?.objects ?? [];
+  const untilDraft = async (test, what) => {
+    const end = Date.now() + 8000;
+    for (;;) {
+      const list = await objects();
+      if (test(list)) return list;
+      if (Date.now() > end) throw new Error(`Timed out waiting for ${what}: ${JSON.stringify(list).slice(0, 600)}`);
+      await sleep(100);
+    }
+  };
+  return { send, evaluate, until, click, drag, key, type, press, load, draft, objects, untilDraft };
+}
+
+const kinds = (list) => list.map((object) => object.kind.type).join(',');
+const expect = (condition, message) => { if (!condition) throw new Error(message); };
+
+async function start(page) {
+  // Cleared from a page of the same origin that does not run the app, so nothing saves the draft back.
+  await page.load('/empty');
+  await page.evaluate('localStorage.clear()');
+  await page.load('/');
+  await page.press('button.origin');
+  await page.until(`!document.querySelector('.landing')`, 'the canvas');
+  await sleep(600);
+}
+
+const A = [420, 430];
+const B = [760, 430];
+
+/** Each test starts where the one before it left the document. */
+const TESTS = [
+  ['places points and joins them', async (page) => {
+    await start(page);
+    await page.key('p');
+    await page.click(...A);
+    await page.click(...B);
+    await page.key('s');
+    await page.click(...A);
+    await page.click(...B);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'two points and a segment');
+  }],
+  ['drags a point, then undoes and redoes it', async (page) => {
+    const before = JSON.stringify((await page.objects())[0].kind.data.position);
+    await page.key('v');
+    await page.drag(A, [420, 600]);
+    const moved = await page.untilDraft((list) => JSON.stringify(list[0].kind.data.position) !== before, 'the point to move');
+    const after = JSON.stringify(moved[0].kind.data.position);
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => JSON.stringify(list[0].kind.data.position) === before, 'undo');
+    await page.key('y', 'ctrl');
+    await page.untilDraft((list) => JSON.stringify(list[0].kind.data.position) === after, 'redo');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => JSON.stringify(list[0].kind.data.position) === before, 'undo again');
+  }],
+  ['duplicates from the context menu and deletes with the keyboard', async (page) => {
+    await page.click(...B, 'right');
+    await page.press('[role="menuitem"]', 'Duplicate');
+    await page.untilDraft((list) => list.length === 4, 'the copy');
+    await page.key('Delete');
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'the copy to be deleted');
+  }],
+  ['writes a text from the command palette', async (page) => {
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Text');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    await page.click(600, 250);
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Words of the text'`, 'the text box');
+    await page.type('Hello');
+    await page.key('Tab');
+    await page.untilDraft((list) => list.at(-1)?.kind.data.content === 'Hello', 'the words to be saved');
+  }],
+  ['restores the draft after a reload', async (page) => {
+    await sleep(600);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && document.body.textContent.includes('Restored your latest local draft')`, 'the draft');
+    expect((await page.objects()).length === 4, 'the draft lost objects');
+  }],
+  ['records the presentation as a video', async (page) => {
+    await page.evaluate(`window.__videos = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (blob.type.startsWith('video/')) window.__videos.push(blob.size); return make(blob); };`);
+    await page.send('Browser.setDownloadBehavior', { behavior: 'deny' });
+    await page.press('button[aria-label="Presentation mode"]');
+    await page.press('.present button', '+ Pause');
+    await page.press('.present button', 'Record video');
+    const size = await page.until('window.__videos[0]', 'the video', 20000);
+    expect(size > 1000, `the video is only ${size} bytes`);
+    await page.press('.present button', 'Exit');
+  }],
+  ['shows the drawing in 3D and comes back', async (page) => {
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`document.querySelector('canvas.space3d.visible')`, 'the 3D view');
+    await sleep(800);
+    await page.press('button[aria-label="Switch to 2D"]');
+  }],
+  ['builds in the other geometries', async (page) => {
+    for (const name of ['Hyperbolic', 'Spherical', 'Projective']) {
+      await start(page);
+      await page.press('button', 'Euclidean');
+      await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', name);
+      // The view glides to its new frame; clicks before it arrives would not meet the same points twice.
+      await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
+      await page.key('p');
+      await page.click(560, 400);
+      await page.click(700, 470);
+      await page.key('l');
+      await page.click(560, 400);
+      await page.click(700, 470);
+      await page.untilDraft((list) => kinds(list) === 'point,point,line', `two points and a line in ${name} geometry`);
+      const geometry = JSON.stringify((await page.draft()).geometry ?? null).toLowerCase();
+      expect(geometry.includes(name.toLowerCase()), `the document is not ${name}: ${geometry}`);
+      if (name === 'Hyperbolic') {
+        await page.press('button[aria-label="Switch to 3D"]');
+        await page.until(`document.querySelector('canvas.space3d.visible')`, 'hyperbolic space');
+        await sleep(600);
+        await page.press('button[aria-label="Switch to 2D"]');
+      }
+    }
+  }],
+];
+
+async function main() {
+  if (!existsSync(join(dist, 'index.html'))) throw new Error('apps/web/dist is missing: run `npm run build` in apps/web first');
+  const server = await serve();
+  const browser = await launch();
+  let failed = 0;
+  try {
+    const problems = [];
+    browser.on((method, params) => {
+      if (method === 'Page.javascriptDialogOpening') {
+        problems.push(`unexpected dialog: ${params.message}`);
+        void browser.send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
+      }
+      if (method === 'Runtime.exceptionThrown') problems.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+      if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.push(params.args.map((a) => a.value ?? a.description).join(' '));
+      if (method === 'Runtime.consoleAPICalled' && params.type === 'info' && String(params.args[0]?.value).startsWith('bench ·')) console.log(params.args[0].value);
+    });
+    await browser.send('Runtime.enable');
+    await browser.send('Page.enable');
+    await browser.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    const page = driver(browser, `http://127.0.0.1:${server.address().port}`);
+
+    const bench = process.argv.indexOf('--bench');
+    if (bench >= 0) {
+      const count = Math.max(1, Number(process.argv[bench + 1]) || 1000);
+      await page.load('/empty');
+      await page.evaluate('localStorage.clear()');
+      // The page is busy for minutes at a time, so it is not asked anything: its last line ends the wait.
+      const finished = new Promise((done) => browser.on((method, params) => {
+        if (method === 'Runtime.consoleAPICalled' && String(params.args[0]?.value).includes('plus definitions')) done(true);
+      }));
+      await browser.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?bench=${count}` });
+      const complete = await Promise.race([finished, sleep(20 * 60000).then(() => false)]);
+      if (!complete) console.log('The benchmark did not finish within 20 minutes');
+      return complete ? 0 : 1;
+    }
+
+    for (const [name, run] of TESTS) {
+      try {
+        await run(page);
+        if (problems.length) throw new Error(`page errors: ${problems.splice(0).join(' | ')}`);
+        console.log(`ok   ${name}`);
+      } catch (error) {
+        failed++;
+        console.log(`FAIL ${name}\n     ${error.message}`);
+        if (problems.length) console.log(`     page errors: ${problems.splice(0).join(' | ')}`);
+      }
+    }
+    console.log(`${TESTS.length - failed} passed, ${failed} failed`);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  return failed ? 1 : 0;
+}
+
+process.exit(await main());

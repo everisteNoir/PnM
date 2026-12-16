@@ -8,14 +8,14 @@ Branch `claude/projective-geometry` is the working line for 0.3.1.
 
 | Area | State |
 |---|---|
-| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical and projective geometries | Done; 296 unit tests in `pnm-core` and 20 in `pnm-import` passing |
+| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical and projective geometries | Done; 331 unit tests in `pnm-core` and 21 in `pnm-import` passing |
 | Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
-| WASM bridge and web UI for all of the above | Done; exercised by hand in a local browser, not by automated UI tests |
+| WASM bridge and web UI for all of the above | Done; main interactions covered by automated UI tests, the rest exercised by hand |
 | Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
 | `npm run check`, `npm run build`, `wasm-pack` build, `cargo fmt`/`clippy -D warnings` | Passing on the author's Windows machine |
 | CI on GitHub for this branch | Not yet confirmed |
 | Operation-based undo/redo, labels and styles | Done (undo/redo in `pnm-core`/`pnm-wasm`; styles and an inspector in the UI) |
-| Automated UI tests | Not started (the browser is exercised by hand) |
+| Automated UI tests | Main interactions covered by `scripts/ui-test.mjs` (headless Chrome or Edge), run in CI |
 | Desktop (Tauri) build and smoke test | Not run in this phase |
 | Third-party license compliance | Audit in `docs/COPYRIGHT_AUDIT.md`; MPL-2.0 acceptance and icon provenance still open |
 
@@ -42,12 +42,12 @@ Branch `claude/projective-geometry` is the working line for 0.3.1.
 - [x] Numeric tolerance policy (`RELATIVE_TOLERANCE`, `PARAMETER_TOLERANCE`, coordinate range) with near-tangent/near-parallel/end-point tests.
 - [x] Grid snapping for point creation and drag (key G, 0.5 step, persisted); object snap (key O) projects new and dragged points onto lines, segments, rays and circles; they stay free points, not constrained to the object.
 - [ ] Better labels, styles, and inspector editing.
-- [ ] Automated UI interaction tests.
+- [x] Automated UI interaction tests (2026-12-16): placing, dragging, undo/redo, context menu, palette, texts, drafts, video, 3D, the other geometries.
 
 ## 0.4.x — Performance and renderer foundation
 
 - [ ] Benchmark scenes at 100, 1,000, and 10,000 objects.
-- [ ] Coalesce pointer input and redraws.
+- [x] Coalesce pointer input and redraws.
 - [ ] Add viewport culling and spatial indexing when justified.
 - [ ] Profile WebAssembly boundary serialization.
 - [ ] Compare Canvas 2D with WebGL 2 on identical workloads.
@@ -55,32 +55,32 @@ Branch `claude/projective-geometry` is the working line for 0.3.1.
 
 ## 0.5.x — Native document model and first importer
 
-- [ ] Add schema migrations and project metadata.
-- [ ] Audit GeoGebra `.ggb` format and licensing.
-- [ ] Implement recognition and validation for the selected first format.
-- [ ] Add visual import and compatibility diagnostics.
-- [ ] Implement semantic import for a documented supported subset.
+- [x] Add schema migrations and project metadata.
+- [x] Audit GeoGebra `.ggb` format and licensing.
+- [x] Implement recognition and validation for the selected first format.
+- [x] Add visual import and compatibility diagnostics.
+- [x] Implement semantic import for a documented supported subset.
 
 ## 0.6.x — Constraints and more geometry
 
-- [ ] Add transformations and additional construction primitives.
-- [ ] Define the constraint model and solver interface.
-- [ ] Add a small tested subset of geometric constraints.
-- [ ] Explain inconsistent, under-constrained, and over-constrained states.
+- [x] Add transformations and additional construction primitives.
+- [x] Define the constraint model and solver interface.
+- [x] Add a small tested subset of geometric constraints.
+- [x] Explain inconsistent, under-constrained, and over-constrained states.
 
 ## 0.7.x — Publishing and format expansion
 
-- [ ] Improve SVG export and implement PDF, PNG, and TikZ.
+- [x] Improve SVG export and implement PDF, PNG, and TikZ.
 - [ ] Add Angulus format investigation and adapter if feasible.
-- [ ] Expand the public compatibility matrix and adapter catalog.
-- [ ] Add round-trip export only for formats with proven semantic fidelity.
+- [x] Expand the public compatibility matrix and adapter catalog.
+- [x] Add round-trip export only for formats with proven semantic fidelity.
 
 ## Later — Presentation and 3D
 
-- [ ] Deterministic presentation timeline and mathematical reveal/highlight actions.
-- [ ] Still-frame export and later animation/video evaluation.
-- [ ] 3D feasibility audit and renderer abstraction extension.
-- [ ] Limited 3D prototype after stable 2D foundations.
+- [x] Deterministic presentation timeline and mathematical reveal/highlight actions.
+- [x] Still-frame export and video of the presentation (2026-12-16). Recorded in real time by the browser; an encoder that renders every frame offline is not done.
+- [x] 3D feasibility audit and renderer abstraction extension.
+- [x] Limited 3D prototype after stable 2D foundations.
 
 ## Backlog: tools and geometries still missing (2026-12-11)
 
@@ -90,37 +90,41 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Spherical (done, 2026-12-12): great circles, segments, rays, bisectors, small circles, arcs and sectors, polygons, isometries, measurements (area = angle sum − (n − 2)π), antipode, pole and polar, on the 2D canvas (stereographic) and in a view-only 3D globe.
 - [x] Globe (2026-12-12): place, drag and measure on it with the plane's tools, filled polygons, dimension lines.
 - [x] Spherical leftovers (2026-12-12): turn the sphere to put a point at the centre, circles through the south pole drawn as lines, filled sectors on the globe, `.ggb` export refused (GeoGebra has no spherical plane).
-- [ ] Spherical, still open: animate the turn of the sphere, carry points that slide on a circle given by its radius through the turn, SVG/PDF export of spherical documents, a ruled grid of latitude and longitude on the plane view.
+- [x] Spherical: the turn of the sphere is animated, points sliding on a circle given by its radius are carried through it, and the plane view has a grid of latitude and longitude (2026-12-16).
 - [x] Projective (done, 2026-12-12): homogeneous points (including points at infinity, drawn on the rim of the view), join and meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four point pairs, point on a line. Drawn in an affine chart; labelled as "not a curvature".
 - [x] Projective, second part (2026-12-12): the sphere model in the 3D view (points as opposite pairs, lines as great circles, the equator as the line at infinity, building and dragging on it), conics through five points, pole and polar, line and conic meet.
 - [x] Projective half-sphere model and disk view (2026-12-12): the closed upper hemisphere in 3D and its orthographic top view as a disk, opposite rim points identified, switchable with the affine chart.
 - [x] Projective complete quadrangle tool (2026-12-12): six sides and three diagonal points from four points; the harmonic property is tested.
-- [ ] Projective, still open: perspectivity and involutions as tools, two conics meeting (up to four points), conics given by tangents (duality), drawing the line at infinity in the plane view, SVG/PDF export.
+- [x] Projective: perspectivity and involution tools, two conics meeting in up to four points (2026-12-16).
+- [ ] Projective, still open: conics given by tangents (duality), drawing the line at infinity in the plane view.
 
 **Hyperbolic**
 - [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).
-- [ ] Angle of parallelism, horocycles and hypercycles.
-- [ ] Conics, envelope, function graphs, constraints, 3D objects.
+- [x] Angle of parallelism, horocycles and hypercycles (2026-12-16).
+- [x] Ellipse, hyperbola and parabola as hyperbolic loci; constraints (fix, distance, perpendicular, equal length, on a locus); first 3D objects in the Poincaré ball (point, midpoint, segment, line, ray, plane, polygon, sphere) (2026-12-16).
+- [ ] Still open: envelope, function graphs, conics by five points; intersections, tangents and held points on hyperbolic conics; in 3D: intersections, measurements, held points, transformations and solids.
 - [ ] Point at a given hyperbolic distance (segment with given length), dilation has no meaning there.
-- [ ] Export to `.ggb`, SVG and PDF.
-- [ ] Limiting-parallel order (index 0/1) can swap when the reference line is moved across a diameter; the same holds for the two tangents.
+- [x] SVG, PDF, TikZ and PNG export of hyperbolic, spherical and projective documents (2026-12-16).
+- [ ] Export to `.ggb` (GeoGebra has no hyperbolic plane, so this stays refused unless a way to express it is found).
+- [x] Limiting-parallel order (index 0/1) no longer swaps when the reference line is moved across a diameter (2026-12-16); the two tangents were checked and do not swap.
 
 **Euclidean 2D**
-- [ ] Inversion in a circle, triangle centres (circumcentre, incentre, orthocentre) as one-click tools.
-- [ ] Pole/polar of a conic.
-- [ ] `.ggb` export of `Offset` (segment with given length), `Translate`, `TangentAt`, `CircleCompass` and measurements (listed as skipped today).
+- [x] Inversion in a circle, triangle centres (centroid, circumcentre, incentre, orthocentre) as tools (2026-12-16).
+- [x] Pole and polar of a circle or conic in the Euclidean plane (2026-12-16).
+- [x] `.ggb` export of `Offset`, `Translate`, `TangentAt`, `CircleCompass` and measurements (2026-12-16).
 
 **3D**
-- [ ] Tangent line from a point to a sphere; the tangent plane needs the point on the sphere.
-- [ ] Point on an object (needs picking by the viewing ray).
-- [ ] Arc, sector and semicircle in space.
+- [x] Tangent lines from a point to a sphere; a point on the sphere (for the tangent plane) is made with the Point tool (2026-12-16).
+- [x] Point on a line, plane, sphere or circle, picked by the viewing ray (2026-12-16).
+- [x] Arc, sector and semicircle in space (2026-12-16).
 - [ ] Measurements as selectable objects in the Objects tab with their own style.
 
 **Workspace items from `PLAN.md` (§10, §20)**
 - [x] Search in the Objects tab, a keyboard-shortcut list, saving the draft when the page is hidden (2026-12-12).
-- [ ] Duplicate a selection; a context menu on objects.
-- [ ] Layer visibility and locking.
-- [ ] A light theme.
-- [ ] A command palette; toolbar customisation.
-- [ ] A draft store (IndexedDB) for documents too large for localStorage.
-- [ ] Automated UI interaction tests.
+- [x] Duplicate a selection; a context menu on objects (2026-12-16). The 3D view has neither yet.
+- [x] Layer visibility and locking (2026-12-16).
+- [x] A light theme (2026-12-16).
+- [x] A command palette (2026-12-16).
+- [ ] Toolbar customisation.
+- [x] A draft store (IndexedDB) for documents too large for localStorage (2026-12-16).
+- [x] Automated UI interaction tests (2026-12-16): placing, dragging, undo/redo, context menu, palette, texts, drafts, video, 3D, the other geometries.

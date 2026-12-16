@@ -57,6 +57,7 @@ export class Viewer3D {
   private spin = true;
   private last = 0;
   private selected: number | null = null;
+  private marked: ReadonlySet<number> = new Set();
   private hover: number | null = null;
   private known = new Set<number>();
   private born = new Map<number, number>();
@@ -216,6 +217,7 @@ export class Viewer3D {
     this.kick();
   }
   setSelected(id: number | null): void { if (id !== this.selected) { this.selected = id; this.kick(); } }
+  setMarked(ids: readonly number[]): void { if (ids.length || this.marked.size) { this.marked = new Set(ids); this.kick(); } }
   setHover(id: number | null): void { if (id !== this.hover) { this.hover = id; this.kick(); } }
   /** Hover picking at most once per frame, however fast the pointer moves. */
   private hoverAt: { x: number; y: number } | null = null;
@@ -239,6 +241,21 @@ export class Viewer3D {
     return this.extent / (Math.min(width, height) * 0.42 * this.camera.zoom);
   }
   get pitch(): number { return this.camera.pitch; }
+
+  /** The viewing ray through a screen position: a point it starts from and its direction, in world terms. */
+  ray(px: number, py: number): { eye: Vec3; look: Vec3 } {
+    this.prepare();
+    const c = this.pc;
+    const sx = (px - c.width / 2) / c.unit, sy = (c.height / 2 - py) / c.unit;
+    // View space is (across, depth, up); this is the inverse of `project`.
+    const turn = (x: number, depth: number, up: number): Vec3 => {
+      const y1 = depth * c.cp + up * c.sp;
+      return { x: x * c.cy - y1 * c.sy, y: x * c.sy + y1 * c.cy, z: up * c.cp - depth * c.sp };
+    };
+    return c.perspective
+      ? { eye: turn(0, -c.distance, 0), look: turn(sx, c.distance, sy) }
+      : { eye: turn(sx, -c.distance, sy), look: turn(0, 1, 0) };
+  }
 
   /** The point of the horizontal plane `z = z0` under the screen position, or null when the view cannot see it. */
   unproject(px: number, py: number, z0: number): Vec3 | null {
@@ -816,8 +833,8 @@ export class Viewer3D {
     ctx.font = '11px system-ui, sans-serif';
     this.forEachDrawable((d) => {
       const rgb = hexToRgb(d.color) ?? '255,255,255';
-      const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover);
-      const strong = d.id !== undefined && d.id === this.selected;
+      const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
+      const lit = strong || (d.id !== undefined && d.id === this.hover);
       ctx.globalAlpha = d.fade;
       if (d.kind === 'polygon') {
         ctx.beginPath();
