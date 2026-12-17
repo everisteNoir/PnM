@@ -759,6 +759,9 @@ impl Construction {
     /// The radius of the boundary of the plane (at `K < 0`) or of its equator (at `K > 0`), in world units.
     pub fn curvature_rim(&self) -> Option<f64> {
         let k = self.geometry.curvature?;
+        if self.geometry.family != GeometryFamily::Curvature {
+            return Some(self.scales().0);
+        }
         (k != 0.0).then(|| 2.0 / k.abs().sqrt())
     }
 
@@ -1009,77 +1012,63 @@ impl Construction {
             .collect()
     }
 
-    /// Polyline of the `"line"`, `"segment"` or `"ray"` through two loose points, for the rubber band of a line
-    /// tool.
-    pub fn kappa_preview(&self, a: Vec2, b: Vec2, kind: &str, ppu: f64, tol: f64) -> Vec<f64> {
-        let plane = self.kappa();
-        if !(plane.inside(a) && plane.inside(b)) {
-            return Vec::new();
-        }
-        let Some(mut line) = line_between(plane, a, b) else {
-            return Vec::new();
-        };
-        match kind {
-            "segment" => (line.lo, line.hi) = (0.0, line.span),
-            "ray" => line.lo = 0.0,
-            _ => {}
-        }
-        outline(plane, &Shape::Line(line), tol / ppu.max(f64::MIN_POSITIVE))
-    }
-
-    /// Polyline of the circle about `center` through `through`, for the rubber band of a circle tool.
-    pub fn kappa_circle_preview(
-        &self,
-        center: Vec2,
-        through: Vec2,
-        ppu: f64,
-        tol: f64,
-    ) -> Vec<f64> {
-        let plane = self.kappa();
-        if !plane.inside(through) {
-            return Vec::new();
-        }
-        match Ring::new(plane, center, plane.distance(center, through)) {
-            Some(ring) => outline(plane, &Shape::Ring(ring), tol / ppu.max(f64::MIN_POSITIVE)),
-            None => Vec::new(),
-        }
-    }
-
-    /// The grid of the plane, as polylines: the lines crossing each axis squarely at every whole distance from
-    /// the origin, which at `K = 0` is the square grid. `extent` is how far from the origin the picture reaches.
-    pub fn kappa_grid(&self, extent: f64, ppu: f64) -> Vec<Vec<f64>> {
-        const MOST: f64 = 40.0;
-        let plane = self.kappa();
+    /// The grid of the plane, as polylines with how strongly each is drawn: the lines crossing each axis
+    /// squarely at distances a power of two apart, which at `K = 0` is the square grid. Lines come in and go
+    /// out gradually as the picture is scaled, and fade where they crowd against the boundary. `extent` is how
+    /// far from the origin the picture reaches.
+    pub fn kappa_grid(&self, extent: f64, ppu: f64) -> Vec<(f64, Vec<f64>)> {
+        const MOST: f64 = 60.0;
+        // Lines closer on screen than this are not drawn; they are at full strength twice as far apart.
+        const FADE_PX: f64 = 34.0;
+        // Lines crowding against the boundary fade over this range of pixels.
+        const CROWDED_PX: f64 = 6.0;
+        const CLEAR_PX: f64 = 24.0;
+        // A bent plane counts its curvature in its own unit.
+        let unit = self.geometry.unit.unwrap_or(1.0);
+        let plane = Kappa(self.bend_curvature() / (unit * unit));
         let extent = if extent.is_finite() {
             extent.clamp(1.0, REACH)
         } else {
             1.0
         };
+        let ppu = ppu.max(f64::MIN_POSITIVE);
+        let step = (FADE_PX / ppu).log2().ceil().exp2().clamp(1.0, REACH);
+        let finer = ((step * ppu - FADE_PX) / FADE_PX).clamp(0.0, 1.0);
         // On the sphere the lines a half turn apart are one; in the hyperbolic plane those far out crowd
         // together against the boundary.
         let farthest = if plane.0 > 0.0 {
             plane.half_turn() / 2.0
         } else if plane.0 < 0.0 {
-            extent.min(5.0 / plane.root())
+            5.0 / plane.root()
         } else {
             extent
         };
-        let count = farthest.min(MOST).floor() as i32;
-        let tolerance = 0.5 / ppu.max(f64::MIN_POSITIVE);
+        let count = (farthest / step).min(MOST).floor() as i32;
+        let tolerance = 0.5 / ppu;
         let mut out = Vec::new();
         for (axis, across) in [
             (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
             (Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)),
         ] {
             for n in -count..=count {
-                let at = plane.along(Vec2::ZERO, axis, f64::from(n));
+                let distance = f64::from(n) * step;
+                let at = plane.along(Vec2::ZERO, axis, distance);
+                let mut weight = if n % 2 == 0 { 1.0 } else { finer };
+                if n != 0 {
+                    let before = plane.along(Vec2::ZERO, axis, distance - step.copysign(distance));
+                    let gap = at.distance(before) * ppu;
+                    weight *= ((gap - CROWDED_PX) / (CLEAR_PX - CROWDED_PX)).clamp(0.0, 1.0);
+                }
+                if weight <= 0.02 {
+                    continue;
+                }
                 let Some(mut line) = Line::new(plane, at, across, 1.0) else {
                     continue;
                 };
                 if plane.0 == 0.0 {
                     (line.lo, line.hi) = (-extent, extent);
                 }
-                out.push(outline(plane, &Shape::Line(line), tolerance));
+                out.push((weight, outline(plane, &Shape::Line(line), tolerance)));
             }
         }
         out
@@ -1164,98 +1153,6 @@ impl Construction {
             });
         }
         out
-    }
-
-    /// This document on the plane of chosen curvature: a hyperbolic one at `K = -1` or a spherical one at
-    /// `K = +1`, with its coordinates doubled, so that nothing moves and nothing measures differently. Refused
-    /// when it holds something that plane does not have.
-    pub fn into_curvature(&self) -> Result<Self, GeometryError> {
-        const SCALE: f64 = 2.0;
-        let k = match self.geometry.family {
-            GeometryFamily::Curvature => return Ok(self.clone()),
-            GeometryFamily::Hyperbolic => -1.0,
-            GeometryFamily::Spherical => 1.0,
-            GeometryFamily::Euclidean
-            | GeometryFamily::Projective
-            | GeometryFamily::Elliptic
-            | GeometryFamily::Minkowski
-            | GeometryFamily::Torus
-            | GeometryFamily::Mobius
-            | GeometryFamily::KleinBottle => {
-                return Err(GeometryError::InvalidProject(
-                    "this geometry has no place on a plane of chosen curvature".into(),
-                ))
-            }
-        };
-        let cannot = |what: &str| {
-            Err(GeometryError::InvalidProject(format!(
-                "{what} cannot be carried over"
-            )))
-        };
-        if !self.constraints.is_empty() {
-            return cannot("constraints");
-        }
-        if !self.space.is_empty() || !self.solids.is_empty() {
-            return cannot("3D objects");
-        }
-        if !self
-            .objects
-            .iter()
-            .all(|o| Self::kappa_kind_supported(&o.kind))
-        {
-            return cannot("some of these objects");
-        }
-        if !self.ideal_points().is_empty() {
-            return cannot("points at infinity");
-        }
-        let old = self.positions();
-        let mut out = self.clone();
-        out.geometry = GeometryConfig::new(GeometryFamily::Curvature);
-        out.geometry.curvature = Some(k);
-        for object in &mut out.objects {
-            if let ObjectKind::Point { position } = &mut object.kind {
-                *position = *position * SCALE;
-            }
-        }
-        // What is chosen by number or by parameter is chosen again, so that every point stays where it was.
-        let mut ids: Vec<ObjectId> = out.objects.iter().map(|o| o.id).collect();
-        ids.sort_unstable();
-        for id in ids {
-            let Some(target) = old.get(&id).map(|p| *p * SCALE) else {
-                continue;
-            };
-            let Some(at) = out.objects.iter().position(|o| o.id == id) else {
-                continue;
-            };
-            match out.objects[at].kind.clone() {
-                ObjectKind::PointOn { curve, .. } => {
-                    if let Some(parameter) = out.kappa_project(curve, target) {
-                        out.objects[at].kind = ObjectKind::PointOn { curve, parameter };
-                    }
-                }
-                ObjectKind::Intersection { first, second, .. } => {
-                    let nearest = [0u8, 1]
-                        .into_iter()
-                        .filter_map(|index| {
-                            out.objects[at].kind = ObjectKind::Intersection {
-                                first,
-                                second,
-                                index,
-                            };
-                            let p = *out.kappa_positions().get(&id)?;
-                            Some((index, p.distance(target)))
-                        })
-                        .min_by(|a, b| a.1.total_cmp(&b.1));
-                    out.objects[at].kind = ObjectKind::Intersection {
-                        first,
-                        second,
-                        index: nearest.map_or(0, |(index, _)| index),
-                    };
-                }
-                _ => {}
-            }
-        }
-        Ok(out)
     }
 }
 
@@ -1592,8 +1489,10 @@ mod tests {
     fn the_flat_grid_is_square_and_bends_with_the_plane() {
         let c = Construction::new_curvature(0.0).unwrap();
         let lines = c.kappa_grid(3.0, 100.0);
+        // At 100 px a unit every line is a full one.
         assert_eq!(lines.len(), 14);
-        for run in &lines[..7] {
+        assert!(lines.iter().all(|(strength, _)| *strength == 1.0));
+        for (_, run) in &lines[..7] {
             let x = run[0];
             assert!((x - x.round()).abs() < 1e-9);
             assert!(run.chunks(2).all(|p| (p[0] - x).abs() < 1e-9));
@@ -1601,26 +1500,23 @@ mod tests {
         for k in [-1.0, 1.0] {
             let c = Construction::new_curvature(k).unwrap();
             let lines = c.kappa_grid(3.0, 100.0);
-            assert!(!lines.is_empty() && lines.iter().all(|run| run.len() >= 4));
+            assert!(!lines.is_empty() && lines.iter().all(|(_, run)| run.len() >= 4));
         }
-    }
-
-    #[test]
-    fn a_drag_of_the_curvature_is_one_undo_step() {
-        let mut c = Construction::new_curvature(0.0).unwrap();
-        let mut history = crate::history::History::new();
-        history.begin_gesture();
-        for k in [0.1, 0.4, -0.2] {
-            history.set_curvature(&mut c, k).unwrap();
-        }
-        assert!(history.undo(&mut c));
-        assert_eq!(c.curvature(), Some(0.0));
-        assert!(!history.can_undo());
-        assert!(history.redo(&mut c));
-        assert_eq!(c.curvature(), Some(-0.2));
-        assert!(history
-            .set_curvature(&mut Construction::new(), 0.5)
-            .is_err());
+        // Zoomed far out, lines are dropped rather than packed: the ones kept are a power of two apart, and
+        // the ones between them come in gradually.
+        let spaced = c.kappa_grid(40.0, 10.0);
+        let near: Vec<(f64, f64)> = spaced
+            .iter()
+            .take_while(|(_, run)| (run[0] - run[2]).abs() < 1e-9)
+            .map(|(strength, run)| (run[0], *strength))
+            .collect();
+        assert!(near
+            .windows(2)
+            .all(|w| (w[1].0 - w[0].0 - 4.0).abs() < 1e-9));
+        assert!(near.iter().any(|(_, strength)| *strength < 1.0));
+        assert!(near
+            .iter()
+            .all(|(x, strength)| (x / 8.0).fract() != 0.0 || *strength == 1.0));
     }
 
     #[test]
@@ -1643,7 +1539,7 @@ mod tests {
     }
 
     #[test]
-    fn a_project_keeps_its_curvature_and_older_geometries_carry_over() {
+    fn a_project_keeps_its_curvature() {
         let mut c = Construction::new_curvature(-0.3).unwrap();
         let (a, b) = (point(&mut c, 0.1, 0.2), point(&mut c, 0.5, -0.3));
         c.add_line(a, b).unwrap();
@@ -1652,29 +1548,5 @@ mod tests {
         assert_eq!(Construction::from_json(&json).unwrap(), c);
         assert!(c.add_antipode(a).is_err());
         assert!(Construction::from_json(&json.replace("-0.3", "-3.0")).is_err());
-
-        assert!(Construction::new().into_curvature().is_err());
-        for mut old in [
-            Construction::new_hyperbolic(),
-            Construction::new_spherical(),
-        ] {
-            let [p, q, r, s] = [(0.1, 0.2), (0.5, -0.1), (-0.2, 0.4), (0.3, 0.3)]
-                .map(|(x, y)| point(&mut old, x, y));
-            let one = old.add_line(p, q).unwrap();
-            let two = old.add_line(r, s).unwrap();
-            let x = old.add_intersection(one, two, 0).unwrap();
-            let on = old.add_point_on(one, Vec2::new(0.3, 0.05)).unwrap();
-            let circle = old.add_circle(p, q).unwrap();
-            let y = old.add_intersection(circle, two, 1).unwrap();
-            let new = old.into_curvature().unwrap();
-            let (before, after) = (old.positions(), new.positions());
-            for id in [p, x, on, y] {
-                assert!(
-                    after[&id].distance(before[&id] * 2.0) < 1e-6,
-                    "{id:?} in {:?}",
-                    old.geometry.family
-                );
-            }
-        }
     }
 }

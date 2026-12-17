@@ -1,5 +1,5 @@
 import { drawConstruction, hitTestCurve, invalidateImplicit, setCircleGeometries, setFunctionSampler, setImplicitSampler, type CanvasView } from './renderer';
-import { noteFrame, resetQuality } from './quality';
+import { forceLag, resetQuality } from './quality';
 import { Viewer3D, type SpaceData, type Vec3 } from './viewer3d';
 import type { PnmEngine, PointPositions, StraightGeometries } from './types';
 
@@ -115,8 +115,7 @@ export function runBenchmark(
   }
   // The same pan with adaptive quality engaged (what a slow machine gets while moving): no halo, no edge fade.
   resetQuality();
-  const t0 = performance.now() + 1e7;
-  for (let i = 0; i < 4; i++) noteFrame(t0 + i * 90);
+  forceLag();
   const panReduced = time(120, (frame) => { drawConstruction(canvas, snapshot, noPositions, noStraights, null, display, { x: Math.sin(frame / 10) * 60, y: Math.cos(frame / 13) * 40, zoom: 1 }); flush(); });
   resetQuality();
   report(`curves pan incl. rasterisation, reduced quality: ${fmt(panReduced)}`);
@@ -167,8 +166,7 @@ function bench3d(report: (line: string) => void): void {
   viewer.setData({ items }, false);
   report(`3D hover pick: ${fmt(time(100, (i) => { viewer.pick(100 + (i * 13) % 600, 100 + (i * 7) % 400); }))}`);
   resetQuality();
-  const t0 = performance.now() + 1e7;
-  for (let i = 0; i < 4; i++) noteFrame(t0 + i * 90);
+  forceLag();
   report(`3D orbit frame, rasterised, reduced quality: ${fmt(time(60, () => { orbit(); flush3d(); }))}`);
   resetQuality();
   // Closed solids, the case hidden-line drawing is for: cubes (6 translucent faces and 12 edges each), alone, 30 spread out, and
@@ -191,8 +189,7 @@ function bench3d(report: (line: string) => void): void {
     }
     viewer.setTechnical(false);
     resetQuality();
-    const t1 = performance.now() + 2e7;
-    for (let i = 0; i < 4; i++) noteFrame(t1 + i * 90);
+    forceLag();
     report(`3D ${name}, occlusion skipped (reduced quality): recorded ${fmt(time(60, orbit))}`);
     resetQuality();
   }

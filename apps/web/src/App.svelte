@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { glide } from './lib/motion';
+  import { glide, unfold } from './lib/motion';
   import { flip } from 'svelte/animate';
+  import { slide } from 'svelte/transition';
   import { fixedPoints, toneOf } from './lib/palette';
   import { Pins } from './lib/pins';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
@@ -13,16 +14,17 @@
   import KnowledgeGuide from './KnowledgeGuide.svelte';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { MENU, nextGlued, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { MENU, BENDING, METRICS, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
-  import type { GluedView } from './lib/renderer';
+  import type { BendReport } from './lib/types';
+  import type { BentPlane, GluedView } from './lib/renderer';
   import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setGlued, setModelView, readHyperbolicCurves, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
-  import { noteFrame, takeSkipped, drawFull } from './lib/quality';
+  import { noteFrame, glowMoving, onLag } from './lib/quality';
   import { readGeogebraXml, writeGgb } from './lib/ggb';
   import { pngFromSvg } from './lib/png';
   import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type ObjectStyle, type DashKind, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
@@ -158,11 +160,11 @@
     { id: 'move', label: 'Move', tools: ['select'] },
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'conic_pole', 'harmonic', 'centroid', 'circumcentre', 'incentre', 'orthocentre'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'vector', 'light_cone'] },
-    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_line', 'angle', 'angle_size', 'angle_lines'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_line', 'angle_size'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle'] },
-    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'measure_parallel_angle', 'text'] },
+    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'measure_parallel_angle', 'text'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
@@ -180,14 +182,19 @@
   $: traits = traitsOf(family);
   /** Which model of its geometry the document is drawn in. */
   $: model = snapshot.geometry?.model ?? 'cartesian';
+  /** Whether this is a bent plane drawn in its own disk or sphere. */
+  function isPlain(of: string, drawn: string): boolean {
+    return bends(of) && of !== 'euclidean' && drawn === MODELS[geometryOf(of).id]?.[0].id;
+  }
   /** A projective document drawn as the unit disk (opposite rim points are one point) rather than in its affine chart. */
   $: projDisk = proj && model === 'projective_disk';
   /** Non-Euclidean documents: their curves come from the engine as polylines. */
   $: curved = traits.curved(model);
-  /** No square grid or axes: a curved space has none, and a projective plane has no distance to measure them by. */
-  $: gridless = !traits.axes;
+  /** No square grid or axes: a curved space has none, and a projective plane has no distance to measure them by.
+   * A bent plane drawn as it was built has axes and a grid that bends with it. */
+  $: gridless = !traits.axes && !isPlain(family, model);
   // The sphere has a grid of its own, latitude and longitude.
-  $: noGrid = traits.grid === null;
+  $: noGrid = traits.grid === null && !isPlain(family, model);
   /** The documents shown in 3D as a sphere with the figure on it, not as a room of solids. */
   $: round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
   // What the 3D view of a hyperbolic document shows: the space, or the plane on a surface, which is built on
@@ -199,7 +206,7 @@
   $: documentK = snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
   $: curvatureText = curvatureLabel(geometry, documentK);
   /** Whether the curvature is chosen with the slider. */
-  $: bendable = family === 'curvature';
+  $: bendable = isPlane(family);
   $: groups = TOOL_GROUPS
     .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' && !round ? HYPERBOLIC_3D.has(id) : !toolAvailable(family, id) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
@@ -245,6 +252,8 @@
   let fades = new Map<number, Fade>();
   let ghosts: Ghost[] = [];
   let raf = 0;
+  let lagging = false;
+  let skyStopped = false; // the faded sky is not painted at all
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   /** A benchmark scene must never overwrite the user's saved draft. */
   let benchmarking = false;
@@ -290,6 +299,8 @@
     let observer: ResizeObserver | undefined;
     let active = true;
     const stopCosmos = cosmosCanvas ? startCosmos(cosmosCanvas, () => view) : () => {};
+    // While the machine lags the sky behind the drawing fades away; it fades back once that is over.
+    const stopLag = onLag((now) => { lagging = now; if (!now) skyStopped = false; kick(); });
 
     const start = async () => {
       try {
@@ -342,6 +353,8 @@
       const typing = target?.tagName === 'TEXTAREA' || (target?.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'color', 'file'].includes((target as HTMLInputElement).type));
       if (key === 'a' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !typing && !landing && !paletteOpen && !contextMenu) { event.preventDefault(); selectAll(); return; }
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      // A modifier on its own is not yet a command.
+      if (!['control', 'shift', 'alt', 'meta'].includes(key)) settleBend();
       if (landing) return; // the landing page only has the origin to click
       if (paletteOpen || contextMenu) return; // they handle their own keys
       if (event.ctrlKey || event.metaKey) {
@@ -395,6 +408,7 @@
       if (menuOpen && !el?.closest('.menu-wrap')) menuOpen = false;
       if (curvatureOpen && !el?.closest('.curv-wrap')) curvatureOpen = false;
       if (surfaceOpen && !el?.closest('.surface-wrap')) surfaceOpen = false;
+      if (planeOpen && !el?.closest('.plane-wrap')) planeOpen = null;
     };
     const handleKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') spacePressed = false; };
     window.addEventListener('keydown', handleKey);
@@ -430,8 +444,8 @@
       dockObserver.disconnect();
       window.removeEventListener('resize', fitDock);
       stopCosmos();
+      stopLag();
       cancelAnimationFrame(raf);
-      clearTimeout(settleTimer);
       clearTimeout(saveTimer);
       window.removeEventListener('pagehide', flushDraft);
       window.removeEventListener('keydown', handleKey);
@@ -460,21 +474,26 @@
       circles = readCircles(engine.circle_geometries());
       arcs = readArcs(engine.arc_geometries());
       conics = readConics(engine.conic_geometries());
-      scheduleSave();
+      // What is only being shown is not saved.
+      if (!previewing) scheduleSave();
       readParameters();
       spaceItems = engine.space_item_count();
       trackHistory();
       family = snapshot.geometry?.family ?? 'euclidean';
-      bendable = family === 'curvature';
-      documentK = snapshot.geometry?.curvature ?? documentK;
+      bendable = isPlane(family);
+      const rule = geometryOf(family).curvature;
+      documentK = snapshot.geometry?.curvature ?? (rule.kind === 'none' ? 0 : rule.k);
+      if (family === 'spherical' || family === 'elliptic') elliptic = family === 'elliptic';
+      // Any edit settles what was said about a bend that could not go all the way.
+      if (!bending) clearBlocked();
       hyper = family === 'hyperbolic';
       proj = family === 'projective';
       traits = traitsOf(family);
       model = snapshot.geometry?.model ?? 'cartesian';
       projDisk = proj && model === 'projective_disk';
       curved = traits.curved(model);
-      gridless = !traits.axes;
-      noGrid = traits.grid === null;
+      gridless = !traits.axes && !isPlain(family, model);
+      noGrid = traits.grid === null && !isPlain(family, model);
       round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
       followGeometry();
       redraw();
@@ -816,6 +835,9 @@
     return refs.flatMap((ref) => freeParents(ref, seen));
   }
 
+  /** A point the pointer can take hold of: a free one, or one at a given distance, which turns about its start. */
+  const draggable = (object: { kind: { type: string } }): boolean => object.kind.type === 'point' || object.kind.type === 'offset';
+
   function movePlanePoint(id: number, x: number, y: number, first: boolean): void {
     if (!engine) return;
     try {
@@ -825,7 +847,8 @@
         planeGrab = { anchor: { x, y }, starts: new Map(parents.flatMap((p) => { const at = positions.get(p); return at ? [[p, { ...at }] as const] : []; })) };
       }
       const grab = planeGrab;
-      const direct = snapshot.objects.find((o) => o.id === id)?.kind.type === 'point';
+      const held = snapshot.objects.find((o) => o.id === id);
+      const direct = !!held && draggable(held);
       if (direct) engine.move_point(id, x, y);
       else if (grab) for (const [p, start] of grab.starts) engine.move_point(p, start.x + x - grab.anchor.x, start.y + y - grab.anchor.y);
       if (snapshot.constraints?.length) engine.live_solve();
@@ -871,8 +894,9 @@
   /** The model whose rules a placed point follows, and the scale its snapping is judged at: in 3D positions are the disk's. */
   const placing = () => (mode === '3d' ? 'poincare_disk' : model);
   const placingScale = () => (mode === '3d' ? 300 : WORLD_SCALE * view.zoom);
-  /** Past the boundary of the curved plane at negative curvature there is nothing. */
-  const boundaryRadius = () => (bendable && documentK < 0 ? engine?.curvature_rim() ?? Infinity : Infinity);
+  /** The radius on screen of what the disk rules below call the unit circle: a bent plane is drawn as large as
+   * its curvature makes it. */
+  const rimRadius = () => (mode === '2d' ? engine?.curvature_rim() ?? 1 : 1);
   const outsideDisk = (world: Vec2) => {
     if (traits.glued) {
       // Only the rectangle is shown: a click beyond it is on nothing, though a point may be dragged over its sides.
@@ -880,12 +904,11 @@
       const slack = OUTSIDE_DISK_PX / 2 / placingScale();
       return Math.abs(world.x) > wide / 2 + slack || Math.abs(world.y) > high / 2 + slack;
     }
-    if (bendable) return Math.hypot(world.x, world.y) > boundaryRadius() + OUTSIDE_DISK_PX / 2 / placingScale();
-    const edge = traits.edge(placing());
-    if (edge === 'ideal') return placeInPlane(placing(), world.x, world.y, placingScale()) === null;
+    const edge = traits.edge(placing()), rim = rimRadius();
+    if (edge === 'ideal') return placeInPlane(placing(), world.x / rim, world.y / rim, placingScale() * rim) === null;
     if (edge === 'horizon') return Math.hypot(world.x, world.y) >= PROJECTIVE_EDGE;
     // A click past the rim would come in on the other side, which is not where it was made; a drag may.
-    return edge === 'rim' && Math.hypot(world.x, world.y) > 1 + OUTSIDE_DISK_PX / 2 / placingScale();
+    return edge === 'rim' && Math.hypot(world.x, world.y) > rim + OUTSIDE_DISK_PX / 2 / placingScale();
   };
 
   // --- Geometry (curvature) ---
@@ -893,106 +916,319 @@
   let surfaceOpen = false;
   let lastFamily = 'euclidean';
 
-  /** Starts a new, empty construction in another geometry; the current one is kept unless the person agrees to replace it. */
+  /** Bends the plane into the chosen branch; any other geometry starts a new, empty construction, and the
+   * current one is kept unless the person agrees to replace it. */
   function chooseGeometry(next: GeometryId): void {
     curvatureOpen = false;
     const target = geometryOf(next);
-    // The menu's one entry for the glued surfaces stands for whichever of them is on screen.
-    if (!engine || next === family || !target.available || (next === 'torus' && traits.glued)) return;
-    if (next === 'curvature' && snapshot.objects.length && (family === 'hyperbolic' || family === 'spherical') && carryToCurvature()) return;
+    if (!engine || !target.available) return;
+    const branch = BENDING.find((entry) => entry.id === next);
+    if (branch && bendable) {
+      if (mode === '3d') setMode('2d');
+      // From another metric or shape, the Euclidean branch is the plain plane again.
+      if (branch.k === 0 && !bends(family)) switchPlane('euclidean');
+      else bendTo(branch.k);
+      return;
+    }
+    if (next === family) return;
     if (snapshot.objects.length && !window.confirm(`Switching to ${target.name} geometry starts a new empty construction. Replace the current one?`)) return;
-    engine.new_document(next);
+    const chosen = next === 'spherical' && elliptic ? 'elliptic' : next;
+    crossfade();
+    engine.new_document(chosen);
     selectedId = null;
     anchorId = null;
     draggingId = null;
     filename = 'untitled.pnm.json';
     if (mode === '3d') { settleSurface(); mode = '2d'; useStored(false); }
     setTool('select');
-    status = traitsOf(next).welcome;
+    status = traitsOf(chosen).welcome;
     refresh();
     space3d?.reloaded();
   }
 
-  /** Takes the construction to another glued surface: every point stays put, and the rest is read again there. */
-  function switchGlued(next: GeometryId): void {
-    if (!engine || !traits.glued) return;
-    anchorId = null;
-    draggingId = null;
-    resetPicks();
-    try { engine.set_glued(next); } catch (error) { status = error instanceof Error ? error.message : String(error); return; }
-    // The same rectangle: the view stays where it is.
-    lastFamily = next;
-    refresh();
-    // What is built is seen to draw itself in on the new surface.
-    for (const object of snapshot.objects) if (!isPointObject(object)) startReveal(object.id);
-    if (mode === '3d') refreshSpace();
-    status = traitsOf(next).welcome;
-  }
-
-  /** Takes the construction along to the plane of adjustable curvature, when the person wants that and it can
-   * go: it looks the same there, and the slider then bends it. */
-  function carryToCurvature(): boolean {
-    if (!engine || !window.confirm('Carry this construction onto the plane of adjustable curvature? It stays as it looks, the undo history starts again, and the slider bends it. Cancel to choose an empty one.')) return false;
-    // Coordinates are doubled there, so half the zoom shows the same thing.
-    const zoom = view.zoom / 2;
-    try { engine.carry_to_curvature(); } catch (error) { status = error instanceof Error ? error.message : String(error); return false; }
-    selectedId = null;
-    anchorId = null;
-    draggingId = null;
-    viewTarget = null;
-    view = { ...view, zoom };
-    lastFamily = 'curvature';
-    setTool('select');
-    status = traitsOf('curvature').welcome;
-    refresh();
-    return true;
-  }
-
   // --- The curvature slider ---
   let bendFrame = 0;
+  /** The curvature the plane is on its way to, while it is. */
+  let bendGoal: number | null = null;
+  let bendSlider: HTMLInputElement | null = null;
+  /** Which of the two planes of positive curvature the switch is on. */
+  let elliptic = false;
+  /** While the engine bends, the camera is not moved for it: the figure stays, the plane moves round it. */
+  let bending = false;
+  /** While an undone or redone bend is played; nothing of it is saved. */
+  let previewing = false;
+  /** What stopped the last change short, and what was asked for: a curvature, or another flat plane. */
+  let blocked: { k: number; elliptic: boolean; plane: PlaneId | null; names: string; ids: number[] } | null = null;
+  /** Which of the two lists of flat planes is open. */
+  let planeOpen: 'metric' | 'shape' | null = null;
+  /** The camera of the flat plane, and the one it was moved to so that a bent one could be seen whole. */
+  let flatView: { was: CanvasView; framed: CanvasView } | null = null;
+  let afterimage: HTMLCanvasElement | null = null;
+
+  const eased = (t: number) => t * t * (3 - 2 * t);
+  /** Nearly flat is flat. */
+  const snapK = (k: number) => (Math.abs(k) <= .04 ? 0 : k);
+
+  function clearBlocked(): void {
+    if (blocked && marqueeIds === blocked.ids) marqueeIds = [];
+    blocked = null;
+  }
 
   function stopBend(): void {
     if (bendFrame) cancelAnimationFrame(bendFrame);
     bendFrame = 0;
+    bendGoal = null;
   }
 
-  function setCurvature(k: number): void {
-    if (!engine) return;
-    try { engine.set_curvature(k); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); }
+  /** Any other input finishes a bend that is still under way. */
+  function settleBend(): void {
+    if (previewing) endPreview();
+    else if (bendGoal !== null) {
+      const goal = bendGoal;
+      stopBend();
+      bend(goal);
+    }
+  }
+
+  /** Lets what is about to change at once be seen to fade into what comes. */
+  function crossfade(): void {
+    if (!canvas || !afterimage) return;
+    afterimage.width = canvas.width;
+    afterimage.height = canvas.height;
+    afterimage.getContext('2d')?.drawImage(canvas, 0, 0);
+    const timing = { duration: 420, easing: 'ease' };
+    afterimage.animate([{ opacity: 1 }, { opacity: 0 }], timing);
+    canvas.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+  }
+
+  /** Points that stop being anywhere fade out, and those that come back are marked. */
+  function animatePresence(before: GeometryObject[], were: PointPositions): void {
+    const stay = new Set(snapshot.objects.map((object) => object.id));
+    captureGhostFrom(before.filter((object) => !stay.has(object.id) || (isPointObject(object) && were.has(object.id) && !positions.has(object.id))));
+    for (const object of snapshot.objects) {
+      if (isPointObject(object) && positions.has(object.id) && !were.has(object.id)) pulseAt(positions.get(object.id));
+    }
+  }
+
+  /** Bends to curvature `k`, stopping short of what has no meaning there, or deleting it when `remove`. */
+  function bend(k: number, asElliptic = elliptic, remove = false): void {
+    if (!engine || !bendable) return;
+    const before = family, objects = snapshot.objects, shown = positions;
+    settleModel();
+    resetPicks();
+    bending = true;
+    try {
+      const { blockers } = engine.bend(k, asElliptic, remove);
+      refresh();
+      clearBlocked();
+      animatePresence(objects, shown);
+      if (!reportBlockers(blockers, { k, elliptic: asElliptic, plane: null }) && family !== before) status = traits.welcome;
+      if (!toolAvailable(family, tool)) setTool('select');
+      redraw();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    } finally {
+      bending = false;
+    }
+  }
+
+  /** Names what stands in the way, lights it up and offers to delete it; false when nothing does. */
+  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null }): boolean {
+    const names = [
+      ...snapshot.objects.filter((object) => blockers.objects.includes(object.id)).map(objectTitle),
+      ...(blockers.constraints.length ? [`${blockers.constraints.length} constraint${blockers.constraints.length === 1 ? '' : 's'}`] : []),
+      ...(blockers.solids.length || blockers.scene ? ['the 3D objects'] : []),
+    ];
+    if (!names.length) return false;
+    const ids = [...blockers.objects];
+    blocked = { ...asked, ids, names: names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ') };
+    selectedId = null;
+    marqueeIds = ids;
+    status = asked.plane ? 'Something here has no meaning on that plane' : 'Something here has no meaning at that curvature';
+    return true;
+  }
+
+  /** Takes the flat plane to another metric or other sides, deleting what stands in the way when `remove`. */
+  function switchPlane(target: PlaneId, remove = false): void {
+    if (!engine || !bendable) return;
+    settleBend();
+    settleModel();
+    planeOpen = null;
+    const before = family, objects = snapshot.objects, shown = positions;
+    anchorId = null;
+    draggingId = null;
+    resetPicks();
+    crossfade();
+    try {
+      const { blockers } = engine.switch_plane(target, remove);
+      refresh();
+      clearBlocked();
+      animatePresence(objects, shown);
+      if (!reportBlockers(blockers, { k: 0, elliptic, plane: target }) && family !== before) status = traits.welcome;
+      if (!toolAvailable(family, tool)) setTool('select');
+      redraw();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
   }
 
   /** One drag, or one run of key presses, of the slider is one undo step. */
   function beginBend(): void {
     stopBend();
+    flatView = null;
     engine?.begin_action();
   }
 
-  /** Bends the plane smoothly to a named curvature. */
-  function bendTo(target: number): void {
-    beginBend();
-    const from = documentK;
-    const started = performance.now();
+  /** What could not go all the way is told of the curvature that was asked for. */
+  function stoppedShort(goal: number): void {
+    if (blocked) blocked = { ...blocked, k: goal };
+    stopBend();
+    if (bendSlider) bendSlider.value = String(documentK);
+  }
+
+  /** The plane follows the slider smoothly, however far it is asked to go at once. */
+  function easeBend(goal: number): void {
+    bendGoal = goal;
+    if (bendFrame) return;
+    // Kept apart from the document's curvature, which reads nearly flat as flat.
+    let at = documentK, last = performance.now();
     const step = (now: number): void => {
-      const t = Math.min(1, (now - started) / 900);
-      setCurvature(from + (target - from) * t * t * (3 - 2 * t));
-      bendFrame = t < 1 && family === 'curvature' ? requestAnimationFrame(step) : 0;
+      if (bendGoal === null) return;
+      at += (bendGoal - at) * (1 - Math.exp(-Math.max(0, Math.min(48, now - last)) / 80));
+      last = now;
+      if (Math.abs(bendGoal - at) < .006) at = bendGoal;
+      const target = bendGoal;
+      bend(at);
+      if (blocked || !bendable) { stoppedShort(target); return; }
+      if (at === target) { stopBend(); return; }
+      bendFrame = requestAnimationFrame(step);
     };
     bendFrame = requestAnimationFrame(step);
+  }
+
+  /** The camera for a named curvature: the whole plane comes into view, and the flat one comes back as it was. */
+  function frameBend(target: number): void {
+    const near = (a: CanvasView, b: CanvasView) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.zoom - b.zoom) < .002;
+    if (target === 0) {
+      if (flatView && near(viewTarget ?? view, flatView.framed)) glideTo(flatView.was);
+      flatView = null;
+      return;
+    }
+    const rim = engine?.curvature_rim();
+    if (!rim || !canvas) return;
+    // The boundary is as large as the unit over the root of the curvature.
+    const radius = rim * Math.sqrt(Math.abs(documentK) / Math.abs(target));
+    const rect = canvas.getBoundingClientRect();
+    const room = Math.min(rect.width, rect.height);
+    const now = viewTarget ?? view;
+    const size = radius * WORLD_SCALE * now.zoom;
+    if (size <= .43 * room && size >= .2 * room) return;
+    const framed = { x: 0, y: 0, zoom: (.4 * room) / (WORLD_SCALE * radius) };
+    flatView = { was: flatView?.was ?? now, framed };
+    glideTo(framed);
+  }
+
+  /** Bends the plane smoothly to a named curvature, deleting what stands in the way when `remove`. */
+  function bendTo(target: number, remove = false): void {
+    const kept = flatView;
+    beginBend();
+    flatView = kept;
+    const from = documentK;
+    if (from === target && !remove) return;
+    const started = performance.now();
+    let framed = false;
+    bendGoal = target;
+    const step = (now: number): void => {
+      const t = Math.max(0, Math.min(1, (now - started) / 900));
+      bend(t < 1 ? from + (target - from) * eased(t) : target, elliptic, remove);
+      // The size of the boundary is known once the plane is curved.
+      if (!framed && (target === 0 || documentK !== 0)) { framed = true; frameBend(target); }
+      if (blocked || !bendable) { stoppedShort(target); return; }
+      if (t < 1) bendFrame = requestAnimationFrame(step);
+      else stopBend();
+    };
+    bendFrame = requestAnimationFrame(step);
+  }
+
+  /** The switch between the sphere and the elliptic plane: the same curvature, the same figure. */
+  function toggleElliptic(): void {
+    settleBend();
+    crossfade();
+    beginBend();
+    bend(documentK, family !== 'elliptic');
+  }
+
+  function removeBlockers(): void {
+    if (!blocked) return;
+    const { k, elliptic: asElliptic, plane } = blocked;
+    if (plane) { switchPlane(plane, true); return; }
+    elliptic = asElliptic;
+    if (k === documentK) crossfade();
+    bendTo(k, true);
+  }
+
+  /** Plays the way from the curvature `from` to the one the document has just come back to. */
+  function playBend(from: number): void {
+    const to = documentK, asElliptic = elliptic;
+    const started = performance.now();
+    previewing = true;
+    const step = (now: number): void => {
+      const t = Math.max(0, Math.min(1, (now - started) / 650));
+      if (t >= 1) { endPreview(); return; }
+      bending = true;
+      try {
+        engine!.bend_preview(from + (to - from) * eased(t), asElliptic);
+        refresh();
+      } finally {
+        bending = false;
+      }
+      bendFrame = requestAnimationFrame(step);
+    };
+    step(started);
+  }
+
+  function endPreview(): void {
+    if (!engine || !previewing) return;
+    stopBend();
+    const objects = snapshot.objects, shown = positions;
+    bending = true;
+    try {
+      engine.end_turn();
+      previewing = false;
+      refresh();
+      animatePresence(objects, shown);
+    } finally {
+      bending = false;
+    }
+  }
+
+  /** Shows how an undo or a redo changed the document. */
+  function animateHistory(before: GeometryObject[], k: number, was: string): void {
+    if (bendable && documentK !== k) { playBend(k); return; }
+    if (family !== was) crossfade();
+    animateDiff(before);
   }
 
   /** The view that shows the whole of a model, or the middle of one that has no end. */
   function frameOf(name: string): CanvasView {
     const rect = canvas.getBoundingClientRect();
     const frame = modelFrame(name);
-    const zoom = (frame.share * Math.min(rect.width, rect.height)) / WORLD_SCALE;
-    return { x: -frame.x * zoom * WORLD_SCALE, y: frame.y * zoom * WORLD_SCALE, zoom };
+    // A bent plane is drawn as large as the unit and the curvature make it.
+    const larger = engine?.curvature_rim() ?? 1;
+    const zoom = (frame.share * Math.min(rect.width, rect.height)) / (WORLD_SCALE * larger);
+    return { x: -frame.x * larger * zoom * WORLD_SCALE, y: frame.y * larger * zoom * WORLD_SCALE, zoom };
   }
 
   /** Brings the model into view whenever the document's geometry changes. */
   function followGeometry(): void {
     if (family === lastFamily) return;
+    const previous = lastFamily;
     lastFamily = family;
-    if (!canvas) return;
+    // While the plane bends, the camera is moved by the bend or not at all.
+    if (!canvas || bending) return;
+    // Another metric is the same plane: the figure stays where it is.
+    const open = (of: string) => of === 'euclidean' || of === 'minkowski';
+    if (snapshot.objects.length && open(previous) && open(family)) return;
     glideTo(curved ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
   }
 
@@ -1604,13 +1840,13 @@
   let gridCache: { key: string; grid: Float64Array } | null = null;
 
   /** The grid of the curved plane out to the far corner of the screen, and its rim. */
-  function bentPlane(): { grid: Float64Array; rim: number } {
+  function bentPlane(): BentPlane {
     const rect = canvas.getBoundingClientRect();
     const scale = WORLD_SCALE * view.zoom;
     const extent = Math.ceil(Math.hypot(rect.width / 2 + Math.abs(view.x), rect.height / 2 + Math.abs(view.y)) / scale);
-    const key = `${documentK} ${extent} ${view.zoom}`;
+    const key = `${documentK} ${engine!.curvature_rim()} ${extent} ${view.zoom}`;
     if (gridCache?.key !== key) gridCache = { key, grid: engine!.curvature_grid(extent, scale) };
-    return { grid: gridCache.grid, rim: (documentK < 0 ? -1 : 1) * (engine!.curvature_rim() ?? 0) };
+    return { grid: gridCache.grid, rim: (documentK < 0 ? -1 : 1) * (engine!.curvature_rim() ?? 0), k: documentK, closed: family === 'elliptic' };
   }
 
   /** The rectangle of a glued surface and the copies of it that reach the screen. */
@@ -1654,10 +1890,13 @@
         preview = ring.length === 3 ? { ...preview, ring: { center: { x: ring[0], y: ring[1] }, radius: ring[2] } } : ring.length > 3 ? { ...preview, geodesic: ring } : null;
       }
     }
-    setSphericalView(traits.grid === 'latitude', traits.grid === 'latitude' ? engine.spherical_latitude() : []);
+    // A bent plane in its own disk or sphere draws its grid and boundary from its curvature.
+    const plain = mode === '2d' && !turning && isPlain(family, model);
+    const latitude = traits.grid === 'latitude' && !plain;
+    setSphericalView(latitude, latitude ? engine.spherical_latitude() : []);
     setProjectiveDisk(projDisk);
     setEllipticDisk(family === 'elliptic');
-    setBentPlane(bendable ? bentPlane() : null);
+    setBentPlane(plain ? bentPlane() : null);
     setGlued(traits.glued ? gluedView() : null);
     if (family !== 'minkowski') { setSpacetime(null); rapidityCache = null; }
     else {
@@ -1674,13 +1913,13 @@
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       hcCache = { snapshot, positions, zoom: view.zoom };
       setHyperbolicCurves(readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)));
-      // The curved plane draws its own boundary, whose radius goes with the curvature.
-      modelBoundary = bendable || traits.glued ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      modelBoundary = (!turning && isPlain(family, model)) || traits.glued ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
       idealPoints = new Set([...engine.ideal_points(), ...[...idealPoints].filter((id) => !present.has(id))]);
       const hidden = engine.hidden_points();
-      modelNote = hidden ? `${hidden} ${hidden === 1 ? 'point is' : 'points are'} on the far hemisphere and not shown` : '';
+      const where = hyper ? 'past the boundary' : 'on the far hemisphere';
+      modelNote = hidden ? `${hidden} ${hidden === 1 ? 'point is' : 'points are'} ${where} and not shown` : '';
       setHyperbolicAngles(readHyperbolicAngles(snapshot.objects.some((o) => o.kind.type === 'angle' || o.kind.type === 'line_angle' || (o.kind.type === 'measure' && o.kind.data.quantity === 'parallel_angle')) ? engine.hyperbolic_angles() : []));
     }
     setModelView(modelBoundary, idealPoints, modelNote);
@@ -1705,12 +1944,6 @@
   }
 
   /** After a stretch of reduced-quality frames, draws one complete frame once the motion has stopped. */
-  let settleTimer = 0;
-  function settleSoon(): void {
-    clearTimeout(settleTimer);
-    settleTimer = window.setTimeout(() => drawFull(redraw), 180);
-  }
-
   function frame(now: number): void {
     raf = 0;
     noteFrame(now);
@@ -1740,8 +1973,8 @@
     ghosts = ghosts.filter((ghost) => now - ghost.t0 < GHOST_MS);
     if (ghosts.length) busy = true;
     if (pins.step(now, dt, hoverId)) busy = true;
+    if (glowMoving()) busy = true;
     redraw();
-    if (takeSkipped()) settleSoon();
     if (busy) kick(); else lastFrame = 0;
   }
 
@@ -2012,6 +2245,7 @@
   function handlePointerDown(event: PointerEvent): void {
     settleTurn();
     settleModel();
+    settleBend();
     if (!engine || !ready) return;
     if (event.button === 2) return; // the context menu's
     const position = pointerPosition(event);
@@ -2044,11 +2278,11 @@
       textGrab = null;
       const hit = pointId ?? hitTestText(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view);
       const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
-      if (hitObject && hitObject.kind.type === 'point' && layerBit(lockedLayers, hitObject.layer)) {
+      if (hitObject && draggable(hitObject) && layerBit(lockedLayers, hitObject.layer)) {
         selectedId = hit;
         draggingId = null;
         status = `Point #${hit} is on a locked layer`;
-      } else if (hitObject && hitObject.kind.type === 'point') {
+      } else if (hitObject && draggable(hitObject)) {
         selectedId = hit;
         engine.begin_action();
         draggingId = hit;
@@ -2088,7 +2322,7 @@
 
     // Pressing a free point with a construction tool: wait to see whether it is a drag or a click.
     const pressed = pointId === null ? null : snapshot.objects.find((object) => object.id === pointId);
-    if (pressed && pressed.kind.type === 'point' && !layerBit(lockedLayers, pressed.layer)) {
+    if (pressed && draggable(pressed) && !layerBit(lockedLayers, pressed.layer)) {
       pendingDrag = { id: pressed.id, x: position.x, y: position.y, world: position.world };
       canvas.setPointerCapture(event.pointerId);
       return;
@@ -2502,20 +2736,15 @@
     }
     // On a sphere every position is one, and the engine brings what is past the elliptic rim in from the other side.
     if (traits.globe) return [x, y];
-    if (bendable) {
-      // A point near the boundary stays just inside it. The grid catches points only while the plane is flat.
-      const r = Math.hypot(x, y), most = boundaryRadius() * 0.999;
-      if (r > most) return [(x * most) / r, (y * most) / r];
-      if (documentK !== 0 || !gridSnap) return [x, y];
-    }
     if (hyper) {
       // The disk has no grid. A point near the boundary circle snaps onto it (a point at infinity); one dragged
       // beyond it stays on it.
-      const placed = placeInPlane(placing(), x, y, placingScale());
-      if (placed) return [placed.x, placed.y];
+      const rim = rimRadius();
+      const placed = placeInPlane(placing(), x / rim, y / rim, placingScale() * rim);
+      if (placed) return [placed.x * rim, placed.y * rim];
       if (placing() === 'upper_half_plane') return [x, 0];
       const r = Math.hypot(x, y);
-      return [x / r, y / r];
+      return [(x * rim) / r, (y * rim) / r];
     }
     // Snapping to an object wins over the grid.
     if (objectSnap) {
@@ -2577,14 +2806,14 @@
       space3d?.undo();
       order.pop(); redoOrder.push('3d');
     } else {
-      const before = snapshot.objects;
+      const before = snapshot.objects, k = documentK, was = family;
       if (!engine.undo()) { lastDepths[0] += 1; return; }
       order.pop(); redoOrder.push('2d');
       selectedId = null;
       anchorId = null;
       status = 'Undo completed';
       refresh();
-      animateDiff(before);
+      animateHistory(before, k, was);
       leaveSpaceless();
     }
     lastDepths = Array.from(engine.history_depths());
@@ -2603,14 +2832,14 @@
       space3d?.redo();
       redoOrder.pop(); order.push('3d');
     } else {
-      const before = snapshot.objects;
+      const before = snapshot.objects, k = documentK, was = family;
       if (!engine.redo()) { lastDepths[0] -= 1; return; }
       redoOrder.pop(); order.push('2d');
       selectedId = null;
       anchorId = null;
       status = 'Redo completed';
       refresh();
-      animateDiff(before);
+      animateHistory(before, k, was);
       leaveSpaceless();
     }
     lastDepths = Array.from(engine.history_depths());
@@ -2644,16 +2873,62 @@
     }
   }
 
+  /** A new canvas: nothing of the old one stays, neither its drawing, its view nor what was being done to it. */
   function newProject(): void {
     if (!engine) return;
+    settleBend();
+    settleModel();
+    settleSurface();
+    if (presenting) stopPresenting();
+    crossfade();
     engine.reset();
+    mode = '2d';
+    useStored(false);
+    surface = 'ball';
+    onSurface = false;
+    space3d?.fit();
+    zoom3d = 1;
+    view = { x: 0, y: 0, zoom: 1 };
+    viewTarget = null;
+    flatView = null;
+    elliptic = false;
+    lastFamily = 'euclidean';
+    clearBlocked();
+    planeOpen = null;
+    curvatureOpen = false;
+    surfaceOpen = false;
     selectedId = null;
     anchorId = null;
     draggingId = null;
+    hoverId = null;
+    marqueeIds = [];
+    marquee = null;
+    pendingDrag = null;
+    lastDrag = null;
+    importReport = null;
+    solveReport = null;
+    formula = 'sin(x)';
+    formulaError = '';
+    suggestions = [];
+    animName = '';
+    order = [];
+    redoOrder = [];
+    lastDepths = [0, 0];
     filename = 'untitled.pnm.json';
-    status = 'New empty construction';
+    setTool('select');
     refresh();
+    // The old figure fades with the picture of it: nothing of it is drawn again on the new canvas.
+    ghosts = [];
+    pulses = [];
+    reveals = new Map();
+    sweeps = new Map();
+    fades = new Map();
+    morphs = new Map();
+    // Written at once, so that closing the page right now does not bring the old drawing back.
+    saveDraft();
     space3d?.reloaded();
+    status = 'New empty construction';
+    kick();
   }
 
   function downloadFile(content: string | Uint8Array | Blob, mime: string, name: string): void {
@@ -3191,7 +3466,7 @@
     switch (object.kind.type) {
       case 'point': {
         // In another model of the plane a point is where that model shows it.
-        const at = movesPoints(model) ? positions.get(object.id) : object.kind.data.position;
+        const at = movesPoints(model) || bendable ? positions.get(object.id) : object.kind.data.position;
         return at ? `x ${at.x.toFixed(3)} · y ${at.y.toFixed(3)}` : 'On the far hemisphere';
       }
       case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
@@ -3208,7 +3483,7 @@
       case 'point_at_infinity': return `Direction of #${object.kind.data.of}`;
       case 'harmonic_conjugate': return `Conjugate of P${object.kind.data.c} for P${object.kind.data.a}, P${object.kind.data.b}`;
       case 'projective_image': return `Image of P${object.kind.data.point} under P${object.kind.data.from.join(' P')} → P${object.kind.data.to.join(' P')}`;
-      case 'offset': return `${object.kind.data.length} from P${object.kind.data.from} at ${object.kind.data.degrees}°`;
+      case 'offset': return `${object.kind.data.length} from P${object.kind.data.from} at ${+object.kind.data.degrees.toFixed(2)}°`;
       case 'intersection': return `Intersection of #${object.kind.data.first} and #${object.kind.data.second}`;
       case 'line': return `Through P${object.kind.data.start} and P${object.kind.data.end}`;
       case 'segment': return `From P${object.kind.data.start} to P${object.kind.data.end}`;
@@ -3264,7 +3539,8 @@
 <div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
-    <canvas bind:this={cosmosCanvas} class="cosmos" aria-hidden="true"></canvas>
+    <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging)}></canvas>
+    <canvas bind:this={afterimage} class="afterimage" aria-hidden="true"></canvas>
     <canvas
       bind:this={canvas}
       class:hovering={hoverId !== null && tool === 'select'}
@@ -3297,14 +3573,43 @@
     {/if}
   </main>
 
-  {#if bendable && !landing}
-    <div class="glass bend-panel" role="group" aria-label="Curvature of the plane" transition:glide>
-      <strong>K = {formatK(Number(documentK.toFixed(2)))}</strong>
-      <input type="range" min="-1" max="1" step="0.01" value={documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => setCurvature(Number(e.currentTarget.value))} />
+  {#if bendable && !landing && mode === '2d'}
+    <div class="glass bend-panel" class:moving={bendGoal !== null} role="group" aria-label="Curvature of the plane" transition:glide>
+      {#if blocked}
+        <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
+          <p>No meaning there: {blocked.names}</p>
+          <div>
+            <button onclick={removeBlockers}>Delete and switch</button>
+            <button onclick={() => { clearBlocked(); redraw(); }}>Keep</button>
+          </div>
+        </div>
+      {/if}
+      <div class="bend-head">
+        <strong>K = {formatK(Number(documentK.toFixed(2)))}</strong>
+        {#if documentK > 0}
+          <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:glide={{ y: 0, duration: 240 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
+        {/if}
+        {#if documentK === 0}
+          {#each [{ kind: 'metric' as const, title: 'Metric', list: METRICS, now: family === 'minkowski' ? 'minkowski' : 'euclidean' }, { kind: 'shape' as const, title: 'Shape', list: SHAPES, now: traits.glued ? family : 'euclidean' }] as pick (pick.kind)}
+            <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
+              <button class="plane-pick" aria-haspopup="menu" aria-expanded={planeOpen === pick.kind} aria-label={pick.title} onclick={() => (planeOpen = planeOpen === pick.kind ? null : pick.kind)}><small>{pick.title}</small>{#key pick.now}<span>{pick.list.find((entry) => entry.id === pick.now)?.name}</span>{/key}<i class:up={planeOpen === pick.kind}></i></button>
+              {#if planeOpen === pick.kind}
+                <div class="menu plane-menu" role="menu" aria-label={pick.title} transition:glide={{ y: 8, duration: 200 }}>
+                  <p class="curv-group">{pick.title}</p>
+                  {#each pick.list as entry (entry.name)}
+                    <button role="menuitemradio" aria-checked={entry.id === pick.now} class:current={entry.id === pick.now} disabled={!entry.id} onclick={() => { planeOpen = null; if (entry.id && entry.id !== pick.now) switchPlane(entry.id); }}>{entry.name}{#if !entry.id}<em>coming soon</em>{/if}</button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/each}
+        {/if}
+      </div>
+      <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal ?? documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
       <div class="bend-marks">
         <button onclick={() => bendTo(-1)}>−1 hyperbolic</button>
         <button onclick={() => bendTo(0)}>0 flat</button>
-        <button onclick={() => bendTo(1)}>+1 sphere</button>
+        <button onclick={() => bendTo(1)}>+1 positive</button>
       </div>
     </div>
   {/if}
@@ -3365,21 +3670,30 @@
     <div class="curv-wrap" class:open={curvatureOpen}>
       <button class:active={curvatureOpen || curved} class="glass-button curv-toggle" aria-label={`Geometry: ${geometry.name}`} aria-haspopup="menu" aria-expanded={curvatureOpen} data-tip={curvatureOpen ? undefined : `${geometry.name} geometry${curvatureText ? ' · ' + curvatureText : ''}`} onclick={() => (curvatureOpen = !curvatureOpen)}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometry.icon}</svg>
-        <span>{traits.glued ? 'Glued surfaces' : geometry.name}</span>
+        <span>{geometry.name}</span>
       </button>
       {#if curvatureOpen}
         <div class="menu curv-menu" role="menu" aria-label="Geometry" transition:glide>
           <p class="menu-keys curv-title">Geometry</p>
+          <p class="curv-group">Constant curvature</p>
+          {#each BENDING as branch (branch.id)}
+            {@const chosen = branch.id === family || (branch.id === 'spherical' && family === 'elliptic') || (branch.id === 'euclidean' && bendable && !bends(family))}
+            <button role="menuitemradio" aria-checked={chosen} class:current={chosen} onclick={() => chooseGeometry(branch.id)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometryOf(branch.id).icon}</svg>
+              <span>{branch.name}<small>{branch.note}</small></span>
+              <em>K = {formatK(chosen ? Number(documentK.toFixed(2)) : branch.k)}</em>
+            </button>
+          {/each}
+          <hr />
           {#each MENU as info (info.id)}
-            {@const chosen = info.id === family || (info.id === 'torus' && !!traits.glued)}
-            <button role="menuitemradio" aria-checked={chosen} class:current={chosen} disabled={!info.available || (info.id !== 'euclidean' && mode === '3d')} onclick={() => chooseGeometry(info.id)}>
+            {@const chosen = info.id === family}
+            <button role="menuitemradio" aria-checked={chosen} class:current={chosen} disabled={!info.available || mode === '3d'} onclick={() => chooseGeometry(info.id)}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html info.icon}</svg>
               <span>{info.name}<small>{info.available ? info.model : `${info.model} · soon`}</small></span>
               <em>{curvatureLabel(info, info.id === family ? documentK : undefined) ?? 'no K'}</em>
             </button>
-            {#if info.id === 'elliptic'}<hr />{/if}
           {/each}
-          <p class="curv-note">{geometry.curvature.kind === 'none' ? 'Projective geometry has no curvature: it studies incidence, not distance.' : geometry.curvature.kind === 'fixed' ? `Curvature is fixed at ${formatK(documentK)} here; the curved plane lets you choose it.` : 'Choose the curvature with the slider.'}</p>
+          <p class="curv-note">{geometry.curvature.kind === 'none' ? 'Projective geometry has no curvature: it studies incidence, not distance.' : 'The slider at the bottom bends the plane, and everything built follows. At K = 0 it also chooses the metric and the shape.'}</p>
         </div>
       {/if}
     </div>
@@ -3399,16 +3713,15 @@
       </div>
     {/if}
     {#if MODELS[geometry.id] && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={`${modelOf(model).name} model · switch to the ${nextModel(family, model).name} model`} data-tip={`${modelOf(model).note} · click for ${nextModel(family, model).name}`} onclick={() => switchModel(nextModel(family, model).id)}>{modelOf(model).name}</button>{/if}
-    {#if traits.glued}<button class="glass-button mode-toggle view-toggle" aria-label={`${geometry.name} · switch to the ${nextGlued(family, mode === '3d').name}`} data-tip={`${geometry.model} · click for ${nextGlued(family, mode === '3d').name}`} onclick={() => switchGlued(nextGlued(family, mode === '3d').id)}>{geometry.name.split(' ')[0]}</button>{/if}
     {#if proj && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={projDisk ? 'Disk view · switch to the affine chart' : 'Chart view · switch to the disk'} data-tip={projDisk ? 'The whole plane · click for the affine chart' : 'The plane z = 1 · click for the disk'} onclick={toggleProjectiveView}>{projDisk ? 'Disk' : 'Chart'}</button>{/if}
     {#if traits.space !== false}<button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : hyper ? 'Click for hyperbolic space' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
   <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px + var(--pm-mobile))` : null}>
-    <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}>−</button>
+    <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
     <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
-    <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}>+</button>
+    <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg></button>
     <i></i>
     {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
@@ -3640,7 +3953,7 @@
   <nav class="dock glass" aria-label="Construction tools">
     {#each groups as group (group.id)}
       {@const current = toolMeta(shownTool(group, groupTool))}
-      <div class="tool-group" class:open={openGroup === group.id} class:multi={group.tools.length > 1}>
+      <div class="tool-group" class:open={openGroup === group.id} class:multi={group.tools.length > 1} transition:unfold={{ gap: 4 }}>
         <button
           class:active={activeGroupId === group.id}
           class="dock-button"
@@ -3654,7 +3967,7 @@
           onclick={() => dockClick(group)}
           oncontextmenu={(event) => { if (group.tools.length > 1) { event.preventDefault(); openGroup = openGroup === group.id ? null : group.id; } }}
         >
-          <svg viewBox="0 0 24 24">{@html iconOf(current.id, dockView)}</svg>
+          {#key current.id}<svg class="swap" viewBox="0 0 24 24">{@html iconOf(current.id, dockView)}</svg>{/key}
         </button>
         {#if openGroup === group.id}
           <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll out:glide={{ y: 8, duration: 150 }}>
@@ -3784,7 +4097,7 @@
           {/if}
           <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
           {#if selectedObject.kind.type === 'point'}
-            {@const shownPosition = movesPoints(model) ? positions.get(selectedObject.id) : selectedObject.kind.data.position}
+            {@const shownPosition = movesPoints(model) || bendable ? positions.get(selectedObject.id) : selectedObject.kind.data.position}
             <div class="property-row"><span>x coordinate</span><strong>{shownPosition ? shownPosition.x.toFixed(3) : '—'}</strong></div>
             <div class="property-row"><span>y coordinate</span><strong>{shownPosition ? shownPosition.y.toFixed(3) : '—'}</strong></div>
           {:else if isPointObject(selectedObject)}

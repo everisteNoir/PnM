@@ -27,9 +27,11 @@ const WIDTH_PX: f64 = 1200.0;
 
 /// The boundary circle of the model, when it has one.
 fn rim(construction: &Construction) -> Option<SceneCircle> {
-    let map = construction.view_map();
     // The half plane is bounded by a line and the gnomonic view by nothing.
-    if map.boundary(1.0, 1.0).is_some() {
+    if matches!(
+        construction.geometry.model,
+        GeometryModel::UpperHalfPlane | GeometryModel::Gnomonic
+    ) {
         return None;
     }
     let style = match construction.geometry.family {
@@ -65,7 +67,7 @@ fn rim(construction: &Construction) -> Option<SceneCircle> {
         center: Vec2::ZERO,
         radius: match construction.geometry.family {
             GeometryFamily::Curvature => construction.curvature_rim()?,
-            _ => 1.0,
+            _ => construction.curvature_rim().unwrap_or(1.0),
         },
         style,
     })
@@ -88,8 +90,11 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
     let conics = construction.view_conics(map);
     let rim = rim(construction);
 
+    // A bent plane is drawn as large as its curvature makes it.
+    let size = construction.view_map().factor();
+    let (frame_reach, curve_reach) = (SPHERE_FRAME_REACH * size, SPHERE_CURVE_REACH * size);
     let framing = |p: Vec2| match family {
-        GeometryFamily::Spherical | GeometryFamily::Elliptic => p.length() <= SPHERE_FRAME_REACH,
+        GeometryFamily::Spherical | GeometryFamily::Elliptic => p.length() <= frame_reach,
         _ => !at_infinity(p),
     };
     let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
@@ -101,18 +106,18 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
     // A plane of chosen curvature is framed round its figure, like the Euclidean one.
     let bent = family == GeometryFamily::Curvature;
     if rim.is_some() && !bent {
-        grow(&mut lo, &mut hi, Vec2::new(-1.0, -1.0));
-        grow(&mut lo, &mut hi, Vec2::new(1.0, 1.0));
+        grow(&mut lo, &mut hi, Vec2::new(-size, -size));
+        grow(&mut lo, &mut hi, Vec2::new(size, size));
     }
     let model = construction.geometry.model;
     let half_plane = model == GeometryModel::UpperHalfPlane;
     let gnomonic = model == GeometryModel::Gnomonic;
     if half_plane {
-        grow(&mut lo, &mut hi, Vec2::new(-2.0, 0.0));
-        grow(&mut lo, &mut hi, Vec2::new(2.0, 2.5));
+        grow(&mut lo, &mut hi, Vec2::new(-2.0 * size, 0.0));
+        grow(&mut lo, &mut hi, Vec2::new(2.0 * size, 2.5 * size));
     } else if gnomonic {
-        grow(&mut lo, &mut hi, Vec2::new(-1.5, -1.5));
-        grow(&mut lo, &mut hi, Vec2::new(1.5, 1.5));
+        grow(&mut lo, &mut hi, Vec2::new(-1.5 * size, -1.5 * size));
+        grow(&mut lo, &mut hi, Vec2::new(1.5 * size, 1.5 * size));
     }
     // The disks show everything inside their rim, so only the other views grow with the figure.
     let open =
@@ -123,7 +128,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             .filter(|p| framing(**p))
             .for_each(|p| grow(&mut lo, &mut hi, *p));
         for (center, radius) in circles.values() {
-            if center.length() + radius <= SPHERE_FRAME_REACH {
+            if center.length() + radius <= frame_reach {
                 grow(&mut lo, &mut hi, *center + Vec2::new(*radius, *radius));
                 grow(&mut lo, &mut hi, *center - Vec2::new(*radius, *radius));
             }
@@ -148,7 +153,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
         curves
             .values()
             .flatten()
-            .filter(|p| p.length() <= SPHERE_CURVE_REACH)
+            .filter(|p| p.length() <= curve_reach)
             .for_each(|p| grow(&mut lo, &mut hi, *p));
     }
     if bent {
@@ -165,7 +170,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
                 })
             })
             .flat_map(|(_, run)| run)
-            .filter(|p| p.length() <= SPHERE_FRAME_REACH)
+            .filter(|p| p.length() <= frame_reach)
             .for_each(|p| grow(&mut lo, &mut hi, *p));
         if let Some(rim) = &rim {
             // The rim is in the picture unless it is far larger than the figure.

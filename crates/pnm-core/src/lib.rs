@@ -2,6 +2,7 @@
 //!
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
+mod bend;
 pub mod conic;
 pub mod constraints;
 mod drawn;
@@ -36,12 +37,13 @@ pub mod style;
 pub mod timeline;
 pub mod vecexpr;
 mod view;
+pub use bend::{Blockers, MIN_CURVATURE};
 pub use elliptic::{PEN_DOWN, PEN_UP, RING};
 pub use hsurface::{Lift, Surface};
 pub use view::ViewMap;
 
 pub use constraints::{Constraint, SolveReport, SolveStatus};
-pub use history::History;
+pub use history::{BendReport, History};
 pub use metadata::{ImportSource, Metadata, SkippedItem};
 pub use style::{Dash, Style};
 
@@ -1415,13 +1417,7 @@ impl Construction {
         } else {
             near
         };
-        let parameter = if self.is_curved() {
-            self.curved_project(curve, near)
-        } else {
-            let positions = self.positions();
-            project_parameter(self.curve(curve, &positions)?, near)
-        }
-        .ok_or(GeometryError::DegenerateDefinition)?;
+        let parameter = self.project_on(curve, near)?;
         self.push_derived_point(ObjectKind::PointOn { curve, parameter })
     }
 
@@ -2189,6 +2185,7 @@ impl Construction {
         if !radius.is_finite() || radius <= 0.0 || radius > MAX_ABS_COORDINATE {
             return Err(GeometryError::InvalidCoordinate);
         }
+        let radius = radius / self.length_scale();
         self.push_object(ObjectKind::CircleRadius { center, radius })
     }
 
@@ -2383,6 +2380,15 @@ impl Construction {
         if self.constraints.len() >= constraints::MAX_CONSTRAINTS {
             return Err(GeometryError::InvalidProject("too many constraints".into()));
         }
+        // A distance is given as measured and kept as the engine of the document counts it.
+        let constraint = match constraint {
+            Constraint::Distance { a, b, value } => Constraint::Distance {
+                a,
+                b,
+                value: value / self.length_scale(),
+            },
+            other => other,
+        };
         constraint.validate(self)?;
         self.constraints.push(constraint);
         let before = self.clone();
@@ -2630,14 +2636,30 @@ impl Construction {
             }
             ObjectKind::PointOn { curve, .. } => {
                 // A point on an object slides along it: the target is projected onto the curve.
-                let parameter = if self.is_curved() {
-                    self.curved_project(curve, position)
-                } else {
-                    let positions = self.positions();
-                    project_parameter(self.curve(curve, &positions)?, position)
-                }
-                .ok_or(GeometryError::DegenerateDefinition)?;
+                let parameter = self.project_on(curve, position)?;
                 ObjectKind::PointOn { curve, parameter }
+            }
+            // A point at a given distance turns about the point it is measured from: only the length is kept.
+            ObjectKind::Offset {
+                from,
+                length,
+                degrees,
+            } => {
+                let centre = self
+                    .point_position(from)
+                    .ok_or(GeometryError::UndefinedPoint(from))?;
+                let way = (position - centre) * length.signum();
+                // On the centre itself there is no direction to take.
+                let degrees = if way.length() <= RELATIVE_TOLERANCE * length.abs() {
+                    degrees
+                } else {
+                    way.y.atan2(way.x).to_degrees()
+                };
+                ObjectKind::Offset {
+                    from,
+                    length,
+                    degrees,
+                }
             }
             _ => return Err(GeometryError::ExpectedPoint(id)),
         };
@@ -3022,7 +3044,7 @@ impl Construction {
     }
 
     pub fn to_json(&self) -> Result<String, GeometryError> {
-        serde_json::to_string_pretty(self)
+        serde_json::to_string_pretty(&*self.portable())
             .map_err(|error| GeometryError::Serialization(error.to_string()))
     }
 
@@ -4267,6 +4289,33 @@ mod tests {
         let hc = h.add_center(ring).unwrap();
         assert!((h.positions()[&hc] - Vec2::new(0.2, 0.1)).length() < 1e-9);
         assert!(h.add_offset(m, 0.1, 0.0).is_err());
+    }
+
+    #[test]
+    fn a_point_at_a_given_distance_turns_about_its_start_and_keeps_the_length() {
+        let mut c = Construction::new();
+        let start = c.add_point(Vec2::new(1.0, 1.0)).unwrap();
+        let end = c.add_offset(start, 3.0, 0.0).unwrap();
+        c.add_segment(start, end).unwrap();
+        let before = c.clone();
+        let mut history = history::History::new();
+        history.begin_gesture();
+        history
+            .move_point(&mut c, end, Vec2::new(1.0, 9.0))
+            .unwrap();
+        assert!(c.positions()[&end].distance(Vec2::new(1.0, 4.0)) < 1e-9);
+        // Dragging the start carries the whole segment along.
+        history.begin_gesture();
+        history
+            .move_point(&mut c, start, Vec2::new(-2.0, 0.0))
+            .unwrap();
+        assert!(c.positions()[&end].distance(Vec2::new(-2.0, 3.0)) < 1e-9);
+        assert!(history.undo(&mut c));
+        assert!(history.undo(&mut c));
+        assert!(c.positions()[&end].distance(before.positions()[&end]) < 1e-9);
+        // Onto the start there is no direction: the point stays where it pointed.
+        c.move_point(end, Vec2::new(1.0, 1.0)).unwrap();
+        assert!(c.positions()[&end].distance(Vec2::new(4.0, 1.0)) < 1e-9);
     }
 
     #[test]

@@ -5,7 +5,7 @@
  */
 export const TONES = {
   fixed: '#ff8a65', // a red giant: a pinned point
-  glider: '#8fd694', // aurora: a point that slides on a curve
+  glider: '#8fd694', // aurora: a point that slides on a curve, or turns at a given distance
   derived: '#ffd479', // the Sun: a constructed point, and angles
   built: '#a9b8ff', // Neptune: lines and planes a construction makes
   circle: '#e9c99b', // Saturn: circles, arcs and spheres
@@ -20,8 +20,8 @@ type Tone = keyof typeof TONES;
 /** Object kinds of the plane and of space. Kinds that are not listed (free points, lines, segments, rays, vectors) stay white. */
 const KINDS: Record<Tone, string[]> = {
   fixed: [],
-  glider: ['point_on'],
-  derived: ['midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'line_plane', 'line_sphere', 'angle', 'line_angle'],
+  glider: ['point_on', 'offset'],
+  derived: ['midpoint', 'center', 'antipode', 'pole', 'intersection', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'line_plane', 'line_sphere', 'angle', 'line_angle'],
   built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'null_line', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane'],
   circle: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle', 'sphere', 'sphere_radius', 'plane_sphere'],
   conic: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_matrix'],

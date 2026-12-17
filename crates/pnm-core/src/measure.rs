@@ -451,6 +451,29 @@ impl Construction {
     /// Current value and label position of every measurement, in ID order. `pixels_per_unit` is
     /// the view's scale, which sets how far dimension lines stand off.
     pub fn measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
+        let mut measured = self.engine_measurements(pixels_per_unit);
+        // A bent plane is measured in its own unit, not in that of the engine that computes on it.
+        let l = self.length_scale();
+        if l != 1.0 {
+            for m in &mut measured {
+                let by = match self.get(m.id).map(|o| &o.kind) {
+                    Some(ObjectKind::Measure { quantity, .. }) => match quantity {
+                        Quantity::Distance
+                        | Quantity::Length
+                        | Quantity::Perimeter
+                        | Quantity::Radius => l,
+                        Quantity::Area => l * l,
+                        Quantity::Slope | Quantity::CrossRatio | Quantity::ParallelAngle => 1.0,
+                    },
+                    _ => 1.0,
+                };
+                m.value = m.value.map(|v| v * by);
+            }
+        }
+        measured
+    }
+
+    fn engine_measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
         if !self
             .objects
             .iter()

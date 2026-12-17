@@ -1,7 +1,7 @@
 import { isTone } from './palette';
 import { fadeEdgesWithMask } from './edgeFade';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
-import { drawFull, lowQuality, noteFrame, takeSkipped } from './quality';
+import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
 
@@ -75,6 +75,7 @@ export class Viewer3D {
     if (!ctx) throw new Error('Canvas 2D is not available');
     this.ctx = ctx;
     fadeEdgesWithMask(canvas); // what reaches the borders dissolves; the compositor does it, not every frame
+    this.disposers.push(onLag(() => this.kick()));
     const local = (e: PointerEvent | WheelEvent) => {
       const r = canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -444,7 +445,7 @@ export class Viewer3D {
     });
   }
 
-  dispose(): void { cancelAnimationFrame(this.frame); clearTimeout(this.settleTimer); this.disposers.forEach((d) => d()); }
+  dispose(): void { cancelAnimationFrame(this.frame); this.disposers.forEach((d) => d()); }
 
   /** Draws one frame immediately (benchmarks; the app draws through `kick`). */
   renderNow(now = performance.now()): void { cancelAnimationFrame(this.frame); this.frame = 0; this.draw(now); }
@@ -847,13 +848,6 @@ export class Viewer3D {
     return out;
   }
 
-  private settleTimer = 0;
-  /** After reduced-quality frames, one complete frame once the motion has stopped. */
-  private settleSoon(): void {
-    clearTimeout(this.settleTimer);
-    this.settleTimer = window.setTimeout(() => drawFull(() => this.draw(performance.now())), 180);
-  }
-
   private draw(now: number): void {
     this.frame = 0;
     noteFrame(now);
@@ -888,7 +882,8 @@ export class Viewer3D {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     const crowded = this.data.items.length > 200;
-    const reduced = lowQuality(); // a slow machine that is moving: skip the glows
+    const reduced = lowQuality(); // a slow machine that is moving: skip what is costly
+    const light = glow(); // the glows fade away while it lags and fade back after
     ctx.font = '11px system-ui, sans-serif';
     this.forEachDrawable((d) => {
       const rgb = hexToRgb(d.color) ?? '255,255,255';
@@ -929,8 +924,8 @@ export class Viewer3D {
           return g;
         };
         if (d.dashed) { ctx.setLineDash([6, 5]); ctx.lineDashOffset = d.dashPhase ?? 0; }
-        if ((!crowded || lit) && !reduced && !d.dashed && !(d.thin && !lit)) {
-          ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity));
+        if ((!crowded || lit) && light > .01 && !d.dashed && !(d.thin && !lit)) {
+          ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity) * light);
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
         }
@@ -951,8 +946,10 @@ export class Viewer3D {
         }
         const size = lit ? 40 : 26;
         ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity));
-        // A cached sprite is cheap, so a point keeps its glow unless the scene is crowded and the machine slow.
-        if (!(reduced && crowded)) ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
+        if (light > .01) {
+          ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity)) * light;
+          ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
+        }
         ctx.globalAlpha = shown;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
@@ -980,8 +977,7 @@ export class Viewer3D {
       }
     }, true, !reduced || this.technical); // a technical drawing keeps its dashes while moving: they are what it is for
     ctx.globalAlpha = 1;
-    if (takeSkipped()) this.settleSoon();
-    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0) this.kick();
+    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving()) this.kick();
   }
 
   private lastP = 0;

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::elliptic::{PEN_DOWN, PEN_UP};
 use crate::geometry::{GeometryFamily, GeometryModel};
-use crate::hyperbolic::IDEAL_TOLERANCE;
+use crate::hyperbolic::{HPoint, IDEAL_TOLERANCE};
 use crate::measure::Measurement;
 use crate::pconstruct::INFINITE_REACH;
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE};
@@ -159,6 +159,8 @@ pub struct ViewMap {
     to: GeometryModel,
     /// How far from `from` to `to`, in `[0, 1]`.
     t: f64,
+    /// How much a bent plane magnifies the engine's coordinates, in whichever model.
+    chart: f64,
 }
 
 impl ViewMap {
@@ -167,6 +169,7 @@ impl ViewMap {
         from: GeometryModel::PoincareDisk,
         to: GeometryModel::PoincareDisk,
         t: 1.0,
+        chart: 1.0,
     };
 
     /// `fraction` of the way from one model to another of the same geometry.
@@ -175,12 +178,18 @@ impl ViewMap {
             from,
             to,
             t: fraction.clamp(0.0, 1.0),
+            chart: 1.0,
         }
+    }
+
+    /// The magnification of the whole picture: a bent plane is drawn as large as its curvature makes it.
+    pub(crate) fn factor(self) -> f64 {
+        self.chart
     }
 
     /// Whether this map leaves every position where it is.
     pub fn is_plain(self) -> bool {
-        !moves(self.to) && (!moves(self.from) || self.t >= 1.0)
+        !moves(self.to) && (!moves(self.from) || self.t >= 1.0) && self.factor() == 1.0
     }
 
     /// The models that count just now: one of them when the map has arrived at an end.
@@ -200,11 +209,12 @@ impl ViewMap {
             return p;
         }
         let (from, to) = self.ends();
-        if from == to {
+        let at = if from == to {
             chart(to, p)
         } else {
             self.turned(p)
-        }
+        };
+        at * self.factor()
     }
 
     fn direction(self, p: Vec2, d: Vec2) -> Vec2 {
@@ -238,7 +248,11 @@ impl ViewMap {
                 GeometryModel::Sphere | GeometryModel::Gnomonic | GeometryModel::EllipticDisk
             )
         };
-        sphere(self.from) && sphere(self.to)
+        // The flat picture is of whichever plane the other end is of.
+        let flat = |m| m == GeometryModel::CurvaturePlane;
+        (sphere(self.from) || flat(self.from))
+            && (sphere(self.to) || flat(self.to))
+            && (sphere(self.from) || sphere(self.to))
     }
 
     /// Where the point is drawn while one model turns into another: NaN once it has flown out of the picture.
@@ -290,8 +304,9 @@ impl ViewMap {
         }
     }
 
-    fn stretch(self) -> f64 {
-        stretch(self.from).max(stretch(self.to))
+    /// The most this view magnifies a length of the document's coordinates in what is normally on screen.
+    pub fn stretch(self) -> f64 {
+        stretch(self.from).max(stretch(self.to)) * self.chart
     }
 
     /// The position in the document's coordinates of what is drawn at `v`, in the model arrived at.
@@ -306,7 +321,9 @@ impl ViewMap {
                 p
             }
         };
+        let v = v * (1.0 / self.chart);
         match self.to {
+            GeometryModel::CurvaturePlane => settle(v),
             GeometryModel::KleinDisk => {
                 let r = v.length();
                 if r >= 1.0 - IDEAL_TOLERANCE {
@@ -448,7 +465,7 @@ impl ViewMap {
                 GeometryModel::UpperHalfPlane | GeometryModel::Gnomonic
             )
         };
-        if !elsewhere(from) && !elsewhere(to) {
+        if !elsewhere(from) && !elsewhere(to) && self.factor() == 1.0 {
             return None;
         }
         if from == to && to == GeometryModel::Gnomonic {
@@ -504,9 +521,24 @@ impl Construction {
             self.geometry.family,
             GeometryFamily::Hyperbolic | GeometryFamily::Spherical | GeometryFamily::Elliptic
         ) {
-            ViewMap::between(self.geometry.model, self.geometry.model, 1.0)
+            self.view_between(self.geometry.model, self.geometry.model, 1.0)
         } else {
             ViewMap::PLAIN
+        }
+    }
+
+    /// [`ViewMap::between`] for this document, whose flat picture has its own size.
+    pub fn view_between(&self, from: GeometryModel, to: GeometryModel, fraction: f64) -> ViewMap {
+        // Only a plane whose curvature has been set is drawn larger than the engine keeps it.
+        let bent = self.bends() && self.geometry.curvature.is_some();
+        let chart = if bent && self.geometry.family != GeometryFamily::Curvature {
+            self.scales().0
+        } else {
+            1.0
+        };
+        ViewMap {
+            chart,
+            ..ViewMap::between(from, to, fraction)
         }
     }
 
@@ -549,13 +581,27 @@ impl Construction {
 
     /// How many points the model does not show.
     pub fn view_hidden_count(&self, map: ViewMap) -> usize {
-        if map.is_plain() {
-            0
-        } else {
-            self.positions()
-                .values()
-                .filter(|p| !placed(map.point(**p)))
+        // What bending has carried past the boundary of a hyperbolic plane is in no model of it.
+        let beyond = if self.is_hyperbolic() && self.geometry.curvature.is_some() {
+            self.objects
+                .iter()
+                .filter(|o| {
+                    matches!(o.kind, ObjectKind::Point { position }
+                        if HPoint::new(position).is_err())
+                })
                 .count()
+        } else {
+            0
+        };
+        if map.is_plain() {
+            beyond
+        } else {
+            beyond
+                + self
+                    .positions()
+                    .values()
+                    .filter(|p| !placed(map.point(**p)))
+                    .count()
         }
     }
 
@@ -740,7 +786,9 @@ impl Construction {
             return self.measurements(pixels_per_unit);
         }
         // Sizes on screen are given in pixels, and the view magnifies what is measured.
-        let mut measured = self.measurements(pixels_per_unit * MIDDLE_STRETCH);
+        let middle = if moves(map.to) { MIDDLE_STRETCH } else { 1.0 };
+        let magnified = middle * map.chart;
+        let mut measured = self.measurements(pixels_per_unit * magnified);
         for m in &mut measured {
             m.anchor = map.point(m.anchor);
             let whole = m.dimension.as_ref().is_some_and(|d| {

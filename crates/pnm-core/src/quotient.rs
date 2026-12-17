@@ -1228,18 +1228,6 @@ impl Construction {
         self.glue().map(|glue| glue.lift(b, a))
     }
 
-    /// Takes the construction to another of the glued surfaces. Every point keeps its place in the rectangle;
-    /// what is built from them is read again there, and what that surface has no such thing for is undefined.
-    pub fn set_surface(&mut self, family: GeometryFamily) -> Result<(), GeometryError> {
-        if self.glue().is_none() || Glue::of(family).is_none() {
-            return Err(GeometryError::InvalidProject(
-                "only a torus, a Möbius strip and a Klein bottle change into one another".into(),
-            ));
-        }
-        self.geometry = GeometryConfig::new(family);
-        Ok(())
-    }
-
     /// The rectangle of a glued surface as `[width, height, twisted, strip]`; empty for other documents.
     pub fn glued_domain(&self) -> Vec<f64> {
         self.glue().map_or_else(Vec::new, |g| {
@@ -1837,7 +1825,7 @@ mod tests {
         c.add_line(a, b).unwrap();
         let before = c.clone();
         for family in ALL {
-            history.set_surface(&mut c, family).unwrap();
+            history.switch_plane(&mut c, family, false).unwrap();
             assert_eq!(c.geometry.family, family);
             c.validate().unwrap();
             assert_eq!(c.positions(), before.positions());
@@ -1848,8 +1836,8 @@ mod tests {
         assert_eq!(c, before);
         assert!(history.redo(&mut c));
         assert_eq!(c.geometry.family, GeometryFamily::Mobius);
-        assert!(Construction::new()
-            .set_surface(GeometryFamily::Torus)
+        assert!(history
+            .switch_plane(&mut c, GeometryFamily::Hyperbolic, false)
             .is_err());
     }
 

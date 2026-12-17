@@ -773,8 +773,10 @@ impl Construction {
             if !self.kind_supported(&object.kind) {
                 return unsupported("some of these objects");
             }
-            if let ObjectKind::Point { position } = object.kind {
-                HPoint::new(position).map_err(|_| {
+            // Bending a plane may carry a point past its boundary, where it is kept but undefined.
+            if let (ObjectKind::Point { position }, None) = (&object.kind, self.geometry.curvature)
+            {
+                HPoint::new(*position).map_err(|_| {
                     GeometryError::InvalidProject(format!(
                         "point {} is not in the closed Poincaré disk",
                         object.id
@@ -793,7 +795,9 @@ impl Construction {
         let mut positions: HashMap<ObjectId, Vec2> = HashMap::new();
         for object in ordered {
             let position = match &object.kind {
-                ObjectKind::Point { position } => Some(*position),
+                ObjectKind::Point { position } => {
+                    HPoint::new(*position).is_ok().then_some(*position)
+                }
                 // A midpoint needs both ends inside: an ideal end makes the segment infinite.
                 ObjectKind::Center { of } => {
                     hcircle(&index, *of, &positions).map(|c| c.center().position())

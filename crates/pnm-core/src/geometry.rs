@@ -4,13 +4,15 @@
 //! * the **family** is the kind of geometry (Euclidean, hyperbolic, spherical,
 //!   projective). Projective geometry is an incidence geometry, not a curvature value;
 //! * the **model** is how points are represented and drawn;
-//! * curvature is fixed by the family (`K = -1` hyperbolic, `K = 0` Euclidean,
-//!   `K = +1` spherical, none for projective) and is not stored.
+//! * curvature is `K = -1` hyperbolic, `K = 0` Euclidean, `K = +1` spherical and elliptic, none for
+//!   projective, unless a bent document says otherwise (see `bend`): the hyperbolic, spherical and
+//!   elliptic planes may hold a `curvature` of that sign and the `unit` it is counted in.
 //!
 //! A document without a `geometry` field is Euclidean, so existing projects are read
 //! and written unchanged.
 
-use crate::GeometryError;
+use crate::bend::MIN_CURVATURE;
+use crate::{GeometryError, MAX_ABS_COORDINATE};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -72,9 +74,13 @@ pub struct GeometryConfig {
     pub family: GeometryFamily,
     #[serde(default)]
     pub model: GeometryModel,
-    /// The chosen curvature of the `curvature` family, in `[-1, 1]`; no other family has one.
+    /// The chosen curvature in `[-1, 1]`: of the `curvature` family, or of a bent hyperbolic, spherical
+    /// or elliptic plane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curvature: Option<f64>,
+    /// The length a curvature of 1 or -1 belongs to; a bent plane has one, along with its curvature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<f64>,
 }
 
 impl GeometryFamily {
@@ -118,6 +124,7 @@ impl GeometryConfig {
             family,
             model: family.default_model(),
             curvature: (family == GeometryFamily::Curvature).then_some(0.0),
+            unit: None,
         }
     }
 
@@ -137,16 +144,27 @@ impl GeometryConfig {
                     GeometryModel::Gnomonic
                 )
         );
-        let curvature = match self.curvature {
-            Some(k) => self.family == GeometryFamily::Curvature && (-1.0..=1.0).contains(&k),
-            None => self.family != GeometryFamily::Curvature,
+        let unit = self
+            .unit
+            .is_none_or(|u| u.is_finite() && u > 0.0 && u <= MAX_ABS_COORDINATE);
+        let curvature = match (self.family, self.curvature, self.unit) {
+            (GeometryFamily::Curvature, Some(k), None) => (-1.0..=1.0).contains(&k),
+            (GeometryFamily::Curvature, _, _) => false,
+            (_, None, None) => true,
+            (GeometryFamily::Hyperbolic, Some(k), Some(_)) => (-1.0..=-MIN_CURVATURE).contains(&k),
+            (GeometryFamily::Spherical | GeometryFamily::Elliptic, Some(k), Some(_)) => {
+                (MIN_CURVATURE..=1.0).contains(&k)
+            }
+            _ => false,
         };
-        if !curvature {
+        if !curvature || !unit {
             return Err(GeometryError::InvalidProject(
-                "only a plane of chosen curvature has one, between -1 and 1".into(),
+                "this geometry cannot have this curvature".into(),
             ));
         }
-        if self.model == self.family.default_model() || other_view {
+        // A bent plane is also drawn as it is built flat.
+        let bent = self.curvature.is_some() && self.model == GeometryModel::CurvaturePlane;
+        if self.model == self.family.default_model() || other_view || bent {
             Ok(())
         } else {
             Err(GeometryError::InvalidProject(format!(
@@ -190,7 +208,7 @@ mod tests {
         let bad = GeometryConfig {
             family: GeometryFamily::Projective,
             model: GeometryModel::PoincareDisk,
-            curvature: None,
+            ..GeometryConfig::default()
         };
         assert!(bad.validate().is_err());
     }
@@ -200,7 +218,7 @@ mod tests {
         let disk = |family| GeometryConfig {
             family,
             model: GeometryModel::ProjectiveDisk,
-            curvature: None,
+            ..GeometryConfig::default()
         };
         assert!(disk(GeometryFamily::Projective).validate().is_ok());
         assert!(disk(GeometryFamily::Spherical).validate().is_err());

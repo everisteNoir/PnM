@@ -1,12 +1,11 @@
 /**
  * The geometries the app knows about, in one table, so the geometry picker is data-driven.
- * Curvature is described, never hard-coded in the UI: a family either has a fixed curvature,
- * a curvature the person can scale (future: any real K of the right sign), or none at all
- * (projective geometry is not a curvature). When real-valued curvature arrives, only the
- * `curvature` entry of a family and the engine change; the picker already reads `K` from the
+ * Curvature is described, never hard-coded in the UI: a family either has a fixed curvature, one the
+ * person can change (the Euclidean, hyperbolic, spherical and elliptic planes, which bend into one
+ * another), or none at all (projective geometry is not a curvature). The picker reads `K` from the
  * document (`geometry.curvature`) and falls back to the family's own value.
  */
-export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'curvature' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle';
+export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle';
 
 export type CurvatureRule =
   | { kind: 'fixed'; k: number }
@@ -26,11 +25,10 @@ export interface GeometryInfo {
 }
 
 export const GEOMETRIES: GeometryInfo[] = [
-  { id: 'euclidean', name: 'Euclidean', model: 'Flat plane', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M4 8h16M4 16h16M8 4v16M16 4v16" />' },
-  { id: 'hyperbolic', name: 'Hyperbolic', model: 'Poincaré disk', curvature: { kind: 'fixed', k: -1 }, available: true, icon: '<circle cx="12" cy="12" r="8.5" /><path d="M5.5 8.5c3 2.5 3 4.5 0 7M18.5 8.5c-3 2.5-3 4.5 0 7M3.5 12h17" />' },
-  { id: 'spherical', name: 'Spherical', model: 'Stereographic sphere', curvature: { kind: 'fixed', k: 1 }, available: true, icon: '<circle cx="12" cy="12" r="8.5" /><ellipse cx="12" cy="12" rx="8.5" ry="3.2" /><path d="M12 3.5v17" />' },
-  { id: 'elliptic', name: 'Elliptic', model: 'Sphere, opposite points one', curvature: { kind: 'fixed', k: 1 }, available: true, icon: '<path d="M3.5 15.5a8.5 8.5 0 0 1 17 0" /><ellipse cx="12" cy="15.5" rx="8.5" ry="3.2" /><circle cx="3.5" cy="15.5" r="1.4" /><circle cx="20.5" cy="15.5" r="1.4" />' },
-  { id: 'curvature', name: 'Curved plane', model: 'Slide K from −1 to +1', curvature: { kind: 'scalable', k: 0 }, available: true, icon: '<path d="M3 7c5 3 13 3 18 0M3 12h18M3 17c5-3 13-3 18 0" />' },
+  { id: 'euclidean', name: 'Euclidean', model: 'Flat plane', curvature: { kind: 'scalable', k: 0 }, available: true, icon: '<path d="M4 8h16M4 16h16M8 4v16M16 4v16" />' },
+  { id: 'hyperbolic', name: 'Hyperbolic', model: 'Plane, disk or half-plane', curvature: { kind: 'scalable', k: -1 }, available: true, icon: '<circle cx="12" cy="12" r="8.5" /><path d="M5.5 8.5c3 2.5 3 4.5 0 7M18.5 8.5c-3 2.5-3 4.5 0 7M3.5 12h17" />' },
+  { id: 'spherical', name: 'Spherical', model: 'The sphere', curvature: { kind: 'scalable', k: 1 }, available: true, icon: '<circle cx="12" cy="12" r="8.5" /><ellipse cx="12" cy="12" rx="8.5" ry="3.2" /><path d="M12 3.5v17" />' },
+  { id: 'elliptic', name: 'Elliptic', model: 'Sphere, opposite points one', curvature: { kind: 'scalable', k: 1 }, available: true, icon: '<path d="M3.5 15.5a8.5 8.5 0 0 1 17 0" /><ellipse cx="12" cy="15.5" rx="8.5" ry="3.2" /><circle cx="3.5" cy="15.5" r="1.4" /><circle cx="20.5" cy="15.5" r="1.4" />' },
   { id: 'minkowski', name: 'Minkowski', model: 'Spacetime, 1 + 1', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M4 4l16 16M20 4 4 20M12 3v18M3 12h18" />' },
   { id: 'torus', name: 'Torus', model: 'Flat, opposite sides glued', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<ellipse cx="12" cy="12" rx="9" ry="6" /><path d="M8 11.5c2 2 6 2 8 0M9.3 12.4c1.5-1.4 3.9-1.4 5.4 0" />' },
   { id: 'mobius', name: 'Möbius strip', model: 'Flat, one side only', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M3 9c4-4 8 6 12 6s6-2 6-3-2-3-6-3-8 10-12 6c-1.3-1.3-1.3-4.7 0-6Z" />' },
@@ -40,24 +38,42 @@ export const GEOMETRIES: GeometryInfo[] = [
 
 export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.find((g) => g.id === id) ?? GEOMETRIES[0];
 
-/** The three glued surfaces are much alike: the menu has one entry for them, and a button on the bar turns one into another. */
-const GLUED: GeometryId[] = ['torus', 'mobius', 'klein_bottle'];
-export const MENU: GeometryInfo[] = GEOMETRIES
-  .filter((g) => g.id !== 'mobius' && g.id !== 'klein_bottle')
-  .map((g) => (g.id === 'torus' ? { ...g, name: 'Glued surfaces', model: 'Torus, Möbius strip, Klein bottle' } : g));
-/** The surface after this one; in the 3D view only those that can be shown there. */
-export const nextGlued = (id: string, inSpace: boolean): GeometryInfo => {
-  const round = inSpace ? GLUED.filter((s) => s !== 'klein_bottle') : GLUED;
-  return geometryOf(round[(round.indexOf(id as GeometryId) + 1) % round.length]);
-};
+/** Whether the geometry is that plane at some curvature. */
+export const bends = (id: string): boolean => id === 'euclidean' || id === 'hyperbolic' || id === 'spherical' || id === 'elliptic';
+/** Whether it is that plane, or the flat one with another metric or with its sides glued. */
+export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'torus' || id === 'mobius' || id === 'klein_bottle';
+
+/** What the menu lists besides the plane: the rest of the plane's forms are reached from the plane itself. */
+export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => !isPlane(g.id));
+/** The one plane of constant curvature, by the sign of K: what the menu offers to bend the figure into. */
+export const BENDING: { id: GeometryId; name: string; note: string; k: number }[] = [
+  { id: 'hyperbolic', name: 'Hyperbolic', note: 'K below zero', k: -1 },
+  { id: 'euclidean', name: 'Euclidean', note: 'K zero, flat', k: 0 },
+  { id: 'spherical', name: 'Positive curvature', note: 'Sphere or elliptic', k: 1 },
+];
+/** The flat planes the slider's two lists offer at K = 0. A list entry with no geometry is still to come. */
+export type PlaneId = 'euclidean' | 'minkowski' | 'torus' | 'mobius' | 'klein_bottle';
+export const METRICS: { id: PlaneId | null; name: string }[] = [
+  { id: 'euclidean', name: 'Euclidean' },
+  { id: 'minkowski', name: 'Minkowski' },
+  { id: null, name: 'Taxicab (Manhattan)' },
+  { id: null, name: 'Chebyshev' },
+  { id: null, name: 'Galilean' },
+];
+export const SHAPES: { id: PlaneId; name: string }[] = [
+  { id: 'euclidean', name: 'Plane' },
+  { id: 'torus', name: 'Torus' },
+  { id: 'mobius', name: 'Möbius strip' },
+  { id: 'klein_bottle', name: 'Klein bottle' },
+];
 
 /** How a geometry is shown, so that the app asks here instead of naming geometries. */
 export interface Traits {
   /** Whether the engine draws straight things as polylines in the flat view: a curved space, or a disk standing for one. */
   curved: (model: string) => boolean;
   /** The grid of the flat view: the square one, the sphere's latitudes and longitudes, the one that bends with
-   * the chosen curvature, or none. */
-  grid: 'square' | 'latitude' | 'bent' | null;
+   * the chosen curvature, or none. A bent plane drawn as it was built has the last whatever this says. */
+  grid: 'square' | 'latitude' | null;
   /** Whether there is a 3D view. */
   space?: false;
   /** Whether the surface is a rectangle with sides glued, shown with its copies round it. */
@@ -87,27 +103,21 @@ export const TRAITS: Record<GeometryId, Traits> = {
   },
   hyperbolic: {
     curved: () => true, grid: null, axes: false, globe: false, edge: () => 'ideal', step: 0.08,
-    welcome: 'Hyperbolic geometry (K = −1) in the Poincaré disk — lines are geodesics',
+    welcome: 'Hyperbolic geometry (K < 0) — lines are geodesics, the circle is infinitely far away',
     framed: (model) => (model === 'upper_half_plane' ? 'The half plane above its boundary' : 'The whole disk'),
     inSpace: '',
   },
   spherical: {
     curved: () => true, grid: 'latitude', axes: false, globe: true, edge: () => null, step: 0.12,
-    welcome: 'Spherical geometry (K = +1) by stereographic projection — lines are great circles, the unit circle is the equator',
+    welcome: 'Spherical geometry (K > 0) — lines are great circles, the dashed circle is the equator',
     framed: (model) => (model === 'gnomonic' ? 'The middle of the northern hemisphere' : 'The northern hemisphere'),
     inSpace: 'The globe · drag to orbit · scroll to zoom · pick a tool to build on it, or drag a point',
   },
   elliptic: {
     curved: () => true, grid: null, axes: false, globe: true, edge: (model) => (model === 'elliptic_disk' ? 'rim' : null), step: 0.12,
-    welcome: 'Elliptic geometry (K = +1) — the sphere with opposite points counted as one: two points lie on one line, and what leaves over the rim comes back on the other side',
+    welcome: 'Elliptic geometry (K > 0) — the sphere with opposite points counted as one: two points lie on one line, and what leaves over the rim comes back on the other side',
     framed: (model) => (model === 'gnomonic' ? 'The middle of the elliptic plane, seen from the centre of the sphere' : 'The whole elliptic plane'),
     inSpace: 'The hemisphere · its rim is glued to itself, opposite points are one · drag to orbit · pick a tool to build on it, or drag a point',
-  },
-  curvature: {
-    curved: () => true, grid: 'bent', axes: true, globe: false, space: false, edge: () => null, step: 0.2,
-    welcome: 'A plane of adjustable curvature — slide K: −1 is hyperbolic, 0 is flat, +1 is spherical, and everything built follows',
-    framed: () => 'The plane around the origin',
-    inSpace: '',
   },
   minkowski: {
     curved: () => false, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
@@ -171,13 +181,6 @@ const ELLIPTIC_TOOLS = [
   'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
 ];
-/** What the hyperbolic plane, the flat one and the sphere all have. */
-const CURVATURE_TOOLS = [
-  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'foot', 'median',
-  'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'translate', 'regular_polygon_center',
-  'vector', 'compass', 'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
-  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
-];
 /** The affine tools of the plane, and what the metric of spacetime gives. */
 const MINKOWSKI_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center', 'foot', 'median', 'vector', 'light_cone',
@@ -202,7 +205,6 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
   hyperbolic: new Set(HYPERBOLIC_TOOLS),
   spherical: new Set(SPHERICAL_TOOLS),
   elliptic: new Set(ELLIPTIC_TOOLS),
-  curvature: new Set(CURVATURE_TOOLS),
   minkowski: new Set(MINKOWSKI_TOOLS),
   torus: new Set(GLUED_TOOLS),
   mobius: new Set(GLUED_TOOLS),
@@ -258,8 +260,7 @@ export function modelFrame(model: string): { x: number; y: number; share: number
   if (model === 'upper_half_plane') return { x: 0, y: 1.6, share: .22 };
   // The rectangle of a glued surface is 12 wide, and it is all there is to see.
   if (model === 'flat_torus' || model === 'mobius_strip' || model === 'flat_klein_bottle') return { x: 0, y: 0, share: .08 };
-  // The sphere's equator and the hyperbolic boundary at K = ±1 are circles of radius 2 on the curved plane.
-  if (model === 'sphere' || model === 'gnomonic' || model === 'curvature_plane') return { x: 0, y: 0, share: .2 };
+  if (model === 'sphere' || model === 'gnomonic') return { x: 0, y: 0, share: .2 };
   return { x: 0, y: 0, share: .42 };
 }
 

@@ -174,7 +174,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'curvature' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The chosen curvature of the `curvature` family; absent means the family's own value. */ curvature?: number };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -218,6 +218,9 @@ export interface SolveReport {
   applied: boolean;
 }
 export interface ExportOptions { theme: 'print' | 'universe'; grid: boolean; axes: boolean; labels: boolean; }
+
+/** Where a bend arrived, and what stood in the way of going all of it. */
+export interface BendReport { curvature: number; blockers: { objects: number[]; constraints: number[]; solids: number[]; scene: boolean } }
 
 export interface PnmEngine {
   snapshot(): Construction;
@@ -373,21 +376,22 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'curvature' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
   /** Glued surfaces: the meeting of two curves nearest a place; the rectangle and its copies; places taken into it. */
   add_intersection_near(first: number, second: number, x: number, y: number): number;
   glued_domain(): Float64Array;
-  /** Takes the construction to another glued surface; one undo step. */
-  set_glued(surface: string): void;
   glued_wrap(x: number, y: number): Float64Array;
   glued_nearest(ax: number, ay: number, bx: number, by: number): Float64Array;
   glued_preview(kind: string, ax: number, ay: number, bx: number, by: number): Float64Array;
   add_null_line(through: number, index: number): number;
   add_boost(point: number, center: number, rapidity: number): number;
   minkowski_circle_preview(cx: number, cy: number, x: number, y: number): Float64Array;
-  set_curvature(curvature: number): void;
-  /** Takes a hyperbolic or spherical document to the plane of chosen curvature; throws when it cannot. */
-  carry_to_curvature(): void;
+  /** Bends the plane to curvature `k`; what has no meaning there stops it, unless `remove` deletes it. */
+  bend(k: number, elliptic: boolean, remove: boolean): BendReport;
+  /** Takes the flat plane to another metric or other sides; what stands in the way stops it, unless `remove`. */
+  switch_plane(plane: 'euclidean' | 'minkowski' | 'torus' | 'mobius' | 'klein_bottle', remove: boolean): BendReport;
+  /** Shows the plane at curvature `k` without changing the document; ended by `end_turn`. */
+  bend_preview(k: number, elliptic: boolean): void;
   curvature_rim(): number | undefined;
   /** `[count, x0, y0, ...]` per line of the bent grid. */
   curvature_grid(extent: number, pixelsPerUnit: number): Float64Array;

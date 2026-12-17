@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical, elliptic and projective geometry; unreleased work adds a plane of adjustable curvature, Minkowski spacetime and the torus, Möbius strip and Klein bottle. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
+This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical, elliptic and projective geometry; unreleased work joins the curved ones into one plane of adjustable curvature and adds Minkowski spacetime and the torus, Möbius strip and Klein bottle. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
 
 ## Current progress (2026-12-12)
 
@@ -92,9 +92,10 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Spherical leftovers (2026-12-12): turn the sphere to put a point at the centre, circles through the south pole drawn as lines, filled sectors on the globe, `.ggb` export refused (GeoGebra has no spherical plane).
 - [x] Elliptic geometry, the sphere with antipodes identified: disk, gnomonic view and hemisphere (2026-12-17).
 - [ ] Elliptic, still open: arcs and sectors, tangents, loci, and constraints.
-- [x] A plane of adjustable curvature (K from −1 to +1) with a slider (2026-12-17).
+- [x] Euclidean, hyperbolic, spherical and elliptic geometry as one plane, with a curvature slider from −1 to +1 and, at 0, the choice of metric and shape (2026-12-17).
+- [ ] The Taxicab (Manhattan), Chebyshev and Galilean metrics, listed beside the slider as coming soon.
 - [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17).
-- [x] Torus, Möbius strip and Klein bottle as one entry: their rectangle on the canvas, 3D for the first two, and switching between them with the construction kept (2026-12-17).
+- [x] Torus, Möbius strip and Klein bottle: their rectangle on the canvas, 3D for the first two, and switching between them and the plane with the construction kept (2026-12-17).
 - [ ] Still open in those three: constraints, loci, arcs and tangent lines; curvature that varies from place to place.
 - [x] Spherical: the turn of the sphere is animated, points sliding on a circle given by its radius are carried through it, and the plane view has a grid of latitude and longitude (2026-12-16).
 - [x] Projective (done, 2026-12-12): homogeneous points (including points at infinity, drawn on the rim of the view), join and meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four point pairs, point on a line. Drawn in an affine chart; labelled as "not a curvature".

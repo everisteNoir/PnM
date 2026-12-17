@@ -42,7 +42,7 @@ impl PnmEngine {
     }
 
     pub fn snapshot(&self) -> Result<JsValue, JsValue> {
-        serde_wasm_bindgen::to_value(&*self.construction.shown()).map_err(js_error)
+        serde_wasm_bindgen::to_value(&*self.construction.presented()).map_err(js_error)
     }
 
     pub fn to_json(&self) -> Result<String, JsValue> {
@@ -51,7 +51,7 @@ impl PnmEngine {
 
     pub fn load_json(&mut self, source: &str) -> Result<(), JsValue> {
         let loaded = Construction::from_json(source).map_err(js_error)?;
-        self.construction = loaded;
+        self.construction = loaded.opened().map_err(js_error)?;
         self.history.clear();
         self.solid_undo.clear();
         self.solid_redo.clear();
@@ -59,10 +59,8 @@ impl PnmEngine {
     }
 
     pub fn reset(&mut self) {
-        self.construction = Construction::new();
-        self.history.clear();
-        self.solid_undo.clear();
-        self.solid_redo.clear();
+        // Nothing of the old document stays: neither it, its history, nor the way it was being shown.
+        *self = Self::new();
     }
 
     pub fn add_point(&mut self, x: f64, y: f64) -> Result<u32, JsValue> {
@@ -282,7 +280,6 @@ impl PnmEngine {
             "klein_bottle" => {
                 Construction::new_glued(GeometryFamily::KleinBottle).map_err(js_error)?
             }
-            "curvature" => Construction::new_curvature(0.0).map_err(js_error)?,
             "projective" => {
                 // The disk is the model the plane is shown in; the affine chart is the other view.
                 let mut fresh = Construction::new_projective();
@@ -295,7 +292,7 @@ impl PnmEngine {
                 )))
             }
         };
-        self.construction = fresh;
+        self.construction = fresh.opened().map_err(js_error)?;
         self.history.clear();
         self.solid_undo.clear();
         self.solid_redo.clear();
@@ -323,33 +320,66 @@ impl PnmEngine {
     }
 
     /// Bends the plane of a document of chosen curvature; one drag of the slider is one undo step.
-    pub fn set_curvature(&mut self, curvature: f64) -> Result<(), JsValue> {
-        self.history
-            .set_curvature(&mut self.construction, curvature)
-            .map_err(js_error)
-    }
 
-    /// Takes the construction to another glued surface (`"torus"`, `"mobius"` or `"klein_bottle"`); one undo step.
-    pub fn set_glued(&mut self, surface: &str) -> Result<(), JsValue> {
-        let family = match surface {
+    /// Takes the flat plane to another metric or other sides (`"euclidean"`, `"minkowski"`, `"torus"`,
+    /// `"mobius"` or `"klein_bottle"`), flattening a curved plane on the way; one undo step. Returns what
+    /// `bend` returns: what stands in the way leaves the document as it was, unless `remove` deletes it.
+    pub fn switch_plane(&mut self, plane: &str, remove: bool) -> Result<JsValue, JsValue> {
+        let family = match plane {
+            "euclidean" => GeometryFamily::Euclidean,
+            "minkowski" => GeometryFamily::Minkowski,
             "torus" => GeometryFamily::Torus,
             "mobius" => GeometryFamily::Mobius,
             "klein_bottle" => GeometryFamily::KleinBottle,
-            _ => return Err(JsValue::from_str("unknown surface")),
+            _ => return Err(JsValue::from_str("unknown plane")),
         };
-        self.history
-            .set_surface(&mut self.construction, family)
-            .map_err(js_error)
+        self.end_turn();
+        let solids = self.construction.solids.clone();
+        let report = self
+            .history
+            .switch_plane(&mut self.construction, family, remove)
+            .map_err(js_error)?;
+        // What was undone and redone in 3D was kept at the old size.
+        if self.construction.solids != solids {
+            self.solid_undo.clear();
+            self.solid_redo.clear();
+        }
+        serde_wasm_bindgen::to_value(&report).map_err(js_error)
     }
 
-    /// Takes a hyperbolic or spherical document to the plane of chosen curvature (see
-    /// `Construction::into_curvature`). The undo history starts again.
-    pub fn carry_to_curvature(&mut self) -> Result<(), JsValue> {
-        self.construction = self.construction.into_curvature().map_err(js_error)?;
-        self.history.clear();
-        self.solid_undo.clear();
-        self.solid_redo.clear();
-        Ok(())
+    /// Bends the Euclidean, hyperbolic, spherical or elliptic plane to the curvature `k` in `[-1, 1]`, the
+    /// elliptic plane rather than the sphere at a positive one when `elliptic`. Returns
+    /// `{ curvature, blockers: { objects, constraints, solids, scene } }`: what has no meaning at `k` stops
+    /// the bend at the boundary it cannot pass, unless `remove` deletes it. One drag (see `begin_action`)
+    /// is one undo step.
+    /// Shows the plane at curvature `k` without changing the document: what plays an undone or redone bend.
+    /// Ended by [`PnmEngine::end_turn`].
+    pub fn bend_preview(&mut self, k: f64, elliptic: bool) -> Result<(), JsValue> {
+        let base = self
+            .turn_base
+            .take()
+            .unwrap_or_else(|| self.construction.clone());
+        let seen = base.seen_at(k, elliptic);
+        if let Ok(seen) = &seen {
+            self.construction = seen.clone();
+        }
+        self.turn_base = Some(base);
+        seen.map(|_| ()).map_err(js_error)
+    }
+
+    pub fn bend(&mut self, k: f64, elliptic: bool, remove: bool) -> Result<JsValue, JsValue> {
+        self.end_turn();
+        let solids = self.construction.solids.clone();
+        let report = self
+            .history
+            .bend(&mut self.construction, k, elliptic, remove)
+            .map_err(js_error)?;
+        // What was undone and redone in 3D was kept at the old size.
+        if self.construction.solids != solids {
+            self.solid_undo.clear();
+            self.solid_redo.clear();
+        }
+        serde_wasm_bindgen::to_value(&report).map_err(js_error)
     }
 
     /// The radius of the boundary (negative curvature) or of the equator (positive); `undefined` when flat
@@ -359,11 +389,12 @@ impl PnmEngine {
     }
 
     /// The bent grid of a plane of chosen curvature out to `extent` from the origin, flat:
-    /// `[count, x0, y0, ..., count, ...]`.
+    /// `[count, strength, x0, y0, ..., count, strength, ...]`.
     pub fn curvature_grid(&self, extent: f64, pixels_per_unit: f64) -> Vec<f64> {
         let mut out = Vec::new();
-        for run in self.construction.kappa_grid(extent, pixels_per_unit) {
+        for (strength, run) in self.construction.kappa_grid(extent, pixels_per_unit) {
             out.push((run.len() / 2) as f64);
+            out.push(strength);
             out.extend(run);
         }
         out
@@ -414,11 +445,6 @@ impl PnmEngine {
         if self.construction.geometry.family == GeometryFamily::Projective {
             return Construction::projective_disk_preview(a, b);
         }
-        if self.construction.geometry.family == GeometryFamily::Curvature {
-            return self
-                .construction
-                .kappa_preview(a, b, kind, pixels_per_unit, tolerance_px);
-        }
         if self.construction.geometry.family == GeometryFamily::Elliptic {
             let segment = kind == "segment";
             let outline =
@@ -426,12 +452,14 @@ impl PnmEngine {
             let view = self.view();
             return view.marked_outline(&outline, pixels_per_unit, tolerance_px);
         }
+        // Outlines are made as fine as the view magnifies them.
+        let fine = pixels_per_unit * self.view().stretch();
         let outline = if self.construction.geometry.family == GeometryFamily::Spherical {
-            Construction::spherical_preview(a, b, kind, pixels_per_unit, tolerance_px)
+            Construction::spherical_preview(a, b, kind, fine, tolerance_px)
         } else if kind == "ray" {
-            Construction::hyperbolic_ray_preview(a, b, pixels_per_unit, tolerance_px)
+            Construction::hyperbolic_ray_preview(a, b, fine, tolerance_px)
         } else {
-            Construction::hyperbolic_preview(a, b, kind == "segment", pixels_per_unit, tolerance_px)
+            Construction::hyperbolic_preview(a, b, kind == "segment", fine, tolerance_px)
         };
         self.view().outline(&outline, pixels_per_unit, tolerance_px)
     }
@@ -444,11 +472,6 @@ impl PnmEngine {
             return Vec::new();
         };
         let (a, b) = (self.pointed(x0, y0), self.pointed(x1, y1));
-        if self.construction.geometry.family == GeometryFamily::Curvature {
-            return self
-                .construction
-                .kappa_circle_preview(a, b, pixels_per_unit, 0.25);
-        }
         if self.construction.geometry.family == GeometryFamily::Elliptic {
             // A circle that reaches over the rim comes in from the other side, so it is always a polyline.
             let outline = Construction::elliptic_circle_preview(a, b, pixels_per_unit, 0.25);
@@ -1294,7 +1317,7 @@ impl PnmEngine {
     /// Shows the figure `fraction` of the way from the model `from` to the model the document is now in, until
     /// `end_model_frame`.
     pub fn model_frame(&mut self, from: &str, fraction: f64) -> Result<(), JsValue> {
-        self.model_frame = Some(pnm_core::ViewMap::between(
+        self.model_frame = Some(self.construction.view_between(
             model_named(from)?,
             self.construction.geometry.model,
             fraction,
