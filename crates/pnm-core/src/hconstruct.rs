@@ -675,6 +675,8 @@ impl Construction {
                     | ObjectKind::PointAtInfinity { .. }
                     | ObjectKind::HarmonicConjugate { .. }
                     | ObjectKind::ProjectiveImage { .. }
+                    | ObjectKind::NullLine { .. }
+                    | ObjectKind::Boost { .. }
             ),
             GeometryFamily::Hyperbolic => matches!(
                 kind,
@@ -716,6 +718,12 @@ impl Construction {
             ),
             GeometryFamily::Spherical => Self::spherical_kind_supported(kind),
             GeometryFamily::Projective => Self::projective_kind_supported(kind),
+            GeometryFamily::Elliptic => Self::elliptic_kind_supported(kind),
+            GeometryFamily::Curvature => Self::kappa_kind_supported(kind),
+            GeometryFamily::Minkowski => Self::minkowski_kind_supported(kind),
+            GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
+                Self::glued_kind_supported(kind)
+            }
         }
     }
 
@@ -843,8 +851,17 @@ impl Construction {
     /// cannot go there. In the disk a point must be inside it or on its boundary circle; the
     /// boundary is at infinity, and a point there is made exactly unit.
     pub(crate) fn admit_position(&self, position: Vec2) -> Option<Vec2> {
+        if let Some(glue) = self.glue() {
+            return glue.wrap(position).map(|(at, _)| at);
+        }
         if self.projective_disk() {
             return self.chart_from_disk(position);
+        }
+        if self.is_elliptic() {
+            return Some(crate::elliptic::wrap(position));
+        }
+        if self.is_kappa() {
+            return self.kappa_admit(position);
         }
         if !self.is_hyperbolic() {
             return Some(position);

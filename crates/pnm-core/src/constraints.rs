@@ -165,7 +165,14 @@ impl Constraint {
                     | Self::Parallel { .. }
                     | Self::OnConic5 { .. }
             ),
-            GeometryFamily::Spherical | GeometryFamily::Projective => false,
+            GeometryFamily::Spherical
+            | GeometryFamily::Projective
+            | GeometryFamily::Elliptic
+            | GeometryFamily::Curvature
+            | GeometryFamily::Minkowski
+            | GeometryFamily::Torus
+            | GeometryFamily::Mobius
+            | GeometryFamily::KleinBottle => false,
         }
     }
 

@@ -7,7 +7,8 @@
 
   let open = false;
   let chosen: string | null = null;
-  $: current = KNOWLEDGE.find((entry) => entry.id === (chosen ?? family)) ?? KNOWLEDGE[0];
+  // The three glued surfaces share one page.
+  $: current = KNOWLEDGE.find((entry) => entry.id === (chosen ?? (family === 'mobius' || family === 'klein_bottle' ? 'torus' : family))) ?? KNOWLEDGE[0];
 
   function toggle(): void {
     open = !open;

@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical and projective geometry. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
+This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical, elliptic and projective geometry; unreleased work adds a plane of adjustable curvature, Minkowski spacetime and the torus, Möbius strip and Klein bottle. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
 
 ## Current progress (2026-12-12)
 
@@ -8,7 +8,7 @@ Branch `claude/projective-geometry` is the working line for 0.3.1.
 
 | Area | State |
 |---|---|
-| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical and projective geometries | Done; 331 unit tests in `pnm-core` and 21 in `pnm-import` passing |
+| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic and projective geometries | Done; 408 unit tests in `pnm-core` and 21 in `pnm-import` passing |
 | Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
 | WASM bridge and web UI for all of the above | Done; main interactions covered by automated UI tests, the rest exercised by hand |
 | Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
@@ -90,6 +90,12 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Spherical (done, 2026-12-12): great circles, segments, rays, bisectors, small circles, arcs and sectors, polygons, isometries, measurements (area = angle sum − (n − 2)π), antipode, pole and polar, on the 2D canvas (stereographic) and in a view-only 3D globe.
 - [x] Globe (2026-12-12): place, drag and measure on it with the plane's tools, filled polygons, dimension lines.
 - [x] Spherical leftovers (2026-12-12): turn the sphere to put a point at the centre, circles through the south pole drawn as lines, filled sectors on the globe, `.ggb` export refused (GeoGebra has no spherical plane).
+- [x] Elliptic geometry, the sphere with antipodes identified: disk, gnomonic view and hemisphere (2026-12-17).
+- [ ] Elliptic, still open: arcs and sectors, tangents, loci, and constraints.
+- [x] A plane of adjustable curvature (K from −1 to +1) with a slider (2026-12-17).
+- [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17).
+- [x] Torus, Möbius strip and Klein bottle as one entry: their rectangle on the canvas, 3D for the first two, and switching between them with the construction kept (2026-12-17).
+- [ ] Still open in those three: constraints, loci, arcs and tangent lines; curvature that varies from place to place.
 - [x] Spherical: the turn of the sphere is animated, points sliding on a circle given by its radius are carried through it, and the plane view has a grid of latitude and longitude (2026-12-16).
 - [x] Projective (done, 2026-12-12): homogeneous points (including points at infinity, drawn on the rim of the view), join and meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four point pairs, point on a line. Drawn in an affine chart; labelled as "not a curvature".
 - [x] Projective, second part (2026-12-12): the sphere model in the 3D view (points as opposite pairs, lines as great circles, the equator as the line at infinity, building and dragging on it), conics through five points, pole and polar, line and conic meet.
@@ -102,6 +108,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Klein model beside the Poincaré disk, with the change between them animated (2026-12-17).
 - [x] Upper half-plane, and the gnomonic view of the sphere (2026-12-17).
 - [x] Hyperboloid and hemisphere of the hyperbolic plane in 3D, built and dragged on directly (2026-12-17).
+- [x] Pseudosphere, a list to choose the 3D model, and continuous changes between all four (2026-12-17).
 - [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).
 - [x] Angle of parallelism, horocycles and hypercycles (2026-12-16).
 - [x] Ellipse, hyperbola and parabola as hyperbolic loci; constraints (fix, distance, perpendicular, equal length, on a locus); first 3D objects in the Poincaré ball (point, midpoint, segment, line, ray, plane, polygon, sphere) (2026-12-16).

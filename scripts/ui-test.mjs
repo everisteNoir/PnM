@@ -328,7 +328,7 @@ const TESTS = [
     await sleep(1200);
     expect((await page.draft()).geometry.model === 'sphere', 'the stereographic model was not saved');
   }],
-  ['builds and drags points on the hyperboloid and the hemisphere', async (page) => {
+  ['builds and drags points on the hyperboloid, the hemisphere and the pseudosphere', async (page) => {
     await start(page);
     await page.press('button', 'Euclidean');
     await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Hyperbolic');
@@ -336,14 +336,17 @@ const TESTS = [
     await sleep(1500);
     const label = () => page.evaluate(`document.querySelector('button.view-toggle').textContent`);
     const points = async () => (await page.draft()).objects.filter((o) => o.kind.type === 'point').map((o) => o.kind.data.position);
-    await page.press('button.view-toggle', 'Ball');
-    await sleep(1500);
-    expect(await label() === 'Hyperboloid', 'the button does not name the surface on screen');
+    const choose = async (from, to) => {
+      await page.press('button.view-toggle', from);
+      await page.press('[role="menuitemradio"]', to);
+      await sleep(2200);
+      expect(await label() === to, `the button does not name the ${to} on screen`);
+    };
+    await choose('Ball', 'Hyperboloid');
     await page.key('p');
     await page.click(640, 400);
     await page.untilDraft((list) => list.length === 1, 'a point on the hyperboloid');
-    await page.press('button.view-toggle', 'Hyperboloid');
-    await sleep(1500);
+    await choose('Hyperboloid', 'Hemisphere');
     await page.key('p');
     await page.click(640, 330);
     await page.untilDraft((list) => list.length === 2, 'a point on the hemisphere');
@@ -356,9 +359,132 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await sleep(500);
     expect(JSON.stringify(await points()) === before, 'the drag was not one undo step');
-    await page.press('button.view-toggle', 'Hemisphere');
+    await choose('Hemisphere', 'Pseudosphere');
+    await page.key('p');
+    await page.click(720, 450);
+    await page.untilDraft((list) => list.length === 3, 'a point on the pseudosphere');
+    await page.key('v');
+    const onHorn = JSON.stringify(await points());
+    // Kept on the horn: beside it there is nothing to drag to.
+    await page.drag([720, 450], [640, 500]);
+    await sleep(500);
+    expect(JSON.stringify(await points()) !== onHorn, 'the point was not dragged on the pseudosphere');
+    expect((await points()).every((p) => Math.hypot(p.x, p.y) < 1), 'a point left the disk on the pseudosphere');
+    await choose('Pseudosphere', 'Ball');
+  }],
+  ['builds in elliptic geometry, over the rim and on the hemisphere', async (page) => {
+    await start(page);
+    await page.press('button', 'Euclidean');
+    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Elliptic');
+    await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
+    const points = async () => (await page.draft()).objects.filter((o) => o.kind.type === 'point').map((o) => o.kind.data.position);
+    await page.key('p');
+    await page.click(500, 400);
+    await page.click(780, 400);
+    await page.key('s');
+    await page.click(500, 400);
+    await page.click(780, 400);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment');
+    // Past the rim a point comes in from the other side.
+    await page.key('v');
+    const before = JSON.stringify(await points());
+    await page.drag([780, 400], [1060, 400]);
+    await sleep(400);
+    const [, dragged] = await points();
+    expect(dragged.x < 0 && Math.hypot(dragged.x, dragged.y) <= 1, `the point did not come round: ${JSON.stringify(dragged)}`);
+    await page.key('z', 'ctrl');
+    await sleep(400);
+    expect(JSON.stringify(await points()) === before, 'the drag was not one undo step');
+    await page.press('button.view-toggle', 'Disk');
+    await sleep(1400);
+    expect((await page.draft()).geometry.model === 'gnomonic', 'the gnomonic view was not saved');
+    await page.press('button.view-toggle', 'Gnomonic');
+    await sleep(1400);
+    await page.press('button[aria-label="Switch to 3D"]');
     await sleep(1500);
-    expect(await label() === 'Ball', 'the ball did not come back');
+    await page.key('p');
+    await page.click(640, 380);
+    await page.untilDraft((list) => list.length === 4, 'a point on the hemisphere');
+    expect((await points()).every((p) => Math.hypot(p.x, p.y) <= 1), 'a point left the disk');
+  }],
+  ['bends the plane with the curvature slider', async (page) => {
+    await start(page);
+    await page.press('button', 'Euclidean');
+    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Curved plane');
+    await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
+    await page.key('y');
+    for (const at of [[480, 500], [800, 500], [600, 270], [480, 500]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,polygon', 'a triangle');
+    const k = async () => (await page.draft()).geometry.curvature;
+    const before = JSON.stringify(await page.objects());
+    await page.press('.bend-marks button', 'hyperbolic');
+    await sleep(1800);
+    expect(await k() === -1, `the plane did not bend: ${await k()}`);
+    expect(JSON.stringify(await page.objects()) === before, 'bending moved a free point');
+    await page.key('z', 'ctrl');
+    await sleep(500);
+    expect(await k() === 0, 'bending was not one undo step');
+    await page.press('.bend-marks button', 'sphere');
+    await sleep(1800);
+    expect(await k() === 1, 'the plane did not become a sphere');
+  }],
+  ['builds a circle, a light cone and a boost in spacetime', async (page) => {
+    await start(page);
+    await page.press('button', 'Euclidean');
+    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Minkowski');
+    const palette = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    await page.key('c');
+    await page.click(640, 400);
+    await page.click(800, 340);
+    await page.untilDraft((list) => kinds(list) === 'point,point,circle', 'a circle of spacetime');
+    expect((await page.draft()).geometry.family === 'minkowski', 'the document is not one of spacetime');
+    await palette('Light cone');
+    await page.click(800, 340);
+    await page.untilDraft((list) => kinds(list).endsWith('null_line,null_line'), 'the two light lines');
+    await palette('Boost');
+    await page.click(800, 340);
+    await page.click(640, 400);
+    await page.untilDraft((list) => kinds(list).endsWith('boost'), 'the boosted event');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => kinds(list).endsWith('null_line,null_line'), 'the boost to be undone');
+  }],
+  ['carries a point over the side of a torus and back with undo', async (page) => {
+    await start(page);
+    await page.press('button', 'Euclidean');
+    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Glued surfaces');
+    // The rectangle is 12 by 8 about the middle of the window.
+    await page.key('s');
+    await page.click(400, 400);
+    await page.click(880, 400);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment on the torus');
+    let draft = await page.draft();
+    expect(draft.geometry.family === 'torus', 'the document is not a torus');
+    const x = (d, id) => d.objects.find((o) => o.id === id).kind.data.position.x;
+    const before = x(draft, 2);
+    await page.key('v');
+    // Past the right side of the rectangle, where the point comes in on the left.
+    await page.drag([880, 400], [1060, 400]);
+    await page.untilDraft((list) => x({ objects: list }, 2) < 0, 'the point to come in on the other side');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => Math.abs(x({ objects: list }, 2) - before) < 1e-9, 'the drag to be undone');
+  }],
+  ['turns the torus into a Möbius strip and back, keeping what is built', async (page) => {
+    const family = async () => (await page.draft()).geometry.family;
+    const built = async () => JSON.stringify((await page.draft()).objects);
+    const before = await built();
+    await page.press('button.view-toggle', 'Torus');
+    await sleep(900);
+    expect((await family()) === 'mobius', 'the document did not become a Möbius strip');
+    expect((await built()) === before, 'switching the surface changed the construction');
+    await page.key('z', 'ctrl');
+    await sleep(900);
+    expect((await family()) === 'torus', 'undo did not bring the torus back');
   }],
 ];
 

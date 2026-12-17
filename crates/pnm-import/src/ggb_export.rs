@@ -336,6 +336,8 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::Pole { .. }
             | ObjectKind::Polar { .. }
             | ObjectKind::PointAtInfinity { .. }
+            | ObjectKind::Boost { .. }
+            | ObjectKind::NullLine { .. }
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }

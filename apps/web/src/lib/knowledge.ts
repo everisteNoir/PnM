@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'minkowski' | 'elliptic' | 'torus' | 'projective';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -27,7 +27,8 @@ export const KNOWLEDGE: Knowledge[] = [
     ideas: [
       { title: 'The Klein disk', body: 'The same plane, drawn so that lines are straight chords: k = 2p / (1 + |p|²). Which points are on which lines, and every distance and angle, stay what they were, but the picture no longer keeps angles, so a right angle need not look like one, and circles are drawn as ellipses. The button in the top bar names the model on screen; click it to turn one picture into the other.' },
       { title: 'The upper half-plane', body: 'The same plane again, above a straight boundary: w = i(1 + z) / (1 − z). Lines are half circles standing on the axis, or vertical lines, angles are true, and the metric is |dw| / Im w, so the same step is longer the nearer it is to the axis. The point z = 1 of the disk has gone to infinity above.' },
-      { title: 'The hyperboloid', body: 'In 3D, the button in the top bar lifts the plane onto the sheet z² − x² − y² = 1: the point p goes to (2p, 1 + |p|²) / (1 − |p|²). A line is where the sheet meets a plane through the origin, and distance is the one of space-time, −dz² + dx² + dy². The sheet goes on forever, so only its lower part is shown and a note says how many points are beyond it.' },
+      { title: 'The hyperboloid', body: 'In 3D, choosing Hyperboloid in the top bar lifts the plane onto the sheet z² − x² − y² = 1: the point p goes to (2p, 1 + |p|²) / (1 − |p|²). A line is where the sheet meets a plane through the origin, and distance is the one of space-time, −dz² + dx² + dy². The sheet goes on forever, so it fades out into the distance and a note says how many points are beyond what is shown.' },
+      { title: 'The pseudosphere', body: 'Choose Pseudosphere in the same list: the part of the plane above one horocycle is rolled into a horn whose curvature is −1 everywhere, so lengths on it are true. Lines wind round it, one place on the horn standing for many places of the plane, and what lies below the horocycle is left off.' },
       { title: 'The hemisphere', body: 'The third 3D picture: (2p, 1 − |p|²) / (1 + |p|²), on the unit sphere above the disk. Lines are upright half circles, angles are true, and looking straight down shows the Klein chords. The boundary circle is the equator. Points can be built and dragged on either surface.' },
       { title: 'Lines are geodesics', body: 'A line is an arc of a circle that meets the boundary at right angles, or a diameter. Two points always have exactly one such line through them.' },
       { title: 'Distance', body: 'd(p, q) = arcosh(1 + 2|p − q|² / ((1 − |p|²)(1 − |q|²))). Distances grow without bound near the rim, which is why equal steps look smaller and smaller towards it.' },
@@ -57,6 +58,68 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No parallels and no dilation. A great circle through the south pole is drawn as a straight line. 3D objects other than the globe and GeoGebra export are not offered.',
     code: 'crates/pnm-core: spherical.rs (kernel), sconstruct.rs (constructions and the globe).',
+  },
+  {
+    id: 'curvature',
+    name: 'Curved plane',
+    model: 'Conformal plane · curvature K chosen from −1 to +1',
+    summary: 'One plane whose curvature you choose with the slider at the top. At K = 0 it is the ordinary plane, at K = −1 the hyperbolic plane and at K = +1 the sphere. The free points keep their coordinates while everything built from them follows the curvature, so you watch a theorem change.',
+    ideas: [
+      { title: 'One formula', body: 'The plane carries the metric |dz| / (1 + K|z|² / 4). Lengths, angles, lines and circles all come from it, and every formula stays regular at K = 0, so the picture changes continuously. The picture keeps angles at every curvature.' },
+      { title: 'Lines and circles', body: 'A line is the shortest way. Flat, it is straight; otherwise it is drawn as a circle: orthogonal to the boundary when K < 0, cutting the equator at opposite points when K > 0. Circles of the plane are drawn as circles, but their centre is not where the picture suggests.' },
+      { title: 'The boundary and the equator', body: 'At K < 0 the plane is the inside of the circle of radius 2 / √−K: what falls outside it, as K goes down, is undefined until K comes back up. At K > 0 the dashed circle of radius 2 / √K is the equator of a sphere of radius 1 / √K.' },
+      { title: 'Angles of a triangle', body: 'Measure a triangle and its three angles and drag the slider: the angle sum minus 180° is K times the area, in radians. Below zero triangles are thin, above zero they are fat, and only the flat plane gives exactly a half turn.' },
+      { title: 'Two lines, two points', body: 'On a sphere two lines cross twice, at opposite points, and the Intersect tool makes both. At K ≤ 0 there is at most one.' },
+    ],
+    missing: 'No arcs, sectors, tangent lines, loci or conics, no constraints and no 3D view: only what all three geometries share. A circle needs a radius under a half turn. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: kappa.rs.',
+  },
+  {
+    id: 'minkowski',
+    name: 'Minkowski spacetime',
+    model: 'One space and one time dimension · s² = Δx² − Δt²',
+    summary: 'The geometry of special relativity, with space across and time upwards. Lines, midpoints, parallels and areas are those of the ordinary plane; what changes is what needs a metric: lengths, right angles, circles, angles and turns.',
+    ideas: [
+      { title: 'Three kinds of interval', body: 'Between two events the interval is a proper distance σ (space-like), a proper time τ (time-like) or zero (along light, the dashed lines at 45°).' },
+      { title: 'Right angles', body: 'A line of direction (x, t) is perpendicular to the direction (t, x): the two lean towards the light line by the same amount. A light line is perpendicular to itself, so no perpendicular to it is drawn.' },
+      { title: 'Circles are hyperbolas', body: 'All events at one interval from a centre lie on a hyperbola. On the light cone itself that interval is zero: draw the cone with its own tool.' },
+      { title: 'Rapidity and boosts', body: 'The angle between two directions of one kind, on the same side, is a rapidity φ. A boost turns the plane by a rapidity and keeps every interval, every area and the light lines: it is the change to a moving observer.' },
+    ],
+    missing: 'No arcs, sectors, loci or conics of foci, no rotation, no constraints and no 3D view. A hyperbola has no length or area, and a polygon no perimeter, since times and distances do not add. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: minkowski.rs.',
+  },
+  {
+    id: 'elliptic',
+    name: 'Elliptic',
+    model: 'Sphere with opposite points counted as one · curvature K = +1',
+    summary: 'Two opposite points of the sphere are taken to be a single point, so the whole plane fits in one hemisphere: the unit disk seen by stereographic projection. The rim of the disk is not an edge. Its opposite points are one point, and what leaves on one side comes back on the other. The 3D button shows the same figure on the hemisphere.',
+    ideas: [
+      { title: 'One line through two points', body: 'On the sphere two great circles meet twice, at opposite points. Once those are one point, two lines meet exactly once and two points lie on exactly one line: the sphere without its doubling.' },
+      { title: 'No farther than a right angle', body: 'The distance between two points is the smaller of the angles to the two copies, arccos |u · v|, so it is never more than π/2. A line has length π and returns to where it began.' },
+      { title: 'Segments and their limit', body: 'A segment is the shorter of the two ways along the line between its ends, and it may go over the rim. When the ends are exactly π/2 apart both ways are equal, so the segment and its midpoint are undefined.' },
+      { title: 'The gnomonic view', body: 'Seen from the centre of the sphere on the plane at the north pole, g = 2p / (1 − |p|²), every line is straight. Opposite points are one point there without any gluing, and the rim of the disk has gone to infinity.' },
+      { title: 'Area from angles', body: 'A polygon has area (sum of its angles) − (n − 2)π. The whole plane has area 2π, half the sphere. An outline that comes back to the other copy of its first corner bounds no region and is refused.' },
+      { title: 'One-sided', body: 'Going once along a line brings a small figure back as its mirror image: the elliptic plane cannot be given a consistent clockwise. That is why a line does not cut it in two.' },
+      { title: 'Poles and polars', body: 'Every line has one pole, the point a right angle from all of it, and every point one polar. Every perpendicular to a line passes through its pole.' },
+    ],
+    missing: 'No ray, arc, sector, tangent line, translation or locus, no parallels and no dilation. A circle needs a radius under π/2 (at π/2 it is a line). Constraints, 3D objects and GeoGebra export are not offered.',
+    code: 'crates/pnm-core: elliptic.rs, on the sphere mathematics of sconstruct.rs.',
+  },
+  {
+    id: 'torus',
+    name: 'Glued surfaces',
+    model: 'Torus, Möbius strip, Klein bottle · flat, K = 0',
+    summary: 'A rectangle whose sides are glued. It is flat everywhere, so near any point it is the ordinary plane, but going far enough brings you back. The canvas shows the rectangle, which is all there is: what leaves one side is seen coming in on the glued one.',
+    ideas: [
+      { title: 'Three gluings', body: 'Torus: (x, y) is the same point as (x + 12, y) and (x, y + 8). Möbius strip: (x, y) is (x + 12, −y), and the other two sides are its edge. Klein bottle: (x + 12, −y) and (x, y + 8). The button on the bar turns one into another: every point stays put and the rest is read again.' },
+      { title: 'The shortest way', body: 'A segment between two points takes the shortest way, which may leave through one side and enter through the glued one. A distance is the least over all copies of the other point.' },
+      { title: 'Lines wind', body: 'A straight line comes back to the rectangle again and again, so two lines can meet many times. The Intersect tool makes the meeting nearest your click. A line is followed for about 30 units each way, to a side of the rectangle, or once round when it closes.' },
+      { title: 'One-sided', body: 'On the strip and the bottle, going once across returns a figure as its mirror image: there is no consistent clockwise.' },
+      { title: 'Circles and polygons', body: 'A circle is the image of a plane circle and may overlap itself. A polygon has to close up without going round the surface, or its outline bounds no region and is refused.' },
+      { title: 'In space', body: 'The torus and the strip can be shown in 3D. A flat torus cannot sit in space without stretching, so those pictures keep which point is where but not lengths. The Klein bottle cannot sit in space without crossing itself and is shown flat only.' },
+    ],
+    missing: 'No slope, constraints, loci, conics, arcs or tangent lines, and no GeoGebra export.',
+    code: 'crates/pnm-core: quotient.rs.',
   },
   {
     id: 'projective',

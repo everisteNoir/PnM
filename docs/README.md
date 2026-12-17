@@ -1,6 +1,6 @@
 # PnM documentation
 
-**Punctum et Motus** is a web-first, local-first geometry workspace: Euclidean, hyperbolic, spherical and projective geometry, computed in Rust and drawn in the browser.
+**Punctum et Motus** is a web-first, local-first geometry workspace: Euclidean, hyperbolic, spherical, elliptic and projective geometry, a plane of adjustable curvature, Minkowski spacetime, the torus, the Möbius strip and the Klein bottle, computed in Rust and drawn in the browser.
 
 - [Open the app](https://everistenoir.github.io/PnM/ ':ignore')
 - [Source code](https://github.com/everisteNoir/PnM)

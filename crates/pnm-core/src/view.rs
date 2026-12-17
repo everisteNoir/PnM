@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::elliptic::{PEN_DOWN, PEN_UP};
 use crate::geometry::{GeometryFamily, GeometryModel};
 use crate::hyperbolic::IDEAL_TOLERANCE;
 use crate::measure::Measurement;
@@ -231,7 +232,12 @@ impl ViewMap {
     }
     /// Whether the two models turning into one another are of the sphere.
     fn on_sphere(self) -> bool {
-        let sphere = |m| matches!(m, GeometryModel::Sphere | GeometryModel::Gnomonic);
+        let sphere = |m| {
+            matches!(
+                m,
+                GeometryModel::Sphere | GeometryModel::Gnomonic | GeometryModel::EllipticDisk
+            )
+        };
         sphere(self.from) && sphere(self.to)
     }
 
@@ -355,6 +361,41 @@ impl ViewMap {
             .collect()
     }
 
+    /// [`ViewMap::outline`] for an outline that may hold gaps and pen marks (see `elliptic`): they stay where
+    /// they are in it, and what runs along the rim, which a model may put at infinity, is kept within reach so
+    /// that a fill closes far off the picture.
+    pub fn marked_outline(self, flat: &[f64], pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
+        let (mut out, mut run) = (Vec::new(), Vec::new());
+        let mut along_rim = false;
+        let mut last = None;
+        for pair in flat.chunks(2) {
+            if pair[0].is_nan() {
+                out.extend(self.outline(&run, pixels_per_unit, tolerance_px));
+                run.clear();
+                out.extend_from_slice(pair);
+                along_rim = pair[1] == PEN_UP;
+                if pair[1] == PEN_DOWN {
+                    // The side that follows the rim begins at the last point on it.
+                    run.extend(last.iter().flat_map(|p: &Vec2| [p.x, p.y]));
+                }
+                continue;
+            }
+            let p = Vec2::new(pair[0], pair[1]);
+            last = Some(p);
+            if along_rim {
+                let mut q = self.point(p);
+                if !placed(q) || q.length() > TURNING_REACH {
+                    q = p * (TURNING_REACH / p.length());
+                }
+                out.extend([q.x, q.y]);
+            } else {
+                run.extend_from_slice(pair);
+            }
+        }
+        out.extend(self.outline(&run, pixels_per_unit, tolerance_px));
+        out
+    }
+
     fn path(self, points: &[Vec2], pixels_per_unit: f64, tolerance_px: f64) -> Vec<Vec2> {
         if self.is_plain() {
             return points.to_vec();
@@ -461,7 +502,7 @@ impl Construction {
     pub fn view_map(&self) -> ViewMap {
         if matches!(
             self.geometry.family,
-            GeometryFamily::Hyperbolic | GeometryFamily::Spherical
+            GeometryFamily::Hyperbolic | GeometryFamily::Spherical | GeometryFamily::Elliptic
         ) {
             ViewMap::between(self.geometry.model, self.geometry.model, 1.0)
         } else {
@@ -472,8 +513,8 @@ impl Construction {
     /// Chooses the model a document is drawn in. The document itself does not change.
     pub fn set_model(&mut self, model: GeometryModel) -> Result<(), GeometryError> {
         let chosen = crate::geometry::GeometryConfig {
-            family: self.geometry.family,
             model,
+            ..self.geometry
         };
         chosen.validate()?;
         self.geometry = chosen;
@@ -527,8 +568,25 @@ impl Construction {
         tolerance_px: f64,
     ) -> Vec<(ObjectId, Vec<f64>)> {
         let spherical = self.geometry.family == GeometryFamily::Spherical;
+        if self.glue().is_some() {
+            return self.glued_curves();
+        }
         if self.geometry.family == GeometryFamily::Projective {
             return self.projective_disk_curves().into_iter().collect();
+        }
+        if self.geometry.family == GeometryFamily::Curvature {
+            return self.kappa_curves(pixels_per_unit, tolerance_px);
+        }
+        if self.geometry.family == GeometryFamily::Elliptic {
+            if map.is_plain() {
+                return self.elliptic_curves(pixels_per_unit, tolerance_px);
+            }
+            let mut curves = self.elliptic_curves(pixels_per_unit * map.stretch(), tolerance_px);
+            for (_, run) in &mut curves {
+                *run = map.marked_outline(run, pixels_per_unit, tolerance_px);
+            }
+            curves.retain(|(_, run)| run.len() >= 4);
+            return curves;
         }
         if map.is_plain() {
             return if spherical {
@@ -643,8 +701,16 @@ impl Construction {
     /// Every angle as `(id, vertex, first arm, anticlockwise sweep, size)`: the first three say how it is
     /// drawn and the last what it measures, which differ in a model that does not keep angles.
     pub fn view_angles(&self, map: ViewMap) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
+        if self.geometry.family == GeometryFamily::Minkowski {
+            return self.minkowski_angles();
+        }
+        if self.glue().is_some() {
+            return self.glued_angles();
+        }
         let angles = match self.geometry.family {
             GeometryFamily::Spherical => self.spherical_angles(),
+            GeometryFamily::Elliptic => self.elliptic_angles(),
+            GeometryFamily::Curvature => self.kappa_angles(),
             _ => self.hyperbolic_angles(),
         };
         angles

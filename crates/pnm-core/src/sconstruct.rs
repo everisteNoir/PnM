@@ -75,7 +75,7 @@ fn to_plane_cut(p: Vec3) -> Vec2 {
 
 /// Image on the plane of the plane direction `t` (a tangent vector at `v`): the angle of the arrow it
 /// becomes. The map is conformal, so this is the true direction.
-fn plane_heading(v: Vec3, t: Vec3) -> Option<f64> {
+pub(crate) fn plane_heading(v: Vec3, t: Vec3) -> Option<f64> {
     let d = 1.0 + v.z;
     if d <= RELATIVE_TOLERANCE {
         return None;
@@ -93,12 +93,12 @@ fn vec(positions: &Positions, id: &ObjectId) -> Option<Vec3> {
     Some(sp(positions, id)?.vector())
 }
 
-fn unit(v: Vec3) -> Option<Vec3> {
+pub(crate) fn unit(v: Vec3) -> Option<Vec3> {
     v.normalized()
 }
 
 /// Two unit vectors `(u, v)` perpendicular to the unit vector `n` and to each other, with `u × v = n`.
-fn basis_of(n: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn basis_of(n: Vec3) -> (Vec3, Vec3) {
     let helper = if n.z.abs() < 0.9 {
         Vec3::new(0.0, 0.0, 1.0)
     } else {
@@ -109,7 +109,7 @@ fn basis_of(n: Vec3) -> (Vec3, Vec3) {
 }
 
 /// The component of `v` perpendicular to the unit vector `n`, as a unit vector.
-fn perpendicular_part(v: Vec3, n: Vec3) -> Option<Vec3> {
+pub(crate) fn perpendicular_part(v: Vec3, n: Vec3) -> Option<Vec3> {
     let rest = v.sub(n.scale(v.dot(n)));
     (rest.length() > RELATIVE_TOLERANCE)
         .then(|| unit(rest))
@@ -127,7 +127,7 @@ fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
 /// The inside of a convex spherical polygon smaller than a hemisphere, as small flat triangles lying on the
 /// sphere: a fan from the middle of the corners. Nothing for a polygon whose corners do not all lie around one
 /// middle.
-fn fill_pieces(corners: &[Vec3]) -> Vec<Vec<Vec3>> {
+pub(crate) fn fill_pieces(corners: &[Vec3]) -> Vec<Vec<Vec3>> {
     let sum = corners
         .iter()
         .fold(Vec3::new(0.0, 0.0, 0.0), |sum, c| sum.add(*c));
@@ -211,7 +211,11 @@ const MAX_SPHERICAL_OFFSET: f64 = 0.6;
 /// same angle from the arc (the sphere's version of a parallel), with a short gauge line from each end up to
 /// it. `offset` is a distance on the plane at the middle of the arc, turned into an angle by the map's scale
 /// there. `None` for equal or antipodal points, which have no single arc between them.
-fn spherical_dimension(a: Vec3, b: Vec3, offset: f64) -> Option<crate::measure::Dimension> {
+pub(crate) fn spherical_dimension(
+    a: Vec3,
+    b: Vec3,
+    offset: f64,
+) -> Option<crate::measure::Dimension> {
     use crate::measure::{adaptive_line, lower_side, Dimension};
     let normal = unit(a.cross(b))?;
     let length = angle_between(a, b);
@@ -240,7 +244,7 @@ fn spherical_dimension(a: Vec3, b: Vec3, offset: f64) -> Option<crate::measure::
     })
 }
 
-fn angle_between(a: Vec3, b: Vec3) -> f64 {
+pub(crate) fn angle_between(a: Vec3, b: Vec3) -> f64 {
     a.cross(b).length().atan2(a.dot(b))
 }
 
@@ -251,39 +255,39 @@ fn angle_between(a: Vec3, b: Vec3) -> f64 {
 /// A great circle, or an arc of one. Points are `cos t · u + sin t · (n × u)`, so `t` runs anticlockwise
 /// about the normal `n`, as seen from outside the sphere, from the base point `u`.
 #[derive(Clone, Copy)]
-struct SCurve {
-    n: Vec3,
-    u: Vec3,
+pub(crate) struct SCurve {
+    pub(crate) n: Vec3,
+    pub(crate) u: Vec3,
     /// `(start, sweep)` of an arc (a segment or a ray) with `sweep` in `(0, 2π)`; `None` for a whole circle.
-    arc: Option<(f64, f64)>,
+    pub(crate) arc: Option<(f64, f64)>,
 }
 
 impl SCurve {
-    fn whole(n: Vec3, u: Vec3) -> Self {
+    pub(crate) fn whole(n: Vec3, u: Vec3) -> Self {
         Self { n, u, arc: None }
     }
 
-    fn v(&self) -> Vec3 {
+    pub(crate) fn v(&self) -> Vec3 {
         self.n.cross(self.u)
     }
 
-    fn point_at(&self, t: f64) -> Vec3 {
+    pub(crate) fn point_at(&self, t: f64) -> Vec3 {
         self.u.scale(t.cos()).add(self.v().scale(t.sin()))
     }
 
-    fn parameter(&self, p: Vec3) -> f64 {
+    pub(crate) fn parameter(&self, p: Vec3) -> f64 {
         p.dot(self.v()).atan2(p.dot(self.u))
     }
 
     /// The range `[from, to]` of parameters the curve covers.
-    fn range(&self) -> (f64, f64) {
+    pub(crate) fn range(&self) -> (f64, f64) {
         match self.arc {
             Some((s, w)) => (s, s + w),
             None => (0.0, TAU),
         }
     }
 
-    fn contains_parameter(&self, t: f64) -> bool {
+    pub(crate) fn contains_parameter(&self, t: f64) -> bool {
         match self.arc {
             None => true,
             Some((s, w)) => {
@@ -294,7 +298,7 @@ impl SCurve {
     }
 
     /// `t` moved to the nearest parameter the curve covers.
-    fn clamp(&self, t: f64) -> f64 {
+    pub(crate) fn clamp(&self, t: f64) -> f64 {
         let Some((s, w)) = self.arc else { return t };
         let offset = (t - s).rem_euclid(TAU);
         if offset <= w {
@@ -309,15 +313,15 @@ impl SCurve {
 
 /// A circle of the sphere: the points at angular distance `rho` from `center`.
 #[derive(Clone, Copy)]
-struct SCircle {
-    center: Vec3,
-    rho: f64,
+pub(crate) struct SCircle {
+    pub(crate) center: Vec3,
+    pub(crate) rho: f64,
     /// Direction of parameter 0 (a unit vector perpendicular to the centre).
-    u: Vec3,
+    pub(crate) u: Vec3,
 }
 
 impl SCircle {
-    fn new(center: Vec3, rho: f64, towards: Option<Vec3>) -> Option<Self> {
+    pub(crate) fn new(center: Vec3, rho: f64, towards: Option<Vec3>) -> Option<Self> {
         if !(MIN_RADIUS..=PI - MIN_RADIUS).contains(&rho) || !rho.is_finite() {
             return None;
         }
@@ -327,25 +331,25 @@ impl SCircle {
         Some(Self { center, rho, u })
     }
 
-    fn v(&self) -> Vec3 {
+    pub(crate) fn v(&self) -> Vec3 {
         self.center.cross(self.u)
     }
 
-    fn point_at(&self, t: f64) -> Vec3 {
+    pub(crate) fn point_at(&self, t: f64) -> Vec3 {
         self.center
             .scale(self.rho.cos())
             .add(self.u.scale(t.cos() * self.rho.sin()))
             .add(self.v().scale(t.sin() * self.rho.sin()))
     }
 
-    fn parameter(&self, p: Vec3) -> f64 {
+    pub(crate) fn parameter(&self, p: Vec3) -> f64 {
         p.dot(self.v()).atan2(p.dot(self.u))
     }
 
     /// The circle as drawn in the plane: centre and radius of a Euclidean circle. The plane `c·x = cos ρ`
     /// becomes `(cos ρ + c_z)|z|² - 2 (c_x X + c_y Y) + (cos ρ - c_z) = 0`. A circle through the south
     /// pole is a line there; it is drawn as a very large circle instead.
-    fn image(&self) -> Option<(Vec2, f64)> {
+    pub(crate) fn image(&self) -> Option<(Vec2, f64)> {
         let c = self.center;
         let mut a = self.rho.cos() + c.z;
         if a.abs() < 1.0e-9 {
@@ -359,7 +363,7 @@ impl SCircle {
 }
 
 /// A great circle through two points, oriented from `a` towards `b`.
-fn through(a: Vec3, b: Vec3) -> Option<SCurve> {
+pub(crate) fn through(a: Vec3, b: Vec3) -> Option<SCurve> {
     let normal = a.cross(b);
     if normal.length() <= RELATIVE_TOLERANCE {
         return None;
@@ -484,7 +488,7 @@ fn scircle(index: &Index, id: ObjectId, positions: &Positions) -> Option<SCircle
 
 /// A line, segment, ray, … or a circle of a spherical document.
 #[derive(Clone, Copy)]
-enum Shape {
+pub(crate) enum Shape {
     Curve(SCurve),
     Circle(SCircle),
 }
@@ -497,7 +501,7 @@ fn shape(index: &Index, id: ObjectId, positions: &Positions) -> Option<Shape> {
 
 /// The `which`-th point where two shapes meet. Two great circles meet in two opposite points; a great
 /// circle and a circle, or two circles, in up to two; arcs and rays keep only the points they contain.
-fn meet(first: Shape, second: Shape, which: u8) -> Option<Vec3> {
+pub(crate) fn meet(first: Shape, second: Shape, which: u8) -> Option<Vec3> {
     let sign = if which == 0 { 1.0 } else { -1.0 };
     let p = match (first, second) {
         (Shape::Curve(a), Shape::Curve(b)) => unit(a.n.cross(b.n))?.scale(sign),
@@ -521,7 +525,7 @@ fn meet(first: Shape, second: Shape, which: u8) -> Option<Vec3> {
             let alpha = (a.rho.cos() - g * b.rho.cos()) / denominator;
             let beta = (b.rho.cos() - g * a.rho.cos()) / denominator;
             let base = a.center.scale(alpha).add(b.center.scale(beta));
-            let gamma2 = (1.0 - base.dot(base)) / denominator;
+            let gamma2 = 1.0 - base.dot(base);
             if gamma2 < -RELATIVE_TOLERANCE {
                 return None;
             }
@@ -545,7 +549,7 @@ fn on_curve(index: &Index, curve: ObjectId, positions: &Positions, parameter: f6
 }
 
 /// Rotation of `p` about the unit axis by `radians`, anticlockwise as seen from the tip of the axis.
-fn rotated(p: Vec3, axis: Vec3, radians: f64) -> Vec3 {
+pub(crate) fn rotated(p: Vec3, axis: Vec3, radians: f64) -> Vec3 {
     let (sin, cos) = radians.sin_cos();
     p.scale(cos)
         .add(axis.cross(p).scale(sin))
@@ -618,7 +622,7 @@ fn sarc(kind: &ObjectKind, positions: &Positions) -> Option<SArc> {
 
 /// Appends the points of `f` over `[t0, t1]` as `x, y` pairs, both ends included, so that the polyline
 /// stays within `tolerance_px` of the curve on a screen of `pixels_per_unit` pixels per plane unit.
-fn tessellate(
+pub(crate) fn tessellate(
     f: &dyn Fn(f64) -> Vec2,
     t0: f64,
     t1: f64,
@@ -772,7 +776,12 @@ impl Construction {
     /// Whether the document is in a geometry whose objects are computed by a family module rather
     /// than by the Euclidean code.
     pub(crate) fn is_curved(&self) -> bool {
-        self.is_spherical() || self.is_hyperbolic() || self.is_projective()
+        self.is_spherical()
+            || self.is_elliptic()
+            || self.is_hyperbolic()
+            || self.is_projective()
+            || self.is_kappa()
+            || self.glue().is_some()
     }
 
     /// An empty spherical document: the unit sphere, shown by its stereographic image.
@@ -1239,6 +1248,15 @@ impl Construction {
         if self.is_projective() {
             return None;
         }
+        if self.glue().is_some() {
+            return self.glued_parameter_range(id);
+        }
+        if self.is_elliptic() {
+            return self.elliptic_parameter_range(id);
+        }
+        if self.is_kappa() {
+            return self.kappa_parameter_range(id);
+        }
         if !self.is_spherical() {
             return self.hyperbolic_parameter_range(id);
         }
@@ -1252,8 +1270,14 @@ impl Construction {
 
     /// The checks below are the same question in either curved geometry.
     pub(crate) fn curved_curve_defined(&self, id: ObjectId) -> bool {
-        if self.is_projective() {
+        if self.glue().is_some() {
+            self.glued_curve_defined(id)
+        } else if self.is_projective() {
             self.projective_curve_defined(id)
+        } else if self.is_elliptic() {
+            self.elliptic_curve_defined(id)
+        } else if self.is_kappa() {
+            self.kappa_curve_defined(id)
         } else if self.is_spherical() {
             self.spherical_curve_defined(id)
         } else {
@@ -1262,8 +1286,14 @@ impl Construction {
     }
 
     pub(crate) fn curved_object_defined(&self, id: ObjectId) -> bool {
-        if self.is_projective() {
+        if self.glue().is_some() {
+            self.glued_object_defined(id)
+        } else if self.is_projective() {
             self.projective_object_defined(id)
+        } else if self.is_elliptic() {
+            self.elliptic_object_defined(id)
+        } else if self.is_kappa() {
+            self.kappa_object_defined(id)
         } else if self.is_spherical() {
             self.spherical_object_defined(id)
         } else {
@@ -1272,8 +1302,14 @@ impl Construction {
     }
 
     pub(crate) fn curved_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
-        if self.is_projective() {
+        if self.glue().is_some() {
+            self.glued_project(curve, near)
+        } else if self.is_projective() {
             self.projective_project(curve, near)
+        } else if self.is_elliptic() {
+            self.elliptic_project(curve, near)
+        } else if self.is_kappa() {
+            self.kappa_project(curve, near)
         } else if self.is_spherical() {
             self.spherical_project(curve, near)
         } else {
@@ -1582,7 +1618,9 @@ impl Construction {
 
     /// Adds the pole of a great circle (the point at its positive normal).
     pub fn add_pole(&mut self, of: ObjectId) -> Result<ObjectId, GeometryError> {
-        self.require_spherical("the pole of a line")?;
+        if !self.is_elliptic() {
+            self.require_spherical("the pole of a line")?;
+        }
         if !self
             .get(of)
             .ok_or(GeometryError::UnknownObject(of))?
@@ -1591,7 +1629,7 @@ impl Construction {
         {
             return Err(GeometryError::ExpectedStraight(of));
         }
-        if !self.spherical_curve_defined(of) {
+        if !self.curved_curve_defined(of) {
             return Err(GeometryError::DegenerateDefinition);
         }
         self.push_derived_point(ObjectKind::Pole { of })
@@ -1599,7 +1637,9 @@ impl Construction {
 
     /// Adds the polar of a point: the great circle whose pole it is.
     pub fn add_polar(&mut self, of: ObjectId) -> Result<ObjectId, GeometryError> {
-        self.require_spherical("the polar of a point")?;
+        if !self.is_elliptic() {
+            self.require_spherical("the polar of a point")?;
+        }
         self.defined_point(of)?;
         self.push_object(ObjectKind::Polar { of })
     }
@@ -2193,5 +2233,23 @@ mod tests {
         assert!(done.positions()[&a].length() < 1e-9);
         c.recentre_sphere(a).unwrap();
         assert_eq!(c, done);
+    }
+
+    #[test]
+    fn two_circles_meet_on_both_of_them() {
+        let mut c = Construction::new_spherical();
+        let a = c.add_point(Vec2::new(-0.6, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.6, 0.1)).unwrap();
+        let one = c.add_circle_radius(a, 1.4).unwrap();
+        let two = c.add_circle_radius(b, 1.2).unwrap();
+        for index in 0..2 {
+            let x = c.add_intersection(one, two, index).unwrap();
+            for (centre, radius) in [(a, 1.4), (b, 1.2)] {
+                let d = c
+                    .add_measure(crate::measure::Quantity::Distance, vec![centre, x])
+                    .unwrap();
+                assert!((value(&c, d) - radius).abs() < 1e-9, "meeting {index}");
+            }
+        }
     }
 }

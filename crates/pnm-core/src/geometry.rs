@@ -21,6 +21,18 @@ pub enum GeometryFamily {
     Hyperbolic,
     Spherical,
     Projective,
+    /// The sphere with opposite points counted as one (see `elliptic`).
+    Elliptic,
+    /// A plane whose constant curvature is chosen (see `kappa`).
+    Curvature,
+    /// Spacetime with one space and one time dimension.
+    Minkowski,
+    /// A rectangle with its opposite edges glued (see `quotient`).
+    Torus,
+    /// A strip whose ends are glued after a half turn.
+    Mobius,
+    /// A rectangle glued like a torus one way and like a Möbius strip the other.
+    KleinBottle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -39,29 +51,42 @@ pub enum GeometryModel {
     /// drawing of the same document.
     Gnomonic,
     ProjectiveHomogeneous,
+    /// The plane of chosen curvature, drawn conformally.
+    CurvaturePlane,
+    MinkowskiPlane,
+    FlatTorus,
+    MobiusStrip,
+    FlatKleinBottle,
+    /// The elliptic plane as the closed unit disk whose opposite rim points are one point, seen conformally.
+    EllipticDisk,
     /// The projective plane as the unit disk with opposite boundary points the same point: the upper hemisphere
     /// seen by stereographic projection (see `pconstruct`). The same document as the affine chart, drawn
     /// differently.
     ProjectiveDisk,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryConfig {
     #[serde(default)]
     pub family: GeometryFamily,
     #[serde(default)]
     pub model: GeometryModel,
+    /// The chosen curvature of the `curvature` family, in `[-1, 1]`; no other family has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curvature: Option<f64>,
 }
 
 impl GeometryFamily {
     /// Gaussian curvature of the constant-curvature families; `None` for projective geometry.
     pub fn curvature(self) -> Option<f64> {
         match self {
-            Self::Euclidean => Some(0.0),
+            Self::Euclidean | Self::Minkowski | Self::Torus | Self::Mobius | Self::KleinBottle => {
+                Some(0.0)
+            }
             Self::Hyperbolic => Some(-1.0),
-            Self::Spherical => Some(1.0),
-            Self::Projective => None,
+            Self::Spherical | Self::Elliptic => Some(1.0),
+            Self::Projective | Self::Curvature => None,
         }
     }
 
@@ -77,6 +102,12 @@ impl GeometryFamily {
             Self::Hyperbolic => GeometryModel::PoincareDisk,
             Self::Spherical => GeometryModel::Sphere,
             Self::Projective => GeometryModel::ProjectiveHomogeneous,
+            Self::Elliptic => GeometryModel::EllipticDisk,
+            Self::Curvature => GeometryModel::CurvaturePlane,
+            Self::Minkowski => GeometryModel::MinkowskiPlane,
+            Self::Torus => GeometryModel::FlatTorus,
+            Self::Mobius => GeometryModel::MobiusStrip,
+            Self::KleinBottle => GeometryModel::FlatKleinBottle,
         }
     }
 }
@@ -86,6 +117,7 @@ impl GeometryConfig {
         Self {
             family,
             model: family.default_model(),
+            curvature: (family == GeometryFamily::Curvature).then_some(0.0),
         }
     }
 
@@ -100,8 +132,20 @@ impl GeometryConfig {
             (GeometryFamily::Projective, GeometryModel::ProjectiveDisk)
                 | (GeometryFamily::Hyperbolic, GeometryModel::KleinDisk)
                 | (GeometryFamily::Hyperbolic, GeometryModel::UpperHalfPlane)
-                | (GeometryFamily::Spherical, GeometryModel::Gnomonic)
+                | (
+                    GeometryFamily::Spherical | GeometryFamily::Elliptic,
+                    GeometryModel::Gnomonic
+                )
         );
+        let curvature = match self.curvature {
+            Some(k) => self.family == GeometryFamily::Curvature && (-1.0..=1.0).contains(&k),
+            None => self.family != GeometryFamily::Curvature,
+        };
+        if !curvature {
+            return Err(GeometryError::InvalidProject(
+                "only a plane of chosen curvature has one, between -1 and 1".into(),
+            ));
+        }
         if self.model == self.family.default_model() || other_view {
             Ok(())
         } else {
@@ -146,6 +190,7 @@ mod tests {
         let bad = GeometryConfig {
             family: GeometryFamily::Projective,
             model: GeometryModel::PoincareDisk,
+            curvature: None,
         };
         assert!(bad.validate().is_err());
     }
@@ -155,6 +200,7 @@ mod tests {
         let disk = |family| GeometryConfig {
             family,
             model: GeometryModel::ProjectiveDisk,
+            curvature: None,
         };
         assert!(disk(GeometryFamily::Projective).validate().is_ok());
         assert!(disk(GeometryFamily::Spherical).validate().is_err());

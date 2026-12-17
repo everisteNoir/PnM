@@ -203,6 +203,51 @@ impl PnmEngine {
         })
     }
 
+    /// On a glued surface: the meeting of two curves nearest to `(x, y)`.
+    pub fn add_intersection_near(
+        &mut self,
+        first: u32,
+        second: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<u32, JsValue> {
+        self.create(|c| {
+            c.add_intersection_near(
+                pnm_core::ObjectId(first),
+                pnm_core::ObjectId(second),
+                pnm_core::Vec2::new(x, y),
+            )
+        })
+    }
+
+    /// The rectangle of a glued surface, `[width, height, twisted, strip]`.
+    pub fn glued_domain(&self) -> Vec<f64> {
+        self.construction.glued_domain()
+    }
+
+    /// The point of a glued surface at `(x, y)` of the plane; empty beyond the edge of the strip.
+    pub fn glued_wrap(&self, x: f64, y: f64) -> Vec<f64> {
+        self.construction
+            .glued_wrap(pnm_core::Vec2::new(x, y))
+            .map_or_else(Vec::new, |p| vec![p.x, p.y])
+    }
+
+    /// The copy of `(bx, by)` nearest to `(ax, ay)`, so that a preview goes the short way.
+    pub fn glued_nearest(&self, ax: f64, ay: f64, bx: f64, by: f64) -> Vec<f64> {
+        self.construction
+            .glued_nearest(pnm_core::Vec2::new(ax, ay), pnm_core::Vec2::new(bx, by))
+            .map_or_else(|| vec![bx, by], |p| vec![p.x, p.y])
+    }
+
+    /// The rubber band of a two-point tool on a glued surface.
+    pub fn glued_preview(&self, kind: &str, ax: f64, ay: f64, bx: f64, by: f64) -> Vec<f64> {
+        self.construction.glued_preview(
+            kind,
+            pnm_core::Vec2::new(ax, ay),
+            pnm_core::Vec2::new(bx, by),
+        )
+    }
+
     /// Positions of all currently defined points (free and derived) as a flat
     /// `[id, x, y, id, x, y, ...]` array, ordered by ID. Undefined derived
     /// points are omitted.
@@ -220,13 +265,24 @@ impl PnmEngine {
     }
 
     /// Replaces the document with an empty one in the named geometry:
-    /// `"euclidean"`, `"hyperbolic"` (the Poincaré disk, curvature -1), `"spherical"` (the unit sphere, curvature +1,
-    /// drawn by stereographic projection) or `"projective"` (the real projective plane in an affine chart).
+    /// `"euclidean"`, `"curvature"` (a plane whose curvature is then chosen, flat to begin with),
+    /// `"minkowski"` (spacetime with one space and one time dimension),
+    /// `"hyperbolic"` (the Poincaré disk, curvature -1), `"spherical"` (the unit sphere, curvature +1,
+    /// drawn by stereographic projection), `"elliptic"` (that sphere with opposite points counted as one) or
+    /// `"projective"` (the real projective plane in an affine chart).
     pub fn new_document(&mut self, family: &str) -> Result<(), JsValue> {
         let fresh = match family {
             "euclidean" => Construction::new(),
             "hyperbolic" => Construction::new_hyperbolic(),
             "spherical" => Construction::new_spherical(),
+            "elliptic" => Construction::new_elliptic(),
+            "minkowski" => Construction::new_minkowski(),
+            "torus" => Construction::new_glued(GeometryFamily::Torus).map_err(js_error)?,
+            "mobius" => Construction::new_glued(GeometryFamily::Mobius).map_err(js_error)?,
+            "klein_bottle" => {
+                Construction::new_glued(GeometryFamily::KleinBottle).map_err(js_error)?
+            }
+            "curvature" => Construction::new_curvature(0.0).map_err(js_error)?,
             "projective" => {
                 // The disk is the model the plane is shown in; the affine chart is the other view.
                 let mut fresh = Construction::new_projective();
@@ -244,6 +300,73 @@ impl PnmEngine {
         self.solid_undo.clear();
         self.solid_redo.clear();
         Ok(())
+    }
+
+    /// The light line through a point: rising to the right (`index` 0) or to the left (1).
+    pub fn add_null_line(&mut self, through: u32, index: u8) -> Result<u32, JsValue> {
+        self.create(|c| c.add_null_line(oid(through), index))
+    }
+
+    /// `point` boosted about `center` by `rapidity`.
+    pub fn add_boost(&mut self, point: u32, center: u32, rapidity: f64) -> Result<u32, JsValue> {
+        self.create(|c| c.add_boost(oid(point), oid(center), rapidity))
+    }
+
+    /// The hyperbola a circle of spacetime would be, flat `[x0, y0, ...]` with a NaN point between its two
+    /// branches; empty when the second point is on the light cone of the first.
+    pub fn minkowski_circle_preview(&self, cx: f64, cy: f64, x: f64, y: f64) -> Vec<f64> {
+        self.construction
+            .minkowski_circle_preview(Vec2::new(cx, cy), Vec2::new(x, y))
+            .into_iter()
+            .flat_map(|p| [p.x, p.y])
+            .collect()
+    }
+
+    /// Bends the plane of a document of chosen curvature; one drag of the slider is one undo step.
+    pub fn set_curvature(&mut self, curvature: f64) -> Result<(), JsValue> {
+        self.history
+            .set_curvature(&mut self.construction, curvature)
+            .map_err(js_error)
+    }
+
+    /// Takes the construction to another glued surface (`"torus"`, `"mobius"` or `"klein_bottle"`); one undo step.
+    pub fn set_glued(&mut self, surface: &str) -> Result<(), JsValue> {
+        let family = match surface {
+            "torus" => GeometryFamily::Torus,
+            "mobius" => GeometryFamily::Mobius,
+            "klein_bottle" => GeometryFamily::KleinBottle,
+            _ => return Err(JsValue::from_str("unknown surface")),
+        };
+        self.history
+            .set_surface(&mut self.construction, family)
+            .map_err(js_error)
+    }
+
+    /// Takes a hyperbolic or spherical document to the plane of chosen curvature (see
+    /// `Construction::into_curvature`). The undo history starts again.
+    pub fn carry_to_curvature(&mut self) -> Result<(), JsValue> {
+        self.construction = self.construction.into_curvature().map_err(js_error)?;
+        self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
+        Ok(())
+    }
+
+    /// The radius of the boundary (negative curvature) or of the equator (positive); `undefined` when flat
+    /// or when the curvature is not chosen.
+    pub fn curvature_rim(&self) -> Option<f64> {
+        self.construction.curvature_rim()
+    }
+
+    /// The bent grid of a plane of chosen curvature out to `extent` from the origin, flat:
+    /// `[count, x0, y0, ..., count, ...]`.
+    pub fn curvature_grid(&self, extent: f64, pixels_per_unit: f64) -> Vec<f64> {
+        let mut out = Vec::new();
+        for run in self.construction.kappa_grid(extent, pixels_per_unit) {
+            out.push((run.len() / 2) as f64);
+            out.extend(run);
+        }
+        out
     }
 
     /// Lines, segments and polygon outlines of a hyperbolic or spherical document as polylines, flat:
@@ -291,6 +414,18 @@ impl PnmEngine {
         if self.construction.geometry.family == GeometryFamily::Projective {
             return Construction::projective_disk_preview(a, b);
         }
+        if self.construction.geometry.family == GeometryFamily::Curvature {
+            return self
+                .construction
+                .kappa_preview(a, b, kind, pixels_per_unit, tolerance_px);
+        }
+        if self.construction.geometry.family == GeometryFamily::Elliptic {
+            let segment = kind == "segment";
+            let outline =
+                Construction::elliptic_preview(a, b, segment, pixels_per_unit, tolerance_px);
+            let view = self.view();
+            return view.marked_outline(&outline, pixels_per_unit, tolerance_px);
+        }
         let outline = if self.construction.geometry.family == GeometryFamily::Spherical {
             Construction::spherical_preview(a, b, kind, pixels_per_unit, tolerance_px)
         } else if kind == "ray" {
@@ -309,6 +444,17 @@ impl PnmEngine {
             return Vec::new();
         };
         let (a, b) = (self.pointed(x0, y0), self.pointed(x1, y1));
+        if self.construction.geometry.family == GeometryFamily::Curvature {
+            return self
+                .construction
+                .kappa_circle_preview(a, b, pixels_per_unit, 0.25);
+        }
+        if self.construction.geometry.family == GeometryFamily::Elliptic {
+            // A circle that reaches over the rim comes in from the other side, so it is always a polyline.
+            let outline = Construction::elliptic_circle_preview(a, b, pixels_per_unit, 0.25);
+            let view = self.view();
+            return view.marked_outline(&outline, pixels_per_unit, 0.25);
+        }
         let preview = if self.construction.geometry.family == GeometryFamily::Spherical {
             Construction::spherical_circle_preview(a, b)
         } else {
@@ -718,9 +864,14 @@ impl PnmEngine {
     /// (those carry an `id`).
     pub fn space_json(&self) -> Result<String, JsValue> {
         if let Some(lift) = self.lift() {
-            // The plane on a surface: only the construction drawn on it, not the solids of the space.
+            // The plane on a surface, with the space fading while the ball comes or goes.
             let mut space = pnm_core::space::Space::default();
             space.items = self.construction.hyperbolic_surface_items(lift);
+            return serde_json::to_string(&space).map_err(js_error);
+        }
+        if !self.construction.glued_domain().is_empty() {
+            let mut space = pnm_core::space::Space::default();
+            space.items = self.construction.glued_surface_items();
             return serde_json::to_string(&space).map_err(js_error);
         }
         let mut space = self.construction.space.clone();
@@ -733,6 +884,9 @@ impl PnmEngine {
         if self.construction.geometry.family == GeometryFamily::Spherical {
             // A spherical document is shown as a globe: the sphere's graticule with the figure on it.
             space.items.extend(self.construction.spherical_items());
+        } else if self.construction.geometry.family == GeometryFamily::Elliptic {
+            // An elliptic one as a hemisphere whose rim is glued to itself.
+            space.items.extend(self.construction.elliptic_items());
         } else if self.construction.geometry.family == GeometryFamily::Projective {
             // A projective one as the sphere model: points are pairs of opposite points, lines great circles.
             space.items.extend(self.construction.projective_items());
@@ -743,7 +897,9 @@ impl PnmEngine {
     /// The plane position `[x, y]` of the globe point in direction `(x, y, z)`, or an empty array when
     /// there is none (the south pole). A click on the globe is turned into a plane click with it.
     pub fn globe_to_plane(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
-        let found = if self.construction.geometry.family == GeometryFamily::Projective {
+        let found = if self.construction.geometry.family == GeometryFamily::Elliptic {
+            Construction::elliptic_click_to_plane(x, y, z)
+        } else if self.construction.geometry.family == GeometryFamily::Projective {
             self.construction.sphere_click_to_plane(x, y, z)
         } else {
             Construction::globe_direction_to_plane(x, y, z)
@@ -752,12 +908,13 @@ impl PnmEngine {
     }
 
     /// Shows the 3D view of a hyperbolic document `fraction` of the way from the surface `from` to `to`
-    /// (`"ball"`, `"hemisphere"` or `"hyperboloid"`); arriving at the ball shows the space again.
+    /// (`"ball"`, `"hemisphere"`, `"hyperboloid"` or `"pseudosphere"`); arriving at the ball shows the space again.
     pub fn set_surface(&mut self, from: &str, to: &str, fraction: f64) -> Result<(), JsValue> {
         let named = |name: &str| match name {
             "ball" => Ok(pnm_core::Surface::Disk),
             "hemisphere" => Ok(pnm_core::Surface::Hemisphere),
             "hyperboloid" => Ok(pnm_core::Surface::Hyperboloid),
+            "pseudosphere" => Ok(pnm_core::Surface::Pseudosphere),
             other => Err(JsValue::from_str(&format!("{other} is not a surface"))),
         };
         let lift = pnm_core::Lift::between(named(from)?, named(to)?, fraction);
@@ -766,15 +923,37 @@ impl PnmEngine {
     }
 
     /// The disk position `[x, y]` under the ray from `(ox, oy, oz)` along `(dx, dy, dz)` on the surface
-    /// shown, for a click on it; empty when the ray misses.
-    pub fn surface_to_plane(&self, ray: &[f64]) -> Vec<f64> {
+    /// shown, for a click on it; empty when the ray misses. Where one spot shows several places of the
+    /// plane, `near` (`[x, y]`, or empty) picks the closest to it.
+    pub fn surface_to_plane(&self, ray: &[f64], near: &[f64]) -> Vec<f64> {
+        if let ([ox, oy, oz, dx, dy, dz], false) =
+            (ray, self.construction.glued_domain().is_empty())
+        {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            return self
+                .construction
+                .glued_under(origin, direction)
+                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
         let ([ox, oy, oz, dx, dy, dz], Some(lift)) = (ray, self.lift()) else {
             return Vec::new();
         };
         let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
         let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
-        lift.under(origin, direction)
+        let near = match near {
+            [x, y] => Some(pnm_core::Vec2::new(*x, *y)),
+            _ => None,
+        };
+        lift.under(origin, direction, near)
             .map_or_else(Vec::new, |p| vec![p.x, p.y])
+    }
+
+    /// The heights `[from, to]` between which the surface shown fades out; empty when all of it is there.
+    pub fn surface_fade(&self) -> Vec<f64> {
+        self.lift()
+            .and_then(pnm_core::Lift::fade)
+            .map_or_else(Vec::new, |(from, to)| vec![from, to])
     }
 
     /// How many points the surface shown does not reach.
@@ -793,6 +972,7 @@ impl PnmEngine {
             + match self.construction.geometry.family {
                 GeometryFamily::Spherical => self.construction.spherical_items().len(),
                 GeometryFamily::Projective => self.construction.projective_items().len(),
+                GeometryFamily::Elliptic => self.construction.elliptic_items().len(),
                 _ => 0,
             }
     }
@@ -1209,12 +1389,12 @@ impl PnmEngine {
     }
 
     /// The construction as GeoGebra's `geogebra.xml`, with the list of what could not be written. GeoGebra has no
-    /// hyperbolic, spherical or projective plane, so a document of those would be written as a Euclidean one and mean
+    /// hyperbolic, spherical, elliptic or projective plane, so a document of those would be written as a Euclidean one and mean
     /// something else: it is refused.
     pub fn export_geogebra(&self) -> Result<String, JsValue> {
         if self.construction.geometry.family != GeometryFamily::Euclidean {
             return Err(JsValue::from_str(
-                "GeoGebra has no hyperbolic, spherical or projective geometry: save as .pnm.json",
+                "GeoGebra has no geometry other than the Euclidean plane: save as .pnm.json",
             ));
         }
         let out = pnm_import::ggb_export::export_geogebra(&self.construction);

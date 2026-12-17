@@ -6,6 +6,7 @@
 //! applying the inverse. Memory therefore grows with the size of the *edits*,
 //! not with the size of the document.
 
+use crate::geometry::{GeometryConfig, GeometryFamily};
 use crate::{Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use std::collections::BTreeSet;
 
@@ -48,6 +49,16 @@ enum Operation {
         id: ObjectId,
         from: Vec2,
         to: Vec2,
+    },
+    /// The plane bent from one curvature to another.
+    Curvature {
+        from: f64,
+        to: f64,
+    },
+    /// The construction taken from one glued surface to another.
+    Surface {
+        from: GeometryFamily,
+        to: GeometryFamily,
     },
 }
 
@@ -345,6 +356,8 @@ impl History {
                 }
             }
             Operation::Move { id, from, .. } => set_position(construction, *id, *from),
+            Operation::Curvature { from, .. } => construction.geometry.curvature = Some(*from),
+            Operation::Surface { from, .. } => construction.geometry = GeometryConfig::new(*from),
         }
         self.redo.push(operation);
         true
@@ -390,9 +403,51 @@ impl History {
                 }
             }
             Operation::Move { id, to, .. } => set_position(construction, *id, *to),
+            Operation::Curvature { to, .. } => construction.geometry.curvature = Some(*to),
+            Operation::Surface { to, .. } => construction.geometry = GeometryConfig::new(*to),
         }
         self.undo.push(operation);
         true
+    }
+
+    /// Bends a plane of chosen curvature. Consecutive changes (one drag of the slider) are one undo step.
+    pub fn set_curvature(
+        &mut self,
+        construction: &mut Construction,
+        k: f64,
+    ) -> Result<(), GeometryError> {
+        let from = construction
+            .curvature()
+            .ok_or(GeometryError::InvalidProject(
+                "this geometry has a fixed curvature".into(),
+            ))?;
+        construction.set_curvature(k)?;
+        if self.gesture_open {
+            if let Some(Operation::Curvature { to, .. }) = self.undo.last_mut() {
+                *to = k;
+                self.redo.clear();
+                return Ok(());
+            }
+        }
+        if from != k {
+            self.push(Operation::Curvature { from, to: k });
+            self.gesture_open = true;
+        }
+        Ok(())
+    }
+
+    /// Takes a construction from one glued surface to another, as one step.
+    pub fn set_surface(
+        &mut self,
+        construction: &mut Construction,
+        family: GeometryFamily,
+    ) -> Result<(), GeometryError> {
+        let from = construction.geometry.family;
+        construction.set_surface(family)?;
+        if from != family {
+            self.push(Operation::Surface { from, to: family });
+        }
+        Ok(())
     }
 
     fn push(&mut self, operation: Operation) {

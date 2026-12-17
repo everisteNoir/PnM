@@ -6,7 +6,7 @@
  * `curvature` entry of a family and the engine change; the picker already reads `K` from the
  * document (`geometry.curvature`) and falls back to the family's own value.
  */
-export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'projective';
+export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'curvature' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle';
 
 export type CurvatureRule =
   | { kind: 'fixed'; k: number }
@@ -29,10 +29,119 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'euclidean', name: 'Euclidean', model: 'Flat plane', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M4 8h16M4 16h16M8 4v16M16 4v16" />' },
   { id: 'hyperbolic', name: 'Hyperbolic', model: 'Poincaré disk', curvature: { kind: 'fixed', k: -1 }, available: true, icon: '<circle cx="12" cy="12" r="8.5" /><path d="M5.5 8.5c3 2.5 3 4.5 0 7M18.5 8.5c-3 2.5-3 4.5 0 7M3.5 12h17" />' },
   { id: 'spherical', name: 'Spherical', model: 'Stereographic sphere', curvature: { kind: 'fixed', k: 1 }, available: true, icon: '<circle cx="12" cy="12" r="8.5" /><ellipse cx="12" cy="12" rx="8.5" ry="3.2" /><path d="M12 3.5v17" />' },
+  { id: 'elliptic', name: 'Elliptic', model: 'Sphere, opposite points one', curvature: { kind: 'fixed', k: 1 }, available: true, icon: '<path d="M3.5 15.5a8.5 8.5 0 0 1 17 0" /><ellipse cx="12" cy="15.5" rx="8.5" ry="3.2" /><circle cx="3.5" cy="15.5" r="1.4" /><circle cx="20.5" cy="15.5" r="1.4" />' },
+  { id: 'curvature', name: 'Curved plane', model: 'Slide K from −1 to +1', curvature: { kind: 'scalable', k: 0 }, available: true, icon: '<path d="M3 7c5 3 13 3 18 0M3 12h18M3 17c5-3 13-3 18 0" />' },
+  { id: 'minkowski', name: 'Minkowski', model: 'Spacetime, 1 + 1', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M4 4l16 16M20 4 4 20M12 3v18M3 12h18" />' },
+  { id: 'torus', name: 'Torus', model: 'Flat, opposite sides glued', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<ellipse cx="12" cy="12" rx="9" ry="6" /><path d="M8 11.5c2 2 6 2 8 0M9.3 12.4c1.5-1.4 3.9-1.4 5.4 0" />' },
+  { id: 'mobius', name: 'Möbius strip', model: 'Flat, one side only', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M3 9c4-4 8 6 12 6s6-2 6-3-2-3-6-3-8 10-12 6c-1.3-1.3-1.3-4.7 0-6Z" />' },
+  { id: 'klein_bottle', name: 'Klein bottle', model: 'Flat, no inside', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<rect x="4" y="6" width="16" height="12" /><path d="M10.5 4.5 13 6l-2.5 1.5M10.5 16.5 13 18l-2.5 1.5M2.5 13 4 10.5 5.5 13M18.5 11 20 13.5 21.5 11" />' },
   { id: 'projective', name: 'Projective', model: 'Incidence geometry', curvature: { kind: 'none' }, available: true, icon: '<path d="M3 20 12 4l9 16M7.5 12h9M3 20h18" />' },
 ];
 
 export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.find((g) => g.id === id) ?? GEOMETRIES[0];
+
+/** The three glued surfaces are much alike: the menu has one entry for them, and a button on the bar turns one into another. */
+const GLUED: GeometryId[] = ['torus', 'mobius', 'klein_bottle'];
+export const MENU: GeometryInfo[] = GEOMETRIES
+  .filter((g) => g.id !== 'mobius' && g.id !== 'klein_bottle')
+  .map((g) => (g.id === 'torus' ? { ...g, name: 'Glued surfaces', model: 'Torus, Möbius strip, Klein bottle' } : g));
+/** The surface after this one; in the 3D view only those that can be shown there. */
+export const nextGlued = (id: string, inSpace: boolean): GeometryInfo => {
+  const round = inSpace ? GLUED.filter((s) => s !== 'klein_bottle') : GLUED;
+  return geometryOf(round[(round.indexOf(id as GeometryId) + 1) % round.length]);
+};
+
+/** How a geometry is shown, so that the app asks here instead of naming geometries. */
+export interface Traits {
+  /** Whether the engine draws straight things as polylines in the flat view: a curved space, or a disk standing for one. */
+  curved: (model: string) => boolean;
+  /** The grid of the flat view: the square one, the sphere's latitudes and longitudes, the one that bends with
+   * the chosen curvature, or none. */
+  grid: 'square' | 'latitude' | 'bent' | null;
+  /** Whether there is a 3D view. */
+  space?: false;
+  /** Whether the surface is a rectangle with sides glued, shown with its copies round it. */
+  glued?: true;
+  /** Whether the 3D view lays the figure on the surface itself (the torus and the strip). */
+  sheet?: true;
+  /** Whether the flat view has x and y axes. */
+  axes: boolean;
+  /** Whether the 3D view puts the figure on a sphere instead of being a room of solids. */
+  globe: boolean;
+  /** What the unit circle of the flat view means for a placed point, in the models where it is a limit. */
+  edge: (model: string) => 'ideal' | 'horizon' | 'rim' | null;
+  /** How far a duplicate is shifted in the document's own units; `null` is a fixed number of pixels. */
+  step: number | null;
+  /** Said on choosing the geometry. */
+  welcome: string;
+  /** Said on bringing the whole figure into view, for a curved model. */
+  framed: (model: string) => string;
+  /** Said on opening the 3D view of a globe. */
+  inSpace: string;
+}
+
+export const TRAITS: Record<GeometryId, Traits> = {
+  euclidean: {
+    curved: () => false, grid: 'square', axes: true, globe: false, edge: () => null, step: null,
+    welcome: 'Euclidean geometry (K = 0)', framed: () => '', inSpace: '',
+  },
+  hyperbolic: {
+    curved: () => true, grid: null, axes: false, globe: false, edge: () => 'ideal', step: 0.08,
+    welcome: 'Hyperbolic geometry (K = −1) in the Poincaré disk — lines are geodesics',
+    framed: (model) => (model === 'upper_half_plane' ? 'The half plane above its boundary' : 'The whole disk'),
+    inSpace: '',
+  },
+  spherical: {
+    curved: () => true, grid: 'latitude', axes: false, globe: true, edge: () => null, step: 0.12,
+    welcome: 'Spherical geometry (K = +1) by stereographic projection — lines are great circles, the unit circle is the equator',
+    framed: (model) => (model === 'gnomonic' ? 'The middle of the northern hemisphere' : 'The northern hemisphere'),
+    inSpace: 'The globe · drag to orbit · scroll to zoom · pick a tool to build on it, or drag a point',
+  },
+  elliptic: {
+    curved: () => true, grid: null, axes: false, globe: true, edge: (model) => (model === 'elliptic_disk' ? 'rim' : null), step: 0.12,
+    welcome: 'Elliptic geometry (K = +1) — the sphere with opposite points counted as one: two points lie on one line, and what leaves over the rim comes back on the other side',
+    framed: (model) => (model === 'gnomonic' ? 'The middle of the elliptic plane, seen from the centre of the sphere' : 'The whole elliptic plane'),
+    inSpace: 'The hemisphere · its rim is glued to itself, opposite points are one · drag to orbit · pick a tool to build on it, or drag a point',
+  },
+  curvature: {
+    curved: () => true, grid: 'bent', axes: true, globe: false, space: false, edge: () => null, step: 0.2,
+    welcome: 'A plane of adjustable curvature — slide K: −1 is hyperbolic, 0 is flat, +1 is spherical, and everything built follows',
+    framed: () => 'The plane around the origin',
+    inSpace: '',
+  },
+  minkowski: {
+    curved: () => false, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
+    welcome: 'Minkowski spacetime — space runs across, time upwards: a circle is a hyperbola, an angle a rapidity, and light travels at 45°',
+    framed: () => '',
+    inSpace: '',
+  },
+  torus: {
+    curved: () => true, grid: 'square', axes: false, globe: false, glued: true, sheet: true, edge: () => null, step: 0.4,
+    welcome: 'The flat torus — the rectangle is the whole surface: what leaves one side comes back on the opposite one, and everything takes the shortest way round',
+    framed: () => 'The rectangle that is the whole torus, with its copies round it',
+    inSpace: 'The torus · this picture stretches the flat surface, so lengths are not kept · drag to orbit · pick a tool to build on it, or drag a point',
+  },
+  mobius: {
+    curved: () => true, grid: 'square', axes: false, globe: false, glued: true, sheet: true, edge: () => null, step: 0.4,
+    welcome: 'The Möbius strip — the left and right sides are one, turned over: going once across swaps top and bottom, and the other two sides are its single edge',
+    framed: () => 'The rectangle that is the whole strip, with its copies to the sides',
+    inSpace: 'The Möbius strip · this picture stretches the flat surface, so lengths are not kept · drag to orbit · pick a tool to build on it, or drag a point',
+  },
+  klein_bottle: {
+    curved: () => true, grid: 'square', axes: false, globe: false, space: false, glued: true, edge: () => null, step: 0.4,
+    welcome: 'The Klein bottle — top and bottom are glued straight, left and right turned over: there is no inside, and going once across swaps top and bottom',
+    framed: () => 'The rectangle that is the whole bottle, with its copies round it',
+    inSpace: '',
+  },
+  projective: {
+    curved: (model) => model === 'projective_disk', grid: null, axes: false, globe: true, edge: (model) => (model === 'projective_disk' ? 'horizon' : null), step: 0.25,
+    welcome: 'Projective geometry — only incidence: lines join points, parallel lines meet at a point on the rim, which is the line at infinity (opposite rim points are one point) · Chart and 3D show the same plane in an affine chart and on the sphere',
+    framed: () => 'The whole projective plane',
+    inSpace: 'The sphere model · the whole sphere is the plane, a point is a pair of opposite points, a line a great circle, the equator is the line at infinity · drag to orbit',
+  },
+};
+
+export const traitsOf = (id: string | undefined): Traits => TRAITS[geometryOf(id).id];
 
 /**
  * Which tools mean something in which geometry. `null` is "all of them" (the Euclidean plane has every
@@ -55,6 +164,34 @@ const SPHERICAL_TOOLS = [
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
   'centre_on',
 ];
+/** No ray, arc, translation or tangent: a line closes on itself and has no sides. */
+const ELLIPTIC_TOOLS = [
+  'select', 'point', 'line', 'segment', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'pole', 'polar',
+  'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'regular_polygon_center', 'compass',
+  'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
+  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+];
+/** What the hyperbolic plane, the flat one and the sphere all have. */
+const CURVATURE_TOOLS = [
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'foot', 'median',
+  'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'translate', 'regular_polygon_center',
+  'vector', 'compass', 'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
+  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+];
+/** The affine tools of the plane, and what the metric of spacetime gives. */
+const MINKOWSKI_TOOLS = [
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center', 'foot', 'median', 'vector', 'light_cone',
+  'perpendicular_bisector', 'angle_bisector', 'angle', 'angle_lines', 'tangent_at',
+  'circle', 'compass', 'circle_three', 'polygon', 'reflect', 'reflect_point', 'boost', 'translate', 'dilate',
+  'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
+];
+/** The flat tools that make sense when going far enough brings you back: no slope, and no inside of a line to order. */
+const GLUED_TOOLS = [
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center', 'foot', 'median', 'vector',
+  'perpendicular_bisector', 'angle_bisector', 'angle', 'angle_lines', 'reflect', 'reflect_point', 'rotate', 'translate', 'dilate',
+  'circle', 'circle_radius', 'compass', 'circle_three', 'polygon',
+  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+];
 /** Incidence only: points, lines (the join), intersections (the meet), conics through five points with pole and polar, and what the cross-ratio gives. No metric, circle or order. */
 const PROJECTIVE_TOOLS = [
   'select', 'point', 'line', 'intersection', 'infinity_point', 'harmonic', 'quadrangle', 'projective_map', 'measure_cross_ratio',
@@ -64,12 +201,18 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
   euclidean: null,
   hyperbolic: new Set(HYPERBOLIC_TOOLS),
   spherical: new Set(SPHERICAL_TOOLS),
+  elliptic: new Set(ELLIPTIC_TOOLS),
+  curvature: new Set(CURVATURE_TOOLS),
+  minkowski: new Set(MINKOWSKI_TOOLS),
+  torus: new Set(GLUED_TOOLS),
+  mobius: new Set(GLUED_TOOLS),
+  klein_bottle: new Set(GLUED_TOOLS),
   projective: new Set(PROJECTIVE_TOOLS),
 };
-/** Tools that exist in one geometry only; the others do not offer them. */
-const ONLY_IN: Record<string, GeometryId> = { text: 'euclidean', limiting_parallel: 'hyperbolic', horocycle: 'hyperbolic', hypercycle: 'hyperbolic', measure_parallel_angle: 'hyperbolic', common_perpendicular: 'hyperbolic', antipode: 'spherical', pole: 'spherical', polar: 'spherical', centre_on: 'spherical', infinity_point: 'projective', perspectivity: 'projective', involution: 'projective', harmonic: 'projective', projective_map: 'projective', measure_cross_ratio: 'projective' };
+/** Tools that exist in some geometries only; the others do not offer them. */
+const ONLY_IN: Record<string, GeometryId[]> = { text: ['euclidean', 'minkowski'], boost: ['minkowski'], light_cone: ['minkowski'], limiting_parallel: ['hyperbolic'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'], common_perpendicular: ['hyperbolic'], antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'], infinity_point: ['projective'], perspectivity: ['projective'], involution: ['projective'], harmonic: ['projective'], projective_map: ['projective'], measure_cross_ratio: ['projective'] };
 export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
-  if (ONLY_IN[tool] && ONLY_IN[tool] !== geometryOf(geometry).id) return false;
+  if (ONLY_IN[tool] && !ONLY_IN[tool].includes(geometryOf(geometry).id)) return false;
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];
   return tools === null || tools.has(tool);
 };
@@ -113,7 +256,10 @@ export const movesPoints = (model: string): boolean => model === 'klein_disk' ||
  */
 export function modelFrame(model: string): { x: number; y: number; share: number } {
   if (model === 'upper_half_plane') return { x: 0, y: 1.6, share: .22 };
-  if (model === 'sphere' || model === 'gnomonic') return { x: 0, y: 0, share: .2 };
+  // The rectangle of a glued surface is 12 wide, and it is all there is to see.
+  if (model === 'flat_torus' || model === 'mobius_strip' || model === 'flat_klein_bottle') return { x: 0, y: 0, share: .08 };
+  // The sphere's equator and the hyperbolic boundary at K = ±1 are circles of radius 2 on the curved plane.
+  if (model === 'sphere' || model === 'gnomonic' || model === 'curvature_plane') return { x: 0, y: 0, share: .2 };
   return { x: 0, y: 0, share: .42 };
 }
 
@@ -136,6 +282,10 @@ export const MODELS: Partial<Record<GeometryId, ModelInfo[]>> = {
     { id: 'sphere', name: 'Stereographic', note: 'true angles' },
     { id: 'gnomonic', name: 'Gnomonic', note: 'straight lines' },
   ],
+  elliptic: [
+    { id: 'elliptic_disk', name: 'Disk', note: 'true angles' },
+    { id: 'gnomonic', name: 'Gnomonic', note: 'straight lines' },
+  ],
 };
 
 export const modelOf = (id: string): ModelInfo => Object.values(MODELS).flat().find((m) => m.id === id) ?? { id, name: id, note: '' };
@@ -146,16 +296,16 @@ export function nextModel(geometry: string, id: string): ModelInfo {
 }
 
 /** What the 3D view of a hyperbolic document shows: the space itself, or the plane on a surface. */
-export type SurfaceId = 'ball' | 'hyperboloid' | 'hemisphere';
+export type SurfaceId = 'ball' | 'hemisphere' | 'hyperboloid' | 'pseudosphere';
 
 export const SURFACES: { id: SurfaceId; name: string; note: string }[] = [
   { id: 'ball', name: 'Ball', note: '3D hyperbolic space' },
-  { id: 'hyperboloid', name: 'Hyperboloid', note: 'the plane in space-time' },
   { id: 'hemisphere', name: 'Hemisphere', note: 'lines are upright half circles' },
+  { id: 'hyperboloid', name: 'Hyperboloid', note: 'the plane in space-time' },
+  { id: 'pseudosphere', name: 'Pseudosphere', note: 'part of the plane, curved as it is' },
 ];
 
 export const surfaceOf = (id: SurfaceId) => SURFACES.find((s) => s.id === id) ?? SURFACES[0];
-export const nextSurface = (id: SurfaceId) => SURFACES[(SURFACES.findIndex((s) => s.id === id) + 1) % SURFACES.length];
 
 /** −1, 0, +1, −0.25 … with a true minus sign. */
 export function formatK(k: number): string {

@@ -36,6 +36,8 @@ export const ICONS: Record<string, string> = {
   reflect: `<path d="M12 3v18" stroke-dasharray="2.5 2.5"/><path d="M4 8l5 4-5 4zM20 8l-5 4 5 4z"/>`,
   reflect_point: `${dot(12, 12, 2.2)}<path d="M5 8l4 2.5-4 2.5zM19 16l-4-2.5 4-2.5z"/>`,
   regular_polygon_center: `<path d="M12 3.5l8.1 5.9-3.1 9.5H7L3.9 9.4z" stroke-linejoin="round" opacity=".6"/>${dot(12, 12, 2.2)}<path d="M12 12l8.1-2.6" stroke-dasharray="2 2"/>`,
+  boost: `<path d="M5 19 19 5" opacity=".4" stroke-dasharray="2 2"/><path d="M6 6.5c5 3 5 8 0 11M18 6.5c-5 3-5 8 0 11"/>${dot(12, 12, 1.8)}`,
+  light_cone: `<path d="M5 4l14 16M19 4 5 20"/>${dot(12, 12, 2.4)}`,
   rotate: `<path d="M19 12a7 7 0 10-2.2 5.1"/><path d="M19 6v6h-6"/>${dot(12, 12, 1.8)}`,
   translate: `<path d="M4 16h14M14 11l5 5-5 5" transform="translate(0 -3)"/>${dot(4, 13, 1.7)}`,
   inversion: `<circle cx="11" cy="13" r="7"/>${dot(11, 13, 1.4)}${dot(14, 11, 1.8)}${dot(20.5, 6.5, 1.8)}<path d="M11 13l9.5-6.5" stroke-dasharray="2 2" opacity=".55"/>`,
