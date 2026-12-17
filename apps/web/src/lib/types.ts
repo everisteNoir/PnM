@@ -297,8 +297,25 @@ export interface PnmEngine {
   add_conic_pole(line: number, conic: number): number;
   add_inversion(point: number, circle: number): number;
   add_triangle_centre(a: number, b: number, c: number, centre: string): number;
-  /** Projective only: show the document as the unit disk (true) or in its affine chart (false). */
-  set_projective_view(disk: boolean): void;
+  /** Chooses the model the document is drawn in (see `lib/geometries.ts`); the document itself does not change. */
+  set_model(model: string): void;
+  /** Shows the figure part of the way from another model to the one now chosen, until `end_model_frame`. */
+  model_frame(from: string, fraction: number): void;
+  end_model_frame(): void;
+  /** While on, positions and curves come in the coordinates the document is kept in, not those of the model shown. */
+  /** Shows the 3D view of a hyperbolic document part of the way from one surface to another. */
+  set_surface(from: string, to: string, fraction: number): void;
+  /** The disk position under the ray `[ox, oy, oz, dx, dy, dz]` on the surface shown; empty when it misses. */
+  surface_to_plane(ray: Float64Array): Float64Array;
+  /** How many points the surface shown does not reach. */
+  surface_hidden_points(): number;
+  /** The boundary of the model shown where it is not the unit circle (empty when there is none to draw). */
+  model_boundary(pixels_per_unit: number): Float64Array | undefined;
+  /** The points of a hyperbolic document that lie at infinity. */
+  ideal_points(): Uint32Array;
+  /** How many points the model shown leaves out. */
+  hidden_points(): number;
+  show_stored(on: boolean): void;
   /** Projective only: the image of a point under the projectivity taking four points to four others. */
   add_projective_image(point: number, from: number[] | Uint32Array, to: number[] | Uint32Array): number;
   /** Spherical only: turns the whole sphere so that the point is at the centre. */
@@ -352,7 +369,7 @@ export interface PnmEngine {
   /** `[id, count, x0, y0, ...]` per line or segment of a hyperbolic document. */
   hyperbolic_curves(pixelsPerUnit: number, tolerancePx: number): Float64Array;
   hyperbolic_angles(): Float64Array;
-  hyperbolic_circle_preview(ends: number[]): Float64Array;
+  hyperbolic_circle_preview(ends: number[], pixels_per_unit: number): Float64Array;
   hyperbolic_preview(ends: number[], kind: 'line' | 'segment' | 'ray', pixelsPerUnit: number, tolerancePx: number): Float64Array;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;

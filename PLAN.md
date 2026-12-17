@@ -309,7 +309,7 @@ Geometry **family**, **curvature** and **representation model** are separate con
 **Future wishes**
 
 - Arbitrary real-valued constant curvature `K ∈ ℝ`, and variable curvature `K(x, y)` (a separate Riemannian-geometry phase).
-- Elliptic geometry (spherical with antipodes identified) and further hyperbolic models (Klein disk, upper half-plane).
+- Elliptic geometry (spherical with antipodes identified). The further hyperbolic models (Klein disk, upper half-plane, hyperboloid, hemisphere) are done.
 - Advanced projective geometry: perspectivities, involutions, duality (conics given by tangents) and the intersection of two conics.
 - Evaluating Shewchuk-style robust predicates (the `robust` crate) if a predicate shows a measured need; none is a dependency today.
 

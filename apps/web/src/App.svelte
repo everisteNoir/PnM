@@ -13,9 +13,9 @@
   import KnowledgeGuide from './KnowledgeGuide.svelte';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { GEOMETRIES, geometryOf, curvatureLabel, formatK, toolAvailable, placeInDisk, type GeometryId } from './lib/geometries';
+  import { GEOMETRIES, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, surfaceOf, nextSurface, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
-  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, readHyperbolicCurves, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setModelView, readHyperbolicCurves, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -177,19 +177,25 @@
   /** Non-Euclidean documents: their curves come from the engine as polylines and have no grid or axes. */
   /** A projective document drawn as the unit disk (opposite rim points are one point) rather than in its affine chart. */
   $: projDisk = proj && snapshot.geometry?.model === 'projective_disk';
+  /** Which model of its geometry the document is drawn in. */
+  $: model = snapshot.geometry?.model ?? 'cartesian';
   $: curved = hyper || sphere || projDisk;
   /** Documents with no grid or axes: a curved space has none, and a projective plane has no distance to measure them by. */
   $: gridless = curved || proj;
   // The sphere has a grid of its own, latitude and longitude.
   $: noGrid = gridless && !sphere;
   /** The documents shown in 3D as a sphere with the figure on it (a globe, or the projective plane's sphere model), not as a room of solids. */
-  $: round = sphere || proj;
+  $: round = sphere || proj || (hyper && mode === '3d' && onSurface);
+  // What the 3D view of a hyperbolic document shows: the space, or the plane on a surface, which is built on
+  // like a globe. `onSurface` also holds while one turns into another.
+  let surface: SurfaceId = 'ball';
+  let onSurface = false;
   $: geometry = geometryOf(family);
   /** The curvature K of the document: stored with it when it has one, else the family's own value. */
   $: documentK = snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
   $: curvatureText = curvatureLabel(geometry, documentK);
   $: groups = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' ? HYPERBOLIC_3D.has(id) : !toolAvailable(family, id) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' && !round ? HYPERBOLIC_3D.has(id) : !toolAvailable(family, id) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
@@ -207,6 +213,8 @@
   let globeGrid = false;
   let globeAxes = false;
   $: onGlobe = round && mode === '3d';
+  // On a globe or a surface the app builds, so its words go where the 3D view shows its own.
+  $: if (onGlobe) space3d?.announce(status);
   /** Which set of tool names and icons the dock shows: the globe is built with the plane's tools. */
   $: dockView = mode === '3d' && !round ? '3d' : '2d';
   $: if (onGlobe) space3d?.select(selectedId, marqueeIds);
@@ -321,6 +329,7 @@
 
     const handleKey = (event: KeyboardEvent) => {
       settleTurn();
+      settleModel();
       const target = event.target as HTMLElement | null;
       const key = event.key.toLowerCase();
       // Ctrl+A takes the whole canvas, also from a checkbox, a slider or a menu; only typed text keeps its own.
@@ -453,10 +462,11 @@
       sphere = family === 'spherical';
       proj = family === 'projective';
       projDisk = proj && snapshot.geometry?.model === 'projective_disk';
+      model = snapshot.geometry?.model ?? 'cartesian';
       curved = hyper || sphere || projDisk;
       gridless = curved || proj;
       noGrid = gridless && !sphere;
-      round = sphere || proj;
+      round = sphere || proj || (hyper && mode === '3d' && onSurface);
       followGeometry();
       redraw();
       if (onGlobe) space3d?.sync();
@@ -737,6 +747,12 @@
   function planeItems(): SpaceItem[] {
     // A spherical document is drawn on the globe by the engine; its plane view is a projection, not a floor.
     if (round) return [];
+    // In 3D the engine speaks the coordinates the document is kept in, so the floor of the ball is the
+    // Poincaré disk whichever model the flat view shows.
+    return floorItems(positions, straights, circles, conics);
+  }
+
+  function floorItems(positions: PointPositions, straights: StraightGeometries, circles: ReturnType<typeof readCircles>, conics: ReturnType<typeof readConics>): SpaceItem[] {
     const flat = (p: { x: number; y: number }) => ({ x: p.x, y: p.y, z: 0 });
     const clamp = (v: number) => Math.max(-1e5, Math.min(1e5, v));
     const out: SpaceItem[] = [];
@@ -831,17 +847,20 @@
     kick();
   }
 
-  function refreshSpace(): void {
+  function refreshSpace(animate = true): void {
     if (!engine) return;
     plane3d = planeItems();
     spaceItems = engine.space_item_count() + plane3d.length;
-    space3d?.sync();
+    space3d?.sync(animate);
   }
 
   /** A free point of the projective disk must stay a little inside its rim, the line at infinity, where a point has no place in the chart. */
   const PROJECTIVE_EDGE = 0.999;
-  $: DISK_HINT = projDisk ? 'Click inside the disk: its edge is the line at infinity, and a point there comes from a construction' : 'Click inside the disk, or on its edge for a point at infinity';
-  const outsideDisk = (world: Vec2) => (hyper && placeInDisk(world.x, world.y, WORLD_SCALE * view.zoom) === null) || (projDisk && Math.hypot(world.x, world.y) >= PROJECTIVE_EDGE);
+  $: DISK_HINT = projDisk ? 'Click inside the disk: its edge is the line at infinity, and a point there comes from a construction' : model === 'upper_half_plane' ? 'Click above the line, or on it for a point at infinity' : 'Click inside the disk, or on its edge for a point at infinity';
+  /** The model whose rules a placed point follows, and the scale its snapping is judged at: in 3D positions are the disk's. */
+  const placing = () => (mode === '3d' ? 'poincare_disk' : model);
+  const placingScale = () => (mode === '3d' ? 300 : WORLD_SCALE * view.zoom);
+  const outsideDisk = (world: Vec2) => (hyper && placeInPlane(placing(), world.x, world.y, placingScale()) === null) || (projDisk && Math.hypot(world.x, world.y) >= PROJECTIVE_EDGE);
 
   // --- Geometry (curvature) ---
   let curvatureOpen = false;
@@ -858,29 +877,71 @@
     anchorId = null;
     draggingId = null;
     filename = 'untitled.pnm.json';
-    if (mode === '3d') mode = '2d';
+    if (mode === '3d') { settleSurface(); mode = '2d'; useStored(false); }
     setTool('select');
     status = next === 'hyperbolic' ? `Hyperbolic geometry (${curvatureLabel(target)}) in the Poincaré disk — lines are geodesics` : next === 'spherical' ? `Spherical geometry (${curvatureLabel(target)}) by stereographic projection — lines are great circles, the unit circle is the equator` : next === 'projective' ? 'Projective geometry — only incidence: lines join points, parallel lines meet at a point on the rim, which is the line at infinity (opposite rim points are one point) · Chart and 3D show the same plane in an affine chart and on the sphere' : `Euclidean geometry (${curvatureLabel(target)})`;
     refresh();
     space3d?.reloaded();
   }
 
-  /** Brings the whole Poincaré disk into view whenever the document's geometry changes. */
+  /** The view that shows the whole of a model, or the middle of one that has no end. */
+  function frameOf(name: string): CanvasView {
+    const rect = canvas.getBoundingClientRect();
+    const frame = modelFrame(name);
+    const zoom = (frame.share * Math.min(rect.width, rect.height)) / WORLD_SCALE;
+    return { x: -frame.x * zoom * WORLD_SCALE, y: frame.y * zoom * WORLD_SCALE, zoom };
+  }
+
+  /** Brings the model into view whenever the document's geometry changes. */
   function followGeometry(): void {
     if (family === lastFamily) return;
     lastFamily = family;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    if (hyper || projDisk) glideTo({ x: 0, y: 0, zoom: (0.42 * Math.min(rect.width, rect.height)) / WORLD_SCALE });
-    else if (sphere) glideTo({ x: 0, y: 0, zoom: (0.2 * Math.min(rect.width, rect.height)) / WORLD_SCALE });
-    else glideTo({ x: 0, y: 0, zoom: 1 });
+    glideTo(hyper || sphere || projDisk ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
+  }
+
+  // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
+  let turning: { frame: number } | null = null;
+
+  function switchModel(next: string): void {
+    settleModel();
+    if (!engine || !(hyper || sphere) || next === model) return;
+    const from = model;
+    engine.set_model(next);
+    anchorId = null;
+    resetPicks();
+    engine.model_frame(from, 0);
+    turning = { frame: 0 };
+    refresh();
+    const started = performance.now();
+    const step = (now: number): void => {
+      if (!turning || !engine) return;
+      const t = Math.min(1, (now - started) / 700);
+      if (t >= 1) { settleModel(); return; }
+      engine.model_frame(from, t * t * (3 - 2 * t));
+      refreshGeometry();
+      redraw();
+      turning.frame = requestAnimationFrame(step);
+    };
+    turning = { frame: requestAnimationFrame(step) };
+    status = `${modelOf(next).name} model · ${modelOf(next).note}`;
+    // The half plane stands elsewhere than the disks do, so the view travels with the figure.
+    if (next === 'upper_half_plane' || from === 'upper_half_plane') glideTo(frameOf(next));
+  }
+
+  function settleModel(): void {
+    if (!turning || !engine) return;
+    cancelAnimationFrame(turning.frame);
+    turning = null;
+    engine.end_model_frame();
+    refresh();
   }
 
   /** Switches a projective document between its disk and its affine chart: the same document, drawn differently. */
   function toggleProjectiveView(): void {
     if (!engine || !proj) return;
     const toDisk = !projDisk;
-    engine.set_projective_view(toDisk);
+    engine.set_model(toDisk ? 'projective_disk' : 'projective_homogeneous');
     anchorId = null;
     resetPicks();
     refresh();
@@ -889,14 +950,77 @@
     status = toDisk ? 'Disk view · the rim is the line at infinity and opposite rim points are one point' : 'Chart view · points at infinity sit on the rim of the screen';
   }
 
+  /** The 3D views work in the coordinates the document is kept in, the flat view in those of its model. */
+  function useStored(stored: boolean): void {
+    if (!engine) return;
+    engine.show_stored(stored);
+    const shown = stored && hyper ? surface : 'ball';
+    engine.set_surface(shown, shown, 1);
+    onSurface = shown !== 'ball';
+    round = sphere || proj || onSurface;
+    refreshGeometry();
+  }
+
+  /** What is said on arriving at a surface. */
+  function surfaceStatus(): string {
+    if (surface === 'ball') return 'Hyperbolic space in the Poincaré ball · straight lines bow towards its centre · the flat disk is your 2D construction · drag to orbit';
+    const hidden = engine?.surface_hidden_points() ?? 0;
+    const about = surface === 'hyperboloid' ? 'The hyperboloid · the plane as a sheet of space-time, lines cut by planes through the point below' : 'The hemisphere · lines are upright half circles, seen from above they are the Klein chords';
+    return `${about}${hidden ? ` · ${hidden} ${hidden === 1 ? 'point lies' : 'points lie'} beyond the part shown` : ' · build and move points on it · drag to orbit'}`;
+  }
+
+  // Changing surface: the plane is seen to rise or fall from the one shape into the other.
+  let rising: { frame: number } | null = null;
+
+  function switchSurface(next: SurfaceId): void {
+    settleSurface();
+    if (!engine || !hyper || mode !== '3d' || next === surface) return;
+    const from = surface;
+    surface = next;
+    setTool('select');
+    selectedId = null;
+    marqueeIds = [];
+    onSurface = true;
+    round = true;
+    plane3d = [];
+    engine.set_surface(from, next, 0);
+    const started = performance.now();
+    const step = (now: number): void => {
+      if (!rising || !engine) return;
+      const t = Math.min(1, Math.max(0, (now - started) / 900));
+      if (t >= 1) { settleSurface(); return; }
+      engine.set_surface(from, next, t * t * (3 - 2 * t));
+      space3d?.sync(false);
+      rising.frame = requestAnimationFrame(step);
+    };
+    rising = { frame: requestAnimationFrame(step) };
+    status = `${surfaceOf(next).name} · ${surfaceOf(next).note}`;
+  }
+
+  function settleSurface(): void {
+    if (!rising || !engine) return;
+    cancelAnimationFrame(rising.frame);
+    rising = null;
+    engine.set_surface(surface, surface, 1);
+    onSurface = surface !== 'ball';
+    round = sphere || proj || onSurface;
+    // The same figure as the last frame of the turn: nothing is to draw itself in or fade out.
+    refreshSpace(false);
+    status = surfaceStatus();
+    space3d?.announce(status);
+  }
+
   function setMode(next: '2d' | '3d'): void {
+    settleSurface();
     if (next === '3d') {
       mode = '3d';
+      useStored(true);
       setTool('select');
       refreshSpace();
-      status = hyper ? 'Hyperbolic space in the Poincaré ball · straight lines bow towards its centre · the flat disk is your 2D construction · drag to orbit' : proj ? 'The sphere model · the whole sphere is the plane, a point is a pair of opposite points, a line a great circle, the equator is the line at infinity · drag to orbit' : sphere ? 'The globe · drag to orbit · scroll to zoom · move and build in the 2D view' : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
+      status = hyper ? surfaceStatus() : proj ? 'The sphere model · the whole sphere is the plane, a point is a pair of opposite points, a line a great circle, the equator is the line at infinity · drag to orbit' : sphere ? 'The globe · drag to orbit · scroll to zoom · move and build in the 2D view' : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
     } else {
       mode = '2d';
+      useStored(false);
       readShadows();
       setTool('select');
       status = 'Back to the 2D construction';
@@ -1306,6 +1430,7 @@
 
   function turnSphere(on: number): void {
     settleTurn();
+    settleModel();
     if (!engine) return;
     engine.turn_sphere_frame(on, 0); // refuses here when the turn cannot be made
     const started = performance.now();
@@ -1363,6 +1488,10 @@
 
   let mcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
   let hcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
+  // What the model shown needs said about it: its boundary, which points are at infinity, what it leaves out.
+  let modelBoundary: 'circle' | 'axis' | Float64Array = 'circle';
+  let idealPoints = new Set<number>();
+  let modelNote = '';
 
   function redraw(): void {
     if (!canvas || !engine) return;
@@ -1380,19 +1509,27 @@
       if (curved && tool === 'circle') {
         // The circle about the first point through the cursor is a smaller Euclidean circle in the disk; it exists only when it fits.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
-        const ring = engine.hyperbolic_circle_preview([anchor.x, anchor.y, tx, ty]);
-        preview = ring.length === 3 ? { ...preview, ring: { center: { x: ring[0], y: ring[1] }, radius: ring[2] } } : null;
+        const ring = engine.hyperbolic_circle_preview([anchor.x, anchor.y, tx, ty], WORLD_SCALE * view.zoom);
+        // Where the model draws a circle as something else, the outline comes as a polyline.
+        preview = ring.length === 3 ? { ...preview, ring: { center: { x: ring[0], y: ring[1] }, radius: ring[2] } } : ring.length > 3 ? { ...preview, geodesic: ring } : null;
       }
     }
     setSphericalView(sphere, sphere ? engine.spherical_latitude() : []);
     setProjectiveDisk(projDisk);
-    if (!curved) { setHyperbolicCurves(null); hcCache = null; }
+    if (!curved) { setHyperbolicCurves(null); hcCache = null; modelBoundary = 'circle'; idealPoints = new Set(); modelNote = ''; }
     else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       hcCache = { snapshot, positions, zoom: view.zoom };
       setHyperbolicCurves(readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)));
+      modelBoundary = model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      // A point that was at infinity stays hollow while it fades away after being deleted.
+      const present = new Set(snapshot.objects.map((o) => o.id));
+      idealPoints = new Set([...engine.ideal_points(), ...[...idealPoints].filter((id) => !present.has(id))]);
+      const hidden = engine.hidden_points();
+      modelNote = hidden ? `${hidden} ${hidden === 1 ? 'point is' : 'points are'} on the far hemisphere and not shown` : '';
       setHyperbolicAngles(readHyperbolicAngles(snapshot.objects.some((o) => o.kind.type === 'angle' || o.kind.type === 'line_angle' || (o.kind.type === 'measure' && o.kind.data.quantity === 'parallel_angle')) ? engine.hyperbolic_angles() : []));
     }
+    setModelView(modelBoundary, idealPoints, modelNote);
     if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
       // Values change only with the construction; panning, zooming and hovering reuse them.
       mcCache = { snapshot, positions, zoom: view.zoom };
@@ -1698,6 +1835,7 @@
 
   function handlePointerDown(event: PointerEvent): void {
     settleTurn();
+    settleModel();
     if (!engine || !ready) return;
     if (event.button === 2) return; // the context menu's
     const position = pointerPosition(event);
@@ -1798,6 +1936,7 @@
   let globePress: { id: number; x: number; y: number; world: Vec2 | null } | null = null;
   function globeEvent(phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit): boolean {
     if (!engine || !ready) return false;
+    if (phase === 'down' || phase === 'click') settleSurface();
     if (phase === 'down') {
       const object = hit.point === null ? null : snapshot.objects.find((o) => o.id === hit.point) ?? null;
       if (!object || object.kind.type !== 'point') return false;
@@ -1844,7 +1983,7 @@
       const id = hit.point ?? hit.curve;
       const object = id === null ? null : snapshot.objects.find((o) => o.id === id) ?? null;
       selectedId = id;
-      status = object ? (isPointObject(object) && object.kind.type !== 'point' ? `Point #${id} is derived and moves with its parents` : `Selected ${objectTitle(object)}`) : 'Drag to turn the globe';
+      status = object ? (isPointObject(object) && object.kind.type !== 'point' ? `Point #${id} is derived and moves with its parents` : `Selected ${objectTitle(object)}`) : onSurface ? 'Drag to turn the view' : 'Drag to turn the globe';
       redraw();
       space3d?.select(id);
       return false;
@@ -1854,7 +1993,7 @@
   }
 
   function runOnGlobe(hit: GlobeHit): void {
-    if (!hit.world) { status = 'Click on the near side of the globe'; return; }
+    if (!hit.world) { status = onSurface ? 'Click on the surface' : 'Click on the near side of the globe'; return; }
     globeHit = hit;
     try { applyTool({ x: hit.x, y: hit.y, world: hit.world }, hit.point); } finally { globeHit = null; }
     space3d?.sync();
@@ -2139,8 +2278,8 @@
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
-    if (hyper || projDisk) { glideTo({ x: 0, y: 0, zoom: (0.42 * Math.min(rect.width, rect.height)) / WORLD_SCALE }); status = projDisk ? 'The whole projective plane' : 'The whole disk'; return; }
-    if (sphere) { glideTo({ x: 0, y: 0, zoom: (0.2 * Math.min(rect.width, rect.height)) / WORLD_SCALE }); status = 'The northern hemisphere'; return; }
+    if (hyper || projDisk) { glideTo(frameOf(model)); status = projDisk ? 'The whole projective plane' : model === 'upper_half_plane' ? 'The half plane above its boundary' : 'The whole disk'; return; }
+    if (sphere) { glideTo(frameOf(model)); status = model === 'gnomonic' ? 'The middle of the northern hemisphere' : 'The northern hemisphere'; return; }
     const points = [...positions.values()];
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
@@ -2177,8 +2316,9 @@
     if (hyper) {
       // The disk has no grid. A point near the boundary circle snaps onto it (a point at infinity); one dragged
       // beyond it stays on it.
-      const placed = placeInDisk(x, y, WORLD_SCALE * view.zoom);
+      const placed = placeInPlane(placing(), x, y, placingScale());
       if (placed) return [placed.x, placed.y];
+      if (placing() === 'upper_half_plane') return [x, 0];
       const r = Math.hypot(x, y);
       return [x / r, y / r];
     }
@@ -2226,6 +2366,7 @@
 
   function undo(): void {
     settleTurn();
+    settleModel();
     trackHistory();
     const side = order[order.length - 1];
     if (!side || !engine) return;
@@ -2251,6 +2392,7 @@
 
   function redo(): void {
     settleTurn();
+    settleModel();
     trackHistory();
     const side = redoOrder[redoOrder.length - 1];
     if (!side || !engine) return;
@@ -2432,7 +2574,7 @@
     refresh();
     fitView();
     if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
-    else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; kick(); } else space3d?.reloaded(); }
+    else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; useStored(false); kick(); } else space3d?.reloaded(); }
   }
 
   function openExample(example: Example): void {
@@ -2844,8 +2986,9 @@
   function objectDetails(object: GeometryObject): string {
     switch (object.kind.type) {
       case 'point': {
-        const { x, y } = object.kind.data.position;
-        return `x ${x.toFixed(3)} · y ${y.toFixed(3)}`;
+        // In another model of the plane a point is where that model shows it.
+        const at = movesPoints(model) ? positions.get(object.id) : object.kind.data.position;
+        return at ? `x ${at.x.toFixed(3)} · y ${at.y.toFixed(3)}` : 'On the far hemisphere';
       }
       case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
       case 'center': return `Centre of #${object.kind.data.of}`;
@@ -2930,7 +3073,7 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(round ? globeGrid : showGrid) && !landing && !hyper} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : ''} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(round ? globeGrid : showGrid) && !landing && !hyper} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -3021,8 +3164,10 @@
         </div>
       {/if}
     </div>
-    {#if proj && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={projDisk ? 'Switch to the affine chart' : 'Switch to the disk'} data-tip={projDisk ? 'Show the affine chart (z = 1)' : 'Show the whole plane as a disk'} onclick={toggleProjectiveView}>{projDisk ? 'Chart' : 'Disk'}</button>{/if}
-    <button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={hyper ? (mode === '3d' ? 'Back to 2D' : 'Hyperbolic space') : proj ? (mode === '3d' ? 'Back to 2D' : 'Sphere model') : mode === '3d' ? 'Back to 2D' : '3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '2D' : '3D'}</button>
+    {#if hyper && mode === '3d'}<button class="glass-button mode-toggle view-toggle" aria-label={`${surfaceOf(surface).name} view · switch to the ${nextSurface(surface).name} view`} data-tip={`${surfaceOf(surface).note} · click for ${nextSurface(surface).name}`} onclick={() => switchSurface(nextSurface(surface).id)}>{surfaceOf(surface).name}</button>{/if}
+    {#if (hyper || sphere) && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={`${modelOf(model).name} model · switch to the ${nextModel(family, model).name} model`} data-tip={`${modelOf(model).note} · click for ${nextModel(family, model).name}`} onclick={() => switchModel(nextModel(family, model).id)}>{modelOf(model).name}</button>{/if}
+    {#if proj && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={projDisk ? 'Disk view · switch to the affine chart' : 'Chart view · switch to the disk'} data-tip={projDisk ? 'The whole plane · click for the affine chart' : 'The plane z = 1 · click for the disk'} onclick={toggleProjectiveView}>{projDisk ? 'Disk' : 'Chart'}</button>{/if}
+    <button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : hyper ? 'Click for hyperbolic space' : proj ? 'Click for the sphere model' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 
@@ -3033,8 +3178,8 @@
     <i></i>
     {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
-    <button class:on={onGlobe ? globeGrid : showGrid && !noGrid} disabled={noGrid && !onGlobe} class="icon" aria-label="Toggle grid" aria-pressed={onGlobe ? globeGrid : showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
-    <button class:on={onGlobe ? globeAxes : showAxes && !gridless} disabled={gridless && !onGlobe} class="icon" aria-label="Toggle axes" aria-pressed={onGlobe ? globeAxes : showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
+    <button class:on={onGlobe && !hyper ? globeGrid : showGrid && !noGrid} disabled={noGrid && (!onGlobe || hyper)} class="icon" aria-label="Toggle grid" aria-pressed={onGlobe ? globeGrid : showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
+    <button class:on={onGlobe && !hyper ? globeAxes : showAxes && !gridless} disabled={gridless && (!onGlobe || hyper)} class="icon" aria-label="Toggle axes" aria-pressed={onGlobe ? globeAxes : showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
     <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
   </div>
 
@@ -3403,8 +3548,9 @@
           {/if}
           <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
           {#if selectedObject.kind.type === 'point'}
-            <div class="property-row"><span>x coordinate</span><strong>{selectedObject.kind.data.position.x.toFixed(3)}</strong></div>
-            <div class="property-row"><span>y coordinate</span><strong>{selectedObject.kind.data.position.y.toFixed(3)}</strong></div>
+            {@const shownPosition = movesPoints(model) ? positions.get(selectedObject.id) : selectedObject.kind.data.position}
+            <div class="property-row"><span>x coordinate</span><strong>{shownPosition ? shownPosition.x.toFixed(3) : '—'}</strong></div>
+            <div class="property-row"><span>y coordinate</span><strong>{shownPosition ? shownPosition.y.toFixed(3) : '—'}</strong></div>
           {:else if isPointObject(selectedObject)}
             {@const derivedPosition = positions.get(selectedObject.id)}
             {#if derivedPosition}

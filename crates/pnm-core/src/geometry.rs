@@ -29,7 +29,15 @@ pub enum GeometryModel {
     #[default]
     Cartesian,
     PoincareDisk,
+    /// The hyperbolic plane as the disk in which its lines are straight chords. The same document as the
+    /// Poincaré disk, drawn differently (see `view`).
+    KleinDisk,
+    /// The hyperbolic plane above a line, which is its boundary. Another drawing of the same document.
+    UpperHalfPlane,
     Sphere,
+    /// One hemisphere of the sphere seen from its centre, so that great circles are straight. Another
+    /// drawing of the same document.
+    Gnomonic,
     ProjectiveHomogeneous,
     /// The projective plane as the unit disk with opposite boundary points the same point: the upper hemisphere
     /// seen by stereographic projection (see `pconstruct`). The same document as the affine chart, drawn
@@ -87,9 +95,14 @@ impl GeometryConfig {
 
     /// Rejects a family combined with a model that cannot represent it.
     pub fn validate(&self) -> Result<(), GeometryError> {
-        let projective_view = self.family == GeometryFamily::Projective
-            && self.model == GeometryModel::ProjectiveDisk;
-        if self.model == self.family.default_model() || projective_view {
+        let other_view = matches!(
+            (self.family, self.model),
+            (GeometryFamily::Projective, GeometryModel::ProjectiveDisk)
+                | (GeometryFamily::Hyperbolic, GeometryModel::KleinDisk)
+                | (GeometryFamily::Hyperbolic, GeometryModel::UpperHalfPlane)
+                | (GeometryFamily::Spherical, GeometryModel::Gnomonic)
+        );
+        if self.model == self.family.default_model() || other_view {
             Ok(())
         } else {
             Err(GeometryError::InvalidProject(format!(

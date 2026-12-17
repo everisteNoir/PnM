@@ -184,7 +184,7 @@ fn fan_wedge(centre: Vec3, a: Vec3, b: Vec3, rows: usize, pieces: &mut Vec<Vec<V
 }
 
 /// A measured value as the plane view writes it: four significant digits at most, no trailing zeros.
-fn measure_number(value: f64) -> String {
+pub(crate) fn measure_number(value: f64) -> String {
     if !value.is_finite() {
         return "undefined".into();
     }

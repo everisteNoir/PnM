@@ -25,6 +25,10 @@ export const KNOWLEDGE: Knowledge[] = [
     model: 'Poincaré disk · curvature K = −1',
     summary: 'The whole hyperbolic plane is drawn inside the open unit disk. The boundary circle is infinitely far away: no point of it belongs to the plane, but lines can end on it (ideal points).',
     ideas: [
+      { title: 'The Klein disk', body: 'The same plane, drawn so that lines are straight chords: k = 2p / (1 + |p|²). Which points are on which lines, and every distance and angle, stay what they were, but the picture no longer keeps angles, so a right angle need not look like one, and circles are drawn as ellipses. The button in the top bar names the model on screen; click it to turn one picture into the other.' },
+      { title: 'The upper half-plane', body: 'The same plane again, above a straight boundary: w = i(1 + z) / (1 − z). Lines are half circles standing on the axis, or vertical lines, angles are true, and the metric is |dw| / Im w, so the same step is longer the nearer it is to the axis. The point z = 1 of the disk has gone to infinity above.' },
+      { title: 'The hyperboloid', body: 'In 3D, the button in the top bar lifts the plane onto the sheet z² − x² − y² = 1: the point p goes to (2p, 1 + |p|²) / (1 − |p|²). A line is where the sheet meets a plane through the origin, and distance is the one of space-time, −dz² + dx² + dy². The sheet goes on forever, so only its lower part is shown and a note says how many points are beyond it.' },
+      { title: 'The hemisphere', body: 'The third 3D picture: (2p, 1 − |p|²) / (1 + |p|²), on the unit sphere above the disk. Lines are upright half circles, angles are true, and looking straight down shows the Klein chords. The boundary circle is the equator. Points can be built and dragged on either surface.' },
       { title: 'Lines are geodesics', body: 'A line is an arc of a circle that meets the boundary at right angles, or a diameter. Two points always have exactly one such line through them.' },
       { title: 'Distance', body: 'd(p, q) = arcosh(1 + 2|p − q|² / ((1 − |p|²)(1 − |q|²))). Distances grow without bound near the rim, which is why equal steps look smaller and smaller towards it.' },
       { title: 'Conformal', body: 'Angles are measured as they appear on screen (the model preserves them), so perpendicularity can be checked by eye. Lengths and areas cannot.' },
@@ -43,6 +47,7 @@ export const KNOWLEDGE: Knowledge[] = [
     summary: 'The plane you build in is the unit sphere seen through stereographic projection: the origin is the north pole, the unit circle is the equator and the south pole is the one point at infinity. The globe (3D button) shows the same figure on the sphere itself.',
     ideas: [
       { title: 'Stereographic projection', body: 'A plane point p = (x, y) is sent to the sphere point (2x, 2y, 1 − |p|²) / (1 + |p|²). It keeps angles and turns circles into circles, so the picture can be panned and zoomed like any plane.' },
+      { title: 'The gnomonic view', body: 'The sphere seen from its centre on the plane touching the north pole: g = 2p / (1 − |p|²). Every great circle is a straight line, so the shortest path looks straight, but angles and circles are bent. Only the northern hemisphere fits: the equator is at infinity and what lies beyond it is left out, with a note saying how many points that is.' },
       { title: 'Work on unit vectors', body: 'Every construction is computed with 3D unit vectors; the plane position is only how a point is stored and drawn. The south pole has no plane position and cannot be placed.' },
       { title: 'Lines are great circles', body: 'The shortest path between two points lies on the great circle through them. In the plane these are circles that cut the equator at opposite points, or lines through the origin. Any two great circles meet twice, at antipodes: there are no parallels.' },
       { title: 'Distance', body: 'The angle between two unit vectors, arccos(u · v), in radians: the radius is 1.' },
@@ -50,14 +55,14 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Area from angles', body: 'A polygon has area (sum of its angles) − (n − 2)π (Girard\'s theorem, the excess); the whole sphere has area 4π.' },
       { title: 'Poles and polars', body: 'Every point has an antipode and every great circle a pair of poles; the polar of a point is the great circle perpendicular to it.' },
     ],
-    missing: 'No parallels and no dilation. A great circle through the south pole is drawn as a straight line. 3D objects other than the globe, SVG/PDF export and GeoGebra export are not offered.',
+    missing: 'No parallels and no dilation. A great circle through the south pole is drawn as a straight line. 3D objects other than the globe and GeoGebra export are not offered.',
     code: 'crates/pnm-core: spherical.rs (kernel), sconstruct.rs (constructions and the globe).',
   },
   {
     id: 'projective',
     name: 'Projective',
     model: 'Real projective plane · no curvature',
-    summary: 'Projective geometry keeps only incidence: points on lines. There is no distance, angle, circle or "between". The whole plane is shown as a disk whose rim is the line at infinity; the Chart button shows the same document in an ordinary affine chart, and the 3D button shows it on the closed half sphere it comes from.',
+    summary: 'Projective geometry keeps only incidence: points on lines. There is no distance, angle, circle or "between". The whole plane is shown as a disk whose rim is the line at infinity; the Disk button switches to an ordinary affine chart of the same document, and the 3D button shows it on the closed half sphere it comes from.',
     ideas: [
       { title: 'Homogeneous coordinates', body: 'A point is a triple (x : y : z) up to scale, a line a triple (a : b : c); the point lies on the line when ax + by + cz = 0. The chart is z = 1, so (x : y : 1) is the plane point (x, y).' },
       { title: 'Points at infinity', body: 'A triple with z = 0 is a point at infinity, an ordinary point of this plane: the direction of a family of parallel lines. The line z = 0 is the line at infinity. In the disk these are the rim points and the rim itself; in the chart, which cannot place them, they are drawn as rings on the rim of the view, in their direction.' },

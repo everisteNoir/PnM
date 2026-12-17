@@ -190,6 +190,8 @@ export class Viewer3D {
   minExtent = 3;
   /** On a globe only the near side can be hovered, as in `pickGlobe`. */
   globe = false;
+  /** Whether the far side of what is shown on the globe can be picked: a surface that is not closed shows its inside. */
+  nearOnly = true;
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
   private ground = true;
   private axes = true;
@@ -331,6 +333,17 @@ export class Viewer3D {
     return { x: vx * c.cy - y1 * c.sy, y: vx * c.sy + y1 * c.cy, z: vz * c.cp - vy * c.sp };
   }
 
+  /** The ray under the screen position, in the scene's coordinates: `[ox, oy, oz, dx, dy, dz]`. */
+  rayAt(px: number, py: number): Float64Array {
+    this.prepare();
+    const c = this.pc;
+    const sx = (px - c.width / 2) / c.unit, sy = (c.height / 2 - py) / c.unit;
+    const o = c.perspective ? { x: 0, y: -c.distance, z: 0 } : { x: sx, y: -c.distance, z: sy };
+    const d = c.perspective ? { x: sx, y: c.distance, z: sy } : { x: 0, y: 1, z: 0 };
+    const world = (v: Vec3) => { const y1 = v.y * c.cp + v.z * c.sp; return [v.x * c.cy - y1 * c.sy, v.x * c.sy + y1 * c.cy, v.z * c.cp - v.y * c.sp]; };
+    return Float64Array.from([...world(o), ...world(d)]);
+  }
+
   private hoverGlobe(px: number, py: number): number | null {
     const hit = this.pickGlobe(px, py);
     return hit.point ?? hit.curve;
@@ -340,7 +353,7 @@ export class Viewer3D {
   pickGlobe(px: number, py: number, pointTolerance = 11, curveTolerance = 8): { point: number | null; curve: number | null } {
     let point: { id: number; d: number } | null = null;
     let curve: { id: number; d: number } | null = null;
-    const near = 0.05;
+    const near = this.nearOnly ? 0.05 : Infinity;
     this.forEachDrawable((d) => {
       // The filled pieces of a polygon are not what is picked: its outline, a line with the same id, is.
       if (d.id === undefined || d.id < 0 || d.fade < 1 || d.kind === 'polygon') return;

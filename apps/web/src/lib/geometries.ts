@@ -93,6 +93,70 @@ export function placeInDisk(x: number, y: number, pixelsPerUnit: number): { x: n
   return { x, y, ideal: false };
 }
 
+/**
+ * Where a click or drag at `(x, y)` of the model shown puts a point of the hyperbolic plane: `placeInDisk` for
+ * the disks, and the same rules about the axis, which is the boundary of the half plane.
+ */
+export function placeInPlane(model: string, x: number, y: number, pixelsPerUnit: number): { x: number; y: number; ideal: boolean } | null {
+  if (model !== 'upper_half_plane') return placeInDisk(x, y, pixelsPerUnit);
+  if (y < -OUTSIDE_DISK_PX / pixelsPerUnit) return null;
+  if (y <= IDEAL_SNAP_PX / pixelsPerUnit) return { x, y: 0, ideal: true };
+  return { x, y, ideal: false };
+}
+
+/** Models that draw positions elsewhere than where the document keeps them. */
+export const movesPoints = (model: string): boolean => model === 'klein_disk' || model === 'upper_half_plane' || model === 'gnomonic';
+
+/**
+ * The view that shows a model: the pan in world units from the middle of the screen, and the zoom as a share of
+ * the smaller side of the canvas per world unit.
+ */
+export function modelFrame(model: string): { x: number; y: number; share: number } {
+  if (model === 'upper_half_plane') return { x: 0, y: 1.6, share: .22 };
+  if (model === 'sphere' || model === 'gnomonic') return { x: 0, y: 0, share: .2 };
+  return { x: 0, y: 0, share: .42 };
+}
+
+/** A way of drawing one geometry. The document is the same in each; only the picture differs. */
+export interface ModelInfo {
+  /** The name the engine knows it by. */
+  id: string;
+  name: string;
+  /** What it keeps and what it bends, in a few words. */
+  note: string;
+}
+
+export const MODELS: Partial<Record<GeometryId, ModelInfo[]>> = {
+  hyperbolic: [
+    { id: 'poincare_disk', name: 'Poincaré', note: 'true angles' },
+    { id: 'klein_disk', name: 'Klein', note: 'straight lines' },
+    { id: 'upper_half_plane', name: 'Half-plane', note: 'true angles' },
+  ],
+  spherical: [
+    { id: 'sphere', name: 'Stereographic', note: 'true angles' },
+    { id: 'gnomonic', name: 'Gnomonic', note: 'straight lines' },
+  ],
+};
+
+export const modelOf = (id: string): ModelInfo => Object.values(MODELS).flat().find((m) => m.id === id) ?? { id, name: id, note: '' };
+/** The model after `id` among those of the geometry, going round. */
+export function nextModel(geometry: string, id: string): ModelInfo {
+  const models = MODELS[geometryOf(geometry).id] ?? [];
+  return models[(models.findIndex((m) => m.id === id) + 1) % models.length] ?? modelOf(id);
+}
+
+/** What the 3D view of a hyperbolic document shows: the space itself, or the plane on a surface. */
+export type SurfaceId = 'ball' | 'hyperboloid' | 'hemisphere';
+
+export const SURFACES: { id: SurfaceId; name: string; note: string }[] = [
+  { id: 'ball', name: 'Ball', note: '3D hyperbolic space' },
+  { id: 'hyperboloid', name: 'Hyperboloid', note: 'the plane in space-time' },
+  { id: 'hemisphere', name: 'Hemisphere', note: 'lines are upright half circles' },
+];
+
+export const surfaceOf = (id: SurfaceId) => SURFACES.find((s) => s.id === id) ?? SURFACES[0];
+export const nextSurface = (id: SurfaceId) => SURFACES[(SURFACES.findIndex((s) => s.id === id) + 1) % SURFACES.length];
+
 /** −1, 0, +1, −0.25 … with a true minus sign. */
 export function formatK(k: number): string {
   const text = Number.isInteger(k) ? String(Math.abs(k)) : String(Math.abs(Number(k.toPrecision(4))));

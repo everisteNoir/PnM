@@ -6,6 +6,10 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- The **Klein model** of the hyperbolic plane, beside the Poincaré disk: lines are straight chords. The button in the top bar names the model on screen and turns one picture into the other; the document, its measurements and its angles are the same in both, you can build and drag in either, and exports show the model on screen. The Disk and Chart button of projective geometry now names the view on screen too.
+- The **upper half-plane** of the hyperbolic plane and the **gnomonic view** of the sphere (great circles are straight lines), chosen with the same button. You can build and drag in both. In the half plane the boundary is a straight line, and a point near it becomes a point at infinity. The gnomonic view shows one hemisphere and says how many points are on the other one. Turning one model into another is animated by a true projection or Möbius map, so every frame of it is a correct picture.
+- The **hyperboloid** and the **hemisphere**: in 3D a hyperbolic document can show its plane on either surface, chosen with a button next to the ball. Points are built and dragged on the surface itself, and one shape rises into the other. The hyperboloid is shown up to a height of 6, and the note says how many points are beyond it; 3D solids stay in the ball.
+- The 2D/3D button now names the view on screen, like the model buttons beside it, and clicking it switches.
 - Hyperbolic tools: **horocycles** (about a point on the boundary), **hypercycles** (of a line, through a point) and the **angle of parallelism** of a point and a line.
 - Hyperbolic tools: **horocycles** (about a point on the boundary), **hypercycles** (of a line, through a point) and the **angle of parallelism** of a point and a line.
 - 3D: **points on objects** (the Point tool on a line, plane, sphere or circle; they stay on it and slide when dragged), **tangent lines** from a point to a sphere, and **arcs, sectors and semicircles**.

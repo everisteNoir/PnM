@@ -10,6 +10,12 @@ pub struct PnmEngine {
     live_base: Option<Vec<(pnm_core::ObjectId, Vec2)>>,
     /// The document as it was while a turn of the sphere is being shown.
     turn_base: Option<Construction>,
+    /// The view while one model is being seen to turn into another.
+    model_frame: Option<pnm_core::ViewMap>,
+    /// Set while the coordinates the document is kept in are wanted instead of those of the model shown.
+    show_stored: bool,
+    /// The surface the 3D view of a hyperbolic document shows the plane on, when not the ball.
+    surface: Option<pnm_core::Lift>,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
@@ -26,6 +32,9 @@ impl PnmEngine {
             history: History::new(),
             live_base: None,
             turn_base: None,
+            model_frame: None,
+            show_stored: false,
+            surface: None,
             export_time: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
@@ -57,7 +66,8 @@ impl PnmEngine {
     }
 
     pub fn add_point(&mut self, x: f64, y: f64) -> Result<u32, JsValue> {
-        self.create(|c| c.add_point(Vec2::new(x, y)))
+        let position = self.pointed(x, y);
+        self.create(|c| c.add_point(position))
     }
 
     /// Rounds a position to the nearest multiple of `step`; returns `[x, y]`.
@@ -197,7 +207,11 @@ impl PnmEngine {
     /// `[id, x, y, id, x, y, ...]` array, ordered by ID. Undefined derived
     /// points are omitted.
     pub fn point_positions(&self) -> Vec<f64> {
-        let mut entries: Vec<_> = self.construction.positions().into_iter().collect();
+        let mut entries: Vec<_> = self
+            .construction
+            .view_positions(self.view())
+            .into_iter()
+            .collect();
         entries.sort_by_key(|(id, _)| *id);
         entries
             .into_iter()
@@ -236,19 +250,10 @@ impl PnmEngine {
     /// `[id, count, x0, y0, x1, y1, ..., id, count, ...]`. `pixels_per_unit` is the screen
     /// scale; the polyline stays within `tolerance_px` of the true geodesic.
     pub fn hyperbolic_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
+        let curves = self
+            .construction
+            .view_curves(self.view(), pixels_per_unit, tolerance_px);
         let mut out = Vec::new();
-        let curves = if self.construction.geometry.family == GeometryFamily::Spherical {
-            self.construction
-                .spherical_curves(pixels_per_unit, tolerance_px)
-        } else if self.construction.geometry.family == GeometryFamily::Projective {
-            self.construction
-                .projective_disk_curves()
-                .into_iter()
-                .collect::<Vec<_>>()
-        } else {
-            self.construction
-                .hyperbolic_curves(pixels_per_unit, tolerance_px)
-        };
         for (id, points) in curves {
             out.push(f64::from(id.0));
             out.push((points.len() / 2) as f64);
@@ -257,18 +262,15 @@ impl PnmEngine {
         out
     }
 
-    /// Every angle of a hyperbolic document as `[id, vertex_x, vertex_y, first, sweep, ...]`: the first arm
-    /// leaves at `first` radians and the angle opens counter-clockwise by `sweep` radians.
+    /// Every angle of a hyperbolic or spherical document as `[id, vertex_x, vertex_y, first, sweep, size, ...]`:
+    /// the first arm leaves at `first` radians and the arc opens counter-clockwise by `sweep` radians; `size`
+    /// is what the angle measures, which differs from `sweep` in a model that bends angles.
     pub fn hyperbolic_angles(&self) -> Vec<f64> {
-        let angles = if self.construction.geometry.family == GeometryFamily::Spherical {
-            self.construction.spherical_angles()
-        } else {
-            self.construction.hyperbolic_angles()
-        };
-        angles
+        self.construction
+            .view_angles(self.view())
             .into_iter()
-            .flat_map(|(id, vertex, first, sweep)| {
-                [f64::from(id.0), vertex.x, vertex.y, first, sweep]
+            .flat_map(|(id, vertex, first, sweep, size)| {
+                [f64::from(id.0), vertex.x, vertex.y, first, sweep, size]
             })
             .collect()
     }
@@ -285,33 +287,40 @@ impl PnmEngine {
         let [x0, y0, x1, y1] = *ends else {
             return Vec::new();
         };
-        let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
-        if self.construction.geometry.family == GeometryFamily::Spherical {
-            return Construction::spherical_preview(a, b, kind, pixels_per_unit, tolerance_px);
-        }
+        let (a, b) = (self.pointed(x0, y0), self.pointed(x1, y1));
         if self.construction.geometry.family == GeometryFamily::Projective {
             return Construction::projective_disk_preview(a, b);
         }
-        if kind == "ray" {
-            return Construction::hyperbolic_ray_preview(a, b, pixels_per_unit, tolerance_px);
-        }
-        Construction::hyperbolic_preview(a, b, kind == "segment", pixels_per_unit, tolerance_px)
+        let outline = if self.construction.geometry.family == GeometryFamily::Spherical {
+            Construction::spherical_preview(a, b, kind, pixels_per_unit, tolerance_px)
+        } else if kind == "ray" {
+            Construction::hyperbolic_ray_preview(a, b, pixels_per_unit, tolerance_px)
+        } else {
+            Construction::hyperbolic_preview(a, b, kind == "segment", pixels_per_unit, tolerance_px)
+        };
+        self.view().outline(&outline, pixels_per_unit, tolerance_px)
     }
 
-    /// `[cx, cy, radius]` of the hyperbolic circle about the first point of `ends` `[x0, y0, x1, y1]` through the
-    /// second, as drawn in the disk (for the rubber band); empty when there is no such circle.
-    pub fn hyperbolic_circle_preview(&self, ends: &[f64]) -> Vec<f64> {
+    /// The hyperbolic circle about the first point of `ends` `[x0, y0, x1, y1]` through the second, for the
+    /// rubber band: `[cx, cy, radius]` where it is drawn as a circle, and a polyline `[x0, y0, ...]` where the
+    /// model shown draws it otherwise; empty when there is no such circle.
+    pub fn hyperbolic_circle_preview(&self, ends: &[f64], pixels_per_unit: f64) -> Vec<f64> {
         let [x0, y0, x1, y1] = *ends else {
             return Vec::new();
         };
-        let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        let (a, b) = (self.pointed(x0, y0), self.pointed(x1, y1));
         let preview = if self.construction.geometry.family == GeometryFamily::Spherical {
             Construction::spherical_circle_preview(a, b)
         } else {
             Construction::hyperbolic_circle_preview(a, b)
         };
+        let view = self.view();
         preview.map_or_else(Vec::new, |(center, radius)| {
-            vec![center.x, center.y, radius]
+            if view.is_plain() {
+                vec![center.x, center.y, radius]
+            } else {
+                view.circle(center, radius, pixels_per_unit, 0.25)
+            }
         })
     }
 
@@ -329,7 +338,10 @@ impl PnmEngine {
     /// that join the ends of the measured segment to it. `pixels_per_unit` is the view scale.
     pub fn measurements(&self, pixels_per_unit: f64) -> Vec<f64> {
         let mut flat = Vec::new();
-        for m in self.construction.measurements(pixels_per_unit) {
+        for m in self
+            .construction
+            .view_measurements(self.view(), pixels_per_unit)
+        {
             flat.extend([
                 f64::from(m.id.0),
                 m.value.unwrap_or(f64::NAN),
@@ -357,12 +369,9 @@ impl PnmEngine {
     }
 
     pub fn move_point(&mut self, id: u32, x: f64, y: f64) -> Result<(), JsValue> {
+        let position = self.pointed(x, y);
         self.history
-            .move_point(
-                &mut self.construction,
-                pnm_core::ObjectId(id),
-                Vec2::new(x, y),
-            )
+            .move_point(&mut self.construction, pnm_core::ObjectId(id), position)
             .map_err(js_error)
     }
 
@@ -523,14 +532,15 @@ impl PnmEngine {
     /// Every defined circle as a flat `[id, cx, cy, radius, ...]` array.
     pub fn circle_geometries(&self) -> Vec<f64> {
         self.construction
-            .circle_geometries()
+            .view_circles(self.view())
             .into_iter()
             .flat_map(|(id, (center, radius))| [f64::from(id.0), center.x, center.y, radius])
             .collect()
     }
 
     pub fn add_point_on(&mut self, curve: u32, x: f64, y: f64) -> Result<u32, JsValue> {
-        self.create(|c| c.add_point_on(oid(curve), Vec2::new(x, y)))
+        let near = self.pointed(x, y);
+        self.create(|c| c.add_point_on(oid(curve), near))
     }
 
     pub fn add_arc(&mut self, center: u32, start: u32, end: u32) -> Result<u32, JsValue> {
@@ -581,7 +591,7 @@ impl PnmEngine {
     /// Flat `[id, count, x0, y0, x1, y1, ...]` per conic outline.
     pub fn conic_geometries(&self) -> Vec<f64> {
         let mut out = Vec::new();
-        for (id, run) in self.construction.conic_geometries() {
+        for (id, run) in self.construction.view_conics(self.view()) {
             out.push(f64::from(id.0));
             out.push(run.len() as f64);
             for p in run {
@@ -641,7 +651,7 @@ impl PnmEngine {
     /// Flat `[id, cx, cy, radius, start, sweep]` per arc, sector or semicircle.
     pub fn arc_geometries(&self) -> Vec<f64> {
         self.construction
-            .arc_geometries()
+            .view_arcs(self.view())
             .into_iter()
             .flat_map(|(id, (c, r, start, sweep))| [f64::from(id.0), c.x, c.y, r, start, sweep])
             .collect()
@@ -707,6 +717,12 @@ impl PnmEngine {
     /// The 3D items of the document as JSON: imported static geometry plus the live objects
     /// (those carry an `id`).
     pub fn space_json(&self) -> Result<String, JsValue> {
+        if let Some(lift) = self.lift() {
+            // The plane on a surface: only the construction drawn on it, not the solids of the space.
+            let mut space = pnm_core::space::Space::default();
+            space.items = self.construction.hyperbolic_surface_items(lift);
+            return serde_json::to_string(&space).map_err(js_error);
+        }
         let mut space = self.construction.space.clone();
         let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
         space.items.extend(self.construction.solid_items(reach));
@@ -735,8 +751,43 @@ impl PnmEngine {
         found.map(|(px, py)| vec![px, py]).unwrap_or_default()
     }
 
+    /// Shows the 3D view of a hyperbolic document `fraction` of the way from the surface `from` to `to`
+    /// (`"ball"`, `"hemisphere"` or `"hyperboloid"`); arriving at the ball shows the space again.
+    pub fn set_surface(&mut self, from: &str, to: &str, fraction: f64) -> Result<(), JsValue> {
+        let named = |name: &str| match name {
+            "ball" => Ok(pnm_core::Surface::Disk),
+            "hemisphere" => Ok(pnm_core::Surface::Hemisphere),
+            "hyperboloid" => Ok(pnm_core::Surface::Hyperboloid),
+            other => Err(JsValue::from_str(&format!("{other} is not a surface"))),
+        };
+        let lift = pnm_core::Lift::between(named(from)?, named(to)?, fraction);
+        self.surface = (!lift.is_flat()).then_some(lift);
+        Ok(())
+    }
+
+    /// The disk position `[x, y]` under the ray from `(ox, oy, oz)` along `(dx, dy, dz)` on the surface
+    /// shown, for a click on it; empty when the ray misses.
+    pub fn surface_to_plane(&self, ray: &[f64]) -> Vec<f64> {
+        let ([ox, oy, oz, dx, dy, dz], Some(lift)) = (ray, self.lift()) else {
+            return Vec::new();
+        };
+        let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+        let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+        lift.under(origin, direction)
+            .map_or_else(Vec::new, |p| vec![p.x, p.y])
+    }
+
+    /// How many points the surface shown does not reach.
+    pub fn surface_hidden_points(&self) -> usize {
+        self.lift()
+            .map_or(0, |lift| self.construction.surface_hidden_count(lift))
+    }
+
     /// Number of 3D items (imported plus live), without building JSON.
     pub fn space_item_count(&self) -> usize {
+        if let Some(lift) = self.lift() {
+            return self.construction.hyperbolic_surface_items(lift).len();
+        }
         self.construction.space.items.len()
             + self.construction.solid_items(1.0e5).len()
             + match self.construction.geometry.family {
@@ -992,7 +1043,27 @@ impl PnmEngine {
 
     /// The radii of the latitude circles of the spherical plane view.
     pub fn spherical_latitude(&self) -> Vec<f64> {
-        Construction::spherical_latitude_radii().to_vec()
+        self.construction.view_latitudes(self.view())
+    }
+
+    /// The boundary of the model shown as a polyline where it is not the unit circle (empty when there is none
+    /// to draw), and `undefined` when the unit circle is it.
+    pub fn model_boundary(&self, pixels_per_unit: f64) -> Option<Vec<f64>> {
+        self.view().boundary(pixels_per_unit, 0.25)
+    }
+
+    /// The points of a hyperbolic document that lie at infinity.
+    pub fn ideal_points(&self) -> Vec<u32> {
+        self.construction
+            .ideal_points()
+            .into_iter()
+            .map(|id| id.0)
+            .collect()
+    }
+
+    /// How many points the model shown leaves out.
+    pub fn hidden_points(&self) -> usize {
+        self.construction.view_hidden_count(self.view())
     }
 
     /// Projective only: the point at infinity of a line.
@@ -1030,12 +1101,35 @@ impl PnmEngine {
         self.create(|c| c.add_projective_image(oid(point), ids(from), ids(to)))
     }
 
-    /// Projective only: draws the document as the unit disk (`true`, opposite rim points are one point) or in the
-    /// affine chart (`false`). The document is the same either way.
-    pub fn set_projective_view(&mut self, disk: bool) -> Result<(), JsValue> {
+    /// Chooses the model the document is drawn in (`"poincare_disk"`, `"klein_disk"`, `"upper_half_plane"`,
+    /// `"sphere"`, `"gnomonic"`, `"projective_homogeneous"` for the affine chart, `"projective_disk"`). The
+    /// document does not change.
+    pub fn set_model(&mut self, model: &str) -> Result<(), JsValue> {
+        self.model_frame = None;
         self.construction
-            .set_projective_view(disk)
+            .set_model(model_named(model)?)
             .map_err(js_error)
+    }
+
+    /// Shows the figure `fraction` of the way from the model `from` to the model the document is now in, until
+    /// `end_model_frame`.
+    pub fn model_frame(&mut self, from: &str, fraction: f64) -> Result<(), JsValue> {
+        self.model_frame = Some(pnm_core::ViewMap::between(
+            model_named(from)?,
+            self.construction.geometry.model,
+            fraction,
+        ));
+        Ok(())
+    }
+
+    pub fn end_model_frame(&mut self) {
+        self.model_frame = None;
+    }
+
+    /// While on, positions and curves are given, and input is taken, in the coordinates the document is kept
+    /// in, whatever model is shown (the 3D views work in them).
+    pub fn show_stored(&mut self, on: bool) {
+        self.show_stored = on;
     }
 
     /// Projective only: the polar line of a point with respect to a conic (its tangent when it is on the conic).
@@ -1190,7 +1284,8 @@ impl PnmEngine {
             for (id, position) in base {
                 let _ = self.construction.move_point(id, position);
             }
-            let _ = self.construction.move_point(oid(dragged), Vec2::new(x, y));
+            let position = self.pointed(x, y);
+            let _ = self.construction.move_point(oid(dragged), position);
         }
     }
 
@@ -1378,6 +1473,11 @@ fn build_constraint(
     })
 }
 
+fn model_named(name: &str) -> Result<pnm_core::geometry::GeometryModel, JsValue> {
+    serde_json::from_value(serde_json::Value::String(name.to_owned()))
+        .map_err(|_| JsValue::from_str(&format!("{name} is not a model of this plane")))
+}
+
 fn oid(id: u32) -> pnm_core::ObjectId {
     pnm_core::ObjectId(id)
 }
@@ -1402,6 +1502,31 @@ fn export_options(
 }
 
 impl PnmEngine {
+    /// The surface the 3D view shows, for a hyperbolic document.
+    fn lift(&self) -> Option<pnm_core::Lift> {
+        self.surface
+            .filter(|_| self.construction.geometry.family == GeometryFamily::Hyperbolic)
+    }
+
+    /// The view positions and curves are given in just now.
+    fn view(&self) -> pnm_core::ViewMap {
+        if self.show_stored {
+            pnm_core::ViewMap::PLAIN
+        } else {
+            self.model_frame
+                .unwrap_or_else(|| self.construction.view_map())
+        }
+    }
+
+    /// Where the document keeps what is pointed at `(x, y)` in the model shown.
+    fn pointed(&self, x: f64, y: f64) -> Vec2 {
+        if self.show_stored {
+            Vec2::new(x, y)
+        } else {
+            self.construction.view_map().back(Vec2::new(x, y))
+        }
+    }
+
     fn export_source(&self) -> Construction {
         let source = match self.export_time {
             Some(time) => self.construction.at_time(time),

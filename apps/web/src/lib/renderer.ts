@@ -33,6 +33,13 @@ export function setProjectiveDisk(on: boolean): void { projectiveDisk = on; }
 function rimTwin(position: Vec2): Vec2 | null {
   return projectiveDisk && Math.hypot(position.x, position.y) > 1 - 1e-9 ? { x: -position.x, y: -position.y } : null;
 }
+/** The boundary of the model: the unit circle, the axis of the half plane, or a polyline (empty when there is none). */
+let boundary: 'circle' | 'axis' | ArrayLike<number> = 'circle';
+/** Points at infinity of the hyperbolic plane, which are drawn hollow wherever the model puts them. */
+let idealPoints: ReadonlySet<number> = new Set();
+/** A line about the figure that the model cannot say by drawing. */
+let viewNote = '';
+export function setModelView(next: 'circle' | 'axis' | ArrayLike<number>, ideal: ReadonlySet<number>, note: string): void { boundary = next; idealPoints = ideal; viewNote = note; }
 let hyperbolicShapes: Map<number, Float64Array> | null = null;
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
 /** Decodes the engine's flat `[id, count, x, y, ...]` list. */
@@ -47,14 +54,17 @@ export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float
   }
   return map;
 }
-/** An angle of a hyperbolic document: its vertex, where the first arm leaves (radians) and how far the angle opens counter-clockwise. */
-export interface AngleShape { vertex: Vec2; first: number; sweep: number; }
+/**
+ * An angle of a hyperbolic document: its vertex, where the first arm leaves (radians), how far its arc opens
+ * counter-clockwise, and what it measures (which is not the arc in a model that bends angles).
+ */
+export interface AngleShape { vertex: Vec2; first: number; sweep: number; size: number; }
 let hyperbolicAngleShapes: Map<number, AngleShape> = new Map();
 export function setHyperbolicAngles(angles: Map<number, AngleShape>): void { hyperbolicAngleShapes = angles; }
-/** Reads the engine's flat `[id, x, y, first, sweep, ...]` angle list. */
+/** Reads the engine's flat `[id, x, y, first, sweep, size, ...]` angle list. */
 export function readHyperbolicAngles(flat: ArrayLike<number>): Map<number, AngleShape> {
   const map = new Map<number, AngleShape>();
-  for (let i = 0; i + 4 < flat.length; i += 5) map.set(flat[i], { vertex: { x: flat[i + 1], y: flat[i + 2] }, first: flat[i + 3], sweep: flat[i + 4] });
+  for (let i = 0; i + 5 < flat.length; i += 6) map.set(flat[i], { vertex: { x: flat[i + 1], y: flat[i + 2] }, first: flat[i + 3], sweep: flat[i + 4], size: flat[i + 5] });
   return map;
 }
 /** Screen polyline of a conic. */
@@ -255,6 +265,7 @@ export function hitTestCurve(
       const closed = (object.kind.type === 'polygon' || object.kind.type === 'sector') && run.length >= 4;
       for (let i = 2; i < run.length + (closed ? 2 : 0); i += 2) {
         const j = i % run.length;
+        if (!Number.isFinite(run[i - 2]) || !Number.isFinite(run[j])) continue;
         const a = screenPoint({ x: run[i - 2], y: run[i - 1] }, width, height, view), b = screenPoint({ x: run[j], y: run[j + 1] }, width, height, view);
         const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
         const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
@@ -510,10 +521,22 @@ export function drawConstruction(
     context.stroke();
   }
 
-  if (hyperbolicShapes) {
-    // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin. On the sphere the same circle is the equator, a guide only, and nothing is outside it.
+  if (hyperbolicShapes && boundary === 'axis') {
+    // The half plane: the plane is what lies above the axis, which is its boundary at infinity.
+    context.fillStyle = `rgba(${WHITE},.028)`;
+    context.fillRect(0, 0, width, Math.max(0, Math.min(height, cy)));
     context.beginPath();
-    context.arc(cx, cy, scale, 0, Math.PI * 2);
+    context.moveTo(0, cy);
+    context.lineTo(width, cy);
+    context.lineWidth = 1.2;
+    context.strokeStyle = `rgba(${WHITE},.38)`;
+    context.stroke();
+  } else if (hyperbolicShapes && (boundary === 'circle' || boundary.length > 0)) {
+    // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin. On the sphere the same circle is the equator, a guide only, and nothing is outside it.
+    // While one model turns into another the boundary comes from the engine, bending from the one into the other.
+    context.beginPath();
+    if (boundary === 'circle') context.arc(cx, cy, scale, 0, Math.PI * 2);
+    else if (typeof boundary !== 'string') for (let i = 0; i < boundary.length; i += 2) context.lineTo(cx + boundary[i] * scale, cy - boundary[i + 1] * scale);
     if (projectiveDisk) {
       // The projective plane: the rim is the line at infinity, in amber like the equator of its sphere model.
       context.fillStyle = `rgba(${WHITE},.02)`;
@@ -536,6 +559,13 @@ export function drawConstruction(
       context.stroke();
     }
     context.setLineDash([]);
+  }
+  if (viewNote) {
+    context.fillStyle = `rgba(${WHITE},.55)`;
+    context.font = '11px system-ui, sans-serif';
+    context.textAlign = 'center';
+    context.fillText(viewNote, width / 2, height - 64);
+    context.textAlign = 'start';
   }
 
   // Curves first so points always sit on top of them.
@@ -599,7 +629,7 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     const bloom = progress >= 1 ? 1 : Math.max(0, (progress - .55) / .45);
     if (bloom > 0) {
       context.beginPath();
-      traceCurve(context, maps, object, width, height, view, 1, null);
+      traceCurve(context, maps, object, width, height, view, 1, null, true);
       context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${(emphasised ? .1 : .07) * bloom})`;
       context.fill();
     }
@@ -666,11 +696,13 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     let vertex: Vec2 | null = null;
     let first = 0;
     let sweep = 0;
+    let size: number | null = null;
     if (hyperbolicShapes) {
-      // In the disk the engine reads the arms off the geodesics (conformally, so the screen angle is the true one).
+      // The engine reads the arms off the geodesics, and says what the angle measures: in a model that keeps
+      // angles that is what is seen.
       const shape = hyperbolicAngleShapes.get(object.id);
       if (!shape) continue;
-      ({ vertex, first, sweep } = shape);
+      ({ vertex, first, sweep, size } = shape);
     } else if (object.kind.type === 'angle') {
       const { a, vertex: v, b } = object.kind.data;
       const pa = positions.get(a), pv = positions.get(v), pb = positions.get(b);
@@ -705,7 +737,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     context.font = '11px system-ui, sans-serif';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(`${(sweep * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
+    context.fillText(`${((size ?? sweep) * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
     context.restore();
   }
 }
@@ -1047,7 +1079,7 @@ function drawPointAt(
   context.globalAlpha = Math.min(1, alpha);
   stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
   // A point on the boundary circle of the Poincaré disk, or a projective point at infinity, is not in the plane: drawn hollow.
-  const ideal = isAtInfinity(position) || (hyperbolicShapes !== null && !sphericalView && Math.hypot(position.x, position.y) > 1 - 1e-9);
+  const ideal = isAtInfinity(position) || idealPoints.has(object.id);
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   if (ideal) {
@@ -1085,6 +1117,7 @@ function traceCurve(
   view: CanvasView,
   progress: number,
   tips: number[] | null,
+  filling = false,
 ): void {
   const cx = width / 2 + view.x;
   const cy = height / 2 + view.y;
@@ -1129,18 +1162,24 @@ function traceCurve(
     const whole = Math.min(segments, Math.floor(reach));
     let tip = screenPoint({ x: run[0], y: run[1] }, width, height, view);
     context.moveTo(tip.x, tip.y);
+    // Where the model shows only part of the curve, a NaN point stands between two runs: a stroke breaks
+    // there and a fill is closed across it.
+    let broken = false;
     for (let i = 1; i <= whole; i++) {
+      if (!Number.isFinite(run[2 * i])) { broken = !filling; continue; }
       tip = screenPoint({ x: run[2 * i], y: run[2 * i + 1] }, width, height, view);
-      context.lineTo(tip.x, tip.y);
+      if (broken) context.moveTo(tip.x, tip.y);
+      else context.lineTo(tip.x, tip.y);
+      broken = false;
     }
-    if (whole < segments) {
+    if (whole < segments && Number.isFinite(run[2 * whole]) && Number.isFinite(run[2 * whole + 2])) {
       const f = reach - whole;
       const next = screenPoint({ x: run[2 * whole + 2], y: run[2 * whole + 3] }, width, height, view);
       tip = { x: tip.x + (next.x - tip.x) * f, y: tip.y + (next.y - tip.y) * f };
       context.lineTo(tip.x, tip.y);
     }
     if (animating && tips && (!closed || progress < .55)) tips.push(tip.x, tip.y);
-    if (!animating && closed) context.closePath();
+    if (!animating && closed && (filling || !run.some(Number.isNaN))) context.closePath();
   } else if (object.kind.type === 'polygon') {
     const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
     if (corners.some((corner) => !corner)) return;

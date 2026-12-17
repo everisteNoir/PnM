@@ -55,11 +55,13 @@ pub(crate) fn number(value: f64) -> String {
     text.replace('-', "−")
 }
 
-/// Every angle of the document as `(id, vertex, first arm in radians, anticlockwise sweep)`.
-fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64)> {
+/// Every angle of the document as `(id, vertex, first arm in radians, anticlockwise sweep, size)`: the last
+/// is what the angle measures, which a model that bends angles does not draw.
+fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
     match construction.geometry.family {
-        GeometryFamily::Hyperbolic => construction.hyperbolic_angles(),
-        GeometryFamily::Spherical => construction.spherical_angles(),
+        GeometryFamily::Hyperbolic | GeometryFamily::Spherical => {
+            construction.view_angles(construction.view_map())
+        }
         GeometryFamily::Projective => Vec::new(),
         GeometryFamily::Euclidean => {
             let positions = construction.positions();
@@ -89,12 +91,8 @@ fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64)> {
                         _ => return None,
                     };
                     let first = heading(from);
-                    Some((
-                        object.id,
-                        vertex,
-                        first,
-                        (heading(to) - first).rem_euclid(TAU),
-                    ))
+                    let sweep = (heading(to) - first).rem_euclid(TAU);
+                    Some((object.id, vertex, first, sweep, sweep))
                 })
                 .collect()
         }
@@ -131,7 +129,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
     let unit = 1.0 / pixels_per_unit;
     let shown = |id: ObjectId| construction.get(id).filter(|o| !o.hidden);
 
-    for (id, vertex, first, sweep) in angles(construction) {
+    for (id, vertex, first, sweep, size) in angles(construction) {
         let Some(object) = shown(id) else { continue };
         let at = |angle: f64, radius: f64| vertex + Vec2::new(angle.cos(), angle.sin()) * radius;
         let steps = 2 + (sweep / TAU * 72.0).ceil() as u32;
@@ -153,7 +151,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             from_left: false,
             position: at(first + sweep / 2.0, ANGLE_LABEL_PX * unit),
             rotation: 0.0,
-            text: format!("{:.1}°", sweep.to_degrees()),
+            text: format!("{:.1}°", size.to_degrees()),
         });
     }
 
@@ -175,7 +173,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         }
     }
 
-    for measured in construction.measurements(pixels_per_unit) {
+    for measured in construction.view_measurements(construction.view_map(), pixels_per_unit) {
         let Some(object) = shown(measured.id) else {
             continue;
         };
@@ -183,7 +181,10 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             continue;
         };
         let value = measured.value.unwrap_or(f64::NAN);
-        if measured.anchor.x.abs().max(measured.anchor.y.abs()) > FAR {
+        // A number at infinity, or where the model shows nothing (NaN), is not written.
+        if !measured.anchor.x.is_finite()
+            || measured.anchor.x.abs().max(measured.anchor.y.abs()) > FAR
+        {
             continue;
         }
         let Some(dimension) = measured.dimension else {

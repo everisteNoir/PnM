@@ -280,6 +280,86 @@ const TESTS = [
       }
     }
   }],
+  ['shows the hyperbolic plane in the Klein model and back', async (page) => {
+    await start(page);
+    await page.press('button', 'Euclidean');
+    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Hyperbolic');
+    await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
+    await page.key('p');
+    await page.click(560, 400);
+    await page.click(700, 470);
+    const points = async () => JSON.stringify((await page.objects()).map((o) => o.kind.data.position));
+    await page.untilDraft((list) => kinds(list) === 'point,point', 'two points');
+    const before = await points();
+    await page.press('button.view-toggle', 'Poincar');
+    await sleep(1200);
+    expect((await page.draft()).geometry.model === 'klein_disk', 'the model was not saved');
+    expect(await page.evaluate(`document.querySelector('button.view-toggle').textContent`) === 'Klein', 'the button does not name the model on screen');
+    expect(await points() === before, 'changing the model moved the points');
+    await page.key('p');
+    await page.click(640, 300);
+    await page.untilDraft((list) => list.length === 3, 'a point made in the Klein model');
+    await page.press('button.view-toggle', 'Klein');
+    await sleep(1500);
+    expect((await page.draft()).geometry.model === 'upper_half_plane', 'the half plane was not saved');
+    await page.key('p');
+    await page.click(760, 300);
+    await page.untilDraft((list) => list.length === 4, 'a point made in the half plane');
+    await page.press('button.view-toggle', 'Half');
+    await sleep(1500);
+    expect((await page.draft()).geometry.model === 'poincare_disk', 'the Poincaré model was not saved');
+  }],
+  ['shows the sphere in the gnomonic view and back', async (page) => {
+    await start(page);
+    await page.press('button', 'Euclidean');
+    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Spherical');
+    await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
+    await page.key('p');
+    await page.click(560, 400);
+    await page.untilDraft((list) => kinds(list) === 'point', 'a point');
+    await page.press('button.view-toggle', 'Stereographic');
+    await sleep(1200);
+    expect((await page.draft()).geometry.model === 'gnomonic', 'the model was not saved');
+    expect(await page.evaluate(`document.querySelector('button.view-toggle').textContent`) === 'Gnomonic', 'the button does not name the model on screen');
+    await page.key('p');
+    await page.click(720, 460);
+    await page.untilDraft((list) => list.length === 2, 'a point made in the gnomonic view');
+    await page.press('button.view-toggle', 'Gnomonic');
+    await sleep(1200);
+    expect((await page.draft()).geometry.model === 'sphere', 'the stereographic model was not saved');
+  }],
+  ['builds and drags points on the hyperboloid and the hemisphere', async (page) => {
+    await start(page);
+    await page.press('button', 'Euclidean');
+    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Hyperbolic');
+    await page.press('button[aria-label="Switch to 3D"]');
+    await sleep(1500);
+    const label = () => page.evaluate(`document.querySelector('button.view-toggle').textContent`);
+    const points = async () => (await page.draft()).objects.filter((o) => o.kind.type === 'point').map((o) => o.kind.data.position);
+    await page.press('button.view-toggle', 'Ball');
+    await sleep(1500);
+    expect(await label() === 'Hyperboloid', 'the button does not name the surface on screen');
+    await page.key('p');
+    await page.click(640, 400);
+    await page.untilDraft((list) => list.length === 1, 'a point on the hyperboloid');
+    await page.press('button.view-toggle', 'Hyperboloid');
+    await sleep(1500);
+    await page.key('p');
+    await page.click(640, 330);
+    await page.untilDraft((list) => list.length === 2, 'a point on the hemisphere');
+    expect((await points()).every((p) => Math.hypot(p.x, p.y) < 1), 'a point left the disk');
+    await page.key('v');
+    const before = JSON.stringify(await points());
+    await page.drag([640, 330], [700, 320]);
+    await sleep(500);
+    expect(JSON.stringify(await points()) !== before, 'the point was not dragged');
+    await page.key('z', 'ctrl');
+    await sleep(500);
+    expect(JSON.stringify(await points()) === before, 'the drag was not one undo step');
+    await page.press('button.view-toggle', 'Hemisphere');
+    await sleep(1500);
+    expect(await label() === 'Ball', 'the ball did not come back');
+  }],
 ];
 
 async function main() {

@@ -17,6 +17,7 @@ mod hconstruct;
 mod hsolid;
 pub use hsolid::boundary as hyperbolic_boundary;
 pub mod history;
+mod hsurface;
 pub mod hyperbolic;
 pub mod measure;
 pub mod metadata;
@@ -30,6 +31,9 @@ pub mod spherical;
 pub mod style;
 pub mod timeline;
 pub mod vecexpr;
+mod view;
+pub use hsurface::{Lift, Surface};
+pub use view::ViewMap;
 
 pub use constraints::{Constraint, SolveReport, SolveStatus};
 pub use history::History;

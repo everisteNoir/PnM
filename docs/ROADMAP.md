@@ -99,6 +99,9 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [ ] Projective, still open: conics given by tangents (duality), drawing the line at infinity in the plane view.
 
 **Hyperbolic**
+- [x] Klein model beside the Poincaré disk, with the change between them animated (2026-12-17).
+- [x] Upper half-plane, and the gnomonic view of the sphere (2026-12-17).
+- [x] Hyperboloid and hemisphere of the hyperbolic plane in 3D, built and dragged on directly (2026-12-17).
 - [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).
 - [x] Angle of parallelism, horocycles and hypercycles (2026-12-16).
 - [x] Ellipse, hyperbola and parabola as hyperbolic loci; constraints (fix, distance, perpendicular, equal length, on a locus); first 3D objects in the Poincaré ball (point, midpoint, segment, line, ray, plane, polygon, sphere) (2026-12-16).
