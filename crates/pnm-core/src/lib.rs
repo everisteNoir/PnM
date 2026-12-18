@@ -29,6 +29,7 @@ mod pconstruct;
 pub mod pdf_font;
 pub mod projective;
 mod quotient;
+mod sconic;
 mod sconstruct;
 pub mod solid;
 pub mod space;
@@ -1181,15 +1182,17 @@ impl Construction {
         length: f64,
         degrees: f64,
     ) -> Result<ObjectId, GeometryError> {
-        if self.is_curved() {
+        let engines = self.is_hyperbolic() || self.is_spherical() || self.is_elliptic();
+        if self.is_curved() && !engines {
             return Err(GeometryError::InvalidProject(
-                "a point at a given distance is not supported in curved geometry".into(),
+                "a point at a given distance is not supported in this geometry".into(),
             ));
         }
         self.defined_point(from)?;
+        // The length is given as measured and kept as the engine of the document counts it.
         self.push_derived_point(ObjectKind::Offset {
             from,
-            length,
+            length: length / self.length_scale(),
             degrees,
         })
     }
@@ -1333,12 +1336,21 @@ impl Construction {
         c: ObjectId,
         centre: euclid::CentreKind,
     ) -> Result<ObjectId, GeometryError> {
-        self.require_plane()?;
+        self.require_centre_geometry()?;
         for id in [a, b, c] {
             self.defined_point(id)?;
         }
         ensure_distinct(&[a, b, c])?;
         self.push_derived_point(ObjectKind::TriangleCentre { a, b, c, centre })
+    }
+
+    /// The planes with a triangle whose centres can be built: the flat one and the three of constant curvature.
+    fn require_centre_geometry(&self) -> Result<(), GeometryError> {
+        if self.is_hyperbolic() || self.is_spherical() || self.is_elliptic() {
+            Ok(())
+        } else {
+            self.require_plane()
+        }
     }
 
     fn require_plane(&self) -> Result<(), GeometryError> {
@@ -1624,7 +1636,7 @@ impl Construction {
         } else {
             ObjectKind::Ellipse { f1, f2, through }
         };
-        if self.is_hyperbolic() {
+        if self.is_hyperbolic() || self.is_spherical() || self.is_elliptic() {
             return self.push_conic(kind);
         }
         let shape = if hyperbola {
@@ -1655,9 +1667,20 @@ impl Construction {
         self.push_conic(ObjectKind::ConicMatrix { coefficients })
     }
 
+    /// Whether the conic `id` has a curve with the points as they are.
+    fn conic_exists(&self, id: ObjectId) -> bool {
+        if self.is_spherical() {
+            self.spherical_object_defined(id)
+        } else if self.is_elliptic() {
+            self.elliptic_object_defined(id)
+        } else {
+            self.conic_geometries().contains_key(&id)
+        }
+    }
+
     fn push_conic(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
         let id = self.push_object(kind)?;
-        if self.conic_geometries().contains_key(&id) {
+        if self.conic_exists(id) {
             Ok(id)
         } else {
             self.objects.pop();
@@ -1682,7 +1705,7 @@ impl Construction {
             return Err(GeometryError::ExpectedStraight(directrix));
         }
         let id = self.push_object(ObjectKind::Parabola { focus, directrix })?;
-        if self.conic_geometries().contains_key(&id) {
+        if self.conic_exists(id) {
             Ok(id)
         } else {
             self.objects.pop();
@@ -1836,6 +1859,10 @@ impl Construction {
             return self.minkowski_conics().into_iter().collect();
         }
         let mut traces = self.trace_geometries();
+        // The conics of the sphere and of the elliptic plane are drawn with their other curves.
+        if self.is_spherical() || self.is_elliptic() {
+            return traces;
+        }
         if self.is_hyperbolic() {
             traces.extend(self.hyperbolic_conics());
             return traces;
@@ -2648,12 +2675,11 @@ impl Construction {
                 let centre = self
                     .point_position(from)
                     .ok_or(GeometryError::UndefinedPoint(from))?;
-                let way = (position - centre) * length.signum();
                 // On the centre itself there is no direction to take.
-                let degrees = if way.length() <= RELATIVE_TOLERANCE * length.abs() {
-                    degrees
-                } else {
-                    way.y.atan2(way.x).to_degrees()
+                let degrees = match self.heading_degrees(centre, position) {
+                    Some(toward) if length < 0.0 => toward + 180.0,
+                    Some(toward) => toward,
+                    None => degrees,
                 };
                 ObjectKind::Offset {
                     from,
@@ -3416,8 +3442,11 @@ impl Construction {
                         ));
                     }
                 }
-                ObjectKind::Inversion { .. } | ObjectKind::TriangleCentre { .. } => {
+                ObjectKind::Inversion { .. } => {
                     self.require_plane()?;
+                }
+                ObjectKind::TriangleCentre { .. } => {
+                    self.require_centre_geometry()?;
                 }
                 ObjectKind::ConicPolar { .. } | ObjectKind::ConicPole { .. }
                     if self.geometry.family == geometry::GeometryFamily::Euclidean => {}
@@ -4279,7 +4308,7 @@ mod tests {
         c.add_segment(f1, far).unwrap();
         assert!(c.add_offset(f1, f64::NAN, 0.0).is_err());
         assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
-        // Hyperbolic: the centre of a circle is its hyperbolic centre; offsets are refused.
+        // Hyperbolic: the centre of a circle is its hyperbolic centre.
         let mut h = Construction::new_hyperbolic();
         let (m, n) = (
             h.add_point(Vec2::new(0.2, 0.1)).unwrap(),
@@ -4288,7 +4317,11 @@ mod tests {
         let ring = h.add_circle(m, n).unwrap();
         let hc = h.add_center(ring).unwrap();
         assert!((h.positions()[&hc] - Vec2::new(0.2, 0.1)).length() < 1e-9);
-        assert!(h.add_offset(m, 0.1, 0.0).is_err());
+        assert!(h.add_offset(m, 0.1, 0.0).is_ok());
+        // A projective plane has no lengths to give.
+        assert!(Construction::new_projective()
+            .add_offset(ObjectId(1), 0.1, 0.0)
+            .is_err());
     }
 
     #[test]
@@ -4316,6 +4349,150 @@ mod tests {
         // Onto the start there is no direction: the point stays where it pointed.
         c.move_point(end, Vec2::new(1.0, 1.0)).unwrap();
         assert!(c.positions()[&end].distance(Vec2::new(4.0, 1.0)) < 1e-9);
+    }
+
+    #[test]
+    fn a_point_at_a_given_distance_keeps_its_length_in_the_curved_planes() {
+        let angle = |c: &Construction, a: ObjectId, b: ObjectId| {
+            let at = c.positions();
+            constraints::engine_distance(c.geometry.family, at[&a], at[&b]).unwrap()
+        };
+        for family in [
+            geometry::GeometryFamily::Hyperbolic,
+            geometry::GeometryFamily::Spherical,
+            geometry::GeometryFamily::Elliptic,
+        ] {
+            let mut c = Construction::new();
+            c.geometry = geometry::GeometryConfig::new(family);
+            let start = c.add_point(Vec2::new(0.2, -0.1)).unwrap();
+            let end = c.add_offset(start, 0.7, 30.0).unwrap();
+            c.add_segment(start, end).unwrap();
+            assert!((angle(&c, start, end) - 0.7).abs() < 1e-9, "{family:?}");
+            // The way it leaves is the plane direction asked for: a small step is along it.
+            let near = c.add_offset(start, 1e-6, 30.0).unwrap();
+            let (s, n) = (c.positions()[&start], c.positions()[&near]);
+            let heading = (n.y - s.y).atan2(n.x - s.x).to_degrees();
+            assert!((heading - 30.0).abs() < 1e-3, "{family:?}: {heading}");
+            // Dragging the end turns it about the start, towards where it is dragged, and keeps the length.
+            let target = Vec2::new(-0.1, 0.35);
+            c.move_point(end, target).unwrap();
+            assert!((angle(&c, start, end) - 0.7).abs() < 1e-9, "{family:?}");
+            let heading = c.heading_degrees(s, target).unwrap();
+            let Some(ObjectKind::Offset { degrees, .. }) = c.get(end).map(|o| o.kind.clone())
+            else {
+                panic!("an offset")
+            };
+            assert!((degrees - heading).abs() < 1e-9, "{family:?}");
+            // Dragging the start carries it along, at the same length and heading.
+            c.move_point(start, Vec2::new(0.1, 0.2)).unwrap();
+            assert!((angle(&c, start, end) - 0.7).abs() < 1e-9, "{family:?}");
+            let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+            assert_eq!(back, c);
+        }
+    }
+
+    #[test]
+    fn the_centres_of_a_triangle_are_where_they_should_be_in_the_curved_planes() {
+        use constraints::{engine_distance, largest_residual, Constraint};
+        for family in [
+            geometry::GeometryFamily::Hyperbolic,
+            geometry::GeometryFamily::Spherical,
+            geometry::GeometryFamily::Elliptic,
+        ] {
+            let mut c = Construction::new();
+            c.geometry = geometry::GeometryConfig::new(family);
+            let corners = [
+                c.add_point(Vec2::new(-0.3, -0.2)).unwrap(),
+                c.add_point(Vec2::new(0.35, -0.15)).unwrap(),
+                c.add_point(Vec2::new(0.05, 0.3)).unwrap(),
+            ];
+            let [a, b, d] = corners;
+            let mut centre =
+                |kind: euclid::CentreKind| c.add_triangle_centre(a, b, d, kind).unwrap();
+            let (g, o, i, h) = (
+                centre(euclid::CentreKind::Centroid),
+                centre(euclid::CentreKind::Circumcentre),
+                centre(euclid::CentreKind::Incentre),
+                centre(euclid::CentreKind::Orthocentre),
+            );
+            let mid = c.add_midpoint(b, d).unwrap();
+            let at = c.positions();
+            let dist = |p: ObjectId, q: ObjectId| engine_distance(family, at[&p], at[&q]).unwrap();
+            // The centroid is on the median: the two parts add up to the whole.
+            assert!(
+                (dist(a, g) + dist(g, mid) - dist(a, mid)).abs() < 1e-9,
+                "{family:?} centroid"
+            );
+            // The circumcentre is as far from each corner.
+            assert!(
+                (dist(o, a) - dist(o, b)).abs() < 1e-9,
+                "{family:?} circumcentre"
+            );
+            assert!(
+                (dist(o, a) - dist(o, d)).abs() < 1e-9,
+                "{family:?} circumcentre"
+            );
+            // The orthocentre is on the altitudes.
+            for (from, side) in [(a, (b, d)), (b, (a, d)), (d, (a, b))] {
+                let altitude = Constraint::Perpendicular {
+                    a: from,
+                    b: h,
+                    c: side.0,
+                    d: side.1,
+                };
+                assert!(
+                    largest_residual(&c, &[altitude]) < 1e-8,
+                    "{family:?} orthocentre"
+                );
+            }
+            // The incentre is as far from the three sides: the perpendicular to each meets it at a foot.
+            let mut reach = Vec::new();
+            for (p, q) in [(a, b), (b, d), (a, d)] {
+                let side = c.add_line(p, q).unwrap();
+                let drop = c.add_perpendicular(i, side).unwrap();
+                let made: Vec<ObjectId> = (0..2)
+                    .filter_map(|index| c.add_intersection(side, drop, index).ok())
+                    .collect();
+                let at = c.positions();
+                let feet: Vec<f64> = made
+                    .iter()
+                    .map(|foot| engine_distance(family, at[&i], at[foot]).unwrap())
+                    .collect();
+                reach.push(feet.into_iter().fold(f64::INFINITY, f64::min));
+            }
+            assert!(
+                (reach[0] - reach[1]).abs() < 1e-8,
+                "{family:?} incentre {reach:?}"
+            );
+            assert!(
+                (reach[0] - reach[2]).abs() < 1e-8,
+                "{family:?} incentre {reach:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_text_can_be_written_in_the_curved_planes_and_follows_its_point() {
+        for family in [
+            geometry::GeometryFamily::Hyperbolic,
+            geometry::GeometryFamily::Spherical,
+            geometry::GeometryFamily::Elliptic,
+        ] {
+            let mut c = Construction::new();
+            c.geometry = geometry::GeometryConfig::new(family);
+            let p = c.add_point(Vec2::new(0.1, 0.2)).unwrap();
+            let free = c.add_text("here", Vec2::new(-0.2, 0.1), None).unwrap();
+            let tied = c.add_text("near", Vec2::new(0.05, 0.05), Some(p)).unwrap();
+            assert_eq!(
+                c.text_positions()[&free],
+                Vec2::new(-0.2, 0.1),
+                "{family:?}"
+            );
+            assert!(c.text_positions()[&tied].distance(Vec2::new(0.15, 0.25)) < 1e-9);
+            c.move_point(p, Vec2::new(0.3, 0.1)).unwrap();
+            assert!(c.text_positions()[&tied].distance(Vec2::new(0.35, 0.15)) < 1e-9);
+            assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
+        }
     }
 
     #[test]

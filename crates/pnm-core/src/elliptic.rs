@@ -15,8 +15,8 @@ use crate::geometry::GeometryFamily;
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::sconstruct::{
     angle_between, basis_of, fill_pieces, from_plane, measure_number, meet, perpendicular_part,
-    plane_heading, polygon_metrics, rotated, spherical_dimension, tessellate, through, to_plane,
-    unit, SCircle, SCurve, Shape,
+    plane_heading, plane_tangent, polygon_metrics, rotated, spherical_dimension, tessellate,
+    through, to_plane, triangle_centre, unit, SCircle, SCurve, Shape,
 };
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{
@@ -370,6 +370,32 @@ fn circle_pieces(circle: &SCircle) -> Vec<(f64, f64, f64)> {
     }
 }
 
+fn is_conic(kind: &ObjectKind) -> bool {
+    matches!(
+        kind,
+        ObjectKind::Ellipse { .. } | ObjectKind::Hyperbola { .. } | ObjectKind::Parabola { .. }
+    )
+}
+
+/// Each closed curve of the conic `id` with the runs of directions it is defined in, cut at the equator into
+/// the pieces `(from, to, sign)` on one side of it each: `(curve, pieces)`.
+#[allow(clippy::type_complexity)]
+fn conic_pieces(
+    index: &Index,
+    id: ObjectId,
+    positions: &Positions,
+) -> Option<Vec<(crate::sconic::Oval, Vec<(f64, f64, f64)>)>> {
+    let mut out = Vec::new();
+    for oval in crate::sconic::ovals(index, id, positions, true)? {
+        for (from, to) in oval.runs() {
+            let f = |t: f64| oval.point_or_end(t);
+            let cuts = crate::sconic::equator_cuts(&oval, from, to);
+            out.push((oval, pieces(&f, from, to, &cuts)));
+        }
+    }
+    Some(out)
+}
+
 /// `[x, y, ...]` of the pieces of the curve `f`, NaN between two of them.
 fn draw(f: &dyn Fn(f64) -> Vec3, pieces: &[(f64, f64, f64)], ppu: f64, tol: f64) -> Vec<f64> {
     let mut out = Vec::new();
@@ -480,6 +506,12 @@ impl Construction {
                 | ObjectKind::LineAngle { .. }
                 | ObjectKind::Reflect { .. }
                 | ObjectKind::Rotate { .. }
+                | ObjectKind::Offset { .. }
+                | ObjectKind::TriangleCentre { .. }
+                | ObjectKind::Text { .. }
+                | ObjectKind::Ellipse { .. }
+                | ObjectKind::Hyperbola { .. }
+                | ObjectKind::Parabola { .. }
                 | ObjectKind::PointOn { .. }
                 | ObjectKind::Measure { .. }
                 | ObjectKind::Pole { .. }
@@ -493,8 +525,12 @@ impl Construction {
                 "{what} are not supported in elliptic geometry"
             )))
         };
-        if !self.constraints.is_empty() {
-            return unsupported("constraints");
+        if !self
+            .constraints
+            .iter()
+            .all(|c| c.applies_in(GeometryFamily::Elliptic))
+        {
+            return unsupported("some of these constraints");
         }
         if !self.space.is_empty() || !self.solids.is_empty() {
             return unsupported("3D objects");
@@ -558,6 +594,21 @@ impl Construction {
                     (Some(p), Some(c)) => Some(rotated(p, c, degrees.to_radians())),
                     _ => None,
                 },
+                ObjectKind::TriangleCentre { a, b, c, centre } => match (at(a), at(b), at(c)) {
+                    // The sides are the shorter arcs: take each corner on the same side of the first.
+                    (Some(a), Some(b), Some(c)) => toward(a, b)
+                        .zip(toward(a, c))
+                        .and_then(|(b, c)| triangle_centre(*centre, a, b, c)),
+                    _ => None,
+                },
+                ObjectKind::Offset {
+                    from,
+                    length,
+                    degrees,
+                } => at(from).and_then(|v| {
+                    let t = plane_tangent(v, degrees.to_radians())?;
+                    Some(v.scale(length.cos()).add(t.scale(length.sin())))
+                }),
                 _ => None,
             };
             if let Some(image) = found.map(|v| flat(canon(v))).filter(|p| p.is_finite()) {
@@ -605,6 +656,11 @@ impl Construction {
                 .is_some(),
             ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
                 angle_at(&index, &positions, &object.kind).is_some()
+            }
+            ObjectKind::Ellipse { .. }
+            | ObjectKind::Hyperbola { .. }
+            | ObjectKind::Parabola { .. } => {
+                crate::sconic::ovals(&index, id, &positions, true).is_some()
             }
             _ => true,
         }
@@ -684,6 +740,17 @@ impl Construction {
             .filter_map(|object| {
                 let points = if let ObjectKind::Polygon { vertices } = &object.kind {
                     region(&polygon(&positions, vertices)?, ppu, tol)
+                } else if is_conic(&object.kind) {
+                    let mut out = Vec::new();
+                    for (oval, pieces) in conic_pieces(&index, object.id, &positions)? {
+                        let f = |t: f64| oval.point_or_end(t);
+                        let drawn = draw(&f, &pieces, ppu, tol);
+                        if !out.is_empty() && !drawn.is_empty() {
+                            out.extend([f64::NAN, f64::NAN]);
+                        }
+                        out.extend(drawn);
+                    }
+                    out
                 } else {
                     match shape(&index, object.id, &positions)? {
                         Shape::Curve(c) => draw(&|t| c.point_at(t), &curve_pieces(&c), ppu, tol),
@@ -762,7 +829,7 @@ impl Construction {
             let mut between = |a: Option<Vec3>, b: Option<Vec3>| match (a, b) {
                 (Some(a), Some(b)) => {
                     dimension = toward(a, b)
-                        .and_then(|b| spherical_dimension(a, b, offset))
+                        .and_then(|b| spherical_dimension(a, b, offset, true))
                         .map(|mut d| {
                             d.line = wrapped(&d.line);
                             d.feet = d.feet.map(|foot| wrapped(&foot));
@@ -889,10 +956,19 @@ impl Construction {
                     runs
                 })
             } else {
-                shape(&index, object.id, &positions).map(|s| match s {
-                    Shape::Curve(c) => on(&|t| c.point_at(t), curve_pieces(&c)),
-                    Shape::Circle(c) => on(&|t| c.point_at(t), circle_pieces(&c)),
-                })
+                if is_conic(&object.kind) {
+                    conic_pieces(&index, object.id, &positions).map(|ovals| {
+                        ovals
+                            .into_iter()
+                            .flat_map(|(oval, pieces)| on(&|t| oval.point_or_end(t), pieces))
+                            .collect()
+                    })
+                } else {
+                    shape(&index, object.id, &positions).map(|s| match s {
+                        Shape::Curve(c) => on(&|t| c.point_at(t), curve_pieces(&c)),
+                        Shape::Circle(c) => on(&|t| c.point_at(t), circle_pieces(&c)),
+                    })
+                }
             };
             if let Some(runs) = runs {
                 out.push(dress(Item::polyline(None, runs)));

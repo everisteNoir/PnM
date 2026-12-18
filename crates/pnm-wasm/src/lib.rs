@@ -400,6 +400,18 @@ impl PnmEngine {
         out
     }
 
+    /// The polar grid of the same plane, in the form of [`Self::curvature_grid`]:
+    /// `[count, strength, x0, y0, ..., count, strength, ...]`.
+    pub fn curvature_polar_grid(&self, extent: f64, pixels_per_unit: f64) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (strength, run) in self.construction.kappa_polar_grid(extent, pixels_per_unit) {
+            out.push((run.len() / 2) as f64);
+            out.push(strength);
+            out.extend(run);
+        }
+        out
+    }
+
     /// Lines, segments and polygon outlines of a hyperbolic or spherical document as polylines, flat:
     /// `[id, count, x0, y0, x1, y1, ..., id, count, ...]`. `pixels_per_unit` is the screen
     /// scale; the polyline stays within `tolerance_px` of the true geodesic.

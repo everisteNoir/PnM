@@ -8,11 +8,14 @@
 //! Euclidean plane itself, so that what is built there comes back unchanged from being bent.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::constraints::{engine_distance, SolveStatus};
 use crate::geometry::{GeometryConfig, GeometryFamily, GeometryModel};
 use crate::hyperbolic::IDEAL_TOLERANCE;
+use crate::measure::Quantity;
 use crate::solid::{SolidId, SolidKind};
 use crate::{
     project_parameter, Constraint, Construction, GeometryError, ObjectId, ObjectKind, Vec2,
@@ -20,6 +23,28 @@ use crate::{
 
 /// Curvatures closer to zero than this are zero, and the nearest to zero a curved plane comes.
 pub const MIN_CURVATURE: f64 = 0.01;
+/// A length shorter than this is not one to keep.
+const MIN_LENGTH: f64 = 1.0e-9;
+/// Past this many lengths the solver is too slow to run on every frame of a bend.
+const MOST_LENGTHS: usize = 150;
+
+/// What a bend keeps, as measured before it.
+#[derive(Debug, Clone, PartialEq)]
+enum Kept {
+    /// The point stays where the radial map put it.
+    Anchor(ObjectId),
+    /// The length between two points.
+    Length(ObjectId, ObjectId, f64),
+    /// A point's distance from the origin.
+    Origin(ObjectId, f64),
+}
+
+/// What was decided to keep in the first frame of a bend, so that its other frames need not decide again.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LengthPlan {
+    kept: Vec<Kept>,
+    loosened: usize,
+}
 /// The farthest a unit chosen for a figure lets it reach, in the disk the engines work in.
 const FITTED_REACH: f64 = 0.5;
 
@@ -413,6 +438,23 @@ impl Construction {
     /// the origin, and lengths that were typed stay as measured. Refused when something has no meaning there
     /// (see [`Construction::bend_blockers`]).
     pub fn bent(&self, k: f64, elliptic: bool) -> Result<Self, GeometryError> {
+        self.bent_counting(k, elliptic).map(|(out, _)| out)
+    }
+
+    /// [`Construction::bent`], and how many of the lengths drawn could not be kept (see
+    /// `keep_lengths`).
+    pub fn bent_counting(&self, k: f64, elliptic: bool) -> Result<(Self, usize), GeometryError> {
+        self.bent_planned(k, elliptic, &mut None)
+    }
+
+    /// [`Construction::bent_counting`] for the frames of one bend: what the first frame decides to keep is left
+    /// in `plan` for the others.
+    pub fn bent_planned(
+        &self,
+        k: f64,
+        elliptic: bool,
+        plan: &mut Option<LengthPlan>,
+    ) -> Result<(Self, usize), GeometryError> {
         if !self.bends() {
             return Err(GeometryError::InvalidProject(
                 "this geometry has no curvature to choose".into(),
@@ -426,9 +468,9 @@ impl Construction {
         }
         let config = self.config_for(k, elliptic);
         if config == self.geometry {
-            return Ok(self.clone());
+            return Ok((self.clone(), 0));
         }
-        self.converted(config)
+        self.converted(config, plan)
     }
 
     /// What stands in the way of the flat plane `target`: Euclidean, of spacetime, or glued. A curved plane
@@ -532,7 +574,11 @@ impl Construction {
         Ok(Ok(out))
     }
 
-    fn converted(&self, config: GeometryConfig) -> Result<Self, GeometryError> {
+    fn converted(
+        &self,
+        config: GeometryConfig,
+        plan: &mut Option<LengthPlan>,
+    ) -> Result<(Self, usize), GeometryError> {
         let mut out = self.clone();
         out.geometry = config;
         let g = self.scales().1 / out.scales().1;
@@ -585,8 +631,259 @@ impl Construction {
         if !out.constraints.is_empty() {
             crate::constraints::solve(&mut out);
         }
+        let loosened = out.keep_lengths(self, plan);
         out.validate()?;
-        Ok(out)
+        Ok((out, loosened))
+    }
+
+    /// Moves the points so that lengths measure as they did in `before`, where the new plane has room for
+    /// them: the sides of what is drawn first (segments, polygon sides, radii, measured distances), then one
+    /// distance from the origin for each piece, which keeps the piece from turning about it. The points
+    /// start where the radial map put them and move as little as they must, so a point nothing joins to
+    /// another only follows the radial map. What is kept is decided once, by trying the lengths one at a
+    /// time, and remembered in `plan` for the other frames of the same bend. Returns how many of the lengths
+    /// drawn could not be kept (the plane has no room for all of them).
+    fn keep_lengths(&mut self, before: &Self, plan: &mut Option<LengthPlan>) -> usize {
+        // Past this many points the solver is too slow to run on every frame of a bend.
+        const MOST_POINTS: usize = 16;
+        // The curved plane there used to be has its own engine and is only reopened, never changed.
+        if before.geometry.family == GeometryFamily::Curvature
+            || self.geometry.family == GeometryFamily::Curvature
+        {
+            return 0;
+        }
+        let free: Vec<ObjectId> = self
+            .objects
+            .iter()
+            .filter(|o| matches!(o.kind, ObjectKind::Point { .. }))
+            .map(|o| o.id)
+            .collect();
+        if free.is_empty() || free.len() > MOST_POINTS {
+            return 0;
+        }
+        // The origin is a point of its own, held in place, so that its distances can be kept like the rest.
+        let kept = (self.constraints.len(), self.next_id);
+        let Ok(origin) = self.add_point(Vec2::ZERO) else {
+            return 0;
+        };
+        self.constraints.push(Constraint::Fixed {
+            point: origin,
+            x: 0.0,
+            y: 0.0,
+        });
+        let loosened = self.fit_lengths(before, plan, origin, &free);
+        self.constraints.truncate(kept.0);
+        self.objects.retain(|o| o.id != origin);
+        self.next_id = kept.1;
+        loosened
+    }
+
+    fn fit_lengths(
+        &mut self,
+        before: &Self,
+        plan: &mut Option<LengthPlan>,
+        origin: ObjectId,
+        free: &[ObjectId],
+    ) -> usize {
+        // The solver is given few turns: a length that the plane can keep is found in a few from where the
+        // radial map left the points.
+        const TURNS: usize = 24;
+        let new = self.length_scale();
+        let base = self.constraints.len();
+        // The constraint that keeps one thing, or `None` where it has nothing to keep.
+        let constraint = |this: &Self, item: &Kept| -> Option<Constraint> {
+            Some(match item {
+                Kept::Anchor(id) => {
+                    let at = this.point_position(*id)?;
+                    Constraint::Fixed {
+                        point: *id,
+                        x: at.x,
+                        y: at.y,
+                    }
+                }
+                Kept::Length(a, b, d) => Constraint::Distance {
+                    a: *a,
+                    b: *b,
+                    value: d / new,
+                },
+                Kept::Origin(p, d) => Constraint::Distance {
+                    a: origin,
+                    b: *p,
+                    value: d / new,
+                },
+            })
+        };
+        // What was decided for an earlier frame of this bend is tried first, all at once.
+        if let Some(known) = plan.as_ref() {
+            let all: Vec<Constraint> = known
+                .kept
+                .iter()
+                .filter_map(|item| constraint(self, item))
+                .collect();
+            self.constraints.extend(all);
+            if crate::constraints::solve_within(self, TURNS).status != SolveStatus::Inconsistent {
+                return known.loosened;
+            }
+            self.constraints.truncate(base);
+        }
+
+        // The lengths as they measured, by the points they run between.
+        let (old, positions) = (before.length_scale(), before.positions());
+        let measured = |a: ObjectId, b: ObjectId| -> Option<f64> {
+            let d = engine_distance(
+                before.geometry.family,
+                *positions.get(&a)?,
+                *positions.get(&b)?,
+            )?;
+            (d * old > MIN_LENGTH).then_some(d * old)
+        };
+        let mut drawn: Vec<(ObjectId, ObjectId)> = Vec::new();
+        let mut side = |a: ObjectId, b: ObjectId| {
+            let pair = if a < b { (a, b) } else { (b, a) };
+            if a != b && !drawn.contains(&pair) {
+                drawn.push(pair);
+            }
+        };
+        for object in &before.objects {
+            match &object.kind {
+                ObjectKind::Segment { start, end } => side(*start, *end),
+                ObjectKind::Circle { center, through } => side(*center, *through),
+                ObjectKind::Measure {
+                    quantity: Quantity::Distance,
+                    targets,
+                } if targets.len() == 2 => side(targets[0], targets[1]),
+                ObjectKind::Polygon { vertices } => {
+                    for (i, v) in vertices.iter().enumerate() {
+                        side(*v, vertices[(i + 1) % vertices.len()]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        drawn.retain(|(a, b)| measured(*a, *b).is_some());
+        if drawn.len() + free.len() > MOST_LENGTHS {
+            return 0;
+        }
+
+        // What is joined is one piece, which may still turn about the origin. One point of each piece stays
+        // where the radial map put it, and another has its distance from the origin kept, so that a bend and
+        // its way back leave the figure as it was.
+        let mut piece: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        fn root(piece: &mut BTreeMap<ObjectId, ObjectId>, id: ObjectId) -> ObjectId {
+            let parent = *piece.entry(id).or_insert(id);
+            if parent == id {
+                return id;
+            }
+            let top = root(piece, parent);
+            piece.insert(id, top);
+            top
+        }
+        for (a, b) in &drawn {
+            let (ra, rb) = (root(&mut piece, *a), root(&mut piece, *b));
+            piece.insert(ra.max(rb), ra.min(rb));
+        }
+        let mut members: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+        for id in free {
+            if piece.contains_key(id) {
+                let top = root(&mut piece, *id);
+                members.entry(top).or_default().push(*id);
+            }
+        }
+        let from_origin = |p: ObjectId| -> Option<f64> {
+            let d = engine_distance(before.geometry.family, Vec2::ZERO, *positions.get(&p)?)? * old;
+            (d > MIN_LENGTH).then_some(d)
+        };
+        let mut anchors = Vec::new();
+        let mut spare: Vec<Vec<(ObjectId, f64)>> = Vec::new();
+        for group in members.values() {
+            anchors.push(Kept::Anchor(group[0]));
+            let mut list: Vec<(ObjectId, f64)> = group[1..]
+                .iter()
+                .filter_map(|p| Some((*p, from_origin(*p)?)))
+                .collect();
+            list.sort_by(|x, y| y.1.total_cmp(&x.1));
+            spare.push(list);
+        }
+        // The farthest point of each piece first, then the next farthest of each, and so on.
+        let mut turns = Vec::new();
+        for rank in 0..spare.iter().map(Vec::len).max().unwrap_or(0) {
+            for list in &spare {
+                if let Some((p, d)) = list.get(rank) {
+                    turns.push(Kept::Origin(*p, *d));
+                }
+            }
+        }
+        let lengths: Vec<Kept> = drawn
+            .iter()
+            .filter_map(|(a, b)| Some(Kept::Length(*a, *b, measured(*a, *b)?)))
+            .collect();
+
+        // Taken in this order, the lengths that add something to the ones before them can all be kept at
+        // once; the rest are kept already, or cannot be.
+        let mut items: Vec<(Kept, Constraint, bool)> = Vec::new();
+        for (group, counted) in [(anchors, false), (lengths, true), (turns, false)] {
+            for item in group {
+                if let Some(next) = constraint(self, &item) {
+                    items.push((item, next, counted));
+                }
+            }
+        }
+        let mut list = self.constraints[..base].to_vec();
+        list.extend(items.iter().map(|(_, c, _)| c.clone()));
+        let adds: Vec<bool> = crate::constraints::independent(self, &list)[base..].to_vec();
+        let mut loosened = 0;
+        for stage in 0..2 {
+            // The second stage leaves the distances from the origin out, in case they were what had no room.
+            let chosen: Vec<usize> = (0..items.len())
+                .filter(|i| adds[*i] && (stage == 0 || !matches!(items[*i].0, Kept::Origin(..))))
+                .collect();
+            self.constraints.truncate(base);
+            self.constraints
+                .extend(chosen.iter().map(|i| items[*i].1.clone()));
+            if crate::constraints::solve_within(self, TURNS * 2).status == SolveStatus::Inconsistent
+            {
+                continue;
+            }
+            let accepted: Vec<Kept> = chosen.iter().map(|i| items[*i].0.clone()).collect();
+            loosened = 0;
+            // A length implied by the others holds now or cannot hold; it is not asked of the other frames,
+            // where it may not hold.
+            for (i, (_, next, counted)) in items.iter().enumerate() {
+                if chosen.contains(&i) || !counted {
+                    continue;
+                }
+                if crate::constraints::largest_residual(self, std::slice::from_ref(next))
+                    > crate::constraints::SOLVE_TOLERANCE
+                {
+                    loosened += 1;
+                }
+            }
+            *plan = Some(LengthPlan {
+                kept: accepted,
+                loosened,
+            });
+            return loosened;
+        }
+        // Nothing that can hold at once holds: one at a time, whatever the plane has room for.
+        self.constraints.truncate(base);
+        let mut accepted: Vec<Kept> = Vec::new();
+        for (item, next, counted) in &items {
+            if matches!(item, Kept::Origin(..)) {
+                continue;
+            }
+            self.constraints.push(next.clone());
+            if crate::constraints::solve_within(self, TURNS).status == SolveStatus::Inconsistent {
+                self.constraints.pop();
+                loosened += usize::from(*counted);
+            } else {
+                accepted.push(item.clone());
+            }
+        }
+        *plan = Some(LengthPlan {
+            kept: accepted,
+            loosened,
+        });
+        loosened
     }
 
     /// Chooses again what is kept as a number or a parameter, so that the points built that way stay where
@@ -745,7 +1042,8 @@ mod tests {
                 if let (ObjectKind::Point { position: p }, ObjectKind::Point { position: q }) =
                     (&old.kind, &new.kind)
                 {
-                    assert!(p.distance(*q) < 1e-12);
+                    // Lengths are kept by a solver, which is exact to its tolerance.
+                    assert!(p.distance(*q) < 1e-6);
                 }
             }
         }
@@ -1119,5 +1417,107 @@ mod tests {
         assert!((radius - 1.5).abs() < 1e-12);
         let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
         assert_eq!(again, c);
+    }
+
+    /// How a segment measures in `c`, in the unit of the plane.
+    fn measure_of(c: &Construction, a: ObjectId, b: ObjectId) -> f64 {
+        let at = c.positions();
+        engine_distance(c.geometry.family, at[&a], at[&b]).unwrap() * c.length_scale()
+    }
+
+    #[test]
+    fn what_is_drawn_keeps_its_lengths_as_measured() {
+        // Two triangles sharing a side, a loose point, and a measured distance.
+        let mut c = Construction::new();
+        let ids = [
+            point(&mut c, 0.1, 0.2),
+            point(&mut c, 1.6, 0.3),
+            point(&mut c, 0.5, 1.4),
+            point(&mut c, 2.0, 1.5),
+            point(&mut c, -1.0, -0.7),
+        ];
+        let sides = [(0, 1), (1, 2), (2, 0), (1, 3), (3, 2)];
+        for (i, j) in sides {
+            c.add_segment(ids[i], ids[j]).unwrap();
+        }
+        c.add_measure(Quantity::Distance, vec![ids[0], ids[4]])
+            .unwrap();
+        let mut pairs: Vec<(ObjectId, ObjectId)> =
+            sides.iter().map(|(i, j)| (ids[*i], ids[*j])).collect();
+        pairs.push((ids[0], ids[4]));
+        let lengths: Vec<f64> = pairs.iter().map(|(a, b)| measure_of(&c, *a, *b)).collect();
+        for (k, elliptic) in [
+            (-0.5, false),
+            (-1.0, false),
+            (0.3, false),
+            (0.3, true),
+            (-0.05, false),
+        ] {
+            let (bent, loosened) = c.bent_counting(k, elliptic).unwrap();
+            assert_eq!(loosened, 0, "K = {k}");
+            for ((a, b), length) in pairs.iter().zip(&lengths) {
+                let now = measure_of(&bent, *a, *b);
+                assert!(
+                    (now - length).abs() < 1e-6,
+                    "K = {k}: {length} became {now}"
+                );
+            }
+            // And back to the flat plane, the lengths are as they were.
+            let back = bent.bent(0.0, false).unwrap();
+            for ((a, b), length) in pairs.iter().zip(&lengths) {
+                let now = measure_of(&back, *a, *b);
+                assert!(
+                    (now - length).abs() < 1e-6,
+                    "K = {k}: {length} came back {now}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_joined_figure_comes_back_where_it_was() {
+        let mut c = Construction::new();
+        let ids = [
+            point(&mut c, 0.1, 0.2),
+            point(&mut c, 1.6, 0.3),
+            point(&mut c, 0.5, 1.4),
+        ];
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            c.add_segment(ids[i], ids[j]).unwrap();
+        }
+        for (k, elliptic) in [(-1.0, false), (0.4, false), (0.4, true)] {
+            let back = c.bent(k, elliptic).unwrap().bent(0.0, false).unwrap();
+            let moved = apart(&flat(&c), &flat(&back));
+            assert!(moved < 1e-6, "K = {k}: a point came back {moved} away");
+        }
+    }
+
+    #[test]
+    fn a_figure_with_more_lengths_than_the_plane_has_room_for_loosens_one() {
+        // Four points with all six lengths drawn: flat they fit, bent they cannot all be kept.
+        let mut c = Construction::new();
+        let ids = [
+            point(&mut c, 0.1, 0.2),
+            point(&mut c, 1.6, 0.3),
+            point(&mut c, 1.5, 1.7),
+            point(&mut c, 0.0, 1.4),
+        ];
+        for i in 0..4 {
+            for j in i + 1..4 {
+                c.add_segment(ids[i], ids[j]).unwrap();
+            }
+        }
+        let (bent, loosened) = c.bent_counting(-1.0, false).unwrap();
+        assert_eq!(loosened, 1);
+        bent.validate().unwrap();
+        // What was kept is kept: five of the six lengths.
+        let kept = (0..4)
+            .flat_map(|i| (i + 1..4).map(move |j| (i, j)))
+            .filter(|(i, j)| {
+                (measure_of(&bent, ids[*i], ids[*j]) - measure_of(&c, ids[*i], ids[*j])).abs()
+                    < 1e-6
+            })
+            .count();
+        assert_eq!(kept, 5);
     }
 }

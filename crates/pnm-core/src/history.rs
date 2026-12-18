@@ -6,7 +6,7 @@
 //! applying the inverse. Memory therefore grows with the size of the *edits*,
 //! not with the size of the document.
 
-use crate::bend::{is_flat_variant, settle_curvature, Blockers, MIN_CURVATURE};
+use crate::bend::{is_flat_variant, settle_curvature, Blockers, LengthPlan, MIN_CURVATURE};
 use crate::geometry::GeometryFamily;
 use crate::{Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use std::collections::BTreeSet;
@@ -74,6 +74,8 @@ impl Operation {
 pub struct BendReport {
     pub curvature: f64,
     pub blockers: Blockers,
+    /// How many of the lengths drawn could not be kept as they measured (see `Construction::bent_counting`).
+    pub loosened: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -82,6 +84,8 @@ pub struct History {
     redo: Vec<Operation>,
     /// True while consecutive moves of one point are merged into one step.
     gesture_open: bool,
+    /// What the first frame of the bend being dragged decided to keep of the lengths.
+    lengths: Option<LengthPlan>,
 }
 
 impl History {
@@ -442,6 +446,7 @@ impl History {
                     return Ok(BendReport {
                         curvature: 0.0,
                         blockers,
+                        loosened: 0,
                     })
                 }
             };
@@ -469,10 +474,13 @@ impl History {
                 MIN_CURVATURE.copysign(at)
             };
         }
-        let after = if stays {
-            source
+        let (after, loosened) = if stays {
+            (source, 0)
         } else {
-            source.bent(k, elliptic)?
+            let mut plan = if merged { self.lengths.take() } else { None };
+            let bent = source.bent_planned(k, elliptic, &mut plan);
+            self.lengths = plan;
+            bent?
         };
         if merged {
             if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
@@ -490,6 +498,7 @@ impl History {
         Ok(BendReport {
             curvature: construction.bend_curvature(),
             blockers,
+            loosened,
         })
     }
 
@@ -518,6 +527,7 @@ impl History {
         Ok(BendReport {
             curvature: construction.bend_curvature(),
             blockers,
+            loosened: 0,
         })
     }
 

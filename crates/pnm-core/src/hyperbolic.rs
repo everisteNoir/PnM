@@ -442,6 +442,14 @@ impl DiskPoint {
             .perpendicular_to(self.geodesic_to(other)?)
     }
 
+    /// The point `length` away from `self` in the direction `radians` anticlockwise from the x axis. The model
+    /// is conformal and the isometry that takes `self` to the origin does not turn, so that is the true heading.
+    pub fn offset(self, length: f64, radians: f64) -> Result<Self, HyperbolicError> {
+        let (sin, cos) = radians.sin_cos();
+        let q = Vec2::new(cos, sin) * (length / 2.0).tanh();
+        DiskPoint::new(mobius(q, self.0, true))
+    }
+
     /// `p` turned about `self` by `radians` (anticlockwise), an isometry of the disk. `p` may be ideal.
     pub fn rotate(self, p: Vec2, radians: f64) -> Vec2 {
         let (sin, cos) = radians.sin_cos();

@@ -8,6 +8,7 @@
 //! kind is refused (see [`Construction::kind_supported`]), because its Euclidean meaning would
 //! silently be wrong here.
 
+use crate::euclid::CentreKind;
 use crate::geometry::GeometryFamily;
 use crate::hconic;
 use crate::hyperbolic::{polygon_metrics, DiskPoint, Geodesic, HCircle, HPoint};
@@ -62,6 +63,30 @@ fn polygon_outline(
 /// A point strictly inside the disk.
 fn disk(positions: &HashMap<ObjectId, Vec2>, id: &ObjectId) -> Option<DiskPoint> {
     point(positions, id)?.inside()
+}
+
+/// A centre of the hyperbolic triangle `abc`, where two of the lines that define it meet. The circumcentre
+/// and the orthocentre are undefined where those lines do not meet inside the disk.
+fn triangle_centre(
+    centre: CentreKind,
+    a: DiskPoint,
+    b: DiskPoint,
+    c: DiskPoint,
+) -> Option<DiskPoint> {
+    let line = |p: DiskPoint, q: DiskPoint| p.geodesic_to(q).ok();
+    let (first, second) = match centre {
+        CentreKind::Centroid => (line(a, b.midpoint(c))?, line(b, a.midpoint(c))?),
+        CentreKind::Circumcentre => (a.bisector_with(b).ok()?, a.bisector_with(c).ok()?),
+        CentreKind::Incentre => (
+            a.bisector(b.into(), c.into()).ok()?,
+            b.bisector(a.into(), c.into()).ok()?,
+        ),
+        CentreKind::Orthocentre => (
+            a.perpendicular_to(line(b, c)?).ok()?,
+            b.perpendicular_to(line(a, c)?).ok()?,
+        ),
+    };
+    first.intersect(second).ok()
 }
 
 fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> Option<HCurve> {
@@ -700,6 +725,9 @@ impl Construction {
                     | ObjectKind::Reflect { .. }
                     | ObjectKind::Rotate { .. }
                     | ObjectKind::Translate { .. }
+                    | ObjectKind::Offset { .. }
+                    | ObjectKind::TriangleCentre { .. }
+                    | ObjectKind::Text { .. }
                     | ObjectKind::PointOn { .. }
                     | ObjectKind::Tangent { .. }
                     | ObjectKind::LimitingParallel { .. }
@@ -842,6 +870,25 @@ impl Construction {
                     (Some(p), Some(f), Some(t)) => Some(f.translate(t, *p)),
                     _ => None,
                 },
+                ObjectKind::TriangleCentre { a, b, c, centre } => {
+                    match (
+                        disk(&positions, a),
+                        disk(&positions, b),
+                        disk(&positions, c),
+                    ) {
+                        (Some(a), Some(b), Some(c)) => {
+                            triangle_centre(*centre, a, b, c).map(|p| p.position())
+                        }
+                        _ => None,
+                    }
+                }
+                ObjectKind::Offset {
+                    from,
+                    length,
+                    degrees,
+                } => disk(&positions, from)
+                    .and_then(|f| f.offset(*length, degrees.to_radians()).ok())
+                    .map(|p| p.position()),
                 _ => None,
             };
             if let Some(p) = position.filter(|p| HPoint::new(*p).is_ok()) {

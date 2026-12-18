@@ -220,7 +220,7 @@ export interface SolveReport {
 export interface ExportOptions { theme: 'print' | 'universe'; grid: boolean; axes: boolean; labels: boolean; }
 
 /** Where a bend arrived, and what stood in the way of going all of it. */
-export interface BendReport { curvature: number; blockers: { objects: number[]; constraints: number[]; solids: number[]; scene: boolean } }
+export interface BendReport { curvature: number; blockers: { objects: number[]; constraints: number[]; solids: number[]; scene: boolean }; /** Drawn lengths that could not be kept as they measured. */ loosened: number }
 
 export interface PnmEngine {
   snapshot(): Construction;
@@ -395,6 +395,7 @@ export interface PnmEngine {
   curvature_rim(): number | undefined;
   /** `[count, x0, y0, ...]` per line of the bent grid. */
   curvature_grid(extent: number, pixelsPerUnit: number): Float64Array;
+  curvature_polar_grid(extent: number, pixelsPerUnit: number): Float64Array;
   /** `[id, count, x0, y0, ...]` per line or segment of a hyperbolic document. */
   hyperbolic_curves(pixelsPerUnit: number, tolerancePx: number): Float64Array;
   hyperbolic_angles(): Float64Array;

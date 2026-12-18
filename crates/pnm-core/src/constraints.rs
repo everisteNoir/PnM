@@ -16,10 +16,12 @@
 
 use crate::geometry::GeometryFamily;
 use crate::hyperbolic::DiskPoint;
+use crate::space::Vec3;
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 
 /// Most constraints in one document.
 pub const MAX_CONSTRAINTS: usize = 2_000;
@@ -153,8 +155,8 @@ impl Constraint {
     }
 
     /// Whether the constraint means something in `family`. The hyperbolic plane has no horizontal or
-    /// vertical direction, no single parallel and no Euclidean conic through five points; the sphere and
-    /// the projective plane have no solver.
+    /// vertical direction, no single parallel and no Euclidean conic through five points, and neither has the
+    /// sphere or the elliptic plane; the projective plane has no solver.
     pub(crate) fn applies_in(&self, family: GeometryFamily) -> bool {
         match family {
             GeometryFamily::Euclidean => true,
@@ -165,9 +167,14 @@ impl Constraint {
                     | Self::Parallel { .. }
                     | Self::OnConic5 { .. }
             ),
-            GeometryFamily::Spherical
-            | GeometryFamily::Projective
-            | GeometryFamily::Elliptic
+            GeometryFamily::Spherical | GeometryFamily::Elliptic => !matches!(
+                self,
+                Self::Horizontal { .. }
+                    | Self::Vertical { .. }
+                    | Self::Parallel { .. }
+                    | Self::OnConic5 { .. }
+            ),
+            GeometryFamily::Projective
             | GeometryFamily::Curvature
             | GeometryFamily::Minkowski
             | GeometryFamily::Torus
@@ -280,6 +287,62 @@ impl Constraint {
         out.push(value);
     }
 
+    /// The residuals on the sphere, or in the elliptic plane where opposite points are one and no two are more
+    /// than a right angle apart. Points are the unit vectors the stereographic positions stand for.
+    fn spherical_residuals(
+        &self,
+        elliptic: bool,
+        at: &dyn Fn(ObjectId) -> Vec2,
+        out: &mut Vec<f64>,
+    ) {
+        if let Self::Fixed { .. } = self {
+            self.residuals(at, out);
+            return;
+        }
+        let points: Option<Vec<Vec3>> = self
+            .points()
+            .into_iter()
+            .map(|id| crate::sconstruct::from_plane(at(id)).map(|p| p.vector()))
+            .collect();
+        let Some(p) = points else {
+            out.push(1e6);
+            return;
+        };
+        let angle = |a: Vec3, b: Vec3| a.cross(b).length().atan2(a.dot(b));
+        let d = |i: usize, j: usize| {
+            let far = angle(p[i], p[j]);
+            if elliptic {
+                far.min(PI - far)
+            } else {
+                far
+            }
+        };
+        let value = match self {
+            Self::Distance { value, .. } => d(0, 1) - value,
+            Self::EqualLength { .. } => d(0, 1) - d(2, 3),
+            // Great circles are perpendicular when the normals of their planes are.
+            Self::Perpendicular { .. } => {
+                let (m, n) = (p[0].cross(p[1]), p[2].cross(p[3]));
+                m.dot(n) / (m.length() * n.length()).max(1e-12)
+            }
+            // The points are listed as point, focus, focus, through.
+            Self::OnEllipse { .. } => d(0, 1) + d(0, 2) - d(3, 1) - d(3, 2),
+            Self::OnHyperbola { .. } => (d(0, 1) - d(0, 2)).abs() - (d(3, 1) - d(3, 2)).abs(),
+            // Point, focus and the two points of the directrix: as far from the focus as from the great circle.
+            Self::OnParabola { .. } => {
+                let n = p[2].cross(p[3]);
+                let to_line = (p[0].dot(n) / n.length().max(1e-12)).abs().min(1.0).asin();
+                d(0, 1) - to_line
+            }
+            Self::Fixed { .. }
+            | Self::Horizontal { .. }
+            | Self::Vertical { .. }
+            | Self::Parallel { .. }
+            | Self::OnConic5 { .. } => 1e6,
+        };
+        out.push(value);
+    }
+
     /// Residuals (all zero when satisfied) for the given point positions.
     fn residuals(&self, at: &dyn Fn(ObjectId) -> Vec2, out: &mut Vec<f64>) {
         let seg = |p: ObjectId, q: ObjectId| at(q) - at(p);
@@ -339,6 +402,29 @@ impl Constraint {
     }
 }
 
+/// The distance between two stored positions as the engine of `family` measures it (before the document's
+/// unit): `None` where a position is not a point of the plane.
+pub(crate) fn engine_distance(family: GeometryFamily, a: Vec2, b: Vec2) -> Option<f64> {
+    match family {
+        GeometryFamily::Hyperbolic => {
+            Some(DiskPoint::new(a).ok()?.distance(DiskPoint::new(b).ok()?))
+        }
+        GeometryFamily::Spherical | GeometryFamily::Elliptic => {
+            let (a, b) = (
+                crate::sconstruct::from_plane(a)?.vector(),
+                crate::sconstruct::from_plane(b)?.vector(),
+            );
+            let far = a.cross(b).length().atan2(a.dot(b));
+            Some(if family == GeometryFamily::Elliptic {
+                far.min(PI - far)
+            } else {
+                far
+            })
+        }
+        _ => Some(a.distance(b)),
+    }
+}
+
 /// A disk point on the hyperboloid `t² − x² − y² = 1`.
 fn hyperboloid(p: DiskPoint) -> [f64; 3] {
     let u = p.position();
@@ -389,17 +475,198 @@ pub struct SolveReport {
     pub moved: Vec<(ObjectId, Vec2)>,
 }
 
+/// The unknowns and the residuals of a list of constraints on a construction.
+struct Setup {
+    /// The points the constraints name.
+    named: Vec<ObjectId>,
+    /// The free points the named points depend on: the unknowns, two coordinates each.
+    ids: Vec<ObjectId>,
+    start: Vec<Vec2>,
+    index: BTreeMap<ObjectId, usize>,
+    /// A copy to move the unknowns in when some named point is derived from them.
+    work: RefCell<Option<Construction>>,
+    constraints: Vec<Constraint>,
+    family: GeometryFamily,
+}
+
+impl Setup {
+    /// `None` when there is nothing to solve.
+    fn new(construction: &Construction, constraints: Vec<Constraint>) -> Option<Self> {
+        let mut named: Vec<ObjectId> = constraints.iter().flat_map(Constraint::points).collect();
+        named.sort();
+        named.dedup();
+        if constraints.is_empty() || named.is_empty() {
+            return None;
+        }
+        let mut free: BTreeSet<ObjectId> = BTreeSet::new();
+        let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
+        let mut stack = named.clone();
+        let mut derived = false;
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            match construction.get(id).map(|o| &o.kind) {
+                Some(ObjectKind::Point { .. }) => {
+                    free.insert(id);
+                }
+                Some(kind) => {
+                    derived = true;
+                    stack.extend(kind.dependencies());
+                }
+                None => {}
+            }
+        }
+        let ids: Vec<ObjectId> = free.into_iter().collect();
+        let start: Vec<Vec2> = ids
+            .iter()
+            .map(|id| match construction.get(*id).map(|o| &o.kind) {
+                Some(ObjectKind::Point { position }) => *position,
+                _ => Vec2::ZERO,
+            })
+            .collect();
+        let index = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        Some(Self {
+            named,
+            ids,
+            start,
+            index,
+            work: RefCell::new(derived.then(|| construction.clone())),
+            constraints,
+            family: construction.geometry.family,
+        })
+    }
+
+    /// Where every named point lies for the given unknowns.
+    fn lookup(&self, x: &[f64]) -> BTreeMap<ObjectId, Vec2> {
+        let mut out = BTreeMap::new();
+        let mut guard = self.work.borrow_mut();
+        let derived_positions = guard.as_mut().map(|w| {
+            for (id, i) in &self.index {
+                let _ = w.move_point(*id, Vec2::new(x[2 * i], x[2 * i + 1]));
+            }
+            w.positions()
+        });
+        for id in &self.named {
+            let position = match (self.index.get(id), &derived_positions) {
+                (Some(i), _) => Vec2::new(x[2 * i], x[2 * i + 1]),
+                (None, Some(map)) => map.get(id).copied().unwrap_or(Vec2::ZERO),
+                (None, None) => Vec2::ZERO,
+            };
+            out.insert(*id, position);
+        }
+        out
+    }
+
+    fn residuals(
+        &self,
+        constraint: &Constraint,
+        at: &dyn Fn(ObjectId) -> Vec2,
+        out: &mut Vec<f64>,
+    ) {
+        match self.family {
+            GeometryFamily::Hyperbolic => constraint.hyperbolic_residuals(at, out),
+            GeometryFamily::Spherical => constraint.spherical_residuals(false, at, out),
+            GeometryFamily::Elliptic => constraint.spherical_residuals(true, at, out),
+            _ => constraint.residuals(at, out),
+        }
+    }
+
+    fn evaluate(&self, x: &[f64]) -> Vec<f64> {
+        let map = self.lookup(x);
+        let at = |id: ObjectId| map[&id];
+        let mut out = Vec::new();
+        for constraint in &self.constraints {
+            self.residuals(constraint, &at, &mut out);
+        }
+        out
+    }
+
+    fn jacobian(&self, x: &[f64]) -> Vec<Vec<f64>> {
+        let n = self.ids.len() * 2;
+        let m = self.evaluate(x).len();
+        let mut j = vec![vec![0.0; n]; m];
+        let mut probe = x.to_vec();
+        for col in 0..n {
+            let h = 1e-6 * (1.0 + x[col].abs());
+            probe[col] = x[col] + h;
+            let plus = self.evaluate(&probe);
+            probe[col] = x[col] - h;
+            let minus = self.evaluate(&probe);
+            probe[col] = x[col];
+            for row in 0..m {
+                j[row][col] = (plus[row] - minus[row]) / (2.0 * h);
+            }
+        }
+        j
+    }
+}
+
+/// Which of `constraints`, taken in order, are not implied by the ones before them at the points' positions
+/// now: each is `true` when its equations add something (to first order). Lets a caller pick the constraints
+/// that can all hold without trying them one at a time.
+pub(crate) fn independent(construction: &Construction, constraints: &[Constraint]) -> Vec<bool> {
+    let Some(setup) = Setup::new(construction, constraints.to_vec()) else {
+        return vec![false; constraints.len()];
+    };
+    let x: Vec<f64> = setup.start.iter().flat_map(|p| [p.x, p.y]).collect();
+    let rows = setup.jacobian(&x);
+    let at = {
+        let map = setup.lookup(&x);
+        move |id: ObjectId| map[&id]
+    };
+    let mut basis: Vec<Vec<f64>> = Vec::new();
+    let mut row = 0;
+    let mut out = Vec::new();
+    for constraint in constraints {
+        let mut count = Vec::new();
+        setup.residuals(constraint, &at, &mut count);
+        let mut adds = false;
+        for r in &rows[row..row + count.len()] {
+            let mut v = r.clone();
+            let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+            if norm <= 1e-12 {
+                continue;
+            }
+            v.iter_mut().for_each(|a| *a /= norm);
+            for b in &basis {
+                let dot: f64 = v.iter().zip(b).map(|(a, b)| a * b).sum();
+                v.iter_mut().zip(b).for_each(|(a, b)| *a -= dot * b);
+            }
+            let rest = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+            if rest > 1e-6 {
+                v.iter_mut().for_each(|a| *a /= rest);
+                basis.push(v);
+                adds = true;
+            }
+        }
+        row += count.len();
+        out.push(adds);
+    }
+    out
+}
+
+/// The largest residual of `constraints` at the points' positions now.
+pub(crate) fn largest_residual(construction: &Construction, constraints: &[Constraint]) -> f64 {
+    let Some(setup) = Setup::new(construction, constraints.to_vec()) else {
+        return 0.0;
+    };
+    let x: Vec<f64> = setup.start.iter().flat_map(|p| [p.x, p.y]).collect();
+    setup
+        .evaluate(&x)
+        .iter()
+        .fold(0.0f64, |a, v| a.max(v.abs()))
+}
+
 /// Solves the construction's constraints and moves points accordingly. The construction is left
 /// untouched when the system is inconsistent.
 pub fn solve(construction: &mut Construction) -> SolveReport {
-    let mut named: Vec<ObjectId> = construction
-        .constraints
-        .iter()
-        .flat_map(Constraint::points)
-        .collect();
-    named.sort();
-    named.dedup();
-    if construction.constraints.is_empty() || named.is_empty() {
+    solve_within(construction, MAX_ITERATIONS)
+}
+
+/// [`solve`] with at most `turns` iterations: for asking quickly whether a system holds from where the points are.
+pub(crate) fn solve_within(construction: &mut Construction, turns: usize) -> SolveReport {
+    let Some(setup) = Setup::new(construction, construction.constraints.clone()) else {
         return SolveReport {
             status: SolveStatus::UnderConstrained,
             degrees_of_freedom: 0,
@@ -410,105 +677,22 @@ pub fn solve(construction: &mut Construction) -> SolveReport {
             message: "No constraints yet.".into(),
             moved: Vec::new(),
         };
-    }
-    // The unknowns are the free points the named points depend on.
-    let mut free: BTreeSet<ObjectId> = BTreeSet::new();
-    let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
-    let mut stack = named.clone();
-    let mut derived = false;
-    while let Some(id) = stack.pop() {
-        if !seen.insert(id) {
-            continue;
-        }
-        match construction.get(id).map(|o| &o.kind) {
-            Some(ObjectKind::Point { .. }) => {
-                free.insert(id);
-            }
-            Some(kind) => {
-                derived = true;
-                stack.extend(kind.dependencies());
-            }
-            None => {}
-        }
-    }
-    let ids: Vec<ObjectId> = free.into_iter().collect();
-    let start: Vec<Vec2> = ids
-        .iter()
-        .map(|id| match construction.get(*id).map(|o| &o.kind) {
-            Some(ObjectKind::Point { position }) => *position,
-            _ => Vec2::ZERO,
-        })
-        .collect();
-    let index: BTreeMap<ObjectId, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-    let work = RefCell::new(if derived {
-        Some(construction.clone())
-    } else {
-        None
-    });
-    // Where every named point lies for the given unknowns.
-    let lookup = |x: &[f64]| -> BTreeMap<ObjectId, Vec2> {
-        let mut out = BTreeMap::new();
-        let mut guard = work.borrow_mut();
-        let derived_positions = guard.as_mut().map(|w| {
-            for (id, i) in &index {
-                let _ = w.move_point(*id, Vec2::new(x[2 * i], x[2 * i + 1]));
-            }
-            w.positions()
-        });
-        for id in &named {
-            let position = match (index.get(id), &derived_positions) {
-                (Some(i), _) => Vec2::new(x[2 * i], x[2 * i + 1]),
-                (None, Some(map)) => map.get(id).copied().unwrap_or(Vec2::ZERO),
-                (None, None) => Vec2::ZERO,
-            };
-            out.insert(*id, position);
-        }
-        out
     };
-    let constraints = construction.constraints.clone();
-    let hyperbolic = construction.is_hyperbolic();
+    let (ids, start, constraints) = (&setup.ids, &setup.start, &setup.constraints);
+    let lookup = |x: &[f64]| setup.lookup(x);
     let residuals = |constraint: &Constraint, at: &dyn Fn(ObjectId) -> Vec2, out: &mut Vec<f64>| {
-        if hyperbolic {
-            constraint.hyperbolic_residuals(at, out);
-        } else {
-            constraint.residuals(at, out);
-        }
+        setup.residuals(constraint, at, out)
     };
     let n = ids.len() * 2;
-
-    let evaluate = |x: &[f64]| -> Vec<f64> {
-        let map = lookup(x);
-        let at = |id: ObjectId| map[&id];
-        let mut out = Vec::new();
-        for constraint in &constraints {
-            residuals(constraint, &at, &mut out);
-        }
-        out
-    };
-    let jacobian = |x: &[f64]| -> Vec<Vec<f64>> {
-        let m = evaluate(x).len();
-        let mut j = vec![vec![0.0; n]; m];
-        let mut probe = x.to_vec();
-        for col in 0..n {
-            let h = 1e-6 * (1.0 + x[col].abs());
-            probe[col] = x[col] + h;
-            let plus = evaluate(&probe);
-            probe[col] = x[col] - h;
-            let minus = evaluate(&probe);
-            probe[col] = x[col];
-            for row in 0..m {
-                j[row][col] = (plus[row] - minus[row]) / (2.0 * h);
-            }
-        }
-        j
-    };
+    let evaluate = |x: &[f64]| setup.evaluate(x);
+    let jacobian = |x: &[f64]| setup.jacobian(x);
 
     let mut x: Vec<f64> = start.iter().flat_map(|p| [p.x, p.y]).collect();
     let norm = |r: &[f64]| r.iter().fold(0.0f64, |a, v| a.max(v.abs()));
     let mut r = evaluate(&x);
     let mut lambda = 1e-3;
     let mut iterations = 0;
-    while iterations < MAX_ITERATIONS && norm(&r) > 1e-12 {
+    while iterations < turns && norm(&r) > 1e-12 {
         iterations += 1;
         let j = jacobian(&x);
         // Normal equations (JᵀJ + λI) δ = −Jᵀ r.
@@ -959,6 +1143,73 @@ mod tests {
         assert!(c.add_constraint(Constraint::Horizontal { a, b }).is_err());
         let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
         assert_eq!(back.constraints.len(), 4);
+    }
+
+    #[test]
+    fn sphere_and_elliptic_constraints_use_their_own_lengths_and_angles() {
+        for elliptic in [false, true] {
+            let mut c = if elliptic {
+                Construction::new_elliptic()
+            } else {
+                Construction::new_spherical()
+            };
+            let a = c.add_point(Vec2::new(0.1, 0.05)).unwrap();
+            let b = c.add_point(Vec2::new(0.5, 0.1)).unwrap();
+            let d = c.add_point(Vec2::new(0.2, 0.45)).unwrap();
+            for constraint in [
+                Constraint::Fixed {
+                    point: a,
+                    x: 0.1,
+                    y: 0.05,
+                },
+                Constraint::Distance { a, b, value: 0.9 },
+                Constraint::EqualLength { a, b, c: a, d },
+                Constraint::Perpendicular { a, b, c: a, d },
+            ] {
+                let report = c.add_constraint(constraint).unwrap();
+                assert_ne!(report.status, SolveStatus::Inconsistent, "{report:?}");
+            }
+            let at = |id| {
+                crate::sconstruct::from_plane(c.positions()[&id])
+                    .unwrap()
+                    .vector()
+            };
+            let angle = |p: Vec3, q: Vec3| p.cross(q).length().atan2(p.dot(q));
+            let (pa, pb, pd) = (at(a), at(b), at(d));
+            assert!((angle(pa, pb) - 0.9).abs() < 1e-6);
+            assert!((angle(pa, pd) - 0.9).abs() < 1e-6);
+            assert!(pa.cross(pb).dot(pa.cross(pd)).abs() < 1e-6);
+            // No direction in the plane, no single parallel.
+            assert!(c.add_constraint(Constraint::Horizontal { a, b }).is_err());
+            let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+            assert_eq!(back.constraints.len(), 4);
+        }
+    }
+
+    #[test]
+    fn sphere_points_can_be_forced_onto_loci() {
+        let mut c = Construction::new_spherical();
+        let f1 = c.add_point(Vec2::new(-0.3, 0.0)).unwrap();
+        let f2 = c.add_point(Vec2::new(0.3, 0.0)).unwrap();
+        let through = c.add_point(Vec2::new(0.0, 0.4)).unwrap();
+        let p = c.add_point(Vec2::new(0.5, 0.35)).unwrap();
+        let report = c
+            .add_constraint(Constraint::OnEllipse {
+                point: p,
+                f1,
+                f2,
+                through,
+            })
+            .unwrap();
+        assert_ne!(report.status, SolveStatus::Inconsistent, "{report:?}");
+        let at = |id| {
+            crate::sconstruct::from_plane(c.positions()[&id])
+                .unwrap()
+                .vector()
+        };
+        let angle = |a: Vec3, b: Vec3| a.cross(b).length().atan2(a.dot(b));
+        let sum = |q: Vec3| angle(q, at(f1)) + angle(q, at(f2));
+        assert!((sum(at(p)) - sum(at(through))).abs() < 1e-6);
     }
 
     #[test]

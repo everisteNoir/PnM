@@ -15,6 +15,7 @@
 //!
 //! All the work is done on unit vectors; only the stored positions and the drawn images use the plane.
 
+use crate::euclid::CentreKind;
 use crate::geometry::GeometryFamily;
 use crate::space::Vec3;
 use crate::spherical::SpherePoint;
@@ -85,11 +86,61 @@ pub(crate) fn plane_heading(v: Vec3, t: Vec3) -> Option<f64> {
     Some(dy.atan2(dx))
 }
 
+/// A centre of the spherical triangle `abc` (unit vectors): where two of the great circles that define it
+/// meet, whichever of the two opposite meeting points is nearer the triangle. `None` where they coincide.
+pub(crate) fn triangle_centre(centre: CentreKind, a: Vec3, b: Vec3, c: Vec3) -> Option<Vec3> {
+    let middle = |p: Vec3, q: Vec3| unit(p.add(q));
+    // The normal of the great circle through two points.
+    let circle = |p: Vec3, q: Vec3| unit(p.cross(q));
+    let (first, second) = match centre {
+        CentreKind::Centroid => (circle(a, middle(b, c)?)?, circle(b, middle(a, c)?)?),
+        // Equidistant from two corners: perpendicular to the difference.
+        CentreKind::Circumcentre => (unit(a.sub(b))?, unit(a.sub(c))?),
+        CentreKind::Incentre => {
+            let bisector = |p: Vec3, q: Vec3, r: Vec3| {
+                let arms = perpendicular_part(q, p)?.add(perpendicular_part(r, p)?);
+                unit(p.cross(unit(arms)?))
+            };
+            (bisector(a, b, c)?, bisector(b, a, c)?)
+        }
+        CentreKind::Orthocentre => {
+            // The altitude from a corner passes through it and through the pole of the opposite side.
+            let altitude = |p: Vec3, q: Vec3, r: Vec3| unit(p.cross(unit(q.cross(r))?));
+            (altitude(a, b, c)?, altitude(b, a, c)?)
+        }
+    };
+    let meet = unit(first.cross(second))?;
+    let near = a.add(b).add(c);
+    Some(if meet.dot(near) < 0.0 {
+        meet.scale(-1.0)
+    } else {
+        meet
+    })
+}
+
+/// The unit tangent at the sphere point `v` that is the plane direction `radians` anticlockwise from the x axis:
+/// the inverse of [`plane_heading`]. `None` at the south pole.
+pub(crate) fn plane_tangent(v: Vec3, radians: f64) -> Option<Vec3> {
+    let p = to_plane(v)?;
+    let (s, c) = radians.sin_cos();
+    let along = p.x * c + p.y * s;
+    let d = 1.0 + p.x * p.x + p.y * p.y;
+    // The derivative of the inverse stereographic map `(2x, 2y, 1 - r²) / (1 + r²)` along `(c, s)`.
+    let dn = Vec3::new(2.0 * c, 2.0 * s, -2.0 * along);
+    unit(dn.sub(v.scale(2.0 * along)).scale(1.0 / d))
+}
+
+/// The plane heading, in radians, of the way from the sphere point `from` towards `to` along the shorter great
+/// arc; `None` when they coincide or are opposite.
+pub(crate) fn heading_towards(from: Vec3, to: Vec3) -> Option<f64> {
+    plane_heading(from, perpendicular_part(to, from)?)
+}
+
 fn sp(positions: &Positions, id: &ObjectId) -> Option<SpherePoint> {
     from_plane(*positions.get(id)?)
 }
 
-fn vec(positions: &Positions, id: &ObjectId) -> Option<Vec3> {
+pub(crate) fn vec(positions: &Positions, id: &ObjectId) -> Option<Vec3> {
     Some(sp(positions, id)?.vector())
 }
 
@@ -215,6 +266,7 @@ pub(crate) fn spherical_dimension(
     a: Vec3,
     b: Vec3,
     offset: f64,
+    elliptic: bool,
 ) -> Option<crate::measure::Dimension> {
     use crate::measure::{adaptive_line, lower_side, Dimension};
     let normal = unit(a.cross(b))?;
@@ -222,8 +274,21 @@ pub(crate) fn spherical_dimension(
     let on = |t: f64| rotated(a, normal, length * t);
     let beside = |p: Vec3, side: f64| p.scale(side.cos()).add(normal.scale(side.sin()));
     let middle = to_plane_cut(on(0.5));
-    let side = (2.0 * offset / (1.0 + middle.x * middle.x + middle.y * middle.y))
-        .min(MAX_SPHERICAL_OFFSET);
+    // The map stretches a step by `(1 + r²) / 2`, and an arc through the far side of the sphere meets enormous
+    // stretches: the angle is chosen for the largest along it, so that neither the line nor its gauge lines
+    // leave the arc by more than `offset` on the plane.
+    let stretch = (0..=16)
+        .map(|i| {
+            let mut p = on(f64::from(i) / 16.0);
+            // The elliptic disk shows what is south of the equator as its antipodes.
+            if elliptic {
+                p.z = p.z.abs();
+            }
+            let r2 = to_plane(p).map_or(1.0e12, |q| q.x * q.x + q.y * q.y);
+            (1.0 + r2) / 2.0
+        })
+        .fold(1.0, f64::max);
+    let side = (offset / stretch).min(MAX_SPHERICAL_OFFSET);
     // Stand off towards the bottom of the screen.
     let sign = if lower_side(middle, to_plane_cut(beside(on(0.5), side))) {
         1.0
@@ -371,7 +436,7 @@ pub(crate) fn through(a: Vec3, b: Vec3) -> Option<SCurve> {
     Some(SCurve::whole(unit(normal)?, a))
 }
 
-fn scurve(index: &Index, id: ObjectId, positions: &Positions) -> Option<SCurve> {
+pub(crate) fn scurve(index: &Index, id: ObjectId, positions: &Positions) -> Option<SCurve> {
     match &index.get(&id)?.kind {
         ObjectKind::Line { start, end } => through(vec(positions, start)?, vec(positions, end)?),
         ObjectKind::Segment { start, end } => {
@@ -769,6 +834,38 @@ fn angle_at(index: &Index, positions: &Positions, kind: &ObjectKind) -> Option<(
 }
 
 impl Construction {
+    /// The direction, in degrees anticlockwise from the x axis, of the way from `centre` towards `position` in
+    /// the curved plane of this document, as drawn there; `None` on the centre or where there is no one way.
+    pub(crate) fn heading_degrees(&self, centre: Vec2, position: Vec2) -> Option<f64> {
+        let radians = match self.geometry.family {
+            GeometryFamily::Hyperbolic => {
+                let way = crate::hyperbolic::HPoint::new(centre)
+                    .ok()?
+                    .direction_to(crate::hyperbolic::HPoint::new(position).ok()?)
+                    .ok()?;
+                way.y.atan2(way.x)
+            }
+            GeometryFamily::Spherical | GeometryFamily::Elliptic => {
+                let (v, w) = (from_plane(centre)?.vector(), from_plane(position)?.vector());
+                // Opposite points are one in the elliptic plane: go the shorter way.
+                let w = if self.is_elliptic() && v.dot(w) < 0.0 {
+                    w.scale(-1.0)
+                } else {
+                    w
+                };
+                heading_towards(v, w)?
+            }
+            _ => {
+                let way = position - centre;
+                if way.length() <= RELATIVE_TOLERANCE {
+                    return None;
+                }
+                way.y.atan2(way.x)
+            }
+        };
+        Some(radians.to_degrees())
+    }
+
     pub(crate) fn is_spherical(&self) -> bool {
         self.geometry.family == GeometryFamily::Spherical
     }
@@ -814,6 +911,12 @@ impl Construction {
                 | ObjectKind::Reflect { .. }
                 | ObjectKind::Rotate { .. }
                 | ObjectKind::Translate { .. }
+                | ObjectKind::Offset { .. }
+                | ObjectKind::TriangleCentre { .. }
+                | ObjectKind::Text { .. }
+                | ObjectKind::Ellipse { .. }
+                | ObjectKind::Hyperbola { .. }
+                | ObjectKind::Parabola { .. }
                 | ObjectKind::PointOn { .. }
                 | ObjectKind::Tangent { .. }
                 | ObjectKind::TangentAt { .. }
@@ -834,8 +937,12 @@ impl Construction {
                 "{what} are not supported in spherical geometry"
             )))
         };
-        if !self.constraints.is_empty() {
-            return unsupported("constraints");
+        if !self
+            .constraints
+            .iter()
+            .all(|c| c.applies_in(GeometryFamily::Spherical))
+        {
+            return unsupported("some of these constraints");
         }
         if !self.space.is_empty() || !self.solids.is_empty() {
             return unsupported("3D objects");
@@ -904,6 +1011,18 @@ impl Construction {
                     }
                     _ => None,
                 },
+                ObjectKind::TriangleCentre { a, b, c, centre } => match (at(a), at(b), at(c)) {
+                    (Some(a), Some(b), Some(c)) => triangle_centre(*centre, a, b, c),
+                    _ => None,
+                },
+                ObjectKind::Offset {
+                    from,
+                    length,
+                    degrees,
+                } => at(from).and_then(|v| {
+                    let t = plane_tangent(v, degrees.to_radians())?;
+                    Some(v.scale(length.cos()).add(t.scale(length.sin())))
+                }),
                 _ => None,
             };
             if let Some(plane) = found
@@ -954,6 +1073,11 @@ impl Construction {
                 .is_some(),
             ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
                 angle_at(&index, &positions, &object.kind).is_some()
+            }
+            ObjectKind::Ellipse { .. }
+            | ObjectKind::Hyperbola { .. }
+            | ObjectKind::Parabola { .. } => {
+                crate::sconic::ovals(&index, id, &positions, false).is_some()
             }
             _ => true,
         }
@@ -1058,6 +1182,29 @@ impl Construction {
                     };
                     let (from, to) = curve.range();
                     curve_polyline(&curve, from, to, ppu, tol, &mut points);
+                }
+                ObjectKind::Ellipse { .. }
+                | ObjectKind::Hyperbola { .. }
+                | ObjectKind::Parabola { .. } => {
+                    let Some(ovals) = crate::sconic::ovals(&index, object.id, &positions, false)
+                    else {
+                        continue;
+                    };
+                    for oval in ovals {
+                        for (from, to) in oval.runs() {
+                            if !points.is_empty() {
+                                points.extend([f64::NAN, f64::NAN]);
+                            }
+                            tessellate(
+                                &|t| to_plane_cut(oval.point_or_end(t)),
+                                from,
+                                to,
+                                ppu,
+                                tol,
+                                &mut points,
+                            );
+                        }
+                    }
                 }
                 ObjectKind::Circle { .. }
                 | ObjectKind::CircleRadius { .. }
@@ -1177,7 +1324,7 @@ impl Construction {
                 Quantity::Distance => {
                     match (vec(&positions, &targets[0]), vec(&positions, &targets[1])) {
                         (Some(a), Some(b)) => {
-                            dimension = spherical_dimension(a, b, offset);
+                            dimension = spherical_dimension(a, b, offset, false);
                             (Some(angle_between(a, b)), place(midway(a, b)))
                         }
                         _ => (None, None),
@@ -1187,7 +1334,7 @@ impl Construction {
                     (Some(ObjectKind::Segment { start, end }), _, _) => {
                         match (vec(&positions, start), vec(&positions, end)) {
                             (Some(a), Some(b)) => {
-                                dimension = spherical_dimension(a, b, offset);
+                                dimension = spherical_dimension(a, b, offset, false);
                                 (Some(angle_between(a, b)), place(midway(a, b)))
                             }
                             _ => (None, None),
@@ -1385,6 +1532,20 @@ impl Construction {
                 | ObjectKind::CircleCompass { .. }
                 | ObjectKind::CircleThroughThree { .. } => scircle(&index, object.id, &positions)
                     .map(|c| vec![on_sphere(0.0, TAU, &|t| c.point_at(t))]),
+                ObjectKind::Ellipse { .. }
+                | ObjectKind::Hyperbola { .. }
+                | ObjectKind::Parabola { .. } => {
+                    crate::sconic::ovals(&index, object.id, &positions, false).map(|ovals| {
+                        ovals
+                            .iter()
+                            .flat_map(|oval| {
+                                oval.runs().into_iter().map(|(from, to)| {
+                                    on_sphere(from, to, &|t| oval.point_or_end(t))
+                                })
+                            })
+                            .collect()
+                    })
+                }
                 ObjectKind::Arc { .. } | ObjectKind::Semicircle { .. } => {
                     sarc(&object.kind, &positions)
                         .map(|a| vec![on_sphere(0.0, a.sweep, &|t| a.point_at(t))])
@@ -1657,6 +1818,30 @@ impl Construction {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_dimension_line_through_the_far_side_stays_near_its_arc() {
+        // Two points 129° apart whose arc runs through the southern hemisphere, where the map stretches enormously.
+        let a = from_plane(Vec2::new(-0.3, 0.1)).unwrap().vector();
+        let b = from_plane(Vec2::new(2.2, 0.4)).unwrap().vector();
+        assert!(angle_between(a, b) > 2.0);
+        let offset = 0.3;
+        let dimension = spherical_dimension(a, b, offset, false).unwrap();
+        // The gauge lines are short on the plane, and so is the line's stand-off from its ends.
+        for foot in &dimension.feet {
+            let length: f64 = foot.windows(2).map(|w| w[0].distance(w[1])).sum();
+            assert!(length < 4.0 * offset, "a gauge line {length} long");
+        }
+        let (first, last) = (dimension.feet[0][0], dimension.feet[1][0]);
+        let near = |end: Vec2| {
+            dimension
+                .line
+                .iter()
+                .map(|p| p.distance(end))
+                .fold(f64::INFINITY, f64::min)
+        };
+        assert!(near(first) < 4.0 * offset && near(last) < 4.0 * offset);
+    }
+
     use super::*;
     use std::f64::consts::{FRAC_PI_2, PI};
 

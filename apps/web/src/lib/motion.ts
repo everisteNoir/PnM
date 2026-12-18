@@ -8,11 +8,15 @@ interface GlideOptions { y?: number; from?: number; duration?: number; }
  * never fights a `transform` the element is positioned with; pass `y: 0` for elements that already
  * use `translate` to centre themselves.
  */
-export function glide(_node: Element, { y = 10, from = 0.96, duration = 260 }: GlideOptions = {}) {
+export function glide(node: Element, { y = 10, from = 0.96, duration = 260 }: GlideOptions = {}) {
+  // An element centred with `translate: -50% 0` keeps that while it slides; replacing it would shift it sideways
+  // for the length of the transition and drop it back at the end.
+  const [x = '0px', rest = '0px'] = y ? getComputedStyle(node).translate.split(' ') : [];
+  const base = x === 'none' ? '0px' : x;
   return {
     duration,
     easing: cubicOut,
-    css: (t: number, u: number) => `opacity:${t};scale:${from + (1 - from) * t};${y ? `translate:0 ${u * y}px;` : ''}`,
+    css: (t: number, u: number) => `opacity:${t};scale:${from + (1 - from) * t};${y ? `translate:${base} calc(${rest} + ${u * y}px);` : ''}`,
   };
 }
 

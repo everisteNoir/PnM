@@ -190,9 +190,8 @@
   $: projDisk = proj && model === 'projective_disk';
   /** Non-Euclidean documents: their curves come from the engine as polylines. */
   $: curved = traits.curved(model);
-  /** No square grid or axes: a curved space has none, and a projective plane has no distance to measure them by.
-   * A bent plane drawn as it was built has axes and a grid that bends with it. */
-  $: gridless = !traits.axes && !isPlain(family, model);
+  /** No axes: a curved space has none (a plane bent from flat loses them as it bends), and a projective plane has no distance to measure them by. */
+  $: gridless = !traits.axes;
   // The sphere has a grid of its own, latitude and longitude.
   $: noGrid = traits.grid === null && !isPlain(family, model);
   /** The documents shown in 3D as a sphere with the figure on it, not as a room of solids. */
@@ -234,6 +233,8 @@
   let showAxes = true;
   /** 0..1 animation state of the grid and axes, easing towards their on/off switches. */
   let gridP = 1;
+  /** How far the polar grid of positive curvature has taken the place of the square one, 0..1. */
+  let polarP = 0;
   let axesP = 1;
   let gridSnap = false;
   let objectSnap = true;
@@ -492,7 +493,7 @@
       model = snapshot.geometry?.model ?? 'cartesian';
       projDisk = proj && model === 'projective_disk';
       curved = traits.curved(model);
-      gridless = !traits.axes && !isPlain(family, model);
+      gridless = !traits.axes;
       noGrid = traits.grid === null && !isPlain(family, model);
       round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
       followGeometry();
@@ -950,6 +951,8 @@
   let bendFrame = 0;
   /** The curvature the plane is on its way to, while it is. */
   let bendGoal: number | null = null;
+  /** The bend under way was asked for by name, not by dragging the slider: the slider then travels with the plane. */
+  let bendNamed = false;
   let bendSlider: HTMLInputElement | null = null;
   /** Which of the two planes of positive curvature the switch is on. */
   let elliptic = false;
@@ -978,6 +981,7 @@
     if (bendFrame) cancelAnimationFrame(bendFrame);
     bendFrame = 0;
     bendGoal = null;
+    bendNamed = false;
   }
 
   /** Any other input finishes a bend that is still under way. */
@@ -1018,11 +1022,14 @@
     resetPicks();
     bending = true;
     try {
-      const { blockers } = engine.bend(k, asElliptic, remove);
+      const { blockers, loosened } = engine.bend(k, asElliptic, remove);
       refresh();
       clearBlocked();
       animatePresence(objects, shown);
-      if (!reportBlockers(blockers, { k, elliptic: asElliptic, plane: null }) && family !== before) status = traits.welcome;
+      if (!reportBlockers(blockers, { k, elliptic: asElliptic, plane: null })) {
+        if (loosened) status = `${loosened} length${loosened === 1 ? '' : 's'} could not be kept: this plane has no room for all of them`;
+        else if (family !== before) status = traits.welcome;
+      }
       if (!toolAvailable(family, tool)) setTool('select');
       redraw();
     } catch (error) {
@@ -1089,6 +1096,7 @@
   /** The plane follows the slider smoothly, however far it is asked to go at once. */
   function easeBend(goal: number): void {
     bendGoal = goal;
+    bendNamed = false;
     if (bendFrame) return;
     // Kept apart from the document's curvature, which reads nearly flat as flat.
     let at = documentK, last = performance.now();
@@ -1138,6 +1146,7 @@
     const started = performance.now();
     let framed = false;
     bendGoal = target;
+    bendNamed = true;
     const step = (now: number): void => {
       const t = Math.max(0, Math.min(1, (now - started) / 900));
       bend(t < 1 ? from + (target - from) * eased(t) : target, elliptic, remove);
@@ -1837,16 +1846,17 @@
   }
 
   let rapidityCache: { snapshot: Construction; positions: PointPositions; angles: ReturnType<typeof readHyperbolicAngles> } | null = null;
-  let gridCache: { key: string; grid: Float64Array } | null = null;
+  let gridCache: { key: string; grid: Float64Array; polar: Float64Array } | null = null;
 
   /** The grid of the curved plane out to the far corner of the screen, and its rim. */
   function bentPlane(): BentPlane {
     const rect = canvas.getBoundingClientRect();
     const scale = WORLD_SCALE * view.zoom;
     const extent = Math.ceil(Math.hypot(rect.width / 2 + Math.abs(view.x), rect.height / 2 + Math.abs(view.y)) / scale);
-    const key = `${documentK} ${engine!.curvature_rim()} ${extent} ${view.zoom}`;
-    if (gridCache?.key !== key) gridCache = { key, grid: engine!.curvature_grid(extent, scale) };
-    return { grid: gridCache.grid, rim: (documentK < 0 ? -1 : 1) * (engine!.curvature_rim() ?? 0), k: documentK, closed: family === 'elliptic' };
+    // Both grids are kept while one gives way to the other; only the one in use is made otherwise.
+    const key = `${documentK} ${engine!.curvature_rim()} ${extent} ${view.zoom} ${polarP > 0} ${polarP < 1}`;
+    if (gridCache?.key !== key) gridCache = { key, grid: polarP < 1 ? engine!.curvature_grid(extent, scale) : new Float64Array(0), polar: polarP > 0 ? engine!.curvature_polar_grid(extent, scale) : new Float64Array(0) };
+    return { grid: gridCache.grid, polar: gridCache.polar, polarMix: polarP, rim: (documentK < 0 ? -1 : 1) * (engine!.curvature_rim() ?? 0), k: documentK, closed: family === 'elliptic' };
   }
 
   /** The rectangle of a glued surface and the copies of it that reach the screen. */
@@ -1933,7 +1943,7 @@
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
-    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0 && !gridless, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
   }
 
   const pins = new Pins();
@@ -1959,7 +1969,9 @@
     }
     const gridTarget = showGrid && !landing && !noGrid ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
-    if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step); busy = true; }
+    const polarTarget = documentK > 0 ? 1 : 0;
+    if (polarP !== polarTarget) { polarP = polarTarget > polarP ? Math.min(1, polarP + dt / 900) : Math.max(0, polarP - dt / 900); busy = true; }
+    if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step * .7); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
     if (pulses.length) busy = true;
     for (const [id, start] of reveals) if (now - start > REVEAL_MS) reveals.delete(id);
@@ -3605,7 +3617,7 @@
           {/each}
         {/if}
       </div>
-      <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal ?? documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
+      <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal !== null && !bendNamed ? bendGoal : documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
       <div class="bend-marks">
         <button onclick={() => bendTo(-1)}>−1 hyperbolic</button>
         <button onclick={() => bendTo(0)}>0 flat</button>

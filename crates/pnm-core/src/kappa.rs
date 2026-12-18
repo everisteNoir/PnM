@@ -1045,6 +1045,19 @@ impl Construction {
         };
         let count = (farthest / step).min(MOST).floor() as i32;
         let tolerance = 0.5 / ppu;
+        // The farthest a point of the screen is from the origin, as a length of the plane, and how far from the foot
+        // of a line `d` out along an axis such a point can lie; `None` when the screen takes in the whole plane.
+        let screen = extent * plane.root() / 2.0;
+        let reach = |d: f64| -> Option<f64> {
+            let far = 2.0 * plane.atn(extent / 2.0);
+            if plane.0 < 0.0 {
+                (screen < 0.99).then_some(far)
+            } else {
+                let (s, e) = (plane.root(), far);
+                let bound = (s * e).cos() / (s * d).cos();
+                (s * e < PI / 2.0 && bound.is_finite() && bound < 1.0).then(|| bound.acos() / s)
+            }
+        };
         let mut out = Vec::new();
         for (axis, across) in [
             (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
@@ -1053,6 +1066,10 @@ impl Construction {
             for n in -count..=count {
                 let distance = f64::from(n) * step;
                 let at = plane.along(Vec2::ZERO, axis, distance);
+                // A line whose nearest point is past the screen has nothing on it; near K = 0 that is most of them.
+                if at.length() > extent * 1.05 {
+                    continue;
+                }
                 let mut weight = if n % 2 == 0 { 1.0 } else { finer };
                 if n != 0 {
                     let before = plane.along(Vec2::ZERO, axis, distance - step.copysign(distance));
@@ -1067,9 +1084,78 @@ impl Construction {
                 };
                 if plane.0 == 0.0 {
                     (line.lo, line.hi) = (-extent, extent);
+                } else if let Some(reach) = reach(distance.abs()) {
+                    // Only as far along the line as the screen can hold; a line near K = 0 is otherwise
+                    // traced out to a distance of hundreds of screens.
+                    (line.lo, line.hi) = (-reach, reach);
                 }
                 out.push((weight, outline(plane, &Shape::Line(line), tolerance)));
             }
+        }
+        out
+    }
+
+    /// The polar grid of the plane: circles about the origin a power of two apart and the lines through it every
+    /// thirty degrees, in the same form as [`Self::kappa_grid`]. It is what the positive curvature is drawn with:
+    /// the circles are the parallels and the lines the meridians of the sphere, whose south pole is the
+    /// antipode of the origin.
+    pub fn kappa_polar_grid(&self, extent: f64, ppu: f64) -> Vec<(f64, Vec<f64>)> {
+        const MOST: f64 = 60.0;
+        const FADE_PX: f64 = 34.0;
+        const CROWDED_PX: f64 = 6.0;
+        const CLEAR_PX: f64 = 24.0;
+        let unit = self.geometry.unit.unwrap_or(1.0);
+        let plane = Kappa(self.bend_curvature() / (unit * unit));
+        let extent = if extent.is_finite() {
+            extent.clamp(1.0, REACH)
+        } else {
+            1.0
+        };
+        let ppu = ppu.max(f64::MIN_POSITIVE);
+        let step = (FADE_PX / ppu).log2().ceil().exp2().clamp(1.0, REACH);
+        let finer = ((step * ppu - FADE_PX) / FADE_PX).clamp(0.0, 1.0);
+        let tolerance = 0.5 / ppu;
+        let axis = Vec2::new(1.0, 0.0);
+        let farthest = if plane.0 > 0.0 {
+            plane.half_turn()
+        } else if plane.0 < 0.0 {
+            5.0 / plane.root()
+        } else {
+            extent
+        };
+        let mut out = Vec::new();
+        for n in 1..=(farthest / step).min(MOST).floor() as i32 {
+            let radius = f64::from(n) * step;
+            let at = plane.along(Vec2::ZERO, axis, radius);
+            // A circle whose nearest point is past the screen has nothing on it.
+            if at.length() > extent * 1.05 {
+                continue;
+            }
+            let mut weight = if n % 2 == 0 { 1.0 } else { finer };
+            let before = plane.along(Vec2::ZERO, axis, radius - step);
+            weight *= ((at.distance(before) * ppu - CROWDED_PX) / (CLEAR_PX - CROWDED_PX))
+                .clamp(0.0, 1.0);
+            if weight <= 0.02 {
+                continue;
+            }
+            if let Some(ring) = Ring::new(plane, Vec2::ZERO, radius) {
+                out.push((weight, outline(plane, &Shape::Ring(ring), tolerance)));
+            }
+        }
+        // Only as far along a line as the screen reaches.
+        let screen = extent * plane.root() / 2.0;
+        let far = if plane.0 < 0.0 && screen >= 0.99 {
+            REACH
+        } else {
+            2.0 * plane.atn(extent / 2.0)
+        };
+        for k in 0..6 {
+            let angle = f64::from(k) * PI / 6.0;
+            let Some(mut line) = Line::new(plane, Vec2::ZERO, turned(angle), 1.0) else {
+                continue;
+            };
+            (line.lo, line.hi) = (-far.min(plane.half_turn()), far.min(plane.half_turn()));
+            out.push((1.0, outline(plane, &Shape::Line(line), tolerance)));
         }
         out
     }
@@ -1482,6 +1568,59 @@ mod tests {
             let dimension = found[0].dimension.as_ref().unwrap();
             assert!(dimension.line.iter().all(|p| p.is_finite()));
             assert!(value(&c, measured).unwrap() > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_nearly_flat_grid_stops_at_the_edge_of_the_screen() {
+        // Close to K = 0 the lines used to run on for hundreds of screens, which made the bend into and out of
+        // a flat plane stutter.
+        for k in [-0.003, -0.01, 0.003, 0.01] {
+            let c = Construction::new_curvature(k).unwrap();
+            let lines = c.kappa_grid(8.0, 100.0);
+            let points: usize = lines.iter().map(|(_, run)| run.len() / 2).sum();
+            assert!(points < 6000, "K {k}: {points} points");
+            // The line through the origin still crosses the whole screen.
+            let reach = lines
+                .iter()
+                .flat_map(|(_, run)| run.chunks(2))
+                .filter(|p| p[0].abs() < 1e-9)
+                .map(|p| p[1].abs())
+                .fold(0.0, f64::max);
+            assert!(reach >= 8.0, "K {k}: reach {reach}");
+        }
+    }
+
+    #[test]
+    fn the_polar_grid_is_circles_about_the_origin_and_lines_through_it() {
+        for k in [0.2, 0.6, 1.0] {
+            let c = Construction::new_curvature(k).unwrap();
+            let plane = Kappa(k);
+            let lines = c.kappa_polar_grid(6.0, 100.0);
+            assert!(!lines.is_empty(), "K {k}");
+            let (mut circles, mut rays) = (0, 0);
+            for (strength, run) in &lines {
+                assert!(*strength > 0.0 && *strength <= 1.0 && run.iter().all(|v| v.is_finite()));
+                let points: Vec<Vec2> = run.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
+                let first = plane.distance(Vec2::ZERO, points[0]);
+                let same = points
+                    .iter()
+                    .all(|p| (plane.distance(Vec2::ZERO, *p) - first).abs() < 1e-6 * (1.0 + first));
+                // A circle keeps its distance from the origin; a line through the origin keeps its direction.
+                let straight = points.iter().all(|p| {
+                    (p.x * points[points.len() / 2].y - p.y * points[points.len() / 2].x).abs()
+                        < 1e-6
+                });
+                if same {
+                    circles += 1;
+                } else if straight {
+                    rays += 1;
+                } else {
+                    panic!("K {k}: neither a circle about the origin nor a line through it");
+                }
+            }
+            assert!(circles > 0, "K {k}");
+            assert_eq!(rays, 6, "K {k}");
         }
     }
 

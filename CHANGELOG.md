@@ -4,11 +4,20 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The dimension line of a **distance on the sphere** (and in the elliptic plane) whose arc runs through the far side no longer flies off across the screen: its stand-off and gauge lines are scaled by the largest stretch of the map along the arc.
+
 ### Added
 
+- **Bending keeps the measure of lengths.** A segment 5 long at K = 0 is still 5 long at K = −0.5 or +0.5, measured with the ruler of the new plane, so the points move to make it so; the same holds for polygon sides, circle radii, measured distances and the distance of each piece of the figure from the origin, and for the way back to K = 0. A figure with more lengths than the plane has room for keeps what it can and the status line says how many it let go. Above 16 free points only the distance from the origin is kept, so the bend stays smooth.
+- Constraints (fix, distance, perpendicular, equal length, on an ellipse, hyperbola or parabola) now work on the **sphere** and in the **elliptic plane**, and bending carries them across.
+- In the hyperbolic, spherical and elliptic planes: **segment of given length** (the far end is dragged about the start, keeping the length), the four **triangle centres** (centroid, circumcentre, incentre, orthocentre) and **text notes**; in the spherical and elliptic planes also the **ellipse, hyperbola and parabola** by foci and directrix.
+- The square grid of the plane gives way to a **polar grid** (circles about the origin and lines through it) when K goes above zero, and back, with a cross-fade; the curvature slider travels with the plane when K is chosen by name instead of jumping.
 - The angle tools that measure (between three points, between two lines) are in the **Measure** group of the dock.
 - The far end of a **segment with given length** can be dragged: it turns about the start and keeps the length, and is coloured like a point that slides on a curve.
 - **New** leaves nothing of the old canvas: its view, zoom, 3D camera, selection, presentation and history go with the drawing.
+- A plane bent away from K = 0 fades its axes out (and back in at K = 0); the bend into and out of a flat plane no longer stutters, because the grid near K = 0 is drawn only as far as the screen reaches; the Metric and Shape lists and the toolbar lists stay centred while they open and close, and the toolbar glides when it drops to its own row.
 - When the machine lags, the glows fade away and so does the starry sky, and both fade back when the motion stops. The dissolve at the edge of the screen now always stays.
 - The bottom-left view controls have their zoom labels on the middle line, and the curvature panel no longer lies over them in a narrow window.
 - **One plane of any curvature**: Euclidean, hyperbolic, spherical and elliptic geometry are one entry of the geometry menu, **Constant curvature**. A slider sets K anywhere from −1 to +1 and the figure follows: each point keeps its direction and distance from the origin, so the farther out, the more it moves. The tools on the dock change with the sign of K, the grid thins out or fills in by itself, and everything comes and goes with an animation. Lengths stay measured in the same unit, which is chosen when the plane first bends so that the figure fits. A switch beside the slider goes between the sphere and the elliptic plane. What has no meaning on the other side stops the slider and is named, with one button to delete it in an undoable step. Hyperbolic, spherical and elliptic files open as before; one bent to another curvature cannot be opened by older builds.

@@ -39,7 +39,11 @@ export function setEllipticDisk(on: boolean): void { ellipticDisk = on; }
 /** A plane of chosen curvature: its bent grid, `[count, strength, x0, y0, ...]` per line, the radius of its
  * equator (positive) or of its boundary (negative), the curvature itself, and whether nothing lies beyond the
  * equator, as in the elliptic plane. */
-export interface BentPlane { grid: ArrayLike<number>; rim: number; k: number; closed: boolean }
+export interface BentPlane {
+  grid: ArrayLike<number>; rim: number; k: number; closed: boolean;
+  /** The polar grid (circles about the origin, lines through it) and how far it has taken the square grid's place, 0..1. */
+  polar: ArrayLike<number>; polarMix: number;
+}
 let bent: BentPlane | null = null;
 export function setBentPlane(plane: BentPlane | null): void { bent = plane; }
 /** Where the same projective point is drawn a second time (the opposite place on the rim); null for a point inside the disk. */
@@ -503,24 +507,31 @@ export function drawConstruction(
       context.arc(cx, cy, Math.abs(bent.rim) * scale, 0, Math.PI * 2);
       context.clip();
     }
-    const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
-    for (let i = 0; i < bent.grid.length; ) {
-      const count = bent.grid[i++], strength = bent.grid[i++];
-      const path = levels[Math.max(0, Math.min(GRID_LEVELS - 1, Math.ceil(strength * GRID_LEVELS) - 1))];
-      let pen = false;
-      for (let k = 0; k < count; k++, i += 2) {
-        const x = bent.grid[i], y = bent.grid[i + 1];
-        if (!Number.isFinite(x)) { pen = false; continue; }
-        if (pen) path.lineTo(cx + x * scale, cy - y * scale);
-        else path.moveTo(cx + x * scale, cy - y * scale);
-        pen = true;
+    // The square grid gives way to the polar one as the plane takes on positive curvature, and back again.
+    const mix = easeInOut(bent.polarMix);
+    const strokeGrid = (grid: ArrayLike<number>, share: number): void => {
+      if (share <= 0.002) return;
+      const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
+      for (let i = 0; i < grid.length; ) {
+        const count = grid[i++], strength = grid[i++];
+        const path = levels[Math.max(0, Math.min(GRID_LEVELS - 1, Math.ceil(strength * GRID_LEVELS) - 1))];
+        let pen = false;
+        for (let k = 0; k < count; k++, i += 2) {
+          const x = grid[i], y = grid[i + 1];
+          if (!Number.isFinite(x)) { pen = false; continue; }
+          if (pen) path.lineTo(cx + x * scale, cy - y * scale);
+          else path.moveTo(cx + x * scale, cy - y * scale);
+          pen = true;
+        }
       }
-    }
-    context.lineWidth = 1;
-    levels.forEach((path, level) => {
-      context.strokeStyle = `rgba(${WHITE},${.07 * Math.min(1, gridP * 1.6) * (level + .5) / GRID_LEVELS})`;
-      context.stroke(path);
-    });
+      context.lineWidth = 1;
+      levels.forEach((path, level) => {
+        context.strokeStyle = `rgba(${WHITE},${.07 * Math.min(1, gridP * 1.6) * share * (level + .5) / GRID_LEVELS})`;
+        context.stroke(path);
+      });
+    };
+    strokeGrid(bent.grid, 1 - mix);
+    strokeGrid(bent.polar, mix);
     context.restore();
   } else if (gridP > 0.002 && sphericalView) {
     // Latitude circles about the north pole and meridians every 30°, revealed outwards like the plane's grid.
