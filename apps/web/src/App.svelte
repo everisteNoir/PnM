@@ -18,7 +18,7 @@
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -482,6 +482,8 @@
       circles = readCircles(engine.circle_geometries());
       arcs = readArcs(engine.arc_geometries());
       conics = readConics(engine.conic_geometries());
+      // Everything a step brings into being is drawn in, not only the one object a tool selects.
+      if (!previewing) arrive(snapshot.objects.filter((o) => !before.has(o.id)));
       // What is only being shown is not saved.
       if (!previewing) scheduleSave();
       readParameters();
@@ -2187,7 +2189,10 @@
     else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       hcCache = { snapshot, positions, zoom: view.zoom };
-      setHyperbolicCurves(readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)));
+      const runs = readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25));
+      // A Cayley–Klein chart sends its circles of simultaneous events as lines far longer than any screen.
+      const box = family === 'cayley_klein' ? canvas.getBoundingClientRect() : null;
+      setHyperbolicCurves(box ? clipRunsToView(runs, view, box.width, box.height) : runs);
       modelBoundary = (!turning && isPlain(family, model)) || traits.glued || family === 'cayley_klein' ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
@@ -2362,8 +2367,9 @@
     const d = kind.data;
     const src = positions.get(d.point);
     if (!src) return null;
-    if (kind.type === 'projective_image' || kind.type === 'inversion' || kind.type === 'perspectivity' || kind.type === 'involution') {
+    if (kind.type === 'projective_image' || kind.type === 'inversion' || kind.type === 'perspectivity' || kind.type === 'involution' || family === 'cayley_klein') {
       // The image slides from its source straight to where the projectivity puts it; one that lands at infinity just appears.
+      // A reflection of a Cayley–Klein chart keeps every line through the pole of its mirror, so its point slides along one.
       const to = positions.get(object.id);
       return to && Math.max(Math.abs(to.x), Math.abs(to.y)) < 1e7 ? { x: src.x + (to.x - src.x) * e, y: src.y + (to.y - src.y) * e } : null;
     }
@@ -2446,9 +2452,23 @@
     kick();
   }
 
+  /** New objects: a line draws itself in, a point pulses. A whole file at once comes with the cross-fade instead. */
+  const ARRIVALS_DRAWN = 64;
+  function arrive(objects: GeometryObject[]): void {
+    if (!objects.length || objects.length > ARRIVALS_DRAWN) return;
+    for (const object of objects) {
+      if (isPointObject(object)) pulseAt(positions.get(object.id));
+      else if (!reveals.has(object.id)) startReveal(object.id);
+    }
+  }
+
   function pulseAt(point: Vec2 | undefined): void {
     if (!point) return;
-    pulses = [...pulses, { x: point.x, y: point.y, t0: performance.now() }];
+    const now = performance.now();
+    // One point is announced once, however many places ask for it.
+    const near = 2 / (WORLD_SCALE * view.zoom);
+    if (pulses.some((p) => Math.abs(p.x - point.x) < near && Math.abs(p.y - point.y) < near && now - p.t0 < 120)) return;
+    pulses = [...pulses, { x: point.x, y: point.y, t0: now }];
     kick();
   }
 

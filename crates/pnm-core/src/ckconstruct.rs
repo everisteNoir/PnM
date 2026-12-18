@@ -12,10 +12,10 @@ use crate::conic::{Conic, ConicKind};
 use crate::geometry::{GeometryConfig, GeometryFamily, SignatureConfig};
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::{
-    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE,
-    RELATIVE_TOLERANCE,
+    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, StraightGeometry, Vec2,
+    PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::{PI, TAU};
 
 /// How far an endless line is drawn from its origin, in world units.
@@ -246,7 +246,7 @@ fn arc(u: Vec2, v: Vec2) -> (f64, f64) {
 }
 
 impl Construction {
-    pub(crate) fn is_ck(&self) -> bool {
+    pub fn is_ck(&self) -> bool {
         self.geometry.family == GeometryFamily::CayleyKlein
     }
 
@@ -447,6 +447,24 @@ impl Construction {
 
     /// Every line, segment, ray, circle and polygon as a polyline `(id, [x0, y0, ...])`, NaN between two
     /// pieces.
+    /// Lines, segments and rays as straights of the chart, endless ends unbounded, for a canvas that draws
+    /// them only as far as it shows (the polylines of [`Self::ck_curves`] reach far past any screen).
+    pub fn ck_straights(&self) -> BTreeMap<ObjectId, StraightGeometry> {
+        self.ck_solution()
+            .lines
+            .into_iter()
+            .map(|(id, l)| {
+                let straight = StraightGeometry {
+                    origin: l.origin,
+                    direction: l.direction,
+                    min: l.min,
+                    max: l.max,
+                };
+                (id, straight)
+            })
+            .collect()
+    }
+
     pub fn ck_curves(&self) -> Vec<(ObjectId, Vec<f64>)> {
         let solved = self.ck_solution();
         let flat = |points: &[Vec2]| points.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f64>>();
@@ -744,6 +762,24 @@ mod tests {
         let values = measured(&c);
         assert!((values[&space].unwrap() - 34f64.sqrt()).abs() < 1e-12);
         assert!((values[&area].unwrap() - 8.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn lines_reach_the_canvas_as_straights_of_the_chart() {
+        let mut c = Construction::new_cayley_klein(-1.0, 0.0).unwrap();
+        let (a, b) = (point(&mut c, 0.0, 0.2), point(&mut c, 2.0, 0.5));
+        let line = c.add_line(a, b).unwrap();
+        let side = c.add_segment(a, b).unwrap();
+        let straights = c.ck_straights();
+        let (l, s) = (straights[&line], straights[&side]);
+        // A line is endless both ways and passes through its two points; a segment runs from one to the other.
+        assert!(l.min == f64::NEG_INFINITY && l.max == f64::INFINITY);
+        assert!((l.origin - Vec2::new(0.0, 0.2)).length() < 1e-12);
+        assert!((l.origin + l.direction - Vec2::new(2.0, 0.5)).length() < 1e-12);
+        assert!(s.min == 0.0 && s.max == 1.0);
+        // The document itself is unchanged: exports still draw its lines as polylines.
+        assert!(c.straight_geometries().is_empty());
+        assert!(c.ck_curves().iter().any(|(id, _)| *id == line));
     }
 
     #[test]

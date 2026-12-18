@@ -75,6 +75,43 @@ export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float
   }
   return map;
 }
+/** The runs cut to what a `width` × `height` canvas shows, with `margin` pixels to spare. A run that reaches far past the
+ * screen (a line of a chart, thousands of units long) would make its glow and its draw-in cover all of that length. */
+export function clipRunsToView(runs: Map<number, Float64Array>, view: CanvasView, width: number, height: number, margin = 80): Map<number, Float64Array> {
+  const scale = WORLD_SCALE * view.zoom;
+  const left = (-width / 2 - margin - view.x) / scale, right = (width / 2 + margin - view.x) / scale;
+  const top = (height / 2 + margin + view.y) / scale, bottom = (-height / 2 - margin + view.y) / scale;
+  const out = new Map<number, Float64Array>();
+  // What stays within a few screens is left whole, so a polygon keeps its outline for its fill.
+  const far = 4 * Math.max(width, height) / scale;
+  const near = (x: number, y: number) => !Number.isFinite(x) || (x > left - far && x < right + far && y > bottom - far && y < top + far);
+  for (const [id, run] of runs) {
+    let whole = true;
+    for (let i = 0; whole && i + 1 < run.length; i += 2) whole = near(run[i], run[i + 1]);
+    if (whole) { out.set(id, run); continue; }
+    const kept: number[] = [];
+    let open = false;
+    for (let i = 0; i + 3 < run.length; i += 2) {
+      const [x0, y0, x1, y1] = [run[i], run[i + 1], run[i + 2], run[i + 3]];
+      if (!Number.isFinite(x0) || !Number.isFinite(x1)) { if (open) kept.push(NaN, NaN); open = false; continue; }
+      // Liang–Barsky: the part of the segment inside the rectangle.
+      let lo = 0, hi = 1;
+      const dx = x1 - x0, dy = y1 - y0;
+      for (const [p, q] of [[-dx, x0 - left], [dx, right - x0], [-dy, y0 - bottom], [dy, top - y0]]) {
+        if (p === 0) { if (q < 0) { lo = 1; hi = 0; } continue; }
+        const r = q / p;
+        if (p < 0) lo = Math.max(lo, r); else hi = Math.min(hi, r);
+      }
+      if (lo > hi) { if (open) kept.push(NaN, NaN); open = false; continue; }
+      if (!open || lo > 0) { if (open) kept.push(NaN, NaN); kept.push(x0 + dx * lo, y0 + dy * lo); }
+      kept.push(x0 + dx * hi, y0 + dy * hi);
+      open = hi >= 1;
+    }
+    while (kept.length && !Number.isFinite(kept[kept.length - 1])) kept.length -= 2;
+    if (kept.length >= 4) out.set(id, Float64Array.from(kept));
+  }
+  return out;
+}
 /**
  * An angle of a hyperbolic document: its vertex, where the first arm leaves (radians), how far its arc opens
  * counter-clockwise, and what it measures (which is not the arc in a model that bends angles).

@@ -134,8 +134,13 @@ impl PnmEngine {
     /// the object are `origin + t * direction` for `t` in `min..=max`, where
     /// `min`/`max` may be infinite.
     pub fn straight_geometries(&self) -> Vec<f64> {
-        self.construction
-            .straight_geometries()
+        // The lines of a Cayley–Klein chart are drawn like those of the plane, as far as the canvas shows.
+        let straights = if self.construction.is_ck() {
+            self.construction.ck_straights()
+        } else {
+            self.construction.straight_geometries()
+        };
+        straights
             .into_iter()
             .flat_map(|(id, g)| {
                 [

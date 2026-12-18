@@ -6,6 +6,8 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Every object a step creates now draws itself in (or pulses, for a point), not only the one the tool selects: the second light line of a light cone, the other tangent, the sides and diagonal points of a complete quadrangle, and objects that come back on undo.
+- Lines of a **Cayley–Klein plane** draw in the way lines of the flat plane do, out from between their two points and only as far as the screen shows. They used to be sent thousands of units long, so their draw-in happened almost entirely off screen and they seemed to appear at once. A reflection there now slides its point to its image along the line through the mirror's pole.
 - The dimension line of a **distance on the sphere** (and in the elliptic plane) whose arc runs through the far side no longer flies off across the screen: its stand-off and gauge lines are scaled by the largest stretch of the map along the arc.
 
 ### Added
