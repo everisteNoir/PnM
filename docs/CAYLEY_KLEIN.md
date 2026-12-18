@@ -1,0 +1,63 @@
+# Cayley–Klein planes
+
+PnM has one plane geometry for every pair of a **measure of distance** and a **measure of angle**, each of them elliptic, parabolic or hyperbolic. That makes nine planes. Two numbers choose one:
+
+- **K = κ₁**, the curvature, which decides how distances behave;
+- **Time = κ₂**, which decides what an angle is: a turn (+1), a Galilean shear (0) or a Lorentz boost (−1).
+
+The geometry is chosen from the **Geometry** table on the curvature panel at the foot of the screen. Both numbers also have a slider, so the plane can be moved from one cell to the next and everything in between is drawn too.
+
+## The table
+
+| Angle \ distance | K < 0 | K = 0 | K > 0 |
+|---|---|---|---|
+| **Rotation** (Time = +1) | Hyperbolic | Euclidean | Sphere · elliptic |
+| **Galilean** (Time = 0) | Co-Minkowski (expanding Newton–Hooke) | Galilean | Co-Euclidean (oscillating Newton–Hooke) |
+| **Boost** (Time = −1) | de Sitter | Minkowski | Anti-de Sitter |
+
+The names follow F. J. Herranz, R. Ortega and M. Santander, *Trigonometry of spacetimes: a new self-dual approach to a curvature/signature (in)dependent trigonometry*, [arXiv:math-ph/9910041](https://arxiv.org/abs/math-ph/9910041). On screen time runs **upwards** (y) and space **across** (x).
+
+The three cells of the first row and the Minkowski cell are the planes PnM already had: choosing them gives the same documents as before, with all their tools and models. The other five cells are new and are drawn in one chart.
+
+## The chart
+
+A point is drawn at its place `(x, y)` in a projective chart, as in the Klein disk. Its weight is
+
+```
+Q(x, y) = 1 + κ₁κ₂ x² + κ₁ y²
+```
+
+and the points with `Q = 0` form the **absolute**, a conic that may be empty, a pair of lines or a hyperbola. Distances and angles are measured against it, as in the Klein disk, whose rim is the absolute of the hyperbolic cell. The **Absolute** switch in the table draws it as a thin dashed line. A point beyond the absolute has no distance and is drawn hollow, and the status line says so.
+
+Lines of the chart are straight lines of the plane. That is why the two sliders can move the figure without moving any point: what changes is what the points measure.
+
+## What each number does
+
+- **Time = 0 (Galilean row).** Time is absolute. Two events at the same height are simultaneous and are measured by their distance in space; any other two are measured by the time between them. A perpendicular is vertical, and a circle is two lines of simultaneous events.
+- **Time < 0 (boost row).** The plane is a spacetime with light lines of slope √−Time, drawn dashed through the origin. Choose a point to see its light cone. Intervals are proper distances σ (space-like) or proper times τ (time-like), as in Minkowski spacetime, and the angle between two directions is a rapidity φ.
+- **K.** In the boost row K < 0 gives de Sitter (a time-like line is endless, a space-like one closes up) and K > 0 anti-de Sitter (a time-like line closes up).
+
+## Duality
+
+Swapping the two numbers swaps points and lines. Euclidean and co-Euclidean, Minkowski and co-Minkowski, and hyperbolic and anti-de Sitter are dual pairs. The elliptic, Galilean and de Sitter planes are their own duals.
+
+## Tools
+
+Point, line, segment, ray, midpoint, intersection, perpendicular, centre, circle, polygon, the two angle tools, reflection in a line, the distance, length, area and radius measures, and text.
+
+## Limits of this first version
+
+- A point at infinity is undefined.
+- Area is measured only at K = 0.
+- A point cannot be placed on a Galilean circle (a pair of lines).
+- Moving K or Time keeps every point where it is, so measured lengths change. On the old curvature slider lengths are kept instead.
+- de Sitter and anti-de Sitter are drawn in the flat chart only. Their closed time-like lines and their 3D hyperboloid are not shown yet.
+- Parallels, arcs, conics, loci, other transformations, constraints, the 3D view and GeoGebra export are not available.
+
+The work still open is listed in [the roadmap](ROADMAP.md).
+
+## Code
+
+- `crates/pnm-core/src/ck.rs`: the kernel. Distances, angles, poles, perpendiculars, reflections, midpoints, circles, the absolute and light directions, cross-checked against the hyperbolic, spherical and Minkowski kernels.
+- `crates/pnm-core/src/ckconstruct.rs`: the constructions, measures and drawing.
+- `apps/web/src/lib/geometries.ts`: `CK_CELLS`, the table.

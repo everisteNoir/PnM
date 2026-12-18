@@ -303,8 +303,19 @@ Geometry **family**, **curvature** and **representation model** are separate con
 - Hyperbolic, `K = -1`, in the Poincaré disk (`hyperbolic.rs` kernel, `hconstruct.rs` constructions). Point, Line, Segment, Midpoint, Intersection (lines, segments and circles), Perpendicular, Circle (three kinds), Polygon, Angle, Line angle and Measure reuse the existing object kinds with hyperbolic meaning; points may also be ideal (on the boundary circle, at infinity: infinite distance, no midpoint, they end geodesics). Further tools: limiting parallels, common perpendicular, locus. Every other kind is refused when created and when a file is loaded. Exports (SVG, PDF, TikZ, PNG, `.ggb`) and constraints are not available.
 - Spherical, `K = +1` (`spherical.rs`, `sconstruct.rs`): great circles, segments, rays, bisectors, small circles, arcs and sectors, polygons, isometries, measurements (area is the angle sum minus (n − 2)π), antipode, pole and polar, turning the sphere to put a point at the centre. Drawn on Canvas 2D through the stereographic projection and, in the 3D view, on a globe where figures can be built and moved with the plane's tools. SVG, PDF, TikZ and PNG export draw what the canvas draws; `.ggb` export is refused.
 - Elliptic, `K = +1` (`elliptic.rs`): the sphere with antipodes identified, as a disk glued to itself or gnomonically, and as a hemisphere in 3D.
-- A plane of chosen curvature `K ∈ [−1, 1]` (`kappa.rs`), with a slider.
+- A plane of chosen curvature `K ∈ [−1, 1]` (`kappa.rs`), with a slider. Euclidean, hyperbolic, spherical and elliptic geometry are one entry of the menu: the family follows the sign of K, a switch at K = +1 chooses sphere or elliptic, and the figure bends with the slider (`bend.rs`).
+- Bending keeps the **measure** of lengths (segments, polygon sides, circle radii, measured distances, and the distance of each piece of the figure from the origin) with the ruler of the new plane, so positions change and numbers do not (`bend.rs`, using the constraint solver). A figure with more lengths than the plane has room for loosens some and the status line says how many; above 16 free points only the distance from the origin is kept so that the animation stays smooth.
+- The tools are the same where they have a meaning: constraints (fix, distance, perpendicular, equal length, on an ellipse, hyperbola or parabola), a segment of given length (`Offset`), the four triangle centres, text notes, and ellipse, hyperbola and parabola by foci and directrix (`hconic.rs`, `sconic.rs`) in the hyperbolic, spherical and elliptic planes. Above K = 0 the plane is drawn with a polar grid that cross-fades with the square one.
 - Minkowski spacetime (`minkowski.rs`).
+- The nine **Cayley–Klein** planes (`ck.rs` kernel, `ckconstruct.rs` constructions; see `docs/CAYLEY_KLEIN.md`). Two numbers choose a plane: κ₁ = K sets the measure of distance and κ₂ = Time the measure of angle. The point form is `1 + κ₁κ₂x² + κ₁y²` in the chart, with time up the screen (y) and space across (x); the line form is `diag(κ₁κ₂, 1, κ₂)`. The names follow Herranz–Ortega–Santander (arXiv math-ph/9910041):
+
+  | Angle \ distance | K < 0 | K = 0 | K > 0 |
+  |---|---|---|---|
+  | Rotation (κ₂ = +1) | hyperbolic | Euclidean | sphere · elliptic |
+  | Galilean (κ₂ = 0) | co-Minkowski (expanding Newton–Hooke) | Galilean | co-Euclidean (oscillating Newton–Hooke) |
+  | Boost (κ₂ = −1) | de Sitter | Minkowski | anti-de Sitter |
+
+  The first row and the Minkowski cell are the existing geometries. The other five are one family, `cayley_klein`, stored with a `signature {k1, k2}` in `[−1, 1]²`. Both numbers have sliders; a change of signature keeps the points where they are and is one undo step. The UI picks a cell from a 3×3 table in the curvature panel, which folds into a pill.
 - The flat torus, Möbius strip and Klein bottle (`quotient.rs`), one menu entry, drawn as their rectangle; the torus and the strip also in 3D.
 - Projective, with no curvature (`projective.rs`, `pconstruct.rs`): every point and line is a homogeneous triple and incidence is what counts. Points (also at infinity), join, meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four pairs of points, conic through five points, pole and polar, line–conic intersection, complete quadrangle. The plane is shown as the affine chart (points at infinity on the rim of the view) or as the disk, which is the closed upper half sphere seen from above with opposite rim points identified; the 3D view shows that half sphere. SVG, PDF, TikZ and PNG export draw the chart or the disk; `.ggb` export is refused.
 - A **Geometry guide** panel (book button, non-Euclidean documents only) explains what each model is built from.
@@ -314,7 +325,9 @@ Geometry **family**, **curvature** and **representation model** are separate con
 
 - Constant curvature outside [−1, 1], and variable curvature `K(x, y)` (a separate Riemannian-geometry phase).
 - The further hyperbolic models (Klein disk, upper half-plane, hyperboloid, hemisphere, pseudosphere) are done.
-- Advanced projective geometry: perspectivities, involutions, duality (conics given by tangents) and the intersection of two conics.
+- Advanced projective geometry: duality (conics given by tangents). Perspectivities, involutions and the intersection of two conics are done.
+- Conics by five points, intersections, tangents and held points on the spherical and elliptic conics; constraints, loci, arcs and tangents on the glued surfaces; the normed planes (Taxicab and Chebyshev metrics).
+- Cayley–Klein, further: keeping lengths while κ₂ moves, the closed time-like lines of de Sitter and anti-de Sitter (quotients by ±), their 3D hyperboloid, conics by five points, a conformal disk model for κ₁ ≠ 0.
 - Evaluating Shewchuk-style robust predicates (the `robust` crate) if a predicate shows a measured need; none is a dependency today.
 
 ### 7.4 Numeric correctness
@@ -743,7 +756,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 3 — Document model and first import adapter
 
-> Status: mostly done. Schema v2 + migration, metadata, labels, visibility and the GeoGebra adapter with reports and fixtures are implemented. Styles and real-world sample testing are done. **Open:** layers, round-trip export to `.ggb`.
+> Status: mostly done. Schema v2 + migration, metadata, labels, visibility and the GeoGebra adapter with reports and fixtures are implemented. Styles and real-world sample testing are done. Layers (0–9, with hide and lock) and the round-trip export to `.ggb` (Euclidean documents only) are done too. **Open:** nothing from this list; what the `.ggb` writer still skips is under Phase 4.
 
 - Expand the native schema with migrations, metadata, styles, and layers.
 - Audit GeoGebra `.ggb` and choose a legal, maintainable import approach.
@@ -755,7 +768,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 4 — Geometry tools and constraints
 
-> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. Constraints are solved live while dragging (display only; one undo step is recorded on release) and shown as badges on the canvas. Ellipse, hyperbola and parabola exist (point on curve, tangent at a point, line intersections) with constraints that keep a free point on a conic. 3D now has live constructions (points, planes, spheres, solids, intersections). Loci, envelopes, vectors (a segment with an arrowhead) and three-point angles are done too. Constraints now reach derived points (a midpoint, an intersection...) and can keep a point on a five-point conic; free vectors and angles between two lines import and draw; objects have drawing layers (0–9); the construction exports back to a `.ggb`; PDF labels can use a built-in face or an embedded TrueType font; and transformed points animate from source to image. **Open:** GeoGebra tools outside the supported list (lists, statistics, CAS, scripting), and the objects the `.ggb` writer skips (tangent at a point, compass circles, conic equations, translations).
+> Status: mostly done. All listed constructions plus a seven-constraint solver with rank-based explanations exist. Constraints are solved live while dragging (display only; one undo step is recorded on release) and shown as badges on the canvas. Ellipse, hyperbola and parabola exist (point on curve, tangent at a point, line intersections) with constraints that keep a free point on a conic. 3D now has live constructions (points, planes, spheres, solids, intersections). Loci, envelopes, vectors (a segment with an arrowhead) and three-point angles are done too. Constraints now reach derived points (a midpoint, an intersection...) and can keep a point on a five-point conic; free vectors and angles between two lines import and draw; objects have drawing layers (0–9); the construction exports back to a `.ggb`; PDF labels can use a built-in face or an embedded TrueType font; and transformed points animate from source to image. **Open:** GeoGebra tools outside the supported list (lists, statistics, CAS, scripting), and the objects the `.ggb` writer still skips (conic equations among them; tangent at a point, compass circles, translations and measurements are written since 2026-12-16).
 
 - Add intersections, perpendicular/parallel lines, midpoints, polygons, and transformations.
 - Define a constraint representation and a small supported solver subset.
@@ -766,7 +779,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 
 ### Phase 5 — Publication exports and visual refinement
 
-> Status: partly done. TikZ, PDF, PNG, SVG, presets and a dark theme exist. Per-object styles are done. **Open:** custom fonts (PDF labels are ASCII Helvetica), verifying desktop-build parity.
+> Status: partly done. TikZ, PDF, PNG, SVG, presets and a dark theme exist. Per-object styles are done. PDF labels use Helvetica, Times or Courier (Latin-1) or an embedded TrueType font. **Open:** verifying desktop-build parity on real machines (CI only compiles the Tauri shell).
 
 - Implement TikZ, PDF, and PNG export.
 - Improve SVG fidelity, labels, fonts, clipping, and styles.
@@ -795,7 +808,7 @@ The source package includes native Rust tests, a WASM build path, frontend check
 - Preview at reduced quality if needed and export high-quality still frames.
 - Evaluate animated/video export separately.
 
-**Status:** implemented as a document-level timeline (show, hide, highlight, camera, pause, captions) with deterministic playback and scrubbing in the app. Also done: a Focus step (centres the selected object) and still-frame export at the current timeline position. Not done: transform animations, animated/video export.
+**Status:** implemented as a document-level timeline (show, hide, highlight, camera, pause, captions) with deterministic playback and scrubbing in the app. Also done: a Focus step (centres the selected object) and still-frame export at the current timeline position. The presentation can be recorded as a video (WebM or MP4), played in real time by the browser. Not done: transform steps in the timeline (a slider step moves what depends on it, but there is no step that transforms an object), and an encoder that renders every frame offline.
 
 **Exit criteria:** users can build a polished mathematical explanation without leaving the geometry workspace.
 
