@@ -6,6 +6,8 @@
 //! applying the inverse. Memory therefore grows with the size of the *edits*,
 //! not with the size of the document.
 
+use crate::bend::{is_flat_variant, settle_curvature, Blockers, LengthPlan, MIN_CURVATURE};
+use crate::geometry::GeometryFamily;
 use crate::{Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use std::collections::BTreeSet;
 
@@ -49,6 +51,11 @@ enum Operation {
         from: Vec2,
         to: Vec2,
     },
+    /// A change of curvature, which may change coordinates, engines and, when asked to, what there is.
+    Bend {
+        before: Box<Construction>,
+        after: Box<Construction>,
+    },
 }
 
 impl Operation {
@@ -56,9 +63,19 @@ impl Operation {
         match self {
             Self::Remove { removed, .. } => removed.len(),
             Self::AddMany { added, .. } => added.len(),
+            Self::Bend { before, after } => before.objects.len() + after.objects.len(),
             _ => 1,
         }
     }
+}
+
+/// Where a bend arrived, and what stood in the way of going all of it.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct BendReport {
+    pub curvature: f64,
+    pub blockers: Blockers,
+    /// How many of the lengths drawn could not be kept as they measured (see `Construction::bent_counting`).
+    pub loosened: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -67,6 +84,8 @@ pub struct History {
     redo: Vec<Operation>,
     /// True while consecutive moves of one point are merged into one step.
     gesture_open: bool,
+    /// What the first frame of the bend being dragged decided to keep of the lengths.
+    lengths: Option<LengthPlan>,
 }
 
 impl History {
@@ -274,8 +293,9 @@ impl History {
                 .text_positions()
                 .get(&id)
                 .ok_or(GeometryError::UndefinedPoint(id))?,
-            // A point on an object is restored by position: projecting it again gives its parameter.
-            Some(ObjectKind::PointOn { .. }) => construction
+            // A point on an object or at a given distance is restored by position: moving it there again
+            // gives its parameter or its direction.
+            Some(ObjectKind::PointOn { .. } | ObjectKind::Offset { .. }) => construction
                 .point_position(id)
                 .ok_or(GeometryError::UndefinedPoint(id))?,
             Some(_) => return Err(GeometryError::ExpectedPoint(id)),
@@ -345,6 +365,7 @@ impl History {
                 }
             }
             Operation::Move { id, from, .. } => set_position(construction, *id, *from),
+            Operation::Bend { before, .. } => *construction = (**before).clone(),
         }
         self.redo.push(operation);
         true
@@ -390,9 +411,124 @@ impl History {
                 }
             }
             Operation::Move { id, to, .. } => set_position(construction, *id, *to),
+            Operation::Bend { after, .. } => *construction = (**after).clone(),
         }
         self.undo.push(operation);
         true
+    }
+
+    /// Bends the plane to curvature `k`, on the elliptic plane rather than the sphere when `elliptic`.
+    /// Consecutive bends (one drag of the slider) are one undo step, each computed from where the drag
+    /// began. Something without meaning there stops the bend at the boundary it cannot pass, unless
+    /// `remove` deletes it.
+    pub fn bend(
+        &mut self,
+        construction: &mut Construction,
+        k: f64,
+        elliptic: bool,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let continued = match self.undo.last() {
+            Some(Operation::Bend { before, .. }) if self.gesture_open => Some((**before).clone()),
+            _ => None,
+        };
+        let merged = continued.is_some();
+        let began = continued.unwrap_or_else(|| construction.clone());
+        let mut source = began.clone();
+        let mut k = settle_curvature(k)?;
+        // Another metric or other sides belong to the flat plane: at K = 0 it stays as it is, and it goes
+        // back to the Euclidean plane before it bends.
+        let variant = is_flat_variant(source.geometry.family);
+        if variant && k != 0.0 {
+            source = match source.switched(GeometryFamily::Euclidean, remove)? {
+                Ok(flat) => flat,
+                Err(blockers) => {
+                    return Ok(BendReport {
+                        curvature: 0.0,
+                        blockers,
+                        loosened: 0,
+                    })
+                }
+            };
+        }
+        let stays = variant && k == 0.0;
+        if remove && !stays {
+            source.remove_blockers(k, elliptic)?;
+        }
+        let blockers = if stays {
+            Blockers::default()
+        } else {
+            source.bend_blockers(k, elliptic)
+        };
+        let mut elliptic = elliptic;
+        if !blockers.is_empty() {
+            let at = source.bend_curvature();
+            let flat = source.bend_blockers(0.0, elliptic).is_empty();
+            // Short of the boundary: flat where that can be, else as nearly flat as this side gets.
+            elliptic = source.geometry.family == GeometryFamily::Elliptic;
+            k = if k * at > 0.0 || at == 0.0 {
+                at
+            } else if flat {
+                0.0
+            } else {
+                MIN_CURVATURE.copysign(at)
+            };
+        }
+        let (after, loosened) = if stays {
+            (source, 0)
+        } else {
+            let mut plan = if merged { self.lengths.take() } else { None };
+            let bent = source.bent_planned(k, elliptic, &mut plan);
+            self.lengths = plan;
+            bent?
+        };
+        if merged {
+            if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
+                **last = after.clone();
+                self.redo.clear();
+            }
+        } else if after != *construction {
+            self.push(Operation::Bend {
+                before: Box::new(began),
+                after: Box::new(after.clone()),
+            });
+            self.gesture_open = true;
+        }
+        *construction = after;
+        Ok(BendReport {
+            curvature: construction.bend_curvature(),
+            blockers,
+            loosened,
+        })
+    }
+
+    /// Takes the flat plane to another metric or other sides, or back, as one step; a curved plane is
+    /// flattened on the way. What has no meaning there leaves the document as it was and is reported, unless
+    /// `remove` deletes it.
+    pub fn switch_plane(
+        &mut self,
+        construction: &mut Construction,
+        target: GeometryFamily,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.switched(target, remove)? {
+            Ok(after) => {
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    *construction = after;
+                }
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: construction.bend_curvature(),
+            blockers,
+            loosened: 0,
+        })
     }
 
     fn push(&mut self, operation: Operation) {

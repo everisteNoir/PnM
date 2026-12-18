@@ -1318,7 +1318,11 @@ impl Construction {
 
     /// Adds a 3D object; it is rejected when it is malformed or currently undefined (for example a
     /// plane through three collinear points).
-    pub fn add_solid(&mut self, kind: SolidKind) -> Result<SolidId, GeometryError> {
+    pub fn add_solid(&mut self, mut kind: SolidKind) -> Result<SolidId, GeometryError> {
+        // A radius is given as measured and kept as the engine of the document counts it.
+        if let SolidKind::SphereRadius { radius, .. } = &mut kind {
+            *radius /= self.length_scale();
+        }
         self.push_solid(kind)
     }
 

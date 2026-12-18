@@ -1,11 +1,15 @@
 import { fixedPoints, TONES, toneOf } from './palette';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
-import { lowQuality } from './quality';
+import { glow } from './quality';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
 import { isPointObject, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
+/** Grid lines closer on screen than this are not drawn; they are at full strength twice as far apart. */
+const GRID_PX = 34;
+/** How many strengths grid lines are grouped into, each group one stroke. */
+const GRID_LEVELS = 8;
 
 /** Current circles (however defined). Set by the app whenever the construction changes, so the draw and hit-test code can stay pure per call. */
 let circleShapes: CircleGeometries = new Map();
@@ -29,11 +33,35 @@ export function setSphericalView(on: boolean, radii: ArrayLike<number> = []): vo
 /** The projective plane drawn as a disk: its rim is the line at infinity and opposite rim points are one point, so a point on it is drawn twice. */
 let projectiveDisk = false;
 export function setProjectiveDisk(on: boolean): void { projectiveDisk = on; }
+/** The elliptic plane as a disk: opposite points of its rim are one point, so what leaves over it comes back opposite. */
+let ellipticDisk = false;
+export function setEllipticDisk(on: boolean): void { ellipticDisk = on; }
+/** A plane of chosen curvature: its bent grid, `[count, strength, x0, y0, ...]` per line, the radius of its
+ * equator (positive) or of its boundary (negative), the curvature itself, and whether nothing lies beyond the
+ * equator, as in the elliptic plane. */
+export interface BentPlane {
+  grid: ArrayLike<number>; rim: number; k: number; closed: boolean;
+  /** The polar grid (circles about the origin, lines through it) and how far it has taken the square grid's place, 0..1. */
+  polar: ArrayLike<number>; polarMix: number;
+}
+let bent: BentPlane | null = null;
+export function setBentPlane(plane: BentPlane | null): void { bent = plane; }
 /** Where the same projective point is drawn a second time (the opposite place on the rim); null for a point inside the disk. */
 function rimTwin(position: Vec2): Vec2 | null {
   return projectiveDisk && Math.hypot(position.x, position.y) > 1 - 1e-9 ? { x: -position.x, y: -position.y } : null;
 }
+/** The boundary of the model: the unit circle, the axis of the half plane, or a polyline (empty when there is none). */
+let boundary: 'circle' | 'axis' | ArrayLike<number> = 'circle';
+/** Points at infinity of the hyperbolic plane, which are drawn hollow wherever the model puts them. */
+let idealPoints: ReadonlySet<number> = new Set();
+/** A line about the figure that the model cannot say by drawing. */
+let viewNote = '';
+export function setModelView(next: 'circle' | 'axis' | ArrayLike<number>, ideal: ReadonlySet<number>, note: string): void { boundary = next; idealPoints = ideal; viewNote = note; }
 let hyperbolicShapes: Map<number, Float64Array> | null = null;
+/** A glued surface: its rectangle and how its sides are joined. */
+export interface GluedView { width: number; height: number; twisted: boolean; strip: boolean }
+let glued: GluedView | null = null;
+export function setGlued(view: GluedView | null): void { glued = view; }
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
 /** Decodes the engine's flat `[id, count, x, y, ...]` list. */
 export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float64Array> {
@@ -47,14 +75,21 @@ export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float
   }
   return map;
 }
-/** An angle of a hyperbolic document: its vertex, where the first arm leaves (radians) and how far the angle opens counter-clockwise. */
-export interface AngleShape { vertex: Vec2; first: number; sweep: number; }
+/**
+ * An angle of a hyperbolic document: its vertex, where the first arm leaves (radians), how far its arc opens
+ * counter-clockwise, and what it measures (which is not the arc in a model that bends angles).
+ */
+export interface AngleShape { vertex: Vec2; first: number; sweep: number; size: number; }
 let hyperbolicAngleShapes: Map<number, AngleShape> = new Map();
 export function setHyperbolicAngles(angles: Map<number, AngleShape>): void { hyperbolicAngleShapes = angles; }
-/** Reads the engine's flat `[id, x, y, first, sweep, ...]` angle list. */
+
+/** Set for a document of spacetime: its angles as the engine reads them, each with its rapidity. */
+let spacetime: Map<number, AngleShape> | null = null;
+export function setSpacetime(angles: Map<number, AngleShape> | null): void { spacetime = angles; }
+/** Reads the engine's flat `[id, x, y, first, sweep, size, ...]` angle list. */
 export function readHyperbolicAngles(flat: ArrayLike<number>): Map<number, AngleShape> {
   const map = new Map<number, AngleShape>();
-  for (let i = 0; i + 4 < flat.length; i += 5) map.set(flat[i], { vertex: { x: flat[i + 1], y: flat[i + 2] }, first: flat[i + 3], sweep: flat[i + 4] });
+  for (let i = 0; i + 5 < flat.length; i += 6) map.set(flat[i], { vertex: { x: flat[i + 1], y: flat[i + 2] }, first: flat[i + 3], sweep: flat[i + 4], size: flat[i + 5] });
   return map;
 }
 /** Screen polyline of a conic. */
@@ -252,9 +287,14 @@ export function hitTestCurve(
     } else if (hyperbolicShapes?.has(object.id)) {
       const run = hyperbolicShapes.get(object.id)!;
       // A polygon's outline closes on itself.
-      const closed = (object.kind.type === 'polygon' || object.kind.type === 'sector') && run.length >= 4;
+      // A glued polygon comes as rings that each end where they began.
+      const closed = !glued && (object.kind.type === 'polygon' || object.kind.type === 'sector') && run.length >= 4;
+      let rim = false;
       for (let i = 2; i < run.length + (closed ? 2 : 0); i += 2) {
         const j = i % run.length;
+        // A region of the elliptic disk is closed along the rim, where it has no side.
+        if (!Number.isFinite(run[i - 2]) && (run[i - 1] === 1 || run[i - 1] === 2)) rim = run[i - 1] === 1;
+        if (rim || !Number.isFinite(run[i - 2]) || !Number.isFinite(run[j])) continue;
         const a = screenPoint({ x: run[i - 2], y: run[i - 1] }, width, height, view), b = screenPoint({ x: run[j], y: run[j + 1] }, width, height, view);
         const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
         const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
@@ -406,8 +446,10 @@ function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radi
     g.fillRect(0, 0, 64, 64);
     glowSprites.set(rgb, sprite);
   }
+  const light = glow();
+  if (light <= .01) return;
   const outer = context.globalAlpha; // keep any fade the caller set
-  context.globalAlpha = outer * alpha;
+  context.globalAlpha = outer * alpha * light;
   context.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
   context.globalAlpha = outer;
 }
@@ -453,7 +495,45 @@ export function drawConstruction(
   context.clearRect(0, 0, width, height);
 
   const gridP = display.showGrid ? easeInOut(display.gridProgress ?? 1) : 0;
-  if (gridP > 0.002 && sphericalView) {
+  if (gridP > 0.002 && bent) {
+    // Revealed outwards from the origin, like the flat grid it becomes at K = 0.
+    context.save();
+    context.beginPath();
+    context.arc(cx, cy, Math.hypot(width, height) * gridP, 0, Math.PI * 2);
+    context.clip();
+    // Lines end at the boundary of the hyperbolic plane, and at the rim of the elliptic one.
+    if (bent.rim < 0 || bent.closed) {
+      context.beginPath();
+      context.arc(cx, cy, Math.abs(bent.rim) * scale, 0, Math.PI * 2);
+      context.clip();
+    }
+    // The square grid gives way to the polar one as the plane takes on positive curvature, and back again.
+    const mix = easeInOut(bent.polarMix);
+    const strokeGrid = (grid: ArrayLike<number>, share: number): void => {
+      if (share <= 0.002) return;
+      const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
+      for (let i = 0; i < grid.length; ) {
+        const count = grid[i++], strength = grid[i++];
+        const path = levels[Math.max(0, Math.min(GRID_LEVELS - 1, Math.ceil(strength * GRID_LEVELS) - 1))];
+        let pen = false;
+        for (let k = 0; k < count; k++, i += 2) {
+          const x = grid[i], y = grid[i + 1];
+          if (!Number.isFinite(x)) { pen = false; continue; }
+          if (pen) path.lineTo(cx + x * scale, cy - y * scale);
+          else path.moveTo(cx + x * scale, cy - y * scale);
+          pen = true;
+        }
+      }
+      context.lineWidth = 1;
+      levels.forEach((path, level) => {
+        context.strokeStyle = `rgba(${WHITE},${.07 * Math.min(1, gridP * 1.6) * share * (level + .5) / GRID_LEVELS})`;
+        context.stroke(path);
+      });
+    };
+    strokeGrid(bent.grid, 1 - mix);
+    strokeGrid(bent.polar, mix);
+    context.restore();
+  } else if (gridP > 0.002 && sphericalView) {
     // Latitude circles about the north pole and meridians every 30°, revealed outwards like the plane's grid.
     const reach = Math.hypot(width, height) * gridP;
     context.beginPath();
@@ -472,28 +552,38 @@ export function drawConstruction(
     context.strokeStyle = `rgba(${WHITE},${.07 * Math.min(1, gridP * 1.6)})`;
     context.stroke();
   } else if (gridP > 0.002) {
+    context.save();
+    if (glued) {
+      context.beginPath();
+      context.rect(cx - glued.width / 2 * scale, cy - glued.height / 2 * scale, glued.width * scale, glued.height * scale);
+      context.clip();
+    }
     // Lines appear in rings around the origin; the whole grid also fades with the progress.
     const reach = Math.hypot(width, height) * gridP;
     // The ring's edge is soft: lines fade in over a band instead of snapping on at a hard border.
     const band = 140;
     const strength = .07 * Math.min(1, gridP * 1.6);
-    const firstX = ((cx % scale) + scale) % scale;
-    const firstY = ((cy % scale) + scale) % scale;
-    const steps = 5;
+    // Zoomed out, every other line fades away rather than the grid turning into a wash.
+    const step = Math.max(1, 2 ** Math.ceil(Math.log2(GRID_PX / scale)));
+    const spacing = step * scale;
+    const finer = Math.max(0, Math.min(1, (spacing - GRID_PX) / GRID_PX));
+    const firstX = ((cx % spacing) + spacing) % spacing;
+    const firstY = ((cy % spacing) + spacing) % spacing;
+    const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
+    const add = (offset: number, draw: (path: Path2D) => void) => {
+      const ring = gridP >= 1 ? 1 : Math.max(0, Math.min(1, (reach - Math.abs(offset)) / band));
+      const own = Math.round(offset / spacing) % 2 ? finer : 1;
+      const level = Math.ceil(ring * own * GRID_LEVELS) - 1;
+      if (level >= 0) draw(levels[level]);
+    };
+    for (let x = firstX; x <= width; x += spacing) add(x - cx, (path) => { path.moveTo(Math.round(x) + .5, 0); path.lineTo(Math.round(x) + .5, height); });
+    for (let y = firstY; y <= height; y += spacing) add(y - cy, (path) => { path.moveTo(0, Math.round(y) + .5); path.lineTo(width, Math.round(y) + .5); });
     context.lineWidth = 1;
-    for (let k = 1; k <= steps; k++) {
-      // Lines whose fade level falls in bucket k share one stroke.
-      const level = k / steps;
-      context.beginPath();
-      const inBucket = (distance: number) => {
-        const f = gridP >= 1 ? 1 : Math.max(0, Math.min(1, (reach - distance) / band));
-        return f > (k - 1) / steps && f <= level;
-      };
-      for (let x = firstX; x <= width; x += scale) { if (inBucket(Math.abs(x - cx))) { context.moveTo(Math.round(x) + .5, 0); context.lineTo(Math.round(x) + .5, height); } }
-      for (let y = firstY; y <= height; y += scale) { if (inBucket(Math.abs(y - cy))) { context.moveTo(0, Math.round(y) + .5); context.lineTo(width, Math.round(y) + .5); } }
-      context.strokeStyle = `rgba(${WHITE},${strength * (level - .5 / steps)})`;
-      context.stroke();
-    }
+    levels.forEach((path, level) => {
+      context.strokeStyle = `rgba(${WHITE},${strength * (level + .5) / GRID_LEVELS})`;
+      context.stroke(path);
+    });
+    context.restore();
   }
 
   const axesP = display.showAxes ? easeInOut(display.axesProgress ?? 1) : 0;
@@ -503,17 +593,74 @@ export function drawConstruction(
     context.beginPath();
     context.strokeStyle = `rgba(${WHITE},${.3 * Math.min(1, axesP * 1.6)})`;
     context.lineWidth = 1.2;
-    context.moveTo(Math.max(0, cx - half), cy);
-    context.lineTo(Math.min(width, cx + half), cy);
-    context.moveTo(cx, Math.max(0, cy - half));
-    context.lineTo(cx, Math.min(height, cy + half));
+    // At negative curvature the plane, and its axes with it, ends at the boundary; the elliptic one at its rim.
+    const end = bent && (bent.rim < 0 || bent.closed) ? Math.min(half, Math.abs(bent.rim) * scale) : half;
+    context.moveTo(Math.max(0, cx - end), cy);
+    context.lineTo(Math.min(width, cx + end), cy);
+    context.moveTo(cx, Math.max(0, cy - end));
+    context.lineTo(cx, Math.min(height, cy + end));
     context.stroke();
   }
 
-  if (hyperbolicShapes) {
-    // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin. On the sphere the same circle is the equator, a guide only, and nothing is outside it.
+  if (spacetime) {
+    // Light through the origin, stretching out with the axes, and the names of the two directions.
+    if (axesP > 0.002) {
+      const reach = (Math.abs(view.x) + Math.abs(view.y) + width + height) * axesP;
+      context.beginPath();
+      context.setLineDash([3, 7]);
+      context.moveTo(cx - reach, cy + reach);
+      context.lineTo(cx + reach, cy - reach);
+      context.moveTo(cx - reach, cy - reach);
+      context.lineTo(cx + reach, cy + reach);
+      context.lineWidth = 1.2;
+      context.strokeStyle = `rgba(255,209,128,${.34 * Math.min(1, axesP * 1.6)})`;
+      context.stroke();
+      context.setLineDash([]);
+      context.font = 'italic 13px system-ui, sans-serif';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillStyle = `rgba(${WHITE},${.55 * Math.min(1, axesP * 1.6)})`;
+      context.fillText('x', width - 18, Math.max(14, Math.min(height - 14, cy - 12)));
+      // At the foot of the axis: the top belongs to the dock and the status line.
+      context.fillText('t', Math.max(14, Math.min(width - 14, cx + 12)), height - 20);
+    }
+  }
+
+  if (bent && bent.rim !== 0) {
+    // The boundary of the hyperbolic plane, or the equator of the sphere: both come in from infinity as the
+    // curvature leaves 0, and both gather strength gradually, so that nothing appears at once.
+    const radius = Math.abs(bent.rim) * scale;
+    const near = Math.min(1, Math.abs(bent.k) / .4), strength = near * near * (3 - 2 * near);
+    const guide = bent.rim > 0;
     context.beginPath();
-    context.arc(cx, cy, scale, 0, Math.PI * 2);
+    context.arc(cx, cy, radius, 0, Math.PI * 2);
+    if (guide) context.setLineDash([5, 6]);
+    else {
+      // One even tint, as the other models of the plane have.
+      context.fillStyle = `rgba(${WHITE},${.028 * strength})`;
+      context.fill();
+    }
+    context.lineWidth = 1.2;
+    context.strokeStyle = `rgba(${WHITE},${(guide ? .22 : .38) * strength})`;
+    context.stroke();
+    context.setLineDash([]);
+  }
+  if (hyperbolicShapes && boundary === 'axis') {
+    // The half plane: the plane is what lies above the axis, which is its boundary at infinity.
+    context.fillStyle = `rgba(${WHITE},.028)`;
+    context.fillRect(0, 0, width, Math.max(0, Math.min(height, cy)));
+    context.beginPath();
+    context.moveTo(0, cy);
+    context.lineTo(width, cy);
+    context.lineWidth = 1.2;
+    context.strokeStyle = `rgba(${WHITE},.38)`;
+    context.stroke();
+  } else if (hyperbolicShapes && (boundary === 'circle' || boundary.length > 0)) {
+    // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin. On the sphere the same circle is the equator, a guide only, and nothing is outside it.
+    // While one model turns into another the boundary comes from the engine, bending from the one into the other.
+    context.beginPath();
+    if (boundary === 'circle') context.arc(cx, cy, scale, 0, Math.PI * 2);
+    else if (typeof boundary !== 'string') for (let i = 0; i < boundary.length; i += 2) context.lineTo(cx + boundary[i] * scale, cy - boundary[i + 1] * scale);
     if (projectiveDisk) {
       // The projective plane: the rim is the line at infinity, in amber like the equator of its sphere model.
       context.fillStyle = `rgba(${WHITE},.02)`;
@@ -529,13 +676,29 @@ export function drawConstruction(
         context.textAlign = 'start';
       }
     } else {
-      if (sphericalView) context.setLineDash([5, 6]);
+      const guide = sphericalView || ellipticDisk;
+      if (guide) context.setLineDash([5, 6]);
       else { context.fillStyle = `rgba(${WHITE},.028)`; context.fill(); }
       context.lineWidth = 1.2;
-      context.strokeStyle = `rgba(${WHITE},${sphericalView ? .22 : .38})`;
+      context.strokeStyle = `rgba(${WHITE},${guide ? .22 : .38})`;
       context.stroke();
+      // Below the disk, clear of the dock.
+      if (ellipticDisk && boundary === 'circle' && cy + scale < height - 24) {
+        context.fillStyle = `rgba(${WHITE},.45)`;
+        context.font = '11px system-ui, sans-serif';
+        context.textAlign = 'center';
+        context.fillText('opposite points of the rim are one', cx, cy + scale + 17);
+        context.textAlign = 'start';
+      }
     }
     context.setLineDash([]);
+  }
+  if (viewNote) {
+    context.fillStyle = `rgba(${WHITE},.55)`;
+    context.font = '11px system-ui, sans-serif';
+    context.textAlign = 'center';
+    context.fillText(viewNote, width / 2, height - 64);
+    context.textAlign = 'start';
   }
 
   // Curves first so points always sit on top of them.
@@ -579,14 +742,67 @@ export function drawConstruction(
   drawGhosts(context, extras, width, height, view, margin);
   drawShadows(context, extras, width, height, view);
   drawPulses(context, extras.pulses, extras.now, width, height, view);
+  if (glued) drawDomain(context, glued, height, cx, cy, scale);
 
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   if (extras.pins?.size) drawPins(context, construction, pointPositions, extras, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
-  if (!lowQuality()) fadeEdges(context, width, height);
+  // The dissolve at the edge of the screen stays however slow the machine is.
+  fadeEdges(context, width, height);
 }
 
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
+
+/**
+ * The rectangle that is the whole surface: nothing is drawn beyond it, and arrows on its sides say how they are
+ * glued (arrows that point the same way meet head to head).
+ */
+function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, height: number, cx: number, cy: number, scale: number): void {
+  const w = surface.width / 2 * scale, h = surface.height / 2 * scale;
+  context.save();
+  context.lineWidth = 1.2;
+  const side = (x0: number, y0: number, x1: number, y1: number, joined: boolean) => {
+    context.beginPath();
+    context.moveTo(cx + x0, cy + y0);
+    context.lineTo(cx + x1, cy + y1);
+    // A side that is glued is crossed, one that is not ends the surface.
+    context.setLineDash(joined ? [7, 6] : []);
+    context.strokeStyle = `rgba(${WHITE},${joined ? .3 : .55})`;
+    context.stroke();
+  };
+  side(-w, -h, w, -h, !surface.strip);
+  side(-w, h, w, h, !surface.strip);
+  side(-w, -h, -w, h, true);
+  side(w, -h, w, h, true);
+  context.setLineDash([]);
+  context.strokeStyle = 'rgba(217,164,65,.85)';
+  context.lineWidth = 1.8;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  const head = (x: number, y: number, dx: number, dy: number) => {
+    context.beginPath();
+    context.moveTo(cx + x - dx * 9 - dy * 5, cy + y - dy * 9 + dx * 5);
+    context.lineTo(cx + x, cy + y);
+    context.lineTo(cx + x - dx * 9 + dy * 5, cy + y - dy * 9 - dx * 5);
+    context.stroke();
+  };
+  if (!surface.strip) { head(5, -h, 1, 0); head(5, h, 1, 0); }
+  // Up the screen is negative. The twisted surfaces join the left side to the right one upside down.
+  for (const [x, way] of [[-w, -1], [w, surface.twisted ? 1 : -1]]) {
+    head(x, way * 4, 0, way);
+    head(x, way * 14, 0, way);
+  }
+  const words = surface.strip ? 'the left and right sides are one, turned over · the other two are the edge'
+    : surface.twisted ? 'top and bottom are one · left and right are one, turned over'
+    : 'opposite sides are one';
+  if (cy + h < height - 30) {
+    context.fillStyle = `rgba(${WHITE},.45)`;
+    context.font = '11px system-ui, sans-serif';
+    context.textAlign = 'center';
+    context.fillText(words, cx, cy + h + 17);
+  }
+  context.restore();
+}
 
 /** Draws one curve or polygon with its own style, opacity and (for new objects) draw-in progress. */
 function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1, pulse = 0): void {
@@ -599,7 +815,7 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     const bloom = progress >= 1 ? 1 : Math.max(0, (progress - .55) / .45);
     if (bloom > 0) {
       context.beginPath();
-      traceCurve(context, maps, object, width, height, view, 1, null);
+      traceCurve(context, maps, object, width, height, view, 1, null, true);
       context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${(emphasised ? .1 : .07) * bloom})`;
       context.fill();
     }
@@ -608,19 +824,20 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
   traceCurve(context, maps, object, width, height, view, progress, tips);
   glowStroke(context, emphasised, toned(object, emphasised));
   // Indicated by the presentation: a wide soft stroke of accent light swells and settles.
-  if (pulse > 0 && !lowQuality()) {
+  const light = glow();
+  if (pulse > 0 && light > .01) {
     context.setLineDash([]);
-    context.strokeStyle = `rgba(${ACCENT},${.4 * pulse})`;
+    context.strokeStyle = `rgba(${ACCENT},${.4 * pulse * light})`;
     context.lineWidth = (object.style?.width ?? 2.4) + 10 * pulse;
     context.stroke();
   }
   // A picked object: the same path drawn again from its start to its end in white-hot light with an accent glow at the head, then gone.
-  if (sweep < 1 && progress >= 1 && !lowQuality()) {
+  if (sweep < 1 && progress >= 1 && light > .01) {
     const head: number[] = [];
     context.beginPath();
     traceCurve(context, maps, object, width, height, view, easeOut(sweep), head);
     context.setLineDash([]);
-    context.strokeStyle = `rgba(235,250,255,${.95 * (1 - sweep * sweep)})`;
+    context.strokeStyle = `rgba(235,250,255,${.95 * (1 - sweep * sweep) * light})`;
     context.lineWidth = (object.style?.width ?? 2.4) + 1.6;
     context.stroke();
     for (let i = 0; i < head.length; i += 2) stampGlow(context, head[i], head[i + 1], 22, 1 - sweep, ACCENT);
@@ -666,11 +883,13 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     let vertex: Vec2 | null = null;
     let first = 0;
     let sweep = 0;
-    if (hyperbolicShapes) {
-      // In the disk the engine reads the arms off the geodesics (conformally, so the screen angle is the true one).
-      const shape = hyperbolicAngleShapes.get(object.id);
+    let size: number | null = null;
+    if (hyperbolicShapes || spacetime) {
+      // The engine reads the arms off the geodesics, and says what the angle measures: in a model that keeps
+      // angles that is what is seen.
+      const shape = (spacetime ?? hyperbolicAngleShapes).get(object.id);
       if (!shape) continue;
-      ({ vertex, first, sweep } = shape);
+      ({ vertex, first, sweep, size } = shape);
     } else if (object.kind.type === 'angle') {
       const { a, vertex: v, b } = object.kind.data;
       const pa = positions.get(a), pv = positions.get(v), pb = positions.get(b);
@@ -705,7 +924,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     context.font = '11px system-ui, sans-serif';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(`${(sweep * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
+    context.fillText(spacetime ? `φ = ${measureNumber(size ?? 0)}` : `${((size ?? sweep) * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
     context.restore();
   }
 }
@@ -744,15 +963,22 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
     stroke = gradient;
   }
   context.strokeStyle = stroke;
+  // A NaN point stands where the line goes over the rim of the elliptic disk and comes in opposite.
+  const trace = (points: Vec2[]) => {
+    let lifted = true;
+    for (const p of points) {
+      if (!Number.isFinite(p.x)) { lifted = true; continue; }
+      if (lifted) context.moveTo(p.x, p.y);
+      else context.lineTo(p.x, p.y);
+      lifted = false;
+    }
+  };
   context.beginPath();
-  path.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
+  trace(path);
   context.stroke();
   context.strokeStyle = `rgba(${ink},${alpha})`;
   context.beginPath();
-  for (const foot of feet) {
-    const points = toScreen(foot);
-    points.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
-  }
+  for (const foot of feet) trace(toScreen(foot));
   context.stroke();
   // Arrowheads at the closed ends, pointing outwards along the line.
   const arrow = (tip: Vec2, from: Vec2) => {
@@ -770,7 +996,8 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
   // The number sits where the engine put it, upright, just below the line and turned to run along it there.
   let nearest = 0;
   for (let i = 1; i < path.length; i++) if (Math.hypot(path[i].x - at.x, path[i].y - at.y) < Math.hypot(path[nearest].x - at.x, path[nearest].y - at.y)) nearest = i;
-  const before = path[Math.max(0, nearest - 1)], after = path[Math.min(path.length - 1, nearest + 1)];
+  const beside = (i: number) => (Number.isFinite(path[i].x) ? path[i] : path[nearest]);
+  const before = beside(Math.max(0, nearest - 1)), after = beside(Math.min(path.length - 1, nearest + 1));
   const along = Math.atan2(after.y - before.y, after.x - before.x);
   const infinite = measured.value === Infinity;
   context.lineJoin = 'round';
@@ -796,7 +1023,7 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
   context.rotate(angle);
   context.font = '12px system-ui, sans-serif';
   context.textBaseline = 'top';
-  const text = measureNumber(measured.value);
+  const text = spacetime ? measureText(quantity, measured.value, true) : measureNumber(measured.value);
   context.strokeText(text, 0, 6);
   context.fillStyle = Number.isFinite(measured.value) ? `rgba(${WHITE},${on ? 1 : .88})` : `rgba(${WHITE},.45)`;
   context.fillText(text, 0, 6);
@@ -874,7 +1101,7 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
       drawDimension(context, measured, object.kind.data.quantity, at, width, height, view, on, inkOf(object.style, on));
       continue;
     }
-    const text = measureText(object.kind.data.quantity, measured.value);
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime);
     const half = context.measureText(text).width / 2 + 7;
     context.beginPath();
     context.roundRect(at.x - half, at.y - 10, half * 2, 20, 6);
@@ -978,8 +1205,9 @@ function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, styl
   context.setLineDash(pattern);
   // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.
   // One halo pass instead of two: a wide stroke is the most expensive thing drawn per frame.
-  if (!lowQuality()) {
-    context.strokeStyle = `rgba(${rgb},${emphasised ? .13 : .08})`;
+  const light = glow();
+  if (light > .01) {
+    context.strokeStyle = `rgba(${rgb},${(emphasised ? .13 : .08) * light})`;
     context.lineWidth = core * (emphasised ? 4.4 : 4.2);
     context.stroke();
   }
@@ -1047,7 +1275,7 @@ function drawPointAt(
   context.globalAlpha = Math.min(1, alpha);
   stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
   // A point on the boundary circle of the Poincaré disk, or a projective point at infinity, is not in the plane: drawn hollow.
-  const ideal = isAtInfinity(position) || (hyperbolicShapes !== null && !sphericalView && Math.hypot(position.x, position.y) > 1 - 1e-9);
+  const ideal = isAtInfinity(position) || idealPoints.has(object.id);
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   if (ideal) {
@@ -1085,6 +1313,7 @@ function traceCurve(
   view: CanvasView,
   progress: number,
   tips: number[] | null,
+  filling = false,
 ): void {
   const cx = width / 2 + view.x;
   const cy = height / 2 + view.y;
@@ -1129,18 +1358,31 @@ function traceCurve(
     const whole = Math.min(segments, Math.floor(reach));
     let tip = screenPoint({ x: run[0], y: run[1] }, width, height, view);
     context.moveTo(tip.x, tip.y);
+    // Where the model shows only part of the curve, a NaN point stands between two runs: a stroke breaks
+    // there and a fill is closed across it. NaN points whose y is 1 and 2 bracket a stretch along the rim of
+    // the elliptic disk, which belongs to a region but is not one of its sides, and one whose y is 3 stands
+    // between the two rings of such a region, which a fill does not join.
+    let broken = false, rim = false;
     for (let i = 1; i <= whole; i++) {
+      if (!Number.isFinite(run[2 * i])) {
+        const mark = run[2 * i + 1];
+        if (mark === 1 || mark === 2) rim = !filling && mark === 1;
+        else broken = mark === 3 || !filling;
+        continue;
+      }
       tip = screenPoint({ x: run[2 * i], y: run[2 * i + 1] }, width, height, view);
-      context.lineTo(tip.x, tip.y);
+      if (broken || rim) context.moveTo(tip.x, tip.y);
+      else context.lineTo(tip.x, tip.y);
+      broken = false;
     }
-    if (whole < segments) {
+    if (!rim && whole < segments && Number.isFinite(run[2 * whole]) && Number.isFinite(run[2 * whole + 2])) {
       const f = reach - whole;
       const next = screenPoint({ x: run[2 * whole + 2], y: run[2 * whole + 3] }, width, height, view);
       tip = { x: tip.x + (next.x - tip.x) * f, y: tip.y + (next.y - tip.y) * f };
       context.lineTo(tip.x, tip.y);
     }
     if (animating && tips && (!closed || progress < .55)) tips.push(tip.x, tip.y);
-    if (!animating && closed) context.closePath();
+    if (!animating && closed && (filling || !run.some(Number.isNaN))) context.closePath();
   } else if (object.kind.type === 'polygon') {
     const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
     if (corners.some((corner) => !corner)) return;
@@ -1252,9 +1494,13 @@ function drawPreview(context: CanvasRenderingContext2D, preview: Preview, width:
     context.lineWidth = 1.4;
     context.strokeStyle = `rgba(${WHITE},.6)`;
     context.beginPath();
+    // A NaN point separates two runs: the two branches of a hyperbola.
+    let pen = false;
     for (let i = 0; i < run.length; i += 2) {
+      if (!Number.isFinite(run[i])) { pen = false; continue; }
       const p = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view);
-      if (i === 0) context.moveTo(p.x, p.y); else context.lineTo(p.x, p.y);
+      if (pen) context.lineTo(p.x, p.y); else context.moveTo(p.x, p.y);
+      pen = true;
     }
     context.stroke();
     context.restore();
@@ -1363,7 +1609,7 @@ function drawPins(context: CanvasRenderingContext2D, construction: Construction,
     context.moveTo(-2.6, -12); context.lineTo(-2.2, -17); context.lineTo(2.2, -17); context.lineTo(2.6, -12); context.closePath();
     context.roundRect(-5, -21, 10, 4.5, 2.25); // where the thumb goes
     context.shadowColor = TONES.fixed;
-    context.shadowBlur = 9;
+    context.shadowBlur = 9 * glow();
     context.fillStyle = TONES.fixed;
     context.fill();
     context.restore();

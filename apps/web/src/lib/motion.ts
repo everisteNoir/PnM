@@ -8,10 +8,25 @@ interface GlideOptions { y?: number; from?: number; duration?: number; }
  * never fights a `transform` the element is positioned with; pass `y: 0` for elements that already
  * use `translate` to centre themselves.
  */
-export function glide(_node: Element, { y = 10, from = 0.96, duration = 260 }: GlideOptions = {}) {
+export function glide(node: Element, { y = 10, from = 0.96, duration = 260 }: GlideOptions = {}) {
+  // An element centred with `translate: -50% 0` keeps that while it slides; replacing it would shift it sideways
+  // for the length of the transition and drop it back at the end.
+  const [x = '0px', rest = '0px'] = y ? getComputedStyle(node).translate.split(' ') : [];
+  const base = x === 'none' ? '0px' : x;
   return {
     duration,
     easing: cubicOut,
-    css: (t: number, u: number) => `opacity:${t};scale:${from + (1 - from) * t};${y ? `translate:0 ${u * y}px;` : ''}`,
+    css: (t: number, u: number) => `opacity:${t};scale:${from + (1 - from) * t};${y ? `translate:${base} calc(${rest} + ${u * y}px);` : ''}`,
+  };
+}
+
+/** Opens or closes a place in a row: what stands beside it slides along instead of jumping. `gap` is the
+ * space the row puts between its places, which closes with it. */
+export function unfold(node: Element, { duration = 320, gap = 0 }: { duration?: number; gap?: number } = {}) {
+  const width = (node as HTMLElement).offsetWidth;
+  return {
+    duration,
+    easing: cubicOut,
+    css: (t: number, u: number) => `width:${t * width}px;margin-right:${-u * gap}px;min-width:0;opacity:${t};scale:${.5 + .5 * t};${t < 1 ? 'overflow:clip;' : ''}`,
   };
 }

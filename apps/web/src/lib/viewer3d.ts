@@ -1,7 +1,7 @@
 import { isTone } from './palette';
 import { fadeEdgesWithMask } from './edgeFade';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
-import { drawFull, lowQuality, noteFrame, takeSkipped } from './quality';
+import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
 
@@ -28,7 +28,7 @@ interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolea
 /** What is under the pointer on the globe: screen position, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; }
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -75,6 +75,7 @@ export class Viewer3D {
     if (!ctx) throw new Error('Canvas 2D is not available');
     this.ctx = ctx;
     fadeEdgesWithMask(canvas); // what reaches the borders dissolves; the compositor does it, not every frame
+    this.disposers.push(onLag(() => this.kick()));
     const local = (e: PointerEvent | WheelEvent) => {
       const r = canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -158,7 +159,8 @@ export class Viewer3D {
     const now = performance.now();
     const live = new Set<number>();
     let far = 1;
-    const see = (p: Vec3) => { far = Math.max(far, Math.hypot(p.x, p.y, p.z)); };
+    // What has mostly faded past the horizon runs on out of the view and is not fitted.
+    const see = (p: Vec3) => { if (this.seen(p.z) >= 0.5) far = Math.max(far, Math.hypot(p.x, p.y, p.z)); };
     for (const item of data.items) {
       if (item.id !== undefined) {
         live.add(item.id);
@@ -182,14 +184,55 @@ export class Viewer3D {
     } else this.dying.clear();
     this.known = live;
     if (live.size) this.spin = false; // never orbit by itself while someone is building
-    if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
+    if (this.held !== null) this.extent = this.held;
+    else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     this.kick();
   }
 
+  /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
+  horizon: { from: number; to: number } | null = null;
+  /** How strongly something at this height shows. */
+  private seen(z: number): number {
+    const h = this.horizon;
+    return !h || z <= h.from ? 1 : z >= h.to ? 0 : smooth((h.to - z) / (h.to - h.from));
+  }
+  /** A line that runs up past the horizon, cut into stretches of one strength each, finest where it fades. */
+  private faded(run: Vec3[], place: (v: Vec3) => Screen | null, fraction: number): { pts: Screen[]; dim: number }[] {
+    const STEPS = 12;
+    const points: Vec3[] = [run[0]];
+    const levels: number[] = [];
+    for (let i = 1; i < run.length; i++) {
+      const a = run[i - 1], b = run[i];
+      const n = Math.max(1, Math.ceil(Math.abs(this.seen(a.z) - this.seen(b.z)) * STEPS));
+      for (let k = 1; k <= n; k++) {
+        const at = { x: a.x + (b.x - a.x) * k / n, y: a.y + (b.y - a.y) * k / n, z: a.z + (b.z - a.z) * k / n };
+        levels.push(Math.round(this.seen((points[points.length - 1].z + at.z) / 2) * STEPS) / STEPS);
+        points.push(at);
+      }
+    }
+    const out: { pts: Screen[]; dim: number }[] = [];
+    const upto = Math.ceil(levels.length * fraction);
+    for (let start = 0, i = 1; i <= upto; i++) {
+      if (i < upto && levels[i] === levels[start]) continue;
+      if (levels[start] > 0) {
+        const pts = points.slice(start, i + 1).map(place);
+        if (pts.every((q) => q)) out.push({ pts: pts as Screen[], dim: levels[start] });
+      }
+      start = i;
+    }
+    return out;
+  }
+
+  /** The scene size to fit whatever is shown, while one surface turns into another; `null` fits the scene. */
+  held: number | null = null;
+  /** The scene size fitted now. */
+  get fitted(): number { return this.extent; }
   /** The smallest scene size the view fits (the globe is a unit sphere and fills the window more than a room of solids). */
   minExtent = 3;
   /** On a globe only the near side can be hovered, as in `pickGlobe`. */
   globe = false;
+  /** Whether the far side of what is shown on the globe can be picked: a surface that is not closed shows its inside. */
+  nearOnly = true;
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
   private ground = true;
   private axes = true;
@@ -296,7 +339,7 @@ export class Viewer3D {
   pick(px: number, py: number, tolerance = 10): number | null {
     let best: { id: number; d: number; rank: number } | null = null;
     this.forEachDrawable((d) => {
-      if (d.id === undefined || d.fade < 1) return;
+      if (d.id === undefined || d.fade < 1 || (d.dim ?? 1) < 0.2) return;
       let dist = Infinity;
       if (d.kind === 'point') dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
       else {
@@ -331,6 +374,17 @@ export class Viewer3D {
     return { x: vx * c.cy - y1 * c.sy, y: vx * c.sy + y1 * c.cy, z: vz * c.cp - vy * c.sp };
   }
 
+  /** The ray under the screen position, in the scene's coordinates: `[ox, oy, oz, dx, dy, dz]`. */
+  rayAt(px: number, py: number): Float64Array {
+    this.prepare();
+    const c = this.pc;
+    const sx = (px - c.width / 2) / c.unit, sy = (c.height / 2 - py) / c.unit;
+    const o = c.perspective ? { x: 0, y: -c.distance, z: 0 } : { x: sx, y: -c.distance, z: sy };
+    const d = c.perspective ? { x: sx, y: c.distance, z: sy } : { x: 0, y: 1, z: 0 };
+    const world = (v: Vec3) => { const y1 = v.y * c.cp + v.z * c.sp; return [v.x * c.cy - y1 * c.sy, v.x * c.sy + y1 * c.cy, v.z * c.cp - v.y * c.sp]; };
+    return Float64Array.from([...world(o), ...world(d)]);
+  }
+
   private hoverGlobe(px: number, py: number): number | null {
     const hit = this.pickGlobe(px, py);
     return hit.point ?? hit.curve;
@@ -340,10 +394,10 @@ export class Viewer3D {
   pickGlobe(px: number, py: number, pointTolerance = 11, curveTolerance = 8): { point: number | null; curve: number | null } {
     let point: { id: number; d: number } | null = null;
     let curve: { id: number; d: number } | null = null;
-    const near = 0.05;
+    const near = this.nearOnly ? 0.05 : Infinity;
     this.forEachDrawable((d) => {
       // The filled pieces of a polygon are not what is picked: its outline, a line with the same id, is.
-      if (d.id === undefined || d.id < 0 || d.fade < 1 || d.kind === 'polygon') return;
+      if (d.id === undefined || d.id < 0 || d.fade < 1 || (d.dim ?? 1) < 0.2 || d.kind === 'polygon') return;
       if (d.kind === 'point') {
         if (d.pts[0].depth > near) return;
         const dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
@@ -365,7 +419,7 @@ export class Viewer3D {
     this.forEachDrawable((d) => {
       const color = ink(d.color);
       if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${color}" stroke-opacity=".5"/>`);
-      else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity)}"/>`);
+      else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity) * (d.dim ?? 1)}"/>`);
       else if (d.textOnly) body.push(`<text x="${d.pts[0].x.toFixed(1)}" y="${d.pts[0].y.toFixed(1)}" font-size="12" text-anchor="middle" fill="${color}">${(d.label ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
     }, false);
@@ -391,7 +445,7 @@ export class Viewer3D {
     });
   }
 
-  dispose(): void { cancelAnimationFrame(this.frame); clearTimeout(this.settleTimer); this.disposers.forEach((d) => d()); }
+  dispose(): void { cancelAnimationFrame(this.frame); this.disposers.forEach((d) => d()); }
 
   /** Draws one frame immediately (benchmarks; the app draws through `kick`). */
   renderNow(now = performance.now()): void { cancelAnimationFrame(this.frame); this.frame = 0; this.draw(now); }
@@ -570,8 +624,8 @@ export class Viewer3D {
       if (animated && item.id !== undefined && this.born.has(item.id)) t = smooth(Math.min(1, (now - this.born.get(item.id)!) / BORN_MS));
       const k = item.kind;
       if (k.type === 'point' || k.type === 'label') {
-        const p = this.project(k.data.position);
-        if (p) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
+        const p = this.project(k.data.position), dim = this.seen(k.data.position.z);
+        if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
       } else if (k.type === 'cone') {
         list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
       } else if (k.type === 'polyline') {
@@ -594,6 +648,11 @@ export class Viewer3D {
         const shown = (sw ? sw.shown : fade) * showing;
         const place = (v: Vec3): Screen | null => this.project(sw ? sw.map(v) : v);
         for (const run of k.data.runs) {
+          const above = this.horizon?.from;
+          if (above !== undefined && run.some((v) => v.z > above)) {
+            for (const piece of this.faded(run, place, sw ? 1 : t)) list.push({ kind: 'line', ...piece, depth: piece.pts.reduce((a, p) => a + p.depth, 0) / piece.pts.length, fade: shown, id: item.id, color: item.color, opacity: item.opacity, thin });
+            continue;
+          }
           if (run.length === 2) {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
@@ -611,8 +670,9 @@ export class Viewer3D {
       } else {
         const sw = swell(item.id, t, fade);
         const ok = this.visibleRing(sw ? k.data.ring.map(sw.map) : k.data.ring);
-        if (!ok) continue;
-        list.push({ kind: 'polygon', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: item.color, opacity: item.opacity * (sw ? 1 : t) });
+        const dim = this.seen(k.data.ring.reduce((a, v) => a + v.z, 0) / k.data.ring.length);
+        if (!ok || dim <= 0) continue;
+        list.push({ kind: 'polygon', dim, pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: item.color, opacity: item.opacity * (sw ? 1 : t) });
       }
     }
     // Painter's order: far first, so near faces cover far ones and points stay on top.
@@ -788,13 +848,6 @@ export class Viewer3D {
     return out;
   }
 
-  private settleTimer = 0;
-  /** After reduced-quality frames, one complete frame once the motion has stopped. */
-  private settleSoon(): void {
-    clearTimeout(this.settleTimer);
-    this.settleTimer = window.setTimeout(() => drawFull(() => this.draw(performance.now())), 180);
-  }
-
   private draw(now: number): void {
     this.frame = 0;
     noteFrame(now);
@@ -829,13 +882,17 @@ export class Viewer3D {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     const crowded = this.data.items.length > 200;
-    const reduced = lowQuality(); // a slow machine that is moving: skip the glows
+    const reduced = lowQuality(); // a slow machine that is moving: skip what is costly
+    const light = glow(); // the glows fade away while it lags and fade back after
     ctx.font = '11px system-ui, sans-serif';
     this.forEachDrawable((d) => {
       const rgb = hexToRgb(d.color) ?? '255,255,255';
       const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
       const lit = strong || (d.id !== undefined && d.id === this.hover);
-      ctx.globalAlpha = d.fade;
+      const shown = d.fade * (d.dim ?? 1);
+      ctx.globalAlpha = shown;
+      // Round ends would overlap where the stretches of a fading line meet and show as beads.
+      ctx.lineCap = shown < 1 ? 'butt' : 'round';
       if (d.kind === 'polygon') {
         ctx.beginPath();
         d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
@@ -867,8 +924,8 @@ export class Viewer3D {
           return g;
         };
         if (d.dashed) { ctx.setLineDash([6, 5]); ctx.lineDashOffset = d.dashPhase ?? 0; }
-        if ((!crowded || lit) && !reduced && !d.dashed && !(d.thin && !lit)) {
-          ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity));
+        if ((!crowded || lit) && light > .01 && !d.dashed && !(d.thin && !lit)) {
+          ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity) * light);
           ctx.lineWidth = lit ? 9 : 6;
           ctx.stroke();
         }
@@ -880,7 +937,7 @@ export class Viewer3D {
         const p = d.pts[0];
         if (d.textOnly) {
           // A measurement: only its number, standing where the engine put it.
-          ctx.globalAlpha = d.fade;
+          ctx.globalAlpha = shown;
           ctx.fillStyle = `rgba(${rgb},${.95 * Math.min(1, d.opacity)})`;
           ctx.textAlign = 'center';
           ctx.fillText(d.label ?? '', p.x, p.y);
@@ -888,10 +945,12 @@ export class Viewer3D {
           return;
         }
         const size = lit ? 40 : 26;
-        ctx.globalAlpha = d.fade * Math.min(1, Math.max(0, d.opacity));
-        // A cached sprite is cheap, so a point keeps its glow unless the scene is crowded and the machine slow.
-        if (!(reduced && crowded)) ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
-        ctx.globalAlpha = d.fade;
+        ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity));
+        if (light > .01) {
+          ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity)) * light;
+          ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
+        }
+        ctx.globalAlpha = shown;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
@@ -918,8 +977,7 @@ export class Viewer3D {
       }
     }, true, !reduced || this.technical); // a technical drawing keeps its dashes while moving: they are what it is for
     ctx.globalAlpha = 1;
-    if (takeSkipped()) this.settleSoon();
-    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0) this.kick();
+    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving()) this.kick();
   }
 
   private lastP = 0;

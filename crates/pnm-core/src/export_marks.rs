@@ -55,12 +55,19 @@ pub(crate) fn number(value: f64) -> String {
     text.replace('-', "−")
 }
 
-/// Every angle of the document as `(id, vertex, first arm in radians, anticlockwise sweep)`.
-fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64)> {
+/// Every angle of the document as `(id, vertex, first arm in radians, anticlockwise sweep, size)`: the last
+/// is what the angle measures, which a model that bends angles does not draw.
+fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
     match construction.geometry.family {
-        GeometryFamily::Hyperbolic => construction.hyperbolic_angles(),
-        GeometryFamily::Spherical => construction.spherical_angles(),
+        GeometryFamily::Hyperbolic
+        | GeometryFamily::Spherical
+        | GeometryFamily::Elliptic
+        | GeometryFamily::Curvature
+        | GeometryFamily::Torus
+        | GeometryFamily::Mobius
+        | GeometryFamily::KleinBottle => construction.view_angles(construction.view_map()),
         GeometryFamily::Projective => Vec::new(),
+        GeometryFamily::Minkowski => construction.minkowski_angles(),
         GeometryFamily::Euclidean => {
             let positions = construction.positions();
             let straights = construction.straight_geometries();
@@ -89,12 +96,8 @@ fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64)> {
                         _ => return None,
                     };
                     let first = heading(from);
-                    Some((
-                        object.id,
-                        vertex,
-                        first,
-                        (heading(to) - first).rem_euclid(TAU),
-                    ))
+                    let sweep = (heading(to) - first).rem_euclid(TAU);
+                    Some((object.id, vertex, first, sweep, sweep))
                 })
                 .collect()
         }
@@ -131,7 +134,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
     let unit = 1.0 / pixels_per_unit;
     let shown = |id: ObjectId| construction.get(id).filter(|o| !o.hidden);
 
-    for (id, vertex, first, sweep) in angles(construction) {
+    for (id, vertex, first, sweep, size) in angles(construction) {
         let Some(object) = shown(id) else { continue };
         let at = |angle: f64, radius: f64| vertex + Vec2::new(angle.cos(), angle.sin()) * radius;
         let steps = 2 + (sweep / TAU * 72.0).ceil() as u32;
@@ -153,7 +156,12 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             from_left: false,
             position: at(first + sweep / 2.0, ANGLE_LABEL_PX * unit),
             rotation: 0.0,
-            text: format!("{:.1}°", sweep.to_degrees()),
+            // Spacetime measures an angle as a rapidity, which is not an angle of the paper.
+            text: if construction.geometry.family == GeometryFamily::Minkowski {
+                format!("φ = {}", number(size))
+            } else {
+                format!("{:.1}°", size.to_degrees())
+            },
         });
     }
 
@@ -175,7 +183,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         }
     }
 
-    for measured in construction.measurements(pixels_per_unit) {
+    for measured in construction.view_measurements(construction.view_map(), pixels_per_unit) {
         let Some(object) = shown(measured.id) else {
             continue;
         };
@@ -183,7 +191,13 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             continue;
         };
         let value = measured.value.unwrap_or(f64::NAN);
-        if measured.anchor.x.abs().max(measured.anchor.y.abs()) > FAR {
+        // In spacetime a length is written by its kind: a proper distance, a proper time, or none.
+        let spacetime =
+            construction.geometry.family == GeometryFamily::Minkowski && quantity != Quantity::Area;
+        // A number at infinity, or where the model shows nothing (NaN), is not written.
+        if !measured.anchor.x.is_finite()
+            || measured.anchor.x.abs().max(measured.anchor.y.abs()) > FAR
+        {
             continue;
         }
         let Some(dimension) = measured.dimension else {
@@ -191,22 +205,31 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                 from_left: false,
                 position: measured.anchor,
                 rotation: 0.0,
-                text: format!(
-                    "{} = {}{}",
-                    symbol(quantity),
-                    number(value),
-                    if quantity == Quantity::ParallelAngle {
-                        "°"
-                    } else {
-                        ""
-                    }
-                ),
+                text: if spacetime {
+                    interval_text(value)
+                } else {
+                    format!(
+                        "{} = {}{}",
+                        symbol(quantity),
+                        number(value),
+                        if quantity == Quantity::ParallelAngle {
+                            "°"
+                        } else {
+                            ""
+                        }
+                    )
+                },
             });
             continue;
         };
         let style = thin(&object.style, 0.6);
-        let mut runs = vec![dimension.line.clone()];
-        runs.extend(dimension.feet.iter().filter(|f| f.len() > 1).cloned());
+        // A line that goes over the rim of the elliptic disk has a NaN point where it does.
+        let runs = std::iter::once(&dimension.line)
+            .chain(dimension.feet.iter())
+            .flat_map(|path| path.split(|p| !p.x.is_finite()))
+            .filter(|run| run.len() > 1)
+            .map(<[Vec2]>::to_vec)
+            .collect();
         scene.paths.push(ScenePath {
             runs,
             filled: false,
@@ -237,9 +260,16 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                     .total_cmp(&line[b].distance(middle))
             })
             .unwrap_or(0);
+        let beside = |i: usize| {
+            if line[i].x.is_finite() {
+                line[i]
+            } else {
+                line[nearest]
+            }
+        };
         let (before, after) = (
-            line[nearest.saturating_sub(1)],
-            line[(nearest + 1).min(last)],
+            beside(nearest.saturating_sub(1)),
+            beside((nearest + 1).min(last)),
         );
         let mut rotation = (after.y - before.y).atan2(after.x - before.x);
         if rotation > FRAC_PI_2 + 1e-9 {
@@ -252,8 +282,25 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             from_left: false,
             position: middle + below * (BELOW_PX * unit),
             rotation,
-            text: number(value),
+            text: if spacetime {
+                interval_text(value)
+            } else {
+                number(value)
+            },
         });
+    }
+}
+
+/// `σ` for a proper distance, `τ` for a proper time, `s = 0` along light.
+fn interval_text(value: f64) -> String {
+    if value > 0.0 {
+        format!("σ = {}", number(value))
+    } else if value < 0.0 {
+        format!("τ = {}", number(-value))
+    } else if value == 0.0 {
+        "s = 0".into()
+    } else {
+        "undefined".into()
     }
 }
 

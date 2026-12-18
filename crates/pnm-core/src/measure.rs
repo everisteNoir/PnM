@@ -69,11 +69,23 @@ impl Quantity {
     pub fn supported_in(self, family: GeometryFamily) -> bool {
         match family {
             GeometryFamily::Euclidean => !matches!(self, Self::CrossRatio | Self::ParallelAngle),
+            // Intervals and areas; a perimeter would add times to distances.
+            GeometryFamily::Minkowski => matches!(
+                self,
+                Self::Distance | Self::Length | Self::Area | Self::Radius
+            ),
+            // A flat surface, but with no direction a slope could be taken against.
+            GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
+                !matches!(self, Self::Slope | Self::CrossRatio | Self::ParallelAngle)
+            }
             // Everything but a slope: a length to a point on the boundary circle is infinite, and so is
             // the perimeter of a polygon with a vertex there.
             GeometryFamily::Hyperbolic => !matches!(self, Self::Slope | Self::CrossRatio),
             // Angles in radians on the unit sphere; no slope.
-            GeometryFamily::Spherical => {
+            GeometryFamily::Spherical | GeometryFamily::Elliptic => {
+                !matches!(self, Self::Slope | Self::CrossRatio | Self::ParallelAngle)
+            }
+            GeometryFamily::Curvature => {
                 !matches!(self, Self::Slope | Self::CrossRatio | Self::ParallelAngle)
             }
             // Incidence only: distances, angles and areas need a metric; the cross-ratio does not.
@@ -390,27 +402,19 @@ impl Construction {
             Quantity::Slope => first.is_straight(),
             Quantity::ParallelAngle => first.is_point() && kind_of(targets[1])?.is_straight(),
         };
-        if suits {
+        // A hyperbola has neither a length nor an area.
+        let endless = self.is_minkowski()
+            && first.is_circle()
+            && matches!(quantity, Quantity::Length | Quantity::Area);
+        if suits && !endless {
             Ok(())
         } else {
             Err(mismatch(targets[0]))
         }
     }
 
-    /// The dimension line of the segment between two points, standing off by `DIMENSION_OFFSET_PX`
-    /// at `pixels_per_unit`; `None` when the two points have no segment in this geometry.
-    fn dimension_between(
-        &self,
-        positions: &HashMap<ObjectId, Vec2>,
-        a: ObjectId,
-        b: ObjectId,
-        pixels_per_unit: f64,
-    ) -> Option<Dimension> {
-        let (pa, pb) = (*positions.get(&a)?, *positions.get(&b)?);
-        let offset = DIMENSION_OFFSET_PX / pixels_per_unit.max(f64::MIN_POSITIVE);
-        if self.is_hyperbolic() {
-            return hyperbolic_dimension(pa, pb, offset);
-        }
+    /// The dimension line of a straight segment, drawn as in the Euclidean plane.
+    pub(crate) fn flat_dimension(&self, pa: Vec2, pb: Vec2, offset: f64) -> Option<Dimension> {
         let direction = (pb - pa) * (1.0 / pa.distance(pb));
         if !direction.x.is_finite() || !direction.y.is_finite() {
             return None;
@@ -427,9 +431,49 @@ impl Construction {
         })
     }
 
+    /// The dimension line of the segment between two points, standing off by `DIMENSION_OFFSET_PX`
+    /// at `pixels_per_unit`; `None` when the two points have no segment in this geometry.
+    fn dimension_between(
+        &self,
+        positions: &HashMap<ObjectId, Vec2>,
+        a: ObjectId,
+        b: ObjectId,
+        pixels_per_unit: f64,
+    ) -> Option<Dimension> {
+        let (pa, pb) = (*positions.get(&a)?, *positions.get(&b)?);
+        let offset = DIMENSION_OFFSET_PX / pixels_per_unit.max(f64::MIN_POSITIVE);
+        if self.is_hyperbolic() {
+            return hyperbolic_dimension(pa, pb, offset);
+        }
+        self.flat_dimension(pa, pb, offset)
+    }
+
     /// Current value and label position of every measurement, in ID order. `pixels_per_unit` is
     /// the view's scale, which sets how far dimension lines stand off.
     pub fn measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
+        let mut measured = self.engine_measurements(pixels_per_unit);
+        // A bent plane is measured in its own unit, not in that of the engine that computes on it.
+        let l = self.length_scale();
+        if l != 1.0 {
+            for m in &mut measured {
+                let by = match self.get(m.id).map(|o| &o.kind) {
+                    Some(ObjectKind::Measure { quantity, .. }) => match quantity {
+                        Quantity::Distance
+                        | Quantity::Length
+                        | Quantity::Perimeter
+                        | Quantity::Radius => l,
+                        Quantity::Area => l * l,
+                        Quantity::Slope | Quantity::CrossRatio | Quantity::ParallelAngle => 1.0,
+                    },
+                    _ => 1.0,
+                };
+                m.value = m.value.map(|v| v * by);
+            }
+        }
+        measured
+    }
+
+    fn engine_measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
         if !self
             .objects
             .iter()
@@ -437,8 +481,20 @@ impl Construction {
         {
             return Vec::new();
         }
+        if self.glue().is_some() {
+            return self.glued_measurements(pixels_per_unit);
+        }
         if self.is_projective() {
             return self.projective_measurements(pixels_per_unit);
+        }
+        if self.is_elliptic() {
+            return self.elliptic_measurements(pixels_per_unit);
+        }
+        if self.is_kappa() {
+            return self.kappa_measurements(pixels_per_unit);
+        }
+        if self.is_minkowski() {
+            return self.minkowski_measurements(pixels_per_unit);
         }
         if self.is_spherical() {
             return self.spherical_measurements(pixels_per_unit);

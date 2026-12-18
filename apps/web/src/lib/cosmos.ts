@@ -80,6 +80,7 @@ export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): 
 
   const frame = (now: number) => {
     raf = requestAnimationFrame(frame);
+    if (canvas.dataset.paused === 'true') return;
     if (now - last < (calm && !shot ? IDLE_FRAME_MS : FRAME_MS) || width < 1 || height < 1) return;
     last = now;
     const view = getView();

@@ -8,6 +8,7 @@
 //! kind is refused (see [`Construction::kind_supported`]), because its Euclidean meaning would
 //! silently be wrong here.
 
+use crate::euclid::CentreKind;
 use crate::geometry::GeometryFamily;
 use crate::hconic;
 use crate::hyperbolic::{polygon_metrics, DiskPoint, Geodesic, HCircle, HPoint};
@@ -62,6 +63,30 @@ fn polygon_outline(
 /// A point strictly inside the disk.
 fn disk(positions: &HashMap<ObjectId, Vec2>, id: &ObjectId) -> Option<DiskPoint> {
     point(positions, id)?.inside()
+}
+
+/// A centre of the hyperbolic triangle `abc`, where two of the lines that define it meet. The circumcentre
+/// and the orthocentre are undefined where those lines do not meet inside the disk.
+fn triangle_centre(
+    centre: CentreKind,
+    a: DiskPoint,
+    b: DiskPoint,
+    c: DiskPoint,
+) -> Option<DiskPoint> {
+    let line = |p: DiskPoint, q: DiskPoint| p.geodesic_to(q).ok();
+    let (first, second) = match centre {
+        CentreKind::Centroid => (line(a, b.midpoint(c))?, line(b, a.midpoint(c))?),
+        CentreKind::Circumcentre => (a.bisector_with(b).ok()?, a.bisector_with(c).ok()?),
+        CentreKind::Incentre => (
+            a.bisector(b.into(), c.into()).ok()?,
+            b.bisector(a.into(), c.into()).ok()?,
+        ),
+        CentreKind::Orthocentre => (
+            a.perpendicular_to(line(b, c)?).ok()?,
+            b.perpendicular_to(line(a, c)?).ok()?,
+        ),
+    };
+    first.intersect(second).ok()
 }
 
 fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> Option<HCurve> {
@@ -675,6 +700,8 @@ impl Construction {
                     | ObjectKind::PointAtInfinity { .. }
                     | ObjectKind::HarmonicConjugate { .. }
                     | ObjectKind::ProjectiveImage { .. }
+                    | ObjectKind::NullLine { .. }
+                    | ObjectKind::Boost { .. }
             ),
             GeometryFamily::Hyperbolic => matches!(
                 kind,
@@ -698,6 +725,9 @@ impl Construction {
                     | ObjectKind::Reflect { .. }
                     | ObjectKind::Rotate { .. }
                     | ObjectKind::Translate { .. }
+                    | ObjectKind::Offset { .. }
+                    | ObjectKind::TriangleCentre { .. }
+                    | ObjectKind::Text { .. }
                     | ObjectKind::PointOn { .. }
                     | ObjectKind::Tangent { .. }
                     | ObjectKind::LimitingParallel { .. }
@@ -716,6 +746,12 @@ impl Construction {
             ),
             GeometryFamily::Spherical => Self::spherical_kind_supported(kind),
             GeometryFamily::Projective => Self::projective_kind_supported(kind),
+            GeometryFamily::Elliptic => Self::elliptic_kind_supported(kind),
+            GeometryFamily::Curvature => Self::kappa_kind_supported(kind),
+            GeometryFamily::Minkowski => Self::minkowski_kind_supported(kind),
+            GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
+                Self::glued_kind_supported(kind)
+            }
         }
     }
 
@@ -765,8 +801,10 @@ impl Construction {
             if !self.kind_supported(&object.kind) {
                 return unsupported("some of these objects");
             }
-            if let ObjectKind::Point { position } = object.kind {
-                HPoint::new(position).map_err(|_| {
+            // Bending a plane may carry a point past its boundary, where it is kept but undefined.
+            if let (ObjectKind::Point { position }, None) = (&object.kind, self.geometry.curvature)
+            {
+                HPoint::new(*position).map_err(|_| {
                     GeometryError::InvalidProject(format!(
                         "point {} is not in the closed Poincaré disk",
                         object.id
@@ -785,7 +823,9 @@ impl Construction {
         let mut positions: HashMap<ObjectId, Vec2> = HashMap::new();
         for object in ordered {
             let position = match &object.kind {
-                ObjectKind::Point { position } => Some(*position),
+                ObjectKind::Point { position } => {
+                    HPoint::new(*position).is_ok().then_some(*position)
+                }
                 // A midpoint needs both ends inside: an ideal end makes the segment infinite.
                 ObjectKind::Center { of } => {
                     hcircle(&index, *of, &positions).map(|c| c.center().position())
@@ -830,6 +870,25 @@ impl Construction {
                     (Some(p), Some(f), Some(t)) => Some(f.translate(t, *p)),
                     _ => None,
                 },
+                ObjectKind::TriangleCentre { a, b, c, centre } => {
+                    match (
+                        disk(&positions, a),
+                        disk(&positions, b),
+                        disk(&positions, c),
+                    ) {
+                        (Some(a), Some(b), Some(c)) => {
+                            triangle_centre(*centre, a, b, c).map(|p| p.position())
+                        }
+                        _ => None,
+                    }
+                }
+                ObjectKind::Offset {
+                    from,
+                    length,
+                    degrees,
+                } => disk(&positions, from)
+                    .and_then(|f| f.offset(*length, degrees.to_radians()).ok())
+                    .map(|p| p.position()),
                 _ => None,
             };
             if let Some(p) = position.filter(|p| HPoint::new(*p).is_ok()) {
@@ -843,8 +902,17 @@ impl Construction {
     /// cannot go there. In the disk a point must be inside it or on its boundary circle; the
     /// boundary is at infinity, and a point there is made exactly unit.
     pub(crate) fn admit_position(&self, position: Vec2) -> Option<Vec2> {
+        if let Some(glue) = self.glue() {
+            return glue.wrap(position).map(|(at, _)| at);
+        }
         if self.projective_disk() {
             return self.chart_from_disk(position);
+        }
+        if self.is_elliptic() {
+            return Some(crate::elliptic::wrap(position));
+        }
+        if self.is_kappa() {
+            return self.kappa_admit(position);
         }
         if !self.is_hyperbolic() {
             return Some(position);

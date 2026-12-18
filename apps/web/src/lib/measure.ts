@@ -43,5 +43,13 @@ export function measureNumber(value: number): string {
   return rounded.replace('-', '−');
 }
 
-/** `d = 5`, `A = 12.57`, `m = undefined`. */
-export const measureText = (quantity: Quantity, value: number): string => `${QUANTITY_SYMBOL[quantity]} = ${measureNumber(value)}${quantity === 'parallel_angle' && Number.isFinite(value) ? '°' : ''}`;
+/** `d = 5`, `A = 12.57`, `m = undefined`. In spacetime a length is written by its kind: the engine gives the
+ * proper distance of a space-like interval as it is and the proper time of a time-like one negated. */
+export function measureText(quantity: Quantity, value: number, spacetime = false): string {
+  if (spacetime && quantity !== 'area') {
+    if (value > 0) return `σ = ${measureNumber(value)}`;
+    if (value < 0) return `τ = ${measureNumber(-value)}`;
+    return value === 0 ? 's = 0' : 'undefined';
+  }
+  return `${QUANTITY_SYMBOL[quantity]} = ${measureNumber(value)}${quantity === 'parallel_angle' && Number.isFinite(value) ? '°' : ''}`;
+}

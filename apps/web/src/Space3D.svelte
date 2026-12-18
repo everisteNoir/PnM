@@ -15,6 +15,10 @@
   export let globe = false;
   /** Hyperbolic space: the unit ball fills the window. */
   export let ball = false;
+  /** The plane of a hyperbolic document shown on a surface, which is then built on like a globe; empty otherwise. */
+  export let surface = '';
+  /** Where a point of the construction is on the plane, to keep a drag on a surface near it. */
+  export let onspot: (id: number) => { x: number; y: number } | undefined = () => undefined;
   /** Default colours of the document's objects on the globe, by object id. */
   export let tones: ReadonlyMap<number, string> = new Map();
   export let onglobe: (phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
@@ -37,6 +41,8 @@
   export let plane: SpaceItem[] = [];
   export let onplanemove: (id: number, x: number, y: number, first: boolean) => void = () => {};
   export let onplanedone: (id: number) => void = () => {};
+  /** As `FADING_SOLIDS` in the engine. */
+  const FADING_SOLIDS = 2 ** 30;
   export let onzoom: (zoom: number) => void = () => {};
 
   type Cat = 'point' | 'straight' | 'plane' | 'sphere' | 'any';
@@ -170,10 +176,13 @@
     // Items without a colour of their own take the colour of their kind: on the globe the items are the document's objects.
     for (const item of data.items) {
       if (item.color || item.id === undefined) continue;
-      item.color = globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
+      // The objects of the space fading into or out of a surface come with ids set apart.
+      item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
     data.items.push(...plane);
     count = data.items.length;
+    const fade = engine.surface_fade();
+    viewer.horizon = fade.length === 2 ? { from: fade[0], to: fade[1] } : null;
     viewer.setData(data, animate && !first);
     viewer.setSelected(selected);
     first = false;
@@ -181,6 +190,19 @@
     canRedo = engine.can_redo_solid();
     viewer.kick();
   }
+
+  export function fitted(): number { return viewer?.fitted ?? 3; }
+  /** The least scene size fitted round a surface: the pseudosphere flares out below and needs more room. */
+  const roomFor = (name: string) => (name === 'pseudosphere' ? 1.75 : 1.3);
+  /** The scene size the view would settle on for what the engine shows now, on the surface named. */
+  export function fitFor(name: string): number {
+    if (!viewer) return 3;
+    viewer.held = null;
+    viewer.minExtent = roomFor(name);
+    sync(false);
+    return viewer.fitted;
+  }
+  export function holdFit(size: number | null): void { if (viewer) viewer.held = size; }
 
   export function reloaded(): void { first = true; selected = null; mark([]); picked = []; sync(false); }
 
@@ -199,6 +221,8 @@
   export function redo(): void { if (engine?.redo_solid()) { picked = []; changed('Redo completed'); } }
 
   function say(text: string): void { message = text; onstatus(text); }
+  /** Shows what the app says in the hint of this view, where the app builds: on a globe or a surface. */
+  export function announce(text: string): void { message = text; }
   function changed(text?: string): void { sync(); onchange(); if (text) say(text); }
   function fail(error: unknown): void { say(error instanceof Error ? error.message : String(error)); }
 
@@ -378,10 +402,21 @@
   let globeHeld = false;
   let globeSpent = false;
 
+  /** The place of the plane last found on a surface. */
+  let lastSpot: number[] = [];
+
   function globeProbe(x: number, y: number, full: boolean): GlobeHit {
-    const direction = viewer?.globeAt(x, y);
-    const spot = direction && engine ? engine.globe_to_plane(direction.x, direction.y, direction.z) : [];
     const near = full && viewer ? viewer.pickGlobe(x, y) : { point: null, curve: null };
+    let spot: ArrayLike<number> = [];
+    if (surface) {
+      // A press on a point starts from where that point is; a move goes on from the place before.
+      if (full) { const at = near.point === null ? undefined : onspot(near.point); lastSpot = at ? [at.x, at.y] : []; }
+      if (viewer && engine) spot = engine.surface_to_plane(viewer.rayAt(x, y), Float64Array.from(lastSpot));
+      if (spot.length === 2 && !full) lastSpot = [spot[0], spot[1]];
+    } else {
+      const direction = viewer?.globeAt(x, y);
+      if (direction && engine) spot = engine.globe_to_plane(direction.x, direction.y, direction.z);
+    }
     return { x, y, ...near, world: spot.length === 2 ? { x: spot[0], y: spot[1] } : null };
   }
 
@@ -533,7 +568,7 @@
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
   $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } viewer.kick(); }
-  $: if (viewer) { viewer.minExtent = globe ? 1.45 : ball ? 1.3 : 3; viewer.globe = globe; }
+  $: if (viewer) { viewer.minExtent = surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3; viewer.globe = globe; viewer.nearOnly = !surface; }
   $: viewer?.setVisible(visible);
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);

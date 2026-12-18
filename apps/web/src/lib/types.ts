@@ -88,6 +88,8 @@ export interface InversionObject { id: number; label?: string; hidden?: boolean;
 export interface TriangleCentreObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'triangle_centre'; data: { a: number; b: number; c: number; centre: 'centroid' | 'circumcentre' | 'incentre' | 'orthocentre' } }; }
 export interface ReflectObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'reflect'; data: { point: number; mirror: number } }; }
 export interface RotateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'rotate'; data: { point: number; center: number; degrees: number } }; }
+export interface BoostObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'boost'; data: { point: number; center: number; rapidity: number } }; }
+export interface NullLineObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'null_line'; data: { through: number; index: number } }; }
 export interface TranslateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'translate'; data: { point: number; from: number; to: number } }; }
 export interface DilateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'dilate'; data: { point: number; center: number; factor: number } }; }
 
@@ -127,7 +129,7 @@ export type GeometryObject = { layer?: number } & (
   | InversionObject
   | TriangleCentreObject
   | ReflectObject
-  | RotateObject
+  | RotateObject | BoostObject | NullLineObject
   | TranslateObject
   | DilateObject
   | PointObject
@@ -153,7 +155,7 @@ export type StraightGeometries = Map<number, StraightGeometry>;
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
 
-const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image']);
+const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image']);
 
 export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
@@ -172,7 +174,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'projective'; model: string; /** Reserved for real-valued curvature; absent means the family's own value. */ curvature?: number };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -190,6 +192,7 @@ export type Tool =
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
+  | 'boost' | 'light_cone'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
@@ -215,6 +218,9 @@ export interface SolveReport {
   applied: boolean;
 }
 export interface ExportOptions { theme: 'print' | 'universe'; grid: boolean; axes: boolean; labels: boolean; }
+
+/** Where a bend arrived, and what stood in the way of going all of it. */
+export interface BendReport { curvature: number; blockers: { objects: number[]; constraints: number[]; solids: number[]; scene: boolean }; /** Drawn lengths that could not be kept as they measured. */ loosened: number }
 
 export interface PnmEngine {
   snapshot(): Construction;
@@ -297,8 +303,30 @@ export interface PnmEngine {
   add_conic_pole(line: number, conic: number): number;
   add_inversion(point: number, circle: number): number;
   add_triangle_centre(a: number, b: number, c: number, centre: string): number;
-  /** Projective only: show the document as the unit disk (true) or in its affine chart (false). */
-  set_projective_view(disk: boolean): void;
+  /** Chooses the model the document is drawn in (see `lib/geometries.ts`); the document itself does not change. */
+  set_model(model: string): void;
+  /** Shows the figure part of the way from another model to the one now chosen, until `end_model_frame`. */
+  model_frame(from: string, fraction: number): void;
+  end_model_frame(): void;
+  /** While on, positions and curves come in the coordinates the document is kept in, not those of the model shown. */
+  /** Shows the 3D view of a hyperbolic document part of the way from one surface to another. */
+  set_surface(from: string, to: string, fraction: number): void;
+  /**
+   * The disk position under the ray `[ox, oy, oz, dx, dy, dz]` on the surface shown; empty when it misses.
+   * Where one spot shows several places of the plane, `near` (`[x, y]` or empty) picks the closest to it.
+   */
+  surface_to_plane(ray: Float64Array, near: Float64Array): Float64Array;
+  /** The heights `[from, to]` between which the surface shown fades out; empty when all of it is there. */
+  surface_fade(): Float64Array;
+  /** How many points the surface shown does not reach. */
+  surface_hidden_points(): number;
+  /** The boundary of the model shown where it is not the unit circle (empty when there is none to draw). */
+  model_boundary(pixels_per_unit: number): Float64Array | undefined;
+  /** The points of a hyperbolic document that lie at infinity. */
+  ideal_points(): Uint32Array;
+  /** How many points the model shown leaves out. */
+  hidden_points(): number;
+  show_stored(on: boolean): void;
   /** Projective only: the image of a point under the projectivity taking four points to four others. */
   add_projective_image(point: number, from: number[] | Uint32Array, to: number[] | Uint32Array): number;
   /** Spherical only: turns the whole sphere so that the point is at the centre. */
@@ -348,11 +376,30 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'projective'): void;
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
+  /** Glued surfaces: the meeting of two curves nearest a place; the rectangle and its copies; places taken into it. */
+  add_intersection_near(first: number, second: number, x: number, y: number): number;
+  glued_domain(): Float64Array;
+  glued_wrap(x: number, y: number): Float64Array;
+  glued_nearest(ax: number, ay: number, bx: number, by: number): Float64Array;
+  glued_preview(kind: string, ax: number, ay: number, bx: number, by: number): Float64Array;
+  add_null_line(through: number, index: number): number;
+  add_boost(point: number, center: number, rapidity: number): number;
+  minkowski_circle_preview(cx: number, cy: number, x: number, y: number): Float64Array;
+  /** Bends the plane to curvature `k`; what has no meaning there stops it, unless `remove` deletes it. */
+  bend(k: number, elliptic: boolean, remove: boolean): BendReport;
+  /** Takes the flat plane to another metric or other sides; what stands in the way stops it, unless `remove`. */
+  switch_plane(plane: 'euclidean' | 'minkowski' | 'torus' | 'mobius' | 'klein_bottle', remove: boolean): BendReport;
+  /** Shows the plane at curvature `k` without changing the document; ended by `end_turn`. */
+  bend_preview(k: number, elliptic: boolean): void;
+  curvature_rim(): number | undefined;
+  /** `[count, x0, y0, ...]` per line of the bent grid. */
+  curvature_grid(extent: number, pixelsPerUnit: number): Float64Array;
+  curvature_polar_grid(extent: number, pixelsPerUnit: number): Float64Array;
   /** `[id, count, x0, y0, ...]` per line or segment of a hyperbolic document. */
   hyperbolic_curves(pixelsPerUnit: number, tolerancePx: number): Float64Array;
   hyperbolic_angles(): Float64Array;
-  hyperbolic_circle_preview(ends: number[]): Float64Array;
+  hyperbolic_circle_preview(ends: number[], pixels_per_unit: number): Float64Array;
   hyperbolic_preview(ends: number[], kind: 'line' | 'segment' | 'ray', pixelsPerUnit: number, tolerancePx: number): Float64Array;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;

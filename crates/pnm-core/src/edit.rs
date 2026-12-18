@@ -106,6 +106,11 @@ impl ObjectKind {
                 point: a,
                 center: b,
                 ..
+            }
+            | Self::Boost {
+                point: a,
+                center: b,
+                ..
             } => set(&mut [a, b]),
             Self::Center { of: a }
             | Self::Antipode { of: a }
@@ -115,6 +120,7 @@ impl ObjectKind {
             | Self::PointOn { curve: a, .. }
             | Self::TangentAt { point: a }
             | Self::CircleRadius { center: a, .. }
+            | Self::NullLine { through: a, .. }
             | Self::Offset { from: a, .. } => set(&mut [a]),
             Self::HarmonicConjugate { a, b, c }
             | Self::TriangleCentre { a, b, c, .. }
@@ -321,6 +327,9 @@ impl Construction {
                     moved.is_valid()
                         && match self.geometry.family {
                             GeometryFamily::Hyperbolic => self.admit_position(moved).is_some(),
+                            GeometryFamily::Curvature | GeometryFamily::Mobius => {
+                                self.admit_position(moved).is_some()
+                            }
                             GeometryFamily::Spherical => {
                                 moved.y.abs() <= std::f64::consts::FRAC_PI_2
                             }

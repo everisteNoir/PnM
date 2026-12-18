@@ -127,7 +127,15 @@ impl Scene {
 /// Builds the scene for `construction`, framing all defined points and circles with a margin.
 pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> {
     construction.validate()?;
-    if construction.geometry.family != GeometryFamily::Euclidean {
+    if construction.glue().is_some() {
+        let mut scene = construction.glued_scene();
+        crate::export_marks::add_marks(construction, &mut scene);
+        return Ok(scene);
+    }
+    if !matches!(
+        construction.geometry.family,
+        GeometryFamily::Euclidean | GeometryFamily::Minkowski
+    ) {
         let mut scene = crate::export_curved::scene(construction);
         crate::export_marks::add_marks(construction, &mut scene);
         return Ok(scene);
@@ -234,7 +242,8 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                     }
                 }
             }
-            kind if kind.is_circle() => {
+            // A circle of spacetime is a hyperbola, and is drawn as a run like other conics.
+            kind if kind.is_circle() && !conics.contains_key(&object.id) => {
                 if let Some((center, radius)) = circles.get(&object.id) {
                     scene.circles.push(SceneCircle {
                         center: *center,
@@ -255,6 +264,9 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                 }
             }
             ObjectKind::Ellipse { .. }
+            | ObjectKind::Circle { .. }
+            | ObjectKind::CircleCompass { .. }
+            | ObjectKind::CircleThroughThree { .. }
             | ObjectKind::Hyperbola { .. }
             | ObjectKind::Parabola { .. }
             | ObjectKind::Locus { .. }
@@ -519,9 +531,12 @@ fn escape_xml(text: &str) -> String {
     out
 }
 
-/// Only the Euclidean plane has a coordinate grid and axes, on screen and on paper.
+/// Only the Euclidean plane and spacetime have a coordinate grid and axes, on screen and on paper.
 fn options_for(construction: &Construction, options: &ExportOptions) -> ExportOptions {
-    let flat = construction.geometry.family == GeometryFamily::Euclidean;
+    let flat = matches!(
+        construction.geometry.family,
+        GeometryFamily::Euclidean | GeometryFamily::Minkowski
+    );
     ExportOptions {
         grid: options.grid && flat,
         axes: options.axes && flat,
@@ -1088,7 +1103,7 @@ fn build_pdf(
         rgb(colors.ink),
         rgb(colors.ink)
     ));
-    for path in &scene.paths {
+    for path in scene.paths.iter().filter(|p| p.style.opacity != Some(0.0)) {
         stroke_state(&mut c, &path.style);
         for run in &path.runs {
             for (i, p) in run.iter().enumerate() {

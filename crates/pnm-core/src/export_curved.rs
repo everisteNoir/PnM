@@ -6,9 +6,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::elliptic::{PEN_DOWN, PEN_UP, RING};
 use crate::export::{arc_run, clip_parameters, runs_within, Scene, SceneCircle, SceneLine};
 use crate::export::{ScenePath, ScenePoint, ScenePolygon};
-use crate::geometry::GeometryFamily;
+use crate::geometry::{GeometryFamily, GeometryModel};
 use crate::pconstruct::INFINITE_REACH;
 use crate::{Construction, Dash, ObjectId, ObjectKind, Style, Vec2};
 
@@ -24,15 +25,22 @@ const SPHERE_CURVE_REACH: f64 = 8.0;
 
 const WIDTH_PX: f64 = 1200.0;
 
-/// The boundary of the model, when it has one.
+/// The boundary circle of the model, when it has one.
 fn rim(construction: &Construction) -> Option<SceneCircle> {
+    // The half plane is bounded by a line and the gnomonic view by nothing.
+    if matches!(
+        construction.geometry.model,
+        GeometryModel::UpperHalfPlane | GeometryModel::Gnomonic
+    ) {
+        return None;
+    }
     let style = match construction.geometry.family {
         GeometryFamily::Hyperbolic => Style {
             width: Some(1.6),
             opacity: Some(0.6),
             ..Style::default()
         },
-        GeometryFamily::Spherical => Style {
+        GeometryFamily::Spherical | GeometryFamily::Elliptic => Style {
             width: Some(1.4),
             dash: Dash::Dashed,
             opacity: Some(0.45),
@@ -43,11 +51,24 @@ fn rim(construction: &Construction) -> Option<SceneCircle> {
             width: Some(2.0),
             ..Style::default()
         },
+        // The boundary at negative curvature, the equator of the sphere at positive.
+        GeometryFamily::Curvature => Style {
+            width: Some(1.5),
+            dash: match construction.curvature() {
+                Some(k) if k > 0.0 => Dash::Dashed,
+                _ => Dash::default(),
+            },
+            opacity: Some(0.5),
+            ..Style::default()
+        },
         _ => return None,
     };
     Some(SceneCircle {
         center: Vec2::ZERO,
-        radius: 1.0,
+        radius: match construction.geometry.family {
+            GeometryFamily::Curvature => construction.curvature_rim()?,
+            _ => construction.curvature_rim().unwrap_or(1.0),
+        },
         style,
     })
 }
@@ -60,15 +81,20 @@ fn at_infinity(p: Vec2) -> bool {
 pub(crate) fn scene(construction: &Construction) -> Scene {
     let family = construction.geometry.family;
     let disk = construction.projective_disk();
-    let positions = construction.positions();
-    let circles = construction.circle_geometries();
-    let arcs = construction.arc_geometries();
+    // The picture is made in the model the document is shown in.
+    let map = construction.view_map();
+    let positions = construction.view_positions(map);
+    let circles = construction.view_circles(map);
+    let arcs = construction.view_arcs(map);
     let straights = construction.straight_geometries();
-    let conics = construction.conic_geometries();
+    let conics = construction.view_conics(map);
     let rim = rim(construction);
 
+    // A bent plane is drawn as large as its curvature makes it.
+    let size = construction.view_map().factor();
+    let (frame_reach, curve_reach) = (SPHERE_FRAME_REACH * size, SPHERE_CURVE_REACH * size);
     let framing = |p: Vec2| match family {
-        GeometryFamily::Spherical => p.length() <= SPHERE_FRAME_REACH,
+        GeometryFamily::Spherical | GeometryFamily::Elliptic => p.length() <= frame_reach,
         _ => !at_infinity(p),
     };
     let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
@@ -77,18 +103,32 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
         *lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
         *hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
     };
-    if rim.is_some() {
-        grow(&mut lo, &mut hi, Vec2::new(-1.0, -1.0));
-        grow(&mut lo, &mut hi, Vec2::new(1.0, 1.0));
+    // A plane of chosen curvature is framed round its figure, like the Euclidean one.
+    let bent = family == GeometryFamily::Curvature;
+    if rim.is_some() && !bent {
+        grow(&mut lo, &mut hi, Vec2::new(-size, -size));
+        grow(&mut lo, &mut hi, Vec2::new(size, size));
     }
-    // The disks show everything inside their rim, so only the other two views grow with the figure.
-    if family == GeometryFamily::Spherical || (family == GeometryFamily::Projective && !disk) {
+    let model = construction.geometry.model;
+    let half_plane = model == GeometryModel::UpperHalfPlane;
+    let gnomonic = model == GeometryModel::Gnomonic;
+    if half_plane {
+        grow(&mut lo, &mut hi, Vec2::new(-2.0 * size, 0.0));
+        grow(&mut lo, &mut hi, Vec2::new(2.0 * size, 2.5 * size));
+    } else if gnomonic {
+        grow(&mut lo, &mut hi, Vec2::new(-1.5 * size, -1.5 * size));
+        grow(&mut lo, &mut hi, Vec2::new(1.5 * size, 1.5 * size));
+    }
+    // The disks show everything inside their rim, so only the other views grow with the figure.
+    let open =
+        family == GeometryFamily::Spherical || (family == GeometryFamily::Elliptic && gnomonic);
+    if open || half_plane || bent || (family == GeometryFamily::Projective && !disk) {
         positions
             .values()
             .filter(|p| framing(**p))
             .for_each(|p| grow(&mut lo, &mut hi, *p));
         for (center, radius) in circles.values() {
-            if center.length() + radius <= SPHERE_FRAME_REACH {
+            if center.length() + radius <= frame_reach {
                 grow(&mut lo, &mut hi, *center + Vec2::new(*radius, *radius));
                 grow(&mut lo, &mut hi, *center - Vec2::new(*radius, *radius));
             }
@@ -101,33 +141,59 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
     } else {
         10.0
     };
-    let curves: BTreeMap<ObjectId, Vec<f64>> = match family {
-        GeometryFamily::Spherical => construction
-            .spherical_curves(WIDTH_PX / span, 0.25)
-            .into_iter()
-            .collect(),
-        GeometryFamily::Hyperbolic => construction
-            .hyperbolic_curves(WIDTH_PX / span, 0.25)
-            .into_iter()
-            .collect(),
-        _ => construction.projective_disk_curves(),
-    };
+    let curves: BTreeMap<ObjectId, Vec<f64>> = construction
+        .view_curves(map, WIDTH_PX / span, 0.25)
+        .into_iter()
+        .collect();
     let curves: BTreeMap<ObjectId, Vec<Vec2>> = curves
         .into_iter()
         .map(|(id, flat)| (id, flat.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect()))
         .collect();
-    if family == GeometryFamily::Spherical {
+    if open || half_plane {
         curves
             .values()
             .flatten()
-            .filter(|p| p.length() <= SPHERE_CURVE_REACH)
+            .filter(|p| p.length() <= curve_reach)
             .for_each(|p| grow(&mut lo, &mut hi, *p));
+    }
+    if bent {
+        // Segments, circles and polygons have an extent; lines and rays have none.
+        curves
+            .iter()
+            .filter(|(id, _)| {
+                construction.get(**id).is_some_and(|o| {
+                    o.kind.is_circle()
+                        || matches!(
+                            o.kind,
+                            ObjectKind::Segment { .. } | ObjectKind::Polygon { .. }
+                        )
+                })
+            })
+            .flat_map(|(_, run)| run)
+            .filter(|p| p.length() <= frame_reach)
+            .for_each(|p| grow(&mut lo, &mut hi, *p));
+        if let Some(rim) = &rim {
+            // The rim is in the picture unless it is far larger than the figure.
+            let extent = if lo.is_finite() && hi.is_finite() {
+                lo.length().max(hi.length())
+            } else {
+                0.0
+            };
+            if rim.radius <= (extent * 1.5).max(3.0) {
+                grow(&mut lo, &mut hi, Vec2::new(-rim.radius, -rim.radius));
+                grow(&mut lo, &mut hi, Vec2::new(rim.radius, rim.radius));
+            }
+        }
     }
     if !lo.is_finite() || !hi.is_finite() {
         lo = Vec2::new(-5.0, -4.0);
         hi = Vec2::new(5.0, 4.0);
     }
-    let least = if rim.is_some() { 0.12 } else { 1.0 };
+    let least = match &rim {
+        Some(_) if bent => 0.3,
+        Some(_) => 0.12,
+        None => 1.0,
+    };
     let pad = Vec2::new(
         ((hi.x - lo.x) * 0.06).max(least),
         ((hi.y - lo.y) * 0.06).max(least),
@@ -144,6 +210,17 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
         paths: Vec::new(),
         texts: Vec::new(),
     };
+    if half_plane {
+        scene.lines.push(SceneLine {
+            ends: [Vec2::new(min.x, 0.0), Vec2::new(max.x, 0.0)],
+            style: Style {
+                width: Some(1.6),
+                opacity: Some(0.6),
+                ..Style::default()
+            },
+        });
+    }
+    let ideal_ids = construction.ideal_points();
     for object in construction.objects.iter().filter(|o| !o.hidden) {
         let style = || object.style.clone().unwrap_or_default();
         if object.kind.is_point() {
@@ -159,9 +236,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             let (position, ideal) = if at_infinity(position) {
                 (on_frame(position, min, max), true)
             } else {
-                let on_rim = (disk || family == GeometryFamily::Hyperbolic)
-                    && position.length() > 1.0 - 1e-9;
-                (position, on_rim)
+                (position, ideal_ids.contains(&object.id))
             };
             let mut places = vec![position];
             // Opposite rim points of the projective disk are one point, so it is drawn at both.
@@ -180,12 +255,41 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             if run.len() < 2 {
                 continue;
             }
+            let filled = matches!(
+                object.kind,
+                ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
+            );
+            // Where the model shows only part of a curve, gaps stand between its runs; a filled outline is
+            // closed across them.
+            let runs: Vec<Vec<Vec2>> = if filled && family == GeometryFamily::Elliptic {
+                // The region and its sides are not the same outline: it is also closed along the rim.
+                let (rings, sides) = rings_and_sides(run);
+                let unstroked = Style {
+                    opacity: Some(0.0),
+                    ..style()
+                };
+                scene.paths.push(ScenePath {
+                    runs: rings,
+                    filled: true,
+                    style: unstroked,
+                });
+                scene.paths.push(ScenePath {
+                    runs: sides,
+                    filled: false,
+                    style: style(),
+                });
+                continue;
+            } else if filled {
+                vec![run.iter().copied().filter(|p| p.x.is_finite()).collect()]
+            } else {
+                run.split(|p| !p.x.is_finite())
+                    .filter(|r| r.len() >= 2)
+                    .map(<[Vec2]>::to_vec)
+                    .collect()
+            };
             scene.paths.push(ScenePath {
-                runs: vec![run.clone()],
-                filled: matches!(
-                    object.kind,
-                    ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
-                ),
+                runs,
+                filled,
                 style: style(),
             });
             if object.style.as_ref().is_some_and(|s| s.arrow)
@@ -225,6 +329,41 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
         }
     }
     scene
+}
+
+/// An elliptic region's outline as the closed rings to fill and the runs to stroke, which leave out what
+/// lies along the rim.
+fn rings_and_sides(run: &[Vec2]) -> (Vec<Vec<Vec2>>, Vec<Vec<Vec2>>) {
+    let rings = run
+        .split(|p| !p.x.is_finite() && p.y == RING)
+        .map(|ring| ring.iter().copied().filter(|p| p.x.is_finite()).collect())
+        .filter(|ring: &Vec<Vec2>| ring.len() >= 3)
+        .collect();
+    let mut sides = Vec::new();
+    let mut side: Vec<Vec2> = Vec::new();
+    let mut along_rim = false;
+    let mut last = None;
+    for p in run {
+        if p.x.is_finite() {
+            last = Some(*p);
+            if !along_rim {
+                side.push(*p);
+            }
+            continue;
+        }
+        if side.len() >= 2 {
+            sides.push(std::mem::take(&mut side));
+        }
+        side.clear();
+        along_rim = p.y == PEN_UP;
+        if p.y == PEN_DOWN {
+            side.extend(last);
+        }
+    }
+    if side.len() >= 2 {
+        sides.push(side);
+    }
+    (rings, sides)
 }
 
 /// Where a point at infinity is shown: on the edge of the picture, in its direction from the middle.
@@ -292,6 +431,46 @@ mod tests {
         );
         assert!(!tikz.contains("grid"));
         assert!(pdf.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn the_half_plane_export_has_an_axis_and_no_rim() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(0.1, 0.5)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.1)).unwrap();
+        c.add_line(a, b).unwrap();
+        let rim = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        c.set_model(crate::geometry::GeometryModel::UpperHalfPlane)
+            .unwrap();
+        let scene = build_scene(&c).unwrap();
+        assert!(scene.circles.is_empty());
+        assert_eq!(scene.lines.len(), 1, "the axis");
+        assert_eq!(scene.lines[0].ends[0].y, 0.0);
+        assert!(scene.min.y < 0.0 && scene.max.y < 20.0);
+        let at_infinity = scene
+            .points
+            .iter()
+            .find(|p| p.label == format!("P{}", rim.0));
+        assert!(at_infinity.is_some_and(|p| p.derived && p.position.y <= scene.max.y));
+        let (svg, tikz, pdf) = every_format(&c);
+        assert!(!svg.contains("NaN") && !tikz.contains("NaN") && pdf.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn the_gnomonic_export_leaves_out_the_far_hemisphere() {
+        let mut c = Construction::new_spherical();
+        let a = c.add_point(Vec2::new(0.2, 0.1)).unwrap();
+        let b = c.add_point(Vec2::new(-0.3, 0.4)).unwrap();
+        let far = c.add_point(Vec2::new(2.5, 0.5)).unwrap();
+        c.add_segment(a, far).unwrap();
+        c.add_polygon(&[a, b, far]).unwrap();
+        c.set_model(crate::geometry::GeometryModel::Gnomonic)
+            .unwrap();
+        let scene = build_scene(&c).unwrap();
+        assert!(scene.circles.is_empty());
+        assert_eq!(scene.points.len(), 2);
+        let (svg, tikz, pdf) = every_format(&c);
+        assert!(!svg.contains("NaN") && !tikz.contains("NaN") && pdf.starts_with(b"%PDF"));
     }
 
     #[test]
