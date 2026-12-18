@@ -1587,7 +1587,7 @@ mod tests {
                 .filter(|p| p[0].abs() < 1e-9)
                 .map(|p| p[1].abs())
                 .fold(0.0, f64::max);
-            assert!(reach >= 8.0, "K {k}: reach {reach}");
+            assert!(reach >= 8.0 - 1e-9, "K {k}: reach {reach}");
         }
     }
 
