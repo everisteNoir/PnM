@@ -502,6 +502,34 @@ impl History {
         })
     }
 
+    /// Chooses another signature of a Cayley–Klein plane. Consecutive changes (one drag of a slider) are one
+    /// undo step.
+    pub fn set_signature(
+        &mut self,
+        construction: &mut Construction,
+        k1: f64,
+        k2: f64,
+    ) -> Result<(), GeometryError> {
+        let mut after = construction.clone();
+        after.set_signature(k1, k2)?;
+        let continued =
+            matches!(self.undo.last(), Some(Operation::Bend { .. })) && self.gesture_open;
+        if continued {
+            if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
+                **last = after.clone();
+                self.redo.clear();
+            }
+        } else if after != *construction {
+            self.push(Operation::Bend {
+                before: Box::new(construction.clone()),
+                after: Box::new(after.clone()),
+            });
+            self.gesture_open = true;
+        }
+        *construction = after;
+        Ok(())
+    }
+
     /// Takes the flat plane to another metric or other sides, or back, as one step; a curved plane is
     /// flattened on the way. What has no meaning there leaves the document as it was and is reported, unless
     /// `remove` deletes it.

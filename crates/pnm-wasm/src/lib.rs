@@ -275,6 +275,7 @@ impl PnmEngine {
             "spherical" => Construction::new_spherical(),
             "elliptic" => Construction::new_elliptic(),
             "minkowski" => Construction::new_minkowski(),
+            "cayley_klein" => Construction::new_cayley_klein(0.0, 0.0).map_err(js_error)?,
             "torus" => Construction::new_glued(GeometryFamily::Torus).map_err(js_error)?,
             "mobius" => Construction::new_glued(GeometryFamily::Mobius).map_err(js_error)?,
             "klein_bottle" => {
@@ -331,6 +332,7 @@ impl PnmEngine {
             "torus" => GeometryFamily::Torus,
             "mobius" => GeometryFamily::Mobius,
             "klein_bottle" => GeometryFamily::KleinBottle,
+            "cayley_klein" => GeometryFamily::CayleyKlein,
             _ => return Err(JsValue::from_str("unknown plane")),
         };
         self.end_turn();
@@ -380,6 +382,52 @@ impl PnmEngine {
             self.solid_redo.clear();
         }
         serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
+    /// Chooses another of the nine Cayley–Klein planes, `k1` and `k2` in `[-1, 1]`; one drag (see
+    /// `begin_action`) is one undo step. Points keep their place in the chart.
+    pub fn set_signature(&mut self, k1: f64, k2: f64) -> Result<(), JsValue> {
+        self.end_turn();
+        self.history
+            .set_signature(&mut self.construction, k1, k2)
+            .map_err(js_error)
+    }
+
+    /// `[k1, k2]` of a Cayley–Klein document; empty for any other.
+    pub fn signature(&self) -> Vec<f64> {
+        self.construction
+            .signature()
+            .map_or_else(Vec::new, |s| vec![s.k1, s.k2])
+    }
+
+    /// The absolute of a Cayley–Klein plane as a polyline `[x0, y0, ...]`, NaN between two pieces; empty
+    /// when it has no real point in the chart.
+    pub fn ck_absolute(&self) -> Vec<f64> {
+        self.construction.ck_absolute()
+    }
+
+    /// The circle of a Cayley–Klein plane with centre `(cx, cy)` through `(x, y)` as a polyline `[x0, y0, ...]`,
+    /// NaN between two pieces; empty where there is none.
+    pub fn ck_circle_preview(&self, cx: f64, cy: f64, x: f64, y: f64) -> Vec<f64> {
+        self.construction
+            .ck_circle_preview(Vec2::new(cx, cy), Vec2::new(x, y))
+    }
+
+    /// The two light directions `[x0, y0, x1, y1]` at `(x, y)` in a Cayley–Klein spacetime; empty where
+    /// there are none.
+    pub fn ck_light(&self, x: f64, y: f64) -> Vec<f64> {
+        self.construction
+            .ck_light(Vec2::new(x, y))
+            .map_or_else(Vec::new, |[a, b]| vec![a.x, a.y, b.x, b.y])
+    }
+
+    /// The points of a Cayley–Klein document outside its absolute, where they have no metric.
+    pub fn ck_outside(&self) -> Vec<u32> {
+        self.construction
+            .ck_outside()
+            .into_iter()
+            .map(|id| id.0)
+            .collect()
     }
 
     /// The radius of the boundary (negative curvature) or of the equator (positive); `undefined` when flat

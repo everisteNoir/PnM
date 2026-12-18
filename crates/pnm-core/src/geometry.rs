@@ -35,6 +35,8 @@ pub enum GeometryFamily {
     Mobius,
     /// A rectangle glued like a torus one way and like a Möbius strip the other.
     KleinBottle,
+    /// One of the nine Cayley–Klein planes, chosen by its `signature` (see `ck`).
+    CayleyKlein,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -65,6 +67,17 @@ pub enum GeometryModel {
     /// seen by stereographic projection (see `pconstruct`). The same document as the affine chart, drawn
     /// differently.
     ProjectiveDisk,
+    /// A Cayley–Klein plane in its projective chart, where every line is straight.
+    CayleyKleinChart,
+}
+
+/// The two numbers of a Cayley–Klein plane: `k1`, the curvature of its distances, and `k2`, the kind of its
+/// angles (see `ck`). Both are in `[-1, 1]`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignatureConfig {
+    pub k1: f64,
+    pub k2: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -81,6 +94,9 @@ pub struct GeometryConfig {
     /// The length a curvature of 1 or -1 belongs to; a bent plane has one, along with its curvature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<f64>,
+    /// The signature of a Cayley–Klein plane; only that family has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<SignatureConfig>,
 }
 
 impl GeometryFamily {
@@ -92,7 +108,7 @@ impl GeometryFamily {
             }
             Self::Hyperbolic => Some(-1.0),
             Self::Spherical | Self::Elliptic => Some(1.0),
-            Self::Projective | Self::Curvature => None,
+            Self::Projective | Self::Curvature | Self::CayleyKlein => None,
         }
     }
 
@@ -114,6 +130,7 @@ impl GeometryFamily {
             Self::Torus => GeometryModel::FlatTorus,
             Self::Mobius => GeometryModel::MobiusStrip,
             Self::KleinBottle => GeometryModel::FlatKleinBottle,
+            Self::CayleyKlein => GeometryModel::CayleyKleinChart,
         }
     }
 }
@@ -125,6 +142,8 @@ impl GeometryConfig {
             model: family.default_model(),
             curvature: (family == GeometryFamily::Curvature).then_some(0.0),
             unit: None,
+            signature: (family == GeometryFamily::CayleyKlein)
+                .then_some(SignatureConfig { k1: 0.0, k2: 0.0 }),
         }
     }
 
@@ -157,7 +176,16 @@ impl GeometryConfig {
             }
             _ => false,
         };
-        if !curvature || !unit {
+        let signature = match (self.family, self.signature) {
+            (GeometryFamily::CayleyKlein, Some(s)) => {
+                crate::ck::Signature::new(s.k1, s.k2).is_some()
+                    && self.curvature.is_none()
+                    && self.unit.is_none()
+            }
+            (GeometryFamily::CayleyKlein, None) => false,
+            (_, signature) => signature.is_none(),
+        };
+        if !curvature || !unit || !signature {
             return Err(GeometryError::InvalidProject(
                 "this geometry cannot have this curvature".into(),
             ));
@@ -202,6 +230,7 @@ mod tests {
             GeometryFamily::Hyperbolic,
             GeometryFamily::Spherical,
             GeometryFamily::Projective,
+            GeometryFamily::CayleyKlein,
         ] {
             assert!(GeometryConfig::new(family).validate().is_ok());
         }
@@ -223,5 +252,20 @@ mod tests {
         assert!(disk(GeometryFamily::Projective).validate().is_ok());
         assert!(disk(GeometryFamily::Spherical).validate().is_err());
         assert!(disk(GeometryFamily::Euclidean).validate().is_err());
+    }
+
+    #[test]
+    fn only_a_cayley_klein_plane_has_a_signature_and_it_is_in_the_square() {
+        let mut ck = GeometryConfig::new(GeometryFamily::CayleyKlein);
+        assert!(ck.validate().is_ok());
+        ck.signature = Some(SignatureConfig { k1: 1.0, k2: -1.0 });
+        assert!(ck.validate().is_ok());
+        ck.signature = Some(SignatureConfig { k1: 1.5, k2: 0.0 });
+        assert!(ck.validate().is_err());
+        ck.signature = None;
+        assert!(ck.validate().is_err());
+        let mut flat = GeometryConfig::new(GeometryFamily::Euclidean);
+        flat.signature = Some(SignatureConfig { k1: 0.0, k2: 1.0 });
+        assert!(flat.validate().is_err());
     }
 }

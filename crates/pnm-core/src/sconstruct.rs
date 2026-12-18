@@ -878,6 +878,7 @@ impl Construction {
             || self.is_hyperbolic()
             || self.is_projective()
             || self.is_kappa()
+            || self.is_ck()
             || self.glue().is_some()
     }
 
@@ -1404,6 +1405,9 @@ impl Construction {
         if self.is_kappa() {
             return self.kappa_parameter_range(id);
         }
+        if self.is_ck() {
+            return self.ck_parameter_range(id);
+        }
         if !self.is_spherical() {
             return self.hyperbolic_parameter_range(id);
         }
@@ -1425,6 +1429,8 @@ impl Construction {
             self.elliptic_curve_defined(id)
         } else if self.is_kappa() {
             self.kappa_curve_defined(id)
+        } else if self.is_ck() {
+            self.ck_curve_defined(id)
         } else if self.is_spherical() {
             self.spherical_curve_defined(id)
         } else {
@@ -1441,6 +1447,8 @@ impl Construction {
             self.elliptic_object_defined(id)
         } else if self.is_kappa() {
             self.kappa_object_defined(id)
+        } else if self.is_ck() {
+            self.ck_object_defined(id)
         } else if self.is_spherical() {
             self.spherical_object_defined(id)
         } else {
@@ -1457,6 +1465,8 @@ impl Construction {
             self.elliptic_project(curve, near)
         } else if self.is_kappa() {
             self.kappa_project(curve, near)
+        } else if self.is_ck() {
+            self.ck_project(curve, near)
         } else if self.is_spherical() {
             self.spherical_project(curve, near)
         } else {

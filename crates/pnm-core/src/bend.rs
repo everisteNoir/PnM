@@ -151,6 +151,7 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
     matches!(
         family,
         GeometryFamily::Minkowski
+            | GeometryFamily::CayleyKlein
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle
@@ -300,6 +301,7 @@ impl Construction {
             model,
             curvature: Some(k),
             unit: Some(unit),
+            signature: None,
         }
     }
 
@@ -532,6 +534,12 @@ impl Construction {
                 "only the flat plane takes another metric or other sides".into(),
             ));
         }
+        // A Cayley–Klein plane is the flat plane in its chart only where its distances are flat.
+        if self.signature().is_some_and(|s| s.k1 != 0.0) && target != self.geometry.family {
+            return Err(GeometryError::InvalidProject(
+                "flatten the Cayley–Klein plane (K = 0) before leaving it".into(),
+            ));
+        }
         let mut source = self.clone();
         if self.bend_curvature() != 0.0 && !is_flat_variant(self.geometry.family) {
             if remove {
@@ -569,6 +577,15 @@ impl Construction {
         }
         let mut out = source.clone();
         out.geometry = GeometryConfig::new(target);
+        if target == GeometryFamily::CayleyKlein {
+            // The flat plane it comes from: spacetime, or the Euclidean plane.
+            let k2 = if source.geometry.family == GeometryFamily::Minkowski {
+                -1.0
+            } else {
+                1.0
+            };
+            out.set_signature(0.0, k2)?;
+        }
         out.rematch(&source, |p| p);
         out.validate()?;
         Ok(Ok(out))

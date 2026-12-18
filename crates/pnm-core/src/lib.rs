@@ -4,6 +4,7 @@
 
 mod bend;
 pub mod ck;
+mod ckconstruct;
 pub mod conic;
 pub mod constraints;
 mod drawn;
@@ -1856,6 +1857,9 @@ impl Construction {
         if self.is_projective() {
             return self.projective_conics();
         }
+        if self.is_ck() {
+            return BTreeMap::new();
+        }
         if self.is_minkowski() {
             return self.minkowski_conics().into_iter().collect();
         }
@@ -2134,6 +2138,7 @@ impl Construction {
             || self.is_spherical()
             || self.is_elliptic()
             || self.is_kappa()
+            || self.is_ck()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -2546,6 +2551,20 @@ impl Construction {
             }
             return self.push_intersection(first, second, index);
         }
+        if self.is_ck() {
+            // Two lines meet once, a line and a circle twice, two circles up to four times.
+            let circles = [first, second]
+                .iter()
+                .filter(|id| self.get(**id).is_some_and(|o| o.kind.is_circle()))
+                .count();
+            if index >= [1, 2, 4][circles] {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second || !self.ck_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
         if self.is_kappa() {
             // Two lines or circles share at most two points.
             if index > 1 {
@@ -2868,7 +2887,12 @@ impl Construction {
     /// Centre and radius of every circle that is currently defined.
     pub fn circle_geometries(&self) -> BTreeMap<ObjectId, (Vec2, f64)> {
         let mink = self.is_minkowski();
-        if self.is_projective() || self.is_elliptic() || self.is_kappa() || self.glue().is_some() {
+        if self.is_projective()
+            || self.is_elliptic()
+            || self.is_kappa()
+            || self.is_ck()
+            || self.glue().is_some()
+        {
             return BTreeMap::new();
         }
         if self.is_spherical() {
@@ -2910,6 +2934,9 @@ impl Construction {
         }
         if self.is_kappa() {
             return self.kappa_positions();
+        }
+        if self.is_ck() {
+            return self.ck_positions();
         }
         if self.is_spherical() {
             return self.spherical_positions();
@@ -3116,6 +3143,7 @@ impl Construction {
             geometry::GeometryFamily::Elliptic => self.validate_elliptic()?,
             geometry::GeometryFamily::Curvature => self.validate_kappa()?,
             geometry::GeometryFamily::Minkowski => self.validate_minkowski()?,
+            geometry::GeometryFamily::CayleyKlein => self.validate_ck()?,
             geometry::GeometryFamily::Torus
             | geometry::GeometryFamily::Mobius
             | geometry::GeometryFamily::KleinBottle => self.validate_glued()?,

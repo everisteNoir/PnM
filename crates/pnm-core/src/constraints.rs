@@ -177,6 +177,7 @@ impl Constraint {
             GeometryFamily::Projective
             | GeometryFamily::Curvature
             | GeometryFamily::Minkowski
+            | GeometryFamily::CayleyKlein
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle => false,

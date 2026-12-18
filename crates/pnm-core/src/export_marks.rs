@@ -68,6 +68,7 @@ fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
         | GeometryFamily::KleinBottle => construction.view_angles(construction.view_map()),
         GeometryFamily::Projective => Vec::new(),
         GeometryFamily::Minkowski => construction.minkowski_angles(),
+        GeometryFamily::CayleyKlein => construction.ck_angles(),
         GeometryFamily::Euclidean => {
             let positions = construction.positions();
             let straights = construction.straight_geometries();
@@ -157,7 +158,9 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             position: at(first + sweep / 2.0, ANGLE_LABEL_PX * unit),
             rotation: 0.0,
             // Spacetime measures an angle as a rapidity, which is not an angle of the paper.
-            text: if construction.geometry.family == GeometryFamily::Minkowski {
+            text: if construction.geometry.family == GeometryFamily::Minkowski
+                || construction.ck_spacetime()
+            {
                 format!("φ = {}", number(size))
             } else {
                 format!("{:.1}°", size.to_degrees())
@@ -192,8 +195,9 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         };
         let value = measured.value.unwrap_or(f64::NAN);
         // In spacetime a length is written by its kind: a proper distance, a proper time, or none.
-        let spacetime =
-            construction.geometry.family == GeometryFamily::Minkowski && quantity != Quantity::Area;
+        let spacetime = (construction.geometry.family == GeometryFamily::Minkowski
+            || construction.ck_spacetime())
+            && quantity != Quantity::Area;
         // A number at infinity, or where the model shows nothing (NaN), is not written.
         if !measured.anchor.x.is_finite()
             || measured.anchor.x.abs().max(measured.anchor.y.abs()) > FAR
