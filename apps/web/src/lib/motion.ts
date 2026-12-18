@@ -30,3 +30,12 @@ export function unfold(node: Element, { duration = 320, gap = 0 }: { duration?: 
     css: (t: number, u: number) => `width:${t * width}px;margin-right:${-u * gap}px;min-width:0;opacity:${t};scale:${.5 + .5 * t};${t < 1 ? 'overflow:clip;' : ''}`,
   };
 }
+
+/** Grows out of the foot of the element, or shrinks back into it: the curvature panel and the pill it folds into. */
+export function grow(node: Element, { duration = 260, from = 0.4 }: { duration?: number; from?: number } = {}) {
+  return {
+    duration,
+    easing: cubicOut,
+    css: (t: number) => `opacity:${t};scale:${from + (1 - from) * t};transform-origin:50% 100%;`,
+  };
+}

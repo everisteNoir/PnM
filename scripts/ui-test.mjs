@@ -473,10 +473,13 @@ const TESTS = [
   }],
   ['builds a circle, a light cone and a boost in spacetime', async (page) => {
     await start(page);
-    await page.press('button[aria-label="Metric"]');
-    // What is still to come is listed and cannot be chosen.
-    expect(await page.evaluate(`[...document.querySelectorAll('.plane-menu button:disabled')].map((b) => b.textContent).join()`).then((text) => text.includes('Taxicab') && text.includes('Chebyshev') && text.includes('Galilean')), 'the metrics to come are not listed');
-    await page.press('.plane-menu button', 'Minkowski');
+    await page.press('button[aria-label="Geometry"]');
+    // The nine Cayley–Klein planes can be chosen; the normed planes still to come are listed and cannot be.
+    expect(await page.evaluate(`[...document.querySelectorAll('.plane-menu button:disabled')].map((b) => b.textContent).join()`).then((text) => text.includes('Taxicab') && text.includes('Chebyshev') && !text.includes('Galilean')), 'the normed planes to come are not listed');
+    expect(await page.evaluate(`document.querySelectorAll('.ck-grid [role="radio"]').length`) === 9, 'the table does not have nine planes');
+    await page.press('.ck-cell[aria-label^="Minkowski"]');
+    // Through the Galilean plane: Time slides to −1 and the document becomes Minkowski spacetime again.
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'minkowski'`, 'the plane to reach Minkowski');
     await bent(page);
     const palette = async (name) => {
       await page.key('k', 'ctrl');
@@ -499,6 +502,29 @@ const TESTS = [
     await page.untilDraft((list) => kinds(list).endsWith('boost'), 'the boosted event');
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => kinds(list).endsWith('null_line,null_line'), 'the boost to be undone');
+  }],
+  ['goes to the Galilean plane from the table, folds the panel and comes back with undo', async (page) => {
+    await start(page);
+    await page.key('y');
+    await page.click(560, 330);
+    await page.click(720, 300);
+    await page.click(660, 440);
+    await page.click(560, 330);
+    await page.untilDraft((list) => kinds(list).endsWith('polygon'), 'a triangle');
+    const before = JSON.stringify((await page.objects()).map((o) => o.kind));
+    await page.key('Escape');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Galilean"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'the Galilean plane');
+    expect(JSON.stringify((await page.objects()).map((o) => o.kind)) === before, 'the triangle did not come along');
+    await page.until(`!!document.querySelector('.time-row')`, 'the Time slider');
+    await page.key('K', 'shift');
+    await page.until(`!!document.querySelector('.bend-pill') && !document.querySelector('.bend-panel')`, 'the panel to fold');
+    expect(await page.evaluate(`document.querySelector('.bend-pill').textContent.includes('Galilean')`), 'the pill does not name the plane');
+    await page.key('K', 'shift');
+    await page.until(`!!document.querySelector('.bend-panel')`, 'the panel to open');
+    await page.key('z', 'ctrl');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 1`, 'undo to bring Time back');
   }],
   ['carries a point over the side of a torus and back with undo', async (page) => {
     await start(page);

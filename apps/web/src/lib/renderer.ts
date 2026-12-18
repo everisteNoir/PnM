@@ -85,7 +85,22 @@ export function setHyperbolicAngles(angles: Map<number, AngleShape>): void { hyp
 
 /** Set for a document of spacetime: its angles as the engine reads them, each with its rapidity. */
 let spacetime: Map<number, AngleShape> | null = null;
-export function setSpacetime(angles: Map<number, AngleShape> | null): void { spacetime = angles; }
+/** How steeply light runs through the origin: 1 in Minkowski spacetime, flatter as time becomes absolute. */
+let lightSlope = 1;
+export function setSpacetime(angles: Map<number, AngleShape> | null, slope = 1): void { spacetime = angles; lightSlope = slope; }
+
+/** The absolute of a Cayley–Klein plane, `[x0, y0, ...]` with NaN between pieces, when it is shown. */
+let absolute: ArrayLike<number> | null = null;
+let absoluteAlpha = 1;
+export function setAbsolute(curve: ArrayLike<number> | null, alpha = 1): void { absolute = curve; absoluteAlpha = alpha; }
+
+/** The light cone at a chosen event: its two light directions, and since when it comes in (`show`) or goes. */
+export interface LightCone { x: number; y: number; light: ArrayLike<number>; t0: number; show: boolean }
+let cone: LightCone | null = null;
+export const CONE_IN_MS = 260, CONE_OUT_MS = 170;
+export function setLightCone(next: LightCone | null): void { cone = next; }
+/** Whether the light cone is still fading in or out at `now`. */
+export const coneMoving = (now: number): boolean => !!cone && now - cone.t0 < (cone.show ? CONE_IN_MS : CONE_OUT_MS);
 /** Reads the engine's flat `[id, x, y, first, sweep, size, ...]` angle list. */
 export function readHyperbolicAngles(flat: ArrayLike<number>): Map<number, AngleShape> {
   const map = new Map<number, AngleShape>();
@@ -606,12 +621,14 @@ export function drawConstruction(
     // Light through the origin, stretching out with the axes, and the names of the two directions.
     if (axesP > 0.002) {
       const reach = (Math.abs(view.x) + Math.abs(view.y) + width + height) * axesP;
+      // Light runs at `lightSlope`: as time becomes absolute it lies down flat.
+      const rise = reach * Math.min(1, lightSlope), run = reach * Math.min(1, 1 / Math.max(lightSlope, 1e-9));
       context.beginPath();
       context.setLineDash([3, 7]);
-      context.moveTo(cx - reach, cy + reach);
-      context.lineTo(cx + reach, cy - reach);
-      context.moveTo(cx - reach, cy - reach);
-      context.lineTo(cx + reach, cy + reach);
+      context.moveTo(cx - run, cy + rise);
+      context.lineTo(cx + run, cy - rise);
+      context.moveTo(cx - run, cy - rise);
+      context.lineTo(cx + run, cy + rise);
       context.lineWidth = 1.2;
       context.strokeStyle = `rgba(255,209,128,${.34 * Math.min(1, axesP * 1.6)})`;
       context.stroke();
@@ -624,6 +641,65 @@ export function drawConstruction(
       // At the foot of the axis: the top belongs to the dock and the status line.
       context.fillText('t', Math.max(14, Math.min(width - 14, cx + 12)), height - 20);
     }
+  }
+
+  if (cone) {
+    // The light cone of the chosen event: what can be reached in time faintly warm, the rest faintly cool.
+    const age = extras.now - cone.t0;
+    const t = Math.min(1, Math.max(0, age / (cone.show ? CONE_IN_MS : CONE_OUT_MS)));
+    const strength = cone.show ? t * t * (3 - 2 * t) : 1 - t * t * (3 - 2 * t);
+    if (strength > 0.002 && cone.light.length === 4) {
+      const at = { x: cx + cone.x * scale, y: cy - cone.y * scale };
+      const reach = width + height + Math.abs(view.x) + Math.abs(view.y);
+      const arm = (dx: number, dy: number) => {
+        const length = Math.hypot(dx, dy) || 1;
+        return { x: at.x + dx / length * reach, y: at.y - dy / length * reach };
+      };
+      // The engine orders the two light directions so that the wedge between them is the time-like one.
+      const [ax, ay, bx, by] = [cone.light[0], cone.light[1], cone.light[2], cone.light[3]];
+      const wedges: [number, number, number, number, boolean][] = [
+        [ax, ay, bx, by, true], [-ax, -ay, -bx, -by, true], [bx, by, -ax, -ay, false], [-bx, -by, ax, ay, false],
+      ];
+      for (const [ux, uy, vx, vy, timeLike] of wedges) {
+        const p = arm(ux, uy), q = arm(vx, vy);
+        context.beginPath();
+        context.moveTo(at.x, at.y);
+        context.lineTo(p.x, p.y);
+        context.lineTo(q.x, q.y);
+        context.closePath();
+        context.fillStyle = timeLike ? `rgba(255,209,128,${.055 * strength})` : `rgba(140,180,255,${.035 * strength})`;
+        context.fill();
+      }
+      context.beginPath();
+      context.setLineDash([4, 6]);
+      for (const [dx, dy] of [[ax, ay], [bx, by]]) {
+        const p = arm(dx, dy), q = arm(-dx, -dy);
+        context.moveTo(p.x, p.y);
+        context.lineTo(q.x, q.y);
+      }
+      context.lineWidth = 1.1;
+      context.strokeStyle = `rgba(255,209,128,${.5 * strength})`;
+      context.stroke();
+      context.setLineDash([]);
+    }
+  }
+
+  if (absolute && absolute.length >= 4) {
+    // The absolute of a Cayley–Klein plane: thin, and broken where the engine puts a NaN between its pieces.
+    context.beginPath();
+    let pen = false;
+    for (let i = 0; i + 1 < absolute.length; i += 2) {
+      const x = absolute[i], y = absolute[i + 1];
+      if (!Number.isFinite(x) || !Number.isFinite(y)) { pen = false; continue; }
+      const px = cx + x * scale, py = cy - y * scale;
+      if (pen) context.lineTo(px, py); else context.moveTo(px, py);
+      pen = true;
+    }
+    context.setLineDash([6, 5]);
+    context.lineWidth = 1.1;
+    context.strokeStyle = `rgba(217,164,65,${.62 * absoluteAlpha})`;
+    context.stroke();
+    context.setLineDash([]);
   }
 
   if (bent && bent.rim !== 0) {

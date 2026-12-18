@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { glide, unfold } from './lib/motion';
+  import { glide, grow, unfold } from './lib/motion';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { fixedPoints, toneOf } from './lib/palette';
@@ -14,11 +14,11 @@
   import KnowledgeGuide from './KnowledgeGuide.svelte';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { MENU, BENDING, METRICS, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { MENU, BENDING, NORMED, CK_CELLS, CK_ROWS, cellOf, type CkCell, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setGlued, setModelView, readHyperbolicCurves, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -202,7 +202,9 @@
   let onSurface = false;
   $: geometry = geometryOf(family);
   /** The curvature K of the document: stored with it when it has one, else the family's own value. */
-  $: documentK = snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
+  $: documentK = family === 'cayley_klein' ? snapshot.geometry?.signature?.k1 ?? 0 : snapshot.geometry?.curvature ?? (geometry.curvature.kind === 'none' ? 0 : geometry.curvature.k);
+  /** The kind of angle, the second number of a Cayley–Klein plane: +1 a turn, 0 a Galilean shear, −1 a boost. */
+  $: documentT = timeOf(family, snapshot.geometry?.signature?.k2);
   $: curvatureText = curvatureLabel(geometry, documentK);
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
@@ -319,6 +321,8 @@
           if (landing) { gridP = 0; axesP = 0; } // they spread out from the origin once it is entered
           gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
           objectSnap = window.localStorage.getItem('pnm-object-snap') !== 'false';
+          bendOpen = window.localStorage.getItem('pnm-bend-open') !== 'false';
+          showAbsolute = window.localStorage.getItem('pnm-show-absolute') === 'true';
           const draft = await readDraft();
           if (!active) return;
           if (draft) { engine.load_json(draft); status = 'Restored your latest local draft'; }
@@ -373,6 +377,8 @@
         if (item && !event.shiftKey && IN_3D.has(item.id) && item.id !== 'function') { event.preventDefault(); setTool(item.id as Tool); }
         return;
       }
+      if (key === 'escape' && planeOpen) { planeOpen = null; geometryButton?.focus(); return; }
+      if (key === 'escape' && bendOpen && target?.closest('.bend-panel')) { toggleBend(); return; }
       if (key === 'escape') {
         openGroup = null; menuOpen = false; keysOpen = false;
         if (anchorId !== null || picked.length) { resetPicks(); cursorWorld = null; status = 'Cancelled'; redraw(); }
@@ -380,6 +386,7 @@
         else { selectedId = null; marqueeIds = []; redraw(); }
       } else if (event.shiftKey && key === 'g') toggleGrid();
       else if (event.shiftKey && key === 'a') toggleAxes();
+      else if (event.shiftKey && key === 'k') { if (bendable) toggleBend(); }
       else if (key === 'v') setTool('select');
       else if (key === 'p') setTool('point');
       else if (key === 'l') setTool('line');
@@ -483,7 +490,8 @@
       family = snapshot.geometry?.family ?? 'euclidean';
       bendable = isPlane(family);
       const rule = geometryOf(family).curvature;
-      documentK = snapshot.geometry?.curvature ?? (rule.kind === 'none' ? 0 : rule.k);
+      documentK = family === 'cayley_klein' ? snapshot.geometry?.signature?.k1 ?? 0 : snapshot.geometry?.curvature ?? (rule.kind === 'none' ? 0 : rule.k);
+      documentT = timeOf(family, snapshot.geometry?.signature?.k2);
       if (family === 'spherical' || family === 'elliptic') elliptic = family === 'elliptic';
       // Any edit settles what was said about a bend that could not go all the way.
       if (!bending) clearBlocked();
@@ -963,7 +971,7 @@
   /** What stopped the last change short, and what was asked for: a curvature, or another flat plane. */
   let blocked: { k: number; elliptic: boolean; plane: PlaneId | null; names: string; ids: number[] } | null = null;
   /** Which of the two lists of flat planes is open. */
-  let planeOpen: 'metric' | 'shape' | null = null;
+  let planeOpen: 'geometry' | 'shape' | null = null;
   /** The camera of the flat plane, and the one it was moved to so that a bent one could be seen whole. */
   let flatView: { was: CanvasView; framed: CanvasView } | null = null;
   let afterimage: HTMLCanvasElement | null = null;
@@ -1017,6 +1025,8 @@
   /** Bends to curvature `k`, stopping short of what has no meaning there, or deleting it when `remove`. */
   function bend(k: number, asElliptic = elliptic, remove = false): void {
     if (!engine || !bendable) return;
+    // A Cayley–Klein plane bends by its first number; its points keep their place in the chart.
+    if (family === 'cayley_klein') { steer(k, documentT); return; }
     const before = family, objects = snapshot.objects, shown = positions;
     settleModel();
     resetPicks();
@@ -1167,10 +1177,256 @@
     bend(documentK, family !== 'elliptic');
   }
 
+  // --- The Cayley–Klein table, the time slider and the folded panel ---
+  /** Whether the curvature panel is open or folded into its pill; remembered between visits. */
+  let bendOpen = true;
+  /** The panel opened by itself to show what stands in the way, and folds again once that is settled. */
+  let bendAutoOpened = false;
+  let bendPill: HTMLButtonElement | null = null;
+  let geometryButton: HTMLButtonElement | null = null;
+  /** Whether the absolute of a Cayley–Klein plane is drawn, and how far it has faded in. */
+  let showAbsolute = false;
+  let absoluteP = 0;
+  let absoluteCache: { key: string; run: Float64Array } | null = null;
+  let timeFrame = 0;
+  /** The kind of angle the plane is on its way to, while it is; `timeNamed` when the slider travels with it. */
+  let timeGoal: number | null = null;
+  let timeNamed = false;
+  /** A cell of the table that a switch on the way to it could not reach yet. */
+  let pendingCell: CkCell | null = null;
+  let cellBusy = false;
+  let enteringCk = false;
+  let lightCone: LightCone | null = null;
+  /** Nearly Newtonian is Newtonian. */
+  const snapT = (t: number) => (Math.abs(t) <= .04 ? 0 : t);
+  function timeOf(of: string, k2: number | undefined): number {
+    return of === 'cayley_klein' ? k2 ?? 1 : of === 'minkowski' ? -1 : 1;
+  }
+  /** The cell of the table the document is in; none for a glued surface. */
+  function currentCell(of: string, k: number, t: number): CkCell | null {
+    if (of === 'cayley_klein') return cellOf(k, t);
+    if (of === 'minkowski') return cellOf(0, -1);
+    return bends(of) ? cellOf(k, 1) : null;
+  }
+  function planeName(of: string, k: number, t: number): string {
+    if (of === 'cayley_klein') return cellOf(k, t).name;
+    if (of === 'elliptic') return 'Elliptic';
+    if (of === 'spherical') return 'Spherical';
+    if (bends(of) || of === 'minkowski') return currentCell(of, k, t)!.name;
+    return geometryOf(of).name;
+  }
+  $: nowCell = currentCell(family, documentK, documentT);
+  $: nowName = planeName(family, documentK, documentT);
+  $: if (blocked && !bendOpen) { bendOpen = true; bendAutoOpened = true; }
+  $: if (!blocked && bendAutoOpened) { bendAutoOpened = false; bendOpen = false; }
+
+  function toggleBend(): void {
+    const wasOpen = bendOpen;
+    bendOpen = !bendOpen;
+    bendAutoOpened = false;
+    if (!bendOpen) planeOpen = null;
+    try { window.localStorage.setItem('pnm-bend-open', String(bendOpen)); } catch { /* Storage may be unavailable. */ }
+    // Focus stays with the control that stands where the other one was.
+    void tick().then(() => (wasOpen ? bendPill : document.querySelector<HTMLElement>('.bend-fold'))?.focus());
+  }
+
+  function toggleAbsolute(): void {
+    showAbsolute = !showAbsolute;
+    try { window.localStorage.setItem('pnm-show-absolute', String(showAbsolute)); } catch { /* Storage may be unavailable. */ }
+    kick();
+  }
+
+  /** The absolute of the plane as it is now: drawn thin, following both sliders. */
+  function absoluteRun(): Float64Array | null {
+    if (!engine || family !== 'cayley_klein' || absoluteP <= 0) return null;
+    const key = `${documentK} ${documentT}`;
+    if (absoluteCache?.key !== key) absoluteCache = { key, run: engine.ck_absolute() };
+    return absoluteCache.run;
+  }
+
+  /** The light cone of the chosen event in a spacetime: it comes in when a point is chosen and goes when none is. */
+  function followCone(): void {
+    const at = engine && family === 'cayley_klein' && documentT < 0 && selectedId !== null ? positions.get(selectedId) : undefined;
+    const now = performance.now();
+    const light = at ? engine!.ck_light(at.x, at.y) : null;
+    if (at && light && light.length === 4) {
+      lightCone = lightCone?.show ? { ...lightCone, x: at.x, y: at.y, light } : { x: at.x, y: at.y, light, t0: now, show: true };
+      if (now - lightCone.t0 < 300) kick();
+    } else if (lightCone?.show) {
+      lightCone = { ...lightCone, show: false, t0: now };
+      kick();
+    } else if (lightCone && !coneMoving(now)) lightCone = null;
+    setLightCone(lightCone);
+  }
+
+  /** Moves a Cayley–Klein plane to the signature `(k1, k2)`; what changes is named once a cell is left. */
+  function steer(k1: number, k2: number): void {
+    if (!engine || family !== 'cayley_klein') return;
+    const was = cellOf(documentK, documentT), objects = snapshot.objects, shown = positions;
+    try {
+      engine.set_signature(snapK(k1), snapT(k2));
+      refresh();
+      animatePresence(objects, shown);
+      const now = cellOf(documentK, documentT);
+      if (now !== was) status = `${now.name} (${now.tag}) — ${now.says}`;
+      if (!toolAvailable(family, tool)) setTool('select');
+      redraw();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  function stopTime(): void {
+    if (timeFrame) cancelAnimationFrame(timeFrame);
+    timeFrame = 0;
+    timeGoal = null;
+    timeNamed = false;
+  }
+
+  /** One drag, or one run of key presses, of the time slider is one undo step. */
+  function beginTime(): void {
+    stopTime();
+    engine?.begin_action();
+  }
+
+  /** Waits for a bend under way to end. */
+  const settled = () => new Promise<void>((done) => { const wait = () => (bendFrame ? requestAnimationFrame(wait) : done()); requestAnimationFrame(wait); });
+
+  /** Takes the plane into the Cayley–Klein geometry, through the flat plane; false when something stood in the way. */
+  async function enterCk(): Promise<boolean> {
+    if (family === 'cayley_klein') return true;
+    if (enteringCk) return false;
+    enteringCk = true;
+    try {
+      if (bends(family) && documentK !== 0) {
+        bendTo(0);
+        await settled();
+        if (blocked || documentK !== 0) return false;
+      }
+      switchPlane('cayley_klein');
+      return family === 'cayley_klein';
+    } finally {
+      enteringCk = false;
+    }
+  }
+
+  /** The plane follows the time slider smoothly, however far it is asked to go at once. */
+  async function easeTime(goal: number): Promise<void> {
+    timeGoal = goal;
+    timeNamed = false;
+    if (timeFrame || enteringCk) return;
+    if (family !== 'cayley_klein') {
+      if (!(await enterCk())) { stopTime(); return; }
+      engine?.begin_action();
+    }
+    let at = documentT, last = performance.now();
+    const step = (now: number): void => {
+      if (timeGoal === null) return;
+      at += (timeGoal - at) * (1 - Math.exp(-Math.max(0, Math.min(48, now - last)) / 80));
+      last = now;
+      if (Math.abs(timeGoal - at) < .006) at = timeGoal;
+      const target = timeGoal;
+      steer(documentK, at);
+      if (family !== 'cayley_klein' || at === target) { stopTime(); return; }
+      timeFrame = requestAnimationFrame(step);
+    };
+    timeFrame = requestAnimationFrame(step);
+  }
+
+  /** Both numbers travel together to `(k1, k2)`, the sliders with them; one undo step. */
+  function glideSignature(k1: number, k2: number, ms = 900): Promise<void> {
+    return new Promise((done) => {
+      stopTime();
+      stopBend();
+      if (!engine || family !== 'cayley_klein' || (documentK === k1 && documentT === k2)) { done(); return; }
+      engine.begin_action();
+      const [fromK, fromT] = [documentK, documentT], started = performance.now();
+      timeGoal = k2;
+      timeNamed = true;
+      const step = (now: number): void => {
+        const t = Math.max(0, Math.min(1, (now - started) / ms)), e = eased(t);
+        steer(fromK + (k1 - fromK) * e, fromT + (k2 - fromT) * e);
+        if (family !== 'cayley_klein' || t >= 1) { stopTime(); done(); return; }
+        timeFrame = requestAnimationFrame(step);
+      };
+      timeFrame = requestAnimationFrame(step);
+    });
+  }
+
+  /** The time slider's named stops. */
+  async function timeTo(target: number): Promise<void> {
+    if (!(await enterCk())) return;
+    await glideSignature(documentK, target);
+  }
+
+  /** Goes to a cell of the table: K and time slide there together, and through the flat plane between two
+   * geometries, so that nothing changes at once. The cells that were geometries before keep being those. */
+  async function pickCell(cell: CkCell): Promise<void> {
+    if (!engine || cellBusy) return;
+    cellBusy = true;
+    pendingCell = cell;
+    try {
+      if (cell.plane === 'hyperbolic' || cell.plane === 'euclidean' || cell.plane === 'spherical') {
+        if (family === 'cayley_klein') {
+          await glideSignature(0, 1);
+          if (family !== 'cayley_klein' || documentK !== 0) return;
+          switchPlane('euclidean');
+        } else if (!bends(family)) switchPlane('euclidean');
+        if (blocked || !bends(family)) return;
+        if (cell.k1 !== documentK) { bendTo(cell.k1); await settled(); }
+        return;
+      }
+      if (!(await enterCk()) || blocked) return;
+      await glideSignature(cell.k1, cell.k2);
+      if (cell.plane === 'minkowski' && family === 'cayley_klein' && documentK === 0 && documentT === -1) switchPlane('minkowski');
+    } finally {
+      cellBusy = false;
+      if (!blocked) pendingCell = null;
+    }
+  }
+
+  /** Arrow keys walk the table; Enter or Space chooses. */
+  function tableKeys(event: KeyboardEvent): void {
+    const moves: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 };
+    if (!(event.key in moves)) return;
+    const cells = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('.ck-cell')];
+    const at = cells.indexOf(document.activeElement as HTMLButtonElement);
+    const next = cells[(at + moves[event.key] + cells.length) % cells.length];
+    event.preventDefault();
+    for (const c of cells) c.tabIndex = c === next ? 0 : -1;
+    next?.focus();
+  }
+
+  /** A small picture of a cell's absolute, in a 24 × 24 box round the origin (y downwards). */
+  function absoluteIcon(cell: CkCell): string {
+    const hyperbola = (up: boolean) => {
+      const pts = Array.from({ length: 13 }, (_, i) => { const t = -1.4 + i * (2.8 / 12); return [Math.sinh(t) * 4.2, Math.cosh(t) * 4.2]; });
+      const branch = (sign: number) => pts.map(([a, b], i) => `${i ? 'L' : 'M'}${(up ? a : sign * b).toFixed(2)} ${(up ? sign * b : a).toFixed(2)}`).join('');
+      return `<path d="${branch(1)}${branch(-1)}" />`;
+    };
+    const rim = '<rect x="-10" y="-10" width="20" height="20" rx="3" stroke-dasharray="2 2.4" opacity=".55" />';
+    if (cell.k1 === 0) {
+      if (cell.k2 === 1) return `${rim}<circle cx="-10" cy="0" r="1.4" /><circle cx="10" cy="0" r="1.4" />`;
+      if (cell.k2 === 0) return `${rim}<circle cx="10" cy="0" r="1.8" fill="currentColor" />`;
+      return `${rim}<path d="M-7 -7 7 7M-7 7 7 -7" stroke-dasharray="2 2" />`;
+    }
+    if (cell.k2 === 1) return `<circle r="8.5" ${cell.k1 > 0 ? 'stroke-dasharray="1.6 2.2"' : ''} />`;
+    if (cell.k2 === 0) return `<path d="M-10 -6H10M-10 6H10" ${cell.k1 > 0 ? 'stroke-dasharray="1.6 2.2"' : ''} />`;
+    // 1 + k1 (k2 x² + y²) = 0 with k2 = −1: across (K > 0) or along the time axis (K < 0).
+    return hyperbola(cell.k1 < 0);
+  }
+
   function removeBlockers(): void {
     if (!blocked) return;
     const { k, elliptic: asElliptic, plane } = blocked;
-    if (plane) { switchPlane(plane, true); return; }
+    if (plane) {
+      switchPlane(plane, true);
+      // The table asked for a cell beyond this plane: on the way there again.
+      const cell = pendingCell;
+      pendingCell = null;
+      if (cell && !blocked) void pickCell(cell);
+      return;
+    }
     elliptic = asElliptic;
     if (k === documentK) crossfade();
     bendTo(k, true);
@@ -1213,6 +1469,8 @@
 
   /** Shows how an undo or a redo changed the document. */
   function animateHistory(before: GeometryObject[], k: number, was: string): void {
+    // A Cayley–Klein plane keeps its points where they are: what its signature changed fades across.
+    if (family === 'cayley_klein' || was === 'cayley_klein') { crossfade(); animateDiff(before); return; }
     if (bendable && documentK !== k) { playBend(k); return; }
     if (family !== was) crossfade();
     animateDiff(before);
@@ -1236,9 +1494,9 @@
     // While the plane bends, the camera is moved by the bend or not at all.
     if (!canvas || bending) return;
     // Another metric is the same plane: the figure stays where it is.
-    const open = (of: string) => of === 'euclidean' || of === 'minkowski';
+    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein';
     if (snapshot.objects.length && open(previous) && open(family)) return;
-    glideTo(curved ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
+    glideTo(curved && family !== 'cayley_klein' ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
   }
 
   // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
@@ -1414,7 +1672,7 @@
     ['Ctrl K', 'Command palette'], ['Right click', 'Actions on an object'], ['Ctrl D', 'Duplicate the selection'],
     ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Ctrl S', 'Save'], ['Ctrl A', 'Select all'], ['Delete', 'Delete the selection'],
     ['Esc', 'Cancel'], ['Enter', 'Finish a polygon'], ['⇧ drag', 'Select an area'], ['G', 'Snap to grid'], ['O', 'Snap to objects'],
-    ['⇧ G', 'Grid'], ['⇧ A', 'Axes'], ['?', 'This list'],
+    ['⇧ G', 'Grid'], ['⇧ A', 'Axes'], ['⇧ K', 'Open or fold the curvature panel'], ['?', 'This list'],
   ];
   const TOOL_KEYS = TOOL_META.filter((item) => item.shortcut);
 
@@ -1885,14 +2143,19 @@
         const [tx, ty] = snapWorld(within(preview.to.x, wide), within(preview.to.y, high), null);
         const run = engine.glued_preview(tool, anchor.x, anchor.y, tx, ty);
         preview = run.length ? { ...preview, to: { x: tx, y: ty }, geodesic: run } : null;
-      } else if (curved && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
+      } else if (curved && family !== 'cayley_klein' && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
         // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; near the edge the cursor
         // lands on the boundary circle, where the line would end at infinity.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const to = { x: tx, y: ty };
         preview = { ...preview, to, geodesic: engine.hyperbolic_preview([anchor.x, anchor.y, to.x, to.y], tool, WORLD_SCALE * view.zoom, 0.25) };
       }
-      if (preview && curved && !traits.glued && tool === 'circle') {
+      if (preview && family === 'cayley_klein' && tool === 'circle') {
+        // A circle of a Cayley–Klein plane is a conic of the chart, or two lines of simultaneous events.
+        const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
+        const run = engine.ck_circle_preview(anchor.x, anchor.y, tx, ty);
+        preview = run.length ? { ...preview, geodesic: run } : null;
+      } else if (preview && curved && !traits.glued && tool === 'circle') {
         // The circle about the first point through the cursor is a smaller Euclidean circle in the disk; it exists only when it fits.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const ring = engine.hyperbolic_circle_preview([anchor.x, anchor.y, tx, ty], WORLD_SCALE * view.zoom);
@@ -1908,12 +2171,14 @@
     setEllipticDisk(family === 'elliptic');
     setBentPlane(plain ? bentPlane() : null);
     setGlued(traits.glued ? gluedView() : null);
-    if (family !== 'minkowski') { setSpacetime(null); rapidityCache = null; }
+    // A Cayley–Klein plane whose angles are boosts or shears is a spacetime too.
+    const ckTime = family === 'cayley_klein' && documentT <= 0;
+    if (family !== 'minkowski' && !ckTime) { setSpacetime(null); rapidityCache = null; }
     else {
       if (rapidityCache?.snapshot !== snapshot || rapidityCache.positions !== positions) rapidityCache = { snapshot, positions, angles: readHyperbolicAngles(snapshot.objects.some((o) => o.kind.type === 'angle' || o.kind.type === 'line_angle') ? engine.hyperbolic_angles() : []) };
-      setSpacetime(rapidityCache.angles);
+      setSpacetime(rapidityCache.angles, ckTime ? Math.sqrt(-documentT) : 1);
       // A circle of spacetime is a hyperbola: the rubber band comes from the engine.
-      if (preview?.kind === 'circle') {
+      if (preview?.kind === 'circle' && family === 'minkowski') {
         const run = engine.minkowski_circle_preview(preview.from.x, preview.from.y, preview.to.x, preview.to.y);
         preview = run.length ? { ...preview, geodesic: run } : null;
       }
@@ -1923,16 +2188,25 @@
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       hcCache = { snapshot, positions, zoom: view.zoom };
       setHyperbolicCurves(readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)));
-      modelBoundary = (!turning && isPlain(family, model)) || traits.glued ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      modelBoundary = (!turning && isPlain(family, model)) || traits.glued || family === 'cayley_klein' ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
-      idealPoints = new Set([...engine.ideal_points(), ...[...idealPoints].filter((id) => !present.has(id))]);
-      const hidden = engine.hidden_points();
-      const where = hyper ? 'past the boundary' : 'on the far hemisphere';
-      modelNote = hidden ? `${hidden} ${hidden === 1 ? 'point is' : 'points are'} ${where} and not shown` : '';
+      if (family === 'cayley_klein') {
+        // Outside the absolute a point has no metric: drawn hollow, and said.
+        const outside = engine.ck_outside();
+        idealPoints = new Set(outside);
+        modelNote = outside.length ? `${outside.length} ${outside.length === 1 ? 'point is' : 'points are'} outside the absolute: no distance or angle there` : '';
+      } else {
+        idealPoints = new Set([...engine.ideal_points(), ...[...idealPoints].filter((id) => !present.has(id))]);
+        const hidden = engine.hidden_points();
+        const where = hyper ? 'past the boundary' : 'on the far hemisphere';
+        modelNote = hidden ? `${hidden} ${hidden === 1 ? 'point is' : 'points are'} ${where} and not shown` : '';
+      }
       setHyperbolicAngles(readHyperbolicAngles(snapshot.objects.some((o) => o.kind.type === 'angle' || o.kind.type === 'line_angle' || (o.kind.type === 'measure' && o.kind.data.quantity === 'parallel_angle')) ? engine.hyperbolic_angles() : []));
     }
     setModelView(modelBoundary, idealPoints, modelNote);
+    setAbsolute(absoluteRun(), absoluteP);
+    followCone();
     if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
       // Values change only with the construction; panning, zooming and hovering reuse them.
       mcCache = { snapshot, positions, zoom: view.zoom };
@@ -1971,6 +2245,9 @@
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
     const polarTarget = documentK > 0 ? 1 : 0;
     if (polarP !== polarTarget) { polarP = polarTarget > polarP ? Math.min(1, polarP + dt / 900) : Math.max(0, polarP - dt / 900); busy = true; }
+    const absoluteTarget = showAbsolute && family === 'cayley_klein' && mode === '2d' ? 1 : 0;
+    if (absoluteP !== absoluteTarget) { absoluteP = absoluteTarget > absoluteP ? Math.min(1, absoluteP + dt / 260) : Math.max(0, absoluteP - dt / 170); busy = true; }
+    if (coneMoving(now)) busy = true;
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step * .7); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
     if (pulses.length) busy = true;
@@ -2708,7 +2985,7 @@
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
-    if (curved) { glideTo(frameOf(model)); status = traits.framed(model); return; }
+    if (curved && family !== 'cayley_klein') { glideTo(frameOf(model)); status = traits.framed(model); return; }
     const points = [...positions.values()];
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
@@ -3357,6 +3634,7 @@
       action('fit', 'Fit to view', flat ? fitView : () => space3d?.fit(), 'F', 'View'),
       action('grid', 'Toggle the grid', toggleGrid, 'Shift G', 'View'),
       action('axes', 'Toggle the axes', toggleAxes, 'Shift A', 'View'),
+      ...(flat && bendable ? [action('curvature-panel', bendOpen ? 'Fold the curvature panel' : 'Open the curvature panel', toggleBend, 'Shift K', 'View')] : []),
       action('theme', light ? 'Switch to the dark theme' : 'Switch to the light theme', toggleTheme, undefined, 'View'),
       action('objects', 'Show or hide the Objects panel', toggleInspector, undefined, 'View'),
       action('dimension', flat ? 'Switch to 3D' : 'Switch to 2D', () => setMode(flat ? '3d' : '2d'), undefined, 'View'),
@@ -3585,37 +3863,84 @@
     {/if}
   </main>
 
+  {#snippet timeSlider()}
+    <div class="time-slider">
+      <span class="time-name">Time <b>{formatK(Number(documentT.toFixed(2)))}</b></span>
+      <input type="range" min="-1" max="1" step="0.01" value={timeGoal !== null && !timeNamed ? timeGoal : documentT} aria-label="Time: the kind of angle, from a Lorentz boost (−1) through a Galilean shear (0) to a turn (+1)" onpointerdown={beginTime} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginTime(); }} oninput={(e) => void easeTime(snapT(Number(e.currentTarget.value)))} />
+      <div class="bend-marks">
+        <button onclick={() => void timeTo(-1)}>−1 relativistic</button>
+        <button onclick={() => void timeTo(0)}>0 Newtonian</button>
+        <button onclick={() => void timeTo(1)}>+1 rotation</button>
+      </div>
+    </div>
+  {/snippet}
+
   {#if bendable && !landing && mode === '2d'}
-    <div class="glass bend-panel" class:moving={bendGoal !== null} role="group" aria-label="Curvature of the plane" transition:glide>
+    {#if bendOpen}
+    <div id="bend-panel" class="glass bend-panel" class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
       {#if blocked}
         <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
           <p>No meaning there: {blocked.names}</p>
           <div>
             <button onclick={removeBlockers}>Delete and switch</button>
-            <button onclick={() => { clearBlocked(); redraw(); }}>Keep</button>
+            <button onclick={() => { clearBlocked(); pendingCell = null; redraw(); }}>Keep</button>
           </div>
         </div>
       {/if}
       <div class="bend-head">
         <strong>K = {formatK(Number(documentK.toFixed(2)))}</strong>
-        {#if documentK > 0}
+        {#if documentK > 0 && family !== 'cayley_klein'}
           <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:glide={{ y: 0, duration: 240 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
         {/if}
-        {#if documentK === 0}
-          {#each [{ kind: 'metric' as const, title: 'Metric', list: METRICS, now: family === 'minkowski' ? 'minkowski' : 'euclidean' }, { kind: 'shape' as const, title: 'Shape', list: SHAPES, now: traits.glued ? family : 'euclidean' }] as pick (pick.kind)}
-            <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
-              <button class="plane-pick" aria-haspopup="menu" aria-expanded={planeOpen === pick.kind} aria-label={pick.title} onclick={() => (planeOpen = planeOpen === pick.kind ? null : pick.kind)}><small>{pick.title}</small>{#key pick.now}<span>{pick.list.find((entry) => entry.id === pick.now)?.name}</span>{/key}<i class:up={planeOpen === pick.kind}></i></button>
-              {#if planeOpen === pick.kind}
-                <div class="menu plane-menu" role="menu" aria-label={pick.title} transition:glide={{ y: 8, duration: 200 }}>
-                  <p class="curv-group">{pick.title}</p>
-                  {#each pick.list as entry (entry.name)}
-                    <button role="menuitemradio" aria-checked={entry.id === pick.now} class:current={entry.id === pick.now} disabled={!entry.id} onclick={() => { planeOpen = null; if (entry.id && entry.id !== pick.now) switchPlane(entry.id); }}>{entry.name}{#if !entry.id}<em>coming soon</em>{/if}</button>
+        {#if documentK === 0 || family === 'cayley_klein'}
+          <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
+            <button bind:this={geometryButton} class="plane-pick" aria-haspopup="dialog" aria-expanded={planeOpen === 'geometry'} aria-controls="ck-table" aria-label="Geometry" onclick={() => (planeOpen = planeOpen === 'geometry' ? null : 'geometry')}><small>Geometry</small>{#key nowName}<span>{nowName}</span>{/key}<i class:up={planeOpen === 'geometry'}></i></button>
+            {#if planeOpen === 'geometry'}
+              <div id="ck-table" class="menu plane-menu ck-menu" role="dialog" aria-label="The nine Cayley–Klein planes" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 170 }}>
+                <p class="curv-group">Geometry · Cayley–Klein</p>
+                <!-- svelte-ignore a11y_interactive_supports_focus -->
+                <div class="ck-grid" role="radiogroup" aria-label="Distances (columns) and angles (rows)" onkeydown={tableKeys}>
+                  <span></span>
+                  {#each [-1, 0, 1] as k (k)}<span class="ck-col">{k < 0 ? 'K < 0' : k > 0 ? 'K > 0' : 'K = 0'}</span>{/each}
+                  {#each CK_ROWS as row (row.k2)}
+                    <span class="ck-row">{row.name}</span>
+                    {#each CK_CELLS.filter((c) => c.k2 === row.k2) as cell (cell.name)}
+                      {@const on = nowCell === cell}
+                      <button role="radio" aria-checked={on} tabindex={on || (!nowCell && cell.k1 === 0 && cell.k2 === 1) ? 0 : -1} class="ck-cell" class:current={on} onclick={() => void pickCell(cell)} aria-label="{cell.name}, {cell.tag}" data-tip={cell.tag}>
+                        <svg viewBox="-12 -12 24 24" aria-hidden="true">{@html absoluteIcon(cell)}</svg>
+                        <b>{cell.name}</b>
+                        {#if on}<span class="ck-check" aria-hidden="true" transition:glide={{ y: 0, duration: 200 }}></span>{/if}
+                      </button>
+                    {/each}
                   {/each}
                 </div>
-              {/if}
-            </div>
-          {/each}
+                <div class="ck-side">
+                {@render timeSlider()}
+                <button class="bend-switch ck-absolute" role="switch" aria-checked={showAbsolute} disabled={family !== 'cayley_klein'} data-tip={family !== 'cayley_klein' ? 'Drawn in the five new cells, where it is not the edge of the picture' : undefined} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>
+                <p class="curv-group">Normed planes</p>
+                {#each NORMED as entry (entry.name)}
+                  <button disabled>{entry.name}<em>coming soon</em></button>
+                {/each}
+                </div>
+              </div>
+            {/if}
+          </div>
         {/if}
+        {#if documentK === 0 && family !== 'cayley_klein'}
+          <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
+            <button class="plane-pick" aria-haspopup="menu" aria-expanded={planeOpen === 'shape'} aria-label="Shape" onclick={() => (planeOpen = planeOpen === 'shape' ? null : 'shape')}><small>Shape</small>{#key family}<span>{SHAPES.find((entry) => entry.id === (traits.glued ? family : 'euclidean'))?.name}</span>{/key}<i class:up={planeOpen === 'shape'}></i></button>
+            {#if planeOpen === 'shape'}
+              <div class="menu plane-menu" role="menu" aria-label="Shape" transition:glide={{ y: 8, duration: 200 }}>
+                <p class="curv-group">Shape</p>
+                {#each SHAPES as entry (entry.name)}
+                  {@const now = traits.glued ? family : 'euclidean'}
+                  <button role="menuitemradio" aria-checked={entry.id === now} class:current={entry.id === now} onclick={() => { planeOpen = null; if (entry.id !== now) switchPlane(entry.id); }}>{entry.name}</button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
+        <button class="bend-fold" aria-expanded="true" aria-controls="bend-panel" aria-label="Fold the curvature panel" data-tip="Fold · ⇧ K" onclick={toggleBend}><i></i></button>
       </div>
       <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal !== null && !bendNamed ? bendGoal : documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
       <div class="bend-marks">
@@ -3623,7 +3948,13 @@
         <button onclick={() => bendTo(0)}>0 flat</button>
         <button onclick={() => bendTo(1)}>+1 positive</button>
       </div>
+      {#if family === 'cayley_klein' && documentT !== 1}
+        <div class="time-row" transition:slide={{ duration: 320 }}>{@render timeSlider()}</div>
+      {/if}
     </div>
+    {:else}
+      <button bind:this={bendPill} class="glass bend-pill" aria-expanded="false" aria-controls="bend-panel" aria-label="Open the curvature panel: K {formatK(Number(documentK.toFixed(2)))}, {nowName}" data-tip="⇧ K" onclick={toggleBend} in:grow={{ duration: 260, from: .7 }} out:grow={{ duration: 170, from: .7 }}><span>K</span><strong>{formatK(Number(documentK.toFixed(2)))}</strong>{#key nowName}<em>· {nowName}</em>{/key}<i></i></button>
+    {/if}
   {/if}
 
   <div class="hud hud-left">

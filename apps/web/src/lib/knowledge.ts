@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'minkowski' | 'elliptic' | 'torus' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'minkowski' | 'cayley_klein' | 'elliptic' | 'torus' | 'projective';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -87,6 +87,21 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No arcs, sectors, loci or conics of foci, no rotation, no constraints and no 3D view. A hyperbola has no length or area, and a polygon no perimeter, since times and distances do not add. GeoGebra export is not offered.',
     code: 'crates/pnm-core: minkowski.rs.',
+  },
+  {
+    id: 'cayley_klein',
+    name: 'Cayley–Klein',
+    model: 'Nine planes in one chart · 1 + κ₁κ₂ x² + κ₁ y² · K = κ₁ across, Time = κ₂ down',
+    summary: 'Every plane geometry with a measure of distance and a measure of angle, each elliptic, parabolic or hyperbolic, is one of nine. The chart keeps every point where it is, and two numbers decide how far apart they are: K, the curvature (distances), and Time (angles: a turn, a Galilean shear or a Lorentz boost). The Geometry table at the foot of the screen chooses a cell; both sliders move between them, so the Euclidean plane turns into Galilean and then Minkowski spacetime without a jump.',
+    ideas: [
+      { title: 'The table', body: 'Columns: K < 0, K = 0, K > 0. Rows: rotation (Time +1) — hyperbolic, Euclidean, sphere; Galilean (Time 0) — co-Minkowski, Galilean, co-Euclidean (the expanding and oscillating Newton–Hooke spacetimes); boost (Time −1) — de Sitter, Minkowski, anti-de Sitter. Names follow Herranz, Ortega and Santander (1999), with time up the screen.' },
+      { title: 'The absolute', body: 'The points with 1 + κ₁κ₂ x² + κ₁ y² = 0 make the absolute, a conic that may be empty, a pair of lines or a hyperbola. Distances and angles are measured against it, as in the Klein disk, whose rim is the absolute of the hyperbolic cell. The Absolute switch draws it. A point beyond it has no distance and is drawn hollow.' },
+      { title: 'Duality', body: 'Swapping the two numbers swaps points and lines: Euclidean and co-Euclidean, Minkowski and co-Minkowski, hyperbolic and anti-de Sitter are dual pairs; the elliptic, Galilean and de Sitter planes are their own duals.' },
+      { title: 'Time = 0: Galilean', body: 'Time is absolute: two events at the same height are simultaneous and measured by their distance in space; any other two by the time between them. A circle is two lines of simultaneous events, and a perpendicular is vertical.' },
+      { title: 'Time < 0: spacetime', body: 'With a boost for an angle the plane is a spacetime with light lines, of slope √−Time. Choose a point to see its light cone. Intervals are proper distances σ or proper times τ, as in Minkowski spacetime.' },
+    ],
+    missing: 'The first round has points, lines, segments, rays, midpoints, perpendiculars, circles, polygons, angles, reflections and measures. No parallels, arcs, conics, loci or transformations other than reflection; no constraints and no 3D view. Points at infinity are undefined, area is measured only at K = 0, and a point cannot be put on a Galilean circle. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: ck.rs (kernel, cross-checked against hyperbolic.rs, sphere and minkowski.rs), ckconstruct.rs (constructions).',
   },
   {
     id: 'elliptic',

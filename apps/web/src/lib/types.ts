@@ -174,7 +174,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number } };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -376,7 +376,7 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
   /** Glued surfaces: the meeting of two curves nearest a place; the rectangle and its copies; places taken into it. */
   add_intersection_near(first: number, second: number, x: number, y: number): number;
   glued_domain(): Float64Array;
@@ -389,7 +389,18 @@ export interface PnmEngine {
   /** Bends the plane to curvature `k`; what has no meaning there stops it, unless `remove` deletes it. */
   bend(k: number, elliptic: boolean, remove: boolean): BendReport;
   /** Takes the flat plane to another metric or other sides; what stands in the way stops it, unless `remove`. */
-  switch_plane(plane: 'euclidean' | 'minkowski' | 'torus' | 'mobius' | 'klein_bottle', remove: boolean): BendReport;
+  switch_plane(plane: 'euclidean' | 'minkowski' | 'cayley_klein' | 'torus' | 'mobius' | 'klein_bottle', remove: boolean): BendReport;
+  /** Cayley–Klein planes: chooses the signature (one drag is one undo step); reads it (`[k1, k2]`, empty elsewhere). */
+  set_signature(k1: number, k2: number): void;
+  signature(): Float64Array;
+  /** The absolute as a polyline `[x0, y0, ...]`, NaN between pieces; empty when it has no real point. */
+  ck_absolute(): Float64Array;
+  /** The points outside the absolute, which have no metric. */
+  ck_outside(): Uint32Array;
+  /** The two light directions `[x0, y0, x1, y1]` at a point; empty where there are none. */
+  ck_light(x: number, y: number): Float64Array;
+  /** The circle with centre `(cx, cy)` through `(x, y)` as a polyline, NaN between pieces. */
+  ck_circle_preview(cx: number, cy: number, x: number, y: number): Float64Array;
   /** Shows the plane at curvature `k` without changing the document; ended by `end_turn`. */
   bend_preview(k: number, elliptic: boolean): void;
   curvature_rim(): number | undefined;
