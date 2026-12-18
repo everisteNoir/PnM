@@ -3,6 +3,7 @@
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
 mod bend;
+pub mod ck;
 pub mod conic;
 pub mod constraints;
 mod drawn;
