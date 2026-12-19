@@ -750,6 +750,7 @@ impl Construction {
             GeometryFamily::Curvature => Self::kappa_kind_supported(kind),
             GeometryFamily::Minkowski => Self::minkowski_kind_supported(kind),
             GeometryFamily::CayleyKlein => Self::ck_kind_supported(kind),
+            GeometryFamily::Normed | GeometryFamily::Hilbert => self.metric_kind_supported(kind),
             GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
                 Self::glued_kind_supported(kind)
             }

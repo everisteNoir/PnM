@@ -37,6 +37,10 @@ pub enum GeometryFamily {
     KleinBottle,
     /// One of the nine Cayley–Klein planes, chosen by its `signature` (see `ck`).
     CayleyKlein,
+    /// A plane whose distance is a norm other than the Euclidean one, chosen by its `gauge` (see `norm`).
+    Normed,
+    /// The inside of a convex domain with the Hilbert or Funk distance, chosen by its `domain` (see `hilbert`).
+    Hilbert,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -69,6 +73,186 @@ pub enum GeometryModel {
     ProjectiveDisk,
     /// A Cayley–Klein plane in its projective chart, where every line is straight.
     CayleyKleinChart,
+    /// A normed plane, drawn as the plane it is: only its circles and distances differ.
+    NormedPlane,
+    /// A Hilbert or Funk geometry, drawn as its domain.
+    HilbertDomain,
+}
+
+/// The corners of a polygon kept in a document: at most [`crate::norm::MAX_CORNERS`], written as a list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Corners {
+    len: u8,
+    at: [crate::Vec2; crate::norm::MAX_CORNERS],
+}
+
+impl Default for Corners {
+    fn default() -> Self {
+        Self {
+            len: 0,
+            at: [crate::Vec2::ZERO; crate::norm::MAX_CORNERS],
+        }
+    }
+}
+
+impl Corners {
+    /// `None` when there are more corners than a document keeps.
+    pub fn new(corners: &[crate::Vec2]) -> Option<Self> {
+        let mut out = Self::default();
+        if corners.len() > out.at.len() {
+            return None;
+        }
+        out.at[..corners.len()].copy_from_slice(corners);
+        out.len = corners.len() as u8;
+        Some(out)
+    }
+
+    pub fn as_slice(&self) -> &[crate::Vec2] {
+        &self.at[..usize::from(self.len)]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl Serialize for Corners {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Corners {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let list = Vec::<crate::Vec2>::deserialize(deserializer)?;
+        Self::new(&list).ok_or_else(|| serde::de::Error::custom("too many corners"))
+    }
+}
+
+/// Which norm a normed plane has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GaugeKind {
+    /// ℓp, with `q = 1/p`.
+    Lp,
+    /// The regular hexagon.
+    Hexagon,
+    /// A polygon the person drew, in `corners`.
+    Polygon,
+}
+
+/// The norm of a normed plane.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GaugeConfig {
+    pub kind: GaugeKind,
+    /// `1/p` in `[0, 1]` for ℓp: 1 is the taxicab norm, ½ the Euclidean one, 0 the Chebyshev norm.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub q: f64,
+    #[serde(default, skip_serializing_if = "Corners::is_empty")]
+    pub corners: Corners,
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
+impl GaugeConfig {
+    pub fn lp(q: f64) -> Self {
+        Self {
+            kind: GaugeKind::Lp,
+            q,
+            corners: Corners::default(),
+        }
+    }
+
+    /// The norm itself; `None` for a description that is not one.
+    pub fn gauge(&self) -> Option<crate::norm::Gauge> {
+        match self.kind {
+            GaugeKind::Lp => ((0.0..=1.0).contains(&self.q) && self.corners.is_empty())
+                .then_some(crate::norm::Gauge::Lp(self.q)),
+            GaugeKind::Hexagon => {
+                (self.q == 0.0 && self.corners.is_empty()).then(crate::norm::Gauge::hexagon)
+            }
+            GaugeKind::Polygon => {
+                let corners = self.corners.as_slice();
+                let ball = crate::norm::Gauge::from_polygon(corners)?;
+                // Kept as it was made: symmetric about the origin already, so making it again changes nothing.
+                (self.q == 0.0 && ball == crate::norm::Gauge::Polygon(corners.to_vec())
+                    || corners.len() >= 4 && self.q == 0.0 && symmetric(corners))
+                .then(|| crate::norm::Gauge::Polygon(corners.to_vec()))
+            }
+        }
+    }
+}
+
+/// Whether a polygon is convex, anticlockwise and symmetric about the origin.
+fn symmetric(corners: &[crate::Vec2]) -> bool {
+    let n = corners.len();
+    let convex = (0..n).all(|i| {
+        let (a, b, c) = (corners[i], corners[(i + 1) % n], corners[(i + 2) % n]);
+        (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0.0
+    });
+    let size = corners.iter().map(|c| c.length()).fold(0.0, f64::max);
+    convex
+        && n.is_multiple_of(2)
+        && (0..n / 2).all(|i| (corners[i] + corners[i + n / 2]).length() <= 1e-9 * size)
+}
+
+/// The domain of a Hilbert geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DomainKind {
+    Triangle,
+    Square,
+    Hexagon,
+    /// The unit disk, where the Hilbert distance is that of the Klein model of the hyperbolic plane.
+    Disk,
+    /// A convex polygon the person drew, in `corners`.
+    Polygon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DomainConfig {
+    pub kind: DomainKind,
+    /// The Funk distance, which is not symmetric, instead of Hilbert's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub funk: bool,
+    #[serde(default, skip_serializing_if = "Corners::is_empty")]
+    pub corners: Corners,
+}
+
+impl DomainConfig {
+    pub fn of(kind: DomainKind) -> Self {
+        Self {
+            kind,
+            funk: false,
+            corners: Corners::default(),
+        }
+    }
+
+    /// The domain itself; `None` for a description that is not one.
+    pub fn domain(&self) -> Option<crate::hilbert::Domain> {
+        use crate::hilbert::Domain;
+        let none = self.corners.is_empty();
+        match self.kind {
+            DomainKind::Triangle => none.then(|| Domain::regular(3)),
+            DomainKind::Square => none.then(|| Domain::regular(4)),
+            DomainKind::Hexagon => none.then(|| Domain::regular(6)),
+            DomainKind::Disk => none.then_some(Domain::Disk),
+            DomainKind::Polygon => {
+                let c = self.corners.as_slice();
+                let n = c.len();
+                let convex = n >= 3
+                    && (0..n).all(|i| {
+                        let (a, b, d) = (c[i], c[(i + 1) % n], c[(i + 2) % n]);
+                        (b.x - a.x) * (d.y - b.y) - (b.y - a.y) * (d.x - b.x) > 0.0
+                    });
+                (convex && c.iter().all(|p| p.is_valid())).then(|| Domain::Polygon(c.to_vec()))
+            }
+        }
+    }
 }
 
 /// The two numbers of a Cayley–Klein plane: `k1`, the curvature of its distances, and `k2`, the kind of its
@@ -97,6 +281,12 @@ pub struct GeometryConfig {
     /// The signature of a Cayley–Klein plane; only that family has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<SignatureConfig>,
+    /// The norm of a normed plane; only that family has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauge: Option<GaugeConfig>,
+    /// The domain of a Hilbert geometry; only that family has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<DomainConfig>,
 }
 
 impl GeometryFamily {
@@ -108,7 +298,11 @@ impl GeometryFamily {
             }
             Self::Hyperbolic => Some(-1.0),
             Self::Spherical | Self::Elliptic => Some(1.0),
-            Self::Projective | Self::Curvature | Self::CayleyKlein => None,
+            Self::Projective
+            | Self::Curvature
+            | Self::CayleyKlein
+            | Self::Normed
+            | Self::Hilbert => None,
         }
     }
 
@@ -131,6 +325,8 @@ impl GeometryFamily {
             Self::Mobius => GeometryModel::MobiusStrip,
             Self::KleinBottle => GeometryModel::FlatKleinBottle,
             Self::CayleyKlein => GeometryModel::CayleyKleinChart,
+            Self::Normed => GeometryModel::NormedPlane,
+            Self::Hilbert => GeometryModel::HilbertDomain,
         }
     }
 }
@@ -144,6 +340,9 @@ impl GeometryConfig {
             unit: None,
             signature: (family == GeometryFamily::CayleyKlein)
                 .then_some(SignatureConfig { k1: 0.0, k2: 0.0 }),
+            gauge: (family == GeometryFamily::Normed).then(|| GaugeConfig::lp(1.0)),
+            domain: (family == GeometryFamily::Hilbert)
+                .then(|| DomainConfig::of(DomainKind::Triangle)),
         }
     }
 
@@ -185,7 +384,22 @@ impl GeometryConfig {
             (GeometryFamily::CayleyKlein, None) => false,
             (_, signature) => signature.is_none(),
         };
-        if !curvature || !unit || !signature {
+        let gauge = match (self.family, self.gauge) {
+            (GeometryFamily::Normed, Some(g)) => g.gauge().is_some(),
+            (GeometryFamily::Normed, None) => false,
+            (_, gauge) => gauge.is_none(),
+        };
+        let domain = match (self.family, self.domain) {
+            (GeometryFamily::Hilbert, Some(d)) => d.domain().is_some(),
+            (GeometryFamily::Hilbert, None) => false,
+            (_, domain) => domain.is_none(),
+        };
+        let measured =
+            !matches!(
+                self.family,
+                GeometryFamily::Normed | GeometryFamily::Hilbert
+            ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
+        if !curvature || !unit || !signature || !gauge || !domain || !measured {
             return Err(GeometryError::InvalidProject(
                 "this geometry cannot have this curvature".into(),
             ));
@@ -231,6 +445,8 @@ mod tests {
             GeometryFamily::Spherical,
             GeometryFamily::Projective,
             GeometryFamily::CayleyKlein,
+            GeometryFamily::Normed,
+            GeometryFamily::Hilbert,
         ] {
             assert!(GeometryConfig::new(family).validate().is_ok());
         }

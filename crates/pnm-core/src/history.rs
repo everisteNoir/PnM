@@ -538,6 +538,58 @@ impl History {
         Ok(loosened)
     }
 
+    /// Gives a normed plane another norm, keeping the lengths drawn where it can; one drag of the p slider
+    /// (see `begin_action`) is one undo step. Returns how many lengths could not be kept.
+    pub fn set_gauge(
+        &mut self,
+        construction: &mut Construction,
+        gauge: crate::geometry::GaugeConfig,
+    ) -> Result<usize, GeometryError> {
+        let began = match self.undo.last() {
+            Some(Operation::Bend { before, .. }) if self.gesture_open && before.is_normed() => {
+                Some((**before).clone())
+            }
+            _ => None,
+        };
+        let merged = began.is_some();
+        let mut plan = if merged { self.lengths.take() } else { None };
+        let began = began.unwrap_or_else(|| construction.clone());
+        let (after, loosened) = began.regauged_planned(gauge, &mut plan)?;
+        self.lengths = plan;
+        if merged {
+            if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
+                **last = after.clone();
+                self.redo.clear();
+            }
+        } else if after != *construction {
+            self.push(Operation::Bend {
+                before: Box::new(began),
+                after: Box::new(after.clone()),
+            });
+            self.gesture_open = true;
+        }
+        *construction = after;
+        Ok(loosened)
+    }
+
+    /// Gives a Hilbert geometry another domain, or switches between Hilbert's and Funk's distance; one step.
+    pub fn set_domain(
+        &mut self,
+        construction: &mut Construction,
+        domain: crate::geometry::DomainConfig,
+    ) -> Result<(), GeometryError> {
+        let mut after = construction.clone();
+        after.set_domain(domain)?;
+        if after != *construction {
+            self.push(Operation::Bend {
+                before: Box::new(construction.clone()),
+                after: Box::new(after.clone()),
+            });
+            *construction = after;
+        }
+        Ok(())
+    }
+
     /// Takes the flat plane to another metric or other sides, or back, as one step; a curved plane is
     /// flattened on the way. What has no meaning there leaves the document as it was and is reported, unless
     /// `remove` deletes it.

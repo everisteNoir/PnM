@@ -178,6 +178,8 @@ impl Constraint {
             | GeometryFamily::Curvature
             | GeometryFamily::Minkowski
             | GeometryFamily::CayleyKlein
+            | GeometryFamily::Normed
+            | GeometryFamily::Hilbert
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle => false,
@@ -306,6 +308,23 @@ impl Constraint {
         }
     }
 
+    /// The residuals in a normed plane or Hilbert geometry, which hold only what a change of its metric asks
+    /// for: a point held in place, and a distance as the metric measures it.
+    fn metric_residuals(
+        &self,
+        metric: &crate::nconstruct::Metric,
+        at: &dyn Fn(ObjectId) -> Vec2,
+        out: &mut Vec<f64>,
+    ) {
+        match self {
+            Self::Fixed { .. } => self.residuals(at, out),
+            Self::Distance { a, b, value } => {
+                out.push(metric.distance(at(*a), at(*b)).map_or(1e6, |d| d - value))
+            }
+            _ => out.push(1e6),
+        }
+    }
+
     /// The residuals on the sphere, or in the elliptic plane where opposite points are one and no two are more
     /// than a right angle apart. Points are the unit vectors the stereographic positions stand for.
     fn spherical_residuals(
@@ -428,6 +447,7 @@ impl Constraint {
 pub(crate) fn plane_distance(construction: &Construction, a: Vec2, b: Vec2) -> Option<f64> {
     match construction.signature() {
         Some(plane) if construction.is_ck() => plane.interval(a, b),
+        _ if construction.is_metric_plane() => construction.metric()?.distance(a, b),
         _ => engine_distance(construction.geometry.family, a, b),
     }
 }
@@ -517,6 +537,8 @@ struct Setup {
     family: GeometryFamily,
     /// The plane of a Cayley–Klein document.
     signature: Option<crate::ck::Signature>,
+    /// The metric of a normed plane or Hilbert geometry.
+    metric: Option<crate::nconstruct::Metric>,
 }
 
 impl Setup {
@@ -565,6 +587,7 @@ impl Setup {
             constraints,
             family: construction.geometry.family,
             signature: construction.signature(),
+            metric: construction.metric(),
         })
     }
 
@@ -601,6 +624,10 @@ impl Setup {
             GeometryFamily::Elliptic => constraint.spherical_residuals(true, at, out),
             GeometryFamily::CayleyKlein => match self.signature {
                 Some(plane) => constraint.ck_residuals(plane, at, out),
+                None => out.push(1e6),
+            },
+            GeometryFamily::Normed | GeometryFamily::Hilbert => match &self.metric {
+                Some(metric) => constraint.metric_residuals(metric, at, out),
                 None => out.push(1e6),
             },
             _ => constraint.residuals(at, out),

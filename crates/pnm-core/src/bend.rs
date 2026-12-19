@@ -152,6 +152,8 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
         family,
         GeometryFamily::Minkowski
             | GeometryFamily::CayleyKlein
+            | GeometryFamily::Normed
+            | GeometryFamily::Hilbert
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle
@@ -302,6 +304,8 @@ impl Construction {
             curvature: Some(k),
             unit: Some(unit),
             signature: None,
+            gauge: None,
+            domain: None,
         }
     }
 

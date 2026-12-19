@@ -66,7 +66,7 @@ fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
         | GeometryFamily::Torus
         | GeometryFamily::Mobius
         | GeometryFamily::KleinBottle => construction.view_angles(construction.view_map()),
-        GeometryFamily::Projective => Vec::new(),
+        GeometryFamily::Projective | GeometryFamily::Normed | GeometryFamily::Hilbert => Vec::new(),
         GeometryFamily::Minkowski => construction.minkowski_angles(),
         GeometryFamily::CayleyKlein => construction.ck_angles(),
         GeometryFamily::Euclidean => {
