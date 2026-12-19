@@ -1418,13 +1418,11 @@ impl Construction {
                 .get(&object)
                 .and_then(|host| attach(host, eye, look))
         };
-        found
-            .filter(|at| at.is_valid())
-            .ok_or_else(|| {
-                GeometryError::InvalidProject(
-                    "a point goes on a line, segment, ray, plane, sphere or circle".into(),
-                )
-            })
+        found.filter(|at| at.is_valid()).ok_or_else(|| {
+            GeometryError::InvalidProject(
+                "a point goes on a line, segment, ray, plane, sphere or circle".into(),
+            )
+        })
     }
 
     pub fn add_solid_point(&mut self, position: Vec3) -> Result<SolidId, GeometryError> {
