@@ -682,8 +682,8 @@ button:focus-visible { outline-color: var(--accent); }
 .text-content { width: 100%; min-height: 62px; padding: 8px; resize: vertical; font: inherit; }
 
 /* ---- Manim theme: only the stage changes; the panels, buttons and their effects are those of Space. ----
-   The stage is the deep slate of a Manim video, a little lighter in the middle and darker towards its edges. */
-html[data-theme='manim'] .stage { background: radial-gradient(ellipse 75% 70% at 50% 48%, #18202b 0%, #10161e 55%, #080b10 100%); }
+   The stage is black, as in a Manim video. */
+html[data-theme='manim'] .stage { background: #000; }
 /* No soft light follows the pointer over the Manim stage. */
 html[data-theme='manim'] .aura { display: none; }
 

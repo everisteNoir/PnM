@@ -57,7 +57,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 - Calls the WASM engine for all construction operations.
 - Draws the returned model using Canvas 2D.
 - Typesets mathematical notation in interface text with KaTeX (`lib/math.ts`, `lib/MathText.svelte`): text marks formulas with `$…$`, KaTeX is a lazily loaded chunk prefetched when the browser is idle, only woff2 fonts are shipped, and each formula is rendered once and cached. Canvas labels, tooltips and accessible names stay plain Unicode text.
-- Two themes (`lib/theme.ts`): Space, the default, and Manim. The theme sits on `<html data-theme>` and in localStorage; CSS gives the Manim stage its slate background (the panels stay as in Space), and the renderers ask `isManim()` for colours (`lib/palette.ts`), stroke widths, fonts (KaTeX's Computer Modern, loaded with the theme) and the kind of motion (Manim's `smooth` rate, Create, Write, FadeOut). Glows report zero in the Manim theme (`lib/quality.ts`), which removes every halo at once.
+- Two themes (`lib/theme.ts`): Space, the default, and Manim. The theme sits on `<html data-theme>` and in localStorage; CSS gives the Manim stage its black background (the panels stay as in Space), and the renderers ask `isManim()` for colours (`lib/palette.ts`), stroke widths, fonts (KaTeX's Computer Modern, loaded with the theme) and the kind of motion (Manim's `smooth` rate, Create, Write, FadeOut). Glows report zero in the Manim theme (`lib/quality.ts`), which removes every halo at once.
 - Handles browser file picker and Blob-based downloads.
 
 ### `src-tauri`
