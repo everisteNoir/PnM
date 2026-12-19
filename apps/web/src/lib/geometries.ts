@@ -269,7 +269,7 @@ const MINKOWSKI_TOOLS = [
 /** What every one of the nine Cayley–Klein planes has: the straight lines of the chart and what the metric gives. */
 const CAYLEY_KLEIN_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center',
-  'circle', 'polygon', 'angle', 'angle_lines', 'reflect',
+  'circle', 'polygon', 'angle', 'angle_lines', 'reflect', 'conic_five',
   'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
 ];
 /** Straight lines and what a norm gives: no angle, a perpendicular that is the nearest way, and every translation. */

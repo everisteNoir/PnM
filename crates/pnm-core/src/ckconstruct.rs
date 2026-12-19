@@ -60,6 +60,8 @@ struct Solution {
     points: HashMap<ObjectId, Vec2>,
     lines: HashMap<ObjectId, Straight>,
     circles: HashMap<ObjectId, Circle>,
+    /// Conics through five points: the chart is a projective one, so they are the conics of the plane it is drawn on.
+    conics: HashMap<ObjectId, Conic>,
 }
 
 /// Where the line `origin + t direction` meets the horizontal line `y = y`.
@@ -200,6 +202,13 @@ impl Solution {
                     (Some(a), Some(b)) => plane.midpoint(a, b),
                     _ => None,
                 },
+                ObjectKind::ConicFive { points } => {
+                    let corners: Option<Vec<Vec2>> = points.iter().map(at).collect();
+                    if let Some(conic) = corners.and_then(|c| Conic::through_points(&c)) {
+                        solved.conics.insert(object.id, conic);
+                    }
+                    None
+                }
                 ObjectKind::Center { of } => solved.circles.get(of).map(|c| c.center),
                 ObjectKind::Intersection {
                     first,
@@ -385,6 +394,7 @@ impl Construction {
                 | ObjectKind::Intersection { .. }
                 | ObjectKind::Perpendicular { .. }
                 | ObjectKind::Circle { .. }
+                | ObjectKind::ConicFive { .. }
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::Angle { .. }
                 | ObjectKind::LineAngle { .. }
@@ -440,7 +450,9 @@ impl Construction {
 
     pub(crate) fn ck_curve_defined(&self, id: ObjectId) -> bool {
         let solved = self.ck_solution();
-        solved.lines.contains_key(&id) || solved.circles.contains_key(&id)
+        solved.lines.contains_key(&id)
+            || solved.circles.contains_key(&id)
+            || solved.conics.contains_key(&id)
     }
 
     /// Whether the geometry of the object `id` exists with the current points. Other kinds always do.
@@ -458,6 +470,7 @@ impl Construction {
             | ObjectKind::Ray { .. }
             | ObjectKind::Perpendicular { .. } => solved.lines.contains_key(&id),
             ObjectKind::Circle { .. } => solved.circles.contains_key(&id),
+            ObjectKind::ConicFive { .. } => solved.conics.contains_key(&id),
             ObjectKind::Polygon { vertices } => {
                 vertices.iter().all(|v| solved.points.contains_key(v))
             }
@@ -581,6 +594,8 @@ impl Construction {
                             Vec2::new(REACH, y1),
                         ]),
                     }
+                } else if let Some(conic) = solved.conics.get(&object.id) {
+                    flat(&conic.samples_at(pixels_per_unit, tolerance_px))
                 } else if let ObjectKind::Polygon { vertices } = &object.kind {
                     let corners: Option<Vec<Vec2>> = vertices
                         .iter()
@@ -760,6 +775,30 @@ mod tests {
             .iter()
             .map(|m| (m.id, m.value))
             .collect()
+    }
+
+    #[test]
+    fn a_conic_through_five_points_is_drawn_in_every_cell() {
+        let mut c = Construction::new_cayley_klein(-1.0, -1.0).unwrap();
+        let ids: Vec<ObjectId> = [
+            (0.3, 0.0),
+            (0.0, 0.2),
+            (-0.3, 0.0),
+            (0.0, -0.2),
+            (0.2, 0.15),
+        ]
+        .iter()
+        .map(|(x, y)| point(&mut c, *x, *y))
+        .collect();
+        let conic = c.add_conic_through(&ids).unwrap();
+        let curves = c.ck_curves(50.0, 0.25);
+        let (_, run) = curves.iter().find(|(id, _)| *id == conic).unwrap();
+        assert!(run.len() > 40);
+        // It does not change when the plane does: the chart is the same projective plane.
+        c.set_signature(1.0, 1.0).unwrap();
+        assert!(c.ck_object_defined(conic));
+        let text = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&text).unwrap(), c);
     }
 
     #[test]

@@ -785,6 +785,21 @@ const TESTS = [
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.domain?.funk === true`, "Funk's distance");
     expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Funk')`), 'the geometry button does not say Funk');
   }],
+  ['draws a conic through five points in the de Sitter plane', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="de Sitter"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k1 === -1`, 'the de Sitter plane');
+    await bent(page);
+    await page.key('Escape');
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Conic through 5');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    for (const [x, y] of [[700, 400], [640, 360], [580, 400], [640, 440], [690, 370]]) await page.click(x, y);
+    await page.untilDraft((list) => kinds(list).endsWith('conic_five'), 'the conic');
+  }],
   ['opens the examples of other geometries', async (page) => {
     const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Circles of a normed plane', 'normed', 8]];
     for (const [title, family, count] of open) {

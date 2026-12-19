@@ -1678,6 +1678,8 @@ impl Construction {
             self.spherical_object_defined(id)
         } else if self.is_elliptic() {
             self.elliptic_object_defined(id)
+        } else if self.is_ck() {
+            self.ck_object_defined(id)
         } else {
             self.conic_geometries().contains_key(&id)
         }
