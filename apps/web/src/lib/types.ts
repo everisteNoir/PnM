@@ -1,6 +1,6 @@
 export type DashKind = 'solid' | 'dashed' | 'dotted' | 'dash_dot';
 /** Appearance overrides for one object; absent fields use the theme. */
-export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; }
+export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; text_size?: number; }
 
 export interface Vec2 {
   x: number;

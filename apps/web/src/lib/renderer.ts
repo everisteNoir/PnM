@@ -1102,12 +1102,26 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
  * An end with no gauge line is open: the segment goes on to infinity there. The line dissolves towards that
  * end instead of stopping, and an infinite length is written as a larger ∞.
  */
-function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue, quantity: Quantity, at: Vec2, width: number, height: number, view: CanvasView, on: boolean, ink: string): void {
-  const toScreen = (flat: Float64Array): Vec2[] => {
-    const out: Vec2[] = [];
-    for (let i = 0; i < flat.length; i += 2) out.push(screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view));
-    return out;
-  };
+/** Size in pixels of a measurement's number (its style's text size, 12 by default). */
+const measureSize = (style: ObjectStyle | undefined): number => style?.text_size ?? 12;
+
+function toScreenRun(flat: Float64Array, width: number, height: number, view: CanvasView): Vec2[] {
+  const out: Vec2[] = [];
+  for (let i = 0; i < flat.length; i += 2) out.push(screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view));
+  return out;
+}
+
+/** The direction of a dimension line on screen where its number stands (at the point of the line nearest `at`). */
+function dimensionAngle(path: Vec2[], at: Vec2): number {
+  let nearest = 0;
+  for (let i = 1; i < path.length; i++) if (Math.hypot(path[i].x - at.x, path[i].y - at.y) < Math.hypot(path[nearest].x - at.x, path[nearest].y - at.y)) nearest = i;
+  const beside = (i: number) => (Number.isFinite(path[i].x) ? path[i] : path[nearest]);
+  const before = beside(Math.max(0, nearest - 1)), after = beside(Math.min(path.length - 1, nearest + 1));
+  return Math.atan2(after.y - before.y, after.x - before.x);
+}
+
+function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue, quantity: Quantity, at: Vec2, width: number, height: number, view: CanvasView, on: boolean, ink: string, size = 12): void {
+  const toScreen = (flat: Float64Array): Vec2[] => toScreenRun(flat, width, height, view);
   const { line, feet } = measured.dimension!;
   const path = toScreen(line);
   if (path.length < 2) return;
@@ -1159,11 +1173,7 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
   if (!open[0]) arrow(path[0], path[Math.min(2, path.length - 1)]);
   if (!open[1]) arrow(path[path.length - 1], path[Math.max(0, path.length - 3)]);
   // The number sits where the engine put it, upright, just below the line and turned to run along it there.
-  let nearest = 0;
-  for (let i = 1; i < path.length; i++) if (Math.hypot(path[i].x - at.x, path[i].y - at.y) < Math.hypot(path[nearest].x - at.x, path[nearest].y - at.y)) nearest = i;
-  const beside = (i: number) => (Number.isFinite(path[i].x) ? path[i] : path[nearest]);
-  const before = beside(Math.max(0, nearest - 1)), after = beside(Math.min(path.length - 1, nearest + 1));
-  const along = Math.atan2(after.y - before.y, after.x - before.x);
+  const along = dimensionAngle(path, at);
   const infinite = measured.value === Infinity;
   context.lineJoin = 'round';
   context.lineWidth = 3;
@@ -1186,7 +1196,7 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
   const angle = along > Math.PI / 2 || along < -Math.PI / 2 ? along + Math.PI : along;
   context.translate(at.x, at.y);
   context.rotate(angle);
-  context.font = uiFont(12);
+  context.font = uiFont(size);
   context.textBaseline = 'top';
   const text = spacetime ? measureText(quantity, measured.value, true) : measureNumber(measured.value);
   context.strokeText(text, 0, 6);
@@ -1266,6 +1276,38 @@ function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at:
   context.restore();
 }
 
+/** The topmost measurement whose number is under the screen point `(x, y)`. */
+export function hitTestMeasure(construction: Construction, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
+  if (!measureValues.size) return null;
+  textWidths ??= document.createElement('canvas').getContext('2d');
+  for (let i = construction.objects.length - 1; i >= 0; i--) {
+    const object = construction.objects[i];
+    if (object.hidden || object.kind.type !== 'measure') continue;
+    const measured = measureValues.get(object.id);
+    if (!measured || !Number.isFinite(measured.x) || !Number.isFinite(measured.y)) continue;
+    const at = screenPoint({ x: measured.x, y: measured.y }, width, height, view);
+    const size = measureSize(object.style);
+    if (textWidths) textWidths.font = uiFont(size);
+    if (measured.dimension) {
+      // The number stands just below its line, turned to run along it: test in the frame of the number.
+      const path = toScreenRun(measured.dimension.line, width, height, view);
+      if (path.length < 2) continue;
+      const text = spacetime ? measureText(object.kind.data.quantity, measured.value, true) : measureNumber(measured.value);
+      let angle = dimensionAngle(path, at);
+      if (angle > Math.PI / 2 || angle < -Math.PI / 2) angle += Math.PI;
+      const dx = x - at.x, dy = y - at.y;
+      const u = dx * Math.cos(angle) + dy * Math.sin(angle), v = -dx * Math.sin(angle) + dy * Math.cos(angle);
+      const half = (textWidths?.measureText(text).width ?? text.length * 7) / 2 + 3;
+      if (Math.abs(u) <= half && v >= 3 && v <= size + 9) return object.id;
+      continue;
+    }
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime);
+    const half = (textWidths?.measureText(text).width ?? text.length * 7) / 2 + 7;
+    if (Math.abs(x - at.x) <= half && Math.abs(y - at.y) <= (size + 8) / 2) return object.id;
+  }
+  return null;
+}
+
 /** Each visible measurement as a small label at the place the engine chose for it. */
 function drawMeasures(context: CanvasRenderingContext2D, construction: Construction, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
   if (!measureValues.size) return;
@@ -1280,14 +1322,17 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
     const at = screenPoint({ x: measured.x, y: measured.y }, width, height, view);
     if (at.x < -80 || at.y < -20 || at.x > width + 80 || at.y > height + 20) continue;
     const on = lit(object.id);
+    const size = measureSize(object.style);
     if (measured.dimension) {
-      drawDimension(context, measured, object.kind.data.quantity, at, width, height, view, on, inkOf(object.style, on));
+      drawDimension(context, measured, object.kind.data.quantity, at, width, height, view, on, inkOf(object.style, on), size);
       continue;
     }
+    context.font = uiFont(size);
     const text = measureText(object.kind.data.quantity, measured.value, !!spacetime);
     const half = context.measureText(text).width / 2 + 7;
+    const tall = size + 8;
     context.beginPath();
-    context.roundRect(at.x - half, at.y - 10, half * 2, 20, 6);
+    context.roundRect(at.x - half, at.y - tall / 2, half * 2, tall, 6);
     context.fillStyle = on ? 'rgba(20,40,60,.82)' : 'rgba(8,12,20,.62)';
     context.fill();
     context.lineWidth = 1;

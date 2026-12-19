@@ -99,6 +99,8 @@ pub struct SceneText {
     pub rotation: f64,
     pub text: String,
     pub from_left: bool,
+    /// How much larger than usual it is written (a measurement's text size; 1 otherwise).
+    pub scale: f64,
 }
 
 /// Everything an exporter draws, in world coordinates.
@@ -710,10 +712,11 @@ pub fn to_svg(
             )
         };
         svg.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" text-anchor=\"{}\" dominant-baseline=\"central\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"15\" fill=\"{}\" stroke=\"none\"{}>{}</text>\n",
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"{}\" dominant-baseline=\"central\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"{}\" fill=\"{}\" stroke=\"none\"{}>{}</text>\n",
             num(tx),
             num(ty),
             if text.from_left { "start" } else { "middle" },
+            num(15.0 * text.scale),
             colors.text,
             turn,
             escape_xml(&text.text)
@@ -865,8 +868,13 @@ pub fn to_tikz(
     }
     for text in &scene.texts {
         out.push_str(&format!(
-            "  \\node[{}rotate={}] at {} {{{}}};\n",
+            "  \\node[{}{}rotate={}] at {} {{{}}};\n",
             if text.from_left { "anchor=west, " } else { "" },
+            if text.scale == 1.0 {
+                String::new()
+            } else {
+                format!("scale={}, ", num(text.scale))
+            },
             num(text.rotation.to_degrees()),
             pair(text.position),
             escape_latex(&text.text)
@@ -1162,6 +1170,7 @@ fn build_pdf(
     }
     const SIZE: f64 = 9.5;
     for text in &scene.texts {
+        let size = SIZE * text.scale;
         let written = pdf_writable(&text.text, font);
         let (shown, width) = match font {
             Some(font) => {
@@ -1170,7 +1179,7 @@ fn build_pdf(
                 for ch in written.chars() {
                     let glyph = font.glyph(ch);
                     let advance = *used.entry(glyph).or_insert_with(|| font.width(glyph));
-                    width += f64::from(advance) / 1000.0 * SIZE;
+                    width += f64::from(advance) / 1000.0 * size;
                     hex.push_str(&format!("{glyph:04X}"));
                 }
                 hex.push('>');
@@ -1179,16 +1188,16 @@ fn build_pdf(
             // The built-in fonts carry no widths here; an average is enough to centre a short number.
             None => (
                 format!("({})", pdf_text(&written)),
-                written.chars().count() as f64 * 0.53 * SIZE,
+                written.chars().count() as f64 * 0.53 * size,
             ),
         };
         let (sin, cos) = text.rotation.sin_cos();
         let back = if text.from_left { 0.0 } else { width / 2.0 };
-        let down = SIZE * 0.35;
+        let down = size * 0.35;
         let (tx, ty) = (x(text.position.x), y(text.position.y));
         c.push_str(&format!(
             "BT /F1 {} Tf {} rg {} {} {} {} {} {} Tm {shown} Tj ET\n",
-            num(SIZE),
+            num(size),
             rgb(colors.text),
             num(cos),
             num(sin),
@@ -1395,6 +1404,7 @@ mod tests {
                 opacity: Some(0.5),
                 point_size: None,
                 arrow: false,
+                text_size: None,
             }),
         )
         .unwrap();

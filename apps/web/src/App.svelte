@@ -20,7 +20,7 @@
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -2716,7 +2716,7 @@
 
     if (tool === 'select') {
       textGrab = null;
-      const hit = pointId ?? hitTestText(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view);
+      const hit = pointId ?? hitTestText(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestMeasure(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view);
       const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
       if (hitObject && draggable(hitObject) && layerBit(lockedLayers, hitObject.layer)) {
         selectedId = hit;
@@ -3771,6 +3771,7 @@
     if (!at) return;
     const hit = hitTestPoint(snapshot, positions, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 12, view)
       ?? hitTestText(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
+      ?? hitTestMeasure(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
       ?? hitTestCurve(snapshot, positions, straights, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 8, view);
     finishPointer();
     if (hit === null) { openCanvasMenu(event.clientX, event.clientY); return; }
@@ -4660,6 +4661,9 @@
             <label class="slider-row"><span>Opacity</span><input type="range" min="0.1" max="1" step="0.05" value={currentStyle.opacity ?? 1} oninput={(event) => applyStyle({ opacity: Number(event.currentTarget.value) })} /></label>
             {#if isTransform(selectedObject)}
               <button class="mini-toggle" onclick={() => startMorph(selectedObject!.id)}>Replay the transformation</button>
+            {/if}
+            {#if selectedObject.kind.type === 'measure'}
+              <label class="slider-row"><span>Text size</span><input type="range" min="8" max="40" step="1" value={currentStyle.text_size ?? 12} oninput={(event) => applyStyle({ text_size: Number(event.currentTarget.value) })} /></label>
             {/if}
             {#if isPointObject(selectedObject)}
               <label class="slider-row"><span>Point size</span><input type="range" min="2" max="12" step="0.5" value={currentStyle.point_size ?? 4.4} oninput={(event) => applyStyle({ point_size: Number(event.currentTarget.value) })} /></label>

@@ -144,7 +144,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Tangent lines from a point to a sphere; a point on the sphere (for the tangent plane) is made with the Point tool (2026-12-16).
 - [x] Point on a line, plane, sphere or circle, picked by the viewing ray (2026-12-16).
 - [x] Arc, sector and semicircle in space (2026-12-16).
-- [ ] Measurements as selectable objects in the Objects tab with their own style.
+- [x] Measurements as selectable objects in the Objects tab with their own style: picked by their number on the canvas, with a colour and a text size that are saved and exported (2026-12-19).
 
 **Workspace items from `PLAN.md` (§10, §20)**
 - [x] Search in the Objects tab, a keyboard-shortcut list, saving the draft when the page is hidden (2026-12-12).

@@ -736,6 +736,34 @@ const TESTS = [
     await page.until(`[...document.querySelectorAll('[role="menuitem"]')].some((b) => b.textContent.includes('Fit to view'))`, 'the menu of the view');
     await page.key('Escape');
   }],
+  ['selects a measurement by its number and sets its text size', async (page) => {
+    await start(page);
+    await page.key('y');
+    for (const at of [[560, 330], [720, 300], [660, 440], [560, 330]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list).endsWith('polygon'), 'a triangle');
+    await page.key('Escape');
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Area of a polygon');
+    await page.key('Enter');
+    await page.click(640, 315);
+    await page.untilDraft((list) => kinds(list).endsWith('polygon,measure'), 'the area');
+    await page.key('Escape');
+    await page.key('v');
+    await page.click(220, 640);
+    await sleep(400);
+    // The number of the area stands at the middle of the triangle: a click there picks the measurement.
+    await page.click(647, 357);
+    await page.until(`[...document.querySelectorAll('.slider-row span')].some((s) => s.textContent === 'Text size')`, 'the measurement to be selected');
+    await page.evaluate(`(() => { const box = [...document.querySelectorAll('.slider-row')].find((r) => r.textContent.includes('Text size')).querySelector('input'); box.value = '24'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page.untilDraft((list) => list.at(-1).style?.text_size === 24, 'the text size to be saved');
+    // A larger number is picked further from its middle, and the right-click menu reaches it too.
+    await page.click(220, 640);
+    await sleep(300);
+    await page.click(675, 357, 'right');
+    await page.until(`document.querySelector('[role="menu"]')?.textContent.includes('Measurement')`, 'the menu of the measurement');
+    await page.key('Escape');
+  }],
   ['bends the plane with the curvature slider', async (page) => {
     await start(page);
     await page.key('y');
