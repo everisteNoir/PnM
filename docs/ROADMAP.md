@@ -114,7 +114,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Ellipse, hyperbola and parabola by foci and directrix on the sphere and in the elliptic plane, drawn in 2D and on the globe or hemisphere.
 - [x] A polar grid above K = 0 that cross-fades with the square grid; the curvature slider travels with a bend chosen by name.
 - [ ] Spherical and elliptic conics: by five points, intersections, tangents and held points.
-- [ ] Keeping lengths when the figure has more than 16 free points (today only the distance from the origin is kept, so the animation does not stutter), possibly by spreading the decision over several frames.
+- [ ] Keeping every length when the figure has more than 16 free points. Since 2026-12-19 each point keeps its distance from the origin exactly (a secant search along its ray, about 2 ms a frame at 1000 points) and the panel counts the lengths that change; keeping all of them needs a sparse solver, possibly with the decision spread over several frames.
 - [ ] Interaction tests (`scripts/ui-test.mjs`) for the new tools in the curved planes: bending and measuring a segment, constraints on the sphere, centres, text and conics.
 - [ ] A document opened at K > 0 shows the polar grid at once instead of cross-fading from the square one.
 

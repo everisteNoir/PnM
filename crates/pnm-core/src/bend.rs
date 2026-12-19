@@ -679,8 +679,11 @@ impl Construction {
             .filter(|o| matches!(o.kind, ObjectKind::Point { .. }))
             .map(|o| o.id)
             .collect();
-        if free.is_empty() || free.len() > MOST_POINTS {
+        if free.is_empty() {
             return 0;
+        }
+        if free.len() > MOST_POINTS {
+            return self.keep_reach(before, &free);
         }
         // The origin is a point of its own, held in place, so that its distances can be kept like the rest.
         let kept = (self.constraints.len(), self.next_id);
@@ -697,6 +700,140 @@ impl Construction {
         self.objects.retain(|o| o.id != origin);
         self.next_id = kept.1;
         loosened
+    }
+
+    /// The pairs of points whose distance the figure shows: segments, the radius of a circle, measured
+    /// distances and the sides of polygons, each once.
+    fn drawn_lengths(&self) -> Vec<(ObjectId, ObjectId)> {
+        let mut drawn: Vec<(ObjectId, ObjectId)> = Vec::new();
+        let mut side = |a: ObjectId, b: ObjectId| {
+            let pair = if a < b { (a, b) } else { (b, a) };
+            if a != b && !drawn.contains(&pair) {
+                drawn.push(pair);
+            }
+        };
+        for object in &self.objects {
+            match &object.kind {
+                ObjectKind::Segment { start, end } => side(*start, *end),
+                ObjectKind::Circle { center, through } => side(*center, *through),
+                ObjectKind::Measure {
+                    quantity: Quantity::Distance,
+                    targets,
+                } if targets.len() == 2 => side(targets[0], targets[1]),
+                ObjectKind::Polygon { vertices } => {
+                    for (i, v) in vertices.iter().enumerate() {
+                        side(*v, vertices[(i + 1) % vertices.len()]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        drawn
+    }
+
+    /// For a figure too large for the solver: every free point keeps its distance from the origin, moving
+    /// along its ray from there, so the figure keeps its reach as the plane changes. The search starts where
+    /// the radial map put the point, which is near. Returns how many of the lengths drawn this changes.
+    fn keep_reach(&mut self, before: &Self, free: &[ObjectId]) -> usize {
+        const STEPS: usize = 60;
+        let (old, new, positions) = (
+            before.length_scale(),
+            self.length_scale(),
+            before.positions(),
+        );
+        let now_at = self.positions();
+        let reach = |c: &Self, p: Vec2| plane_distance(c, Vec2::ZERO, p);
+        let mut moved: std::collections::HashMap<ObjectId, Vec2> = std::collections::HashMap::new();
+        for id in free {
+            let (Some(was), Some(now)) = (positions.get(id).copied(), now_at.get(id).copied())
+            else {
+                continue;
+            };
+            let Some(wanted) = reach(before, was).map(|d| (d * old / new).abs()) else {
+                continue;
+            };
+            let size = now.length();
+            if wanted <= MIN_LENGTH || size <= MIN_LENGTH {
+                continue;
+            }
+            let ray = now * (1.0 / size);
+            // The distance grows along the ray from the origin until the edge of the plane; past the edge, or
+            // where it is of the other kind, there is none.
+            let gap = |s: f64| reach(self, ray * s).map(|d| d.abs() - wanted);
+            let close = |g: f64| g.abs() <= crate::constraints::SOLVE_TOLERANCE * wanted.max(1.0);
+            // Secant steps first; a bracket and bisection if they leave the plane or do not settle.
+            let (mut s0, mut s1) = (size, size * (1.0 + 1e-3));
+            let mut found = None;
+            if let (Some(mut g0), Some(mut g1)) = (gap(s0), gap(s1)) {
+                for _ in 0..8 {
+                    if close(g1) {
+                        found = Some(s1);
+                        break;
+                    }
+                    let slope = (g1 - g0) / (s1 - s0);
+                    if !slope.is_finite() || slope <= 0.0 {
+                        break;
+                    }
+                    let next = s1 - g1 / slope;
+                    let Some(gn) = (next > 0.0).then(|| gap(next)).flatten() else {
+                        break;
+                    };
+                    (s0, g0, s1, g1) = (s1, g1, next, gn);
+                }
+            }
+            if found.is_none() {
+                let mut high = size;
+                while matches!(gap(high), Some(g) if g < 0.0)
+                    && high < crate::MAX_ABS_COORDINATE / 2.0
+                {
+                    high *= 2.0;
+                }
+                let mut low = 0.0;
+                for _ in 0..STEPS {
+                    let mid = (low + high) * 0.5;
+                    match gap(mid) {
+                        Some(g) if g < 0.0 => low = mid,
+                        _ => high = mid,
+                    }
+                }
+                let mid = (low + high) * 0.5;
+                found = gap(mid).filter(|g| close(*g)).map(|_| mid);
+            }
+            if let Some(s) = found {
+                moved.insert(*id, ray * s);
+            }
+        }
+        for object in &mut self.objects {
+            if let (Some(at), ObjectKind::Point { position }) =
+                (moved.get(&object.id), &mut object.kind)
+            {
+                *position = *at;
+            }
+        }
+        // The lengths drawn that now measure otherwise.
+        let after = self.positions();
+        let measure = |c: &Self,
+                       at: &std::collections::HashMap<ObjectId, Vec2>,
+                       scale: f64,
+                       a: ObjectId,
+                       b: ObjectId| {
+            plane_distance(c, *at.get(&a)?, *at.get(&b)?).map(|d| d * scale)
+        };
+        before
+            .drawn_lengths()
+            .into_iter()
+            .filter(|(a, b)| {
+                match (
+                    measure(before, &positions, old, *a, *b),
+                    measure(self, &after, new, *a, *b),
+                ) {
+                    (Some(x), Some(y)) => {
+                        (x - y).abs() > crate::constraints::SOLVE_TOLERANCE * x.abs().max(1.0)
+                    }
+                    _ => true,
+                }
+            })
+            .count()
     }
 
     fn fit_lengths(
@@ -755,29 +892,7 @@ impl Construction {
             let d = plane_distance(before, *positions.get(&a)?, *positions.get(&b)?)?;
             (d.abs() * old > MIN_LENGTH).then_some(d * old)
         };
-        let mut drawn: Vec<(ObjectId, ObjectId)> = Vec::new();
-        let mut side = |a: ObjectId, b: ObjectId| {
-            let pair = if a < b { (a, b) } else { (b, a) };
-            if a != b && !drawn.contains(&pair) {
-                drawn.push(pair);
-            }
-        };
-        for object in &before.objects {
-            match &object.kind {
-                ObjectKind::Segment { start, end } => side(*start, *end),
-                ObjectKind::Circle { center, through } => side(*center, *through),
-                ObjectKind::Measure {
-                    quantity: Quantity::Distance,
-                    targets,
-                } if targets.len() == 2 => side(targets[0], targets[1]),
-                ObjectKind::Polygon { vertices } => {
-                    for (i, v) in vertices.iter().enumerate() {
-                        side(*v, vertices[(i + 1) % vertices.len()]);
-                    }
-                }
-                _ => {}
-            }
-        }
+        let mut drawn = before.drawn_lengths();
         drawn.retain(|(a, b)| measured(*a, *b).is_some());
         if drawn.len() + free.len() > MOST_LENGTHS {
             return 0;

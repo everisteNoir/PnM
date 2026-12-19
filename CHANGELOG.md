@@ -22,6 +22,10 @@ All notable changes to PnM are documented here.
 - Lines of a **Cayley–Klein plane** draw in the way lines of the flat plane do, out from between their two points and only as far as the screen shows. They used to be sent thousands of units long, so their draw-in happened almost entirely off screen and they seemed to appear at once. Dragging the **Time** slider near 0, where a circle becomes a very long ellipse or two lines of simultaneous events, no longer stutters either. A reflection there now slides its point to its image along the line through the mirror's pole.
 - The dimension line of a **distance on the sphere** (and in the elliptic plane) whose arc runs through the far side no longer flies off across the screen: its stand-off and gauge lines are scaled by the largest stretch of the map along the arc.
 
+### Changed
+
+- When a figure has more than 16 points, a bend now keeps each point's distance from the origin exactly, and says how many drawn lengths change. Before, a large figure only followed the radial map.
+
 ### Added
 
 - **Rotations, translations and parallels** in the Cayley–Klein planes. A rotation turns by the plane's own angle: a turn, a rapidity or a Galilean shear. A translation moves along a line by an interval; it is built from two half-turns, so it works in all nine planes. At K = 0 a line has one parallel through a point. Wherever the absolute has real points, two limiting parallels run from the point to where the line meets the absolute.

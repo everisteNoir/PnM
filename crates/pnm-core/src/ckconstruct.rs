@@ -827,6 +827,36 @@ mod tests {
     }
 
     #[test]
+    fn a_large_figure_keeps_its_reach_when_the_plane_changes() {
+        let mut c = Construction::new_cayley_klein(0.0, 1.0).unwrap();
+        let ids: Vec<ObjectId> = (0..20)
+            .map(|i| {
+                let a = f64::from(i) * 0.31;
+                point(
+                    &mut c,
+                    0.4 * a.cos() * (1.0 + 0.02 * f64::from(i)),
+                    0.4 * a.sin(),
+                )
+            })
+            .collect();
+        for pair in ids.windows(2) {
+            c.add_segment(pair[0], pair[1]).unwrap();
+        }
+        let plane = |c: &Construction| c.signature().unwrap();
+        let reach = |c: &Construction, id: ObjectId| {
+            plane(c).interval(Vec2::ZERO, c.positions()[&id]).unwrap()
+        };
+        let before: Vec<f64> = ids.iter().map(|id| reach(&c, *id)).collect();
+        let (after, loosened) = c.resigned_planned(-0.6, 1.0, &mut None).unwrap();
+        for (id, was) in ids.iter().zip(&before) {
+            let now = reach(&after, *id);
+            assert!((now - was).abs() < 1e-6, "{was} {now}");
+        }
+        // The sides themselves are not all kept, and that is said.
+        assert!(loosened > 0 && loosened <= 19);
+    }
+
+    #[test]
     fn parallels_turns_and_translations_in_the_planes() {
         let mut c = Construction::new_cayley_klein(-1.0, 1.0).unwrap();
         let (a, b, p) = (
