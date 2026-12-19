@@ -8,7 +8,7 @@ use crate::geometry::GeometryFamily;
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
 
 /// Look of an export. `Print` is dark ink on white; `Universe` mirrors the on-screen black theme; `Manim` is white
-/// paper like `Print`, with each kind of object in the darker shades of Manim's colours, which read on white.
+/// paper like `Print`, with each kind of object in darker shades of the Manim theme's colours, which read on white.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Theme {
     #[default]
@@ -493,16 +493,16 @@ fn palette(theme: Theme) -> Palette {
     }
 }
 
-/// The colour a Manim export gives an object of this kind when it has none of its own: the kinds of `MANIM_TONES`
-/// in `apps/web/src/lib/palette.ts`, in Manim's darker shades (BLUE_E, GREEN_E, TEAL_E…) so they read on white.
-/// Free points stay in the paper's ink.
+/// The colour a Manim export gives an object of this kind when it has none of its own: the roles of `MANIM_TONES`
+/// in `apps/web/src/lib/palette.ts` (brick-red circles, jade lines and polygons, amber points), in darker shades
+/// that read on white paper.
 fn manim_tone(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "point_on" | "offset" => "#a24d61",
+        "point_on" | "offset" => "#c8711a",
         "midpoint" | "center" | "antipode" | "pole" | "intersection" | "point_at_infinity"
         | "conic_pole" | "harmonic_conjugate" | "projective_image" | "inversion"
         | "triangle_centre" | "perspectivity" | "involution" | "reflect" | "rotate" | "boost"
-        | "translate" | "dilate" | "angle" | "line_angle" => "#e07a1f",
+        | "translate" | "dilate" | "angle" | "line_angle" => "#b8862a",
         "perpendicular"
         | "parallel"
         | "limiting_parallel"
@@ -515,19 +515,20 @@ fn manim_tone(kind: &str) -> Option<&'static str> {
         | "tangent_at"
         | "polar"
         | "conic_polar"
-        | "null_line" => "#29abca",
+        | "null_line" => "#2e9a78",
         "circle"
         | "circle_radius"
         | "circle_through_three"
         | "circle_compass"
         | "arc"
         | "sector"
-        | "semicircle" => "#699c52",
-        "ellipse" | "hyperbola" | "parabola" | "conic_five" | "conic_matrix" => "#715582",
-        "polygon" => "#49a88f",
-        "function" | "implicit" => "#d147bd",
-        "locus" | "envelope" => "#9a72ac",
-        "line" | "segment" | "ray" | "vector" => "#236b8e",
+        | "semicircle" => "#b03c22",
+        "ellipse" | "hyperbola" | "parabola" | "conic_five" | "conic_matrix" => "#8a4f78",
+        "polygon" => "#1e8a66",
+        "function" | "implicit" => "#a8781f",
+        "locus" | "envelope" => "#6d64b8",
+        "line" | "segment" | "ray" | "vector" => "#1e8a66",
+        "point" => "#c8711a",
         _ => return None,
     })
 }
@@ -554,7 +555,7 @@ fn scene_for(construction: &Construction, options: &ExportOptions) -> Result<Sce
             .ok()
             .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_owned));
         let tone = if fixed.contains(&object.id) {
-            Some("#cf5044")
+            Some("#c0392b")
         } else {
             kind.as_deref().and_then(manim_tone)
         };
@@ -1560,13 +1561,13 @@ mod tests {
             ..ExportOptions::default()
         };
         let svg = to_svg(&c, &manim).unwrap();
-        // A circle turns GREEN_E on white paper; a colour of its own is kept.
-        assert!(svg.contains("#699c52") && svg.contains("#ffffff") && !svg.contains("#000000"));
+        // A circle turns brick red on white paper; a colour of its own is kept.
+        assert!(svg.contains("#b03c22") && svg.contains("#ffffff") && !svg.contains("#000000"));
         assert!(svg.contains("#123456"));
         assert!(!to_tikz(&c, &manim).unwrap().contains("fill[black]"));
         assert!(!to_svg(&c, &ExportOptions::default())
             .unwrap()
-            .contains("#699c52"));
+            .contains("#b03c22"));
     }
 
     #[test]

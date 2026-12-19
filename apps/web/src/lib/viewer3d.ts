@@ -1,4 +1,4 @@
-import { isTone } from './palette';
+import { isTone, MANIM_GOLD, MANIM_INK } from './palette';
 import { fadeEdgesWithMask } from './edgeFade';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
@@ -895,7 +895,7 @@ export class Viewer3D {
     this.forEachDrawable((d) => {
       const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
       const lit = strong || (d.id !== undefined && d.id === this.hover);
-      const rgb = manim && lit ? '247,217,111' : hexToRgb(d.color) ?? '255,255,255';
+      const rgb = manim && lit ? MANIM_GOLD : hexToRgb(d.color) ?? (manim ? MANIM_INK : '255,255,255');
       const shown = d.fade * (d.dim ?? 1);
       ctx.globalAlpha = shown;
       // Round ends would overlap where the stretches of a fading line meet and show as beads.
@@ -1028,10 +1028,10 @@ export class Viewer3D {
     ctx.save();
     ctx.lineWidth = 1;
     ctx.lineCap = 'butt';
-    // Manim's NumberPlane: lines of BLUE_D, much stronger than the faint white floor of Space.
+    // The Manim floor is faint cream, a little stronger than the faint white floor of Space.
     const manim = isManim();
-    const peak = (manim ? .38 : .08) * grow;
-    const ink = manim ? '41,171,202' : '255,255,255';
+    const peak = (manim ? .16 : .08) * grow;
+    const ink = manim ? MANIM_INK : '255,255,255';
     // Every line dissolves towards its ends, and lines far from the middle are fainter. A gradient per line is slow to
     // rasterise, so each line is cut into five pieces whose opacity is rounded to one of a few levels, and all the pieces of
     // one level are stroked together: the same dissolve (steps of 1% opacity, invisible) at a handful of strokes per frame.

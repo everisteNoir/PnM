@@ -153,7 +153,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Layer visibility and locking (2026-12-16).
 - [x] A light theme (2026-12-16); replaced by the Space and Manim themes (2026-12-19).
 - [x] Manim theme follow-ups (2026-12-20): picked, let go and hovered objects turn yellow and thicken and turn back on Manim's
-  `smooth` rate; a NumberPlane-blue floor grid and Create/FadeOut timing in 3D; a "Manim scene" export preset (white paper, objects in darker Manim shades).
+  `smooth` rate; a floor grid and Create/FadeOut timing in 3D; a "Manim scene" export preset (white paper, objects in darker Manim shades).
 - [x] A command palette (2026-12-16).
 - [x] Toolbar customisation: hide and reorder tools, kept on the device, with Reset (2026-12-19).
 - [x] A draft store (IndexedDB) for documents too large for localStorage (2026-12-16).

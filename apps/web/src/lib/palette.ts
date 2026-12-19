@@ -19,19 +19,24 @@ export const TONES = {
 
 type Tone = keyof typeof TONES;
 
-/** The same roles in the Manim theme, in the colours of the Manim library. Lines and segments are BLUE there. */
-export const MANIM_TONES: Record<Tone | 'line', string> = {
-  fixed: '#fc6255', // RED_C
-  glider: '#ec92ab', // MAROON_B
-  derived: '#ff862f', // ORANGE
-  built: '#9cdceb', // BLUE_B
-  circle: '#83c167', // GREEN_C
-  conic: '#b189c6', // PURPLE_B
-  polygon: '#5cd0b3', // TEAL_C
-  curve: '#dc75cd', // LIGHT_PINK
-  trace: '#caa3e8', // PURPLE_A
-  line: '#58c4dd', // BLUE_C
+/** The same roles in the Manim theme, in the colours of the Anphia channel's Manim videos: brick-red circles, jade
+ *  lines and polygons, amber points and cream lettering. */
+export const MANIM_TONES: Record<Tone | 'line' | 'point', string> = {
+  fixed: '#e0603f', // vermilion: a pinned point
+  glider: '#f0a64a', // light amber
+  derived: '#f2c35e', // gold
+  built: '#7fd1b0', // pale jade
+  circle: '#c94a2e', // brick red
+  conic: '#c98fb0', // mauve
+  polygon: '#33b88c', // jade
+  curve: '#d9a441', // mustard
+  trace: '#a9a3e0', // lavender
+  line: '#33b88c', // jade
+  point: '#e8932c', // amber
 };
+/** The Manim theme's ink (names, axes, marks) and its highlight, as "r,g,b". */
+export const MANIM_INK = '233,220,195';
+export const MANIM_GOLD = '245,200,90';
 const MANIM_LINES = ['line', 'segment', 'ray', 'vector', 'line3d', 'segment3d'];
 
 /** Object kinds of the plane and of space. Kinds that are not listed (free points, lines, segments, rays, vectors) stay white. */
@@ -51,6 +56,7 @@ const BY_KIND = new Map<string, string>(Object.entries(KINDS).flatMap(([tone, ki
 const MANIM_BY_KIND = new Map<string, string>([
   ...Object.entries(KINDS).flatMap(([tone, kinds]) => kinds.map((kind) => [kind, MANIM_TONES[tone as Tone]] as const)),
   ...MANIM_LINES.map((kind) => [kind, MANIM_TONES.line] as const),
+  ['point', MANIM_TONES.point],
 ]);
 
 export const toneOfKind = (kind: string): string | undefined => (isManim() ? MANIM_BY_KIND : BY_KIND).get(kind);
