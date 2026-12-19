@@ -28,6 +28,7 @@
   import { runBenchmark } from './lib/bench';
   import { noteFrame, glowMoving, onLag } from './lib/quality';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
+  import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
   import { readGeogebraXml, writeGgb } from './lib/ggb';
   import { pngFromSvg } from './lib/png';
   import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type ObjectStyle, type DashKind, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
@@ -222,9 +223,18 @@
   $: bendShown = (bendable || proj || hilbert) && !landing && mode === '2d' && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
-  $: groups = TOOL_GROUPS
+  $: offered = TOOL_GROUPS
     .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' && !round ? HYPERBOLIC_3D.has(id) : !toolAvailable(family, id) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
+  /** The toolbar as the user arranged it (Customize toolbar): hidden tools left out, the rest in their order. */
+  let toolbarPrefs: ToolbarPrefs = loadToolbar();
+  let toolbarOpen = false;
+  $: groups = arrange(offered, toolbarPrefs);
+  $: offeredHere = new Set(offered.flatMap((group) => group.tools));
+  function arrangeToolbar(next: ToolbarPrefs): void {
+    toolbarPrefs = next;
+    saveToolbar(next);
+  }
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
   const labelOf = (id: DockItem, view: string) => (view === '3d' ? LABELS_3D[id] ?? toolMeta(id).label : toolMeta(id).label);
@@ -388,7 +398,7 @@
         return;
       }
       if (mode === '3d' && !round) {
-        if (key === 'escape') { openGroup = null; menuOpen = false; keysOpen = false; return; }
+        if (key === 'escape') { openGroup = null; menuOpen = false; keysOpen = false; toolbarOpen = false; return; }
         if (key === '?') { keysOpen = !keysOpen; return; }
         const item = TOOL_META.find((entry) => entry.shortcut.toLowerCase() === key);
         if (item && !event.shiftKey && IN_3D.has(item.id) && item.id !== 'function') { event.preventDefault(); setTool(item.id as Tool); }
@@ -3769,6 +3779,7 @@
       action('objects', 'Show or hide the Objects panel', toggleInspector, undefined, 'View'),
       action('dimension', flat ? 'Switch to 3D' : 'Switch to 2D', () => setMode(flat ? '3d' : '2d'), undefined, 'View'),
       action('keys', 'Keyboard shortcuts', () => (keysOpen = true), '?', 'Help'),
+      action('toolbar', 'Customize the toolbar', () => (toolbarOpen = true), undefined, 'View'),
       action('formulas', 'Functions and equations', openReference, undefined, 'Help'),
       ...(['svg', 'pdf', 'tikz', 'png'] as const).map((format) => action(`export-${format}`, `Export ${format === 'tikz' ? 'TikZ' : format.toUpperCase()}`, () => void exportAs(format), undefined, 'Export')),
       ...tools,
@@ -4128,6 +4139,7 @@
           <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>
           <button role="menuitem" onclick={() => { menuOpen = false; paletteOpen = true; }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Command palette<kbd>Ctrl K</kbd></button>
           <button role="menuitem" onclick={() => { menuOpen = false; keysOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Keyboard shortcuts<kbd>?</kbd></button>
+          <button role="menuitem" onclick={() => { menuOpen = false; toolbarOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg>Customize toolbar…</button>
           <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
           <hr />
           <p class="menu-label">Examples</p>
@@ -4235,6 +4247,36 @@
       <dl class="key-list">
         {#each TOOL_KEYS as item (item.id)}<dt><kbd>{item.shortcut}</kbd></dt><dd>{item.label}{SPACE_ONLY.includes(item.id) ? ' (3D)' : ''}</dd>{/each}
       </dl>
+    </aside>
+  {/if}
+
+  {#if toolbarOpen}
+    <aside class="reference glass toolbar-editor" aria-label="Customize toolbar" out:glide={{ y: -8, duration: 200 }}>
+      <header>
+        <strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.panel}</svg>Customize toolbar</strong>
+        <span class="toolbar-editor-actions">
+          <button class="dash-chip" disabled={toolbarPrefs === DEFAULT_TOOLBAR || (!toolbarPrefs.hidden.length && !Object.keys(toolbarPrefs.order).length)} onclick={() => arrangeToolbar(DEFAULT_TOOLBAR)}>Reset</button>
+          <button class="report-close" aria-label="Close" onclick={() => (toolbarOpen = false)}>×</button>
+        </span>
+      </header>
+      <p class="toolbar-editor-note">Untick a tool to take it off the toolbar; its shortcut and the command palette still reach it. The arrows move it within its family. Saved on this device.</p>
+      {#each TOOL_GROUPS as group (group.id)}
+        {@const list = ordered(group.id, group.tools, toolbarPrefs)}
+        <p class="menu-label">{group.label}</p>
+        <ul class="toolbar-editor-list">
+          {#each list as id, at (id)}
+            <li class:off={toolbarPrefs.hidden.includes(id)} class:elsewhere={!offeredHere.has(id)} animate:flip={{ duration: 220 }}>
+              <label>
+                <input type="checkbox" checked={id === ALWAYS_SHOWN || !toolbarPrefs.hidden.includes(id)} disabled={id === ALWAYS_SHOWN} onchange={() => arrangeToolbar(toggled(toolbarPrefs, id))} />
+                <svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS[id] ?? ''}</svg>
+                <span>{toolMeta(id).label}</span>
+              </label>
+              <button aria-label="Move {toolMeta(id).label} up" disabled={at === 0} onclick={() => arrangeToolbar(moved(toolbarPrefs, group.id, group.tools, id, -1))}>↑</button>
+              <button aria-label="Move {toolMeta(id).label} down" disabled={at === list.length - 1} onclick={() => arrangeToolbar(moved(toolbarPrefs, group.id, group.tools, id, 1))}>↓</button>
+            </li>
+          {/each}
+        </ul>
+      {/each}
     </aside>
   {/if}
 

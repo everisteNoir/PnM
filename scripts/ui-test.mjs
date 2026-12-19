@@ -581,6 +581,40 @@ const TESTS = [
     await sleep(300);
     expect((await page.evaluate(`document.documentElement.dataset.theme ?? ''`)) === '', 'a saved light theme was not read as Space');
   }],
+  ['customizes the toolbar and keeps the arrangement', async (page) => {
+    await start(page);
+    const dock = `[...document.querySelectorAll('.dock-button')].map((b) => b.getAttribute('aria-label'))`;
+    const open = async () => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type('Customize the toolbar');
+      await page.key('Enter');
+      await page.until(`!!document.querySelector('[aria-label="Customize toolbar"]')`, 'the toolbar editor');
+    };
+    await open();
+    const box = (label) => `[...document.querySelectorAll('.toolbar-editor-list li')].find((li) => li.querySelector('span')?.textContent === ${JSON.stringify(label)})`;
+    await page.evaluate(`${box('Line')}.querySelector('input').click()`);
+    await page.until(`${dock}.includes('Segment') && !${dock}.includes('Line')`, 'the Line tool to leave the toolbar');
+    // Off the toolbar it still answers to its shortcut.
+    await page.key('Escape');
+    await page.key('l');
+    await page.click(500, 300);
+    await page.click(760, 330);
+    await page.untilDraft((list) => kinds(list) === 'point,point,line', 'a line by its shortcut');
+    // Moved down, Segment gives the family's place to the next tool.
+    await open();
+    await page.evaluate(`${box('Segment')}.querySelector('button[aria-label^="Move Segment down"]').click()`);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-toolbar') ?? '{}').order?.lines?.indexOf('segment') > 1`, 'the new order saved');
+    expect(!(await page.evaluate(dock)).includes('Segment'), 'Segment still leads its family');
+    // Kept after a reload, and undone by Reset.
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas');
+    await page.until(`${dock}.length > 0 && !${dock}.includes('Line')`, 'the arrangement after a reload');
+    await open();
+    await page.press('.toolbar-editor button', 'Reset');
+    await page.until(`${dock}.includes('Line') && localStorage.getItem('pnm-toolbar') === null`, 'the toolbar to be reset');
+  }],
   ['bends the plane with the curvature slider', async (page) => {
     await start(page);
     await page.key('y');

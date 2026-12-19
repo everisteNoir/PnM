@@ -149,7 +149,12 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Duplicate a selection; a context menu on objects (2026-12-16). The 3D view has neither yet.
 - [x] Layer visibility and locking (2026-12-16).
 - [x] A light theme (2026-12-16); replaced by the Space and Manim themes (2026-12-19).
+- [ ] Manim theme, still open (set aside until the plan of 2026-12-19 is done):
+  - a deselected object turns back from yellow gradually, and one picked again within 3 s turns yellow gradually too;
+  - a hovered stroke thickens smoothly;
+  - in 3D, a NumberPlane-blue floor grid and Create/FadeOut on Manim's `smooth` rate for new and deleted objects;
+  - an export preset in the Manim look (SVG/PDF/PNG).
 - [x] A command palette (2026-12-16).
-- [ ] Toolbar customisation.
+- [x] Toolbar customisation: hide and reorder tools, kept on the device, with Reset (2026-12-19).
 - [x] A draft store (IndexedDB) for documents too large for localStorage (2026-12-16).
 - [x] Automated UI interaction tests (2026-12-16): placing, dragging, undo/redo, context menu, palette, texts, drafts, video, 3D, the other geometries.

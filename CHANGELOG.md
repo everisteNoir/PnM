@@ -30,6 +30,8 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Customize the toolbar** (menu or command palette): untick a tool to take it off the toolbar, move tools up and down within their family, and **Reset** to go back. The arrangement is kept on this device; a hidden tool still answers to its shortcut and to the command palette, and Move always stays.
+
 - **Conics through five points on the sphere and in the elliptic plane.** On the sphere the conic is two opposite ovals; in the elliptic plane it is one. Every conic there, by five points or by foci, can now be crossed with a line, a circle or another conic, carry a point, and have a tangent at that point.
 - **Arcs, sectors, tangents and loci in the elliptic plane.** An arc measures its share of the circle's length, and a sector its share of the area. A tangent from a point outside a circle touches it, and that tangent touches the opposite circle too. A locus that goes over the rim is cut where it comes back on the other side, not drawn across the disk.
 - **A 3D view of every Cayley–Klein plane** on its quadric: the sphere, the hyperbolic bowl, and the hyperboloids of de Sitter and anti-de Sitter. Each point is a pair of opposite points, so the time-like lines of anti-de Sitter visibly close up round the waist. You can build on it with the plane's tools.
