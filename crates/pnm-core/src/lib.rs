@@ -2646,6 +2646,16 @@ impl Construction {
             }
             return self.push_intersection(first, second, index);
         }
+        if self.is_hyperbolic() && conics {
+            // A hyperbola has two branches, and a conic is no circle: it is looked for up to a few times.
+            if usize::from(index) >= hconic::MOST_MEETINGS {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second || !self.hyperbolic_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
         if self.is_hyperbolic() {
             // Two lines meet once; a circle adds a second point.
             let circles = [first, second]

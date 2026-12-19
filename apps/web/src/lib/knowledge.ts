@@ -37,9 +37,10 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Circles', body: 'A hyperbolic circle is an ordinary circle inside the disk, but its hyperbolic centre is not its drawn centre. Circumference $2\\pi \\sinh r$, area $2\\pi(\\cosh r - 1)$.' },
       { title: 'Area from angles', body: 'A polygon with $n$ corners has area $(n - 2)\\pi - \\textstyle\\sum$ (its angles): the angle sum is always less than a flat polygon\'s.' },
       { title: 'Parallels', body: 'Through a point off a line there are many lines that never meet it. Two of them are the limiting parallels that touch it at the boundary; lines that never meet at all have one common perpendicular.' },
+      { title: 'Conics by foci', body: 'An ellipse keeps the sum of the distances to its foci, a hyperbola their difference, and a parabola is as far from its focus as from its line. Each is found along the rays from a focus, so a point on it is held by its direction from there; where it meets another curve is where that distance rule changes sign along the other curve.' },
     ],
     missing: 'There are no similar figures of different sizes, so no dilation. Points are kept a small margin away from the boundary and are refused, not clamped, if they would leave the disk.',
-    code: 'crates/pnm-core: hyperbolic.rs (kernel), hconstruct.rs (constructions).',
+    code: 'crates/pnm-core: hyperbolic.rs (kernel), hconstruct.rs (constructions), hconic.rs (conics).',
   },
   {
     id: 'spherical',

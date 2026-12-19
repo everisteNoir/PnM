@@ -360,6 +360,23 @@ const TESTS = [
       }
     }
   }],
+  ['puts a point and its tangent on a hyperbolic ellipse', async (page) => {
+    await start(page);
+    await page.press('.bend-marks button', 'hyperbolic');
+    await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Ellipse (2');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    for (const [x, y] of [[580, 400], [700, 400], [640, 340]]) await page.click(x, y);
+    await page.untilDraft((list) => kinds(list).endsWith('ellipse'), 'the ellipse');
+    await page.key('Escape');
+    // The reflection in the horizontal diameter keeps the foci, so the mirror of the third point is on it too.
+    await page.key('z');
+    await page.click(640, 460);
+    await page.untilDraft((list) => kinds(list).endsWith('ellipse,point_on,tangent_at'), 'a point on it and the tangent there');
+  }],
   ['shows the hyperbolic plane in the Klein model and back', async (page) => {
     await start(page);
     await page.press('.bend-marks button', 'hyperbolic');

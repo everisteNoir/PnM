@@ -127,7 +127,8 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).
 - [x] Angle of parallelism, horocycles and hypercycles (2026-12-16).
 - [x] Ellipse, hyperbola and parabola as hyperbolic loci; constraints (fix, distance, perpendicular, equal length, on a locus); first 3D objects in the Poincaré ball (point, midpoint, segment, line, ray, plane, polygon, sphere) (2026-12-16).
-- [ ] Still open: envelope, function graphs, conics by five points; intersections, tangents and held points on hyperbolic conics; in 3D: intersections, measurements, held points, transformations and solids.
+- [x] Hyperbolic conics meet lines, circles, cycles and each other, carry points and have a tangent at a point (2026-12-19).
+- [ ] Still open: envelope, function graphs, conics by five points; in 3D: intersections, measurements, held points, transformations and solids.
 - [x] Segment of given length in the hyperbolic, spherical and elliptic planes (2026-12-18). Dilation has no meaning there.
 - [x] SVG, PDF, TikZ and PNG export of hyperbolic, spherical and projective documents (2026-12-16).
 - [ ] Export to `.ggb` (GeoGebra has no hyperbolic plane, so this stays refused unless a way to express it is found).

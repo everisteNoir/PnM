@@ -143,9 +143,15 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
             ends: None,
         }),
         ObjectKind::TangentAt { point: p } => {
-            let ObjectKind::PointOn { curve, .. } = &index.get(p)?.kind else {
+            let ObjectKind::PointOn { curve, parameter } = &index.get(p)?.kind else {
                 return None;
             };
+            if let Some(conic) = hconic_of(index, *curve, positions) {
+                return Some(HCurve {
+                    geodesic: conic.tangent(*parameter)?,
+                    ends: None,
+                });
+            }
             let circle = hcircle(index, *curve, positions)?;
             let at = disk(positions, p)?;
             let radius = circle.center().geodesic_to(at).ok()?;
@@ -438,6 +444,95 @@ fn meet(first: Shape, second: Shape, index: u8) -> Option<DiskPoint> {
     (reaches(first) && reaches(second)).then_some(p)
 }
 
+/// The ellipse, hyperbola or parabola `id`, or `None` when it is no conic or is degenerate.
+fn hconic_of(
+    index: &Index,
+    id: ObjectId,
+    positions: &HashMap<ObjectId, Vec2>,
+) -> Option<hconic::HConic> {
+    let at = |id: &ObjectId| disk(positions, id);
+    match &index.get(&id)?.kind {
+        ObjectKind::Ellipse { f1, f2, through } => {
+            hconic::conic_by_foci(at(f1)?, at(f2)?, at(through)?, false)
+        }
+        ObjectKind::Hyperbola { f1, f2, through } => {
+            hconic::conic_by_foci(at(f1)?, at(f2)?, at(through)?, true)
+        }
+        ObjectKind::Parabola { focus, directrix } => {
+            hconic::parabola_of(at(focus)?, hcurve(index, *directrix, positions)?.geodesic)
+        }
+        _ => None,
+    }
+}
+
+/// The parameters a geodesic covers: between the ends of a segment or ray, and just inside the ends at
+/// infinity of a whole line.
+fn geodesic_range(curve: HCurve) -> (f64, f64) {
+    let (a, b) = match curve.ends {
+        Some((a, b)) => (a.position(), b.position()),
+        None => {
+            let [a, b] = curve.geodesic.ideal_endpoints();
+            (a, b)
+        }
+    };
+    let (ta, tb) = (curve.geodesic.parameter(a), curve.geodesic.parameter(b));
+    let (lo, hi) = (ta.min(tb), ta.max(tb));
+    let margin = if curve.ends.is_some() {
+        0.0
+    } else {
+        (hi - lo) * 1.0e-3
+    };
+    (lo + margin, hi - margin)
+}
+
+/// The parameters a horocycle or hypercycle covers, just inside its ends at infinity.
+fn cycle_range(cycle: &Cycle) -> (f64, f64) {
+    match cycle.curve {
+        Curve::Straight { .. } => (1.0e-3, 1.0 - 1.0e-3),
+        _ => {
+            let margin = cycle.sweep * 1.0e-3;
+            (cycle.from + margin, cycle.from + cycle.sweep - margin)
+        }
+    }
+}
+
+/// The `which`-th point where a conic meets a line, circle, cycle or another conic: in order along the other
+/// curve, or along the first conic when both are conics.
+fn conic_meeting(
+    index: &Index,
+    first: ObjectId,
+    second: ObjectId,
+    positions: &HashMap<ObjectId, Vec2>,
+    which: u8,
+) -> Option<DiskPoint> {
+    let (conic, other) = match hconic_of(index, first, positions) {
+        Some(conic) => (conic, second),
+        None => (hconic_of(index, second, positions)?, first),
+    };
+    let most = usize::from(which) + 1;
+    let found = if let Some(second) = hconic_of(index, other, positions) {
+        hconic::meet_conics(&conic, &second, most)
+    } else {
+        match shape(index, other, positions)? {
+            Shape::Curve(h) => {
+                let (from, to) = geodesic_range(h);
+                hconic::meet_path(&|t| Some(h.geodesic.point_at(t)), from, to, &conic, most)
+            }
+            Shape::Circle(c) => {
+                let (center, radius) = c.euclidean();
+                let at = |t: f64| Some(center + Vec2::new(t.cos(), t.sin()) * radius);
+                hconic::meet_path(&at, 0.0, std::f64::consts::TAU, &conic, most)
+            }
+            Shape::Cycle(_) => {
+                let cycle = cycle(index, other, positions)?;
+                let (from, to) = cycle_range(&cycle);
+                hconic::meet_path(&|t| cycle.at(t), from, to, &conic, most)
+            }
+        }
+    };
+    DiskPoint::new(*found.get(usize::from(which))?).ok()
+}
+
 /// The points of a polygon, ideal ones included, or `None` when one of them is undefined.
 fn polygon_points(
     positions: &HashMap<ObjectId, Vec2>,
@@ -562,6 +657,9 @@ fn on_curve(
     positions: &HashMap<ObjectId, Vec2>,
     parameter: f64,
 ) -> Option<Vec2> {
+    if let Some(conic) = hconic_of(index, curve, positions) {
+        return conic.point(parameter);
+    }
     if let Some(h) = hcurve(index, curve, positions) {
         return Some(h.geodesic.point_at(clamp_to_ends(h, parameter)));
     }
@@ -761,23 +859,10 @@ impl Construction {
     pub(crate) fn hyperbolic_conics(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
         let positions = self.positions();
         let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
-        let at = |id: &ObjectId| disk(&positions, id);
         self.objects
             .iter()
             .filter_map(|object| {
-                let outline = match &object.kind {
-                    ObjectKind::Ellipse { f1, f2, through } => {
-                        hconic::two_foci(at(f1)?, at(f2)?, at(through)?, false)
-                    }
-                    ObjectKind::Hyperbola { f1, f2, through } => {
-                        hconic::two_foci(at(f1)?, at(f2)?, at(through)?, true)
-                    }
-                    ObjectKind::Parabola { focus, directrix } => hconic::parabola(
-                        at(focus)?,
-                        hcurve(&index, *directrix, &positions)?.geodesic,
-                    ),
-                    _ => None,
-                }?;
+                let outline = hconic_of(&index, object.id, &positions)?.outline()?;
                 Some((object.id, outline))
             })
             .collect()
@@ -845,7 +930,8 @@ impl Construction {
                     shape(&index, *second, &positions),
                 ) {
                     (Some(a), Some(b)) => meet(a, b, *which).map(DiskPoint::position),
-                    _ => None,
+                    _ => conic_meeting(&index, *first, *second, &positions, *which)
+                        .map(DiskPoint::position),
                 },
                 ObjectKind::PointOn { curve, parameter } => {
                     on_curve(&index, *curve, &positions, *parameter)
@@ -928,34 +1014,16 @@ impl Construction {
         let positions = self.hyperbolic_positions();
         let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
         if let Some(curve) = hcurve(&index, id, &positions) {
-            let (a, b) = match curve.ends {
-                Some((a, b)) => (a.position(), b.position()),
-                None => {
-                    let [a, b] = curve.geodesic.ideal_endpoints();
-                    (a, b)
-                }
-            };
-            let (ta, tb) = (curve.geodesic.parameter(a), curve.geodesic.parameter(b));
-            let (lo, hi) = (ta.min(tb), ta.max(tb));
-            let margin = if curve.ends.is_some() {
-                0.0
-            } else {
-                (hi - lo) * 1.0e-3
-            };
-            return Some((lo + margin, hi - margin));
+            return Some(geodesic_range(curve));
         }
         if hcircle(&index, id, &positions).is_some() {
             return Some((0.0, std::f64::consts::TAU));
         }
-        let cycle = cycle(&index, id, &positions)?;
+        if let Some(conic) = hconic_of(&index, id, &positions) {
+            return Some((0.0, conic.branches() as f64 * std::f64::consts::TAU));
+        }
         // Just inside the ends, which are at infinity.
-        Some(match cycle.curve {
-            Curve::Straight { .. } => (1.0e-3, 1.0 - 1.0e-3),
-            _ => {
-                let margin = cycle.sweep * 1.0e-3;
-                (cycle.from + margin, cycle.from + cycle.sweep - margin)
-            }
-        })
+        Some(cycle_range(&cycle(&index, id, &positions)?))
     }
 
     /// Whether `id` is a line, segment or perpendicular with a defined geodesic.
@@ -1045,7 +1113,7 @@ impl Construction {
             shape(&objects, second, &positions),
         ) {
             (Some(a), Some(b)) => meet(a, b, index).is_some(),
-            _ => false,
+            _ => conic_meeting(&objects, first, second, &positions, index).is_some(),
         }
     }
 
@@ -1258,6 +1326,9 @@ impl Construction {
     pub(crate) fn hyperbolic_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
         let positions = self.hyperbolic_positions();
         let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
+        if let Some(conic) = hconic_of(&index, curve, &positions) {
+            return conic.project(near);
+        }
         if let Some(h) = hcurve(&index, curve, &positions) {
             let foot = h.geodesic.foot_of(near).ok()?;
             return Some(clamp_to_ends(h, h.geodesic.parameter(foot.position())));
@@ -2152,6 +2223,71 @@ mod tests {
         let first = radii[0];
         assert!(first > 0.05 && first < 0.3);
         assert!(radii.iter().all(|r| (r - first).abs() < 1e-9));
+    }
+}
+
+#[cfg(test)]
+mod conic_tests {
+    use super::*;
+
+    #[test]
+    fn conics_meet_lines_circles_and_each_other_and_carry_points_and_tangents() {
+        let mut c = Construction::new_hyperbolic();
+        let mut at = |x: f64, y: f64| c.add_point(Vec2::new(x, y)).unwrap();
+        let (f1, f2, t) = (at(-0.3, 0.0), at(0.3, 0.0), at(0.0, 0.3));
+        let (a, b) = (at(-0.6, -0.05), at(0.6, 0.05));
+        let (o, r) = (at(0.45, 0.0), at(0.6, 0.0));
+        let (g1, g2, s) = (at(0.0, -0.35), at(0.0, 0.35), at(0.12, 0.05));
+        let ellipse = c.add_ellipse(f1, f2, t).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let circle = c.add_circle(o, r).unwrap();
+        let hyperbola = c.add_hyperbola(g1, g2, s).unwrap();
+        let crossing = |c: &mut Construction, x: ObjectId, y: ObjectId| {
+            (0..8u8)
+                .filter_map(|i| c.add_intersection(x, y, i).ok())
+                .collect::<Vec<_>>()
+        };
+        // Through the middle a line crosses the ellipse twice; a small circle at its end crosses it twice; the
+        // hyperbola with foci across it crosses it four times, two on each branch.
+        let on_line = crossing(&mut c, ellipse, line);
+        assert_eq!(on_line.len(), 2, "line");
+        assert_eq!(crossing(&mut c, circle, ellipse).len(), 2, "circle");
+        let shared = crossing(&mut c, ellipse, hyperbola);
+        assert_eq!(shared.len(), 4, "hyperbola");
+        // A point on each, and the tangent there.
+        let on_ellipse = c.add_point_on(ellipse, Vec2::new(0.1, 0.4)).unwrap();
+        let on_hyperbola = c.add_point_on(hyperbola, Vec2::new(0.3, -0.3)).unwrap();
+        let touching_ellipse = c.add_tangent_at(on_ellipse).unwrap();
+        let touching_hyperbola = c.add_tangent_at(on_hyperbola).unwrap();
+
+        let positions = c.hyperbolic_positions();
+        let index: Index = c.objects.iter().map(|o| (o.id, o)).collect();
+        let d = |id: ObjectId| disk(&positions, &id).unwrap();
+        let sum = d(t).distance(d(f1)) + d(t).distance(d(f2));
+        let gap = (d(s).distance(d(g1)) - d(s).distance(d(g2))).abs();
+        let on_sum = |p: DiskPoint| (p.distance(d(f1)) + p.distance(d(f2)) - sum).abs() < 1e-9;
+        let on_gap =
+            |p: DiskPoint| ((p.distance(d(g1)) - p.distance(d(g2))).abs() - gap).abs() < 1e-9;
+        for id in on_line.iter().chain(&shared) {
+            assert!(on_sum(d(*id)), "on the ellipse");
+        }
+        assert!(shared.iter().all(|id| on_gap(d(*id))), "on the hyperbola");
+        assert!(on_sum(d(on_ellipse)) && on_gap(d(on_hyperbola)));
+        // A tangent stays on one side of the conic near where it touches.
+        for (conic, point, line) in [
+            (ellipse, on_ellipse, touching_ellipse),
+            (hyperbola, on_hyperbola, touching_hyperbola),
+        ] {
+            let conic = hconic_of(&index, conic, &positions).unwrap();
+            let geodesic = hcurve(&index, line, &positions).unwrap().geodesic;
+            let t0 = geodesic.parameter(d(point).position());
+            let side = |e: f64| conic.level(geodesic.point_at(t0 + e)).unwrap();
+            assert!(
+                side(-1e-3) * side(1e-3) > 0.0,
+                "the tangent crosses the conic"
+            );
+            assert!(geodesic.point_at(t0).distance(d(point).position()) < 1e-9);
+        }
     }
 }
 

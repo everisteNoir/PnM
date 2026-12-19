@@ -2853,7 +2853,7 @@
         // Clicking a line, circle, arc... (not an existing point) puts a point on it that slides along it.
         const onCurve = pointId === null ? curveAt(position) : null;
         const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
-        if (host && !['polygon', 'sector', 'arc', 'semicircle', 'function', 'parametric', 'text', ...(family === 'hyperbolic' ? ['ellipse', 'hyperbola', 'parabola'] : [])].includes(host.kind.type)) {
+        if (host && !['polygon', 'sector', 'arc', 'semicircle', 'function', 'parametric', 'text'].includes(host.kind.type)) {
           selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
           status = `Created point #${selectedId} on #${host.id}`;
           refresh();
