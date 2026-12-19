@@ -60,7 +60,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - Layer visibility toggles (layers here only set the drawing order, as in GeoGebra).
 - Attaching a 3D point to a plane as a lasting constraint (snapping only lands it there).
 - WebGL 2 / WebGPU rendering and video export.
-- Published performance results or a universal 60 FPS guarantee.
+- A universal 60 FPS guarantee (measured results are in `docs/PERFORMANCE.md`).
 
 See [PLAN.md](PLAN.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 

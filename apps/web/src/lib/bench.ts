@@ -79,6 +79,27 @@ export function runBenchmark(
   const drag = time(200, (i) => dragStep(target, Math.sin(i / 8) * 6, Math.cos(i / 11) * 4));
   report(`point drag, per event: ${fmt(drag)}`);
 
+  // The WASM boundary: what a refresh after an edit pays to bring the document and its geometry over.
+  report(`boundary · snapshot as JS objects (serde-wasm-bindgen): ${fmt(time(40, () => { snapshot = engine.snapshot(); }))}`);
+  report(`boundary · same document as JSON text + JSON.parse: ${fmt(time(40, () => JSON.parse(engine.to_json())))}`);
+  report(`boundary · geometry arrays (points, straights, circles, arcs, conics): ${fmt(time(200, () => {
+    engine.point_positions(); engine.straight_geometries(); engine.circle_geometries(); engine.arc_geometries(); engine.conic_geometries();
+  }))}`);
+  report(`boundary · geometry arrays read into maps: ${fmt(time(200, () => { readPositions(engine.point_positions()); readStraights(engine.straight_geometries()); }))}`);
+
+  // What the scene costs once it is rasterised, whole and by kind of object, and with the glows gone (a lagging machine).
+  const scenePan = (objects: typeof snapshot.objects) => time(60, (frame) => {
+    drawConstruction(canvas, { ...snapshot, objects }, positions, straights, null, display, { x: Math.sin(frame / 12) * 120, y: Math.cos(frame / 15) * 80, zoom: 1 });
+    flush();
+  });
+  const only = (type: string) => snapshot.objects.filter((o) => o.kind.type === type);
+  report(`scene pan rasterised, everything: ${fmt(scenePan(snapshot.objects))}`);
+  for (const type of ['point', 'segment', 'circle']) report(`scene pan rasterised, only ${type}s: ${fmt(scenePan(only(type)))}`);
+  resetQuality();
+  forceLag();
+  report(`scene pan rasterised, everything, reduced quality: ${fmt(scenePan(snapshot.objects))}`);
+  resetQuality();
+
   // Curves: 20 functions and 5 equations in an otherwise empty document.
   engine.reset();
   for (let k = 1; k <= 20; k++) engine.add_function(`sin(${k} * x) / ${k} + ${k % 5}`);

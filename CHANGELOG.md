@@ -6,6 +6,8 @@ All notable changes to PnM are documented here.
 
 ### Testing
 
+- `--bench` also times the WebAssembly boundary (the snapshot as JS objects and as JSON, the geometry arrays) and the raster cost of its scene, whole and by kind of object. Results, a Canvas 2D experiment and a WebGL 2 comparison are in `docs/PERFORMANCE.md`.
+
 - `node scripts/ui-test.mjs --only <text>` runs only the tests whose name contains the text.
 
 - `node scripts/ui-test.mjs --bench-interact 1000` loads the same scene of about that many objects in the flat plane and in the Galilean, de Sitter and co-Euclidean planes and reports how long the app's frames take while hovering, panning, placing a circle and dragging the K or Time slider, raster included. A new interaction test fails when placing a Galilean circle takes more than 50 ms a frame.

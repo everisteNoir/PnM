@@ -48,10 +48,11 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 
 - [x] Benchmark scenes at 100, 1,000, and 10,000 objects: `--bench` times the renderer and engine alone, `--bench-interact` the frames of real interactions in the flat plane and three Cayley–Klein planes (2026-12-19).
 - [x] Coalesce pointer input and redraws.
-- [ ] Add viewport culling and spatial indexing when justified.
-- [ ] Profile WebAssembly boundary serialization.
-- [ ] Compare Canvas 2D with WebGL 2 on identical workloads.
-- [ ] Publish measured CPU, frame-time, memory, and startup results.
+- [x] Add viewport culling and spatial indexing when justified: measured, not justified (2026-12-19, see `docs/PERFORMANCE.md`). Off-screen parts cost little and cutting circles to the screen did not help; hit-testing stays well under a millisecond.
+- [x] Profile WebAssembly boundary serialization (2026-12-19): about 12 ms per edit and 11 ms per drag event at 10,000 objects; no change needed.
+- [x] Compare Canvas 2D with WebGL 2 on identical workloads (2026-12-19): a WebGL 2 prototype of the line and point layer is at least eight times faster on an integrated GPU. A change of renderer waits for a decision.
+- [x] Publish measured CPU, frame-time, memory, and startup results (`docs/PERFORMANCE.md`, 2026-12-19).
+- [ ] Find why opening a 10,000-object draft takes about 11 s.
 
 ## 0.5.x — Native document model and first importer
 
