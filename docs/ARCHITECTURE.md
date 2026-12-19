@@ -56,6 +56,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 - Converts canvas coordinates into mathematical world coordinates.
 - Calls the WASM engine for all construction operations.
 - Draws the returned model using Canvas 2D.
+- Typesets mathematical notation in interface text with KaTeX (`lib/math.ts`, `lib/MathText.svelte`): text marks formulas with `$…$`, KaTeX is a lazily loaded chunk prefetched when the browser is idle, only woff2 fonts are shipped, and each formula is rendered once and cached. Canvas labels, tooltips and accessible names stay plain Unicode text.
 - Handles browser file picker and Blob-based downloads.
 
 ### `src-tauri`

@@ -12,6 +12,8 @@
   import { onMount, tick } from 'svelte';
   import Space3D from './Space3D.svelte';
   import KnowledgeGuide from './KnowledgeGuide.svelte';
+  import MathText from './lib/MathText.svelte';
+  import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
   import { MENU, NORMED, DOMAINS, gaugeName, isChart, CK_CELLS, CK_ROWS, cellOf, type CkCell, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
@@ -1235,7 +1237,7 @@
   function pText(gauge: { kind: string; q?: number } | undefined): string {
     if (gauge && gauge.kind !== 'lp') return 'Unit circle';
     const q = gaugeGoal ?? gauge?.q ?? 0;
-    return q <= 0 ? 'p = ∞' : `p = ${Number((1 / q).toFixed(2))}`;
+    return q <= 0 ? '$p = \\infty$' : `$p = ${Number((1 / q).toFixed(2))}$`;
   }
   /** One drag, or one run of key presses, of the p slider is one undo step. */
   function beginGauge(): void {
@@ -1283,6 +1285,8 @@
       if (!bendable) { chooseGeometry('normed'); if (family !== 'normed') return; }
       else {
         if (bends(family) && documentK !== 0) { bendTo(0); await settled(); if (blocked || documentK !== 0) return; }
+        // A Cayley–Klein cell flattens to the Euclidean one first, the way it goes to the Euclidean plane.
+        if (family === 'cayley_klein' && (documentK !== 0 || documentT !== 1)) { await glideSignature(0, 1); if (family !== 'cayley_klein' || documentK !== 0) return; }
         switchPlane('normed');
         if (family !== 'normed') return;
       }
@@ -4003,13 +4007,13 @@
         </div>
       {/if}
       <div class="bend-head">
-        {#if proj}<strong>Projective · no K</strong>{:else if normed}<strong>{pText(snapshot.geometry?.gauge)}</strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else}<strong>K = {formatK(Number(documentK.toFixed(2)))}</strong>{/if}
+        {#if proj}<strong>Projective · no K</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
         {#if documentK > 0 && family !== 'cayley_klein'}
           <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:glide={{ y: 0, duration: 240 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
         {/if}
         {#if documentK === 0 || family === 'cayley_klein'}
           <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
-            <button bind:this={geometryButton} class="plane-pick" aria-haspopup="dialog" aria-expanded={planeOpen === 'geometry'} aria-controls="ck-table" aria-label="Geometry" onclick={() => (planeOpen = planeOpen === 'geometry' ? null : 'geometry')}><small>Geometry</small>{#key nowName}<span>{nowName}</span>{/key}<i class:up={planeOpen === 'geometry'}></i></button>
+            <button bind:this={geometryButton} class="plane-pick" aria-haspopup="dialog" aria-expanded={planeOpen === 'geometry'} aria-controls="ck-table" aria-label="Geometry" onclick={() => (planeOpen = planeOpen === 'geometry' ? null : 'geometry')}><small>Geometry</small>{#key nowName}<span><MathText text={nowName} /></span>{/key}<i class:up={planeOpen === 'geometry'}></i></button>
             {#if planeOpen === 'geometry'}
               <div id="ck-table" class="menu plane-menu ck-menu" role="dialog" aria-label="The nine Cayley–Klein planes" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 170 }}>
                 <p class="curv-group">Geometry · Cayley–Klein</p>
@@ -4038,7 +4042,7 @@
                 <p class="curv-group">Normed planes</p>
                 {#each NORMED as entry (entry.name)}
                   {@const on = normed && (snapshot.geometry?.gauge?.kind ?? 'lp') === entry.kind}
-                  <button role="radio" aria-checked={on} class:current={on} onclick={() => void chooseNorm(entry.kind, entry.q ?? 0)}>{entry.name}<em>{entry.tag}</em></button>
+                  <button role="radio" aria-checked={on} class:current={on} onclick={() => void chooseNorm(entry.kind, entry.q ?? 0)}><MathText text={entry.name} /><em><MathText text={entry.tag} /></em></button>
                 {/each}
                 </div>
               </div>
@@ -4158,9 +4162,9 @@
   <div class="hud hud-right">
     <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
     <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
-    <button class:active={bendOpen && mode === '2d'} class="glass-button curv-toggle" aria-label={`Geometry: ${geometryName}`} aria-expanded={mode === '2d' && bendOpen} aria-controls="bend-panel" disabled={mode === '3d'} data-tip={mode === '3d' ? 'Back to 2D to change the geometry' : `${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
+    <button class:active={bendOpen && mode === '2d'} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={mode === '2d' && bendOpen} aria-controls="bend-panel" disabled={mode === '3d'} data-tip={mode === '3d' ? 'Back to 2D to change the geometry' : `${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometry.icon}</svg>
-      {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}>{geometryName}</span>{/key}
+      {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}><MathText text={geometryName} /></span>{/key}
     </button>
     {#if hyper && mode === '3d'}
       <div class="curv-wrap surface-wrap" class:open={surfaceOpen}>
@@ -4359,7 +4363,7 @@
   <KnowledgeGuide {family} hidden={landing || family === 'euclidean'} />
 
   <div class="hint" aria-live="polite">
-    {#key status}<span in:glide={{ y: 5, duration: 220 }}>{status}</span>{/key}
+    {#key status}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}
     {#if tool === 'function'}
       <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
         <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>

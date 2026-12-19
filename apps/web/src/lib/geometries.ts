@@ -56,18 +56,18 @@ export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 't
 export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }
 /** Planes with a norm that does not come from a quadratic form, so not Cayley–Klein planes. */
 export const NORMED: { name: string; tag: string; kind: GaugeInfo['kind']; q?: number }[] = [
-  { name: 'ℓp', tag: 'p from 1 to ∞', kind: 'lp', q: 1 },
+  { name: '$\\ell_p$', tag: '$p$ from $1$ to $\\infty$', kind: 'lp', q: 1 },
   { name: 'Hexagonal', tag: 'a Radon plane', kind: 'hexagon' },
   { name: 'Drawn', tag: 'the selected polygon', kind: 'polygon' },
 ];
-/** The name of a norm: `ℓ1 · Taxicab`, `ℓ3`, `Hexagonal`. */
+/** The name of a norm, its formulas marked for KaTeX: `$\ell_1$ · Taxicab`, `$\ell_3$`, `Hexagonal norm`. */
 export function gaugeName(gauge: GaugeInfo | undefined): string {
   if (!gauge || gauge.kind === 'lp') {
     const q = gauge?.q ?? 0;
-    if (q === 1) return 'ℓ1 · Taxicab';
-    if (q === 0) return 'ℓ∞ · Chebyshev';
-    if (q === .5) return 'ℓ2 · Euclidean';
-    return `ℓ${Number((1 / q).toPrecision(3))}`;
+    if (q === 1) return '$\\ell_1$ · Taxicab';
+    if (q === 0) return '$\\ell_\\infty$ · Chebyshev';
+    if (q === .5) return '$\\ell_2$ · Euclidean';
+    return `$\\ell_{${Number((1 / q).toPrecision(3))}}$`;
   }
   return gauge.kind === 'hexagon' ? 'Hexagonal norm' : 'Drawn norm';
 }

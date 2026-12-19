@@ -1,6 +1,7 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 import './app.css';
+import { prefetchMath } from './lib/math';
 
 // iOS Safari still zooms the whole page on a pinch whatever the viewport says; the canvases do their own zooming.
 // (Double-tap zoom is turned off with `touch-action: manipulation` in app.css, which keeps quick repeated taps working.)
@@ -10,5 +11,8 @@ try { if (window.localStorage.getItem('pnm-theme') === 'light') document.documen
 const app = mount(App, {
   target: document.getElementById('app')!,
 });
+
+// KaTeX comes once the app is up and the browser is idle, ready for the first formula.
+prefetchMath();
 
 export default app;
