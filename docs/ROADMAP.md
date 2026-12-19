@@ -46,7 +46,7 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 
 ## 0.4.x — Performance and renderer foundation
 
-- [ ] Benchmark scenes at 100, 1,000, and 10,000 objects.
+- [x] Benchmark scenes at 100, 1,000, and 10,000 objects: `--bench` times the renderer and engine alone, `--bench-interact` the frames of real interactions in the flat plane and three Cayley–Klein planes (2026-12-19).
 - [x] Coalesce pointer input and redraws.
 - [ ] Add viewport culling and spatial indexing when justified.
 - [ ] Profile WebAssembly boundary serialization.

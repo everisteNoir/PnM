@@ -4,6 +4,10 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Testing
+
+- `node scripts/ui-test.mjs --bench-interact 1000` loads the same scene of about that many objects in the flat plane and in the Galilean, de Sitter and co-Euclidean planes and reports how long the app's frames take while hovering, panning, placing a circle and dragging the K or Time slider, raster included. A new interaction test fails when placing a Galilean circle takes more than 50 ms a frame.
+
 ### Fixed
 
 - Making a circle in the **Galilean and co-Euclidean planes** no longer slows the app to a few frames a second. Its dashed guide (two lines of simultaneous events) reached ten thousand units past the screen, and a dashed stroke costs its whole length; the guide, and the dashed absolute of a Cayley–Klein plane, are now cut to the view first (about 180 ms a frame before, one frame of 16.7 ms now).

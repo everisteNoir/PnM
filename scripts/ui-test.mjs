@@ -3,6 +3,8 @@
 //
 //   node scripts/ui-test.mjs                 the interaction tests (needs apps/web/dist: npm run build)
 //   node scripts/ui-test.mjs --bench 1000    the built-in benchmark with roughly that many objects
+//   node scripts/ui-test.mjs --bench-interact 1000
+//                                            frame times of real interactions in several geometries
 //
 // Set BROWSER_PATH if the browser is somewhere unusual.
 import { spawn } from 'node:child_process';
@@ -181,6 +183,54 @@ const bent = async (page) => {
 };
 const expect = (condition, message) => { if (!condition) throw new Error(message); };
 
+/** A document of about `count` objects (half points, the rest segments and circles) in the given geometry. */
+function scene(count, geometry) {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // A Cayley–Klein chart with K < 0 ends at its absolute, so its points stay well inside it.
+  const spread = geometry ? 0.7 : 9;
+  const objects = [];
+  const points = Math.max(2, Math.floor(count / 2));
+  for (let i = 1; i <= points; i++) objects.push({ id: i, kind: { type: 'point', data: { position: { x: (random() - .5) * 2 * spread * 1.6, y: (random() - .5) * 2 * spread } } } });
+  for (let i = 1; i < points && objects.length < count; i++) {
+    const id = objects.length + 1;
+    objects.push({ id, kind: i % 3 === 2 ? { type: 'circle', data: { center: i, through: i + 1 } } : { type: 'segment', data: { start: i, end: i + 1 } } });
+  }
+  return JSON.stringify({ schema_version: 2, next_id: objects.length + 1, metadata: {}, objects, ...(geometry ? { geometry } : {}) });
+}
+
+/** Frame times of real interactions: the same scene in the flat plane and in three Cayley–Klein planes. */
+async function benchInteract(page, count) {
+  const ck = (k1, k2) => ({ family: 'cayley_klein', model: 'cayley_klein_chart', signature: { k1, k2 } });
+  const planes = [['Euclidean', null], ['Galilean', ck(0, 0)], ['de Sitter', ck(-1, -1)], ['Co-Euclidean', ck(1, 0)]];
+  const show = (t) => `${t.p50.toFixed(1)} / ${t.p90.toFixed(1)} / ${t.worst.toFixed(1)}`;
+  console.log(`bench-interact · ${count} objects · frame ms as median / p90 / worst (16.7 is one frame at 60 Hz)`);
+  for (const [name, geometry] of planes) {
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(scene(count, geometry))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas');
+    await sleep(2500);
+    const row = { };
+    row.hover = await frames(page, () => glide(page, 60, (i) => [300 + i * 11, 200 + (i % 7) * 40]));
+    row.pan = await frames(page, async () => { await press(page, 'mousePressed', 1150, 120); await glide(page, 60, (i) => [1150 - i * 6, 120 + i * 2], { button: 'left', buttons: 1 }); await press(page, 'mouseReleased', 790, 240); });
+    await sleep(400);
+    await page.key('c');
+    await page.click(640, 300);
+    row.preview = await frames(page, () => glide(page, 60, (i) => [640 + Math.cos(i / 5) * (60 + i * 3), 300 + Math.sin(i / 5) * (40 + i)]));
+    await page.key('Escape'); await page.key('Escape'); await page.key('v');
+    await sleep(400);
+    const slider = await page.evaluate(`(() => { const e = document.querySelector('.time-row input') ?? document.querySelector('input[aria-label="Curvature K"]'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.right, b.top + b.height / 2]; })()`);
+    if (slider) {
+      const [left, right, y] = slider, x0 = left + (right - left) * .45;
+      row.slider = await frames(page, async () => { await press(page, 'mousePressed', x0, y); await glide(page, 60, (i) => [x0 + (right - left) * .1 * Math.sin(i / 8), y], { button: 'left', buttons: 1 }); await press(page, 'mouseReleased', x0, y); });
+      await sleep(600);
+    }
+    console.log(`bench-interact · ${name.padEnd(13)} ${Object.entries(row).map(([k, t]) => `${k} ${show(t)}`).join(' · ')}`);
+  }
+}
+
 async function start(page) {
   // Cleared from a page of the same origin that does not run the app, so nothing saves the draft back.
   await page.load('/empty');
@@ -190,6 +240,18 @@ async function start(page) {
   await page.until(`!document.querySelector('.landing')`, 'the canvas');
   await sleep(600);
 }
+
+/** Records how long each frame of the app takes while `act` runs: one pixel is read back every frame, so the
+ * canvas's rasterisation is counted too. Gives the median, 90th percentile and worst frame in milliseconds. */
+async function frames(page, act) {
+  await page.evaluate(`(() => { window.__dts = []; let last = 0, on = true; const g = document.querySelector('canvas[aria-label="Geometry construction canvas"]').getContext('2d'); const f = (t) => { g.getImageData(0, 0, 1, 1); if (last) window.__dts.push(t - last); last = t; if (on) requestAnimationFrame(f); }; window.__stop = () => { on = false; }; requestAnimationFrame(f); })()`);
+  await act();
+  return page.evaluate(`(() => { window.__stop(); const d = window.__dts.slice(3).sort((a, b) => a - b); return { p50: d[d.length >> 1], p90: d[Math.floor(d.length * .9)], worst: d[d.length - 1] }; })()`);
+}
+const glide = async (page, steps, at, extra = {}) => {
+  for (let i = 0; i < steps; i++) { const [x, y] = at(i); await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, ...extra }); await sleep(16); }
+};
+const press = (page, type, x, y) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
 
 const A = [420, 430];
 const B = [760, 430];
@@ -579,6 +641,19 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'one undo to bring Time back');
   }],
+  ['keeps the frames short while a circle of the Galilean plane is being placed', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Galilean"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'the Galilean plane');
+    await page.key('Escape');
+    await page.key('c');
+    await page.click(640, 300);
+    // Its guide is two lines of simultaneous events, far longer than the screen: they must be cut before they are dashed.
+    const time = await frames(page, () => glide(page, 60, (i) => [640 + Math.cos(i / 5) * (60 + i * 3), 300 + Math.sin(i / 5) * (40 + i)]));
+    expect(time.p50 < 50, `frames of ${time.p50.toFixed(1)} ms while the guide follows the pointer`);
+    await page.key('Escape');
+  }],
   ['fades a circle of the Galilean plane out when it is undone', async (page) => {
     await start(page);
     await page.press('button[aria-label="Geometry"]');
@@ -729,6 +804,11 @@ async function main() {
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     const page = driver(browser, `http://127.0.0.1:${server.address().port}`);
 
+    const interact = process.argv.indexOf('--bench-interact');
+    if (interact >= 0) {
+      await benchInteract(page, Math.max(10, Number(process.argv[interact + 1]) || 1000));
+      return 0;
+    }
     const bench = process.argv.indexOf('--bench');
     if (bench >= 0) {
       const count = Math.max(1, Number(process.argv[bench + 1]) || 1000);
