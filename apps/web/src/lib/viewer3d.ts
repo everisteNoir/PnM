@@ -2,7 +2,7 @@ import { isTone } from './palette';
 import { fadeEdgesWithMask } from './edgeFade';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
-import { isManim } from './theme';
+import { isManim, smooth as manimSmooth } from './theme';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
 
@@ -43,6 +43,9 @@ const BORN_MS = 750;
 const DETAIL_FROM = [0, 110, 240];
 const DIE_MS = 480;
 const smooth = (t: number) => t * t * (3 - 2 * t);
+/** How objects come and go: Manim's Create (one second) and FadeOut on its own rate in the Manim theme. */
+const rate = (t: number) => (isManim() ? manimSmooth(t) : smooth(t));
+const bornMs = () => (isManim() ? 1000 : BORN_MS);
 
 export class Viewer3D {
   private ctx: CanvasRenderingContext2D;
@@ -614,15 +617,16 @@ export class Viewer3D {
       const g = id === undefined || (born >= 1 && fade >= 1) ? undefined : parts.get(id);
       if (!g || !g.n) return null;
       const c = { x: g.x / g.n, y: g.y / g.n, z: g.z / g.n };
-      const size = born < 1 ? born : 0.7 + 0.3 * fade;
+      // Manim's FadeOut only fades; Space lets a deleted solid shrink a little as it goes.
+      const size = born < 1 ? born : isManim() ? 1 : 0.7 + 0.3 * fade;
       return { shown: born < 1 ? fade * born : fade, map: (v: Vec3): Vec3 => ({ x: c.x + (v.x - c.x) * size, y: c.y + (v.y - c.y) * size, z: c.z + (v.z - c.z) * size }) };
     };
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
       let fade = 1;
-      if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - smooth(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
+      if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - rate(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
       let t = 1;
-      if (animated && item.id !== undefined && this.born.has(item.id)) t = smooth(Math.min(1, (now - this.born.get(item.id)!) / BORN_MS));
+      if (animated && item.id !== undefined && this.born.has(item.id)) t = rate(Math.min(1, (now - this.born.get(item.id)!) / bornMs()));
       const k = item.kind;
       if (k.type === 'point' || k.type === 'label') {
         const p = this.project(k.data.position), dim = this.seen(k.data.position.z);
@@ -869,7 +873,7 @@ export class Viewer3D {
     ctx.clearRect(0, 0, width, height);
     if (this.spin) this.camera.yaw += Math.min(48, this.last ? now - this.last : 16) * 0.00035;
     this.last = now;
-    for (const [id, t0] of this.born) if (now - t0 > BORN_MS) this.born.delete(id);
+    for (const [id, t0] of this.born) if (now - t0 > bornMs()) this.born.delete(id);
     for (const [id, d] of this.dying) if (now - d.t0 > DIE_MS) this.dying.delete(id);
     const step = Math.min(.1, Math.max(.016, (now - (this.lastP || now)) / 450));
     this.lastP = now;
@@ -1024,7 +1028,10 @@ export class Viewer3D {
     ctx.save();
     ctx.lineWidth = 1;
     ctx.lineCap = 'butt';
-    const peak = .08 * grow;
+    // Manim's NumberPlane: lines of BLUE_D, much stronger than the faint white floor of Space.
+    const manim = isManim();
+    const peak = (manim ? .38 : .08) * grow;
+    const ink = manim ? '41,171,202' : '255,255,255';
     // Every line dissolves towards its ends, and lines far from the middle are fainter. A gradient per line is slow to
     // rasterise, so each line is cut into five pieces whose opacity is rounded to one of a few levels, and all the pieces of
     // one level are stroked together: the same dissolve (steps of 1% opacity, invisible) at a handful of strokes per frame.
@@ -1049,7 +1056,7 @@ export class Viewer3D {
       }
     }
     for (let band = 1; band <= LEVELS; band++) {
-      ctx.strokeStyle = `rgba(255,255,255,${(peak * band) / LEVELS})`;
+      ctx.strokeStyle = `rgba(${ink},${(peak * band) / LEVELS})`;
       ctx.stroke(bands[band]);
     }
     ctx.restore();

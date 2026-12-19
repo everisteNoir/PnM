@@ -446,6 +446,8 @@ export interface Extras {
   /** Presentation: draw-in progress (0..1) of objects being drawn by a timeline step, and flash strength (0..1) of objects being indicated. */
   draw?: ReadonlyMap<number, number>;
   indicate?: ReadonlyMap<number, number>;
+  /** Manim theme: how far each object is on its way to (1) or from (0) its picked or hovered look, while it moves. */
+  levels?: ReadonlyMap<number, number>;
 }
 const NO_EXTRAS: Extras = { hoverId: null, preview: null, pulses: [], reveals: new Map(), now: 0 };
 
@@ -862,7 +864,7 @@ export function drawConstruction(
     if (isPointObject(object) || object.kind.type === 'text') continue;
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
-    if (lit(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || !isDefaultStyle(object.style)) special.push(object);
+    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || !isDefaultStyle(object.style)) special.push(object);
     else {
       const tone = toneOf(object, pinned);
       const group = shared.get(tone);
@@ -874,7 +876,7 @@ export function drawConstruction(
     for (const object of group) traceCurve(context, maps, object, width, height, view, 1, null);
     glowStroke(context, false, color ? { color } : undefined);
   }
-  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)), sweepProgress(extras, object.id), extras.indicate?.get(object.id) ?? 0);
+  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)), sweepProgress(extras, object.id), extras.indicate?.get(object.id) ?? 0, extras.levels?.get(object.id));
   if (extras.preview) drawPreview(context, extras.preview, width, height, view);
   for (const object of construction.objects) {
     if (!isPointObject(object)) continue;
@@ -958,7 +960,7 @@ function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, heigh
 }
 
 /** Draws one curve or polygon with its own style, opacity and (for new objects) draw-in progress. */
-function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1, pulse = 0): void {
+function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1, pulse = 0, level?: number): void {
   if (alpha <= .003) return;
   const tips: number[] = [];
   context.save();
@@ -977,10 +979,13 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
   }
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, progress, tips);
-  // In the Manim theme a picked object turns yellow over a moment instead of a light running along it.
-  const own = toned(object, emphasised);
-  const turning = isManim() && emphasised && !object.style?.color && sweep < 1;
-  glowStroke(context, emphasised, turning ? { ...own, color: mixed(rgbOf(toned(object)), accent(), smooth(Math.min(1, sweep * 2.5))) } : own);
+  // In the Manim theme a picked or hovered object turns yellow and thickens over a moment, and turns back the same way,
+  // instead of a light running along it.
+  const turning = isManim() && level !== undefined;
+  const plain = toned(object);
+  glowStroke(context, turning ? false : emphasised, turning
+    ? { ...plain, color: object.style?.color ?? mixed(rgbOf(plain), accent(), level), width: object.style?.width ?? 3 + .6 * level }
+    : toned(object, emphasised));
   // Manim's Indicate: the object swells in yellow and settles back.
   if (pulse > 0 && isManim()) {
     context.setLineDash([]);

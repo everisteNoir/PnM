@@ -677,6 +677,18 @@ const TESTS = [
     await sleep(900);
     const [r1, g1, b1] = await page.evaluate(ink);
     expect(g1 > r1 + 60 && b1 > r1 + 60, `a line in Manim is not BLUE: ${[r1, g1, b1]}`);
+    // Picking it turns it yellow, and letting it go turns it back over a moment, not at once.
+    await page.click(640, 300);
+    await sleep(700);
+    const [r2, g2, b2] = await page.evaluate(ink);
+    expect(r2 > b2 + 60, `a picked line in Manim is not yellow: ${[r2, g2, b2]}`);
+    await page.click(220, 640);
+    await sleep(120);
+    const [r3, , b3] = await page.evaluate(ink);
+    expect(r3 > 110 && r3 < r2, `a line let go did not turn back gradually: ${[r3, b3]}`);
+    await sleep(900);
+    const [r4, g4, b4] = await page.evaluate(ink);
+    expect(g4 > r4 + 60 && b4 > r4 + 60, `a line let go did not turn back to BLUE: ${[r4, g4, b4]}`);
     expect(await page.evaluate(`localStorage.getItem('pnm-theme')`) === 'manim', 'the choice was not kept');
     // It survives a reload, and the old light theme comes back as Space.
     await page.load('/');

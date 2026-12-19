@@ -1922,10 +1922,10 @@ fn export_options(
     labels: bool,
 ) -> pnm_core::export::ExportOptions {
     pnm_core::export::ExportOptions {
-        theme: if theme == "universe" {
-            pnm_core::export::Theme::Universe
-        } else {
-            pnm_core::export::Theme::Print
+        theme: match theme {
+            "universe" => pnm_core::export::Theme::Universe,
+            "manim" => pnm_core::export::Theme::Manim,
+            _ => pnm_core::export::Theme::Print,
         },
         face: pnm_core::export::PdfFace::Helvetica,
         grid,

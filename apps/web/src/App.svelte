@@ -2353,7 +2353,7 @@
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
-    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now() });
   }
 
   const pins = new Pins();
@@ -2390,6 +2390,7 @@
     for (const [id, start] of reveals) if (now - start > REVEAL_MS) reveals.delete(id);
     if (reveals.size) busy = true;
     for (const [id, start] of sweeps) if (now - start > SWEEP_MS) sweeps.delete(id);
+    if (litFades.size) busy = true;
     if (sweeps.size) busy = true;
     for (const [id, start] of morphs) if (now - start > MORPH_MS) morphs.delete(id);
     if (morphs.size) busy = true;
@@ -2565,9 +2566,35 @@
     return out;
   }
 
+  /** Manim theme: an object turns to its picked or hovered look, and back, over this long on Manim's smooth rate. */
+  const LIT_MS = 450;
+  const litFades = new Map<number, { from: number; to: number; t0: number }>();
+  let litBefore = new Set<number>();
+  const litLevel = (id: number, now: number): number | undefined => {
+    const fade = litFades.get(id);
+    return fade && fade.from + (fade.to - fade.from) * smooth(Math.min(1, (now - fade.t0) / LIT_MS));
+  };
+  /** The objects whose look is still turning, with how far (0..1); finished ones are let go. */
+  function litLevels(now: number): Map<number, number> | undefined {
+    if (look !== 'manim') { litFades.clear(); litBefore = new Set(); return undefined; }
+    const lit = new Set<number>([...marqueeIds, ...(selectedId === null ? [] : [selectedId]), ...(hoverId === null ? [] : [hoverId])]);
+    // A change seen while drawing starts the frames that carry it through.
+    const turn = (id: number, to: number) => { litFades.set(id, { from: litLevel(id, now) ?? 1 - to, to, t0: now }); kick(); };
+    for (const id of lit) if (!litBefore.has(id)) turn(id, 1);
+    for (const id of litBefore) if (!lit.has(id)) turn(id, 0);
+    litBefore = lit;
+    const out = new Map<number, number>();
+    for (const [id, fade] of litFades) {
+      if (now - fade.t0 >= LIT_MS) litFades.delete(id);
+      else out.set(id, litLevel(id, now)!);
+    }
+    return out;
+  }
+
   function startSweep(id: number | null): void {
     // No running light on a glued surface: a line there is many strokes, and it is the owner's choice.
-    if (id === null || traits.glued) return;
+    // The Manim theme has no running light at all: its picked objects turn yellow instead (litLevels).
+    if (id === null || traits.glued || look === 'manim') return;
     const object = snapshot.objects.find((o) => o.id === id);
     if (!object || isPointObject(object)) return;
     const now = performance.now();
@@ -3397,6 +3424,7 @@
     paper: { label: 'Paper figure', theme: 'print', grid: false, axes: false, labels: true },
     worksheet: { label: 'Worksheet', theme: 'print', grid: true, axes: true, labels: true },
     slide: { label: 'Slide (flat dark)', theme: 'universe', grid: false, axes: false, labels: true },
+    manim: { label: 'Manim scene', theme: 'manim', grid: true, axes: true, labels: true },
   } as const;
   type PresetId = keyof typeof PRESETS;
   let exportPreset: PresetId = 'paper';

@@ -16,6 +16,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- The lighter effects of a lagging machine now also come on in a very large drawing, where a frame takes a second or more: such frames used to be taken for a hidden page and ignored. A frame that spans a hidden page is still left out.
 - **A large drawing opens in less than half the time:** a 10,000-object draft took about 15 s to reach the canvas and now takes 6–7 s, and the page holds 9 MB of JavaScript memory instead of 51 MB. The **Objects list** shows the first 200 rows of each group and the next 200 each time its end is scrolled near, marked by a "… more" line, instead of putting every row on the page at once, each gliding in. The canvas is no longer drawn while it is hidden behind the landing page, which held up the click on the origin.
 - A document that opens **on the sphere or in the elliptic plane** shows the grid of circles and rays about the origin at once, instead of cross-fading to it from the square grid as if the plane were being bent.
 - Making a circle in the **Galilean and co-Euclidean planes** no longer slows the app to a few frames a second. Its dashed guide (two lines of simultaneous events) reached ten thousand units past the screen, and a dashed stroke costs its whole length; the guide, and the dashed absolute of a Cayley–Klein plane, are now cut to the view first (about 180 ms a frame before, one frame of 16.7 ms now).
@@ -35,6 +36,8 @@ All notable changes to PnM are documented here.
 - When a figure has more than 16 points, a bend now keeps each point's distance from the origin exactly, and says how many drawn lengths change. Before, a large figure only followed the radial map.
 
 ### Added
+
+- **Manim theme:** a picked, let go or hovered object turns yellow and a little thicker, and back, over a moment on Manim's smooth rate, instead of changing at once, and no light runs along it. In 3D the floor is a blue NumberPlane grid, and new and deleted objects come and go like Manim's Create and FadeOut. A **Manim scene** export preset writes SVG, PDF, PNG and TikZ on a black stage with the blue grid and each kind of object in Manim's colours.
 
 - **A measurement is picked by its number.** Clicking or right-clicking the number of a length, distance, area or other measurement on the canvas selects it, as the Objects tab does, and its style has a **Text size** (8–40 px) besides its colour. The size is saved with the document and kept in SVG, PDF and TikZ exports.
 
