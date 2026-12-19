@@ -359,6 +359,7 @@
         } catch { status = 'Ready · create a point to begin'; }
         ready = true;
         refresh();
+        settleGrid();
         // `?bench=1000` builds a repeatable scene and times redraws (PLAN.md §9.4).
         const benchCount = Number(new URLSearchParams(window.location.search).get('bench'));
         if (benchCount > 0 && engine) {
@@ -3483,10 +3484,14 @@
   }
 
   /** After a whole document was replaced: reset the selection and show it in the view that has something to show. */
+  /** A document that opens bent shows the grid of its curvature as it is, without cross-fading from the square one. */
+  function settleGrid(): void { polarP = documentK > 0 ? 1 : 0; }
+
   function finishOpen(): void {
     selectedId = null;
     resetPicks();
     refresh();
+    settleGrid();
     fitView();
     if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
     else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; useStored(false); kick(); } else space3d?.reloaded(); }

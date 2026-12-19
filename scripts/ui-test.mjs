@@ -524,6 +524,50 @@ const TESTS = [
     await page.untilDraft((list) => list.length === 4, 'a point on the hemisphere');
     expect((await points()).every((p) => Math.hypot(p.x, p.y) <= 1), 'a point left the disk');
   }],
+  ['measures, centres, fixes and writes on the sphere, and keeps it all when bent', async (page) => {
+    await start(page);
+    await page.press('.bend-marks button', 'positive');
+    await bent(page);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'spherical'`, 'the sphere');
+    await sleep(800);
+    const palette = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    const corners = [[560, 460], [720, 460], [640, 340]];
+    await page.key('p');
+    for (const at of corners) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point', 'three points');
+    await palette('Centroid of a triangle');
+    for (const at of corners) await page.click(...at);
+    await page.untilDraft((list) => kinds(list).endsWith(',triangle_centre'), 'the centroid');
+    await palette('Distance between two points');
+    await page.click(...corners[0]);
+    await page.click(...corners[1]);
+    await page.untilDraft((list) => kinds(list).endsWith(',measure'), 'the distance');
+    await page.key('Escape');
+    await page.key('1');
+    await page.click(...corners[2]);
+    await page.until(`(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.constraints ?? []).length === 1`, 'the fixed point');
+    await page.key('Escape');
+    await palette('Text');
+    await page.click(400, 250);
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Words of the text'`, 'the text box');
+    await page.type('On the sphere');
+    await page.key('Tab');
+    await page.untilDraft((list) => kinds(list).endsWith(',text'), 'the text');
+    await page.key('Escape');
+    // Bending to the hyperbolic plane keeps every object and the measured distance.
+    const before = kinds(await page.objects());
+    await page.press('.bend-marks button', 'hyperbolic');
+    await bent(page);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'hyperbolic'`, 'the hyperbolic plane');
+    const after = kinds(await page.objects());
+    expect(after === before, `bending lost objects: ${before} became ${after}`);
+  }],
   ['draws an arc, a sector and a tangent in the elliptic plane', async (page) => {
     await start(page);
     await page.press('.bend-marks button', 'positive');

@@ -12,6 +12,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- A document that opens **on the sphere or in the elliptic plane** shows the grid of circles and rays about the origin at once, instead of cross-fading to it from the square grid as if the plane were being bent.
 - Making a circle in the **Galilean and co-Euclidean planes** no longer slows the app to a few frames a second. Its dashed guide (two lines of simultaneous events) reached ten thousand units past the screen, and a dashed stroke costs its whole length; the guide, and the dashed absolute of a Cayley–Klein plane, are now cut to the view first (about 180 ms a frame before, one frame of 16.7 ms now).
 - A curve that is deleted or undone in the **hyperbolic, spherical, elliptic or Cayley–Klein** planes now fades out as it does in the flat plane, instead of vanishing at once. The fading copy used to be drawn from the engine's shapes, which no longer held the deleted object; it now keeps the shapes the engine last gave every curve, arc, conic and angle.
 - A **Galilean circle** (two lines of simultaneous events) is no longer drawn with a third, slanting line joining its two lines, and the lines of a Cayley–Klein plane no longer end short of the screen after the view has been moved far.

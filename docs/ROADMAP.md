@@ -116,8 +116,8 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] A polar grid above K = 0 that cross-fades with the square grid; the curvature slider travels with a bend chosen by name.
 - [x] Spherical and elliptic conics: by five points, intersections with lines, circles and other conics, tangents at a point and points held on them (2026-12-19).
 - [ ] Keeping every length when the figure has more than 16 free points. Since 2026-12-19 each point keeps its distance from the origin exactly (a secant search along its ray, about 2 ms a frame at 1000 points) and the panel counts the lengths that change; keeping all of them needs a sparse solver, possibly with the decision spread over several frames.
-- [ ] Interaction tests (`scripts/ui-test.mjs`) for the new tools in the curved planes: bending and measuring a segment, constraints on the sphere, centres, text and conics.
-- [ ] A document opened at K > 0 shows the polar grid at once instead of cross-fading from the square one.
+- [x] Interaction tests (`scripts/ui-test.mjs`) for the new tools in the curved planes: centres, a measured distance, a fixed point and text on the sphere kept through a bend, and conics on the sphere, in the elliptic and in the hyperbolic plane (2026-12-19).
+- [x] A document opened at K > 0 shows the polar grid at once instead of cross-fading from the square one (2026-12-19).
 
 **Hyperbolic**
 - [x] Klein model beside the Poincaré disk, with the change between them animated (2026-12-17).
