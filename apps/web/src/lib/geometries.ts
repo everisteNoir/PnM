@@ -46,12 +46,6 @@ export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' 
 
 /** What the menu lists besides the plane: the rest of the plane's forms are reached from the plane itself. */
 export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => !isPlane(g.id));
-/** The one plane of constant curvature, by the sign of K: what the menu offers to bend the figure into. */
-export const BENDING: { id: GeometryId; name: string; note: string; k: number }[] = [
-  { id: 'hyperbolic', name: 'Hyperbolic', note: 'K below zero', k: -1 },
-  { id: 'euclidean', name: 'Euclidean', note: 'K zero, flat', k: 0 },
-  { id: 'spherical', name: 'Positive curvature', note: 'Sphere or elliptic', k: 1 },
-];
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
 export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'torus' | 'mobius' | 'klein_bottle';
 /** Planes with a norm that does not come from a quadratic form: not Cayley–Klein planes, still to come. */

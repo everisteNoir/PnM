@@ -262,10 +262,14 @@ const TESTS = [
     await page.press('button[aria-label="Switch to 2D"]');
   }],
   ['builds in the other geometries', async (page) => {
-    for (const [name, entry] of [['Hyperbolic', 'Hyperbolic'], ['Spherical', 'Positive curvature'], ['Projective', 'Projective']]) {
+    // The curved planes are reached with the marks of the K slider; projective geometry beside the table.
+    for (const [name, mark] of [['Hyperbolic', 'hyperbolic'], ['Spherical', 'positive'], ['Projective', null]]) {
       await start(page);
-      await page.press('button.curv-toggle');
-      await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', entry);
+      if (mark) await page.press('.bend-marks button', mark);
+      else {
+        await page.press('button[aria-label="Geometry"]');
+        await page.press('.ck-side button', 'Projective');
+      }
       // The view glides to its new frame; clicks before it arrives would not meet the same points twice.
       await bent(page);
       await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
@@ -284,12 +288,19 @@ const TESTS = [
         await sleep(600);
         await page.press('button[aria-label="Switch to 2D"]');
       }
+      if (name === 'Projective') {
+        // The panel stays, to come back to a plane from the same table; that starts a new construction, agreed to here.
+        await page.evaluate(`window.confirm = () => true`);
+        await page.key('Escape');
+        await page.press('button[aria-label="Geometry"]');
+        await page.press('.ck-cell[aria-label^="Euclidean"]');
+        await page.until(`document.querySelector('button.curv-toggle')?.textContent.includes('Euclidean')`, 'the Euclidean plane again');
+      }
     }
   }],
   ['shows the hyperbolic plane in the Klein model and back', async (page) => {
     await start(page);
-    await page.press('button.curv-toggle');
-    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Hyperbolic');
+    await page.press('.bend-marks button', 'hyperbolic');
     await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
     await page.key('p');
     await page.click(560, 400);
@@ -317,8 +328,7 @@ const TESTS = [
   }],
   ['shows the sphere in the gnomonic view and back', async (page) => {
     await start(page);
-    await page.press('button.curv-toggle');
-    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Positive curvature');
+    await page.press('.bend-marks button', 'positive');
     await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
     await page.key('p');
     await page.click(560, 400);
@@ -336,8 +346,7 @@ const TESTS = [
   }],
   ['builds and drags points on the hyperboloid, the hemisphere and the pseudosphere', async (page) => {
     await start(page);
-    await page.press('button.curv-toggle');
-    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Hyperbolic');
+    await page.press('.bend-marks button', 'hyperbolic');
     await page.press('button[aria-label="Switch to 3D"]');
     await sleep(1500);
     const label = () => page.evaluate(`document.querySelector('button.view-toggle').textContent`);
@@ -380,8 +389,7 @@ const TESTS = [
   }],
   ['builds in elliptic geometry, over the rim and on the hemisphere', async (page) => {
     await start(page);
-    await page.press('button.curv-toggle');
-    await page.press('[role="menuitem"], [role="menuitemradio"], [role="option"]', 'Positive curvature');
+    await page.press('.bend-marks button', 'positive');
     await bent(page);
     await page.press('button[role="switch"]');
     await sleep(600);
@@ -519,9 +527,19 @@ const TESTS = [
     // Its points move so that its sides keep their lengths, but it is the same triangle.
     expect(kinds(await page.objects()) === before, 'the triangle did not come along');
     await page.until(`!!document.querySelector('.time-row')`, 'the Time slider');
+    if (!(await page.evaluate(`!!document.querySelector('#ck-table')`))) await page.press('button[aria-label="Geometry"]');
+    await page.until(`!!document.querySelector('#ck-table')`, 'the table');
+    const sliders = await page.evaluate(`document.querySelectorAll('input[aria-label^="Time"]').length`);
+    expect(sliders === 1, `${sliders} Time sliders with the table open`);
+    await page.key('Escape');
+    await page.press('.bend-fold');
+    await page.until(`!document.querySelector('.bend-panel')`, 'the panel to fold');
+    expect(await page.evaluate(`!document.querySelector('.bend-pill')`), 'a second control stands in for the folded panel');
+    expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Galilean')`), 'the geometry button does not name the plane');
+    await page.press('button.curv-toggle');
+    await page.until(`!!document.querySelector('.bend-panel')`, 'the geometry button to open the panel');
     await page.key('K', 'shift');
-    await page.until(`!!document.querySelector('.bend-pill') && !document.querySelector('.bend-panel')`, 'the panel to fold');
-    expect(await page.evaluate(`document.querySelector('.bend-pill').textContent.includes('Galilean')`), 'the pill does not name the plane');
+    await page.until(`!document.querySelector('.bend-panel')`, '⇧ K to fold the panel');
     await page.key('K', 'shift');
     await page.until(`!!document.querySelector('.bend-panel')`, 'the panel to open');
     await page.key('z', 'ctrl');
@@ -560,6 +578,29 @@ const TESTS = [
     expect(Math.abs(interval(after) - before) < 1e-6, `the segment measured ${interval(after)}, not ${before}`);
     await page.key('z', 'ctrl');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'one undo to bring Time back');
+  }],
+  ['fades a circle of the Galilean plane out when it is undone', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Galilean"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'the Galilean plane');
+    await page.key('Escape');
+    await page.key('c');
+    await page.click(560, 470);
+    await page.click(700, 330);
+    await page.untilDraft((list) => kinds(list) === 'point,point,circle', 'a circle');
+    await page.key('Escape');
+    await sleep(1200);
+    // The canvas's light, read twice: just after the undo, while the circle fades, and once it is gone.
+    const light = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 16) s += d[i]; return s; })()`;
+    const [fading, gone] = await page.evaluate(`(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 60));
+      const fading = ${light};
+      await new Promise((r) => setTimeout(r, 1200));
+      return [fading, ${light}];
+    })()`);
+    expect(fading > gone * 1.05, `the circle vanished at once (${fading} against ${gone})`);
   }],
   ['carries a point over the side of a torus and back with undo', async (page) => {
     await start(page);

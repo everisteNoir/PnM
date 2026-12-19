@@ -624,7 +624,7 @@ impl Construction {
             return self.kappa_curves(pixels_per_unit, tolerance_px);
         }
         if self.geometry.family == GeometryFamily::CayleyKlein {
-            return self.ck_curves();
+            return self.ck_curves(pixels_per_unit, tolerance_px);
         }
         if self.geometry.family == GeometryFamily::Elliptic {
             if map.is_plain() {

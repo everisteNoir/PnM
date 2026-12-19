@@ -14,11 +14,11 @@
   import KnowledgeGuide from './KnowledgeGuide.svelte';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { MENU, BENDING, NORMED, CK_CELLS, CK_ROWS, cellOf, type CkCell, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { MENU, NORMED, CK_CELLS, CK_ROWS, cellOf, type CkCell, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -206,6 +206,11 @@
   /** The kind of angle, the second number of a Cayley–Klein plane: +1 a turn, 0 a Galilean shear, −1 a boost. */
   $: documentT = timeOf(family, snapshot.geometry?.signature?.k2);
   $: curvatureText = curvatureLabel(geometry, documentK);
+  /** The name on the geometry button: the cell of a Cayley–Klein plane rather than the family's name. */
+  $: geometryName = family === 'cayley_klein' ? nowName : geometry.name;
+
+  /** The names under the K slider: in a Cayley–Klein plane, those of the three cells of the row it is in. */
+  $: kMarks = family === 'cayley_klein' ? CK_CELLS.filter((cell) => cell.k2 === Math.sign(documentT)).map((cell) => cell.name) : ['hyperbolic', 'flat', 'positive'];
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: groups = TOOL_GROUPS
@@ -386,7 +391,7 @@
         else { selectedId = null; marqueeIds = []; redraw(); }
       } else if (event.shiftKey && key === 'g') toggleGrid();
       else if (event.shiftKey && key === 'a') toggleAxes();
-      else if (event.shiftKey && key === 'k') { if (bendable) toggleBend(); }
+      else if (event.shiftKey && key === 'k') { if (bendable || proj) toggleBend(); }
       else if (key === 'v') setTool('select');
       else if (key === 'p') setTool('point');
       else if (key === 'l') setTool('line');
@@ -414,7 +419,6 @@
       const el = event.target as HTMLElement | null;
       if (openGroup && !el?.closest('.tool-group')) openGroup = null;
       if (menuOpen && !el?.closest('.menu-wrap')) menuOpen = false;
-      if (curvatureOpen && !el?.closest('.curv-wrap')) curvatureOpen = false;
       if (surfaceOpen && !el?.closest('.surface-wrap')) surfaceOpen = false;
       if (planeOpen && !el?.closest('.plane-wrap')) planeOpen = null;
     };
@@ -471,7 +475,7 @@
     marqueeIds = [];
     invalidateImplicit();
     try {
-      oldMaps = { positions, straights, circles, texts };
+      oldMaps = { positions, straights, circles, texts, shapes: curveShapes() };
       const before = new Set(snapshot.objects.map((o) => o.id));
       snapshot = engine.snapshot();
       pins.update(fixedPoints(snapshot.constraints), (id) => before.has(id), performance.now());
@@ -923,24 +927,14 @@
   };
 
   // --- Geometry (curvature) ---
-  let curvatureOpen = false;
   let surfaceOpen = false;
   let lastFamily = 'euclidean';
 
   /** Bends the plane into the chosen branch; any other geometry starts a new, empty construction, and the
    * current one is kept unless the person agrees to replace it. */
   function chooseGeometry(next: GeometryId): void {
-    curvatureOpen = false;
     const target = geometryOf(next);
     if (!engine || !target.available) return;
-    const branch = BENDING.find((entry) => entry.id === next);
-    if (branch && bendable) {
-      if (mode === '3d') setMode('2d');
-      // From another metric or shape, the Euclidean branch is the plain plane again.
-      if (branch.k === 0 && !bends(family)) switchPlane('euclidean');
-      else bendTo(branch.k);
-      return;
-    }
     if (next === family) return;
     if (snapshot.objects.length && !window.confirm(`Switching to ${target.name} geometry starts a new empty construction. Replace the current one?`)) return;
     const chosen = next === 'spherical' && elliptic ? 'elliptic' : next;
@@ -1184,7 +1178,6 @@
   let bendOpen = true;
   /** The panel opened by itself to show what stands in the way, and folds again once that is settled. */
   let bendAutoOpened = false;
-  let bendPill: HTMLButtonElement | null = null;
   let geometryButton: HTMLButtonElement | null = null;
   /** Whether the absolute of a Cayley–Klein plane is drawn, and how far it has faded in. */
   let showAbsolute = false;
@@ -1229,7 +1222,7 @@
     if (!bendOpen) planeOpen = null;
     try { window.localStorage.setItem('pnm-bend-open', String(bendOpen)); } catch { /* Storage may be unavailable. */ }
     // Focus stays with the control that stands where the other one was.
-    void tick().then(() => (wasOpen ? bendPill : document.querySelector<HTMLElement>('.bend-fold'))?.focus());
+    void tick().then(() => document.querySelector<HTMLElement>(wasOpen ? '.curv-toggle' : '.bend-fold')?.focus());
   }
 
   function toggleAbsolute(): void {
@@ -1366,6 +1359,8 @@
    * geometries, so that nothing changes at once. The cells that were geometries before keep being those. */
   async function pickCell(cell: CkCell): Promise<void> {
     if (!engine || cellBusy) return;
+    // From projective geometry a cell starts a new plane, as switching geometry always does.
+    if (family === 'projective') { chooseGeometry('euclidean'); if (family === 'projective') return; }
     cellBusy = true;
     pendingCell = cell;
     try {
@@ -2127,7 +2122,9 @@
   }
 
   let mcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
-  let hcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
+  let hcCache: { snapshot: Construction; positions: PointPositions; zoom: number; runs: Map<number, Float64Array> } | null = null;
+  /** The curves of a Cayley–Klein chart cut to the view, cut again only when the view moves. */
+  let clipCache: { runs: Map<number, Float64Array>; key: string; clipped: Map<number, Float64Array> } | null = null;
   // What the model shown needs said about it: its boundary, which points are at infinity, what it leaves out.
   let modelBoundary: 'circle' | 'axis' | Float64Array = 'circle';
   let idealPoints = new Set<number>();
@@ -2186,14 +2183,10 @@
         preview = run.length ? { ...preview, geodesic: run } : null;
       }
     }
-    if (!curved) { setHyperbolicCurves(null); hcCache = null; modelBoundary = 'circle'; idealPoints = new Set(); modelNote = ''; }
+    if (!curved) { setHyperbolicCurves(null); hcCache = null; clipCache = null; modelBoundary = 'circle'; idealPoints = new Set(); modelNote = ''; }
     else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
-      hcCache = { snapshot, positions, zoom: view.zoom };
-      const runs = readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25));
-      // A Cayley–Klein chart sends its circles of simultaneous events as lines far longer than any screen.
-      const box = family === 'cayley_klein' ? canvas.getBoundingClientRect() : null;
-      setHyperbolicCurves(box ? clipRunsToView(runs, view, box.width, box.height) : runs);
+      hcCache = { snapshot, positions, zoom: view.zoom, runs: readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)) };
       modelBoundary = (!turning && isPlain(family, model)) || traits.glued || family === 'cayley_klein' ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
@@ -2209,6 +2202,16 @@
         modelNote = hidden ? `${hidden} ${hidden === 1 ? 'point is' : 'points are'} ${where} and not shown` : '';
       }
       setHyperbolicAngles(readHyperbolicAngles(snapshot.objects.some((o) => o.kind.type === 'angle' || o.kind.type === 'line_angle' || (o.kind.type === 'measure' && o.kind.data.quantity === 'parallel_angle')) ? engine.hyperbolic_angles() : []));
+    }
+    if (hcCache) {
+      // A Cayley–Klein chart sends its circles of simultaneous events as lines far longer than any screen: they
+      // are cut to the view, again whenever the view moves.
+      if (family !== 'cayley_klein') setHyperbolicCurves(hcCache.runs);
+      else {
+        const width = canvas.clientWidth, height = canvas.clientHeight, key = `${view.x}|${view.y}|${view.zoom}|${width}|${height}`;
+        if (clipCache?.runs !== hcCache.runs || clipCache.key !== key) clipCache = { runs: hcCache.runs, key, clipped: clipRunsToView(hcCache.runs, view, width, height) };
+        setHyperbolicCurves(clipCache.clipped);
+      }
     }
     setModelView(modelBoundary, idealPoints, modelNote);
     setAbsolute(absoluteRun(), absoluteP);
@@ -2288,7 +2291,7 @@
     const wanted = new Set(ids);
     const objects = snapshot.objects.filter((object) => wanted.has(object.id));
     if (!objects.length) return;
-    ghosts = [...ghosts, { t0: performance.now(), objects, positions, straights, circles, texts }];
+    ghosts = [...ghosts, { t0: performance.now(), objects, positions, straights, circles, texts, shapes: curveShapes() }];
     kick();
   }
 
@@ -2312,10 +2315,10 @@
 
   function captureGhostFrom(objects: GeometryObject[]): void {
     if (!objects.length) return;
-    ghosts = [...ghosts, { t0: performance.now(), objects, positions: oldMaps.positions, straights: oldMaps.straights, circles: oldMaps.circles, texts: oldMaps.texts }];
+    ghosts = [...ghosts, { t0: performance.now(), objects, positions: oldMaps.positions, straights: oldMaps.straights, circles: oldMaps.circles, texts: oldMaps.texts, shapes: oldMaps.shapes }];
     kick();
   }
-  let oldMaps = { positions: positions, straights: straights, circles: circles, texts: new Map<number, Vec2>() };
+  let oldMaps = { positions: positions, straights: straights, circles: circles, texts: new Map<number, Vec2>(), shapes: curveShapes() };
 
   /** Shows or hides objects with a cross-fade. */
   function setVisible(ids: number[], visible: boolean): void {
@@ -3205,7 +3208,6 @@
     lastFamily = 'euclidean';
     clearBlocked();
     planeOpen = null;
-    curvatureOpen = false;
     surfaceOpen = false;
     selectedId = null;
     anchorId = null;
@@ -3884,20 +3886,8 @@
     {/if}
   </main>
 
-  {#snippet timeSlider()}
-    <div class="time-slider">
-      <span class="time-name">Time <b>{formatK(Number(documentT.toFixed(2)))}</b></span>
-      <input type="range" min="-1" max="1" step="0.01" value={timeGoal !== null && !timeNamed ? timeGoal : documentT} aria-label="Time: the kind of angle, from a Lorentz boost (−1) through a Galilean shear (0) to a turn (+1)" onpointerdown={beginTime} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginTime(); }} oninput={(e) => void easeTime(snapT(Number(e.currentTarget.value)))} />
-      <div class="bend-marks">
-        <button onclick={() => void timeTo(-1)}>−1 relativistic</button>
-        <button onclick={() => void timeTo(0)}>0 Newtonian</button>
-        <button onclick={() => void timeTo(1)}>+1 rotation</button>
-      </div>
-    </div>
-  {/snippet}
 
-  {#if bendable && !landing && mode === '2d'}
-    {#if bendOpen}
+  {#if (bendable || proj) && !landing && mode === '2d' && bendOpen}
     <div id="bend-panel" class="glass bend-panel" class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
       {#if blocked}
         <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
@@ -3909,7 +3899,7 @@
         </div>
       {/if}
       <div class="bend-head">
-        <strong>K = {formatK(Number(documentK.toFixed(2)))}</strong>
+        {#if proj}<strong>Projective · no K</strong>{:else}<strong>K = {formatK(Number(documentK.toFixed(2)))}</strong>{/if}
         {#if documentK > 0 && family !== 'cayley_klein'}
           <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:glide={{ y: 0, duration: 240 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
         {/if}
@@ -3936,8 +3926,11 @@
                   {/each}
                 </div>
                 <div class="ck-side">
-                {@render timeSlider()}
                 <button class="bend-switch ck-absolute" role="switch" aria-checked={showAbsolute} disabled={family !== 'cayley_klein'} data-tip={family !== 'cayley_klein' ? 'Drawn in the five new cells, where it is not the edge of the picture' : undefined} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>
+                <p class="curv-group">Other geometries</p>
+                {#each MENU as info (info.id)}
+                  <button role="radio" aria-checked={info.id === family} class:current={info.id === family} onclick={() => { planeOpen = null; chooseGeometry(info.id); }}>{info.name}<em>{info.model}</em></button>
+                {/each}
                 <p class="curv-group">Normed planes</p>
                 {#each NORMED as entry (entry.name)}
                   <button disabled>{entry.name}<em>coming soon</em></button>
@@ -3947,7 +3940,7 @@
             {/if}
           </div>
         {/if}
-        {#if documentK === 0 && family !== 'cayley_klein'}
+        {#if documentK === 0 && family !== 'cayley_klein' && !proj}
           <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
             <button class="plane-pick" aria-haspopup="menu" aria-expanded={planeOpen === 'shape'} aria-label="Shape" onclick={() => (planeOpen = planeOpen === 'shape' ? null : 'shape')}><small>Shape</small>{#key family}<span>{SHAPES.find((entry) => entry.id === (traits.glued ? family : 'euclidean'))?.name}</span>{/key}<i class:up={planeOpen === 'shape'}></i></button>
             {#if planeOpen === 'shape'}
@@ -3963,19 +3956,28 @@
         {/if}
         <button class="bend-fold" aria-expanded="true" aria-controls="bend-panel" aria-label="Fold the curvature panel" data-tip="Fold · ⇧ K" onclick={toggleBend}><i></i></button>
       </div>
+      {#if !proj}
       <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal !== null && !bendNamed ? bendGoal : documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
       <div class="bend-marks">
-        <button onclick={() => bendTo(-1)}>−1 hyperbolic</button>
-        <button onclick={() => bendTo(0)}>0 flat</button>
-        <button onclick={() => bendTo(1)}>+1 positive</button>
+        {#each kMarks as name, index (index)}
+          <button onclick={() => bendTo(index - 1)}>{['−1', '0', '+1'][index]} {#key name}<span in:glide={{ y: 0, duration: 220 }}>{name}</span>{/key}</button>
+        {/each}
       </div>
-      {#if family === 'cayley_klein' && documentT !== 1}
-        <div class="time-row" transition:slide={{ duration: 320 }}>{@render timeSlider()}</div>
+      {#if family === 'cayley_klein'}
+        <div class="time-row" transition:slide={{ duration: 320 }}>
+          <div class="time-slider">
+            <span class="time-name">Time <b>{formatK(Number(documentT.toFixed(2)))}</b></span>
+            <input type="range" min="-1" max="1" step="0.01" value={timeGoal !== null && !timeNamed ? timeGoal : documentT} aria-label="Time: the kind of angle, from a Lorentz boost (−1) through a Galilean shear (0) to a turn (+1)" onpointerdown={beginTime} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginTime(); }} oninput={(e) => void easeTime(snapT(Number(e.currentTarget.value)))} />
+            <div class="bend-marks">
+              <button onclick={() => void timeTo(-1)}>−1 relativistic</button>
+              <button onclick={() => void timeTo(0)}>0 Newtonian</button>
+              <button onclick={() => void timeTo(1)}>+1 rotation</button>
+            </div>
+          </div>
+        </div>
       {/if}
-    </div>
-    {:else}
-      <button bind:this={bendPill} class="glass bend-pill" aria-expanded="false" aria-controls="bend-panel" aria-label="Open the curvature panel: K {formatK(Number(documentK.toFixed(2)))}, {nowName}" data-tip="⇧ K" onclick={toggleBend} in:grow={{ duration: 260, from: .7 }} out:grow={{ duration: 170, from: .7 }}><span>K</span><strong>{formatK(Number(documentK.toFixed(2)))}</strong>{#key nowName}<em>· {nowName}</em>{/key}<i></i></button>
     {/if}
+    </div>
   {/if}
 
   <div class="hud hud-left">
@@ -4031,36 +4033,10 @@
   <div class="hud hud-right">
     <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
     <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
-    <div class="curv-wrap" class:open={curvatureOpen}>
-      <button class:active={curvatureOpen || curved} class="glass-button curv-toggle" aria-label={`Geometry: ${geometry.name}`} aria-haspopup="menu" aria-expanded={curvatureOpen} data-tip={curvatureOpen ? undefined : `${geometry.name} geometry${curvatureText ? ' · ' + curvatureText : ''}`} onclick={() => (curvatureOpen = !curvatureOpen)}>
+    <button class:active={bendOpen && mode === '2d'} class="glass-button curv-toggle" aria-label={`Geometry: ${geometryName}`} aria-expanded={mode === '2d' && bendOpen} aria-controls="bend-panel" disabled={mode === '3d'} data-tip={mode === '3d' ? 'Back to 2D to change the geometry' : `${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometry.icon}</svg>
-        <span>{geometry.name}</span>
-      </button>
-      {#if curvatureOpen}
-        <div class="menu curv-menu" role="menu" aria-label="Geometry" transition:glide>
-          <p class="menu-keys curv-title">Geometry</p>
-          <p class="curv-group">Constant curvature</p>
-          {#each BENDING as branch (branch.id)}
-            {@const chosen = branch.id === family || (branch.id === 'spherical' && family === 'elliptic') || (branch.id === 'euclidean' && bendable && !bends(family))}
-            <button role="menuitemradio" aria-checked={chosen} class:current={chosen} onclick={() => chooseGeometry(branch.id)}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometryOf(branch.id).icon}</svg>
-              <span>{branch.name}<small>{branch.note}</small></span>
-              <em>K = {formatK(chosen ? Number(documentK.toFixed(2)) : branch.k)}</em>
-            </button>
-          {/each}
-          <hr />
-          {#each MENU as info (info.id)}
-            {@const chosen = info.id === family}
-            <button role="menuitemradio" aria-checked={chosen} class:current={chosen} disabled={!info.available || mode === '3d'} onclick={() => chooseGeometry(info.id)}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html info.icon}</svg>
-              <span>{info.name}<small>{info.available ? info.model : `${info.model} · soon`}</small></span>
-              <em>{curvatureLabel(info, info.id === family ? documentK : undefined) ?? 'no K'}</em>
-            </button>
-          {/each}
-          <p class="curv-note">{geometry.curvature.kind === 'none' ? 'Projective geometry has no curvature: it studies incidence, not distance.' : 'The slider at the bottom bends the plane, and everything built follows. At K = 0 it also chooses the metric and the shape.'}</p>
-        </div>
-      {/if}
-    </div>
+      {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}>{geometryName}</span>{/key}
+    </button>
     {#if hyper && mode === '3d'}
       <div class="curv-wrap surface-wrap" class:open={surfaceOpen}>
         <button class:active={surfaceOpen} class="glass-button mode-toggle view-toggle" aria-label={`Model: ${surfaceOf(surface).name}`} aria-haspopup="menu" aria-expanded={surfaceOpen} data-tip={surfaceOpen ? undefined : `${surfaceOf(surface).name} · ${surfaceOf(surface).note}`} onclick={() => (surfaceOpen = !surfaceOpen)}>{surfaceOf(surface).name}</button>

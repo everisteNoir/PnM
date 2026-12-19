@@ -487,7 +487,7 @@ impl Construction {
             .collect()
     }
 
-    pub fn ck_curves(&self) -> Vec<(ObjectId, Vec<f64>)> {
+    pub fn ck_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<(ObjectId, Vec<f64>)> {
         let solved = self.ck_solution();
         let flat = |points: &[Vec2]| points.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f64>>();
         self.objects
@@ -499,7 +499,9 @@ impl Construction {
                     flat(&[l.at(lo), l.at(hi)])
                 } else if let Some(c) = solved.circles.get(&object.id) {
                     match c.round {
-                        Round::Conic(conic) => flat(&conic.samples()),
+                        Round::Conic(conic) => {
+                            flat(&conic.samples_at(pixels_per_unit, tolerance_px))
+                        }
                         Round::Pair(y0, y1) => flat(&[
                             Vec2::new(-REACH, y0),
                             Vec2::new(REACH, y0),
@@ -747,7 +749,7 @@ mod tests {
                 assert!(foot.is_ok() || (k1, k2) != (0.0, 1.0));
             }
             assert!(c.add_angle(b, a, t).is_ok() || k2 <= 0.0);
-            assert!(!c.ck_curves().is_empty());
+            assert!(!c.ck_curves(50.0, 0.25).is_empty());
             assert!(c.ck_object_defined(triangle));
             let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
             assert_eq!(again, c);
@@ -801,7 +803,7 @@ mod tests {
         assert!(s.min == 0.0 && s.max == 1.0);
         // The document itself is unchanged: exports still draw its lines as polylines.
         assert!(c.straight_geometries().is_empty());
-        assert!(c.ck_curves().iter().any(|(id, _)| *id == line));
+        assert!(c.ck_curves(50.0, 0.25).iter().any(|(id, _)| *id == line));
     }
 
     #[test]

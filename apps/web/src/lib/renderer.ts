@@ -90,10 +90,12 @@ export function clipRunsToView(runs: Map<number, Float64Array>, view: CanvasView
     for (let i = 0; whole && i + 1 < run.length; i += 2) whole = near(run[i], run[i + 1]);
     if (whole) { out.set(id, run); continue; }
     const kept: number[] = [];
+    // Whether the last point kept is where this segment starts; a piece that does not go on from it is set apart.
     let open = false;
+    const apart = () => { if (kept.length && Number.isFinite(kept[kept.length - 1])) kept.push(NaN, NaN); };
     for (let i = 0; i + 3 < run.length; i += 2) {
       const [x0, y0, x1, y1] = [run[i], run[i + 1], run[i + 2], run[i + 3]];
-      if (!Number.isFinite(x0) || !Number.isFinite(x1)) { if (open) kept.push(NaN, NaN); open = false; continue; }
+      if (!Number.isFinite(x0) || !Number.isFinite(x1)) { open = false; continue; }
       // Liang–Barsky: the part of the segment inside the rectangle.
       let lo = 0, hi = 1;
       const dx = x1 - x0, dy = y1 - y0;
@@ -102,8 +104,8 @@ export function clipRunsToView(runs: Map<number, Float64Array>, view: CanvasView
         const r = q / p;
         if (p < 0) lo = Math.max(lo, r); else hi = Math.min(hi, r);
       }
-      if (lo > hi) { if (open) kept.push(NaN, NaN); open = false; continue; }
-      if (!open || lo > 0) { if (open) kept.push(NaN, NaN); kept.push(x0 + dx * lo, y0 + dy * lo); }
+      if (lo > hi) { open = false; continue; }
+      if (!open || lo > 0) { apart(); kept.push(x0 + dx * lo, y0 + dy * lo); }
       kept.push(x0 + dx * hi, y0 + dy * hi);
       open = hi >= 1;
     }
@@ -413,7 +415,16 @@ export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Ve
 export interface Pulse { x: number; y: number; t0: number; }
 /** `reveals` maps an object id to the time its draw-in animation began. */
 /** An object that was just deleted, kept for a moment so it can fade out instead of vanishing. */
-export interface Ghost { t0: number; objects: GeometryObject[]; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; }
+export interface Ghost { t0: number; objects: GeometryObject[]; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
+/** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
+ * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
+export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; }
+export function curveShapes(): CurveShapes {
+  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime };
+}
+function useShapes(shapes: CurveShapes): void {
+  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime } = shapes);
+}
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
 export interface Extras {
@@ -1250,9 +1261,11 @@ function drawShadows(context: CanvasRenderingContext2D, extras: Extras, width: n
 
 /** Fades out the objects that were just deleted. */
 function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: number, height: number, view: CanvasView, margin: number): void {
+  const now = curveShapes();
   for (const ghost of extras.ghosts ?? []) {
     const t = Math.min(1, Math.max(0, (extras.now - ghost.t0) / GHOST_MS));
     if (t >= 1) continue;
+    useShapes(ghost.shapes ?? now);
     const alpha = 1 - smoothStep(t);
     const maps: SceneMaps = { positions: ghost.positions, straights: ghost.straights, circles: ghost.circles };
     for (const object of ghost.objects) {
@@ -1275,6 +1288,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
       }
     }
   }
+  useShapes(now);
 }
 
 /** Rings the defining points of a selected line, circle or derived object. */
