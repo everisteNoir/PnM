@@ -390,11 +390,13 @@ impl PnmEngine {
     }
 
     /// Chooses another of the nine Cayley–Klein planes, `k1` and `k2` in `[-1, 1]`; one drag (see
-    /// `begin_action`) is one undo step. Points keep their place in the chart.
-    pub fn set_signature(&mut self, k1: f64, k2: f64) -> Result<(), JsValue> {
+    /// `begin_action`) is one undo step. The lengths drawn keep their measures where the plane has room for
+    /// them; returns how many could not be kept.
+    pub fn set_signature(&mut self, k1: f64, k2: f64) -> Result<u32, JsValue> {
         self.end_turn();
         self.history
             .set_signature(&mut self.construction, k1, k2)
+            .map(|loosened| loosened.try_into().unwrap_or(u32::MAX))
             .map_err(js_error)
     }
 

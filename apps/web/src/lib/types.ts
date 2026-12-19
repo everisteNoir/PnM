@@ -391,7 +391,8 @@ export interface PnmEngine {
   /** Takes the flat plane to another metric or other sides; what stands in the way stops it, unless `remove`. */
   switch_plane(plane: 'euclidean' | 'minkowski' | 'cayley_klein' | 'torus' | 'mobius' | 'klein_bottle', remove: boolean): BendReport;
   /** Cayley–Klein planes: chooses the signature (one drag is one undo step); reads it (`[k1, k2]`, empty elsewhere). */
-  set_signature(k1: number, k2: number): void;
+  /** Returns how many lengths could not be kept. */
+  set_signature(k1: number, k2: number): number;
   signature(): Float64Array;
   /** The absolute as a polyline `[x0, y0, ...]`, NaN between pieces; empty when it has no real point. */
   ck_absolute(): Float64Array;

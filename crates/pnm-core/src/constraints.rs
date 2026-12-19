@@ -288,6 +288,24 @@ impl Constraint {
         out.push(value);
     }
 
+    /// The residuals in a Cayley–Klein plane, which holds only the constraints a change of its signature asks
+    /// for: a point held in place, and a distance as [`crate::ck::Signature::interval`] measures it (so minus
+    /// for a space-like one). A point outside the absolute is as wrong as can be.
+    fn ck_residuals(
+        &self,
+        plane: crate::ck::Signature,
+        at: &dyn Fn(ObjectId) -> Vec2,
+        out: &mut Vec<f64>,
+    ) {
+        match self {
+            Self::Fixed { .. } => self.residuals(at, out),
+            Self::Distance { a, b, value } => {
+                out.push(plane.interval(at(*a), at(*b)).map_or(1e6, |d| d - value))
+            }
+            _ => out.push(1e6),
+        }
+    }
+
     /// The residuals on the sphere, or in the elliptic plane where opposite points are one and no two are more
     /// than a right angle apart. Points are the unit vectors the stereographic positions stand for.
     fn spherical_residuals(
@@ -405,6 +423,15 @@ impl Constraint {
 
 /// The distance between two stored positions as the engine of `family` measures it (before the document's
 /// unit): `None` where a position is not a point of the plane.
+/// The distance from `a` to `b` in the engine of `construction`: [`engine_distance`], or in a Cayley–Klein
+/// plane its signed interval (see [`Constraint::ck_residuals`]).
+pub(crate) fn plane_distance(construction: &Construction, a: Vec2, b: Vec2) -> Option<f64> {
+    match construction.signature() {
+        Some(plane) if construction.is_ck() => plane.interval(a, b),
+        _ => engine_distance(construction.geometry.family, a, b),
+    }
+}
+
 pub(crate) fn engine_distance(family: GeometryFamily, a: Vec2, b: Vec2) -> Option<f64> {
     match family {
         GeometryFamily::Hyperbolic => {
@@ -488,6 +515,8 @@ struct Setup {
     work: RefCell<Option<Construction>>,
     constraints: Vec<Constraint>,
     family: GeometryFamily,
+    /// The plane of a Cayley–Klein document.
+    signature: Option<crate::ck::Signature>,
 }
 
 impl Setup {
@@ -535,6 +564,7 @@ impl Setup {
             work: RefCell::new(derived.then(|| construction.clone())),
             constraints,
             family: construction.geometry.family,
+            signature: construction.signature(),
         })
     }
 
@@ -569,6 +599,10 @@ impl Setup {
             GeometryFamily::Hyperbolic => constraint.hyperbolic_residuals(at, out),
             GeometryFamily::Spherical => constraint.spherical_residuals(false, at, out),
             GeometryFamily::Elliptic => constraint.spherical_residuals(true, at, out),
+            GeometryFamily::CayleyKlein => match self.signature {
+                Some(plane) => constraint.ck_residuals(plane, at, out),
+                None => out.push(1e6),
+            },
             _ => constraint.residuals(at, out),
         }
     }

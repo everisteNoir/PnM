@@ -160,6 +160,23 @@ impl Signature {
         Some(Separation { kind, value })
     }
 
+    /// The distance from `a` to `b` as one number that changes continuously with the signature: a plain or
+    /// time-like length, minus a space-like one, zero on a light line (and between simultaneous events, which
+    /// the plane only measures in the limit `k2 → 0`). `None` where [`Signature::separation`] has none.
+    pub fn interval(self, a: Vec2, b: Vec2) -> Option<f64> {
+        if !(self.inside(a) && self.inside(b)) {
+            return None;
+        }
+        let norm = self.q(a) * self.q(b);
+        let (w, _) = self.w(a, b);
+        let c = self.b(a, b) / norm.sqrt();
+        if self.k2 > 0.0 || w >= 0.0 {
+            length(self.k1, w / norm, c)
+        } else {
+            length(-self.k1, -w / norm, c).map(|v| -v)
+        }
+    }
+
     /// The metric at `v` on two directions, up to a positive factor: `Q(v)·(k2 uₓvₓ + u_y v_y) − k1·(…)(…)`.
     fn g(self, v: Vec2, u: Vec2, w: Vec2) -> f64 {
         let lean = |d: Vec2| self.k2 * v.x * d.x + v.y * d.y;

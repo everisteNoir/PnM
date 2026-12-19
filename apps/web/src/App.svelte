@@ -1027,7 +1027,7 @@
   /** Bends to curvature `k`, stopping short of what has no meaning there, or deleting it when `remove`. */
   function bend(k: number, asElliptic = elliptic, remove = false): void {
     if (!engine || !bendable) return;
-    // A Cayley–Klein plane bends by its first number; its points keep their place in the chart.
+    // A Cayley–Klein plane bends by its first number, keeping its lengths like the curved plane.
     if (family === 'cayley_klein') { steer(k, documentT); return; }
     const before = family, objects = snapshot.objects, shown = positions;
     settleModel();
@@ -1266,11 +1266,12 @@
     if (!engine || family !== 'cayley_klein') return;
     const was = cellOf(documentK, documentT), objects = snapshot.objects, shown = positions;
     try {
-      engine.set_signature(snapK(k1), snapT(k2));
+      const loosened = engine.set_signature(snapK(k1), snapT(k2));
       refresh();
       animatePresence(objects, shown);
       const now = cellOf(documentK, documentT);
-      if (now !== was) status = `${now.name} (${now.tag}) — ${now.says}`;
+      if (loosened) status = `${loosened} length${loosened === 1 ? '' : 's'} could not be kept: this plane has no room for all of them`;
+      else if (now !== was) status = `${now.name} (${now.tag}) — ${now.says}`;
       if (!toolAvailable(family, tool)) setTool('select');
       redraw();
     } catch (error) {

@@ -511,12 +511,13 @@ const TESTS = [
     await page.click(660, 440);
     await page.click(560, 330);
     await page.untilDraft((list) => kinds(list).endsWith('polygon'), 'a triangle');
-    const before = JSON.stringify((await page.objects()).map((o) => o.kind));
+    const before = kinds(await page.objects());
     await page.key('Escape');
     await page.press('button[aria-label="Geometry"]');
     await page.press('.ck-cell[aria-label^="Galilean"]');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'the Galilean plane');
-    expect(JSON.stringify((await page.objects()).map((o) => o.kind)) === before, 'the triangle did not come along');
+    // Its points move so that its sides keep their lengths, but it is the same triangle.
+    expect(kinds(await page.objects()) === before, 'the triangle did not come along');
     await page.until(`!!document.querySelector('.time-row')`, 'the Time slider');
     await page.key('K', 'shift');
     await page.until(`!!document.querySelector('.bend-pill') && !document.querySelector('.bend-panel')`, 'the panel to fold');
@@ -525,6 +526,40 @@ const TESTS = [
     await page.until(`!!document.querySelector('.bend-panel')`, 'the panel to open');
     await page.key('z', 'ctrl');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 1`, 'undo to bring Time back');
+  }],
+  ['keeps the length of a segment while the Time slider is dragged', async (page) => {
+    await start(page);
+    await page.key('s');
+    await page.click(560, 420);
+    await page.click(700, 300);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment');
+    await page.key('Escape');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Galilean"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'the Galilean plane');
+    await page.until(`!!document.querySelector('.time-row input[type=range]')`, 'the Time slider');
+    // At K = 0 the interval is √(Δy² + Time·Δx²): in the Galilean plane only the time between the ends.
+    const interval = (d) => {
+      const [a, b] = d.objects.filter((o) => o.kind.type === 'point').map((o) => o.kind.data.position);
+      const t = d.geometry.signature.k2;
+      return Math.sqrt((b.y - a.y) ** 2 + t * (b.x - a.x) ** 2);
+    };
+    const before = interval(await page.draft());
+    await page.evaluate(`(async () => {
+      const input = document.querySelector('.time-row input[type=range]');
+      input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      for (let i = 1; i <= 30; i++) {
+        input.value = String(-0.5 * i / 30);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 16));
+      }
+      input.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    })()`);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === -0.5`, 'Time to reach -0.5');
+    const after = await page.draft();
+    expect(Math.abs(interval(after) - before) < 1e-6, `the segment measured ${interval(after)}, not ${before}`);
+    await page.key('z', 'ctrl');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'one undo to bring Time back');
   }],
   ['carries a point over the side of a torus and back with undo', async (page) => {
     await start(page);

@@ -502,32 +502,40 @@ impl History {
         })
     }
 
-    /// Chooses another signature of a Cayley–Klein plane. Consecutive changes (one drag of a slider) are one
-    /// undo step.
+    /// Chooses another signature of a Cayley–Klein plane, keeping the lengths drawn as they measured where the
+    /// drag began (see `Construction::resigned_planned`). Consecutive changes (one drag of a slider) are one
+    /// undo step. Returns how many lengths could not be kept.
     pub fn set_signature(
         &mut self,
         construction: &mut Construction,
         k1: f64,
         k2: f64,
-    ) -> Result<(), GeometryError> {
-        let mut after = construction.clone();
-        after.set_signature(k1, k2)?;
-        let continued =
-            matches!(self.undo.last(), Some(Operation::Bend { .. })) && self.gesture_open;
-        if continued {
+    ) -> Result<usize, GeometryError> {
+        let began = match self.undo.last() {
+            Some(Operation::Bend { before, .. }) if self.gesture_open && before.is_ck() => {
+                Some((**before).clone())
+            }
+            _ => None,
+        };
+        let merged = began.is_some();
+        let mut plan = if merged { self.lengths.take() } else { None };
+        let began = began.unwrap_or_else(|| construction.clone());
+        let (after, loosened) = began.resigned_planned(k1, k2, &mut plan)?;
+        self.lengths = plan;
+        if merged {
             if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
                 **last = after.clone();
                 self.redo.clear();
             }
         } else if after != *construction {
             self.push(Operation::Bend {
-                before: Box::new(construction.clone()),
+                before: Box::new(began),
                 after: Box::new(after.clone()),
             });
             self.gesture_open = true;
         }
         *construction = after;
-        Ok(())
+        Ok(loosened)
     }
 
     /// Takes the flat plane to another metric or other sides, or back, as one step; a curved plane is

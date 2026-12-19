@@ -41,6 +41,10 @@ Lines of the chart are straight lines of the plane. That is why the two sliders 
 
 Swapping the two numbers swaps points and lines. Euclidean and co-Euclidean, Minkowski and co-Minkowski, and hyperbolic and anti-de Sitter are dual pairs. The elliptic, Galilean and de Sitter planes are their own duals.
 
+## Moving K and Time
+
+Both sliders keep the lengths drawn (segments, the sides of polygons, the radii of circles and measured distances) as they measured when the drag began. The points move as little as they must, and a point that nothing joins to another keeps its place. Where the new plane has no room for all of them, the status line says how many could not be kept. In the Galilean plane time is absolute, so the times along the sides of a triangle must add up. A space-like interval has no counterpart in a plane whose angles turn. A drag of a slider is one undo step.
+
 ## Tools
 
 Point, line, segment, ray, midpoint, intersection, perpendicular, centre, circle, polygon, the two angle tools, reflection in a line, the distance, length, area and radius measures, and text.
@@ -50,7 +54,7 @@ Point, line, segment, ray, midpoint, intersection, perpendicular, centre, circle
 - A point at infinity is undefined.
 - Area is measured only at K = 0.
 - A point cannot be placed on a Galilean circle (a pair of lines).
-- Moving K or Time keeps every point where it is, so measured lengths change. On the old curvature slider lengths are kept instead.
+- Lengths are kept only in a document of at most 16 points. In a larger one the points stay where they are and the measures change.
 - de Sitter and anti-de Sitter are drawn in the flat chart only. Their closed time-like lines and their 3D hyperboloid are not shown yet.
 - Parallels, arcs, conics, loci, other transformations, constraints, the 3D view and GeoGebra export are not available.
 

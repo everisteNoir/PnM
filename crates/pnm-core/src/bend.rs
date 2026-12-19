@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::constraints::{engine_distance, SolveStatus};
+use crate::constraints::{plane_distance, SolveStatus};
 use crate::geometry::{GeometryConfig, GeometryFamily, GeometryModel};
 use crate::hyperbolic::IDEAL_TOLERANCE;
 use crate::measure::Quantity;
@@ -660,7 +660,7 @@ impl Construction {
     /// another only follows the radial map. What is kept is decided once, by trying the lengths one at a
     /// time, and remembered in `plan` for the other frames of the same bend. Returns how many of the lengths
     /// drawn could not be kept (the plane has no room for all of them).
-    fn keep_lengths(&mut self, before: &Self, plan: &mut Option<LengthPlan>) -> usize {
+    pub(crate) fn keep_lengths(&mut self, before: &Self, plan: &mut Option<LengthPlan>) -> usize {
         // Past this many points the solver is too slow to run on every frame of a bend.
         const MOST_POINTS: usize = 16;
         // The curved plane there used to be has its own engine and is only reopened, never changed.
@@ -747,12 +747,9 @@ impl Construction {
         // The lengths as they measured, by the points they run between.
         let (old, positions) = (before.length_scale(), before.positions());
         let measured = |a: ObjectId, b: ObjectId| -> Option<f64> {
-            let d = engine_distance(
-                before.geometry.family,
-                *positions.get(&a)?,
-                *positions.get(&b)?,
-            )?;
-            (d * old > MIN_LENGTH).then_some(d * old)
+            // A space-like interval of a Cayley–Klein plane measures below zero.
+            let d = plane_distance(before, *positions.get(&a)?, *positions.get(&b)?)?;
+            (d.abs() * old > MIN_LENGTH).then_some(d * old)
         };
         let mut drawn: Vec<(ObjectId, ObjectId)> = Vec::new();
         let mut side = |a: ObjectId, b: ObjectId| {
@@ -807,8 +804,8 @@ impl Construction {
             }
         }
         let from_origin = |p: ObjectId| -> Option<f64> {
-            let d = engine_distance(before.geometry.family, Vec2::ZERO, *positions.get(&p)?)? * old;
-            (d > MIN_LENGTH).then_some(d)
+            let d = plane_distance(before, Vec2::ZERO, *positions.get(&p)?)? * old;
+            (d.abs() > MIN_LENGTH).then_some(d)
         };
         let mut anchors = Vec::new();
         let mut spare: Vec<Vec<(ObjectId, f64)>> = Vec::new();
@@ -818,7 +815,7 @@ impl Construction {
                 .iter()
                 .filter_map(|p| Some((*p, from_origin(*p)?)))
                 .collect();
-            list.sort_by(|x, y| y.1.total_cmp(&x.1));
+            list.sort_by(|x, y| y.1.abs().total_cmp(&x.1.abs()));
             spare.push(list);
         }
         // The farthest point of each piece first, then the next farthest of each, and so on.
@@ -1439,7 +1436,7 @@ mod tests {
     /// How a segment measures in `c`, in the unit of the plane.
     fn measure_of(c: &Construction, a: ObjectId, b: ObjectId) -> f64 {
         let at = c.positions();
-        engine_distance(c.geometry.family, at[&a], at[&b]).unwrap() * c.length_scale()
+        plane_distance(c, at[&a], at[&b]).unwrap() * c.length_scale()
     }
 
     #[test]

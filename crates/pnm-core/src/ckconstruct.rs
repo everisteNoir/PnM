@@ -7,6 +7,7 @@
 //! measures. A point outside the absolute (`Q ≤ 0`) is still a point of the chart, joined and met like any
 //! other, but has no metric: what would measure from it is undefined.
 
+use crate::bend::LengthPlan;
 use crate::ck::{Kind, Ring, Separation, Signature};
 use crate::conic::{Conic, ConicKind};
 use crate::geometry::{GeometryConfig, GeometryFamily, SignatureConfig};
@@ -278,6 +279,27 @@ impl Construction {
         }
         self.geometry.signature = Some(SignatureConfig { k1, k2 });
         Ok(())
+    }
+
+    /// `self` at another of the nine planes, with the lengths drawn moving as little as they must to measure
+    /// as they did here (see `keep_lengths`): a change of K or of Time bends the picture, not the measures.
+    /// Every frame of a drag starts from where it began, so one signature always gives one figure; what the
+    /// first frame decides to keep is left in `plan` for the others. Returns how many lengths could not be
+    /// kept.
+    pub fn resigned_planned(
+        &self,
+        k1: f64,
+        k2: f64,
+        plan: &mut Option<LengthPlan>,
+    ) -> Result<(Self, usize), GeometryError> {
+        let mut out = self.clone();
+        out.set_signature(k1, k2)?;
+        if out.geometry == self.geometry {
+            return Ok((out, 0));
+        }
+        let loosened = out.keep_lengths(self, plan);
+        out.validate()?;
+        Ok((out, loosened))
     }
 
     pub(crate) fn ck_kind_supported(kind: &ObjectKind) -> bool {
@@ -816,6 +838,60 @@ mod tests {
         assert_eq!(c.ck_outside(), vec![far]);
         assert!(c.set_signature(2.0, 0.0).is_err());
         assert!(!c.ck_absolute().is_empty());
+    }
+
+    #[test]
+    fn dragging_k_or_time_keeps_the_lengths_drawn() {
+        use crate::history::History;
+        let mut c = Construction::new_cayley_klein(0.0, 1.0).unwrap();
+        let (a, b, p) = (
+            point(&mut c, -0.3, 0.1),
+            point(&mut c, 0.4, -0.2),
+            point(&mut c, 0.1, 0.5),
+        );
+        c.add_segment(a, b).unwrap();
+        c.add_segment(b, p).unwrap();
+        let loose = point(&mut c, 0.6, 0.6);
+        let start = c.clone();
+        let sides = |c: &Construction| {
+            let (plane, at) = (c.signature().unwrap(), c.positions());
+            [(a, b), (b, p)].map(|(u, v)| plane.interval(at[&u], at[&v]).unwrap())
+        };
+        let before = sides(&c);
+        let mut history = History::default();
+        // One drag of Time down to the Galilean plane and into spacetime, then one of K.
+        for step in 1..=20 {
+            let k2 = 1.0 - 1.5 * f64::from(step) / 20.0;
+            assert_eq!(history.set_signature(&mut c, 0.0, k2).unwrap(), 0);
+        }
+        for (now, was) in sides(&c).iter().zip(before) {
+            assert!((now - was).abs() < 1e-6, "{now} against {was}");
+        }
+        // A point nothing joins keeps its place.
+        assert_eq!(c.positions()[&loose], start.positions()[&loose]);
+        history.begin_gesture();
+        for step in 1..=10 {
+            history
+                .set_signature(&mut c, 0.6 * f64::from(step) / 10.0, -0.5)
+                .unwrap();
+        }
+        for (now, was) in sides(&c).iter().zip(before) {
+            assert!((now - was).abs() < 1e-6, "{now} against {was}");
+        }
+        // Each drag is one step, and undoing both gives the figure back.
+        assert!(history.undo(&mut c));
+        assert!(history.undo(&mut c));
+        assert_eq!(c, start);
+        // Back where a drag began, the figure is as it was.
+        for k2 in [0.5, 0.0, 1.0] {
+            history.set_signature(&mut c, 0.0, k2).unwrap();
+        }
+        assert_eq!(c, start);
+        // Time is absolute in the Galilean plane: the times along the sides of a triangle add up, so one of
+        // three that do not cannot be kept.
+        c.add_segment(p, a).unwrap();
+        history.begin_gesture();
+        assert_eq!(history.set_signature(&mut c, 0.0, 0.0).unwrap(), 1);
     }
 
     #[test]

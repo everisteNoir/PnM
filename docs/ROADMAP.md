@@ -8,7 +8,7 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 
 | Area | State |
 |---|---|
-| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic, projective and Cayley–Klein geometries | Done; 459 unit tests in `pnm-core` and 21 in `pnm-import` passing |
+| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic, projective and Cayley–Klein geometries | Done; 461 unit tests in `pnm-core` and 21 in `pnm-import` passing |
 | Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
 | WASM bridge and web UI for all of the above | Done; main interactions covered by automated UI tests, the rest exercised by hand |
 | Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
@@ -96,7 +96,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Euclidean, hyperbolic, spherical and elliptic geometry as one plane, with a curvature slider from −1 to +1 and, at 0, the choice of metric and shape (2026-12-17).
 - [x] The nine Cayley–Klein planes, with a 3×3 Geometry table, a Time slider and the absolute: Galilean, co-Euclidean, co-Minkowski, de Sitter and anti-de Sitter join the planes already there (2026-12-18).
 - [ ] The normed planes, Taxicab (Manhattan) and Chebyshev, listed in the Geometry table as coming soon.
-- [ ] Cayley–Klein, still open: keeping measured lengths while Time moves (a Cayley–Klein residual in `constraints`, reusing `LengthPlan`); the closed time-like lines of de Sitter and anti-de Sitter (quotients by ±) and their 3D hyperboloid; conics by five points; a conformal disk model for K ≠ 0; points at infinity; area at K ≠ 0; parallels, arcs and transformations other than reflection.
+- [ ] Cayley–Klein, still open: the closed time-like lines of de Sitter and anti-de Sitter (quotients by ±) and their 3D hyperboloid; conics by five points; a conformal disk model for K ≠ 0; points at infinity; area at K ≠ 0; parallels, arcs and transformations other than reflection.
 - [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17).
 - [x] Torus, Möbius strip and Klein bottle: their rectangle on the canvas, 3D for the first two, and switching between them and the plane with the construction kept (2026-12-17).
 - [ ] Still open in those three: constraints, loci, arcs and tangent lines; curvature that varies from place to place.
