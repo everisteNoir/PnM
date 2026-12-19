@@ -2246,7 +2246,9 @@
   let modelNote = '';
 
   function redraw(): void {
-    if (!canvas || !engine) return;
+    // Behind the landing page the canvas is invisible: drawing a large draft there only kept the display busy
+    // for seconds, and the click on the origin waited for it. Entering the canvas draws it.
+    if (!canvas || !engine || landing) return;
     let preview: Preview | null = null;
     const anchor = anchorId === null ? null : positions.get(anchorId);
     if (anchor && cursorWorld && (tool === 'line' || tool === 'segment' || tool === 'ray' || tool === 'circle')) {
@@ -3624,6 +3626,22 @@
   $: needle = objectFilter.trim().toLowerCase();
   $: shownObjects = needle ? snapshot.objects.filter((o) => `${objectTitle(o)} ${objectDetails(o)} ${o.kind.type.replaceAll('_', ' ')} #${o.id}`.toLowerCase().includes(needle)) : snapshot.objects;
   $: objectGroups = groupObjects(shownObjects, groupMode, objectParents);
+  /** A long group puts its rows on the page a step at a time, as the list is scrolled to its end: ten thousand rows,
+   *  each gliding in, held up the opening of a large drawing for seconds. */
+  const ROW_STEP = 200;
+  let rowLimits: Record<string, number> = {};
+  function moreRows(key: string): void { rowLimits = { ...rowLimits, [key]: (rowLimits[key] ?? ROW_STEP) + ROW_STEP }; }
+  /** Calls `more` when the element comes near the visible part of the inspector. It is watched afresh after every
+   *  step, so a marker still in sight brings the next one. */
+  function whenSeen(node: HTMLElement, options: { shown: number; more: () => void }) {
+    let more = options.more;
+    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) more(); }, { root: node.closest('.inspector'), rootMargin: '300px' });
+    observer.observe(node);
+    return {
+      update(next: { shown: number; more: () => void }) { more = next.more; observer.unobserve(node); observer.observe(node); },
+      destroy() { observer.disconnect(); },
+    };
+  }
   $: functionObjects = snapshot.objects.filter(isFunctionObject);
   // --- Duplicate, the context menu, layers and the command palette ---
   let contextMenu: { x: number; y: number; title: string; items: MenuItem[] } | null = null;
@@ -4564,6 +4582,7 @@
           <div class="empty-list">Nothing matches.</div>
         {:else}
           {#each objectGroups as group (group.key)}
+            {@const limit = rowLimits[group.key] ?? ROW_STEP}
             <div class="object-group">
               {#if group.title}
                 <button class="group-head" class:closed={!needle && collapsedGroups.has(group.key)} aria-expanded={!!needle || !collapsedGroups.has(group.key)} onclick={() => toggleGroup(group.key)}>
@@ -4582,7 +4601,7 @@
               {/if}
               <div class="group-body" class:closed={!needle && collapsedGroups.has(group.key)}>
                 <div class="group-inner">
-                  {#each group.rows as row (row.object.id)}
+                  {#each group.rows.slice(0, limit) as row (row.object.id)}
                     <div class="object-row" class:selected={selectedId === row.object.id} class:dim={row.object.hidden} role="button" tabindex="0" style:padding-left="{9 + row.depth * 14}px" animate:flip={{ duration: 220 }} in:glide={{ y: 4, duration: 180 }} out:glide={{ y: 0, duration: 140 }}
                       onclick={() => { selectedId = row.object.id; redraw(); }} oncontextmenu={(e) => { e.preventDefault(); selectedId = row.object.id; marqueeIds = []; redraw(); openObjectMenu([row.object.id], e.clientX, e.clientY); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedId = row.object.id; redraw(); } }}>
                       <span class="object-dot" style:color={row.object.style?.color ?? toneOf(row.object, pinnedPoints)}>{objectSymbol(row.object)}</span>
@@ -4591,6 +4610,9 @@
                       <button class="row-action danger" aria-label="Delete object" data-tip="Delete" onclick={(e) => { e.stopPropagation(); deleteById(row.object.id); }}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
                     </div>
                   {/each}
+                  {#if group.rows.length > limit}
+                    <div class="more-rows" out:glide={{ y: 0, duration: 140 }} use:whenSeen={{ shown: limit, more: () => moreRows(group.key) }}>{group.rows.length - limit} more…</div>
+                  {/if}
                 </div>
               </div>
             </div>

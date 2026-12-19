@@ -7,6 +7,7 @@ How to repeat them (after `npm run build` in `apps/web`):
 ```powershell
 node scripts/ui-test.mjs --bench 1000          # built-in benchmark (lib/bench.ts); also 100, 10000
 node scripts/ui-test.mjs --bench-interact 1000 # real frames while hovering, panning, previewing, sliding
+node scripts/ui-test.mjs --bench-open 10000    # opening the app with a draft of that many objects
 ```
 
 ## The scene
@@ -15,13 +16,23 @@ Half points, the rest segments and circles between consecutive points (`scene()`
 
 ## Startup and memory
 
-| Objects | Open the app with the draft | JS heap after GC |
-|---|---|---|
-| 0 | 2.8 s | 3.7 MB |
-| 1,000 | 2.2 s | 11.7 MB |
-| 10,000 | 11.4 s | 62.3 MB |
+From navigating to the app until the landing page has gone, the origin clicked as soon as it can be (`--bench-open`): the first visit, with nothing cached, then two more. The JS heap is read after the first, following a garbage collection.
 
-The WebAssembly module is 3.2 MB as served by the test server (uncompressed). Startup to a ready engine is about 1.3 s. **Open item:** opening a 10,000-object draft takes about 11 s, far more than its build time (270 ms through the engine API); where that goes has not been looked into yet.
+| Objects | Open the app with the draft, before | After (2026-12-19) | JS heap after GC, before → after |
+|---|---|---|---|
+| 0 | 3.1 · 1.5 · 1.4 s | 2.6 · 1.4 · 1.4 s | 3.7 → 3.7 MB |
+| 1,000 | 3.7 · 2.5 · 2.0 s | 3.3 · 1.8 · 1.7 s | 8.9 → 6.9 MB |
+| 10,000 | 15.6 · 14.5 · 14.9 s | 6.7 · 7.3 · 5.9 s | 51.0 → 9.1 MB |
+
+The WebAssembly module is 3.2 MB as served by the test server (uncompressed). Startup to a ready engine is about 1.3 s.
+
+**Where the 10,000-object opening went** (CPU profile of an unminified build; the engine's part, reading the draft and the first snapshot, is under 0.1 s):
+
+- **The Objects list put all 10,000 rows on the page,** behind the landing page, each with its own glide-in. Every glide reads the row's computed style while the rows before it are still being added, so the style of the whole list was worked out again for each row, and the toolbar's unfold transitions then laid out a page of 10,000 rows. That was about 4.6 s before the origin could be clicked. A group now shows 200 rows and 200 more each time its end is scrolled near (a "… more" line marks it), so a row still glides in when it comes.
+- **The canvas was drawn behind the landing page,** where it is invisible (opacity 0), at the unfitted view. The display took about 4 s to rasterise that frame, and the click on the origin waited for it. Nothing is drawn there now until the origin is clicked.
+- **What is left is raster.** Entering takes three frames (the landing page's fade has to start and to finish while the grid spreads and the camera glides to the drawing), and at 10,000 objects one frame takes about 1.5–1.8 s to rasterise on this machine (about 0.12 s at 1,000): the Canvas 2D cost described under Raster below, which only a change of renderer (E4) would cut.
+
+A UI test opens a 1,500-object draft and fails when the hidden canvas has been drawn on or when every row is on the page at once.
 
 ## Drawing (JavaScript side) and the WASM boundary
 

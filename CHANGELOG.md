@@ -8,12 +8,15 @@ All notable changes to PnM are documented here.
 
 - `--bench` also times the WebAssembly boundary (the snapshot as JS objects and as JSON, the geometry arrays) and the raster cost of its scene, whole and by kind of object. Results, a Canvas 2D experiment and a WebGL 2 comparison are in `docs/PERFORMANCE.md`.
 
+- `node scripts/ui-test.mjs --bench-open 10000` times opening the app with a draft of that many objects and reads the JS heap after it. A new interaction test opens a 1,500-object draft and fails when the hidden canvas is drawn behind the landing page or when every row of the Objects list is on the page at once.
+
 - `node scripts/ui-test.mjs --only <text>` runs only the tests whose name contains the text.
 
 - `node scripts/ui-test.mjs --bench-interact 1000` loads the same scene of about that many objects in the flat plane and in the Galilean, de Sitter and co-Euclidean planes and reports how long the app's frames take while hovering, panning, placing a circle and dragging the K or Time slider, raster included. A new interaction test fails when placing a Galilean circle takes more than 50 ms a frame.
 
 ### Fixed
 
+- **A large drawing opens in less than half the time:** a 10,000-object draft took about 15 s to reach the canvas and now takes 6–7 s, and the page holds 9 MB of JavaScript memory instead of 51 MB. The **Objects list** shows the first 200 rows of each group and the next 200 each time its end is scrolled near, marked by a "… more" line, instead of putting every row on the page at once, each gliding in. The canvas is no longer drawn while it is hidden behind the landing page, which held up the click on the origin.
 - A document that opens **on the sphere or in the elliptic plane** shows the grid of circles and rays about the origin at once, instead of cross-fading to it from the square grid as if the plane were being bent.
 - Making a circle in the **Galilean and co-Euclidean planes** no longer slows the app to a few frames a second. Its dashed guide (two lines of simultaneous events) reached ten thousand units past the screen, and a dashed stroke costs its whole length; the guide, and the dashed absolute of a Cayley–Klein plane, are now cut to the view first (about 180 ms a frame before, one frame of 16.7 ms now).
 - A curve that is deleted or undone in the **hyperbolic, spherical, elliptic or Cayley–Klein** planes now fades out as it does in the flat plane, instead of vanishing at once. The fading copy used to be drawn from the engine's shapes, which no longer held the deleted object; it now keeps the shapes the engine last gave every curve, arc, conic and angle.

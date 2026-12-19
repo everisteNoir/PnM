@@ -5,6 +5,8 @@
 //   node scripts/ui-test.mjs --bench 1000    the built-in benchmark with roughly that many objects
 //   node scripts/ui-test.mjs --bench-interact 1000
 //                                            frame times of real interactions in several geometries
+//   node scripts/ui-test.mjs --bench-open 10000
+//                                            time to open the app with a draft of that many objects
 //
 // Set BROWSER_PATH if the browser is somewhere unusual.
 import { spawn } from 'node:child_process';
@@ -229,6 +231,28 @@ async function benchInteract(page, count) {
     }
     console.log(`bench-interact · ${name.padEnd(13)} ${Object.entries(row).map(([k, t]) => `${k} ${show(t)}`).join(' · ')}`);
   }
+}
+
+/** How long the app takes to open with a draft of `count` objects: from navigating to it until the landing page has
+ * gone, the origin clicked as soon as it can be. The first visit has nothing cached; the JS heap is read after it,
+ * since later visits leave the earlier pages in the browser's back/forward cache. */
+async function benchOpen(page, count) {
+  const times = [];
+  let heap = 0;
+  for (let run = 0; run < 3; run++) {
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); ${count ? `localStorage.setItem('pnm-autosave', ${JSON.stringify(scene(count, null))})` : ''}`);
+    const t0 = Date.now();
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas', 60000);
+    times.push(((Date.now() - t0) / 1000).toFixed(1));
+    if (run) continue;
+    await sleep(2000);
+    await page.send('HeapProfiler.collectGarbage');
+    heap = (await page.send('Runtime.getHeapUsage')).usedSize / 1048576;
+  }
+  console.log(`bench-open · ${count} objects · to the canvas: first visit ${times[0]} s, then ${times.slice(1).join(' s and ')} s · JS heap after the first ${heap.toFixed(1)} MB`);
 }
 
 async function start(page) {
@@ -1162,6 +1186,23 @@ const TESTS = [
     expect(await page.evaluate(`document.querySelector('.zoom-pill > span').textContent === '100%'`), 'the old view stayed');
     expect(await page.evaluate(`[...document.querySelectorAll('button[aria-label="Undo"], button[aria-label="Redo"]')].every((b) => b.disabled)`), 'the old history stayed');
   }],
+  ['opens a large draft without drawing it behind the landing page or listing every row at once', async (page) => {
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(scene(1500, null))})`);
+    await page.load('/');
+    await page.until(`(() => { const b = document.querySelector('button.origin'); return b && !b.disabled; })()`, 'the engine');
+    await sleep(300);
+    // The canvas is invisible until the origin is clicked: drawing a large draft there only held the click up.
+    expect(await page.evaluate(`(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); return !c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v) => v); })()`), 'the hidden canvas was drawn on');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas');
+    // 750 points, 500 segments and 250 circles: each group shows 200 rows, and more as the list is scrolled to them.
+    await page.press('button[aria-label="Objects and properties"]');
+    const rows = `document.querySelectorAll('.object-row').length`;
+    await page.until(`${rows} === 600 && document.querySelectorAll('.more-rows').length === 3`, 'the first 200 rows of each group');
+    await page.evaluate(`(() => { const panel = document.querySelector('.inspector'); panel.scrollTop = panel.scrollHeight; })()`);
+    await page.until(`${rows} === 650 && document.querySelectorAll('.more-rows').length === 2`, 'the last circles once scrolled to');
+  }],
   ['fades the sky while the machine lags and brings it back after', async (page) => {
     await start(page);
     await page.key('p');
@@ -1203,6 +1244,11 @@ async function main() {
     const interact = process.argv.indexOf('--bench-interact');
     if (interact >= 0) {
       await benchInteract(page, Math.max(10, Number(process.argv[interact + 1]) || 1000));
+      return 0;
+    }
+    const open = process.argv.indexOf('--bench-open');
+    if (open >= 0) {
+      await benchOpen(page, Math.max(0, Number(process.argv[open + 1]) || 0));
       return 0;
     }
     const bench = process.argv.indexOf('--bench');
