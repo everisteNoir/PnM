@@ -1,7 +1,8 @@
 <script lang="ts">
   import { toneOfKind } from './lib/palette';
   import { glide } from './lib/motion';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { onTheme } from './lib/theme';
   import { Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
 
@@ -136,7 +137,9 @@
     canvas.addEventListener('pointerdown', pdown);
     canvas.addEventListener('pointerup', pup);
     sync(false);
-    return () => { window.removeEventListener('keydown', key); canvas.removeEventListener('pointerdown', pdown); canvas.removeEventListener('pointerup', pup); };
+    // Default colours belong to the look: read again (once the page has its new tones) when it changes.
+    const stopTheme = onTheme(() => void tick().then(() => sync(false)));
+    return () => { stopTheme(); window.removeEventListener('keydown', key); canvas.removeEventListener('pointerdown', pdown); canvas.removeEventListener('pointerup', pup); };
   });
   onDestroy(() => viewer?.dispose());
 

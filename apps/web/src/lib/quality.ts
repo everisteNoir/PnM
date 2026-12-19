@@ -5,6 +5,8 @@
  * drawing, until the motion stops; then they fade back. The dissolve at the screen edge is never part of this.
  * Fast machines never leave full quality, however seldom they are asked to draw.
  */
+import { isManim } from './theme';
+
 const IDLE_GAP = 500; // ms between drawn frames: the earlier ones say nothing about this one
 const STALL = 1000;   // longer than this is a hidden or suspended page, not a slow drawing
 const SLOW_GAP = 36;  // smoothed ms a frame may take before it counts as slow
@@ -27,8 +29,10 @@ export function onLag(listener: (lagging: boolean) => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** How strongly glows are drawn just now, from 1 (all there) to 0 (gone while the machine lags). */
+/** How strongly glows are drawn just now, from 1 (all there) to 0 (gone while the machine lags). The Manim theme
+ *  has none: its strokes are flat. */
 export function glow(now = performance.now()): number {
+  if (isManim()) return 0;
   const t = Math.min(1, Math.max(0, (now - since) / FADE_MS));
   return from + ((lagging ? 0 : 1) - from) * t;
 }

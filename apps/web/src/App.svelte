@@ -27,6 +27,7 @@
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
   import { noteFrame, glowMoving, onLag } from './lib/quality';
+  import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
   import { readGeogebraXml, writeGgb } from './lib/ggb';
   import { pngFromSvg } from './lib/png';
   import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type ObjectStyle, type DashKind, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
@@ -317,6 +318,9 @@
     const stopCosmos = cosmosCanvas ? startCosmos(cosmosCanvas, () => view) : () => {};
     // While the machine lags the sky behind the drawing fades away; it fades back once that is over.
     const stopLag = onLag((now) => { lagging = now; if (!now) skyStopped = false; kick(); });
+    // The Manim look has no sky; the drawing is redrawn in the new look as soon as it changes.
+    // Default colours depend on the look, so everything that shows them is worked out again.
+    const stopTheme = onTheme((next) => { look = next; snapshot = snapshot; if (next === 'space') skyStopped = false; kick(); });
 
     const start = async () => {
       try {
@@ -465,6 +469,7 @@
       window.removeEventListener('resize', fitDock);
       stopCosmos();
       stopLag();
+      stopTheme();
       cancelAnimationFrame(raf);
       clearTimeout(saveTimer);
       window.removeEventListener('pagehide', flushDraft);
@@ -1968,7 +1973,6 @@
         layers: () => [cosmosCanvas, mode === '3d' ? document.querySelector<HTMLCanvasElement>('canvas.space3d') : canvas],
         caption: () => presentCaption,
         background: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#000000',
-        filter: document.documentElement.dataset.theme === 'light' ? 'invert(.94) hue-rotate(180deg)' : 'none',
       });
     } catch (error) { status = error instanceof Error ? error.message : String(error); return; }
     cancelAnimationFrame(playHandle);
@@ -2538,7 +2542,8 @@
     for (const [id, start] of morphs) {
       const object = snapshot.objects.find((o) => o.id === id);
       const t = Math.min(1, (now - start) / MORPH_MS);
-      const e = t * t * (3 - 2 * t);
+      // A transform moves on Manim's own rate function in the Manim theme.
+      const e = look === 'manim' ? smooth(t) : t * t * (3 - 2 * t);
       const at = object && t < 1 ? morphPosition(object, e) : null;
       if (at) out.set(id, at);
     }
@@ -2569,7 +2574,8 @@
   function arrive(objects: GeometryObject[]): void {
     if (!objects.length || objects.length > ARRIVALS_DRAWN) return;
     for (const object of objects) {
-      if (isPointObject(object)) pulseAt(positions.get(object.id));
+      // In the Manim theme a point grows in (its Create) instead of sending out rings.
+      if (isPointObject(object) && look === 'space') pulseAt(positions.get(object.id));
       else if (!reveals.has(object.id)) startReveal(object.id);
     }
   }
@@ -3544,16 +3550,9 @@
     if (file) void openFile(file);
   }
 
-  /** Light or dark. The light theme is the same drawing with its colours turned over (see app.css), so every
-   *  effect and animation is the same in both. */
-  let light = document.documentElement.dataset.theme === 'light';
-  function toggleTheme(): void {
-    light = !light;
-    if (light) document.documentElement.dataset.theme = 'light';
-    else delete document.documentElement.dataset.theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#f0f0f0' : '#000000');
-    try { window.localStorage.setItem('pnm-theme', light ? 'light' : 'dark'); } catch { /* Storage may be unavailable. */ }
-  }
+  /** The look: Space (the sky, glass and light) or Manim (see lib/theme.ts). */
+  let look: Theme = theme();
+  const LOOKS: { id: Theme; label: string }[] = [{ id: 'space', label: 'Space theme' }, { id: 'manim', label: 'Manim theme' }];
 
   function toggleGrid(): void {
     if (onGlobe && !traits.sheet) { globeGrid = !globeGrid; kick(); return; }
@@ -3766,7 +3765,7 @@
       action('grid', 'Toggle the grid', toggleGrid, 'Shift G', 'View'),
       action('axes', 'Toggle the axes', toggleAxes, 'Shift A', 'View'),
       ...(flat && bendable ? [action('curvature-panel', bendOpen ? 'Fold the curvature panel' : 'Open the curvature panel', toggleBend, 'Shift K', 'View')] : []),
-      action('theme', light ? 'Switch to the dark theme' : 'Switch to the light theme', toggleTheme, undefined, 'View'),
+      action('theme', look === 'space' ? 'Switch to the Manim theme' : 'Switch to the Space theme', () => setTheme(look === 'space' ? 'manim' : 'space'), undefined, 'View'),
       action('objects', 'Show or hide the Objects panel', toggleInspector, undefined, 'View'),
       action('dimension', flat ? 'Switch to 3D' : 'Switch to 2D', () => setMode(flat ? '3d' : '2d'), undefined, 'View'),
       action('keys', 'Keyboard shortcuts', () => (keysOpen = true), '?', 'Help'),
@@ -3960,7 +3959,7 @@
 <div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
-    <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging)}></canvas>
+    <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
     <canvas bind:this={afterimage} class="afterimage" aria-hidden="true"></canvas>
     <canvas
       bind:this={canvas}
@@ -4142,7 +4141,9 @@
             <button role="menuitemcheckbox" aria-checked={technical3d} onclick={() => (technical3d = !technical3d)}><svg viewBox="0 0 24 24">{@html ICONS.cube}</svg>Hidden edges dashed<i class:on={technical3d}></i></button>
             <hr />
           {/if}
-          <button role="menuitemcheckbox" aria-checked={light} onclick={toggleTheme}><svg viewBox="0 0 24 24">{@html ICONS.sun}</svg>Light theme<i class:on={light}></i></button>
+          {#each LOOKS as option}
+            <button role="menuitemradio" aria-checked={look === option.id} onclick={() => setTheme(option.id)}><svg viewBox="0 0 24 24">{@html ICONS.sun}</svg>{option.label}<i class:on={look === option.id}></i></button>
+          {/each}
           <button role="menuitemcheckbox" aria-checked={gridSnap} onclick={toggleGridSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to grid<kbd>G</kbd><i class:on={gridSnap}></i></button>
           <button role="menuitemcheckbox" aria-checked={objectSnap} onclick={toggleObjectSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to objects<kbd>O</kbd><i class:on={objectSnap}></i></button>
           <hr />

@@ -3,6 +3,8 @@
  * and a selected or hovered object still takes the accent. Free points and the lines drawn through them stay
  * white, like most stars.
  */
+import { isManim } from './theme';
+
 export const TONES = {
   fixed: '#ff8a65', // a red giant: a pinned point
   glider: '#8fd694', // aurora: a point that slides on a curve, or turns at a given distance
@@ -16,6 +18,21 @@ export const TONES = {
 } as const;
 
 type Tone = keyof typeof TONES;
+
+/** The same roles in the Manim theme, in the colours of the Manim library. Lines and segments are BLUE there. */
+export const MANIM_TONES: Record<Tone | 'line', string> = {
+  fixed: '#fc6255', // RED_C
+  glider: '#ec92ab', // MAROON_B
+  derived: '#ff862f', // ORANGE
+  built: '#9cdceb', // BLUE_B
+  circle: '#83c167', // GREEN_C
+  conic: '#b189c6', // PURPLE_B
+  polygon: '#5cd0b3', // TEAL_C
+  curve: '#dc75cd', // LIGHT_PINK
+  trace: '#caa3e8', // PURPLE_A
+  line: '#58c4dd', // BLUE_C
+};
+const MANIM_LINES = ['line', 'segment', 'ray', 'vector', 'line3d', 'segment3d'];
 
 /** Object kinds of the plane and of space. Kinds that are not listed (free points, lines, segments, rays, vectors) stay white. */
 const KINDS: Record<Tone, string[]> = {
@@ -31,8 +48,12 @@ const KINDS: Record<Tone, string[]> = {
 };
 
 const BY_KIND = new Map<string, string>(Object.entries(KINDS).flatMap(([tone, kinds]) => kinds.map((kind) => [kind, TONES[tone as Tone]] as const)));
+const MANIM_BY_KIND = new Map<string, string>([
+  ...Object.entries(KINDS).flatMap(([tone, kinds]) => kinds.map((kind) => [kind, MANIM_TONES[tone as Tone]] as const)),
+  ...MANIM_LINES.map((kind) => [kind, MANIM_TONES.line] as const),
+]);
 
-export const toneOfKind = (kind: string): string | undefined => BY_KIND.get(kind);
+export const toneOfKind = (kind: string): string | undefined => (isManim() ? MANIM_BY_KIND : BY_KIND).get(kind);
 
 /** The points pinned by a `fixed` constraint. */
 export function fixedPoints(constraints: readonly { type: string; data: Record<string, number> }[] | undefined): Set<number> {
@@ -41,9 +62,9 @@ export function fixedPoints(constraints: readonly { type: string; data: Record<s
 
 /** The default colour of an object, or `undefined` for white. */
 export function toneOf(object: { id: number; kind: { type: string } }, fixed: ReadonlySet<number>): string | undefined {
-  return fixed.has(object.id) ? TONES.fixed : toneOfKind(object.kind.type);
+  return fixed.has(object.id) ? (isManim() ? MANIM_TONES : TONES).fixed : toneOfKind(object.kind.type);
 }
 
-const THEME = new Set<string>(Object.values(TONES));
+const THEME = new Set<string>([...Object.values(TONES), ...Object.values(MANIM_TONES)]);
 /** True for a default colour: exports on white paper draw these in black, like white. */
 export const isTone = (color: string): boolean => THEME.has(color.toLowerCase());

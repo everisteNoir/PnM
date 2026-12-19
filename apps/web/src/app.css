@@ -675,7 +675,33 @@ button:focus-visible { outline-color: var(--accent); }
 .layer-tools button { display: inline-flex; align-items: center; gap: 5px; }
 .layer-tools svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* ---- Light theme: the dark drawing with lightness turned over and hues kept, so canvases, panels, effects and
-   animations need no second set of colours. Exports have their own themes and are not affected. ---- */
-html[data-theme='light'] { filter: invert(.94) hue-rotate(180deg); background: #000; color-scheme: dark; }
+/* ---- Changing theme: the stage dips to black and comes back with the other look. ---- */
+.theme-veil { position: fixed; inset: 0; z-index: 10000; background: #000; pointer-events: none; animation: theme-dip ease-in-out both; }
+@keyframes theme-dip { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
 .text-content { width: 100%; min-height: 62px; padding: 8px; resize: vertical; font: inherit; }
+
+/* ---- Manim theme: a pure black stage with nothing over its edges. ---- */
+html[data-theme='manim'] .geometry-canvas { mask-image: none !important; -webkit-mask-image: none !important; }
+/* The panels and buttons are flat black with thin white rules, the lettering is Computer Modern (KaTeX's, loaded
+   with the theme), the accent is Manim's BLUE and the ease is symmetric, like Manim's smooth rate function. */
+html[data-theme='manim'] {
+  --glass: #000;
+  --glass-solid: #000;
+  --line: rgba(255, 255, 255, .26);
+  --line-strong: rgba(255, 255, 255, .5);
+  --text: #fff;
+  --muted: #bbb;
+  --subtle: #888;
+  --accent: #58c4dd;
+  --accent-rgb: 88, 196, 221;
+  --ease: cubic-bezier(.45, 0, .55, 1);
+  font-family: KaTeX_Main, "Latin Modern Roman", "CMU Serif", serif;
+  font-size: 14px;
+  letter-spacing: 0;
+}
+html[data-theme='manim'] *, html[data-theme='manim'] *::before, html[data-theme='manim'] *::after { box-shadow: none !important; text-shadow: none !important; }
+html[data-theme='manim'] svg { filter: none !important; }
+html[data-theme='manim'] kbd, html[data-theme='manim'] code { font-family: KaTeX_Typewriter, ui-monospace, monospace; }
+html[data-theme='manim'] .stage { background: #000; }
+/* No soft light follows the pointer over the Manim stage. */
+html[data-theme='manim'] .aura { display: none; }

@@ -8,8 +8,6 @@ export interface RecordingScene {
   layers: () => (HTMLCanvasElement | null | undefined)[];
   caption: () => string;
   background: string;
-  /** The CSS filter the page shows the drawing through (the light theme), or 'none'. */
-  filter: string;
 }
 
 export interface Recording {
@@ -36,7 +34,6 @@ export function startRecording(scene: RecordingScene): Recording {
   const scale = frame.width / Math.max(1, base.clientWidth);
   let handle = 0;
   const paint = () => {
-    context.filter = scene.filter;
     context.fillStyle = scene.background;
     context.fillRect(0, 0, frame.width, frame.height);
     for (const layer of scene.layers()) if (layer?.width) context.drawImage(layer, 0, 0, frame.width, frame.height);

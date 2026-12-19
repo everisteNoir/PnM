@@ -2,6 +2,7 @@ import { fixedPoints, TONES, toneOf } from './palette';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
 import { glow } from './quality';
+import { isManim, smooth } from './theme';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
 import { isPointObject, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
@@ -459,7 +460,7 @@ const rgbOf = (style?: ObjectStyle) => {
 };
 
 /** The colour an object is drawn in: its own, or white; the accent while it is selected or hovered and has none. */
-const inkOf = (style: ObjectStyle | undefined, emphasised: boolean) => (emphasised && !style?.color ? ACCENT : rgbOf(style));
+const inkOf = (style: ObjectStyle | undefined, emphasised: boolean) => (emphasised && !style?.color ? accent() : rgbOf(style));
 
 /** The points pinned by a constraint in the construction being drawn. */
 let pinned: ReadonlySet<number> = new Set();
@@ -477,7 +478,7 @@ function visibility(object: GeometryObject, extras: Extras, lit: boolean): numbe
   if (fade) {
     const raw = Math.min(1, Math.max(0, (extras.now - fade.t0) / FADE_MS));
     // Appearing eases out; vanishing eases in and out, so there is no sudden drop at the start or a faint tail at the end.
-    alpha *= fade.show ? easeOut(raw) : 1 - smoothStep(raw);
+    alpha *= isManim() ? (fade.show ? smooth(raw) : 1 - smooth(raw)) : fade.show ? easeOut(raw) : 1 - smoothStep(raw);
   } else if (object.hidden) {
     alpha = lit ? .3 : 0; // a hidden object can still be peeked at while selected
   }
@@ -490,12 +491,26 @@ export const SWEEP_MS = 900;
 
 /** Milliseconds a new object takes to draw itself in. */
 export const REVEAL_MS = 1900;
+/** Manim's default run time: how long Create, Write and the other Manim-style motions take. */
+const MANIM_RUN_MS = 1000;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
 const smoothStep = (t: number) => t * t * (3 - 2 * t);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3.2);
 
 /** The one colour of light that marks what you are touching: a selected, hovered or dragged object. */
 export const ACCENT = '127,212,255';
+/** In the Manim theme what you touch turns yellow, as Manim marks things. */
+const MANIM_ACCENT = '247,217,111';
+const accent = () => (isManim() ? MANIM_ACCENT : ACCENT);
+
+/** The grid's colour and strength: faint starlight in Space, the BLUE_D lines of Manim's NumberPlane in the Manim theme. */
+const gridInk = (): [string, number] => (isManim() ? ['41,171,202', .38] : [WHITE, .07]);
+
+/** The lettering of the drawing: the system face, or Computer Modern (KaTeX's) in the Manim theme, a little larger. */
+function uiFont(px: number, style = ''): string {
+  const face = isManim() ? `${Math.round(px * 1.3)}px KaTeX_Main, "Latin Modern Roman", "CMU Serif", serif` : `${px}px system-ui, sans-serif`;
+  return style ? `${style} ${face}` : face;
+}
 
 /** Pre-rendered soft glows (one per colour), stamped with drawImage: far cheaper than a gradient or shadowBlur per object. */
 const glowSprites = new Map<string, HTMLCanvasElement>();
@@ -593,7 +608,8 @@ export function drawConstruction(
       }
       context.lineWidth = 1;
       levels.forEach((path, level) => {
-        context.strokeStyle = `rgba(${WHITE},${.07 * Math.min(1, gridP * 1.6) * share * (level + .5) / GRID_LEVELS})`;
+        const [ink, strength] = gridInk();
+        context.strokeStyle = `rgba(${ink},${strength * Math.min(1, gridP * 1.6) * share * (level + .5) / GRID_LEVELS})`;
         context.stroke(path);
       });
     };
@@ -616,7 +632,8 @@ export function drawConstruction(
       context.lineTo(cx + Math.cos(angle) * reach, cy - Math.sin(angle) * reach);
     }
     context.lineWidth = 1;
-    context.strokeStyle = `rgba(${WHITE},${.07 * Math.min(1, gridP * 1.6)})`;
+    const [ink, strength] = gridInk();
+    context.strokeStyle = `rgba(${ink},${strength * Math.min(1, gridP * 1.6)})`;
     context.stroke();
   } else if (gridP > 0.002) {
     context.save();
@@ -629,7 +646,8 @@ export function drawConstruction(
     const reach = Math.hypot(width, height) * gridP;
     // The ring's edge is soft: lines fade in over a band instead of snapping on at a hard border.
     const band = 140;
-    const strength = .07 * Math.min(1, gridP * 1.6);
+    const [ink, full] = gridInk();
+    const strength = full * Math.min(1, gridP * 1.6);
     // Zoomed out, every other line fades away rather than the grid turning into a wash.
     const step = Math.max(1, 2 ** Math.ceil(Math.log2(GRID_PX / scale)));
     const spacing = step * scale;
@@ -647,7 +665,7 @@ export function drawConstruction(
     for (let y = firstY; y <= height; y += spacing) add(y - cy, (path) => { path.moveTo(0, Math.round(y) + .5); path.lineTo(width, Math.round(y) + .5); });
     context.lineWidth = 1;
     levels.forEach((path, level) => {
-      context.strokeStyle = `rgba(${WHITE},${strength * (level + .5) / GRID_LEVELS})`;
+      context.strokeStyle = `rgba(${ink},${strength * (level + .5) / GRID_LEVELS})`;
       context.stroke(path);
     });
     context.restore();
@@ -658,8 +676,9 @@ export function drawConstruction(
     // The axes stretch out from the origin in both directions.
     const half = Math.max(width, height) * axesP;
     context.beginPath();
-    context.strokeStyle = `rgba(${WHITE},${.3 * Math.min(1, axesP * 1.6)})`;
-    context.lineWidth = 1.2;
+    // Manim's axes are plain white and as strong as any line.
+    context.strokeStyle = `rgba(${WHITE},${(isManim() ? .9 : .3) * Math.min(1, axesP * 1.6)})`;
+    context.lineWidth = isManim() ? 2 : 1.2;
     // At negative curvature the plane, and its axes with it, ends at the boundary; the elliptic one at its rim.
     const end = bent && (bent.rim < 0 || bent.closed) ? Math.min(half, Math.abs(bent.rim) * scale) : half;
     context.moveTo(Math.max(0, cx - end), cy);
@@ -685,7 +704,7 @@ export function drawConstruction(
       context.strokeStyle = `rgba(255,209,128,${.34 * Math.min(1, axesP * 1.6)})`;
       context.stroke();
       context.setLineDash([]);
-      context.font = 'italic 13px system-ui, sans-serif';
+      context.font = uiFont(13, 'italic');
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       context.fillStyle = `rgba(${WHITE},${.55 * Math.min(1, axesP * 1.6)})`;
@@ -800,7 +819,7 @@ export function drawConstruction(
       context.stroke();
       if (cy - scale > 22) {
         context.fillStyle = 'rgba(217,164,65,.7)';
-        context.font = '11px system-ui, sans-serif';
+        context.font = uiFont(11);
         context.textAlign = 'center';
         context.fillText('line at infinity · opposite points are one', cx, cy - scale - 9);
         context.textAlign = 'start';
@@ -815,7 +834,7 @@ export function drawConstruction(
       // Below the disk, clear of the dock.
       if (ellipticDisk && boundary === 'circle' && cy + scale < height - 24) {
         context.fillStyle = `rgba(${WHITE},.45)`;
-        context.font = '11px system-ui, sans-serif';
+        context.font = uiFont(11);
         context.textAlign = 'center';
         context.fillText('opposite points of the rim are one', cx, cy + scale + 17);
         context.textAlign = 'start';
@@ -825,7 +844,7 @@ export function drawConstruction(
   }
   if (viewNote) {
     context.fillStyle = `rgba(${WHITE},.55)`;
-    context.font = '11px system-ui, sans-serif';
+    context.font = uiFont(11);
     context.textAlign = 'center';
     context.fillText(viewNote, width / 2, height - 64);
     context.textAlign = 'start';
@@ -860,14 +879,18 @@ export function drawConstruction(
   for (const object of construction.objects) {
     if (!isPointObject(object)) continue;
     const alpha = visibility(object, extras, lit(object.id));
-    if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha, extras.indicate?.get(object.id) ?? 0);
+    // A new point grows out of its centre in the Manim theme (its Create); Space marks it with rings instead.
+    const grow = isManim() ? revealProgress(extras, object.id) : 1;
+    if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha, extras.indicate?.get(object.id) ?? 0, grow);
   }
   drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
   drawMeasures(context, construction, width, height, view, lit);
   for (const object of construction.objects) {
     const world = object.kind.type === 'text' ? textPositions.get(object.id) : undefined;
     // A new text fades in as the other objects draw themselves in.
-    if (world) drawText(context, object, screenPoint(world, width, height, view), lit(object.id), visibility(object, extras, lit(object.id)) * Math.min(1, 2 * revealProgress(extras, object.id)));
+    // In the Manim theme it is written instead (Manim's Write).
+    const shown = revealProgress(extras, object.id);
+    if (world) drawText(context, object, screenPoint(world, width, height, view), lit(object.id), visibility(object, extras, lit(object.id)) * (isManim() ? 1 : Math.min(1, 2 * shown)), isManim() ? shown : 1);
   }
   drawGhosts(context, extras, width, height, view, margin);
   drawShadows(context, extras, width, height, view);
@@ -877,8 +900,8 @@ export function drawConstruction(
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   if (extras.pins?.size) drawPins(context, construction, pointPositions, extras, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
-  // The dissolve at the edge of the screen stays however slow the machine is.
-  fadeEdges(context, width, height);
+  // The dissolve at the edge of the screen stays however slow the machine is; the Manim stage has none.
+  if (!isManim()) fadeEdges(context, width, height);
 }
 
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
@@ -927,7 +950,7 @@ function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, heigh
     : 'opposite sides are one';
   if (cy + h < height - 30) {
     context.fillStyle = `rgba(${WHITE},.45)`;
-    context.font = '11px system-ui, sans-serif';
+    context.font = uiFont(11);
     context.textAlign = 'center';
     context.fillText(words, cx, cy + h + 17);
   }
@@ -946,18 +969,30 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
     if (bloom > 0) {
       context.beginPath();
       traceCurve(context, maps, object, width, height, view, 1, null, true);
-      context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${(emphasised ? .1 : .07) * bloom})`;
+      // Manim fills its shapes far more strongly than the faint glass of Space.
+      const fill = isManim() ? (emphasised ? .45 : .35) : (emphasised ? .1 : .07);
+      context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${fill * bloom})`;
       context.fill();
     }
   }
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, progress, tips);
-  glowStroke(context, emphasised, toned(object, emphasised));
+  // In the Manim theme a picked object turns yellow over a moment instead of a light running along it.
+  const own = toned(object, emphasised);
+  const turning = isManim() && emphasised && !object.style?.color && sweep < 1;
+  glowStroke(context, emphasised, turning ? { ...own, color: mixed(rgbOf(toned(object)), accent(), smooth(Math.min(1, sweep * 2.5))) } : own);
+  // Manim's Indicate: the object swells in yellow and settles back.
+  if (pulse > 0 && isManim()) {
+    context.setLineDash([]);
+    context.strokeStyle = `rgba(${accent()},${pulse})`;
+    context.lineWidth = (object.style?.width ?? 3) + 3 * pulse;
+    context.stroke();
+  }
   // Indicated by the presentation: a wide soft stroke of accent light swells and settles.
   const light = glow();
   if (pulse > 0 && light > .01) {
     context.setLineDash([]);
-    context.strokeStyle = `rgba(${ACCENT},${.4 * pulse * light})`;
+    context.strokeStyle = `rgba(${accent()},${.4 * pulse * light})`;
     context.lineWidth = (object.style?.width ?? 2.4) + 10 * pulse;
     context.stroke();
   }
@@ -1051,7 +1086,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     // The angle of parallelism is a measurement and writes its own number.
     if (object.kind.type === 'measure') { context.restore(); continue; }
     context.fillStyle = `rgba(${WHITE},.75)`;
-    context.font = '11px system-ui, sans-serif';
+    context.font = uiFont(11);
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     context.fillText(spacetime ? `φ = ${measureNumber(size ?? 0)}` : `${((size ?? sweep) * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
@@ -1139,7 +1174,7 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
     // off the line on its lower side.
     let nx = -Math.sin(along), ny = Math.cos(along);
     if (ny < -1e-6 || (Math.abs(ny) <= 1e-6 && nx < 0)) { nx = -nx; ny = -ny; }
-    context.font = '300 22px system-ui, sans-serif';
+    context.font = uiFont(22, '300');
     context.textBaseline = 'middle';
     context.strokeText('∞', at.x + nx * 14, at.y + ny * 14);
     context.fillStyle = `rgba(${WHITE},${on ? 1 : .9})`;
@@ -1151,7 +1186,7 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
   const angle = along > Math.PI / 2 || along < -Math.PI / 2 ? along + Math.PI : along;
   context.translate(at.x, at.y);
   context.rotate(angle);
-  context.font = '12px system-ui, sans-serif';
+  context.font = uiFont(12);
   context.textBaseline = 'top';
   const text = spacetime ? measureText(quantity, measured.value, true) : measureNumber(measured.value);
   context.strokeText(text, 0, 6);
@@ -1165,14 +1200,14 @@ let textPositions = new Map<number, Vec2>();
 export function setTextPositions(at: Map<number, Vec2>): void { textPositions = at; }
 export function textPosition(id: number): Vec2 | undefined { return textPositions.get(id); }
 const TEXT_LINE = 18;
-const TEXT_FONT = '14px system-ui, sans-serif';
+const textFont = () => uiFont(14);
 let textWidths: CanvasRenderingContext2D | null = null;
 
 /** The box a text covers on screen. */
 function textBox(content: string, at: Vec2): { x: number; y: number; w: number; h: number; lines: string[] } {
   textWidths ??= document.createElement('canvas').getContext('2d');
   const lines = content.split('\n');
-  if (textWidths) textWidths.font = TEXT_FONT;
+  if (textWidths) textWidths.font = textFont();
   const w = Math.max(...lines.map((line) => textWidths?.measureText(line).width ?? line.length * 7)) + 12;
   const h = lines.length * TEXT_LINE + 6;
   return { x: at.x, y: at.y - h, w, h, lines };
@@ -1191,12 +1226,14 @@ export function hitTestText(construction: Construction, x: number, y: number, wi
   return null;
 }
 
-function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at: Vec2, on: boolean, alpha: number): void {
+/** `write` (0..1) is how far Manim's Write has gone: the outline of the letters is drawn from left to right, and the
+ *  fill follows half a step behind. */
+function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at: Vec2, on: boolean, alpha: number, write = 1): void {
   if (object.kind.type !== 'text' || alpha <= .003) return;
   const box = textBox(object.kind.data.content, at);
   context.save();
   context.globalAlpha = alpha;
-  context.font = TEXT_FONT;
+  context.font = textFont();
   context.textAlign = 'left';
   context.textBaseline = 'middle';
   if (on) {
@@ -1204,12 +1241,28 @@ function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at:
     context.roundRect(box.x, box.y, box.w, box.h, 7);
     context.fillStyle = 'rgba(20,40,60,.82)';
     context.fill();
-    context.strokeStyle = `rgba(${ACCENT},.6)`;
+    context.strokeStyle = `rgba(${accent()},.6)`;
     context.lineWidth = 1;
     context.stroke();
   }
-  context.fillStyle = `rgba(${inkOf(object.style, false)},${on ? 1 : .92})`;
-  box.lines.forEach((line, row) => context.fillText(line, box.x + 6, box.y + 3 + TEXT_LINE * (row + .5)));
+  const ink = inkOf(object.style, false);
+  const each = (draw: (line: string, x: number, y: number) => void) =>
+    box.lines.forEach((line, row) => draw(line, box.x + 6, box.y + 3 + TEXT_LINE * (row + .5)));
+  if (write < 1) {
+    const outline = Math.min(1, write * 1.6), fill = Math.max(0, (write - .4) / .6);
+    context.save();
+    context.beginPath();
+    context.rect(box.x, box.y - 4, box.w * outline, box.h + 8);
+    context.clip();
+    context.strokeStyle = `rgba(${ink},${1 - fill * .6})`;
+    context.lineWidth = .8;
+    each((line, x, y) => context.strokeText(line, x, y));
+    context.restore();
+    context.fillStyle = `rgba(${ink},${fill})`;
+  } else {
+    context.fillStyle = `rgba(${ink},${on ? 1 : .92})`;
+  }
+  each((line, x, y) => context.fillText(line, x, y));
   context.restore();
 }
 
@@ -1217,7 +1270,7 @@ function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at:
 function drawMeasures(context: CanvasRenderingContext2D, construction: Construction, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
   if (!measureValues.size) return;
   context.save();
-  context.font = '12px system-ui, sans-serif';
+  context.font = uiFont(12);
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   for (const object of construction.objects) {
@@ -1259,7 +1312,7 @@ function drawShadows(context: CanvasRenderingContext2D, extras: Extras, width: n
     context.stroke();
     context.setLineDash([]);
     context.fillStyle = 'rgba(160,200,255,.5)';
-    context.font = '10px system-ui, sans-serif';
+    context.font = uiFont(10);
     const z = Math.abs(s.z) > 1e-6 ? ` z=${Math.round(s.z * 100) / 100}` : '';
     context.fillText(`${s.label ?? ''}${z}`, p.x + 8, p.y - 8);
   }
@@ -1272,7 +1325,9 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
     const t = Math.min(1, Math.max(0, (extras.now - ghost.t0) / GHOST_MS));
     if (t >= 1) continue;
     useShapes(ghost.shapes ?? now);
-    const alpha = 1 - smoothStep(t);
+    const manim = isManim();
+    // Manim's FadeOut on its smooth rate; Space lets points exhale a ring.
+    const alpha = manim ? 1 - smooth(t) : 1 - smoothStep(t);
     const maps: SceneMaps = { positions: ghost.positions, straights: ghost.straights, circles: ghost.circles };
     for (const object of ghost.objects) {
       if (isPointObject(object)) {
@@ -1280,6 +1335,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         const position = ghost.positions.get(object.id);
         if (!position) continue;
         drawPoint(context, ghost.positions, object, width, height, false, view, margin, alpha);
+        if (manim) continue;
         const p = screenPoint(position, width, height, view);
         context.beginPath();
         context.arc(p.x, p.y, 6 + 26 * easeOut(t), 0, Math.PI * 2);
@@ -1311,7 +1367,7 @@ function drawSelectionHandles(
   if (!selected || isPointObject(selected)) return;
   const pointIds = new Set(construction.objects.filter(isPointObject).map((object) => object.id));
   context.save();
-  context.strokeStyle = `rgba(${ACCENT},.85)`;
+  context.strokeStyle = `rgba(${accent()},.85)`;
   context.lineWidth = 1.2;
   context.setLineDash([3, 3]);
   for (const [key, value] of Object.entries(selected.kind.data as Record<string, unknown>)) {
@@ -1333,7 +1389,8 @@ function drawSelectionHandles(
 function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, style?: ObjectStyle): void {
   context.lineCap = 'round';
   const rgb = inkOf(style, emphasised);
-  const core = style?.width ?? (emphasised ? 2.4 : 1.7);
+  // Manim's strokes are wider and flat: no halo (glow() is 0 there) and no softening.
+  const core = style?.width ?? (isManim() ? (emphasised ? 3.6 : 3) : (emphasised ? 2.4 : 1.7));
   const pattern = DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(core, 1.2));
   context.setLineDash(pattern);
   // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.
@@ -1344,7 +1401,7 @@ function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, styl
     context.lineWidth = core * (emphasised ? 4.4 : 4.2);
     context.stroke();
   }
-  context.strokeStyle = `rgba(${rgb},${emphasised ? 1 : .9})`;
+  context.strokeStyle = `rgba(${rgb},${emphasised || isManim() ? 1 : .9})`;
   context.lineWidth = core;
   context.stroke();
   context.setLineDash([]);
@@ -1361,9 +1418,17 @@ function revealProgress(extras: Extras, id: number): number {
   if (drawn !== undefined) return drawn;
   const start = extras.reveals.get(id);
   if (start === undefined) return 1;
+  // Manim's Create: one second, on its `smooth` rate function.
+  if (isManim()) return smooth(Math.min(1, Math.max(0, (extras.now - start) / MANIM_RUN_MS)));
   // Eases in and out so the stroke visibly travels instead of snapping across.
   const t = Math.min(1, Math.max(0, (extras.now - start) / REVEAL_MS));
   return t * t * (3 - 2 * t) * .35 + easeOut(t) * .65;
+}
+
+/** A colour part of the way from one `r,g,b` to another, as `#rrggbb`. */
+function mixed(from: string, to: string, t: number): string {
+  const a = from.split(',').map(Number), b = to.split(',').map(Number);
+  return `#${a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
 }
 
 function drawPoint(
@@ -1377,13 +1442,14 @@ function drawPoint(
   margin: number,
   alpha = 1,
   pulse = 0,
+  grow = 1,
 ): void {
   const position = pointPositions.get(object.id);
   if (!position) return; // A derived point with no current solution is not drawn.
-  drawPointAt(context, position, object, width, height, emphasised, view, margin, alpha, pulse);
+  drawPointAt(context, position, object, width, height, emphasised, view, margin, alpha, pulse, grow);
   // On the rim of the projective disk the point is also at the opposite place: the same point, drawn again with the same effects.
   const twin = rimTwin(position);
-  if (twin) drawPointAt(context, twin, object, width, height, emphasised, view, margin, alpha, pulse);
+  if (twin) drawPointAt(context, twin, object, width, height, emphasised, view, margin, alpha, pulse, grow);
 }
 
 function drawPointAt(
@@ -1397,13 +1463,19 @@ function drawPointAt(
   margin: number,
   alpha: number,
   pulse: number,
+  grow = 1,
 ): void {
   const p = screenPoint(position, width, height, view);
   if (p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin) return; // off-screen
   const derived = object.kind.type !== 'point';
 
-  const rgb = inkOf(toned(object, emphasised), emphasised);
-  const size = (object.style?.point_size ?? (derived ? 2.8 : 3.6)) * (1 + .7 * pulse);
+  const manim = isManim();
+  const base = inkOf(toned(object, emphasised), emphasised);
+  const rgb = manim && pulse > 0 ? rgbOf({ color: mixed(base, accent(), pulse) }) : base;
+  // Manim's Dot: a plain filled disc, larger than a star.
+  // Indicated, Manim swells it by a fifth in yellow; Space lets it flare.
+  const size = (object.style?.point_size ?? (manim ? (derived ? 4.5 : 5) : derived ? 2.8 : 3.6)) * (1 + (manim ? .2 : .7) * pulse) * grow;
+  if (size <= .05) return;
   context.save();
   context.globalAlpha = Math.min(1, alpha);
   stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
@@ -1422,7 +1494,7 @@ function drawPointAt(
     context.fill();
   }
 
-  if (derived || emphasised) {
+  if ((derived || emphasised) && !manim) {
     context.beginPath();
     context.arc(p.x, p.y, emphasised ? 7.5 : 5.5, 0, Math.PI * 2);
     context.strokeStyle = `rgba(${emphasised ? rgb : WHITE},${emphasised ? .85 : .5})`;
@@ -1430,9 +1502,10 @@ function drawPointAt(
     context.stroke();
   }
 
-  context.fillStyle = `rgba(${WHITE},.62)`;
-  context.font = '11px system-ui, sans-serif';
-  context.fillText(object.label ?? `P${object.id}`, p.x + 10, p.y - 10);
+  // Manim names things in TeX's math italic, in white; the name comes with the growing dot.
+  context.fillStyle = `rgba(${WHITE},${manim ? .95 * grow : .62})`;
+  context.font = manim ? 'italic 17px KaTeX_Math, "Latin Modern Math", serif' : uiFont(11);
+  context.fillText(object.label ?? `P${object.id}`, p.x + (manim ? 11 : 10), p.y - (manim ? 11 : 10));
   context.restore();
 }
 
@@ -1702,7 +1775,7 @@ function drawPulses(context: CanvasRenderingContext2D, pulses: readonly Pulse[],
       const eased = 1 - Math.pow(1 - t, 4);
       context.beginPath();
       context.arc(p.x, p.y, 5 + 46 * eased, 0, Math.PI * 2);
-      context.strokeStyle = `rgba(${ACCENT},${.75 * (1 - t)})`;
+      context.strokeStyle = `rgba(${accent()},${.75 * (1 - t)})`;
       context.lineWidth = 0.6 + 1.6 * (1 - t);
       context.stroke();
     }

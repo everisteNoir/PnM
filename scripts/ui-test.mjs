@@ -545,6 +545,42 @@ const TESTS = [
     await page.click(682, 435);
     await page.untilDraft((list) => kinds(list).endsWith('segment,intersection,intersection'), 'the two crossings');
   }],
+  ['switches between the Space and Manim themes and keeps the choice', async (page) => {
+    await start(page);
+    await page.key('s');
+    await page.click(500, 300);
+    await page.click(780, 300);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment');
+    await page.key('Escape');
+    await page.key('v');
+    await page.click(220, 640);
+    await sleep(2200);
+    // The colour of the drawing in the middle of the segment, as [r, g, b].
+    const ink = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const s = c.width / c.clientWidth; let best = [0, 0, 0]; for (let dy = -3; dy <= 3; dy++) { const [r, g, b] = c.getContext('2d').getImageData(Math.round(590 * s), Math.round((300 + dy) * s), 1, 1).data; if (r + g + b > best[0] + best[1] + best[2]) best = [r, g, b]; } return best; })()`;
+    const [r0, g0, b0] = await page.evaluate(ink);
+    expect(Math.abs(r0 - g0) < 30 && Math.abs(g0 - b0) < 30 && r0 > 150, `a line in Space is not white: ${[r0, g0, b0]}`);
+    await page.press('button[aria-label="Menu"]');
+    const items = await page.evaluate(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent.trim())`);
+    expect(!items.some((text) => /light theme/i.test(text)), 'the light theme is still offered');
+    expect(items.some((text) => text.startsWith('Space theme')) && items.some((text) => text.startsWith('Manim theme')), `no theme choice: ${items}`);
+    await page.evaluate(`[...document.querySelectorAll('button[role="menuitemradio"]')].find((b) => b.textContent.includes('Manim'))?.scrollIntoView({ block: 'center' })`);
+    await sleep(300);
+    await page.press('button[role="menuitemradio"]', 'Manim theme');
+    await page.until(`document.documentElement.dataset.theme === 'manim'`, 'the Manim theme');
+    await page.key('Escape');
+    await sleep(900);
+    const [r1, g1, b1] = await page.evaluate(ink);
+    expect(g1 > r1 + 60 && b1 > r1 + 60, `a line in Manim is not BLUE: ${[r1, g1, b1]}`);
+    expect(await page.evaluate(`localStorage.getItem('pnm-theme')`) === 'manim', 'the choice was not kept');
+    // It survives a reload, and the old light theme comes back as Space.
+    await page.load('/');
+    await page.until(`document.documentElement.dataset.theme === 'manim'`, 'the Manim theme after a reload');
+    await page.load('/empty');
+    await page.evaluate(`localStorage.setItem('pnm-theme', 'light')`);
+    await page.load('/');
+    await sleep(300);
+    expect((await page.evaluate(`document.documentElement.dataset.theme ?? ''`)) === '', 'a saved light theme was not read as Space');
+  }],
   ['bends the plane with the curvature slider', async (page) => {
     await start(page);
     await page.key('y');

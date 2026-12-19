@@ -24,6 +24,8 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **Two themes, Space and Manim, in place of the light theme** (menu or command palette). Space is the look PnM has always had and stays the default. Manim draws like the Manim animation library: a pure black stage with no stars or dissolving edge, flat strokes in Manim's colours (lines BLUE, circles GREEN, polygons TEAL with a stronger fill, constructed points ORANGE), a NumberPlane grid, names in TeX's math italic, and flat black panels lettered in Computer Modern. Its motion is Manim's: a new object is drawn in by Create in one second on Manim's `smooth` rate, a point grows out of its centre, a text is written (Write), a deleted object fades out (FadeOut), transforms move on `smooth`, a picked object turns yellow and an indicated one swells in yellow. The 3D view follows the same look. Changing theme dips the stage to black and back; a light theme saved before opens as Space.
+
 - When a figure has more than 16 points, a bend now keeps each point's distance from the origin exactly, and says how many drawn lengths change. Before, a large figure only followed the radial map.
 
 ### Added

@@ -2,6 +2,7 @@ import { isTone } from './palette';
 import { fadeEdgesWithMask } from './edgeFade';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
+import { isManim } from './theme';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
 
@@ -883,12 +884,14 @@ export class Viewer3D {
     ctx.lineCap = 'round';
     const crowded = this.data.items.length > 200;
     const reduced = lowQuality(); // a slow machine that is moving: skip what is costly
-    const light = glow(); // the glows fade away while it lags and fade back after
-    ctx.font = '11px system-ui, sans-serif';
+    const light = glow(); // the glows fade away while it lags and fade back after (and are never there in the Manim theme)
+    const manim = isManim();
+    // Manim: flat strokes as wide as in 2D, plain dots, TeX lettering, and yellow for what is touched.
+    ctx.font = manim ? 'italic 16px KaTeX_Math, "Latin Modern Math", serif' : '11px system-ui, sans-serif';
     this.forEachDrawable((d) => {
-      const rgb = hexToRgb(d.color) ?? '255,255,255';
       const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
       const lit = strong || (d.id !== undefined && d.id === this.hover);
+      const rgb = manim && lit ? '247,217,111' : hexToRgb(d.color) ?? '255,255,255';
       const shown = d.fade * (d.dim ?? 1);
       ctx.globalAlpha = shown;
       // Round ends would overlap where the stretches of a fading line meet and show as beads.
@@ -930,7 +933,7 @@ export class Viewer3D {
           ctx.stroke();
         }
         ctx.strokeStyle = ink(Math.max(.05, d.opacity));
-        ctx.lineWidth = lit ? 2.2 : d.thin ? 0.7 : 1.4;
+        ctx.lineWidth = manim ? (lit ? 3.4 : d.thin ? 1 : 2.6) : lit ? 2.2 : d.thin ? 0.7 : 1.4;
         ctx.stroke();
         if (d.dashed) { ctx.setLineDash([]); ctx.lineDashOffset = 0; }
       } else {
@@ -952,10 +955,10 @@ export class Viewer3D {
         }
         ctx.globalAlpha = shown;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, (strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, (manim ? (strong ? 5.6 : 4.8) : strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
         ctx.fill();
-        if (d.fade < 1) {
+        if (d.fade < 1 && !manim) {
           // Like in 2D, a point exhales a ring as it goes.
           ctx.beginPath();
           ctx.arc(p.x, p.y, 6 + 26 * (1 - d.fade), 0, Math.PI * 2);
@@ -963,7 +966,7 @@ export class Viewer3D {
           ctx.lineWidth = 1;
           ctx.stroke();
         }
-        if (lit) {
+        if (lit && !manim) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, 7.5, 0, Math.PI * 2);
           ctx.strokeStyle = 'rgba(255,255,255,.8)';
