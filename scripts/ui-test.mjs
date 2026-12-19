@@ -544,8 +544,8 @@ const TESTS = [
   ['builds a circle, a light cone and a boost in spacetime', async (page) => {
     await start(page);
     await page.press('button[aria-label="Geometry"]');
-    // The nine Cayley–Klein planes can be chosen; the normed planes still to come are listed and cannot be.
-    expect(await page.evaluate(`[...document.querySelectorAll('.plane-menu button:disabled')].map((b) => b.textContent).join()`).then((text) => text.includes('Taxicab') && text.includes('Chebyshev') && !text.includes('Galilean')), 'the normed planes to come are not listed');
+    // The nine Cayley–Klein planes can be chosen, and so can the normed planes beside them.
+    expect(await page.evaluate(`[...document.querySelectorAll('.ck-side button')].map((b) => b.textContent).join()`).then((text) => text.includes('ℓp') && text.includes('Hexagonal') && text.includes('Hilbert')), 'the normed planes and Hilbert geometry are not listed');
     expect(await page.evaluate(`document.querySelectorAll('.ck-grid [role="radio"]').length`) === 9, 'the table does not have nine planes');
     await page.press('.ck-cell[aria-label^="Minkowski"]');
     // Through the Galilean plane: Time slides to −1 and the document becomes Minkowski spacetime again.
@@ -711,6 +711,80 @@ const TESTS = [
     await sleep(900);
     expect((await family()) === 'torus', 'undo did not bring the torus back');
   }],
+  ['keeps the length of a segment while p goes from taxicab to Euclid', async (page) => {
+    await start(page);
+    await page.key('s');
+    await page.click(560, 420);
+    await page.click(700, 300);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment');
+    await page.key('Escape');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'ℓp');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.gauge?.q === 1`, 'the taxicab plane');
+    expect(kinds(await page.objects()) === 'point,point,segment', 'the segment did not come along');
+    expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Taxicab')`), 'the geometry button does not name the norm');
+    const ends = (d) => d.objects.filter((o) => o.kind.type === 'point').map((o) => o.kind.data.position);
+    const [a, b] = ends(await page.draft());
+    const taxicab = Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
+    await page.until(`!!document.querySelector('input[aria-label^="p:"]')`, 'the p slider');
+    await page.evaluate(`(async () => {
+      const input = document.querySelector('input[aria-label^="p:"]');
+      input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      for (let i = 1; i <= 30; i++) {
+        input.value = String(0.5 * i / 30);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 16));
+      }
+      input.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    })()`);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.gauge?.q === 0.5`, 'p to reach 2');
+    const [c, d] = ends(await page.draft());
+    const euclid = Math.hypot(d.x - c.x, d.y - c.y);
+    expect(Math.abs(euclid - taxicab) < 1e-6, `the segment measured ${euclid}, not ${taxicab}`);
+    // A circle is placed with its guide, and one undo brings the drag of p back.
+    await page.key('c');
+    await page.click(640, 360);
+    await page.click(700, 360);
+    await page.untilDraft((list) => kinds(list).endsWith('circle'), 'a circle of the normed plane');
+    for (let i = 0; i < 4 && kinds(await page.objects()) !== 'point,point,segment'; i++) {
+      await page.key('z', 'ctrl');
+      await sleep(300);
+    }
+    expect(kinds(await page.objects()) === 'point,point,segment', 'undo did not take the circle away');
+    expect((await page.draft()).geometry.gauge.q === 0.5, 'undoing the circle changed p');
+    await page.key('z', 'ctrl');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.gauge?.q === 1`, 'one undo to bring p back');
+  }],
+  ['makes the selected polygon the unit circle of the plane', async (page) => {
+    await start(page);
+    await page.key('y');
+    await page.click(560, 330);
+    await page.click(720, 300);
+    await page.click(660, 440);
+    await page.click(560, 330);
+    await page.untilDraft((list) => kinds(list).endsWith('polygon'), 'a triangle');
+    await page.key('Escape');
+    await page.click(640, 315);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Drawn');
+    // A triangle and its mirror image make a hexagon.
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.gauge?.corners?.length === 6`, 'the drawn unit circle');
+  }],
+  ['measures inside a Hilbert domain and switches to Funk', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Hilbert');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'hilbert' || !!document.querySelector('.domain-row')`, 'the Hilbert geometry');
+    await page.press('.domain-row button', 'Disk');
+    await page.key('c');
+    await page.click(640, 400);
+    await page.click(690, 400);
+    await page.untilDraft((list) => kinds(list) === 'point,point,circle', 'a circle inside the domain');
+    expect((await page.draft()).geometry.domain.kind === 'disk', 'the domain is not the disk');
+    await page.press('.domain-row .bend-switch');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.domain?.funk === true`, "Funk's distance");
+    expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Funk')`), 'the geometry button does not say Funk');
+  }],
   ['names what a glued surface has no room for, and deletes it when asked', async (page) => {
     await start(page);
     await page.key('p');
@@ -824,7 +898,10 @@ async function main() {
       return complete ? 0 : 1;
     }
 
+    // `--only text` runs the tests whose name contains it.
+    const only = process.argv.indexOf('--only');
     for (const [name, run] of TESTS) {
+      if (only >= 0 && !name.includes(process.argv[only + 1] ?? '')) continue;
       try {
         await run(page);
         if (problems.length) throw new Error(`page errors: ${problems.splice(0).join(' | ')}`);

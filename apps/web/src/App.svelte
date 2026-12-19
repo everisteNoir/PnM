@@ -14,7 +14,7 @@
   import KnowledgeGuide from './KnowledgeGuide.svelte';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { MENU, NORMED, CK_CELLS, CK_ROWS, cellOf, type CkCell, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { MENU, NORMED, DOMAINS, gaugeName, isChart, CK_CELLS, CK_ROWS, cellOf, type CkCell, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
@@ -178,6 +178,10 @@
   $: family = (snapshot.geometry?.family ?? 'euclidean') as string;
   $: hyper = family === 'hyperbolic';
   $: proj = family === 'projective';
+  /** Straight lines of the picture with a metric of their own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
+  $: chart = isChart(family);
+  $: normed = family === 'normed';
+  $: hilbert = family === 'hilbert';
   /** What is particular to the geometry: see the table in `geometries.ts`. */
   $: traits = traitsOf(family);
   /** Which model of its geometry the document is drawn in. */
@@ -207,12 +211,12 @@
   $: documentT = timeOf(family, snapshot.geometry?.signature?.k2);
   $: curvatureText = curvatureLabel(geometry, documentK);
   /** The name on the geometry button: the cell of a Cayley–Klein plane rather than the family's name. */
-  $: geometryName = family === 'cayley_klein' ? nowName : geometry.name;
+  $: geometryName = chart ? nowName : geometry.name;
 
   /** The names under the K slider: in a Cayley–Klein plane, those of the three cells of the row it is in. */
   $: kMarks = family === 'cayley_klein' ? CK_CELLS.filter((cell) => cell.k2 === Math.sign(documentT)).map((cell) => cell.name) : ['hyperbolic', 'flat', 'positive'];
   /** Whether the panel at the bottom is on screen. */
-  $: bendShown = (bendable || proj) && !landing && mode === '2d' && bendOpen;
+  $: bendShown = (bendable || proj || hilbert) && !landing && mode === '2d' && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: groups = TOOL_GROUPS
@@ -393,7 +397,7 @@
         else { selectedId = null; marqueeIds = []; redraw(); }
       } else if (event.shiftKey && key === 'g') toggleGrid();
       else if (event.shiftKey && key === 'a') toggleAxes();
-      else if (event.shiftKey && key === 'k') { if (bendable || proj) toggleBend(); }
+      else if (event.shiftKey && key === 'k') { if (bendable || proj || hilbert) toggleBend(); }
       else if (key === 'v') setTool('select');
       else if (key === 'p') setTool('point');
       else if (key === 'l') setTool('line');
@@ -1207,17 +1211,103 @@
     if (of === 'minkowski') return cellOf(0, -1);
     return bends(of) ? cellOf(k, 1) : null;
   }
-  function planeName(of: string, k: number, t: number): string {
+  function planeName(of: string, k: number, t: number, kept = snapshot.geometry): string {
     if (of === 'cayley_klein') return cellOf(k, t).name;
+    if (of === 'normed') return gaugeName(kept?.gauge);
+    if (of === 'hilbert') return `${kept?.domain?.funk ? 'Funk' : 'Hilbert'} · ${(DOMAINS.find((d) => d.kind === kept?.domain?.kind)?.name ?? 'Triangle').replace('Selected polygon', 'polygon').toLowerCase()}`;
     if (of === 'elliptic') return 'Elliptic';
     if (of === 'spherical') return 'Spherical';
     if (bends(of) || of === 'minkowski') return currentCell(of, k, t)!.name;
     return geometryOf(of).name;
   }
   $: nowCell = currentCell(family, documentK, documentT);
-  $: nowName = planeName(family, documentK, documentT);
+  $: nowName = planeName(family, documentK, documentT, snapshot.geometry);
   $: if (blocked && !bendOpen) { bendOpen = true; bendAutoOpened = true; }
   $: if (!blocked && bendAutoOpened) { bendAutoOpened = false; bendOpen = false; }
+
+  // --- The norm of a normed plane and the domain of a Hilbert geometry ---
+  /** `q = 1/p` on its way, while a mark of the p slider is being glided to. */
+  let gaugeGoal: number | null = null;
+  let gaugeFrame = 0;
+  /** Near taxicab, Euclid and Chebyshev is that norm. */
+  const snapQ = (q: number) => (Math.abs(q - .5) <= .012 ? .5 : q >= .99 ? 1 : q <= .01 ? 0 : q);
+  /** `p = 3`, `p = ∞`, or what the unit circle is when it is not that of an ℓp norm. */
+  function pText(gauge: { kind: string; q?: number } | undefined): string {
+    if (gauge && gauge.kind !== 'lp') return 'Unit circle';
+    const q = gaugeGoal ?? gauge?.q ?? 0;
+    return q <= 0 ? 'p = ∞' : `p = ${Number((1 / q).toFixed(2))}`;
+  }
+  /** One drag, or one run of key presses, of the p slider is one undo step. */
+  function beginGauge(): void {
+    cancelAnimationFrame(gaugeFrame);
+    gaugeGoal = null;
+    engine?.begin_action();
+  }
+  /** Gives the plane the norm; the lengths drawn keep their measure where they can. */
+  function setGauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon?: number): boolean {
+    if (!engine || family !== 'normed') return false;
+    try {
+      const loosened = engine.set_gauge(kind, q, polygon);
+      refresh();
+      status = loosened ? `${loosened} length${loosened === 1 ? '' : 's'} could not be kept with this norm` : `${gaugeName(snapshot.geometry?.gauge)} — a circle is a copy of its unit circle`;
+      redraw();
+      return true;
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+      return false;
+    }
+  }
+  /** Glides the p slider to `q`, the circles changing shape on the way; one undo step. */
+  function gaugeTo(q: number): void {
+    const from = snapshot.geometry?.gauge?.kind === 'lp' ? snapshot.geometry.gauge.q ?? 0 : null;
+    beginGauge();
+    if (from === null) { crossfade(); setGauge('lp', q); return; }
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - t0) / 420), e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      gaugeGoal = from + (q - from) * e;
+      if (!setGauge('lp', t >= 1 ? q : gaugeGoal) || t >= 1) { gaugeGoal = null; return; }
+      gaugeFrame = requestAnimationFrame(step);
+    };
+    gaugeFrame = requestAnimationFrame(step);
+  }
+  /** The polygon that is selected, for a drawn unit circle or domain. */
+  const selectedPolygon = (): number | undefined => (selectedId !== null && snapshot.objects.find((o) => o.id === selectedId)?.kind.type === 'polygon' ? selectedId : undefined);
+  /** Takes the flat plane to a normed one, through K = 0, and gives it the norm. */
+  async function chooseNorm(kind: 'lp' | 'hexagon' | 'polygon', q: number): Promise<void> {
+    if (!engine) return;
+    const polygon = selectedPolygon();
+    if (kind === 'polygon' && polygon === undefined) { status = 'Select a polygon first: its shape becomes the unit circle'; return; }
+    planeOpen = null;
+    if (family !== 'normed') {
+      if (!bendable) { chooseGeometry('normed'); if (family !== 'normed') return; }
+      else {
+        if (bends(family) && documentK !== 0) { bendTo(0); await settled(); if (blocked || documentK !== 0) return; }
+        switchPlane('normed');
+        if (family !== 'normed') return;
+      }
+    } else if (kind === 'lp' && (snapshot.geometry?.gauge?.kind ?? 'lp') === 'lp') return;
+    if (kind === 'lp') { gaugeTo(q); return; }
+    const objects = snapshot.objects, shown = positions;
+    beginGauge();
+    crossfade();
+    if (setGauge(kind, q, polygon)) animatePresence(objects, shown);
+  }
+  /** Gives a Hilbert geometry another domain, or Funk's distance; the figure stays where it is. */
+  function setDomain(kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon', funk: boolean): void {
+    if (!engine || family !== 'hilbert') return;
+    const polygon = selectedPolygon();
+    if (kind === 'polygon' && polygon === undefined) { status = 'Select a convex polygon first: it becomes the domain'; return; }
+    crossfade();
+    try {
+      engine.set_domain(kind, funk, polygon);
+      refresh();
+      status = `${planeName(family, 0, 1)} — the edge is infinitely far away`;
+      redraw();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
 
   function toggleBend(): void {
     const wasOpen = bendOpen;
@@ -1472,7 +1562,7 @@
   /** Shows how an undo or a redo changed the document. */
   function animateHistory(before: GeometryObject[], k: number, was: string): void {
     // A Cayley–Klein plane keeps its points where they are: what its signature changed fades across.
-    if (family === 'cayley_klein' || was === 'cayley_klein') { crossfade(); animateDiff(before); return; }
+    if (isChart(family) || isChart(was)) { crossfade(); animateDiff(before); return; }
     if (bendable && documentK !== k) { playBend(k); return; }
     if (family !== was) crossfade();
     animateDiff(before);
@@ -1496,9 +1586,9 @@
     // While the plane bends, the camera is moved by the bend or not at all.
     if (!canvas || bending) return;
     // Another metric is the same plane: the figure stays where it is.
-    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein';
+    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed';
     if (snapshot.objects.length && open(previous) && open(family)) return;
-    glideTo(curved && family !== 'cayley_klein' ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
+    glideTo(curved && !open(family) ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
   }
 
   // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
@@ -2147,7 +2237,7 @@
         const [tx, ty] = snapWorld(within(preview.to.x, wide), within(preview.to.y, high), null);
         const run = engine.glued_preview(tool, anchor.x, anchor.y, tx, ty);
         preview = run.length ? { ...preview, to: { x: tx, y: ty }, geodesic: run } : null;
-      } else if (curved && family !== 'cayley_klein' && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
+      } else if (curved && !chart && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
         // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; near the edge the cursor
         // lands on the boundary circle, where the line would end at infinity.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
@@ -2158,6 +2248,11 @@
         // A circle of a Cayley–Klein plane is a conic of the chart, or two lines of simultaneous events.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const run = engine.ck_circle_preview(anchor.x, anchor.y, tx, ty);
+        preview = run.length ? { ...preview, geodesic: run } : null;
+      } else if (preview && (normed || hilbert) && tool === 'circle') {
+        // A circle of a normed plane is a copy of its unit circle; one of a Hilbert geometry stays inside the domain.
+        const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
+        const run = engine.metric_circle_preview(anchor.x, anchor.y, tx, ty, WORLD_SCALE * view.zoom);
         preview = run.length ? { ...preview, geodesic: run } : null;
       } else if (preview && curved && !traits.glued && tool === 'circle') {
         // The circle about the first point through the cursor is a smaller Euclidean circle in the disk; it exists only when it fits.
@@ -2191,7 +2286,7 @@
     else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       hcCache = { snapshot, positions, zoom: view.zoom, runs: readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)) };
-      modelBoundary = (!turning && isPlain(family, model)) || traits.glued || family === 'cayley_klein' ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || chart ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
       if (family === 'cayley_klein') {
@@ -2199,6 +2294,11 @@
         const outside = engine.ck_outside();
         idealPoints = new Set(outside);
         modelNote = outside.length ? `${outside.length} ${outside.length === 1 ? 'point is' : 'points are'} outside the absolute: no distance or angle there` : '';
+      } else if (normed || hilbert) {
+        // Outside the domain of a Hilbert geometry there is nothing: such a point is drawn hollow, and said.
+        const outside = hilbert ? engine.metric_outside() : [];
+        idealPoints = new Set(outside);
+        modelNote = outside.length ? `${outside.length} ${outside.length === 1 ? 'point is' : 'points are'} outside the domain: no distance there` : '';
       } else {
         idealPoints = new Set([...engine.ideal_points(), ...[...idealPoints].filter((id) => !present.has(id))]);
         const hidden = engine.hidden_points();
@@ -2210,7 +2310,7 @@
     if (hcCache) {
       // A Cayley–Klein chart sends its circles of simultaneous events as lines far longer than any screen: they
       // are cut to the view, again whenever the view moves.
-      if (family !== 'cayley_klein') setHyperbolicCurves(hcCache.runs);
+      if (!chart) setHyperbolicCurves(hcCache.runs);
       else {
         const width = canvas.clientWidth, height = canvas.clientHeight, key = `${view.x}|${view.y}|${view.zoom}|${width}|${height}`;
         if (clipCache?.runs !== hcCache.runs || clipCache.key !== key) clipCache = { runs: hcCache.runs, key, clipped: clipRunsToView(hcCache.runs, view, width, height) };
@@ -3013,7 +3113,7 @@
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
-    if (curved && family !== 'cayley_klein') { glideTo(frameOf(model)); status = traits.framed(model); return; }
+    if (curved && family !== 'cayley_klein' && !normed) { glideTo(frameOf(model)); status = traits.framed(model); return; }
     const points = [...positions.values()];
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
@@ -3903,7 +4003,7 @@
         </div>
       {/if}
       <div class="bend-head">
-        {#if proj}<strong>Projective · no K</strong>{:else}<strong>K = {formatK(Number(documentK.toFixed(2)))}</strong>{/if}
+        {#if proj}<strong>Projective · no K</strong>{:else if normed}<strong>{pText(snapshot.geometry?.gauge)}</strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else}<strong>K = {formatK(Number(documentK.toFixed(2)))}</strong>{/if}
         {#if documentK > 0 && family !== 'cayley_klein'}
           <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:glide={{ y: 0, duration: 240 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
         {/if}
@@ -3937,14 +4037,15 @@
                 {/each}
                 <p class="curv-group">Normed planes</p>
                 {#each NORMED as entry (entry.name)}
-                  <button disabled>{entry.name}<em>coming soon</em></button>
+                  {@const on = normed && (snapshot.geometry?.gauge?.kind ?? 'lp') === entry.kind}
+                  <button role="radio" aria-checked={on} class:current={on} onclick={() => void chooseNorm(entry.kind, entry.q ?? 0)}>{entry.name}<em>{entry.tag}</em></button>
                 {/each}
                 </div>
               </div>
             {/if}
           </div>
         {/if}
-        {#if documentK === 0 && family !== 'cayley_klein' && !proj}
+        {#if documentK === 0 && family !== 'cayley_klein' && !proj && !normed && !hilbert}
           <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
             <button class="plane-pick" aria-haspopup="menu" aria-expanded={planeOpen === 'shape'} aria-label="Shape" onclick={() => (planeOpen = planeOpen === 'shape' ? null : 'shape')}><small>Shape</small>{#key family}<span>{SHAPES.find((entry) => entry.id === (traits.glued ? family : 'euclidean'))?.name}</span>{/key}<i class:up={planeOpen === 'shape'}></i></button>
             {#if planeOpen === 'shape'}
@@ -3960,7 +4061,27 @@
         {/if}
         <button class="bend-fold" aria-expanded="true" aria-controls="bend-panel" aria-label="Fold the curvature panel" data-tip="Fold · ⇧ K" onclick={toggleBend}><i></i></button>
       </div>
-      {#if !proj}
+      {#if normed}
+        {@const gauge = snapshot.geometry?.gauge}
+        {#if (gauge?.kind ?? 'lp') === 'lp'}
+          <input type="range" min="0" max="1" step="0.005" value={1 - (gaugeGoal ?? gauge?.q ?? 0)} aria-label="p: the norm, from taxicab (1) through Euclid (2) to Chebyshev (∞)" onpointerdown={beginGauge} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginGauge(); }} oninput={(e) => setGauge('lp', snapQ(1 - Number(e.currentTarget.value)))} />
+          <div class="bend-marks">
+            <button onclick={() => gaugeTo(1)}>1 taxicab</button>
+            <button onclick={() => gaugeTo(.5)}>2 Euclid</button>
+            <button onclick={() => gaugeTo(0)}>∞ Chebyshev</button>
+          </div>
+        {:else}
+          <p class="bend-note" transition:slide={{ duration: 240 }}>{gauge?.kind === 'hexagon' ? 'The unit circle is a regular hexagon: the plane of a hexagonal grid, where Birkhoff perpendicularity goes both ways.' : 'The unit circle is the polygon that was selected, mirrored through its centre and scaled to the area of a circle.'}</p>
+        {/if}
+      {:else if hilbert}
+        <div class="domain-row" role="radiogroup" aria-label="Domain">
+          {#each DOMAINS as entry (entry.kind)}
+            {@const on = (snapshot.geometry?.domain?.kind ?? 'triangle') === entry.kind}
+            <button role="radio" aria-checked={on} class:current={on} onclick={() => setDomain(entry.kind, !!snapshot.geometry?.domain?.funk)}>{entry.name}</button>
+          {/each}
+          <button class="bend-switch" role="switch" aria-checked={!!snapshot.geometry?.domain?.funk} aria-label="Funk distance" data-tip="Funk's distance is not symmetric: Hilbert's is the mean of the two ways" onclick={() => setDomain(snapshot.geometry?.domain?.kind ?? 'triangle', !snapshot.geometry?.domain?.funk)}><span class:on={!snapshot.geometry?.domain?.funk}>Hilbert</span><i class:on={!!snapshot.geometry?.domain?.funk}></i><span class:on={!!snapshot.geometry?.domain?.funk}>Funk</span></button>
+        </div>
+      {:else if !proj}
       <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal !== null && !bendNamed ? bendGoal : documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
       <div class="bend-marks">
         {#each kMarks as name, index (index)}

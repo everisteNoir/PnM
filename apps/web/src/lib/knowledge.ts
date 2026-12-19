@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'minkowski' | 'cayley_klein' | 'elliptic' | 'torus' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'elliptic' | 'torus' | 'projective';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -102,6 +102,31 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'The first round has points, lines, segments, rays, midpoints, perpendiculars, circles, polygons, angles, reflections and measures. No parallels, arcs, conics, loci or transformations other than reflection; no constraints and no 3D view. Points at infinity are undefined, area is measured only at K = 0, and a point cannot be put on a Galilean circle. GeoGebra export is not offered.',
     code: 'crates/pnm-core: ck.rs (kernel, cross-checked against hyperbolic.rs, sphere and minkowski.rs), ckconstruct.rs (constructions).',
+  },
+  {
+    id: 'normed',
+    name: 'Normed planes',
+    model: 'The flat plane with another unit circle · d(a, b) = ‖b − a‖',
+    summary: 'Lines are straight and translations keep every distance, but the circle of radius one is another convex shape symmetric about its centre: a diamond for taxicab distance (ℓ1), a square for Chebyshev distance (ℓ∞), a rounded square for ℓp in between, a regular hexagon, or a polygon you draw. Every circle is a copy of it. The p slider moves from taxicab through Euclid to Chebyshev, keeping the lengths drawn where it can.',
+    ideas: [
+      { title: 'Perpendicular means nearest', body: 'With no angles, a line is perpendicular to another in the sense of Birkhoff when its foot is the nearest point of the other line. Its direction is where the unit circle touches a line parallel to the other one. Only for the Euclidean norm, and in Radon planes such as the hexagonal one, does this go both ways.' },
+      { title: 'Bisectors bend', body: 'The points as far from a as from b form a curve that is straight only for the Euclidean norm. Where the unit circle has a straight edge, a whole region can be equally far, and the curve drawn runs through its middle.' },
+      { title: 'π is not π', body: 'Measured with its own norm, the circumference of a unit circle is between 6 (the hexagon) and 8 (the square and the diamond): 2π only for the Euclidean circle.' },
+    ],
+    missing: 'No angles, rotations other than a half turn, reflections in a line, arcs, conics, constraints or 3D view. Area is that of the coordinates. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: norm.rs (norms, Birkhoff normals, bisectors), nconstruct.rs (constructions).',
+  },
+  {
+    id: 'hilbert',
+    name: 'Hilbert and Funk',
+    model: 'Inside a convex domain · d = ½ ln of a cross-ratio along the chord',
+    summary: 'Only the inside of the domain is there, and its edge is infinitely far away. The distance of two points is half the logarithm of the cross-ratio of the two points and the two places where their line leaves the domain. In the disk this is the Klein model of the hyperbolic plane; in a triangle its circles are hexagons; in a polygon, polygons. Funk\'s distance uses one end of the chord only and is not symmetric: Hilbert\'s is the mean of the two ways.',
+    ideas: [
+      { title: 'Lines are chords', body: 'A line is the chord of the domain through two points, and a segment or ray must stay inside it. The midpoint lies halfway along the chord by distance, so it slides towards the nearer edge.' },
+      { title: 'The disk', body: 'Choose Disk to see the Klein model: the same distances as the hyperbolic plane, measured with straight lines. The engine\'s tests check one against the other.' },
+    ],
+    missing: 'No angles, perpendiculars, transformations, arcs, constraints or 3D view. A point outside the domain has no distance and is drawn hollow. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: hilbert.rs (domains, distances), nconstruct.rs (constructions).',
   },
   {
     id: 'elliptic',
