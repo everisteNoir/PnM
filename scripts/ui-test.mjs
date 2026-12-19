@@ -746,6 +746,8 @@ const TESTS = [
     await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
     await page.type('Area of a polygon');
     await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    await sleep(300);
     await page.click(640, 315);
     await page.untilDraft((list) => kinds(list).endsWith('polygon,measure'), 'the area');
     await page.key('Escape');
