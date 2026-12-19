@@ -24,6 +24,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Rotations, translations and parallels** in the Cayley–Klein planes. A rotation turns by the plane's own angle: a turn, a rapidity or a Galilean shear. A translation moves along a line by an interval; it is built from two half-turns, so it works in all nine planes. At K = 0 a line has one parallel through a point. Wherever the absolute has real points, two limiting parallels run from the point to where the line meets the absolute.
 - The **conic through five points** works in every Cayley–Klein plane. The chart is a projective plane, so it is the same conic whichever cell the plane is in.
 - The **area** of a polygon is measured in every Cayley–Klein plane, not only at K = 0. It is the integral of the chart's area element, so in the hyperbolic and elliptic cells it agrees with the angle defect and the spherical excess.
 - Four new **examples** in the menu: **The twin paradox** in Minkowski spacetime, where each worldline measures its own proper time; **One triangle, nine planes**, a measured triangle to carry across the Cayley–Klein planes with the K and Time sliders; **Light in de Sitter space**, with a time-like and a space-like interval and a circle that is a hyperbola; and **Circles of a normed plane**, three taxicab circles that round off and square up as p moves.

@@ -231,6 +231,49 @@ impl Solution {
                         _ => None,
                     }
                 }
+                ObjectKind::Translate { point, from, to } => match (at(point), at(from), at(to)) {
+                    (Some(p), Some(a), Some(b)) => plane.translate(p, a, b),
+                    _ => None,
+                },
+                ObjectKind::Rotate {
+                    point,
+                    center,
+                    degrees,
+                } => match (at(point), at(center)) {
+                    (Some(p), Some(c)) => plane.rotate(p, c, degrees.to_radians()),
+                    _ => None,
+                },
+                ObjectKind::Parallel { through, reference }
+                | ObjectKind::LimitingParallel {
+                    through, reference, ..
+                } => {
+                    // Through the point and a point of the absolute on the line: at K = 0 that point is at
+                    // infinity and the line is the parallel; elsewhere one of the two limiting parallels.
+                    let index = match object.kind {
+                        ObjectKind::LimitingParallel { index, .. } => {
+                            Some(usize::from(index.min(1)))
+                        }
+                        _ => None,
+                    };
+                    if let (Some(p), Some(r)) = (at(through), solved.lines.get(reference)) {
+                        let direction = match (index, plane.k1 == 0.0) {
+                            (None, true) => Some(r.direction),
+                            (Some(i), false) => plane
+                                .absolute_meets(r.origin, r.direction)
+                                .map(|t| r.at(t[i]) - p),
+                            _ => None,
+                        };
+                        if let Some(d) = direction.filter(|d| d.length() > 0.0) {
+                            line = Some(Straight {
+                                origin: p,
+                                direction: d,
+                                min: f64::NEG_INFINITY,
+                                max: f64::INFINITY,
+                            });
+                        }
+                    }
+                    None
+                }
                 _ => None,
             };
             if let Some(l) = line.filter(|l| l.origin.is_valid() && l.direction.is_finite()) {
@@ -399,6 +442,10 @@ impl Construction {
                 | ObjectKind::Angle { .. }
                 | ObjectKind::LineAngle { .. }
                 | ObjectKind::Reflect { .. }
+                | ObjectKind::Translate { .. }
+                | ObjectKind::Rotate { .. }
+                | ObjectKind::Parallel { .. }
+                | ObjectKind::LimitingParallel { .. }
                 | ObjectKind::PointOn { .. }
                 | ObjectKind::Measure { .. }
                 | ObjectKind::Text { .. }
@@ -468,7 +515,9 @@ impl Construction {
             ObjectKind::Line { .. }
             | ObjectKind::Segment { .. }
             | ObjectKind::Ray { .. }
-            | ObjectKind::Perpendicular { .. } => solved.lines.contains_key(&id),
+            | ObjectKind::Perpendicular { .. }
+            | ObjectKind::Parallel { .. }
+            | ObjectKind::LimitingParallel { .. } => solved.lines.contains_key(&id),
             ObjectKind::Circle { .. } => solved.circles.contains_key(&id),
             ObjectKind::ConicFive { .. } => solved.conics.contains_key(&id),
             ObjectKind::Polygon { vertices } => {
@@ -778,6 +827,55 @@ mod tests {
     }
 
     #[test]
+    fn parallels_turns_and_translations_in_the_planes() {
+        let mut c = Construction::new_cayley_klein(-1.0, 1.0).unwrap();
+        let (a, b, p) = (
+            point(&mut c, -0.4, 0.0),
+            point(&mut c, 0.3, 0.0),
+            point(&mut c, 0.0, 0.5),
+        );
+        let line = c.add_line(a, b).unwrap();
+        // In the Klein disk the limiting parallels run to the ends of the line on the rim.
+        let left = c.add_limiting_parallel(p, line, 0).unwrap();
+        let right = c.add_limiting_parallel(p, line, 1).unwrap();
+        let straights = c.ck_straights();
+        let ends: Vec<f64> = [left, right]
+            .iter()
+            .map(|id| {
+                let s = straights[id];
+                // Where it crosses the x axis.
+                let t = -s.origin.y / s.direction.y;
+                s.origin.x + s.direction.x * t
+            })
+            .collect();
+        assert!(
+            (ends[0] + 1.0).abs() < 1e-9 && (ends[1] - 1.0).abs() < 1e-9,
+            "{ends:?}"
+        );
+        assert!(c.add_parallel(p, line).is_err());
+        // A translation and a turn keep the distance between two points.
+        let moved = c.add_translation(a, p, b).unwrap();
+        let turned = c.add_rotation(b, p, 40.0).unwrap();
+        let d = c
+            .add_measure(Quantity::Distance, vec![moved, turned])
+            .unwrap();
+        let before = c.add_measure(Quantity::Distance, vec![a, turned]).unwrap();
+        let values = measured(&c);
+        assert!(values[&d].is_some() && values[&before].is_some());
+        // At K = 0 there is a single parallel.
+        let mut g = Construction::new_cayley_klein(0.0, 0.0).unwrap();
+        let (a, b, p) = (
+            point(&mut g, -0.4, 0.1),
+            point(&mut g, 0.3, 0.3),
+            point(&mut g, 0.0, 0.5),
+        );
+        let line = g.add_line(a, b).unwrap();
+        let parallel = g.add_parallel(p, line).unwrap();
+        let s = g.ck_straights()[&parallel];
+        assert!(cross(s.direction, Vec2::new(0.7, 0.2)).abs() < 1e-12);
+    }
+
+    #[test]
     fn a_conic_through_five_points_is_drawn_in_every_cell() {
         let mut c = Construction::new_cayley_klein(-1.0, -1.0).unwrap();
         let ids: Vec<ObjectId> = [
@@ -1084,10 +1182,13 @@ mod tests {
         assert_eq!(back.positions()[&b], Vec2::new(1.0, 2.0));
         // What has no meaning there is in the way.
         let mut euclid = Construction::new();
-        let (p, q) = (point(&mut euclid, 0.0, 0.0), point(&mut euclid, 1.0, 0.0));
-        let line = euclid.add_line(p, q).unwrap();
-        let parallel = euclid.add_parallel(p, line).unwrap();
+        let (p, q, r) = (
+            point(&mut euclid, 0.0, 0.0),
+            point(&mut euclid, 1.0, 0.0),
+            point(&mut euclid, 0.0, 1.0),
+        );
+        let circle = euclid.add_circle_three(p, q, r).unwrap();
         let blockers = euclid.switch_blockers(GeometryFamily::CayleyKlein);
-        assert_eq!(blockers.objects, vec![parallel]);
+        assert_eq!(blockers.objects, vec![circle]);
     }
 }

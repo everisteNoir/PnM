@@ -1164,9 +1164,19 @@ impl Construction {
         through: ObjectId,
         reference: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
-        self.add_derived_line(through, reference, |through, reference| {
+        let id = self.add_derived_line(through, reference, |through, reference| {
             ObjectKind::Parallel { through, reference }
-        })
+        })?;
+        // A Cayley–Klein plane has one parallel only where its absolute is at infinity, at K = 0.
+        if self.is_ck() && !self.ck_curve_defined(id) {
+            self.objects.pop();
+            self.next_id -= 1;
+            return Err(GeometryError::InvalidProject(
+                "only a plane with K = 0 has one parallel: elsewhere use the limiting parallels"
+                    .into(),
+            ));
+        }
+        Ok(id)
     }
 
     /// The centre of a circle, ellipse or hyperbola.
@@ -2273,9 +2283,9 @@ impl Construction {
         if index > 1 {
             return Err(GeometryError::InvalidIntersectionIndex);
         }
-        if !self.is_hyperbolic() {
+        if !self.is_hyperbolic() && !self.is_ck() {
             return Err(GeometryError::InvalidProject(
-                "limiting parallels exist only in hyperbolic geometry".into(),
+                "limiting parallels exist only where the absolute has real points: hyperbolic geometry and the Cayley–Klein planes".into(),
             ));
         }
         let id = self.add_derived_line(through, reference, |through, reference| {
@@ -2285,7 +2295,12 @@ impl Construction {
                 index,
             }
         })?;
-        if self.hyperbolic_curve_defined(id) {
+        let defined = if self.is_ck() {
+            self.ck_curve_defined(id)
+        } else {
+            self.hyperbolic_curve_defined(id)
+        };
+        if defined {
             Ok(id)
         } else {
             self.objects.pop();

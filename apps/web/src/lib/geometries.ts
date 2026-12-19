@@ -269,7 +269,7 @@ const MINKOWSKI_TOOLS = [
 /** What every one of the nine Cayley–Klein planes has: the straight lines of the chart and what the metric gives. */
 const CAYLEY_KLEIN_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center',
-  'circle', 'polygon', 'angle', 'angle_lines', 'reflect', 'conic_five',
+  'parallel', 'limiting_parallel', 'circle', 'polygon', 'angle', 'angle_lines', 'reflect', 'rotate', 'translate', 'conic_five',
   'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
 ];
 /** Straight lines and what a norm gives: no angle, a perpendicular that is the nearest way, and every translation. */
@@ -310,7 +310,7 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
   projective: new Set(PROJECTIVE_TOOLS),
 };
 /** Tools that exist in some geometries only; the others do not offer them. */
-const ONLY_IN: Record<string, GeometryId[]> = { text: ['euclidean', 'minkowski', 'cayley_klein', 'normed', 'hilbert', 'hyperbolic', 'spherical', 'elliptic'], boost: ['minkowski'], light_cone: ['minkowski'], limiting_parallel: ['hyperbolic'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'], common_perpendicular: ['hyperbolic'], antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'], infinity_point: ['projective'], perspectivity: ['projective'], involution: ['projective'], harmonic: ['projective'], projective_map: ['projective'], measure_cross_ratio: ['projective'] };
+const ONLY_IN: Record<string, GeometryId[]> = { text: ['euclidean', 'minkowski', 'cayley_klein', 'normed', 'hilbert', 'hyperbolic', 'spherical', 'elliptic'], boost: ['minkowski'], light_cone: ['minkowski'], limiting_parallel: ['hyperbolic', 'cayley_klein'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'], common_perpendicular: ['hyperbolic'], antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'], infinity_point: ['projective'], perspectivity: ['projective'], involution: ['projective'], harmonic: ['projective'], projective_map: ['projective'], measure_cross_ratio: ['projective'] };
 export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
   if (ONLY_IN[tool] && !ONLY_IN[tool].includes(geometryOf(geometry).id)) return false;
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];

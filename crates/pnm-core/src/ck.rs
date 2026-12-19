@@ -334,6 +334,80 @@ impl Signature {
         ]))
     }
 
+    /// `p` turned half way round `x`: the harmonic homology with centre `x` and axis its polar, which in the
+    /// homogeneous `(1, x, y)` with the form of `Q` is `v − 2 B(v, x) / Q(x) · x`. `None` for `x` on or past the
+    /// absolute, or an image at infinity.
+    pub fn half_turn(self, p: Vec2, x: Vec2) -> Option<Vec2> {
+        if !self.inside(x) {
+            return None;
+        }
+        let t = 2.0 * self.b(p, x) / self.q(x);
+        let h = [1.0 - t, p.x - t * x.x, p.y - t * x.y];
+        let out = Vec2::new(h[1] / h[0], h[2] / h[0]);
+        out.is_valid().then_some(out)
+    }
+
+    /// `p` moved along the line from `from` to `to` by the interval between them: the half turn about `from`,
+    /// then about the midpoint, which takes `from` to `to`. `None` where a point is outside the absolute, the
+    /// midpoint does not exist, or the image is at infinity.
+    pub fn translate(self, p: Vec2, from: Vec2, to: Vec2) -> Option<Vec2> {
+        if (to - from).length() == 0.0 {
+            return Some(p);
+        }
+        let middle = self.midpoint(from, to)?;
+        self.half_turn(self.half_turn(p, from)?, middle)
+    }
+
+    /// `p` turned about `center` by the angle `angle` of the plane (radians when angles turn, a rapidity for a
+    /// boost, a difference of speeds for a Galilean shear), anticlockwise. About the origin it is the linear
+    /// map keeping `k2 x² + y²`; about another centre it is that, carried there by a translation.
+    pub fn rotate(self, p: Vec2, center: Vec2, angle: f64) -> Option<Vec2> {
+        if !self.inside(center) || !angle.is_finite() {
+            return None;
+        }
+        let k = self.k2;
+        let (c, s) = if k > 0.0 {
+            (
+                (k.sqrt() * angle).cos(),
+                (k.sqrt() * angle).sin() / k.sqrt(),
+            )
+        } else if k < 0.0 {
+            (
+                ((-k).sqrt() * angle).cosh(),
+                ((-k).sqrt() * angle).sinh() / (-k).sqrt(),
+            )
+        } else {
+            (1.0, angle)
+        };
+        let turn = |v: Vec2| Vec2::new(c * v.x - s * v.y, c * v.y + k * s * v.x);
+        let out = if center.length() == 0.0 {
+            turn(p)
+        } else {
+            let there = self.translate(p, center, Vec2::ZERO)?;
+            self.translate(turn(there), Vec2::ZERO, center)?
+        };
+        out.is_valid().then_some(out)
+    }
+
+    /// Where the line `origin + t direction` meets the absolute, as `[t0, t1]` with `t0 < t1`; `None` at
+    /// `k1 = 0` (the absolute is at infinity) or where they do not meet in two points.
+    pub fn absolute_meets(self, origin: Vec2, direction: Vec2) -> Option<[f64; 2]> {
+        if self.k1 == 0.0 {
+            return None;
+        }
+        // Q(o + t d) = a t² + 2 b t + c.
+        let a = self.k1 * (self.k2 * direction.x * direction.x + direction.y * direction.y);
+        let b = self.k1 * (self.k2 * origin.x * direction.x + origin.y * direction.y);
+        let c = self.q(origin);
+        let disc = b * b - a * c;
+        if a == 0.0 || disc.is_nan() || disc <= 0.0 {
+            return None;
+        }
+        let root = disc.sqrt();
+        let (t0, t1) = ((-b - root) / a, (-b + root) / a);
+        Some(if t0 < t1 { [t0, t1] } else { [t1, t0] })
+    }
+
     /// The absolute in the chart as `A x² + B xy + C y² + D x + E y + F = 0`; `None` at `k1 = 0`, where it
     /// is the line at infinity (with two points of it).
     pub fn absolute(self) -> Option<[f64; 6]> {
@@ -350,6 +424,46 @@ mod tests {
 
     fn sig(k1: f64, k2: f64) -> Signature {
         Signature::new(k1, k2).unwrap()
+    }
+
+    #[test]
+    fn translations_and_turns_keep_intervals_and_angles() {
+        for (k1, k2) in [
+            (-1.0, 1.0),
+            (1.0, 1.0),
+            (-0.6, 0.0),
+            (0.4, 0.0),
+            (-1.0, -1.0),
+            (0.7, -0.5),
+            (0.0, 0.5),
+        ] {
+            let plane = sig(k1, k2);
+            let (a, b) = (Vec2::new(0.1, 0.05), Vec2::new(-0.12, 0.2));
+            let (from, to) = (Vec2::new(-0.05, -0.1), Vec2::new(0.15, -0.02));
+            let (ta, tb) = (
+                plane.translate(a, from, to).unwrap(),
+                plane.translate(b, from, to).unwrap(),
+            );
+            let (before, after) = (
+                plane.interval(a, b).unwrap(),
+                plane.interval(ta, tb).unwrap(),
+            );
+            assert!((before - after).abs() < 1e-9, "{k1} {k2}: {before} {after}");
+            assert!(plane.translate(from, from, to).unwrap().distance(to) < 1e-9);
+            let c = Vec2::new(0.08, -0.04);
+            let (ra, rb) = (
+                plane.rotate(a, c, 0.3).unwrap(),
+                plane.rotate(b, c, 0.3).unwrap(),
+            );
+            let after = plane.interval(ra, rb).unwrap();
+            assert!((before - after).abs() < 1e-9, "{k1} {k2}: {before} {after}");
+            assert!(plane.rotate(c, c, 0.3).unwrap().distance(c) < 1e-9);
+            // It turns by the angle the plane measures.
+            if plane.direction_kind(c, a - c) == plane.direction_kind(c, ra - c) {
+                let turned = plane.angle(c, a - c, ra - c).unwrap();
+                assert!((turned - 0.3).abs() < 1e-9, "{k1} {k2}: {turned}");
+            }
+        }
     }
 
     const NINE: [(f64, f64); 9] = [
