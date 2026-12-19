@@ -62,6 +62,89 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'twins',
+    title: 'The twin paradox',
+    blurb: 'Minkowski spacetime: the twin who travels and comes back has aged less. Each worldline measures its own proper time.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('minkowski');
+      const start = engine.add_point(0, 0);
+      const home = engine.add_point(0, 5);
+      const turn = engine.add_point(1.8, 2.5);
+      const stay = engine.add_segment(start, home);
+      const out = engine.add_segment(start, turn);
+      const back = engine.add_segment(turn, home);
+      const light = [engine.add_null_line(start, 0), engine.add_null_line(start, 1)];
+      const ages = [engine.add_measure('length', [stay]), engine.add_measure('length', [out]), engine.add_measure('length', [back])];
+      steps(engine, [
+        { action: 'draw', targets: light, duration_ms: 1400, caption: 'Light leaves the start at 45°: nothing goes faster' },
+        { action: 'draw', targets: [stay], duration_ms: 1800, caption: 'One twin stays at home for 5 years' },
+        { action: 'draw', targets: [out, back], duration_ms: 2200, caption: 'The other travels out and back' },
+        { action: 'indicate', targets: ages, duration_ms: 1400, caption: 'A bent worldline is shorter: 2 × 1.73 years against 5' },
+      ]);
+    },
+  },
+  {
+    id: 'nine-planes',
+    title: 'One triangle, nine planes',
+    blurb: 'A Cayley–Klein triangle with its sides measured. Drag the K and Time sliders: it keeps its side lengths in every plane that has room for them.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('cayley_klein');
+      engine.set_signature(0, 1);
+      // Pointing down, so that the measures of its slanting sides, which stand below them, are outside it.
+      const a = engine.add_point(-0.5, 0.28);
+      const b = engine.add_point(0.44, 0.34);
+      const c = engine.add_point(-0.04, -0.46);
+      const sides = [engine.add_segment(a, b), engine.add_segment(b, c), engine.add_segment(c, a)];
+      const lengths = sides.map((side) => engine.add_measure('length', [side]));
+      steps(engine, [
+        { action: 'draw', targets: sides, duration_ms: 1800, caption: 'A triangle of the Euclidean plane' },
+        { action: 'indicate', targets: lengths, duration_ms: 1300, caption: 'Now move K and Time in the panel below' },
+      ]);
+    },
+  },
+  {
+    id: 'de-sitter',
+    title: 'Light in de Sitter space',
+    blurb: 'De Sitter spacetime in its chart: choose the event to see its light cone; the circle about it is a hyperbola that the absolute cuts off.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('cayley_klein');
+      engine.set_signature(-1, -1);
+      const event = engine.add_point(0, 0);
+      const later = engine.add_point(0.15, 0.45);
+      const elsewhere = engine.add_point(0.5, 0.1);
+      const timelike = engine.add_segment(event, later);
+      const spacelike = engine.add_segment(event, elsewhere);
+      const circle = engine.add_circle(event, later);
+      const intervals = [engine.add_measure('length', [timelike]), engine.add_measure('length', [spacelike])];
+      steps(engine, [
+        { action: 'draw', targets: [timelike], duration_ms: 1400, caption: 'A time-like interval: a proper time' },
+        { action: 'draw', targets: [spacelike], duration_ms: 1400, caption: 'A space-like one: a proper distance' },
+        { action: 'draw', targets: [circle], duration_ms: 2000, caption: 'All events as far in time: a hyperbola' },
+        { action: 'indicate', targets: intervals, duration_ms: 1200, caption: 'Choose the event at the centre to see its light cone' },
+      ]);
+    },
+  },
+  {
+    id: 'unit-circles',
+    title: 'Circles of a normed plane',
+    blurb: 'Three circles in the taxicab plane are diamonds. Move the p slider from 1 to ∞ and watch them round off, then square up.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('normed');
+      const o = engine.add_point(0, 0);
+      const rims = [engine.add_point(1, 0), engine.add_point(2, 0), engine.add_point(3, 0)];
+      const circles = rims.map((rim) => engine.add_circle(o, rim));
+      const radius = engine.add_measure('length', [circles[0]]);
+      steps(engine, [
+        { action: 'draw', targets: circles, duration_ms: 2200, caption: 'Circles of radius 1, 2 and 3 in taxicab distance' },
+        { action: 'indicate', targets: [radius], duration_ms: 1300, caption: 'Its circumference is 8, not 2π: now move p' },
+      ]);
+    },
+  },
+  {
     id: 'orbit',
     title: 'A point around a sphere',
     blurb: 'A 3D point on a formula circles a sphere, then the camera turns around it.',

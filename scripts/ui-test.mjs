@@ -785,6 +785,20 @@ const TESTS = [
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.domain?.funk === true`, "Funk's distance");
     expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Funk')`), 'the geometry button does not say Funk');
   }],
+  ['opens the examples of other geometries', async (page) => {
+    const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Circles of a normed plane', 'normed', 8]];
+    for (const [title, family, count] of open) {
+      await start(page);
+      await page.press('button[aria-label="Menu"]');
+      // The menu is taller than the screen: the example is brought into view first.
+      await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)}))?.scrollIntoView({ block: 'center' })`);
+      await page.press('[role="menuitem"]', title);
+      await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === ${JSON.stringify(family)}`, title);
+      const objects = await page.objects();
+      expect(objects.length === count, `${title} has ${objects.length} objects, not ${count}`);
+    }
+    expect((await page.draft()).geometry.gauge.q === 1, 'the normed example is not the taxicab plane');
+  }],
   ['names what a glued surface has no room for, and deletes it when asked', async (page) => {
     await start(page);
     await page.key('p');
