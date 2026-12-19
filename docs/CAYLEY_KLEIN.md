@@ -49,10 +49,11 @@ Both sliders keep the lengths drawn (segments, the sides of polygons, the radii 
 
 Point, line, segment, ray, midpoint, intersection, perpendicular, centre, circle, polygon, the two angle tools, reflection in a line, the distance, length, area and radius measures, and text.
 
+The area of a polygon is the integral of `dx dy / Q^(3/2)` over it. At K = 0 that is its area in the chart. In the hyperbolic cell it is the area of the Klein disk, and in the elliptic cell that of the sphere seen from its centre; the engine's tests check both. A polygon that reaches the absolute has no area.
+
 ## Limits of this first version
 
 - A point at infinity is undefined.
-- Area is measured only at K = 0.
 - A point cannot be placed on a Galilean circle (a pair of lines).
 - Lengths are kept only in a document of at most 16 points. In a larger one the points stay where they are and the measures change.
 - de Sitter and anti-de Sitter are drawn in the flat chart only. Their closed time-like lines and their 3D hyperboloid are not shown yet.

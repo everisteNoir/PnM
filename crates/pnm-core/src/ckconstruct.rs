@@ -246,6 +246,77 @@ fn arc(u: Vec2, v: Vec2) -> (f64, f64) {
     }
 }
 
+/// The area of a polygon of the chart: the integral of `dx dy / Q^(3/2)` over it, which is the coordinate area
+/// at K = 0, that of the Klein disk in the hyperbolic cell and that of the sphere seen from its centre in the
+/// elliptic one. Taken as a fan of triangles from the first corner, each integrated until halving it changes
+/// nothing; `None` where the polygon reaches the absolute or beyond, where there is no area.
+fn polygon_area(plane: Signature, corners: &[Vec2]) -> Option<f64> {
+    let n = corners.len();
+    if n < 3 {
+        return None;
+    }
+    let twice: f64 = (0..n)
+        .map(|i| cross(corners[i], corners[(i + 1) % n]))
+        .sum();
+    if plane.k1 == 0.0 {
+        return Some(twice.abs() / 2.0);
+    }
+    let density = |p: Vec2| {
+        let q = plane.q(p);
+        (q > 0.0).then(|| q.powf(-1.5))
+    };
+    let mut total = 0.0;
+    for i in 1..n - 1 {
+        total += triangle_integral(&density, [corners[0], corners[i], corners[i + 1]], 0)?;
+    }
+    let area = total.abs();
+    area.is_finite().then_some(area)
+}
+
+/// Seven-point rule of degree 5 on a triangle (signed by its orientation), split in four until the halves agree.
+fn triangle_integral(f: &dyn Fn(Vec2) -> Option<f64>, t: [Vec2; 3], depth: usize) -> Option<f64> {
+    const MAX_DEPTH: usize = 7;
+    let rule = |t: [Vec2; 3]| -> Option<f64> {
+        let signed = cross(t[1] - t[0], t[2] - t[0]) / 2.0;
+        let at = |l: [f64; 3]| f(t[0] * l[0] + t[1] * l[1] + t[2] * l[2]);
+        let (a1, b1) = (0.059_715_871_789_77, 0.470_142_064_105_115);
+        let (a2, b2) = (0.797_426_985_353_087, 0.101_286_507_323_456);
+        let (w0, w1, w2) = (0.225, 0.132_394_152_788_506, 0.125_939_180_544_827);
+        let mut sum = w0 * at([1.0 / 3.0; 3])?;
+        for l in [[a1, b1, b1], [b1, a1, b1], [b1, b1, a1]] {
+            sum += w1 * at(l)?;
+        }
+        for l in [[a2, b2, b2], [b2, a2, b2], [b2, b2, a2]] {
+            sum += w2 * at(l)?;
+        }
+        Some(sum * signed)
+    };
+    let whole = rule(t)?;
+    let mid = [
+        (t[0] + t[1]) * 0.5,
+        (t[1] + t[2]) * 0.5,
+        (t[2] + t[0]) * 0.5,
+    ];
+    let parts = [
+        [t[0], mid[0], mid[2]],
+        [mid[0], t[1], mid[1]],
+        [mid[2], mid[1], t[2]],
+        [mid[0], mid[1], mid[2]],
+    ];
+    let mut halves = 0.0;
+    for part in parts {
+        halves += rule(part)?;
+    }
+    if (halves - whole).abs() <= RELATIVE_TOLERANCE.sqrt() * halves.abs() || depth >= MAX_DEPTH {
+        return Some(halves);
+    }
+    let mut sum = 0.0;
+    for part in parts {
+        sum += triangle_integral(f, part, depth + 1)?;
+    }
+    Some(sum)
+}
+
 impl Construction {
     pub fn is_ck(&self) -> bool {
         self.geometry.family == GeometryFamily::CayleyKlein
@@ -596,16 +667,13 @@ impl Construction {
                 },
                 // The area of a flat plane is the area of the chart: shears and boosts have determinant one.
                 Quantity::Area => match kind {
-                    Some(ObjectKind::Polygon { vertices }) if plane.k1 == 0.0 => {
+                    Some(ObjectKind::Polygon { vertices }) => {
                         let corners: Option<Vec<Vec2>> = vertices.iter().map(at).collect();
                         match corners {
                             Some(corners) => {
-                                let twice: f64 = (0..corners.len())
-                                    .map(|i| cross(corners[i], corners[(i + 1) % corners.len()]))
-                                    .sum();
                                 let sum = corners.iter().fold(Vec2::ZERO, |sum, c| sum + *c);
                                 (
-                                    Some(twice.abs() / 2.0),
+                                    polygon_area(plane, &corners),
                                     Some(sum * (1.0 / corners.len() as f64)),
                                 )
                             }
@@ -692,6 +760,50 @@ mod tests {
             .iter()
             .map(|m| (m.id, m.value))
             .collect()
+    }
+
+    #[test]
+    fn areas_of_the_curved_cells_are_those_of_the_disk_and_the_sphere() {
+        let corners = [
+            Vec2::new(-0.3, -0.2),
+            Vec2::new(0.5, -0.1),
+            Vec2::new(0.1, 0.6),
+        ];
+        // The hyperbolic cell is the Klein disk: the same triangle in the Poincaré disk, measured there.
+        let hyperbolic = polygon_area(Signature::new(-1.0, 1.0).unwrap(), &corners).unwrap();
+        let mut disk = Construction::new_hyperbolic();
+        let poincare = |k: Vec2| k * (1.0 / (1.0 + (1.0 - k.x * k.x - k.y * k.y).sqrt()));
+        let ids: Vec<ObjectId> = corners
+            .iter()
+            .map(|k| disk.add_point(poincare(*k)).unwrap())
+            .collect();
+        let triangle = disk.add_polygon(&ids).unwrap();
+        let area = disk.add_measure(Quantity::Area, vec![triangle]).unwrap();
+        let expected = measured(&disk)[&area].unwrap();
+        assert!(
+            (hyperbolic - expected).abs() < 1e-8,
+            "{hyperbolic} {expected}"
+        );
+        // The elliptic cell is the sphere seen from its centre: the spherical excess of the unit vectors.
+        let elliptic = polygon_area(Signature::new(1.0, 1.0).unwrap(), &corners).unwrap();
+        let unit = |p: Vec2| {
+            let v = [1.0, p.x, p.y];
+            let n = (1.0 + p.x * p.x + p.y * p.y).sqrt();
+            [v[0] / n, v[1] / n, v[2] / n]
+        };
+        let (a, b, c) = (unit(corners[0]), unit(corners[1]), unit(corners[2]));
+        let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        let det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+            + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        let excess = 2.0 * det.abs().atan2(1.0 + dot(a, b) + dot(b, c) + dot(c, a));
+        assert!((elliptic - excess).abs() < 1e-8, "{elliptic} {excess}");
+        // A polygon that reaches past the absolute has no area.
+        let far = [
+            Vec2::new(-0.3, -0.2),
+            Vec2::new(1.5, -0.1),
+            Vec2::new(0.1, 0.6),
+        ];
+        assert!(polygon_area(Signature::new(-1.0, 1.0).unwrap(), &far).is_none());
     }
 
     const NINE: [(f64, f64); 9] = [
