@@ -632,6 +632,45 @@ const TESTS = [
     await page.press('.toolbar-editor button', 'Reset');
     await page.until(`${dock}.includes('Line') && localStorage.getItem('pnm-toolbar') === null`, 'the toolbar to be reset');
   }],
+  ['duplicates, hides and deletes from the right-click menu in 3D', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`document.querySelector('canvas.space3d.visible')`, 'the 3D view');
+    await sleep(1500);
+    const solids = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? '{}').solids ?? [])`;
+    await page.key('p');
+    await page.click(640, 380);
+    await page.until(`${solids}.length === 1`, 'a point in space');
+    await page.key('Escape');
+    await page.key('v');
+    await page.click(640, 380, 'right');
+    await page.until(`document.querySelector('.context-menu, [role="menu"]')?.textContent.includes('Point #')`, 'the menu of the point');
+    await page.press('[role="menuitem"]', 'Duplicate');
+    await page.until(`${solids}.length === 2`, 'the copy');
+    const [a, b] = await page.evaluate(`${solids}.map((s) => s.kind.data.position)`);
+    expect(Math.hypot(a.x - b.x, a.y - b.y) > 0 && a.z === b.z, `the copy is not beside the point: ${JSON.stringify([a, b])}`);
+    // Ctrl D copies the selection (the new copy) again, and it is one undo step.
+    await page.key('d', 'ctrl');
+    await page.until(`${solids}.length === 3`, 'a copy by Ctrl D');
+    await page.key('z', 'ctrl');
+    await page.until(`${solids}.length === 2`, 'the copy to be undone');
+    // Hide and delete from the menu of the original point.
+    await page.click(640, 380, 'right');
+    await page.press('[role="menuitem"]', 'Hide');
+    await page.until(`${solids}.find((s) => s.kind.type === 'point')?.hidden === true`, 'the point to be hidden');
+    await page.click(640, 380, 'right');
+    expect(!(await page.evaluate(`!!document.querySelector('[role="menuitem"]') && [...document.querySelectorAll('[role="menuitem"]')].some((b) => b.textContent.includes('Duplicate'))`)), 'a hidden point still has its menu');
+    await page.key('Escape');
+    await page.key('z', 'ctrl');
+    await page.until(`${solids}.every((s) => !s.hidden)`, 'the point to come back');
+    await page.click(640, 380, 'right');
+    await page.press('[role="menuitem"]', 'Delete');
+    await page.until(`${solids}.length === 1`, 'the point to be deleted');
+    // Empty space offers what the view offers.
+    await page.click(200, 600, 'right');
+    await page.until(`[...document.querySelectorAll('[role="menuitem"]')].some((b) => b.textContent.includes('Fit to view'))`, 'the menu of the view');
+    await page.key('Escape');
+  }],
   ['bends the plane with the curvature slider', async (page) => {
     await start(page);
     await page.key('y');

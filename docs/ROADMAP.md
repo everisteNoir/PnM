@@ -147,7 +147,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 
 **Workspace items from `PLAN.md` (§10, §20)**
 - [x] Search in the Objects tab, a keyboard-shortcut list, saving the draft when the page is hidden (2026-12-12).
-- [x] Duplicate a selection; a context menu on objects (2026-12-16). The 3D view has neither yet.
+- [x] Duplicate a selection; a context menu on objects (2026-12-16), and both in the 3D view (2026-12-19).
 - [x] Layer visibility and locking (2026-12-16).
 - [x] A light theme (2026-12-16); replaced by the Space and Manim themes (2026-12-19).
 - [ ] Manim theme, still open (set aside until the plan of 2026-12-19 is done):

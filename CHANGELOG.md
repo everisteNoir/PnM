@@ -30,6 +30,8 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **A right-click menu and Duplicate in the 3D view.** Right-clicking an object of space offers Duplicate, Hide and Delete; on a globe or a surface it offers the plane's object menu, and on empty space the menu of the view. `Ctrl D` duplicates the selection in 3D too: the copy takes what it is built from along, sits a little to the side and moves on its own, as one undo step. A right drag still turns the view and opens no menu.
+
 - **Customize the toolbar** (menu or command palette): untick a tool to take it off the toolbar, move tools up and down within their family, and **Reset** to go back. The arrangement is kept on this device; a hidden tool still answers to its shortcut and to the command palette, and Move always stays.
 
 - **Hyperbolic conics take part in constructions.** An ellipse, hyperbola or parabola of the hyperbolic plane can now be crossed with a line, a circle, a horocycle or hypercycle, or another conic, carry a point that slides along it, and have a tangent at that point.

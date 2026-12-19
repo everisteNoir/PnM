@@ -1326,6 +1326,28 @@ impl PnmEngine {
         Ok(removed)
     }
 
+    /// Copies 3D objects with what they are built from, shifted by `(dx, dy, dz)`, as one undo step;
+    /// returns the copies.
+    pub fn duplicate_solids(
+        &mut self,
+        ids: Vec<u32>,
+        dx: f64,
+        dy: f64,
+        dz: f64,
+    ) -> Result<Vec<u32>, JsValue> {
+        let before = (
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        );
+        let copies = self
+            .construction
+            .duplicate_solids(&ids, pnm_core::space::Vec3::new(dx, dy, dz))
+            .map_err(js_error)?;
+        self.solid_undo.push(before);
+        self.solid_redo.clear();
+        Ok(copies)
+    }
+
     pub fn set_solid_hidden(&mut self, id: u32, hidden: bool) -> Result<(), JsValue> {
         let before = (
             self.construction.solids.clone(),

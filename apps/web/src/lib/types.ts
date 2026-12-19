@@ -275,6 +275,7 @@ export interface PnmEngine {
   add_solid_point_on(object: number, ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): number;
   slide_solid_point(id: number, ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): void;
   delete_solids(ids: Uint32Array): Uint32Array;
+  duplicate_solids(ids: Uint32Array, dx: number, dy: number, dz: number): Uint32Array;
   delete_solid(id: number): Uint32Array;
   set_solid_hidden(id: number, hidden: boolean): void;
   history_depths(): Uint32Array;

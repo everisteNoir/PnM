@@ -348,6 +348,53 @@ impl SolidKind {
             }
         }
     }
+
+    /// Renames every object this one is built from (the same objects, in the same order, as `needs`).
+    fn map_ids(&mut self, f: &impl Fn(SolidId) -> SolidId) {
+        use SolidKind::*;
+        let ids: Vec<&mut SolidId> = match self {
+            Point { .. } => vec![],
+            PointOn { object, .. } => vec![object],
+            TangentLine {
+                sphere,
+                from,
+                toward,
+                ..
+            } => vec![sphere, from, toward],
+            Arc { center, start, end } | Sector { center, start, end } => vec![center, start, end],
+            Semicircle { a, b, toward } => vec![a, b, toward],
+            ExprPoint { refs, .. } => refs.iter_mut().map(|(_, id)| id).collect(),
+            Midpoint { a, b }
+            | Segment { a, b }
+            | Line { a, b }
+            | Ray { a, b }
+            | PlanePlane { a, b }
+            | BisectorPlane { a, b }
+            | Vector { a, b } => vec![a, b],
+            ParallelLine { through, line } => vec![through, line],
+            PerpLine { through, plane } | ParallelPlane { through, plane } => vec![through, plane],
+            Plane { a, b, c } | Circle { a, b, c } | Cube { a, b, c } => vec![a, b, c],
+            PerpPlane { through, a, b } => vec![through, a, b],
+            Sphere { center, through } => vec![center, through],
+            SphereRadius { center, .. } => vec![center],
+            Polygon { vertices } => vertices.iter_mut().collect(),
+            Pyramid { base, apex } => base.iter_mut().chain(std::iter::once(apex)).collect(),
+            Prism { base, top } => base.iter_mut().chain(std::iter::once(top)).collect(),
+            LinePlane { line, plane } => vec![line, plane],
+            LineSphere { line, sphere, .. } => vec![line, sphere],
+            PlaneSphere { plane, sphere } => vec![plane, sphere],
+            TangentPlane { sphere, point } => vec![sphere, point],
+            AngleBisector { a, vertex, b } => vec![a, vertex, b],
+            Reflect { point, plane } => vec![point, plane],
+            Rotate { point, axis, .. } => vec![point, axis],
+            Translate { point, from, to } => vec![point, from, to],
+            Dilate { point, center, .. } => vec![point, center],
+            Measure { targets, .. } => targets.iter_mut().collect(),
+        };
+        for id in ids {
+            *id = f(*id);
+        }
+    }
 }
 
 /// A solved object.
@@ -1409,6 +1456,85 @@ impl Construction {
         }
     }
 
+    /// Copies the 3D objects `ids` with everything they are built from, so that the copy moves on its
+    /// own; the free points of the copy are shifted by `offset` (or by its opposite, or not at all, when
+    /// that would take a point out of hyperbolic space). Labels are not copied. Returns the copies of
+    /// `ids`, in their order; nothing changes when the copy cannot be made.
+    pub fn duplicate_solids(
+        &mut self,
+        ids: &[SolidId],
+        offset: Vec3,
+    ) -> Result<Vec<SolidId>, GeometryError> {
+        if !offset.is_valid() {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        if ids.iter().any(|id| self.solid(*id).is_none()) {
+            return Err(GeometryError::InvalidProject("no such 3D object".into()));
+        }
+        let mut wanted: BTreeSet<SolidId> = ids.iter().copied().collect();
+        // What an object is built from comes before it, so one backwards pass finds every ancestor.
+        for solid in self.solids.iter().rev() {
+            if wanted.contains(&solid.id) {
+                wanted.extend(solid.kind.needs().into_iter().map(|(id, _)| id));
+            }
+        }
+        if self.solids.len() + wanted.len() > MAX_SOLIDS {
+            return Err(GeometryError::InvalidProject(format!(
+                "a document holds at most {MAX_SOLIDS} 3D objects"
+            )));
+        }
+        let originals: Vec<Solid> = self
+            .solids
+            .iter()
+            .filter(|s| wanted.contains(&s.id))
+            .cloned()
+            .collect();
+        let hyperbolic = self.is_hyperbolic();
+        let fits = |d: Vec3| {
+            originals.iter().all(|s| match s.kind {
+                SolidKind::Point { position } => {
+                    let position = position.add(d);
+                    position.is_valid()
+                        && (!hyperbolic || crate::hsolid::supports(&SolidKind::Point { position }))
+                }
+                _ => true,
+            })
+        };
+        let offset = [offset, offset.scale(-1.0)]
+            .into_iter()
+            .find(|d| fits(*d))
+            .unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+        let before = (self.solids.len(), self.next_solid_id);
+        let mut renamed: HashMap<SolidId, SolidId> = HashMap::new();
+        for original in originals {
+            let mut copy = original.clone();
+            copy.id = self.next_solid_id;
+            self.next_solid_id += 1;
+            copy.label = None;
+            copy.kind.map_ids(&|id| renamed[&id]);
+            if let SolidKind::Point { position } = &mut copy.kind {
+                *position = position.add(offset);
+            }
+            renamed.insert(original.id, copy.id);
+            self.solids.push(copy);
+        }
+        let solved = validate(&self.solids).is_ok() && {
+            let values = solve(&self.solids, &self.parameter_values());
+            renamed.values().all(|id| values.contains_key(id))
+        };
+        if !solved {
+            self.solids.truncate(before.0);
+            self.next_solid_id = before.1;
+            return Err(GeometryError::DegenerateDefinition);
+        }
+        let mut seen = BTreeSet::new();
+        Ok(ids
+            .iter()
+            .filter(|id| seen.insert(**id))
+            .map(|id| renamed[id])
+            .collect())
+    }
+
     /// Removes a 3D object and everything built from it; returns the removed ids.
     pub fn delete_solid(&mut self, id: SolidId) -> Result<Vec<SolidId>, GeometryError> {
         if self.solid(id).is_none() {
@@ -1643,6 +1769,36 @@ mod tests {
             .find(|i| i.id == Some(id))
             .and_then(|i| i.label)
             .unwrap()
+    }
+
+    #[test]
+    fn a_duplicate_copies_what_it_is_built_from_and_moves_on_its_own() {
+        let mut c = Construction::new();
+        let a = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let b = c.add_solid_point(v(1.0, 0.0, 0.0)).unwrap();
+        let mid = c.add_solid(SolidKind::Midpoint { a, b }).unwrap();
+        let segment = c.add_solid(SolidKind::Segment { a, b }).unwrap();
+        c.set_solid_label(a, Some("A".into())).unwrap();
+        let before = c.solids.len();
+        let copies = c
+            .duplicate_solids(&[segment, mid, segment], v(0.0, 0.0, 2.0))
+            .unwrap();
+        // The segment and the midpoint, each once, plus one shared copy of each end point.
+        assert_eq!(copies.len(), 2);
+        assert_eq!(c.solids.len(), before + 4);
+        let copy_mid = c.solid_point(copies[1]).unwrap();
+        assert!(copy_mid.sub(v(0.5, 0.0, 2.0)).length() < 1e-9);
+        let SolidKind::Segment { a: a2, b: b2 } = c.solid(copies[0]).unwrap().kind else {
+            panic!("the copy of a segment is a segment");
+        };
+        assert!(a2 != a && b2 != b && c.solid(a2).unwrap().label.is_none());
+        // Moving an original leaves the copy where it is.
+        c.move_solid_point(a, v(-4.0, 0.0, 0.0)).unwrap();
+        assert!(c.solid_point(copies[1]).unwrap().sub(copy_mid).length() < 1e-9);
+        // An unknown object changes nothing.
+        let count = (c.solids.len(), c.next_solid_id);
+        assert!(c.duplicate_solids(&[999], v(1.0, 0.0, 0.0)).is_err());
+        assert_eq!((c.solids.len(), c.next_solid_id), count);
     }
 
     #[test]

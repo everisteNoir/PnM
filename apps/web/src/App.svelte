@@ -255,6 +255,8 @@
   $: if (onGlobe) space3d?.announce(status);
   /** Which set of tool names and icons the dock shows: the globe is built with the plane's tools. */
   $: dockView = mode === '3d' && !round ? '3d' : '2d';
+  /** Whether the 3D view shows objects of space (not the plane's figure on a globe or a surface). */
+  $: solids3d = mode === '3d' && !round && !(hyper && onSurface) && !traits.sheet;
   $: if (onGlobe) space3d?.select(selectedId, marqueeIds);
   let showAxes = true;
   /** 0..1 animation state of the grid and axes, easing towards their on/off switches. */
@@ -391,7 +393,7 @@
       if (paletteOpen || contextMenu) return; // they handle their own keys
       if (event.ctrlKey || event.metaKey) {
         if (key === 'k') { event.preventDefault(); openGroup = null; menuOpen = false; paletteOpen = true; return; }
-        if (key === 'd') { event.preventDefault(); if (mode !== '3d') duplicate(); return; }
+        if (key === 'd') { event.preventDefault(); duplicate(); return; }
         if (key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
         else if (key === 'y') { event.preventDefault(); redo(); }
         else if (key === 's') { event.preventDefault(); saveProject(); }
@@ -3630,6 +3632,7 @@
 
   /** Copies the objects (with what they are built from) a little to the side, and selects the copies. */
   function duplicate(ids: number[] = selection()): void {
+    if (solids3d) { space3d?.duplicate(); return; }
     if (!engine || !ids.length) { status = 'Select something to duplicate'; return; }
     // A step of about 24 pixels; the curved planes measure in their own units.
     const step = traits.step ?? 24 / (WORLD_SCALE * view.zoom);
@@ -3724,6 +3727,21 @@
       { label: 'Delete', keys: 'Del', danger: true, separated: true, run: () => deleteObjects(ids), disabled: objects.some((o) => layerBit(lockedLayers, o.layer)) },
     ];
     contextMenu = { x, y, title: objects.length === 1 ? objectTitle(first) : `${objects.length} objects`, items };
+  }
+
+  /** A right click in the 3D view: on an object of space, on the plane's figure (a globe or a surface), or on nothing. */
+  function openSpaceMenu(x: number, y: number, ids: number[], figure: boolean): void {
+    if (!ids.length) { openCanvasMenu(x, y); return; }
+    if (figure) { selectedId = ids[0]; marqueeIds = []; redraw(); openObjectMenu(ids, x, y); return; }
+    if (!space3d) return;
+    const view = space3d;
+    const hidden = ids.every((id) => view.isHidden(id));
+    const items: MenuItem[] = [
+      { label: 'Duplicate', keys: 'Ctrl D', run: () => view.duplicate(ids) },
+      { label: hidden ? 'Show' : 'Hide', run: () => view.setHidden(ids, !hidden) },
+      { label: 'Delete', keys: 'Del', danger: true, separated: true, run: () => view.remove(ids) },
+    ];
+    contextMenu = { x, y, title: ids.length === 1 ? view.titleOf(ids[0]) : `${ids.length} objects`, items };
   }
 
   function openCanvasMenu(x: number, y: number): void {
@@ -3986,7 +4004,7 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? 'sheet' : ''} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(round ? globeGrid : showGrid) && !landing && !hyper} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? 'sheet' : ''} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(round ? globeGrid : showGrid) && !landing && !hyper} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
