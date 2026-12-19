@@ -55,9 +55,10 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Isometries are rotations', body: 'Reflections, rotations and translations are elements of $\\mathrm{O}(3)$. Turning the sphere to put a point at the centre is one of them, so all distances, angles and areas stay the same.' },
       { title: 'Area from angles', body: 'A polygon has area $\\textstyle\\sum$ (its angles) $- (n - 2)\\pi$ (Girard\'s theorem, the excess); the whole sphere has area $4\\pi$.' },
       { title: 'Poles and polars', body: 'Every point has an antipode and every great circle a pair of poles; the polar of a point is the great circle perpendicular to it.' },
+      { title: 'Conics are cones', body: 'A conic of the sphere is where it meets a cone with its apex at the centre, $v^{\\mathsf T} M v = 0$. Through five points there is one such cone. It has two opposite nappes, so the conic is two ovals, each the antipode of the other, and a line can cross it four times.' },
     ],
     missing: 'No parallels and no dilation. A great circle through the south pole is drawn as a straight line. 3D objects other than the globe and GeoGebra export are not offered.',
-    code: 'crates/pnm-core: spherical.rs (kernel), sconstruct.rs (constructions and the globe).',
+    code: 'crates/pnm-core: spherical.rs (kernel), sconstruct.rs (constructions and the globe), sconic.rs and scone.rs (conics).',
   },
   {
     id: 'curvature',
@@ -141,9 +142,10 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Area from angles', body: 'A polygon has area $\\textstyle\\sum$ (its angles) $- (n - 2)\\pi$. The whole plane has area $2\\pi$, half the sphere. An outline that comes back to the other copy of its first corner bounds no region and is refused.' },
       { title: 'One-sided', body: 'Going once along a line brings a small figure back as its mirror image: the elliptic plane cannot be given a consistent clockwise. That is why a line does not cut it in two.' },
       { title: 'Poles and polars', body: 'Every line has one pole, the point a right angle from all of it, and every point one polar. Every perpendicular to a line passes through its pole.' },
+      { title: 'A conic is one oval', body: 'The cone through five points meets the sphere in two opposite ovals, and here those are one curve. A line crosses it at most twice, a circle or another conic at most four times.' },
     ],
     missing: 'No ray, semicircle or translation, no parallels and no dilation. An arc or sector cannot carry a point or be intersected yet. A circle needs a radius under $\\pi/2$ (at $\\pi/2$ it is a line). Constraints, 3D objects and GeoGebra export are not offered.',
-    code: 'crates/pnm-core: elliptic.rs, on the sphere mathematics of sconstruct.rs.',
+    code: 'crates/pnm-core: elliptic.rs, on the sphere mathematics of sconstruct.rs; conics in sconic.rs and scone.rs.',
   },
   {
     id: 'torus',

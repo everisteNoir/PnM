@@ -521,6 +521,30 @@ const TESTS = [
     await page.click(670, 400);
     await page.untilDraft((list) => kinds(list).endsWith(',tangent,tangent'), 'two tangents');
   }],
+  ['draws a conic through five points in the elliptic plane and crosses it with a segment', async (page) => {
+    await start(page);
+    await page.press('.bend-marks button', 'positive');
+    await bent(page);
+    await page.press('button[role="switch"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'elliptic'`, 'the elliptic plane');
+    await sleep(800);
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Conic through 5');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    for (const [x, y] of [[700, 400], [640, 350], [580, 400], [640, 450], [682, 365]]) await page.click(x, y);
+    await page.untilDraft((list) => kinds(list).endsWith('conic_five'), 'the conic');
+    await page.key('Escape');
+    await page.key('s');
+    await page.click(560, 330);
+    await page.click(720, 470);
+    await page.untilDraft((list) => kinds(list).endsWith('conic_five,point,point,segment'), 'a segment across it');
+    await page.key('x');
+    await page.click(576, 344);
+    await page.click(682, 435);
+    await page.untilDraft((list) => kinds(list).endsWith('segment,intersection,intersection'), 'the two crossings');
+  }],
   ['bends the plane with the curvature slider', async (page) => {
     await start(page);
     await page.key('y');

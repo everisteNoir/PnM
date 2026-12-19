@@ -2934,7 +2934,7 @@
     }
   }
 
-  /** Creates every intersection point the two curves currently have (up to four, for conics). */
+  /** Creates every intersection point the two curves currently have (up to eight, for conics on the sphere). */
   function createIntersections(first: number, second: number, near: Vec2): number {
     if (!engine) throw new Error('The geometry engine is not ready');
     if (traits.glued) {
@@ -2945,7 +2945,7 @@
     }
     const created: number[] = [];
     let lastError = 'These objects do not intersect';
-    for (const index of [0, 1, 2, 3]) {
+    for (const index of [0, 1, 2, 3, 4, 5, 6, 7]) {
       try {
         created.push(engine.add_intersection(first, second, index));
       } catch (error) {

@@ -239,7 +239,7 @@ const HYPERBOLIC_TOOLS = [
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
 ];
 const SPHERICAL_TOOLS = [
-  'ellipse', 'hyperbola', 'parabola',
+  'ellipse', 'hyperbola', 'parabola', 'conic_five',
   'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
   'select', 'point', 'line', 'segment', 'segment_length', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'locus', 'antipode', 'pole', 'polar',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'translate', 'regular_polygon_center',
@@ -249,9 +249,9 @@ const SPHERICAL_TOOLS = [
   'centre_on',
   'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',
 ];
-/** No ray, arc, translation or tangent: a line closes on itself and has no sides. */
+/** No ray or translation: a line closes on itself and has no sides. */
 const ELLIPTIC_TOOLS = [
-  'ellipse', 'hyperbola', 'parabola',
+  'ellipse', 'hyperbola', 'parabola', 'conic_five',
   'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
   'select', 'point', 'line', 'segment', 'segment_length', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'locus', 'pole', 'polar',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'regular_polygon_center', 'compass',

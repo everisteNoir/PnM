@@ -34,6 +34,7 @@ mod pconstruct;
 pub mod pdf_font;
 pub mod projective;
 mod quotient;
+mod scone;
 mod sconic;
 mod sconstruct;
 pub mod solid;
@@ -2561,6 +2562,24 @@ impl Construction {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
             if first == second || usize::from(index) >= self.glued_meetings(first, second).len() {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
+        let conics = [first, second]
+            .iter()
+            .any(|id| self.get(*id).is_some_and(|o| o.kind.is_conic()));
+        if (self.is_elliptic() || self.is_spherical()) && conics {
+            // A conic is two ovals on the sphere: a line meets it up to four times, a circle or a conic up to eight.
+            if usize::from(index) >= scone::MOST_MEETINGS {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            let meets = if self.is_elliptic() {
+                self.elliptic_curves_meet(first, second, index)
+            } else {
+                self.spherical_curves_meet(first, second, index)
+            };
+            if first == second || !meets {
                 return Err(GeometryError::NoIntersection);
             }
             return self.push_intersection(first, second, index);

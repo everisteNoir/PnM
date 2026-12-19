@@ -17,6 +17,7 @@
 
 use crate::euclid::CentreKind;
 use crate::geometry::GeometryFamily;
+use crate::scone::{meet_conics, meet_path, sconic};
 use crate::space::Vec3;
 use crate::spherical::SpherePoint;
 use crate::{
@@ -505,6 +506,12 @@ pub(crate) fn scurve(index: &Index, id: ObjectId, positions: &Positions) -> Opti
                 return None;
             };
             let p = vec(positions, point)?;
+            if let Some(conic) = sconic(index, *curve, positions, false) {
+                let ObjectKind::PointOn { parameter, .. } = &index.get(point)?.kind else {
+                    return None;
+                };
+                return Some(SCurve::whole(conic.tangent(*parameter)?, p));
+            }
             match scircle(index, *curve, positions) {
                 Some(ring) => Some(SCurve::whole(perpendicular_part(ring.center, p)?, p)),
                 None => {
@@ -605,8 +612,38 @@ pub(crate) fn meet(first: Shape, second: Shape, which: u8) -> Option<Vec3> {
     (reaches(first) && reaches(second)).then_some(p)
 }
 
+/// The `which`-th point where a conic meets a line, a circle or another conic: in order along the line or
+/// circle, or along the first conic when both are conics.
+fn conic_meeting(
+    index: &Index,
+    first: ObjectId,
+    second: ObjectId,
+    positions: &Positions,
+    which: u8,
+) -> Option<Vec3> {
+    let (conic, other) = match sconic(index, first, positions, false) {
+        Some(conic) => (conic, second),
+        None => (sconic(index, second, positions, false)?, first),
+    };
+    let found = if let Some(second) = sconic(index, other, positions, false) {
+        meet_conics(&conic, &second)
+    } else {
+        match shape(index, other, positions)? {
+            Shape::Curve(c) => {
+                let (from, to) = c.range();
+                meet_path(&|t| c.point_at(t), from, to, &conic)
+            }
+            Shape::Circle(c) => meet_path(&|t| c.point_at(t), 0.0, TAU, &conic),
+        }
+    };
+    found.get(usize::from(which)).copied()
+}
+
 /// The point of the curve or circle `curve` at `parameter`.
 fn on_curve(index: &Index, curve: ObjectId, positions: &Positions, parameter: f64) -> Option<Vec3> {
+    if let Some(conic) = sconic(index, curve, positions, false) {
+        return conic.point(parameter);
+    }
     if let Some(c) = scurve(index, curve, positions) {
         return Some(c.point_at(c.clamp(parameter)));
     }
@@ -919,6 +956,7 @@ impl Construction {
                 | ObjectKind::Ellipse { .. }
                 | ObjectKind::Hyperbola { .. }
                 | ObjectKind::Parabola { .. }
+                | ObjectKind::ConicFive { .. }
                 | ObjectKind::PointOn { .. }
                 | ObjectKind::Tangent { .. }
                 | ObjectKind::TangentAt { .. }
@@ -988,7 +1026,7 @@ impl Construction {
                     shape(&index, *second, &positions),
                 ) {
                     (Some(a), Some(b)) => meet(a, b, *which),
-                    _ => None,
+                    _ => conic_meeting(&index, *first, *second, &positions, *which),
                 },
                 ObjectKind::PointOn { curve, parameter } => {
                     on_curve(&index, *curve, &positions, *parameter)
@@ -1078,8 +1116,9 @@ impl Construction {
             }
             ObjectKind::Ellipse { .. }
             | ObjectKind::Hyperbola { .. }
-            | ObjectKind::Parabola { .. } => {
-                crate::sconic::ovals(&index, id, &positions, false).is_some()
+            | ObjectKind::Parabola { .. }
+            | ObjectKind::ConicFive { .. } => {
+                sconic(&index, id, &positions, false).is_some_and(|c| c.exists())
             }
             _ => true,
         }
@@ -1099,7 +1138,9 @@ impl Construction {
             shape(&index, second, &positions),
         ) {
             (Some(a), Some(b)) => meet(a, b, which).and_then(to_plane).is_some(),
-            _ => false,
+            _ => conic_meeting(&index, first, second, &positions, which)
+                .and_then(to_plane)
+                .is_some(),
         }
     }
 
@@ -1187,25 +1228,23 @@ impl Construction {
                 }
                 ObjectKind::Ellipse { .. }
                 | ObjectKind::Hyperbola { .. }
-                | ObjectKind::Parabola { .. } => {
-                    let Some(ovals) = crate::sconic::ovals(&index, object.id, &positions, false)
-                    else {
+                | ObjectKind::Parabola { .. }
+                | ObjectKind::ConicFive { .. } => {
+                    let Some(conic) = sconic(&index, object.id, &positions, false) else {
                         continue;
                     };
-                    for oval in ovals {
-                        for (from, to) in oval.runs() {
-                            if !points.is_empty() {
-                                points.extend([f64::NAN, f64::NAN]);
-                            }
-                            tessellate(
-                                &|t| to_plane_cut(oval.point_or_end(t)),
-                                from,
-                                to,
-                                ppu,
-                                tol,
-                                &mut points,
-                            );
+                    for (k, from, to) in conic.runs() {
+                        if !points.is_empty() {
+                            points.extend([f64::NAN, f64::NAN]);
                         }
+                        tessellate(
+                            &|t| to_plane_cut(conic.at_or_end(k, t)),
+                            from,
+                            to,
+                            ppu,
+                            tol,
+                            &mut points,
+                        );
                     }
                 }
                 ObjectKind::Circle { .. }
@@ -1267,6 +1306,9 @@ impl Construction {
         let positions = self.spherical_positions();
         let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
         let p = from_plane(near)?.vector();
+        if let Some(conic) = sconic(&index, curve, &positions, false) {
+            return conic.project(p, false);
+        }
         if let Some(c) = scurve(&index, curve, &positions) {
             return Some(c.clamp(c.parameter(p)));
         }
@@ -1420,6 +1462,9 @@ impl Construction {
         if let Some(curve) = scurve(&index, id, &positions) {
             return Some(curve.range());
         }
+        if let Some(conic) = sconic(&index, id, &positions, false) {
+            return Some((0.0, conic.branches() as f64 * TAU));
+        }
         scircle(&index, id, &positions).map(|_| (0.0, TAU))
     }
 
@@ -1554,15 +1599,13 @@ impl Construction {
                     .map(|c| vec![on_sphere(0.0, TAU, &|t| c.point_at(t))]),
                 ObjectKind::Ellipse { .. }
                 | ObjectKind::Hyperbola { .. }
-                | ObjectKind::Parabola { .. } => {
-                    crate::sconic::ovals(&index, object.id, &positions, false).map(|ovals| {
-                        ovals
-                            .iter()
-                            .flat_map(|oval| {
-                                oval.runs().into_iter().map(|(from, to)| {
-                                    on_sphere(from, to, &|t| oval.point_or_end(t))
-                                })
-                            })
+                | ObjectKind::Parabola { .. }
+                | ObjectKind::ConicFive { .. } => {
+                    sconic(&index, object.id, &positions, false).map(|conic| {
+                        conic
+                            .runs()
+                            .into_iter()
+                            .map(|(k, from, to)| on_sphere(from, to, &|t| conic.at_or_end(k, t)))
                             .collect()
                     })
                 }
