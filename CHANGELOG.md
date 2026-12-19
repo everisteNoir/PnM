@@ -28,6 +28,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Arcs, sectors, tangents and loci in the elliptic plane.** An arc measures its share of the circle's length, and a sector its share of the area. A tangent from a point outside a circle touches it, and that tangent touches the opposite circle too. A locus that goes over the rim is cut where it comes back on the other side, not drawn across the disk.
 - **A 3D view of every Cayley–Klein plane** on its quadric: the sphere, the hyperbolic bowl, and the hyperboloids of de Sitter and anti-de Sitter. Each point is a pair of opposite points, so the time-like lines of anti-de Sitter visibly close up round the waist. You can build on it with the plane's tools.
 - **Rotations, translations and parallels** in the Cayley–Klein planes. A rotation turns by the plane's own angle: a turn, a rapidity or a Galilean shear. A translation moves along a line by an interval; it is built from two half-turns, so it works in all nine planes. At K = 0 a line has one parallel through a point. Wherever the absolute has real points, two limiting parallels run from the point to where the line meets the absolute.
 - The **conic through five points** works in every Cayley–Klein plane. The chart is a projective plane, so it is the same conic whichever cell the plane is in.

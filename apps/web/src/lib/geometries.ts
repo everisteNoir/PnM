@@ -253,8 +253,9 @@ const SPHERICAL_TOOLS = [
 const ELLIPTIC_TOOLS = [
   'ellipse', 'hyperbola', 'parabola',
   'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
-  'select', 'point', 'line', 'segment', 'segment_length', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'pole', 'polar',
+  'select', 'point', 'line', 'segment', 'segment_length', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'locus', 'pole', 'polar',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'regular_polygon_center', 'compass',
+  'arc', 'sector', 'tangent', 'tangent_at',
   'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
   'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',

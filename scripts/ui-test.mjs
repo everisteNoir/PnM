@@ -486,6 +486,41 @@ const TESTS = [
     await page.untilDraft((list) => list.length === 4, 'a point on the hemisphere');
     expect((await points()).every((p) => Math.hypot(p.x, p.y) <= 1), 'a point left the disk');
   }],
+  ['draws an arc, a sector and a tangent in the elliptic plane', async (page) => {
+    await start(page);
+    await page.press('.bend-marks button', 'positive');
+    await bent(page);
+    await page.press('button[role="switch"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'elliptic'`, 'the elliptic plane');
+    await sleep(800);
+    const palette = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    await palette('Arc (centre');
+    for (const at of [[640, 400], [700, 400], [640, 340]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,arc', 'an arc');
+    await palette('Sector (centre');
+    for (const at of [[640, 400], [640, 340], [580, 400]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list).endsWith(',sector'), 'a sector');
+    await page.key('Escape');
+    await page.key('c');
+    await page.click(640, 400);
+    await page.click(670, 400);
+    await page.untilDraft((list) => kinds(list).endsWith(',circle'), 'a circle');
+    await page.key('Escape');
+    // Two tangents from a point outside the circle: click the point, then the circle's edge.
+    await page.key('p');
+    await page.click(640, 520);
+    await page.key('Escape');
+    await page.key('j');
+    await page.click(640, 520);
+    await page.click(670, 400);
+    await page.untilDraft((list) => kinds(list).endsWith(',tangent,tangent'), 'two tangents');
+  }],
   ['bends the plane with the curvature slider', async (page) => {
     await start(page);
     await page.key('y');

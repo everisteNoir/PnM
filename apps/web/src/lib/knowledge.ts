@@ -142,7 +142,7 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'One-sided', body: 'Going once along a line brings a small figure back as its mirror image: the elliptic plane cannot be given a consistent clockwise. That is why a line does not cut it in two.' },
       { title: 'Poles and polars', body: 'Every line has one pole, the point a right angle from all of it, and every point one polar. Every perpendicular to a line passes through its pole.' },
     ],
-    missing: 'No ray, arc, sector, tangent line, translation or locus, no parallels and no dilation. A circle needs a radius under $\\pi/2$ (at $\\pi/2$ it is a line). Constraints, 3D objects and GeoGebra export are not offered.',
+    missing: 'No ray, semicircle or translation, no parallels and no dilation. An arc or sector cannot carry a point or be intersected yet. A circle needs a radius under $\\pi/2$ (at $\\pi/2$ it is a line). Constraints, 3D objects and GeoGebra export are not offered.',
     code: 'crates/pnm-core: elliptic.rs, on the sphere mathematics of sconstruct.rs.',
   },
   {

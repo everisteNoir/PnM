@@ -1828,6 +1828,13 @@ impl Construction {
                 match &object.kind {
                     ObjectKind::Locus { .. } => {
                         let at = positions.get(&subject).copied().unwrap_or(nan);
+                        // In the elliptic disk a point that goes over the rim comes in on the other side:
+                        // the curve is cut there, not drawn across the disk.
+                        if self.is_elliptic()
+                            && points.last().is_some_and(|last| last.distance(at) > 1.0)
+                        {
+                            points.push(nan);
+                        }
                         // Far out on the stereographic plane the curve runs off to the south pole: cut it there.
                         points.push(if self.is_curved() && at.length() > 1.0e4 {
                             nan
