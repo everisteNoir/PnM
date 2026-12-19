@@ -685,7 +685,7 @@ const TESTS = [
     await page.click(220, 640);
     await sleep(120);
     const [r3, , b3] = await page.evaluate(ink);
-    expect(r3 > 110 && r3 < r2, `a line let go did not turn back gradually: ${[r3, b3]}`);
+    expect(r3 > 75 && r3 < r2 - 40, `a line let go did not turn back gradually: ${[r3, b3]}`);
     await sleep(900);
     const [r4, g4, b4] = await page.evaluate(ink);
     expect(g4 > r4 + 60 && b4 > r4 + 60, `a line let go did not turn back to BLUE: ${[r4, g4, b4]}`);
