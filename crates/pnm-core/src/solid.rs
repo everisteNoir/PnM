@@ -574,7 +574,7 @@ fn measure(
 }
 
 /// A number as shown in a label: at most three decimals, none when it is whole.
-fn label_number(value: f64) -> String {
+pub(crate) fn label_number(value: f64) -> String {
     let text = format!("{value:.3}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" || text.is_empty() {
@@ -1411,14 +1411,14 @@ impl Construction {
         if !eye.is_valid() || !look.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
         }
-        if self.is_hyperbolic() {
-            return Err(GeometryError::InvalidProject(
-                "a point held on an object is not available in hyperbolic space".into(),
-            ));
-        }
-        solve(&self.solids, &self.parameter_values())
-            .get(&object)
-            .and_then(|host| attach(host, eye, look))
+        let found = if self.is_hyperbolic() {
+            self.hyperbolic_held_at(object, eye, look)
+        } else {
+            solve(&self.solids, &self.parameter_values())
+                .get(&object)
+                .and_then(|host| attach(host, eye, look))
+        };
+        found
             .filter(|at| at.is_valid())
             .ok_or_else(|| {
                 GeometryError::InvalidProject(
