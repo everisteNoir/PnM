@@ -506,11 +506,11 @@ const MANIM_ACCENT = '247,217,111';
 const accent = () => (isManim() ? MANIM_ACCENT : ACCENT);
 
 /** The grid's colour and strength: faint starlight in Space, the BLUE_D lines of Manim's NumberPlane in the Manim theme. */
-const gridInk = (): [string, number] => (isManim() ? ['41,171,202', .38] : [WHITE, .07]);
+const gridInk = (): [string, number] => (isManim() ? ['41,171,202', .32] : [WHITE, .07]);
 
 /** The lettering of the drawing: the system face, or Computer Modern (KaTeX's) in the Manim theme, a little larger. */
 function uiFont(px: number, style = ''): string {
-  const face = isManim() ? `${Math.round(px * 1.3)}px KaTeX_Main, "Latin Modern Roman", "CMU Serif", serif` : `${px}px system-ui, sans-serif`;
+  const face = isManim() ? `${Math.round(px * 1.2)}px KaTeX_Main, "Latin Modern Roman", "CMU Serif", serif` : `${px}px system-ui, sans-serif`;
   return style ? `${style} ${face}` : face;
 }
 
@@ -659,7 +659,8 @@ export function drawConstruction(
     const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
     const add = (offset: number, draw: (path: Path2D) => void) => {
       const ring = gridP >= 1 ? 1 : Math.max(0, Math.min(1, (reach - Math.abs(offset)) / band));
-      const own = Math.round(offset / spacing) % 2 ? finer : 1;
+      // Manim's NumberPlane: every other line is a faint one between the main lines.
+      const own = Math.round(offset / spacing) % 2 ? (isManim() ? .3 * Math.max(.4, finer) : finer) : 1;
       const level = Math.ceil(ring * own * GRID_LEVELS) - 1;
       if (level >= 0) draw(levels[level]);
     };
@@ -679,8 +680,8 @@ export function drawConstruction(
     const half = Math.max(width, height) * axesP;
     context.beginPath();
     // Manim's axes are plain white and as strong as any line.
-    context.strokeStyle = `rgba(${WHITE},${(isManim() ? .9 : .3) * Math.min(1, axesP * 1.6)})`;
-    context.lineWidth = isManim() ? 2 : 1.2;
+    context.strokeStyle = `rgba(${WHITE},${(isManim() ? .8 : .3) * Math.min(1, axesP * 1.6)})`;
+    context.lineWidth = isManim() ? 1.6 : 1.2;
     // At negative curvature the plane, and its axes with it, ends at the boundary; the elliptic one at its rim.
     const end = bent && (bent.rim < 0 || bent.closed) ? Math.min(half, Math.abs(bent.rim) * scale) : half;
     context.moveTo(Math.max(0, cx - end), cy);
@@ -902,8 +903,8 @@ export function drawConstruction(
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   if (extras.pins?.size) drawPins(context, construction, pointPositions, extras, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
-  // The dissolve at the edge of the screen stays however slow the machine is; the Manim stage has none.
-  if (!isManim()) fadeEdges(context, width, height);
+  // The dissolve at the edge of the screen stays however slow the machine is, in both themes.
+  fadeEdges(context, width, height);
 }
 
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
@@ -972,7 +973,7 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
       context.beginPath();
       traceCurve(context, maps, object, width, height, view, 1, null, true);
       // Manim fills its shapes far more strongly than the faint glass of Space.
-      const fill = isManim() ? (emphasised ? .45 : .35) : (emphasised ? .1 : .07);
+      const fill = isManim() ? (emphasised ? .3 : .2) : (emphasised ? .1 : .07);
       context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${fill * bloom})`;
       context.fill();
     }
@@ -984,7 +985,7 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
   const turning = isManim() && level !== undefined;
   const plain = toned(object);
   glowStroke(context, turning ? false : emphasised, turning
-    ? { ...plain, color: object.style?.color ?? mixed(rgbOf(plain), accent(), level), width: object.style?.width ?? 3 + .6 * level }
+    ? { ...plain, color: object.style?.color ?? mixed(rgbOf(plain), accent(), level), width: object.style?.width ?? 2.6 + .7 * level }
     : toned(object, emphasised));
   // Manim's Indicate: the object swells in yellow and settles back.
   if (pulse > 0 && isManim()) {
@@ -1440,7 +1441,7 @@ function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, styl
   context.lineCap = 'round';
   const rgb = inkOf(style, emphasised);
   // Manim's strokes are wider and flat: no halo (glow() is 0 there) and no softening.
-  const core = style?.width ?? (isManim() ? (emphasised ? 3.6 : 3) : (emphasised ? 2.4 : 1.7));
+  const core = style?.width ?? (isManim() ? (emphasised ? 3.3 : 2.6) : (emphasised ? 2.4 : 1.7));
   const pattern = DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(core, 1.2));
   context.setLineDash(pattern);
   // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.

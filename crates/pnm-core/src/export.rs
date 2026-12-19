@@ -8,7 +8,7 @@ use crate::geometry::GeometryFamily;
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
 
 /// Look of an export. `Print` is dark ink on white; `Universe` mirrors the on-screen black theme; `Manim` is the
-/// look of the Manim theme: a black stage, a blue NumberPlane grid and each kind of object in Manim's colours.
+/// look of the Manim theme: a slate stage, a blue NumberPlane grid and each kind of object in Manim's colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Theme {
     #[default]
@@ -482,10 +482,10 @@ fn palette(theme: Theme) -> Palette {
             ink: "#ffffff",
             text: "#d0d0d0",
         },
-        // BLUE_D at 38% over black, as the NumberPlane is drawn on screen.
+        // The slate stage of the theme, with BLUE_D at 32% over it, as the NumberPlane is drawn on screen.
         Theme::Manim => Palette {
-            background: "#000000",
-            grid: "#10414d",
+            background: "#10161e",
+            grid: "#184655",
             axis: "#e6e6e6",
             ink: "#ffffff",
             text: "#ffffff",
@@ -858,8 +858,13 @@ pub fn to_tikz(
         pair(scene.max)
     ));
     if universe {
+        let stage = if options.theme == Theme::Manim {
+            "{rgb,255:red,16;green,22;blue,30}"
+        } else {
+            "black"
+        };
         out.push_str(&format!(
-            "  \\fill[black] {} rectangle {};\n  \\color{{white}}\n",
+            "  \\fill[{stage}] {} rectangle {};\n  \\color{{white}}\n",
             pair(scene.min),
             pair(scene.max)
         ));
@@ -1561,8 +1566,8 @@ mod tests {
             ..ExportOptions::default()
         };
         let svg = to_svg(&c, &manim).unwrap();
-        // A circle turns GREEN_C on a black stage with a blue grid; a colour of its own is kept.
-        assert!(svg.contains("#83c167") && svg.contains("#000000") && svg.contains("#10414d"));
+        // A circle turns GREEN_C on a slate stage with a blue grid; a colour of its own is kept.
+        assert!(svg.contains("#83c167") && svg.contains("#10161e") && svg.contains("#184655"));
         assert!(svg.contains("#123456"));
         assert!(to_tikz(&c, &manim).unwrap().contains("41;green,171"));
         assert!(!to_svg(&c, &ExportOptions::default())
