@@ -800,6 +800,19 @@ const TESTS = [
     for (const [x, y] of [[700, 400], [640, 360], [580, 400], [640, 440], [690, 370]]) await page.click(x, y);
     await page.untilDraft((list) => kinds(list).endsWith('conic_five'), 'the conic');
   }],
+  ['builds on the quadric of anti-de Sitter in 3D', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Anti-de Sitter"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === -1`, 'anti-de Sitter');
+    await page.key('Escape');
+    await page.press('button.mode-toggle');
+    await page.until(`document.body.innerText.includes('The quadric of the plane')`, 'the quadric');
+    await sleep(1200);
+    await page.key('p');
+    await page.click(640, 300);
+    await page.untilDraft((list) => kinds(list) === 'point', 'a point on the quadric');
+  }],
   ['opens the examples of other geometries', async (page) => {
     const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Circles of a normed plane', 'normed', 8]];
     for (const [title, family, count] of open) {

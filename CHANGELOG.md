@@ -28,6 +28,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **A 3D view of every Cayley–Klein plane** on its quadric: the sphere, the hyperbolic bowl, and the hyperboloids of de Sitter and anti-de Sitter. Each point is a pair of opposite points, so the time-like lines of anti-de Sitter visibly close up round the waist. You can build on it with the plane's tools.
 - **Rotations, translations and parallels** in the Cayley–Klein planes. A rotation turns by the plane's own angle: a turn, a rapidity or a Galilean shear. A translation moves along a line by an interval; it is built from two half-turns, so it works in all nine planes. At K = 0 a line has one parallel through a point. Wherever the absolute has real points, two limiting parallels run from the point to where the line meets the absolute.
 - The **conic through five points** works in every Cayley–Klein plane. The chart is a projective plane, so it is the same conic whichever cell the plane is in.
 - The **area** of a polygon is measured in every Cayley–Klein plane, not only at K = 0. It is the integral of the chart's area element, so in the hyperbolic and elliptic cells it agrees with the angle defect and the spherical excess.

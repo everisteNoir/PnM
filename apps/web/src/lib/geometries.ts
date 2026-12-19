@@ -173,10 +173,10 @@ export const TRAITS: Record<GeometryId, Traits> = {
     inSpace: 'The hemisphere · its rim is glued to itself, opposite points are one · drag to orbit · pick a tool to build on it, or drag a point',
   },
   cayley_klein: {
-    curved: () => true, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
+    curved: () => true, grid: 'square', axes: true, globe: false, sheet: true, edge: () => null, step: null,
     welcome: 'A Cayley–Klein plane — drawn in its projective chart, so every line is straight; the two sliders choose how distances curve and what an angle is',
     framed: () => '',
-    inSpace: '',
+    inSpace: 'The quadric of the plane · each point of the chart is a pair of opposite points here, so every line is a closed curve, the time-like lines of anti-de Sitter too · drag to orbit · pick a tool to build on it, or drag a point',
   },
   minkowski: {
     curved: () => false, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,

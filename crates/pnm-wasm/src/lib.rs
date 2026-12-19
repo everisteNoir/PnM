@@ -1088,6 +1088,12 @@ impl PnmEngine {
             space.items = self.construction.glued_surface_items();
             return serde_json::to_string(&space).map_err(js_error);
         }
+        if self.construction.is_ck() {
+            // A Cayley–Klein plane on its quadric, each point of it a pair of opposite points.
+            let mut space = pnm_core::space::Space::default();
+            space.items = self.construction.ck_surface_items();
+            return serde_json::to_string(&space).map_err(js_error);
+        }
         let mut space = self.construction.space.clone();
         let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
         space.items.extend(self.construction.solid_items(reach));
@@ -1150,6 +1156,14 @@ impl PnmEngine {
                 .glued_under(origin, direction)
                 .map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_ck()) {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            return self
+                .construction
+                .ck_under(origin, direction)
+                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
         let ([ox, oy, oz, dx, dy, dz], Some(lift)) = (ray, self.lift()) else {
             return Vec::new();
         };
@@ -1180,6 +1194,9 @@ impl PnmEngine {
     pub fn space_item_count(&self) -> usize {
         if let Some(lift) = self.lift() {
             return self.construction.hyperbolic_surface_items(lift).len();
+        }
+        if self.construction.is_ck() {
+            return self.construction.ck_surface_items().len();
         }
         self.construction.space.items.len()
             + self.construction.solid_items(1.0e5).len()

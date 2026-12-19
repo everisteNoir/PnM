@@ -96,7 +96,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Euclidean, hyperbolic, spherical and elliptic geometry as one plane, with a curvature slider from −1 to +1 and, at 0, the choice of metric and shape (2026-12-17).
 - [x] The nine Cayley–Klein planes, with a 3×3 Geometry table, a Time slider and the absolute: Galilean, co-Euclidean, co-Minkowski, de Sitter and anti-de Sitter join the planes already there (2026-12-18).
 - [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon, disk or polygon (2026-12-19).
-- [ ] Cayley–Klein, still open: the closed time-like lines of de Sitter and anti-de Sitter (quotients by ±) and their 3D hyperboloid; a conformal disk model for K ≠ 0; points at infinity; arcs and sectors.
+- [ ] Cayley–Klein, still open: a conformal disk model for K ≠ 0; points at infinity; arcs and sectors.
 - [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17).
 - [x] Torus, Möbius strip and Klein bottle: their rectangle on the canvas, 3D for the first two, and switching between them and the plane with the construction kept (2026-12-17).
 - [ ] Still open in those three: constraints, loci, arcs and tangent lines; curvature that varies from place to place.
