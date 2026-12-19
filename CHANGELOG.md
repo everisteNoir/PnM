@@ -6,8 +6,10 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Making a circle in the **Galilean and co-Euclidean planes** no longer slows the app to a few frames a second. Its dashed guide (two lines of simultaneous events) reached ten thousand units past the screen, and a dashed stroke costs its whole length; the guide, and the dashed absolute of a Cayley–Klein plane, are now cut to the view first (about 180 ms a frame before, one frame of 16.7 ms now).
 - A curve that is deleted or undone in the **hyperbolic, spherical, elliptic or Cayley–Klein** planes now fades out as it does in the flat plane, instead of vanishing at once. The fading copy used to be drawn from the engine's shapes, which no longer held the deleted object; it now keeps the shapes the engine last gave every curve, arc, conic and angle.
 - A **Galilean circle** (two lines of simultaneous events) is no longer drawn with a third, slanting line joining its two lines, and the lines of a Cayley–Klein plane no longer end short of the screen after the view has been moved far.
+- The **Cancel** button of a construction under way stands above the panel at the bottom instead of over the marks of its K slider, and slides along when the panel grows or shrinks.
 - On a narrow screen the **Geometry table** no longer runs off the left edge: it is centred on the panel rather than on its button.
 - **Circles of the Cayley–Klein planes** are sampled for the size they are drawn at, so they cost far less to compute, send and draw: where Time is below zero a circle is a hyperbola, and it now takes about 40 points instead of 800.
 - Every object a step creates now draws itself in (or pulses, for a point), not only the one the tool selects: the second light line of a light cone, the other tangent, the sides and diagonal points of a complete quadrangle, and objects that come back on undo.

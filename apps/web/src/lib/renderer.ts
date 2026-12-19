@@ -77,6 +77,10 @@ export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float
 }
 /** The runs cut to what a `width` × `height` canvas shows, with `margin` pixels to spare. A run that reaches far past the
  * screen (a line of a chart, thousands of units long) would make its glow and its draw-in cover all of that length. */
+/** One polyline cut to the view, as {@link clipRunsToView} cuts each curve. */
+function clipToView(run: ArrayLike<number>, view: CanvasView, width: number, height: number): Float64Array {
+  return clipRunsToView(new Map([[0, run instanceof Float64Array ? run : Float64Array.from(run)]]), view, width, height).get(0) ?? new Float64Array();
+}
 export function clipRunsToView(runs: Map<number, Float64Array>, view: CanvasView, width: number, height: number, margin = 80): Map<number, Float64Array> {
   const scale = WORLD_SCALE * view.zoom;
   const left = (-width / 2 - margin - view.x) / scale, right = (width / 2 + margin - view.x) / scale;
@@ -734,10 +738,12 @@ export function drawConstruction(
 
   if (absolute && absolute.length >= 4) {
     // The absolute of a Cayley–Klein plane: thin, and broken where the engine puts a NaN between its pieces.
+    // Cut to the view first: its lines reach far past the screen, and a dashed stroke costs its whole length.
+    const shown = clipToView(absolute, view, width, height);
     context.beginPath();
     let pen = false;
-    for (let i = 0; i + 1 < absolute.length; i += 2) {
-      const x = absolute[i], y = absolute[i + 1];
+    for (let i = 0; i + 1 < shown.length; i += 2) {
+      const x = shown[i], y = shown[i + 1];
       if (!Number.isFinite(x) || !Number.isFinite(y)) { pen = false; continue; }
       const px = cx + x * scale, py = cy - y * scale;
       if (pen) context.lineTo(px, py); else context.moveTo(px, py);
@@ -1613,7 +1619,8 @@ function traceCurve(
 
 function drawPreview(context: CanvasRenderingContext2D, preview: Preview, width: number, height: number, view: CanvasView): void {
   if (preview.geodesic) {
-    const run = preview.geodesic;
+    // Cut to the view: a guide can reach far past the screen, and a dashed stroke costs its whole length.
+    const run = clipToView(preview.geodesic, view, width, height);
     if (run.length < 4) return;
     context.save();
     context.setLineDash([6, 6]);

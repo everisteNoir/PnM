@@ -211,6 +211,8 @@
 
   /** The names under the K slider: in a Cayley–Klein plane, those of the three cells of the row it is in. */
   $: kMarks = family === 'cayley_klein' ? CK_CELLS.filter((cell) => cell.k2 === Math.sign(documentT)).map((cell) => cell.name) : ['hyperbolic', 'flat', 'positive'];
+  /** Whether the panel at the bottom is on screen. */
+  $: bendShown = (bendable || proj) && !landing && mode === '2d' && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: groups = TOOL_GROUPS
@@ -1176,6 +1178,8 @@
   // --- The Cayley–Klein table, the time slider and the folded panel ---
   /** Whether the curvature panel is open or folded into its pill; remembered between visits. */
   let bendOpen = true;
+  /** The height of the panel at the bottom, which the Cancel chip of a construction stands above. */
+  let bendHeight = 0;
   /** The panel opened by itself to show what stands in the way, and folds again once that is settled. */
   let bendAutoOpened = false;
   let geometryButton: HTMLButtonElement | null = null;
@@ -3887,8 +3891,8 @@
   </main>
 
 
-  {#if (bendable || proj) && !landing && mode === '2d' && bendOpen}
-    <div id="bend-panel" class="glass bend-panel" class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
+  {#if bendShown}
+    <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
       {#if blocked}
         <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
           <p>No meaning there: {blocked.names}</p>
@@ -4225,7 +4229,7 @@
   {/if}
 
   {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
-    <div class="finish-chip glass" transition:glide={{ y: 0, duration: 200 }}>
+    <div class="finish-chip glass" style:bottom={bendShown ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} transition:glide={{ y: 0, duration: 200 }}>
       {#if tool === 'polygon' && picked.length >= 3}<button onclick={finishMulti}>Done</button>{/if}
       <button onclick={cancelPicks}>Cancel</button>
     </div>

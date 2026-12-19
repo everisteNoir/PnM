@@ -376,7 +376,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 html, body { overscroll-behavior: none; }
 /* No double-tap zoom anywhere (the canvases handle their own pinch and zoom); taps still react at once. */
 html, body { touch-action: manipulation; }
-.finish-chip { position: absolute; left: 50%; translate: -50% 0; bottom: 84px; z-index: 9; display: flex; gap: 6px; padding: 5px; border-radius: 999px; }
+.finish-chip { position: absolute; left: 50%; translate: -50% 0; bottom: 84px; transition: bottom .32s var(--ease); z-index: 9; display: flex; gap: 6px; padding: 5px; border-radius: 999px; }
 .finish-chip button { min-height: 40px; padding: 0 18px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .08); font: inherit; font-size: 13px; }
 .finish-chip button:first-child:not(:last-child) { color: #000; background: #fff; }
 .zoom-pill button.on { background: rgba(255, 255, 255, .12); }
@@ -565,7 +565,7 @@ button:focus-visible { outline-color: var(--accent); }
 .curv-menu button.current em { opacity: 1; }
 .curv-menu hr { margin: 6px 8px; border: 0; border-top: 1px solid var(--line); }
 /* The curvature slider of the curved plane, at the foot of the screen between the two corners. */
-.bend-panel { position: absolute; bottom: 20px; left: 50%; translate: -50% 0; z-index: 5; width: min(340px, calc(100vw - 32px)); padding: 8px 14px 6px; border-radius: 16px; display: flex; flex-direction: column; gap: 4px; }
+.bend-panel { position: absolute; bottom: var(--bend-bottom); left: 50%; translate: -50% 0; z-index: 5; width: min(340px, calc(100vw - 32px)); padding: 8px 14px 6px; border-radius: 16px; display: flex; flex-direction: column; gap: 4px; }
 .bend-panel strong { align-self: center; font: 600 13px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; }
 .bend-panel input { width: 100%; }
 .bend-head { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 20px; }
@@ -635,8 +635,10 @@ button:focus-visible { outline-color: var(--accent); }
 }
 /* On a narrow screen the corners take the whole bottom edge. */
 /* Where the view controls reach under it, the panel stands above them. */
-@media (max-width: 1080px) { .bend-panel { bottom: 72px; } }
-@media (max-width: 760px) { .bend-panel { bottom: 122px; } .ck-menu.menu { width: min(360px, calc(100vw - 24px)); grid-template-columns: 1fr; } .ck-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
+/* Where the panel stands; the Cancel chip of a construction stands above it. */
+:root { --bend-bottom: 20px; }
+@media (max-width: 1080px) { :root { --bend-bottom: 72px; } }
+@media (max-width: 760px) { :root { --bend-bottom: 122px; } .ck-menu.menu { width: min(360px, calc(100vw - 24px)); grid-template-columns: 1fr; } .ck-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
 @media (max-width: 760px) {
   .curv-toggle { width: 44px; padding: 0; justify-content: center; }
   .curv-toggle span { display: none; }
