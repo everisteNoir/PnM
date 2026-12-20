@@ -1678,6 +1678,7 @@
   /** What is said on arriving at a surface. */
   function surfaceStatus(): string {
     if (surface === 'ball') return 'Hyperbolic space in the Poincaré ball · straight lines bow towards its centre · the flat disk is your 2D construction · drag to orbit';
+    if (surface === 'disk') return 'The Ball model · the plane as a flat disk: lifted onto the hemisphere and seen from above its lines are the Klein chords, seen from the south pole the Poincaré arcs · choose Hemisphere to see it rise · build and move points on it · drag to orbit';
     const hidden = engine?.surface_hidden_points() ?? 0;
     const about = surface === 'hyperboloid' ? 'The hyperboloid · the plane as a sheet of space-time, lines cut by planes through the point below'
       : surface === 'pseudosphere' ? 'The pseudosphere · a strip of the plane rolled into a horn, lines wind round it'
@@ -1710,7 +1711,9 @@
     const started = performance.now();
     // Between the pseudosphere and a surface other than the hemisphere the plane goes by way of it.
     const long = (from === 'pseudosphere' && next !== 'hemisphere') || (next === 'pseudosphere' && from !== 'hemisphere');
-    const duration = long ? 1800 : 1200;
+    // The disk of the Ball model and the space lie flat in the same place: nothing moves between them but a fade.
+    const flat = (from === 'ball' && next === 'disk') || (from === 'disk' && next === 'ball');
+    const duration = flat ? 1 : long ? 1800 : 1200;
     const step = (now: number): void => {
       if (!rising || !engine) return;
       const t = Math.min(1, Math.max(0, (now - started) / duration));
@@ -4272,6 +4275,7 @@
           <div class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
             <p class="menu-keys curv-title">Model</p>
             {#each SURFACES as info (info.id)}
+              {#if info.id === 'ball'}<p class="menu-keys curv-title">Space</p>{/if}
               <button role="menuitemradio" aria-checked={info.id === surface} class:current={info.id === surface} onclick={() => switchSurface(info.id)}>
                 <span>{info.name}<small>{info.note}</small></span>
               </button>

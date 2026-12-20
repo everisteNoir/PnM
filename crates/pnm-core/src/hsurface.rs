@@ -86,6 +86,9 @@ pub struct Lift {
     /// The surface arrived at.
     to: Surface,
     settled: bool,
+    /// Set when hyperbolic space is no end of the way: the flat disk is then the Ball model (the Klein and
+    /// Poincaré disks, joined by the hemisphere), shown without the ball's sphere or the objects of space.
+    bare: bool,
 }
 
 /// The stretch of the route from `from` to `to`, `share` of it done, when the two are neighbours.
@@ -156,7 +159,13 @@ impl Lift {
             u,
             to,
             settled,
+            bare: false,
         }
+    }
+
+    /// The same way, with hyperbolic space at neither end of it, or at one (see `bare`).
+    pub fn without_space(self, bare: bool) -> Self {
+        Self { bare, ..self }
     }
 
     /// The scale the outlines of the plane are made for before they are lifted. Near its cap the hyperboloid
@@ -344,6 +353,15 @@ impl Lift {
         }
         let o = Vec3::new(origin.x, origin.y, origin.z + self.to.middle());
         let d = direction;
+        if self.to == Surface::Disk {
+            // The flat disk of the Ball model, in the plane z = 0: its points are those of the Poincaré disk.
+            if d.z.abs() <= RELATIVE_TOLERANCE * d.length() {
+                return None;
+            }
+            let t = -o.z / d.z;
+            let at = o.add(d.scale(t));
+            return (t > 0.0 && at.x * at.x + at.y * at.y <= 1.0).then(|| Vec2::new(at.x, at.y));
+        }
         // The quadric `z² ∓ (x² + y²)`, with the sign of the surface; the sphere is `x² + y² + z² = 1`.
         let sign = match self.to {
             Surface::Hemisphere => 1.0,
@@ -603,6 +621,34 @@ struct Scenery {
 impl Lift {
     fn scenery(self) -> Scenery {
         let u = self.u;
+        if self.bare {
+            // The disk, the dome it rises into and the hyperboloid it closes from carry their own grid and rim.
+            let w = if self.way == Way::Close && u >= CLOSING {
+                (u - CLOSING) / (1.0 - CLOSING)
+            } else {
+                0.0
+            };
+            match self.way {
+                Way::Dome => {
+                    return Scenery {
+                        carried_up: 1.0,
+                        edge: 0.8,
+                        words: 1.0,
+                        ..Scenery::default()
+                    };
+                }
+                Way::Close if u >= CLOSING => {
+                    return Scenery {
+                        graticule: 1.0 - w,
+                        carried_low: w,
+                        edge: 0.8,
+                        words: 1.0,
+                        ..Scenery::default()
+                    };
+                }
+                _ => {}
+            }
+        }
         let shown = Scenery {
             words: 1.0,
             ..Scenery::default()
@@ -714,6 +760,12 @@ impl Lift {
         let u = self.u;
         // How solid each part is: the halves of the ball's sphere, the plane lifted, and the strip of the horn.
         let (up, low, sheet, horn) = match self.way {
+            // The Ball model: the disk itself, rising into the hemisphere.
+            Way::Dome if self.bare => (0.0, 0.0, SHEET_SKIN, 0.0),
+            Way::Close if self.bare && u >= CLOSING => {
+                let w = (u - CLOSING) / (1.0 - CLOSING);
+                (0.0, 0.0, BOWL_SKIN + (SHEET_SKIN - BOWL_SKIN) * w, 0.0)
+            }
             Way::Dome => (
                 BALL_SKIN + (SHEET_SKIN - BALL_SKIN) * u,
                 BALL_SKIN * (1.0 - u / 0.7).max(0.0),
@@ -1084,6 +1136,26 @@ mod tests {
         let bowl = skin(Surface::Hyperboloid);
         assert!(faces(&bowl).len() > 100 && bowl.iter().all(|item| item.opacity < 0.7));
         assert!(faces(&skin(Surface::Pseudosphere)).len() > 100);
+        // The Ball model: the flat disk itself, solid, with no sphere about it.
+        let disk = faces(
+            &Lift::between(Surface::Disk, Surface::Disk, 1.0)
+                .without_space(true)
+                .skin(),
+        );
+        assert!(disk.len() > 100);
+        assert!(disk
+            .iter()
+            .flatten()
+            .all(|v| v.z.abs() < 1e-12 && v.length() <= 1.0 + 1e-9));
+        // A ray from above meets the disk of the Ball model where it points.
+        let flat = Lift::between(Surface::Disk, Surface::Disk, 1.0).without_space(true);
+        let hit = flat
+            .under(Vec3::new(0.3, -0.2, 5.0), Vec3::new(0.0, 0.0, -1.0), None)
+            .unwrap();
+        assert!((hit.x - 0.3).abs() < 1e-12 && (hit.y + 0.2).abs() < 1e-12);
+        assert!(flat
+            .under(Vec3::new(1.5, 0.0, 5.0), Vec3::new(0.0, 0.0, -1.0), None)
+            .is_none());
         let ball = ball_skin();
         assert!(ball.iter().all(|item| item.opacity < 0.5));
         for ring in faces(&ball) {
@@ -1255,6 +1327,32 @@ mod tests {
         );
         // Below the horocycle there is no horn.
         assert!(horn.point(unsheet(0.0, 0.5)).is_none());
+    }
+
+    #[test]
+    fn the_ball_model_is_the_disk_without_the_sphere_or_space() {
+        let mut c = Construction::new_hyperbolic();
+        let a = c.add_point(Vec2::new(0.1, 0.2)).unwrap();
+        let b = c.add_point(Vec2::new(0.6, -0.1)).unwrap();
+        c.add_line(a, b).unwrap();
+        let disk = Lift::between(Surface::Disk, Surface::Disk, 1.0).without_space(true);
+        let items = c.hyperbolic_surface_items(disk);
+        // The rim is there, and everything lies in the plane of the disk: no sphere stands about it.
+        assert!(items
+            .iter()
+            .any(|item| item.label.as_deref() == Some("boundary")));
+        let flat = |p: &Vec3| p.z.abs() < 1e-9;
+        for item in &items {
+            assert!(item.id.is_none_or(|id| id < FADING_SOLIDS));
+            match &item.kind {
+                ItemKind::Polyline { runs } => assert!(runs.iter().flatten().all(flat)),
+                ItemKind::Polygon { ring } => assert!(ring.iter().all(flat)),
+                ItemKind::Point { position } | ItemKind::Label { position } => {
+                    assert!(flat(position))
+                }
+                _ => {}
+            }
+        }
     }
 
     #[test]

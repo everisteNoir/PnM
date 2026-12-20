@@ -1143,17 +1143,19 @@ impl PnmEngine {
     }
 
     /// Shows the 3D view of a hyperbolic document `fraction` of the way from the surface `from` to `to`
-    /// (`"ball"`, `"hemisphere"`, `"hyperboloid"` or `"pseudosphere"`); arriving at the ball shows the space again.
+    /// (`"ball"`, `"disk"`, `"hemisphere"`, `"hyperboloid"` or `"pseudosphere"`); arriving at the ball shows the space again.
     pub fn set_surface(&mut self, from: &str, to: &str, fraction: f64) -> Result<(), JsValue> {
         let named = |name: &str| match name {
-            "ball" => Ok(pnm_core::Surface::Disk),
+            "ball" | "disk" => Ok(pnm_core::Surface::Disk),
             "hemisphere" => Ok(pnm_core::Surface::Hemisphere),
             "hyperboloid" => Ok(pnm_core::Surface::Hyperboloid),
             "pseudosphere" => Ok(pnm_core::Surface::Pseudosphere),
             other => Err(JsValue::from_str(&format!("{other} is not a surface"))),
         };
-        let lift = pnm_core::Lift::between(named(from)?, named(to)?, fraction);
-        self.surface = (!lift.is_flat()).then_some(lift);
+        // `ball` is hyperbolic space in the Poincaré ball; `disk` the Ball model, the flat disk built on like a surface.
+        let bare = from != "ball" && to != "ball";
+        let lift = pnm_core::Lift::between(named(from)?, named(to)?, fraction).without_space(bare);
+        self.surface = (!lift.is_flat() || to == "disk").then_some(lift);
         Ok(())
     }
 
