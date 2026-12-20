@@ -674,10 +674,12 @@ const TESTS = [
     await sleep(700);
     const [r2, g2, b2] = await page.evaluate(ink);
     expect(r2 > b2 + 60, `a picked line in Manim is not yellow: ${[r2, g2, b2]}`);
+    // The colour is read on every frame of the turn back (about half a second), so a slow machine cannot miss it.
+    const watch = page.evaluate(`new Promise((done) => { const seen = []; const t0 = performance.now(); const step = () => { seen.push(${ink}[0]); if (performance.now() - t0 < 900) requestAnimationFrame(step); else done(seen); }; requestAnimationFrame(step); })`);
     await page.click(220, 640);
-    await sleep(50); // early in the turn back, which takes about half a second
-    const [r3, , b3] = await page.evaluate(ink);
-    expect(r3 > 75 && r3 < r2 - 40, `a line let go did not turn back gradually: ${[r3, b3]}`);
+    const reds = await watch;
+    const settled = reds[reds.length - 1];
+    expect(reds.some((r) => r > settled + 20 && r < r2 - 20), `a line let go did not turn back gradually: ${reds.join(',')}`);
     await sleep(900);
     const [r4, g4, b4] = await page.evaluate(ink);
     expect(g4 > r4 + 60 && b4 > r4 + 60, `a line let go did not turn back to BLUE: ${[r4, g4, b4]}`);
