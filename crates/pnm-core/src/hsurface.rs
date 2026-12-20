@@ -705,7 +705,7 @@ const BALL_SKIN: f64 = 0.45;
 const SHEET_SKIN: f64 = 0.9;
 /// How solid the skin of the hyperboloid is: a bowl that is looked into, so what is on it shows through, as in the
 /// videos the Manim stage follows.
-const BOWL_SKIN: f64 = 0.48;
+const BOWL_SKIN: f64 = 0.6;
 
 impl Lift {
     /// The skin of what is shown, for a theme that shades surfaces (the Manim stage): small faces over the
@@ -1082,7 +1082,7 @@ mod tests {
         // The hyperboloid and the pseudosphere have skins of their own, the hyperboloid's seen through, and the ball
         // a faint sphere.
         let bowl = skin(Surface::Hyperboloid);
-        assert!(faces(&bowl).len() > 100 && bowl.iter().all(|item| item.opacity < 0.5));
+        assert!(faces(&bowl).len() > 100 && bowl.iter().all(|item| item.opacity < 0.7));
         assert!(faces(&skin(Surface::Pseudosphere)).len() > 100);
         let ball = ball_skin();
         assert!(ball.iter().all(|item| item.opacity < 0.5));

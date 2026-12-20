@@ -35,6 +35,9 @@ export interface GlobeHit { x: number; y: number; point: number | null; curve: n
 interface Screen { x: number; y: number; depth: number; }
 interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
 
+/** A skin less solid than this is glass: seen through, it hides only its own grid, and it is lit like glass. */
+const GLASS = 0.7;
+
 /** Newell's normal of a face in space: its direction is the side the corners go round counterclockwise. */
 function newell(ring: Vec3[]): Vec3 {
   let x = 0, y = 0, z = 0;
@@ -638,7 +641,7 @@ export class Viewer3D {
   }
 
   /** How strongly the side `side` of a surface with normal `n` is lit from the upper left of the screen, 0 to 1. */
-  private lit(n: Vec3, side: number): number {
+  private lit(n: Vec3, side: number, glass = false): number {
     const c = this.pc;
     const nx = n.x, ny = n.y, nz = n.z;
     const right = nx * c.cy + ny * c.sy;
@@ -646,7 +649,11 @@ export class Viewer3D {
     const toward = -(y1 * c.cp - nz * c.sp);
     const up = y1 * c.sp + nz * c.cp;
     const len = Math.hypot(right, up, toward) || 1;
-    return Math.max(0, (-.45 * right + .65 * up + .61 * toward) * side / len);
+    const diffuse = Math.max(0, (-.45 * right + .65 * up + .61 * toward) * side / len);
+    if (!glass) return diffuse;
+    // Glass is pale and brightest where it turns away from the eye, so its outline and folds show, as in the videos.
+    const edge = 1 - Math.abs(toward) / len;
+    return Math.min(1, .3 + .4 * diffuse + .7 * edge * edge);
   }
 
   /** The normals of a skin at its corners, each the sum of the normals of the faces that meet there, so it can be
@@ -945,7 +952,7 @@ export class Viewer3D {
         // A skin is shaded smoothly: each corner lit by the surface's normal there, on the side the face shows.
         const normals = skin ? this.skinNormals.get(item) : undefined;
         const side = normals ? this.facing(newell(k.data.ring)) : 0;
-        const shades = normals && ok.length === normals.length ? normals.map((n) => this.lit(n, side)) : undefined;
+        const shades = normals && ok.length === normals.length ? normals.map((n) => this.lit(n, side, item.opacity < GLASS)) : undefined;
         // How much of a surface that fades out toward its top is there at each corner, so it fades smoothly too.
         const fades = shades ? k.data.ring.map((p) => this.seen(p.z)) : undefined;
         list.push({ kind: 'polygon', dim, shades, fades, pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: grey ? this.shade(k.data.ring) : item.color, opacity: opacity * (sw ? 1 : t), bare: grey || undefined, unseen: ball ? true : undefined, skin: skin || undefined });
@@ -1039,7 +1046,7 @@ export class Viewer3D {
       // by up to about half the face's own depth, and is not hidden by it.
       // A see-through skin (the hyperboloid, the ball's sphere) hides only its own grid behind it, so it reads as one
       // sheet of glass; the figure shows through it.
-      faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < .5 });
+      faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
     }
     // Too much to compare is left unoccluded. A surface's skin is many small faces spread over the screen, which the
     // grid below keeps cheap, so it is judged by the faces over each cell instead of by all of them.
