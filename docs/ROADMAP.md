@@ -94,7 +94,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Elliptic geometry, the sphere with antipodes identified: disk, gnomonic view and hemisphere (2026-12-17).
 - [x] Constraints on the sphere and in the elliptic plane (fix, distance, perpendicular, equal length, on an ellipse, hyperbola or parabola) (2026-12-18).
 - [x] Elliptic arcs and sectors, tangents (from a point and at a point) and loci (2026-12-19).
-- [ ] Elliptic, still open: points on arcs and intersections with them.
+- [x] Elliptic: points on arcs and sectors, and intersections with them, kept to the part of the circle the arc runs over (2026-12-20).
 - [x] Euclidean, hyperbolic, spherical and elliptic geometry as one plane, with a curvature slider from −1 to +1 and, at 0, the choice of metric and shape (2026-12-17).
 - [x] The nine Cayley–Klein planes, with a 3×3 Geometry table, a Time slider and the absolute: Galilean, co-Euclidean, co-Minkowski, de Sitter and anti-de Sitter join the planes already there (2026-12-18).
 - [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon, disk or polygon (2026-12-19).
@@ -125,6 +125,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Upper half-plane, and the gnomonic view of the sphere (2026-12-17).
 - [x] Hyperboloid and hemisphere of the hyperbolic plane in 3D, built and dragged on directly (2026-12-17).
 - [x] Pseudosphere, a list to choose the 3D model, and continuous changes between all four (2026-12-17).
+- [x] The Ball model: the flat disk in 3D with the 2D tools, rising into the hemisphere; hyperbolic 3D space listed apart (2026-12-20).
 - [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).
 - [x] Angle of parallelism, horocycles and hypercycles (2026-12-16).
 - [x] Ellipse, hyperbola and parabola as hyperbolic loci; constraints (fix, distance, perpendicular, equal length, on a locus); first 3D objects in the Poincaré ball (point, midpoint, segment, line, ray, plane, polygon, sphere) (2026-12-16).

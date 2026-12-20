@@ -2585,10 +2585,16 @@ impl Construction {
             return self.push_intersection(first, second, index);
         }
         if self.is_elliptic() {
-            // Two lines meet once, a line and a circle twice, two circles up to four times.
+            // Two lines meet once, a line and a circle twice, two circles up to four times; an arc counts
+            // as its circle.
             let circles = [first, second]
                 .iter()
-                .filter(|id| self.get(**id).is_some_and(|o| o.kind.is_circle()))
+                .filter(|id| {
+                    self.get(**id).is_some_and(|o| {
+                        o.kind.is_circle()
+                            || matches!(o.kind, ObjectKind::Arc { .. } | ObjectKind::Sector { .. })
+                    })
+                })
                 .count();
             if index >= [1, 2, 4][circles] {
                 return Err(GeometryError::InvalidIntersectionIndex);

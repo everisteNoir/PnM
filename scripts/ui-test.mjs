@@ -619,6 +619,11 @@ const TESTS = [
     for (const at of [[640, 400], [640, 340], [580, 400]]) await page.click(...at);
     await page.untilDraft((list) => kinds(list).endsWith(',sector'), 'a sector');
     await page.key('Escape');
+    // A point put on the arc, halfway along its quarter, slides along it.
+    await page.key('p');
+    await page.click(682, 358);
+    await page.untilDraft((list) => kinds(list).endsWith(',sector,point_on'), 'a point on the arc');
+    await page.key('Escape');
     await page.key('c');
     await page.click(640, 400);
     await page.click(670, 400);
