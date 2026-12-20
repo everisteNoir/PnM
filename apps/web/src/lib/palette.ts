@@ -21,23 +21,24 @@ type Tone = keyof typeof TONES;
 
 /** The same roles in the Manim theme, in the colours of the Anphia channel's Manim videos: brick-red circles, jade
  *  lines and polygons, amber points and cream lettering. */
-export const MANIM_TONES: Record<Tone | 'line' | 'point', string> = {
+export const MANIM_TONES: Record<Tone | 'line' | 'point' | 'vector', string> = {
   fixed: '#e0603f', // vermilion: a pinned point
   glider: '#f0a64a', // light amber
   derived: '#f2c35e', // gold
-  built: '#7fd1b0', // pale jade
-  circle: '#c94a2e', // brick red
-  conic: '#c98fb0', // mauve
-  polygon: '#33b88c', // jade
-  curve: '#d9a441', // mustard
+  built: '#6fc6a4', // pale jade
+  circle: '#d24b2e', // brick red, a touch brighter on the darker stage
+  conic: '#c48ac4', // orchid
+  polygon: '#2fb88a', // jade
+  curve: '#d8b04a', // mustard
   trace: '#a9a3e0', // lavender
-  line: '#33b88c', // jade
+  line: '#2fb88a', // jade
   point: '#e8932c', // amber
+  vector: '#a9a3e0', // lavender, like the arrows of the videos
 };
 /** The Manim theme's ink (names, axes, marks) and its highlight, as "r,g,b". */
 export const MANIM_INK = '233,220,195';
-export const MANIM_GOLD = '245,200,90';
-const MANIM_LINES = ['line', 'segment', 'ray', 'vector', 'line3d', 'segment3d'];
+export const MANIM_GOLD = '227,145,47';
+const MANIM_LINES = ['line', 'segment', 'ray', 'line3d', 'segment3d'];
 
 /** Object kinds of the plane and of space. Kinds that are not listed (free points, lines, segments, rays, vectors) stay white. */
 const KINDS: Record<Tone, string[]> = {
@@ -57,6 +58,7 @@ const MANIM_BY_KIND = new Map<string, string>([
   ...Object.entries(KINDS).flatMap(([tone, kinds]) => kinds.map((kind) => [kind, MANIM_TONES[tone as Tone]] as const)),
   ...MANIM_LINES.map((kind) => [kind, MANIM_TONES.line] as const),
   ['point', MANIM_TONES.point],
+  ['vector', MANIM_TONES.vector],
 ]);
 
 export const toneOfKind = (kind: string): string | undefined => (isManim() ? MANIM_BY_KIND : BY_KIND).get(kind);

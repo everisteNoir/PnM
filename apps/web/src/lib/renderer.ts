@@ -1,4 +1,4 @@
-import { fixedPoints, MANIM_GOLD, MANIM_INK, TONES, toneOf } from './palette';
+import { fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
 import { glow } from './quality';
@@ -540,6 +540,7 @@ function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radi
 const WHITE = '255,255,255';
 /** The ink of lines, points, names and axes: white in Space, parchment cream in the Manim theme. */
 const inkRgb = () => (isManim() ? MANIM_INK : WHITE);
+const MANIM_JADE = rgbOf({ color: MANIM_TONES.line });
 
 export function drawConstruction(
   canvas: HTMLCanvasElement,
@@ -973,7 +974,8 @@ function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: Ge
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, 1, null, true);
   // Manim fills its shapes far more strongly than the faint glass of Space.
-  const fill = isManim() ? (emphasised ? .55 : .45) : (emphasised ? .1 : .07);
+  // The Manim stage fills its shapes almost solid, in a darker shade of their colour.
+  const fill = isManim() ? (emphasised ? .62 : .52) : (emphasised ? .1 : .07);
   context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${fill * bloom})`;
   context.fill();
   context.restore();
@@ -991,7 +993,7 @@ function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: G
   const turning = isManim() && level !== undefined;
   const plain = toned(object);
   glowStroke(context, turning ? false : emphasised, turning
-    ? { ...plain, color: object.style?.color ?? mixed(rgbOf(plain), accent(), level), width: object.style?.width ?? 2.6 + .7 * level }
+    ? { ...plain, color: object.style?.color ?? mixed(rgbOf(plain), accent(), level), width: object.style?.width ?? 3 + .6 * level }
     : toned(object, emphasised));
   // Manim's Indicate: the object swells in yellow and settles back.
   if (pulse > 0 && isManim()) {
@@ -1087,8 +1089,34 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     } else continue;
     sweep = ((sweep % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     const v = screenPoint(vertex, width, height, view);
-    const radius = 26;
+    const manim = isManim();
+    // The Manim stage marks an angle as a filled jade wedge with a thin edge of the stage's colour, its name inside.
+    const radius = manim ? 36 : 26;
     context.save();
+    if (manim) {
+      context.beginPath();
+      context.moveTo(v.x, v.y);
+      context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
+      context.closePath();
+      const own = object.style?.color ? rgbOf(object.style) : MANIM_JADE;
+      context.fillStyle = `rgba(${lit(object.id) ? accent() : own},.85)`;
+      context.fill();
+      context.strokeStyle = 'rgba(17,17,17,.9)';
+      context.lineWidth = 1.5;
+      context.stroke();
+      if (object.kind.type !== 'measure') {
+        const mid = first + sweep / 2;
+        const text = object.label ?? `${((size ?? sweep) * 180 / Math.PI).toFixed(0)}°`;
+        context.fillStyle = 'rgb(17,17,17)';
+        context.textBaseline = 'middle';
+        const px = object.label ? 17 : 12;
+        context.font = `${px}px KaTeX_Main, serif`;
+        const w = context.measureText(text).width;
+        drawTexName(context, text, v.x + radius * .62 * Math.cos(mid) - w / 2, v.y - radius * .62 * Math.sin(mid), px);
+      }
+      context.restore();
+      continue;
+    }
     context.beginPath();
     context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
     context.strokeStyle = `rgba(${inkOf(toned(object, lit(object.id)), lit(object.id))},${lit(object.id) ? 1 : .85})`;
@@ -1448,7 +1476,7 @@ function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, styl
   context.lineCap = 'round';
   const rgb = inkOf(style, emphasised);
   // Manim's strokes are wider and flat: no halo (glow() is 0 there) and no softening.
-  const core = style?.width ?? (isManim() ? (emphasised ? 3.3 : 2.6) : (emphasised ? 2.4 : 1.7));
+  const core = style?.width ?? (isManim() ? (emphasised ? 3.6 : 3) : (emphasised ? 2.4 : 1.7));
   const pattern = DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(core, 1.2));
   context.setLineDash(pattern);
   // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.
@@ -1532,7 +1560,7 @@ function drawPointAt(
   const rgb = manim && pulse > 0 ? rgbOf({ color: mixed(base, accent(), pulse) }) : base;
   // Manim's Dot: a plain filled disc, larger than a star.
   // Indicated, Manim swells it by a fifth in yellow; Space lets it flare.
-  const size = (object.style?.point_size ?? (manim ? (derived ? 4.5 : 5) : derived ? 2.8 : 3.6)) * (1 + (manim ? .2 : .7) * pulse) * grow;
+  const size = (object.style?.point_size ?? (manim ? (derived ? 5 : 5.5) : derived ? 2.8 : 3.6)) * (1 + (manim ? .2 : .7) * pulse) * grow;
   if (size <= .05) return;
   context.save();
   context.globalAlpha = Math.min(1, alpha);
@@ -1542,7 +1570,7 @@ function drawPointAt(
   context.beginPath();
   context.arc(p.x, p.y, size, 0, Math.PI * 2);
   if (ideal) {
-    context.fillStyle = 'rgba(6,9,15,.92)';
+    context.fillStyle = manim ? 'rgba(17,17,17,.95)' : 'rgba(6,9,15,.92)';
     context.fill();
     context.lineWidth = 1.8;
     context.strokeStyle = `rgb(${rgb})`;
@@ -1560,11 +1588,35 @@ function drawPointAt(
     context.stroke();
   }
 
-  // Manim names things in TeX's math italic, in white; the name comes with the growing dot.
+  // The Manim stage names points in upright Computer Modern, in cream; the name comes with the growing dot.
   context.fillStyle = `rgba(${inkRgb()},${manim ? .95 * grow : .62})`;
-  context.font = manim ? 'italic 17px KaTeX_Math, "Latin Modern Math", serif' : uiFont(11);
-  context.fillText(object.label ?? `P${object.id}`, p.x + (manim ? 11 : 10), p.y - (manim ? 11 : 10));
+  const name = object.label ?? `P${object.id}`;
+  if (manim) drawTexName(context, name, p.x + 12, p.y - 12, 18);
+  else {
+    context.font = uiFont(11);
+    context.fillText(name, p.x + 10, p.y - 10);
+  }
   context.restore();
+}
+
+const GREEK = /[\u0370-\u03ff]+/g;
+/** A name as TeX sets it: Latin letters and digits upright (KaTeX_Main), Greek letters in math italic (KaTeX_Math). */
+export function drawTexName(context: CanvasRenderingContext2D, name: string, x: number, y: number, px: number): void {
+  const upright = `${px}px KaTeX_Main, "Latin Modern Roman", serif`;
+  const italic = `italic ${px}px KaTeX_Math, "Latin Modern Math", serif`;
+  let at = x, from = 0;
+  const run = (text: string, font: string) => {
+    if (!text) return;
+    context.font = font;
+    context.fillText(text, at, y);
+    at += context.measureText(text).width;
+  };
+  for (const match of name.matchAll(GREEK)) {
+    run(name.slice(from, match.index), upright);
+    run(match[0], italic);
+    from = match.index! + match[0].length;
+  }
+  run(name.slice(from), upright);
 }
 
 /** Adds a curve to the current path (no stroking). `tips` receives the growing ends of an animating curve. */

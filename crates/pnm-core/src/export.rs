@@ -495,7 +495,7 @@ fn palette(theme: Theme) -> Palette {
 
 /// The colour a Manim export gives an object of this kind when it has none of its own: the roles of `MANIM_TONES`
 /// in `apps/web/src/lib/palette.ts` (brick-red circles, jade lines and polygons, amber points), in darker shades
-/// that read on white paper.
+/// that read on white paper; vectors are lavender, like the arrows of the videos.
 fn manim_tone(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "point_on" | "offset" => "#c8711a",
@@ -527,7 +527,8 @@ fn manim_tone(kind: &str) -> Option<&'static str> {
         "polygon" => "#1e8a66",
         "function" | "implicit" => "#a8781f",
         "locus" | "envelope" => "#6d64b8",
-        "line" | "segment" | "ray" | "vector" => "#1e8a66",
+        "line" | "segment" | "ray" => "#1e8a66",
+        "vector" => "#6d64b8",
         "point" => "#c8711a",
         _ => return None,
     })

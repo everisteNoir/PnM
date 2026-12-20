@@ -44,6 +44,8 @@
   export let onplanedone: (id: number) => void = () => {};
   /** As `FADING_SOLIDS` in the engine. */
   const FADING_SOLIDS = 2 ** 30;
+  /** Solid kinds and what body they make; a transform makes the body of what it carries. */
+  const BODIES: Record<string, 'round' | 'flat' | 'image'> = { sphere: 'round', sphere_radius: 'round', cube: 'flat', pyramid: 'flat', prism: 'flat', reflect: 'image', rotate: 'image', translate: 'image', dilate: 'image' };
   export let onzoom: (zoom: number) => void = () => {};
 
   type Cat = 'point' | 'straight' | 'plane' | 'sphere' | 'any';
@@ -188,6 +190,12 @@
       if (item.color || item.id === undefined) continue;
       // The objects of the space fading into or out of a surface come with ids set apart.
       item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
+    }
+    // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.
+    if (!globe && !ball && !surface) for (const item of data.items) {
+      if (item.id === undefined) continue;
+      const type = typeOf.get(item.id >= FADING_SOLIDS ? item.id - FADING_SOLIDS : item.id) ?? '';
+      item.body = BODIES[type];
     }
     data.items.push(...plane);
     count = data.items.length;

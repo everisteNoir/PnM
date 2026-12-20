@@ -332,7 +332,8 @@
     const stopLag = onLag((now) => { lagging = now; if (!now) skyStopped = false; kick(); });
     // The Manim look has no sky; the drawing is redrawn in the new look as soon as it changes.
     // Default colours depend on the look, so everything that shows them is worked out again.
-    const stopTheme = onTheme((next) => { look = next; snapshot = snapshot; if (next === 'space') skyStopped = false; kick(); });
+    // A new look brings its own grid and axes; they fold away or spread out as they do when toggled.
+    const stopTheme = onTheme((next) => { const changed = next !== look; look = next; if (changed) readGuides(); snapshot = snapshot; if (next === 'space') skyStopped = false; kick(); });
 
     const start = async () => {
       try {
@@ -343,8 +344,7 @@
         engine = new wasmModule.PnmEngine();
         if (import.meta.env.DEV) (window as unknown as { __pnmEngine?: PnmEngine }).__pnmEngine = engine; // for trying things from the console
         try {
-          showGrid = window.localStorage.getItem('pnm-show-grid') !== 'false';
-          showAxes = window.localStorage.getItem('pnm-show-axes') !== 'false';
+          readGuides();
           gridP = showGrid ? 1 : 0; // start in the saved state; only later toggles animate
           axesP = showAxes ? 1 : 0;
           if (landing) { gridP = 0; axesP = 0; } // they spread out from the origin once it is entered
@@ -3601,17 +3601,31 @@
   let look: Theme = theme();
   const LOOKS: { id: Theme; label: string }[] = [{ id: 'space', label: 'Space theme' }, { id: 'manim', label: 'Manim theme' }];
 
+  /** Grid and axes are kept for each look: on in Space, off in Manim (a Manim video has neither) unless turned on there. */
+  const guideKey = (what: 'grid' | 'axes') => `pnm-show-${what}${look === 'manim' ? '-manim' : ''}`;
+  function readGuide(what: 'grid' | 'axes'): boolean {
+    try {
+      const saved = window.localStorage.getItem(guideKey(what));
+      return saved === null ? look !== 'manim' : saved !== 'false';
+    } catch { return look !== 'manim'; }
+  }
+  function readGuides(): void {
+    showGrid = readGuide('grid');
+    showAxes = readGuide('axes');
+    if (look === 'manim') { globeGrid = false; globeAxes = false; }
+  }
+
   function toggleGrid(): void {
     if (onGlobe && !traits.sheet) { globeGrid = !globeGrid; kick(); return; }
     showGrid = !showGrid;
-    try { window.localStorage.setItem('pnm-show-grid', String(showGrid)); } catch {}
+    try { window.localStorage.setItem(guideKey('grid'), String(showGrid)); } catch {}
     kick();
   }
 
   function toggleAxes(): void {
     if (onGlobe && !traits.sheet) { globeAxes = !globeAxes; kick(); return; }
     showAxes = !showAxes;
-    try { window.localStorage.setItem('pnm-show-axes', String(showAxes)); } catch {}
+    try { window.localStorage.setItem(guideKey('axes'), String(showAxes)); } catch {}
     kick();
   }
 

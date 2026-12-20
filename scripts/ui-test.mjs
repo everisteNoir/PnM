@@ -663,6 +663,9 @@ const TESTS = [
     await sleep(2200);
     // The colour of the drawing in the middle of the segment, as [r, g, b].
     const ink = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const s = c.width / c.clientWidth; let best = [0, 0, 0]; for (let dy = -3; dy <= 3; dy++) { const [r, g, b] = c.getContext('2d').getImageData(Math.round(590 * s), Math.round((300 + dy) * s), 1, 1).data; if (r + g + b > best[0] + best[1] + best[2]) best = [r, g, b]; } return best; })()`;
+    // How many pixels of a row far from the figure are drawn on: the grid and the y axis cross it.
+    const guides = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const s = c.width / c.clientWidth; const row = c.getContext('2d').getImageData(Math.round(300 * s), Math.round(700 * s), Math.round(700 * s), 1).data; let n = 0; for (let i = 3; i < row.length; i += 4) if (row[i] > 8) n++; return n; })()`;
+    expect(await page.evaluate(guides) > 0, 'Space shows no grid or axes');
     const [r0, g0, b0] = await page.evaluate(ink);
     expect(Math.abs(r0 - g0) < 30 && Math.abs(g0 - b0) < 30 && r0 > 150, `a line in Space is not white: ${[r0, g0, b0]}`);
     await page.press('button[aria-label="Menu"]');
@@ -676,20 +679,38 @@ const TESTS = [
     await page.key('Escape');
     await sleep(900);
     const [r1, g1, b1] = await page.evaluate(ink);
-    expect(g1 > r1 + 60 && b1 > r1 + 60, `a line in Manim is not BLUE: ${[r1, g1, b1]}`);
+    expect(g1 > r1 + 60 && b1 > r1 + 60, `a line in Manim is not jade: ${[r1, g1, b1]}`);
+    // A plain charcoal stage with no grid or axes, as in the Manim videos it follows.
+    expect(await page.evaluate(`getComputedStyle(document.querySelector('.stage')).backgroundColor`) === 'rgb(17, 17, 17)', 'the Manim stage is not charcoal');
+    expect(await page.evaluate(guides) === 0, 'the Manim stage still shows a grid or axes');
     // Picking it turns it yellow, and letting it go turns it back over a moment, not at once.
     await page.click(640, 300);
     await sleep(700);
     const [r2, g2, b2] = await page.evaluate(ink);
     expect(r2 > b2 + 60, `a picked line in Manim is not yellow: ${[r2, g2, b2]}`);
     await page.click(220, 640);
-    await sleep(120);
+    await sleep(50); // early in the turn back, which takes about half a second
     const [r3, , b3] = await page.evaluate(ink);
     expect(r3 > 75 && r3 < r2 - 40, `a line let go did not turn back gradually: ${[r3, b3]}`);
     await sleep(900);
     const [r4, g4, b4] = await page.evaluate(ink);
     expect(g4 > r4 + 60 && b4 > r4 + 60, `a line let go did not turn back to BLUE: ${[r4, g4, b4]}`);
     expect(await page.evaluate(`localStorage.getItem('pnm-theme')`) === 'manim', 'the choice was not kept');
+    // Back in Space the grid and axes come back.
+    await page.press('button[aria-label="Menu"]');
+    await page.evaluate(`[...document.querySelectorAll('button[role="menuitemradio"]')].find((b) => b.textContent.includes('Space'))?.scrollIntoView({ block: 'center' })`);
+    await sleep(300);
+    await page.press('button[role="menuitemradio"]', 'Space theme');
+    await page.until(`!document.documentElement.dataset.theme`, 'the Space theme');
+    await page.key('Escape');
+    await sleep(1800);
+    expect(await page.evaluate(guides) > 0, 'the grid and axes did not come back in Space');
+    await page.press('button[aria-label="Menu"]');
+    await page.evaluate(`[...document.querySelectorAll('button[role="menuitemradio"]')].find((b) => b.textContent.includes('Manim'))?.scrollIntoView({ block: 'center' })`);
+    await sleep(300);
+    await page.press('button[role="menuitemradio"]', 'Manim theme');
+    await page.until(`document.documentElement.dataset.theme === 'manim'`, 'the Manim theme again');
+    await page.key('Escape');
     // It survives a reload, and the old light theme comes back as Space.
     await page.load('/');
     await page.until(`document.documentElement.dataset.theme === 'manim'`, 'the Manim theme after a reload');
@@ -730,6 +751,7 @@ const TESTS = [
     await page.until(`!document.querySelector('.landing')`, 'the canvas');
     await page.until(`${dock}.length > 0 && !${dock}.includes('Line')`, 'the arrangement after a reload');
     await open();
+    await sleep(400); // the editor slides in; a press while it moves can miss
     await page.press('.toolbar-editor button', 'Reset');
     await page.until(`${dock}.includes('Line') && localStorage.getItem('pnm-toolbar') === null`, 'the toolbar to be reset');
   }],
