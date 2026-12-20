@@ -46,7 +46,7 @@ pub mod vecexpr;
 mod view;
 pub use bend::{Blockers, MIN_CURVATURE};
 pub use elliptic::{PEN_DOWN, PEN_UP, RING};
-pub use hsurface::{Lift, Surface};
+pub use hsurface::{ball_skin, Lift, Surface};
 pub use view::ViewMap;
 
 pub use constraints::{Constraint, SolveReport, SolveStatus};

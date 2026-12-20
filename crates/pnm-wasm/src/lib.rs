@@ -18,6 +18,8 @@ pub struct PnmEngine {
     show_stored: bool,
     /// The surface the 3D view of a hyperbolic document shows the plane on, when not the ball.
     surface: Option<pnm_core::Lift>,
+    /// Whether the 3D view wants the skin of its surfaces, to shade them (the Manim stage).
+    skin: bool,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
@@ -37,6 +39,7 @@ impl PnmEngine {
             model_frame: None,
             show_stored: false,
             surface: None,
+            skin: false,
             export_time: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
@@ -1081,6 +1084,9 @@ impl PnmEngine {
             // The plane on a surface, with the space fading while the ball comes or goes.
             let mut space = pnm_core::space::Space::default();
             space.items = self.construction.hyperbolic_surface_items(lift);
+            if self.skin {
+                space.items.extend(lift.skin());
+            }
             return serde_json::to_string(&space).map_err(js_error);
         }
         if !self.construction.glued_domain().is_empty() {
@@ -1100,6 +1106,9 @@ impl PnmEngine {
         if self.construction.geometry.family == GeometryFamily::Hyperbolic {
             // The boundary of the ball the space is shown in.
             space.items.push(pnm_core::hyperbolic_boundary());
+            if self.skin {
+                space.items.extend(pnm_core::ball_skin());
+            }
         }
         if self.construction.geometry.family == GeometryFamily::Spherical {
             // A spherical document is shown as a globe: the sphere's graticule with the figure on it.
@@ -1112,6 +1121,12 @@ impl PnmEngine {
             space.items.extend(self.construction.projective_items());
         }
         serde_json::to_string(&space).map_err(js_error)
+    }
+
+    /// Whether `space_json` also gives the skin of the surface shown (polygons labelled `skin`), for a view
+    /// that shades surfaces.
+    pub fn set_skin(&mut self, on: bool) {
+        self.skin = on;
     }
 
     /// The plane position `[x, y]` of the globe point in direction `(x, y, z)`, or an empty array when

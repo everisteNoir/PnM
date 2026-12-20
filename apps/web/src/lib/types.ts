@@ -363,6 +363,8 @@ export interface PnmEngine {
   set_parameter(name: string, value: number, min: number, max: number): void;
   remove_parameter(name: string): void;
   space_json(): string;
+  /** Whether `space_json` also gives the skin of the surface shown, to shade it (the Manim stage). */
+  set_skin(on: boolean): void;
   space_item_count(): number;
   space_point(id: number): Float64Array;
   live_solve(): void;

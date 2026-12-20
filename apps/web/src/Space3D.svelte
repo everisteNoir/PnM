@@ -2,7 +2,7 @@
   import { toneOfKind } from './lib/palette';
   import { glide } from './lib/motion';
   import { onDestroy, onMount, tick } from 'svelte';
-  import { onTheme } from './lib/theme';
+  import { isManim, onTheme } from './lib/theme';
   import { Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
 
@@ -161,6 +161,7 @@
    */
   export function sync(animate = true, moving = false): void {
     if (!engine || !viewer) return;
+    engine.set_skin(isManim());
     const data = JSON.parse(engine.space_json()) as SpaceData;
     const reuse = moving && solidsCache !== null;
     const solids = reuse ? solidsCache! : (JSON.parse(engine.solids_json()) as SolidInfo[]);
@@ -646,7 +647,7 @@
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
   $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } viewer.kick(); }
-  $: if (viewer) { viewer.minExtent = surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3; viewer.globe = globe; viewer.nearOnly = !surface; }
+  $: if (viewer) { viewer.minExtent = surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3; viewer.globe = globe; viewer.surface = !!surface; viewer.nearOnly = !surface; }
   $: viewer?.setVisible(visible);
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);
