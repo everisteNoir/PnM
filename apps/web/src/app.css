@@ -125,6 +125,15 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .menu i.on { background: rgba(255, 255, 255, .85); box-shadow: 0 0 14px rgba(255, 255, 255, .5); }
 .menu i.on::after { transform: translateX(11px); background: #000; }
 .menu kbd + i { margin-left: 8px; }
+/* The theme: one row, its two looks side by side with a thumb that slides to the one in use. */
+.theme-row { min-height: 38px; display: flex; align-items: center; gap: 11px; padding: 0 10px; color: var(--muted); font-size: 12px; }
+.theme-row svg { width: 17px; height: 17px; }
+.theme-pick { margin-left: auto; position: relative; display: flex; padding: 2px; border-radius: 9px; background: rgba(255, 255, 255, .08); }
+.theme-pick::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 2px); border-radius: 7px; background: rgba(255, 255, 255, .85); box-shadow: 0 0 14px rgba(255, 255, 255, .35); transition: transform .4s var(--ease); }
+.theme-pick.second::before { transform: translateX(100%); }
+.menu .theme-pick button { position: relative; width: 54px; min-height: 24px; padding: 0; justify-content: center; border-radius: 7px; font-size: 11px; transition: color .3s; }
+.menu .theme-pick button:hover:not(:disabled) { background: none; transform: none; color: #fff; }
+.menu .theme-pick button.on, .menu .theme-pick button.on:hover { color: #000; }
 .menu hr { margin: 6px 4px; border: 0; border-top: 1px solid var(--line); }
 .menu-keys { margin: 4px 8px 6px; color: var(--subtle); font-size: 10.5px; line-height: 2; }
 

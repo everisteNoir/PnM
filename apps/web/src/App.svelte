@@ -3607,7 +3607,7 @@
 
   /** The look: Space (the sky, glass and light) or Manim (see lib/theme.ts). */
   let look: Theme = theme();
-  const LOOKS: { id: Theme; label: string }[] = [{ id: 'space', label: 'Space theme' }, { id: 'manim', label: 'Manim theme' }];
+  const LOOKS: { id: Theme; label: string; short: string }[] = [{ id: 'space', label: 'Space theme', short: 'Space' }, { id: 'manim', label: 'Manim theme', short: 'Manim' }];
 
   /** Grid and axes are kept for each look: on in Space, off in Manim (a Manim video has neither) unless turned on there. */
   const guideKey = (what: 'grid' | 'axes') => `pnm-show-${what}${look === 'manim' ? '-manim' : ''}`;
@@ -4247,9 +4247,14 @@
             <button role="menuitemcheckbox" aria-checked={technical3d} onclick={() => (technical3d = !technical3d)}><svg viewBox="0 0 24 24">{@html ICONS.cube}</svg>Hidden edges dashed<i class:on={technical3d}></i></button>
             <hr />
           {/if}
-          {#each LOOKS as option}
-            <button role="menuitemradio" aria-checked={look === option.id} onclick={() => setTheme(option.id)}><svg viewBox="0 0 24 24">{@html ICONS.sun}</svg>{option.label}<i class:on={look === option.id}></i></button>
-          {/each}
+          <div class="theme-row" role="group" aria-label="Theme">
+            <svg viewBox="0 0 24 24">{@html ICONS.sun}</svg>Theme
+            <span class="theme-pick" class:second={look === LOOKS[1].id}>
+              {#each LOOKS as option}
+                <button role="menuitemradio" aria-checked={look === option.id} aria-label={option.label} class:on={look === option.id} onclick={() => setTheme(option.id)}>{option.short}</button>
+              {/each}
+            </span>
+          </div>
           <button role="menuitemcheckbox" aria-checked={gridSnap} onclick={toggleGridSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to grid<kbd>G</kbd><i class:on={gridSnap}></i></button>
           <button role="menuitemcheckbox" aria-checked={objectSnap} onclick={toggleObjectSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to objects<kbd>O</kbd><i class:on={objectSnap}></i></button>
           <hr />

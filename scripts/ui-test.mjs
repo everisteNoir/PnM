@@ -657,10 +657,10 @@ const TESTS = [
     await page.press('button[aria-label="Menu"]');
     const items = await page.evaluate(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent.trim())`);
     expect(!items.some((text) => /light theme/i.test(text)), 'the light theme is still offered');
-    expect(items.some((text) => text.startsWith('Space theme')) && items.some((text) => text.startsWith('Manim theme')), `no theme choice: ${items}`);
+    expect(items.some((text) => text === 'Space') && items.some((text) => text === 'Manim'), `no theme choice: ${items}`);
     await page.evaluate(`[...document.querySelectorAll('button[role="menuitemradio"]')].find((b) => b.textContent.includes('Manim'))?.scrollIntoView({ block: 'center' })`);
     await sleep(300);
-    await page.press('button[role="menuitemradio"]', 'Manim theme');
+    await page.press('button[role="menuitemradio"]', 'Manim');
     await page.until(`document.documentElement.dataset.theme === 'manim'`, 'the Manim theme');
     await page.key('Escape');
     await sleep(900);
@@ -688,7 +688,7 @@ const TESTS = [
     await page.press('button[aria-label="Menu"]');
     await page.evaluate(`[...document.querySelectorAll('button[role="menuitemradio"]')].find((b) => b.textContent.includes('Space'))?.scrollIntoView({ block: 'center' })`);
     await sleep(300);
-    await page.press('button[role="menuitemradio"]', 'Space theme');
+    await page.press('button[role="menuitemradio"]', 'Space');
     await page.until(`!document.documentElement.dataset.theme`, 'the Space theme');
     await page.key('Escape');
     await sleep(1800);
@@ -696,7 +696,7 @@ const TESTS = [
     await page.press('button[aria-label="Menu"]');
     await page.evaluate(`[...document.querySelectorAll('button[role="menuitemradio"]')].find((b) => b.textContent.includes('Manim'))?.scrollIntoView({ block: 'center' })`);
     await sleep(300);
-    await page.press('button[role="menuitemradio"]', 'Manim theme');
+    await page.press('button[role="menuitemradio"]', 'Manim');
     await page.until(`document.documentElement.dataset.theme === 'manim'`, 'the Manim theme again');
     await page.key('Escape');
     // It survives a reload, and the old light theme comes back as Space.
