@@ -146,6 +146,8 @@ const BORN_MS = 750;
 /** On-screen radius (px) from which each finer grid layer of a sphere fades in; it is fully in 30% further. */
 const DETAIL_FROM = [0, 110, 240];
 const DIE_MS = 480;
+/** How long the grid on a model takes to draw itself in, as Manim's Create, or to fade out. */
+const MESH_MS = 1000;
 const smooth = (t: number) => t * t * (3 - 2 * t);
 /** How objects come and go: Manim's Create (one second) and FadeOut on its own rate in the Manim theme. */
 const rate = (t: number) => (isManim() ? manimSmooth(t) : smooth(t));
@@ -341,8 +343,14 @@ export class Viewer3D {
   globe = false;
   /** Whether a hyperbolic plane is shown on a surface (not the globe of a spherical document). */
   surface = false;
-  /** Manim: whether the grid on a model (the globe, a hyperbolic surface) is drawn; the model alone is plain. */
-  mesh = false;
+  /** Manim: whether the grid on a model (the globe, a hyperbolic surface) is drawn; the model alone is plain.
+   *  Turned on, its lines draw themselves along the surface (Create); turned off, they fade out. */
+  get mesh(): boolean { return this.meshOn; }
+  set mesh(on: boolean) { if (on !== this.meshOn) { this.meshOn = on; this.meshT0 = performance.now(); } }
+  private meshOn = false;
+  private meshT0 = -Infinity;
+  /** How far the grid has come since it was last turned on or off, eased; 1 once it has settled. */
+  private meshStep(now: number): number { return rate(Math.min(1, Math.max(0, (now - this.meshT0) / MESH_MS))); }
   /** Whether the far side of what is shown on the globe can be picked: a surface that is not closed shows its inside. */
   nearOnly = true;
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
@@ -881,10 +889,12 @@ export class Viewer3D {
     const skinned = manim && items.some((item) => item.label === 'skin');
     const modelled = skinned || stage; // a model with a plain shaded surface, whose grid is drawn only when asked
     if (skinned) this.normalsFor(items);
+    const meshT = this.meshStep(performance.now());
+    const meshShown = this.mesh || meshT < 1;
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
       if (item.label === 'skin' && !manim) continue;
-      if (stage && item.id === undefined && item.kind.type !== 'point' && item.kind.type !== 'label' && !(this.mesh && item.opacity < 0.3)) continue;
+      if (stage && item.id === undefined && item.kind.type !== 'point' && item.kind.type !== 'label' && !(meshShown && item.opacity < 0.3)) continue;
       let fade = 1;
       if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - rate(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
       let t = 1;
@@ -901,7 +911,12 @@ export class Viewer3D {
         // Manim: a solid's edges are light grey, and the faint grid of a sphere is left out: its shading shows the shape.
         if (manim && (thin || curved(item.id)) && solid(item.id)) continue;
         const scenery = modelled && item.id === undefined;
-        if (scenery && thin && !this.mesh) continue;
+        if (scenery && thin && !meshShown) continue;
+        if (scenery && thin && meshT < 1) {
+          // Coming: each line draws itself along the surface as it brightens. Going: they fade out.
+          if (this.mesh) t = Math.min(t, meshT);
+          fade *= this.mesh ? meshT : 1 - meshT;
+        }
         const lineColor = manim && solid(item.id) ? '#8c8c8c' : scenery ? (thin ? '#0c0c0c' : '#c4c4c4') : item.color;
         const lineOpacity = scenery && thin ? Math.min(.6, item.opacity * 2.5) : item.opacity;
         let showing = 1;
@@ -1405,7 +1420,7 @@ export class Viewer3D {
     }, true, !reduced || this.hiddenDashed); // a technical drawing keeps its dashes while moving: they are what it is for
     layDown();
     ctx.globalAlpha = 1;
-    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving()) this.kick();
+    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
   }
 
   private lastP = 0;
