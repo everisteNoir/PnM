@@ -3615,8 +3615,10 @@
     if (look === 'manim') { globeGrid = false; globeAxes = false; }
   }
 
+  /** Manim, in 3D on the globe or a hyperbolic model: the grid button shows the grid on the model itself. */
+  $: modelGrid = look === 'manim' && mode === '3d' && (round || hyper) && !traits.sheet;
   function toggleGrid(): void {
-    if (onGlobe && !traits.sheet) { globeGrid = !globeGrid; kick(); return; }
+    if (modelGrid || (onGlobe && !traits.sheet)) { globeGrid = !globeGrid; kick(); return; }
     showGrid = !showGrid;
     try { window.localStorage.setItem(guideKey('grid'), String(showGrid)); } catch {}
     kick();
@@ -4070,7 +4072,7 @@
       onwheel={handleWheel}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? 'sheet' : ''} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} grid={(round ? globeGrid : showGrid) && !landing && !hyper} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? 'sheet' : ''} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -4291,7 +4293,7 @@
     <i></i>
     {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
     <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
-    <button class:on={onGlobe && !hyper && !traits.sheet ? globeGrid : showGrid && !noGrid} disabled={noGrid && (!onGlobe || hyper)} class="icon" aria-label="Toggle grid" aria-pressed={onGlobe ? globeGrid : showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
+    <button class:on={modelGrid ? globeGrid : onGlobe && !hyper && !traits.sheet ? globeGrid : showGrid && !noGrid} disabled={!modelGrid && noGrid && (!onGlobe || hyper)} class="icon" aria-label="Toggle grid" aria-pressed={modelGrid || onGlobe ? globeGrid : showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
     <button class:on={onGlobe && !hyper && !traits.sheet ? globeAxes : showAxes && !gridless} disabled={gridless && (!onGlobe || hyper || !!traits.sheet)} class="icon" aria-label="Toggle axes" aria-pressed={onGlobe ? globeAxes : showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
     <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? stopPresenting() : startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
   </div>

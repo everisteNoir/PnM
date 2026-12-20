@@ -37,6 +37,8 @@
   export let workZ = 0;
   export let count = 0;
   export let grid = true;
+  /** Manim: whether the grid on the model (the globe, a hyperbolic surface) is drawn. */
+  export let mesh = false;
   export let axes = true;
   /** Items of the 2D construction, drawn flat on the Oxy plane. */
   export let plane: SpaceItem[] = [];
@@ -648,6 +650,7 @@
   $: if (!visible) wasVisible = false;
   $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } viewer.kick(); }
   $: if (viewer) { viewer.minExtent = surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3; viewer.globe = globe; viewer.surface = !!surface; viewer.nearOnly = !surface; }
+  $: if (viewer) { viewer.mesh = mesh; viewer.kick(); }
   $: viewer?.setVisible(visible);
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);

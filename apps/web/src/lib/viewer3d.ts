@@ -118,7 +118,7 @@ class SkinLayer {
       out[k++] = p.x / width * 2 - 1;
       out[k++] = 1 - p.y / height * 2;
       out[k++] = .98 - 1.96 * (nearness(p) - lo) / span; // the nearest is the smallest
-      out[k++] = (34 + 116 * shade) / 255;
+      out[k++] = (27 + 120 * shade) / 255; // from the edge of the globe's ball (#1b1b1b) past its highlight
       out[k++] = alpha;
     };
     for (const f of faces) {
@@ -341,6 +341,8 @@ export class Viewer3D {
   globe = false;
   /** Whether a hyperbolic plane is shown on a surface (not the globe of a spherical document). */
   surface = false;
+  /** Manim: whether the grid on a model (the globe, a hyperbolic surface) is drawn; the model alone is plain. */
+  mesh = false;
   /** Whether the far side of what is shown on the globe can be picked: a surface that is not closed shows its inside. */
   nearOnly = true;
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
@@ -650,10 +652,13 @@ export class Viewer3D {
     const up = y1 * c.sp + nz * c.cp;
     const len = Math.hypot(right, up, toward) || 1;
     const diffuse = Math.max(0, (-.45 * right + .65 * up + .61 * toward) * side / len);
-    if (!glass) return diffuse;
+    // A glossy highlight, as on the grey ball of the globe: the light's half-way vector with the eye, (-.45, .65, 1.61).
+    const half = Math.max(0, (-.45 * right + .65 * up + 1.61 * toward) * side / len / 1.79);
+    const shine = half ** 24;
+    if (!glass) return Math.min(1, .78 * diffuse ** 1.4 + .4 * shine);
     // Glass is pale and brightest where it turns away from the eye, so its outline and folds show, as in the videos.
     const edge = 1 - Math.abs(toward) / len;
-    return Math.min(1, .3 + .4 * diffuse + .7 * edge * edge);
+    return Math.min(1, .3 + .4 * diffuse + .7 * edge * edge + .3 * shine);
   }
 
   /** The normals of a skin at its corners, each the sum of the normals of the faces that meet there, so it can be
@@ -685,10 +690,11 @@ export class Viewer3D {
     for (const d of list) {
       if (d.ball || d.kind === 'point') { out.push(d); continue; }
       if (d.kind === 'polygon') { if (d.depth <= 0) out.push(d); continue; }
+      const grid = !!d.thin; // the globe's own grid is hidden behind it, not dashed
       let run: Screen[] = [];
       let far = d.pts[0].depth > 0;
       const flush = () => {
-        if (run.length > 1) out.push({ ...d, pts: run, open: undefined, depth: run.reduce((a, p) => a + p.depth, 0) / run.length, dashed: far || undefined, fade: far ? d.fade * .55 : d.fade });
+        if (run.length > 1 && !(grid && far)) out.push({ ...d, pts: run, open: undefined, depth: run.reduce((a, p) => a + p.depth, 0) / run.length, dashed: far || undefined, fade: far ? d.fade * .55 : d.fade });
       };
       for (const p of d.pts) {
         const here = p.depth > 0;
@@ -873,11 +879,12 @@ export class Viewer3D {
     // Manim: a surface the plane is shown on (or the ball's sphere) comes with a skin of small faces, shaded grey
     // like a solid; its grid lines are then drawn dark on it, and its rim light grey, as in the videos.
     const skinned = manim && items.some((item) => item.label === 'skin');
+    const modelled = skinned || stage; // a model with a plain shaded surface, whose grid is drawn only when asked
     if (skinned) this.normalsFor(items);
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
       if (item.label === 'skin' && !manim) continue;
-      if (stage && item.id === undefined && item.kind.type !== 'point' && item.kind.type !== 'label') continue;
+      if (stage && item.id === undefined && item.kind.type !== 'point' && item.kind.type !== 'label' && !(this.mesh && item.opacity < 0.3)) continue;
       let fade = 1;
       if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - rate(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
       let t = 1;
@@ -893,7 +900,8 @@ export class Viewer3D {
         const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
         // Manim: a solid's edges are light grey, and the faint grid of a sphere is left out: its shading shows the shape.
         if (manim && (thin || curved(item.id)) && solid(item.id)) continue;
-        const scenery = skinned && item.id === undefined;
+        const scenery = modelled && item.id === undefined;
+        if (scenery && thin && !this.mesh) continue;
         const lineColor = manim && solid(item.id) ? '#8c8c8c' : scenery ? (thin ? '#0c0c0c' : '#c4c4c4') : item.color;
         const lineOpacity = scenery && thin ? Math.min(.6, item.opacity * 2.5) : item.opacity;
         let showing = 1;
@@ -1285,13 +1293,19 @@ export class Viewer3D {
         const { x, y, r } = d.ball;
         if (r < .5) return;
         const g = ctx.createRadialGradient(x - .38 * r, y - .42 * r, .05 * r, x, y, r);
-        g.addColorStop(0, lit ? `rgb(${MANIM_GOLD})` : '#858585');
+        g.addColorStop(0, '#858585');
         g.addColorStop(.55, '#444444');
         g.addColorStop(1, '#1b1b1b');
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fillStyle = g;
         ctx.fill();
+        // Picked or under the pointer, it keeps its grey and its outline turns orange, like a stroke.
+        if (lit) {
+          ctx.strokeStyle = `rgb(${MANIM_GOLD})`;
+          ctx.lineWidth = strong ? 3.4 : 2.6;
+          ctx.stroke();
+        }
         return;
       }
       if (d.kind === 'polygon') {

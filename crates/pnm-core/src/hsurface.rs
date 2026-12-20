@@ -664,7 +664,7 @@ fn skin_face(out: &mut Vec<Item>, ring: Vec<Vec3>, opacity: f64) {
 /// The skin of one half of the unit sphere that bounds the ball: bands of latitude and longitude.
 fn shell_skin(out: &mut Vec<Item>, upper: bool, opacity: f64) {
     const BANDS: u32 = 8;
-    const SIDES: u32 = 40;
+    const SIDES: u32 = 64;
     let side = if upper { 1.0 } else { -1.0 };
     let at = |band: u32, k: u32| {
         let latitude = side * PI / 2.0 * f64::from(band) / f64::from(BANDS);
@@ -753,7 +753,7 @@ impl Lift {
         if sheet > 0.0 {
             // Rings about the middle of the disk, closer together toward the rim, where the surface is steepest.
             const RINGS: u32 = 12;
-            const SIDES: u32 = 40;
+            const SIDES: u32 = 64;
             let rim = self.rim_radius();
             let at = |i: u32, k: u32| {
                 let t = f64::from(i) / f64::from(RINGS);
@@ -774,7 +774,7 @@ impl Lift {
         if horn > 0.0 {
             // The strip rolled into the horn, cut along its height and round it.
             const LEVELS: u32 = 14;
-            const SIDES: u32 = 40;
+            const SIDES: u32 = 64;
             let at = |j: u32, k: u32| {
                 let up = HORN_CAP.powf(f64::from(j) / f64::from(LEVELS));
                 unsheet(PI * (2.0 * f64::from(k) / f64::from(SIDES) - 1.0), up)
