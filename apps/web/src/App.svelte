@@ -204,9 +204,9 @@
   $: noGrid = traits.grid === null && !isPlain(family, model);
   /** The documents shown in 3D as a sphere with the figure on it, not as a room of solids. */
   $: round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
-  // What the 3D view of a hyperbolic document shows: the space, or the plane on a surface, which is built on
+  // The surface the 3D view of a hyperbolic document shows the plane on, built on
   // like a globe. `onSurface` also holds while one turns into another.
-  let surface: SurfaceId = 'ball';
+  let surface: SurfaceId = 'hemisphere';
   let onSurface = false;
   $: geometry = geometryOf(family);
   /** The curvature K of the document: stored with it when it has one, else the family's own value. */
@@ -1677,14 +1677,15 @@
 
   /** What is said on arriving at a surface. */
   function surfaceStatus(): string {
-    if (surface === 'ball') return 'Hyperbolic space in the Poincaré ball · straight lines bow towards its centre · the flat disk is your 2D construction · drag to orbit';
-    if (surface === 'disk') return 'The Ball model · the plane as a flat disk: lifted onto the hemisphere and seen from above its lines are the Klein chords, seen from the south pole the Poincaré arcs · choose Hemisphere to see it rise · build and move points on it · drag to orbit';
     const hidden = engine?.surface_hidden_points() ?? 0;
     const about = surface === 'hyperboloid' ? 'The hyperboloid · the plane as a sheet of space-time, lines cut by planes through the point below'
       : surface === 'pseudosphere' ? 'The pseudosphere · a strip of the plane rolled into a horn, lines wind round it'
       : 'The hemisphere · lines are upright half circles, seen from above they are the Klein chords';
     return `${about}${hidden ? ` · ${hidden} ${hidden === 1 ? 'point lies' : 'points lie'} beyond the part shown` : ' · build and move points on it · drag to orbit'}`;
   }
+
+  /** How far the view looks down into the hyperboloid: past its walls, which rise at about 40° to the rim. */
+  const BOWL_PITCH = 0.85;
 
   // Changing surface: the plane is seen to rise or fall from the one shape into the other.
   let rising: { frame: number } | null = null;
@@ -1711,14 +1712,16 @@
     const started = performance.now();
     // Between the pseudosphere and a surface other than the hemisphere the plane goes by way of it.
     const long = (from === 'pseudosphere' && next !== 'hemisphere') || (next === 'pseudosphere' && from !== 'hemisphere');
-    // The disk of the Ball model and the space lie flat in the same place: nothing moves between them but a fade.
-    const flat = (from === 'ball' && next === 'disk') || (from === 'disk' && next === 'ball');
-    const duration = flat ? 1 : long ? 1800 : 1200;
+    const duration = long ? 1800 : 1200;
+    // The hyperboloid is a deep, solid bowl: the view rises to look into it, and comes down again after it.
+    const orbit = space3d?.getOrbit();
+    const pitchTo = next === 'hyperboloid' ? Math.max(orbit?.pitch ?? 0, BOWL_PITCH) : from === 'hyperboloid' ? Math.min(orbit?.pitch ?? 0, 0.45) : orbit?.pitch ?? 0;
     const step = (now: number): void => {
       if (!rising || !engine) return;
       const t = Math.min(1, Math.max(0, (now - started) / duration));
-      if (t >= 1) { settleSurface(); return; }
       const eased = t * t * (3 - 2 * t);
+      if (orbit) space3d?.setOrbit(orbit.yaw, orbit.pitch + (pitchTo - orbit.pitch) * eased, orbit.zoom);
+      if (t >= 1) { settleSurface(); return; }
       engine.set_surface(from, next, eased);
       space3d?.holdFit(fitFrom + (fitTo - fitFrom) * eased);
       space3d?.sync(false);
@@ -3358,7 +3361,7 @@
     engine.reset();
     mode = '2d';
     useStored(false);
-    surface = 'ball';
+    surface = 'hemisphere';
     onSurface = false;
     space3d?.fit();
     zoom3d = 1;
@@ -4277,7 +4280,6 @@
           <div class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
             <p class="menu-keys curv-title">Model</p>
             {#each SURFACES as info (info.id)}
-              {#if info.id === 'ball'}<p class="menu-keys curv-title">Space</p>{/if}
               <button role="menuitemradio" aria-checked={info.id === surface} class:current={info.id === surface} onclick={() => switchSurface(info.id)}>
                 <span>{info.name}<small>{info.note}</small></span>
               </button>
@@ -4288,7 +4290,7 @@
     {/if}
     {#if MODELS[geometry.id] && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={`${modelOf(model).name} model · switch to the ${nextModel(family, model).name} model`} data-tip={`${modelOf(model).note} · click for ${nextModel(family, model).name}`} onclick={() => switchModel(nextModel(family, model).id)}>{modelOf(model).name}</button>{/if}
     {#if proj && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={projDisk ? 'Disk view · switch to the affine chart' : 'Chart view · switch to the disk'} data-tip={projDisk ? 'The whole plane · click for the affine chart' : 'The plane z = 1 · click for the disk'} onclick={toggleProjectiveView}>{projDisk ? 'Disk' : 'Chart'}</button>{/if}
-    {#if traits.space !== false}<button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : hyper ? 'Click for hyperbolic space' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
+    {#if traits.space !== false}<button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : hyper ? 'Click for the plane on a surface' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
     <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
   </div>
 

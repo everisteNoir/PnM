@@ -370,7 +370,7 @@ const TESTS = [
       expect(geometry.includes(name.toLowerCase()), `the document is not ${name}: ${geometry}`);
       if (name === 'Hyperbolic') {
         await page.press('button[aria-label="Switch to 3D"]');
-        await page.until(`document.querySelector('canvas.space3d.visible')`, 'hyperbolic space');
+        await page.until(`document.querySelector('canvas.space3d.visible')`, 'the hemisphere');
         await sleep(600);
         await page.press('button[aria-label="Switch to 2D"]');
       }
@@ -400,27 +400,6 @@ const TESTS = [
     await page.key('z');
     await page.click(640, 460);
     await page.untilDraft((list) => kinds(list).endsWith('ellipse,point_on,tangent_at'), 'a point on it and the tangent there');
-  }],
-  ['holds a point on a segment of hyperbolic space', async (page) => {
-    await start(page);
-    await page.press('.bend-marks button', 'hyperbolic');
-    await page.press('button[aria-label="Switch to 3D"]');
-    await page.until(`document.querySelector('canvas.space3d.visible')`, 'hyperbolic space');
-    await sleep(1500);
-    const solids = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? '{}').solids ?? [])`;
-    const kinds3d = `${solids}.map((s) => s.kind.type).join()`;
-    await page.key('p');
-    await page.click(560, 400);
-    await page.click(720, 400);
-    await page.until(`${kinds3d} === 'point,point'`, 'two points in the ball');
-    await page.key('s');
-    await page.click(560, 400);
-    await page.click(720, 400);
-    await page.until(`${kinds3d} === 'point,point,segment'`, 'the segment');
-    // Its middle, where the segment is drawn, holds a point that stays on it.
-    await page.key('p');
-    await page.click(640, 400);
-    await page.until(`${kinds3d} === 'point,point,segment,point_on'`, 'a point held on the segment');
   }],
   ['shows the hyperbolic plane in the Klein model and back', async (page) => {
     await start(page);
@@ -481,20 +460,15 @@ const TESTS = [
       await sleep(2200);
       expect(await label() === to, `the button does not name the ${to} on screen`);
     };
-    // The Ball model is the flat disk, built on like the surfaces.
-    await choose('3D space', 'Ball');
-    await page.key('p');
-    await page.click(600, 380);
-    await page.untilDraft((list) => list.length === 1, 'a point on the disk of the Ball model');
-    expect((await points()).every((p) => Math.hypot(p.x, p.y) < 1), 'a point left the disk of the Ball model');
-    await choose('Ball', 'Hyperboloid');
+    expect(await label() === 'Hemisphere', 'the 3D view does not open on the hemisphere');
+    await choose('Hemisphere', 'Hyperboloid');
     await page.key('p');
     await page.click(640, 400);
-    await page.untilDraft((list) => list.length === 2, 'a point on the hyperboloid');
+    await page.untilDraft((list) => list.length === 1, 'a point on the hyperboloid');
     await choose('Hyperboloid', 'Hemisphere');
     await page.key('p');
     await page.click(640, 330);
-    await page.untilDraft((list) => list.length === 3, 'a point on the hemisphere');
+    await page.untilDraft((list) => list.length === 2, 'a point on the hemisphere');
     expect((await points()).every((p) => Math.hypot(p.x, p.y) < 1), 'a point left the disk');
     await page.key('v');
     const before = JSON.stringify(await points());
@@ -507,7 +481,7 @@ const TESTS = [
     await choose('Hemisphere', 'Pseudosphere');
     await page.key('p');
     await page.click(720, 450);
-    await page.untilDraft((list) => list.length === 4, 'a point on the pseudosphere');
+    await page.untilDraft((list) => list.length === 3, 'a point on the pseudosphere');
     await page.key('v');
     const onHorn = JSON.stringify(await points());
     // Kept on the horn: beside it there is nothing to drag to.
@@ -515,7 +489,8 @@ const TESTS = [
     await sleep(500);
     expect(JSON.stringify(await points()) !== onHorn, 'the point was not dragged on the pseudosphere');
     expect((await points()).every((p) => Math.hypot(p.x, p.y) < 1), 'a point left the disk on the pseudosphere');
-    await choose('Pseudosphere', '3D space');
+    expect((await page.evaluate(`[...document.querySelectorAll('[role="menuitemradio"]')].length`)) === 0, 'the model menu stayed open');
+    await choose('Pseudosphere', 'Hemisphere');
   }],
   ['builds in elliptic geometry, over the rim and on the hemisphere', async (page) => {
     await start(page);
