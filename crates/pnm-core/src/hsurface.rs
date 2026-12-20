@@ -19,11 +19,11 @@ use crate::space::{Item, ItemKind, Vec3};
 use crate::{Construction, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE};
 use std::f64::consts::{PI, TAU};
 
-/// The hyperboloid is shown up to this height, fading out on the way; what is higher, farther out in the plane,
-/// is left off.
-const HEIGHT_CAP: f64 = 9.0;
-/// The height the view of the hyperboloid is centred and fitted by; above it the sheet runs on out of view.
-const HEIGHT_FRAME: f64 = 6.0;
+/// The hyperboloid is shown up to this height, a bowl with a rim like the hemisphere's; what is higher, farther
+/// out in the plane, is left off.
+const HEIGHT_CAP: f64 = 6.0;
+/// The height the view of the hyperboloid is centred and fitted by: the whole bowl.
+const HEIGHT_FRAME: f64 = HEIGHT_CAP;
 /// A lifted side is halved while its middle stands farther than this from the straight piece.
 const LIFT_SLACK: f64 = 0.001;
 const MAX_SPLITS: u32 = 10;
@@ -321,10 +321,11 @@ impl Lift {
     pub fn fade(self) -> Option<(f64, f64)> {
         let u = self.u;
         match self.way {
-            Way::Bend if u > 0.0 => Some((6.0 - 5.5 * u, 8.0 - 2.5 * u)),
+            // The bowl ends at its rim, all of it there: nothing fades once it has settled.
+            Way::Bend if u > 0.0 => Some((6.0 - 3.5 * u, 8.0 - 3.5 * u)),
             Way::Close if u < CLOSING => {
                 let a = u / CLOSING;
-                Some((0.5 + 5.5 * a, 5.5 + 2.5 * a))
+                Some((2.5 + 3.5 * a, 4.5 + 3.5 * a))
             }
             Way::Roll if u > 0.5 => {
                 let roll = 2.0 * u - 1.0;
@@ -619,7 +620,7 @@ impl Lift {
             Way::Bend => Scenery {
                 carried_up: 1.0 - u,
                 graticule: u,
-                edge: 0.8 - 0.52 * u,
+                edge: 0.8,
                 ..shown
             },
             Way::Close if u < CLOSING => {
@@ -627,7 +628,7 @@ impl Lift {
                 Scenery {
                     carried_low: a,
                     graticule: 1.0,
-                    edge: 0.28 + 0.52 * a,
+                    edge: 0.8,
                     ..shown
                 }
             }
@@ -650,6 +651,145 @@ impl Lift {
                 ..shown
             },
         }
+    }
+}
+
+/// A face of the skin of a surface: a polygon with no object, labelled `skin`, as solid as `opacity`.
+fn skin_face(out: &mut Vec<Item>, ring: Vec<Vec3>, opacity: f64) {
+    let mut face = Item::polyline(Some("skin".into()), Vec::new());
+    face.kind = ItemKind::Polygon { ring };
+    face.opacity = opacity;
+    out.push(face);
+}
+
+/// The skin of one half of the unit sphere that bounds the ball: bands of latitude and longitude.
+fn shell_skin(out: &mut Vec<Item>, upper: bool, opacity: f64) {
+    const BANDS: u32 = 8;
+    const SIDES: u32 = 64;
+    let side = if upper { 1.0 } else { -1.0 };
+    let at = |band: u32, k: u32| {
+        let latitude = side * PI / 2.0 * f64::from(band) / f64::from(BANDS);
+        let longitude = TAU * f64::from(k) / f64::from(SIDES);
+        Vec3::new(
+            latitude.cos() * longitude.cos(),
+            latitude.cos() * longitude.sin(),
+            latitude.sin(),
+        )
+    };
+    for band in 0..BANDS {
+        for k in 0..SIDES {
+            let mut ring = vec![at(band, k), at(band, k + 1), at(band + 1, k + 1)];
+            if band + 1 < BANDS {
+                ring.push(at(band + 1, k));
+            }
+            // Both halves go round the same way seen from outside, so their faces agree where they meet.
+            if !upper {
+                ring.reverse();
+            }
+            skin_face(out, ring, opacity);
+        }
+    }
+}
+
+/// The skin of the sphere that bounds the hyperbolic ball, for a theme that shades surfaces: faint, since the
+/// space is seen through it.
+pub fn ball_skin() -> Vec<Item> {
+    let mut out = Vec::new();
+    shell_skin(&mut out, true, BALL_SKIN);
+    shell_skin(&mut out, false, BALL_SKIN);
+    out
+}
+
+/// How solid the skin of the ball's sphere is: the space inside is seen through it.
+const BALL_SKIN: f64 = 0.45;
+/// How solid the skin of a surface the plane is shown on is.
+const SHEET_SKIN: f64 = 0.9;
+/// How solid the skin of the hyperboloid is: as solid as the other surfaces, glossy like them.
+const BOWL_SKIN: f64 = SHEET_SKIN;
+
+impl Lift {
+    /// The skin of what is shown, for a theme that shades surfaces (the Manim stage): small faces over the
+    /// surface, or over the ball's sphere while it is there, as polygons labelled `skin` with no object.
+    pub fn skin(self) -> Vec<Item> {
+        let u = self.u;
+        // How solid each part is: the halves of the ball's sphere, the plane lifted, and the strip of the horn.
+        let (up, low, sheet, horn) = match self.way {
+            Way::Dome => (
+                BALL_SKIN + (SHEET_SKIN - BALL_SKIN) * u,
+                BALL_SKIN * (1.0 - u / 0.7).max(0.0),
+                0.0,
+                0.0,
+            ),
+            Way::Bend => (0.0, 0.0, SHEET_SKIN + (BOWL_SKIN - SHEET_SKIN) * u, 0.0),
+            Way::Close if u < CLOSING => (0.0, 0.0, BOWL_SKIN, 0.0),
+            Way::Close => {
+                let w = (u - CLOSING) / (1.0 - CLOSING);
+                (BALL_SKIN * w, BALL_SKIN * w, BOWL_SKIN * (1.0 - w), 0.0)
+            }
+            Way::Roll => (
+                0.0,
+                0.0,
+                SHEET_SKIN * (1.0 - 2.0 * u).max(0.0),
+                SHEET_SKIN * (2.0 * u).min(1.0),
+            ),
+        };
+        let mut out = Vec::new();
+        if up > 0.0 {
+            shell_skin(&mut out, true, up);
+        }
+        if low > 0.0 {
+            shell_skin(&mut out, false, low);
+        }
+        // A face is left out where the surface does not reach one of its corners.
+        let quad = |out: &mut Vec<Item>, corners: &[Vec2], opacity: f64| {
+            let ring: Option<Vec<Vec3>> = corners.iter().map(|p| self.point(*p)).collect();
+            if let Some(mut ring) = ring {
+                ring.dedup();
+                if ring.len() >= 3 {
+                    skin_face(out, ring, opacity);
+                }
+            }
+        };
+        if sheet > 0.0 {
+            // Rings about the middle of the disk, closer together toward the rim, where the surface is steepest.
+            const RINGS: u32 = 12;
+            const SIDES: u32 = 64;
+            let rim = self.rim_radius();
+            let at = |i: u32, k: u32| {
+                let t = f64::from(i) / f64::from(RINGS);
+                let r = rim * (1.0 - (1.0 - t) * (1.0 - t));
+                let a = TAU * f64::from(k) / f64::from(SIDES);
+                Vec2::new(r * a.cos(), r * a.sin())
+            };
+            for i in 0..RINGS {
+                for k in 0..SIDES {
+                    quad(
+                        &mut out,
+                        &[at(i, k), at(i, k + 1), at(i + 1, k + 1), at(i + 1, k)],
+                        sheet,
+                    );
+                }
+            }
+        }
+        if horn > 0.0 {
+            // The strip rolled into the horn, cut along its height and round it.
+            const LEVELS: u32 = 14;
+            const SIDES: u32 = 64;
+            let at = |j: u32, k: u32| {
+                let up = HORN_CAP.powf(f64::from(j) / f64::from(LEVELS));
+                unsheet(PI * (2.0 * f64::from(k) / f64::from(SIDES) - 1.0), up)
+            };
+            for j in 0..LEVELS {
+                for k in 0..SIDES {
+                    quad(
+                        &mut out,
+                        &[at(j, k), at(j, k + 1), at(j + 1, k + 1), at(j + 1, k)],
+                        horn,
+                    );
+                }
+            }
+        }
+        out
     }
 }
 
@@ -916,6 +1056,44 @@ impl Construction {
 mod tests {
     use super::*;
     use crate::measure::Quantity;
+
+    #[test]
+    fn the_skin_lies_on_the_surface_shown() {
+        let skin = |s: Surface| Lift::between(s, s, 1.0).skin();
+        let faces = |items: &[Item]| -> Vec<Vec<Vec3>> {
+            items
+                .iter()
+                .map(|item| {
+                    assert_eq!(item.label.as_deref(), Some("skin"));
+                    assert!(item.id.is_none() && item.opacity > 0.0 && item.opacity <= 1.0);
+                    match &item.kind {
+                        ItemKind::Polygon { ring } => ring.clone(),
+                        _ => panic!("a skin face is a polygon"),
+                    }
+                })
+                .collect()
+        };
+        // The hemisphere: the upper half of the unit sphere, solid.
+        let dome = faces(&skin(Surface::Hemisphere));
+        assert!(dome.len() > 100);
+        for v in dome.iter().flatten() {
+            assert!((v.length() - 1.0).abs() < 1e-9 && v.z >= -1e-9);
+        }
+        // The hyperboloid and the pseudosphere have skins of their own, the hyperboloid's seen through, and the ball
+        // a faint sphere.
+        let bowl = skin(Surface::Hyperboloid);
+        assert!(faces(&bowl).len() > 100 && bowl.iter().all(|item| item.opacity >= 0.7));
+        assert!(faces(&skin(Surface::Pseudosphere)).len() > 100);
+        let ball = ball_skin();
+        assert!(ball.iter().all(|item| item.opacity < 0.5));
+        for ring in faces(&ball) {
+            assert!(ring.iter().all(|v| (v.length() - 1.0).abs() < 1e-9));
+            // Every face of the sphere goes round counterclockwise seen from outside.
+            let (a, b, c) = (ring[0], ring[1], ring[2]);
+            let n = b.sub(a).cross(c.sub(a));
+            assert!(n.dot(a.add(b).add(c)) > 0.0);
+        }
+    }
 
     fn settled(surface: Surface) -> Lift {
         Lift::between(surface, surface, 1.0)

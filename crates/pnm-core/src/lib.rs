@@ -3,6 +3,8 @@
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
 mod bend;
+pub mod ck;
+mod ckconstruct;
 pub mod conic;
 pub mod constraints;
 mod drawn;
@@ -15,7 +17,9 @@ pub mod expr;
 pub mod geometry;
 mod hconic;
 mod hconstruct;
+pub mod hilbert;
 mod hsolid;
+mod nconstruct;
 pub use hsolid::boundary as hyperbolic_boundary;
 mod elliptic;
 pub mod history;
@@ -25,10 +29,12 @@ mod kappa;
 pub mod measure;
 pub mod metadata;
 mod minkowski;
+pub mod norm;
 mod pconstruct;
 pub mod pdf_font;
 pub mod projective;
 mod quotient;
+mod scone;
 mod sconic;
 mod sconstruct;
 pub mod solid;
@@ -40,7 +46,7 @@ pub mod vecexpr;
 mod view;
 pub use bend::{Blockers, MIN_CURVATURE};
 pub use elliptic::{PEN_DOWN, PEN_UP, RING};
-pub use hsurface::{Lift, Surface};
+pub use hsurface::{ball_skin, Lift, Surface};
 pub use view::ViewMap;
 
 pub use constraints::{Constraint, SolveReport, SolveStatus};
@@ -1159,9 +1165,19 @@ impl Construction {
         through: ObjectId,
         reference: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
-        self.add_derived_line(through, reference, |through, reference| {
+        let id = self.add_derived_line(through, reference, |through, reference| {
             ObjectKind::Parallel { through, reference }
-        })
+        })?;
+        // A Cayley–Klein plane has one parallel only where its absolute is at infinity, at K = 0.
+        if self.is_ck() && !self.ck_curve_defined(id) {
+            self.objects.pop();
+            self.next_id -= 1;
+            return Err(GeometryError::InvalidProject(
+                "only a plane with K = 0 has one parallel: elsewhere use the limiting parallels"
+                    .into(),
+            ));
+        }
+        Ok(id)
     }
 
     /// The centre of a circle, ellipse or hyperbola.
@@ -1673,6 +1689,8 @@ impl Construction {
             self.spherical_object_defined(id)
         } else if self.is_elliptic() {
             self.elliptic_object_defined(id)
+        } else if self.is_ck() {
+            self.ck_object_defined(id)
         } else {
             self.conic_geometries().contains_key(&id)
         }
@@ -1811,6 +1829,13 @@ impl Construction {
                 match &object.kind {
                     ObjectKind::Locus { .. } => {
                         let at = positions.get(&subject).copied().unwrap_or(nan);
+                        // In the elliptic disk a point that goes over the rim comes in on the other side:
+                        // the curve is cut there, not drawn across the disk.
+                        if self.is_elliptic()
+                            && points.last().is_some_and(|last| last.distance(at) > 1.0)
+                        {
+                            points.push(nan);
+                        }
                         // Far out on the stereographic plane the curve runs off to the south pole: cut it there.
                         points.push(if self.is_curved() && at.length() > 1.0e4 {
                             nan
@@ -1854,6 +1879,9 @@ impl Construction {
         }
         if self.is_projective() {
             return self.projective_conics();
+        }
+        if self.is_ck() || self.is_metric_plane() {
+            return BTreeMap::new();
         }
         if self.is_minkowski() {
             return self.minkowski_conics().into_iter().collect();
@@ -2133,6 +2161,8 @@ impl Construction {
             || self.is_spherical()
             || self.is_elliptic()
             || self.is_kappa()
+            || self.is_ck()
+            || self.is_metric_plane()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -2261,9 +2291,9 @@ impl Construction {
         if index > 1 {
             return Err(GeometryError::InvalidIntersectionIndex);
         }
-        if !self.is_hyperbolic() {
+        if !self.is_hyperbolic() && !self.is_ck() {
             return Err(GeometryError::InvalidProject(
-                "limiting parallels exist only in hyperbolic geometry".into(),
+                "limiting parallels exist only where the absolute has real points: hyperbolic geometry and the Cayley–Klein planes".into(),
             ));
         }
         let id = self.add_derived_line(through, reference, |through, reference| {
@@ -2273,7 +2303,12 @@ impl Construction {
                 index,
             }
         })?;
-        if self.hyperbolic_curve_defined(id) {
+        let defined = if self.is_ck() {
+            self.ck_curve_defined(id)
+        } else {
+            self.hyperbolic_curve_defined(id)
+        };
+        if defined {
             Ok(id)
         } else {
             self.objects.pop();
@@ -2531,7 +2566,45 @@ impl Construction {
             }
             return self.push_intersection(first, second, index);
         }
+        let conics = [first, second]
+            .iter()
+            .any(|id| self.get(*id).is_some_and(|o| o.kind.is_conic()));
+        if (self.is_elliptic() || self.is_spherical()) && conics {
+            // A conic is two ovals on the sphere: a line meets it up to four times, a circle or a conic up to eight.
+            if usize::from(index) >= scone::MOST_MEETINGS {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            let meets = if self.is_elliptic() {
+                self.elliptic_curves_meet(first, second, index)
+            } else {
+                self.spherical_curves_meet(first, second, index)
+            };
+            if first == second || !meets {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
         if self.is_elliptic() {
+            // Two lines meet once, a line and a circle twice, two circles up to four times; an arc counts
+            // as its circle.
+            let circles = [first, second]
+                .iter()
+                .filter(|id| {
+                    self.get(**id).is_some_and(|o| {
+                        o.kind.is_circle()
+                            || matches!(o.kind, ObjectKind::Arc { .. } | ObjectKind::Sector { .. })
+                    })
+                })
+                .count();
+            if index >= [1, 2, 4][circles] {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second || !self.elliptic_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
+        if self.is_ck() {
             // Two lines meet once, a line and a circle twice, two circles up to four times.
             let circles = [first, second]
                 .iter()
@@ -2540,7 +2613,21 @@ impl Construction {
             if index >= [1, 2, 4][circles] {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
-            if first == second || !self.elliptic_curves_meet(first, second, index) {
+            if first == second || !self.ck_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
+        if self.is_metric_plane() {
+            // Circles are convex: two lines meet once, anything with a circle at most twice.
+            let circles = [first, second]
+                .iter()
+                .filter(|id| self.get(**id).is_some_and(|o| o.kind.is_circle()))
+                .count();
+            if index >= [1, 2, 2][circles] {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second || !self.metric_curves_meet(first, second, index) {
                 return Err(GeometryError::NoIntersection);
             }
             return self.push_intersection(first, second, index);
@@ -2561,6 +2648,16 @@ impl Construction {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
             if first == second || !self.spherical_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
+        if self.is_hyperbolic() && conics {
+            // A hyperbola has two branches, and a conic is no circle: it is looked for up to a few times.
+            if usize::from(index) >= hconic::MOST_MEETINGS {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second || !self.hyperbolic_curves_meet(first, second, index) {
                 return Err(GeometryError::NoIntersection);
             }
             return self.push_intersection(first, second, index);
@@ -2867,7 +2964,13 @@ impl Construction {
     /// Centre and radius of every circle that is currently defined.
     pub fn circle_geometries(&self) -> BTreeMap<ObjectId, (Vec2, f64)> {
         let mink = self.is_minkowski();
-        if self.is_projective() || self.is_elliptic() || self.is_kappa() || self.glue().is_some() {
+        if self.is_projective()
+            || self.is_elliptic()
+            || self.is_kappa()
+            || self.is_ck()
+            || self.is_metric_plane()
+            || self.glue().is_some()
+        {
             return BTreeMap::new();
         }
         if self.is_spherical() {
@@ -2909,6 +3012,12 @@ impl Construction {
         }
         if self.is_kappa() {
             return self.kappa_positions();
+        }
+        if self.is_ck() {
+            return self.ck_positions();
+        }
+        if self.is_metric_plane() {
+            return self.metric_positions();
         }
         if self.is_spherical() {
             return self.spherical_positions();
@@ -3115,6 +3224,10 @@ impl Construction {
             geometry::GeometryFamily::Elliptic => self.validate_elliptic()?,
             geometry::GeometryFamily::Curvature => self.validate_kappa()?,
             geometry::GeometryFamily::Minkowski => self.validate_minkowski()?,
+            geometry::GeometryFamily::CayleyKlein => self.validate_ck()?,
+            geometry::GeometryFamily::Normed | geometry::GeometryFamily::Hilbert => {
+                self.validate_metric()?
+            }
             geometry::GeometryFamily::Torus
             | geometry::GeometryFamily::Mobius
             | geometry::GeometryFamily::KleinBottle => self.validate_glued()?,

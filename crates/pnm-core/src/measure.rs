@@ -70,7 +70,7 @@ impl Quantity {
         match family {
             GeometryFamily::Euclidean => !matches!(self, Self::CrossRatio | Self::ParallelAngle),
             // Intervals and areas; a perimeter would add times to distances.
-            GeometryFamily::Minkowski => matches!(
+            GeometryFamily::Minkowski | GeometryFamily::CayleyKlein => matches!(
                 self,
                 Self::Distance | Self::Length | Self::Area | Self::Radius
             ),
@@ -90,6 +90,20 @@ impl Quantity {
             }
             // Incidence only: distances, angles and areas need a metric; the cross-ratio does not.
             GeometryFamily::Projective => self == Self::CrossRatio,
+            // A norm measures lengths; its areas are those of the coordinates, and slopes are as drawn.
+            GeometryFamily::Normed => matches!(
+                self,
+                Self::Distance
+                    | Self::Length
+                    | Self::Perimeter
+                    | Self::Radius
+                    | Self::Area
+                    | Self::Slope
+            ),
+            GeometryFamily::Hilbert => matches!(
+                self,
+                Self::Distance | Self::Length | Self::Perimeter | Self::Radius
+            ),
         }
     }
 }
@@ -495,6 +509,12 @@ impl Construction {
         }
         if self.is_minkowski() {
             return self.minkowski_measurements(pixels_per_unit);
+        }
+        if self.is_ck() {
+            return self.ck_measurements(pixels_per_unit);
+        }
+        if self.is_metric_plane() {
+            return self.metric_measurements(pixels_per_unit);
         }
         if self.is_spherical() {
             return self.spherical_measurements(pixels_per_unit);

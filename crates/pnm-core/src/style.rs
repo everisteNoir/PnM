@@ -7,6 +7,10 @@ pub const MIN_WIDTH: f64 = 0.5;
 pub const MAX_WIDTH: f64 = 12.0;
 pub const MIN_POINT_SIZE: f64 = 1.0;
 pub const MAX_POINT_SIZE: f64 = 14.0;
+/// Size of a measurement's number, in pixels; 12 when unset.
+pub const MIN_TEXT_SIZE: f64 = 8.0;
+pub const MAX_TEXT_SIZE: f64 = 40.0;
+pub const DEFAULT_TEXT_SIZE: f64 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +54,9 @@ pub struct Style {
     /// A segment drawn as a vector, with an arrowhead at its end.
     #[serde(default, skip_serializing_if = "is_false")]
     pub arrow: bool,
+    /// Size of a measurement's number in pixels (screen) / points (exports).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_size: Option<f64>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -87,7 +94,15 @@ impl Style {
         if !in_range(self.point_size, MIN_POINT_SIZE, MAX_POINT_SIZE) {
             return bad("style point size is out of range");
         }
+        if !in_range(self.text_size, MIN_TEXT_SIZE, MAX_TEXT_SIZE) {
+            return bad("style text size is out of range");
+        }
         Ok(())
+    }
+
+    /// How much larger than usual a measurement's number is written (1 when unset).
+    pub fn text_scale(&self) -> f64 {
+        self.text_size.unwrap_or(DEFAULT_TEXT_SIZE) / DEFAULT_TEXT_SIZE
     }
 
     /// Channels 0..=1 of the colour, if set.

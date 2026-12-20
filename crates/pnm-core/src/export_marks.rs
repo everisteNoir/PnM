@@ -66,8 +66,9 @@ fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
         | GeometryFamily::Torus
         | GeometryFamily::Mobius
         | GeometryFamily::KleinBottle => construction.view_angles(construction.view_map()),
-        GeometryFamily::Projective => Vec::new(),
+        GeometryFamily::Projective | GeometryFamily::Normed | GeometryFamily::Hilbert => Vec::new(),
         GeometryFamily::Minkowski => construction.minkowski_angles(),
+        GeometryFamily::CayleyKlein => construction.ck_angles(),
         GeometryFamily::Euclidean => {
             let positions = construction.positions();
             let straights = construction.straight_geometries();
@@ -157,11 +158,14 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             position: at(first + sweep / 2.0, ANGLE_LABEL_PX * unit),
             rotation: 0.0,
             // Spacetime measures an angle as a rapidity, which is not an angle of the paper.
-            text: if construction.geometry.family == GeometryFamily::Minkowski {
+            text: if construction.geometry.family == GeometryFamily::Minkowski
+                || construction.ck_spacetime()
+            {
                 format!("φ = {}", number(size))
             } else {
                 format!("{:.1}°", size.to_degrees())
             },
+            scale: 1.0,
         });
     }
 
@@ -179,6 +183,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                 rotation: 0.0,
                 text: (*line).into(),
                 from_left: true,
+                scale: 1.0,
             });
         }
     }
@@ -192,8 +197,9 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         };
         let value = measured.value.unwrap_or(f64::NAN);
         // In spacetime a length is written by its kind: a proper distance, a proper time, or none.
-        let spacetime =
-            construction.geometry.family == GeometryFamily::Minkowski && quantity != Quantity::Area;
+        let spacetime = (construction.geometry.family == GeometryFamily::Minkowski
+            || construction.ck_spacetime())
+            && quantity != Quantity::Area;
         // A number at infinity, or where the model shows nothing (NaN), is not written.
         if !measured.anchor.x.is_finite()
             || measured.anchor.x.abs().max(measured.anchor.y.abs()) > FAR
@@ -219,6 +225,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                         }
                     )
                 },
+                scale: object.style.as_ref().map_or(1.0, Style::text_scale),
             });
             continue;
         };
@@ -287,6 +294,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             } else {
                 number(value)
             },
+            scale: object.style.as_ref().map_or(1.0, Style::text_scale),
         });
     }
 }
@@ -345,6 +353,42 @@ mod tests {
         assert!(tikz.contains("$^\\circ$") && tikz.contains("A = 6"));
         let pdf = String::from_utf8(to_pdf(&c, &options).unwrap()).unwrap();
         assert!(pdf.contains("(A = 6) Tj") && pdf.contains(" Tm "));
+    }
+
+    #[test]
+    fn a_measurement_is_written_at_its_text_size() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.0, 4.0)).unwrap();
+        let d = c.add_point(Vec2::new(3.0, 0.0)).unwrap();
+        let triangle = c.add_polygon(&[a, b, d]).unwrap();
+        let area = c.add_measure(Quantity::Area, vec![triangle]).unwrap();
+        let big = |size| Style {
+            text_size: Some(size),
+            ..Style::default()
+        };
+        // Out of range is refused and changes nothing.
+        assert!(c.set_style(area, Some(big(200.0))).is_err());
+        assert!(c.set_style(area, Some(big(f64::NAN))).is_err());
+        c.set_style(area, Some(big(24.0))).unwrap();
+        let scene = build_scene(&c).unwrap();
+        assert_eq!(scene.texts[0].scale, 2.0);
+        let options = ExportOptions::default();
+        assert!(to_svg(&c, &options).unwrap().contains("font-size=\"30\""));
+        assert!(to_tikz(&c, &options).unwrap().contains("scale=2, "));
+        let pdf = String::from_utf8(to_pdf(&c, &options).unwrap()).unwrap();
+        assert!(pdf.contains("BT /F1 19 Tf"));
+        // It is saved with the document.
+        let json = c.to_json().unwrap();
+        assert!(json.contains("text_size"));
+        assert_eq!(
+            Construction::from_json(&json)
+                .unwrap()
+                .get(area)
+                .unwrap()
+                .style,
+            Some(big(24.0))
+        );
     }
 
     #[test]

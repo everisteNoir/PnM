@@ -1,0 +1,90 @@
+# Performance
+
+Measured 2026-12-19 on the development machine: Windows 10, Intel UHD Graphics 620 (integrated GPU, Direct3D 11 through ANGLE), headless Microsoft Edge, canvas 1280×800 at 1×. Numbers are milliseconds as median / 90th percentile (or mean / p50 / p95 where the line says so). 16.7 ms is one frame at 60 Hz. A faster GPU changes the raster numbers most; the JavaScript and WebAssembly numbers move less.
+
+How to repeat them (after `npm run build` in `apps/web`):
+
+```powershell
+node scripts/ui-test.mjs --bench 1000          # built-in benchmark (lib/bench.ts); also 100, 10000
+node scripts/ui-test.mjs --bench-interact 1000 # real frames while hovering, panning, previewing, sliding
+node scripts/ui-test.mjs --bench-open 10000    # opening the app with a draft of that many objects
+```
+
+## The scene
+
+Half points, the rest segments and circles between consecutive points (`scene()` in `scripts/ui-test.mjs`, the same in `lib/bench.ts`). In the flat plane the points spread over ±14 × ±9 units, so many circles are larger than the screen. The Cayley–Klein scenes of `--bench-interact` keep their points within ±0.7, so they are smaller on screen and not comparable with the flat one.
+
+## Startup and memory
+
+From navigating to the app until the landing page has gone, the origin clicked as soon as it can be (`--bench-open`): the first visit, with nothing cached, then two more. The JS heap is read after the first, following a garbage collection.
+
+| Objects | Open the app with the draft, before | After (2026-12-19) | JS heap after GC, before → after |
+|---|---|---|---|
+| 0 | 3.1 · 1.5 · 1.4 s | 2.6 · 1.4 · 1.4 s | 3.7 → 3.7 MB |
+| 1,000 | 3.7 · 2.5 · 2.0 s | 3.3 · 1.8 · 1.7 s | 8.9 → 6.9 MB |
+| 10,000 | 15.6 · 14.5 · 14.9 s | 6.7 · 7.3 · 5.9 s | 51.0 → 9.1 MB |
+
+The WebAssembly module is 3.2 MB as served by the test server (uncompressed). Startup to a ready engine is about 1.3 s.
+
+**Where the 10,000-object opening went** (CPU profile of an unminified build; the engine's part, reading the draft and the first snapshot, is under 0.1 s):
+
+- **The Objects list put all 10,000 rows on the page,** behind the landing page, each with its own glide-in. Every glide reads the row's computed style while the rows before it are still being added, so the style of the whole list was worked out again for each row, and the toolbar's unfold transitions then laid out a page of 10,000 rows. That was about 4.6 s before the origin could be clicked. A group now shows 200 rows and 200 more each time its end is scrolled near (a "… more" line marks it), so a row still glides in when it comes.
+- **The canvas was drawn behind the landing page,** where it is invisible (opacity 0), at the unfitted view. The display took about 4 s to rasterise that frame, and the click on the origin waited for it. Nothing is drawn there now until the origin is clicked.
+- **What is left is raster.** Entering takes three frames (the landing page's fade has to start and to finish while the grid spreads and the camera glides to the drawing), and at 10,000 objects one frame takes about 1.5–1.8 s to rasterise on this machine (about 0.12 s at 1,000): the Canvas 2D cost described under Raster below, which only a change of renderer (E4) would cut.
+
+A UI test opens a 1,500-object draft and fails when the hidden canvas has been drawn on or when every row is on the page at once.
+
+## Drawing (JavaScript side) and the WASM boundary
+
+| | 1,000 objects | 10,000 objects |
+|---|---|---|
+| Redraw while panning and zooming, commands only (p50) | 2.7 | 23.6 |
+| Point drag, per pointer event (p50) | 1.0 | 11.1 |
+| Snapshot as JS objects (serde-wasm-bindgen, p50) | 0.8 | 12.0 |
+| The same document as JSON text + `JSON.parse` (p50) | 2.1 | 18.9 |
+| Geometry arrays: points, straights, circles, arcs, conics (p50) | 0.8 | 9.6 |
+| Geometry arrays read into maps (p50) | 0.4 | 4.2 |
+
+**E3, the boundary:** the snapshot crosses once per edit, not per frame, and serde-wasm-bindgen is already about 1.6–2.6× faster than the JSON route. A drag reads only the flat geometry arrays. At 10,000 objects an edit costs about 12 ms and a drag event about 11 ms, under a frame. Sending only what changed would save little next to the raster cost below, so it is not done.
+
+## Raster: where the frames go
+
+`--bench-interact 1000` (median / p90 / worst, raster included):
+
+| Plane | Hover | Pan | Circle preview | K / Time slider |
+|---|---|---|---|---|
+| Euclidean | 116.6 / 133.3 / 149.9 | 116.6 / 149.8 / 183.3 | 116.6 / 133.2 / 149.9 | 199.5 / 249.8 / 416.2 |
+| Galilean | 16.7 / 49.9 / 66.5 | 16.7 / 33.2 / 33.4 | 33.2 / 33.4 / 49.9 | 133.2 / 183.2 / 233.1 |
+| de Sitter | 116.6 / 183.1 / 216.5 | 116.5 / 149.8 / 149.9 | 116.5 / 133.3 / 149.8 | 133.2 / 166.6 / 199.9 |
+| Co-Euclidean | 17.0 / 66.5 / 83.3 | 16.7 / 33.2 / 50.1 | 16.8 / 33.4 / 50.0 | 133.2 / 183.2 / 249.7 |
+
+The build before the Space/Manim themes gives the same numbers (Euclidean hover 133 ms), so they are not a regression. A CPU profile of a Euclidean hover shows about 0.3 s of our own JavaScript in 60 frames; the rest is rasterisation.
+
+The same 1,000-object flat scene, raster-timed in `--bench` (mean / p50 / p95):
+
+| Drawn | Time |
+|---|---|
+| Everything | 109.1 / 107.3 / 125.6 |
+| Only the 500 points | 45.2 / 20.1 / 105.8 |
+| Only the 333 segments | 46.9 / 47.2 / 54.8 |
+| Only the 167 circles | 58.5 / 57.9 / 73.8 |
+| Everything, glows off (what a lagging machine gets) | 70.7 / 65.7 / 92.2 |
+
+Canvas 2D experiments on the same shapes, outside the app (frames by `requestAnimationFrame`, so in steps of 16.7):
+
+- An empty frame or the 500 points alone: 16.6. Segments as thin translucent strokes: 33.3; as 1 px opaque lines: 16.7.
+- The 167 circles' core stroke: 49.9. **Drawing only the arc of each circle that faces the screen gives the same 49.9:** the cost is the coverage of large overlapping anti-aliased strokes, not the parts off the screen.
+- Reading one pixel back each frame (as the benchmarks do) does not change the frame time (133 with, 150 without).
+
+**E2, culling:** objects off the screen already cost little: the recorded commands for 1,000 objects take 2.7 ms, and Skia clips cheaply. Cutting curves to the screen did not help where the time really goes, so no culling was added. Hover hit-testing is well under a millisecond at 1,000 objects, so no spatial index was added either.
+
+## E4: Canvas 2D or WebGL 2
+
+A WebGL 2 prototype drew the same scene: 333 segments, 167 circles as 128-sided polylines (21,581 pieces in all), each as an instanced quad with a soft edge, a halo pass and a core pass like the app's, and 500 round points.
+
+| | Frame | Draw + read one pixel back |
+|---|---|---|
+| Canvas 2D (the app's way) | 133–150 | — |
+| WebGL 2 prototype | 16.6 (held at 60 Hz) | 10.3 |
+
+**WebGL 2 is clearly faster on this machine, at least eight times.** The prototype leaves out round caps and joins, dashes, per-object colours and the finer anti-aliasing of Canvas 2D. Moving the line and point layer to WebGL 2 would mean drawing those, the glows and every effect of both themes again, while texts, labels and exports stay as they are. That is a change of renderer, not a fix, so it waits for a decision; Canvas 2D stays.

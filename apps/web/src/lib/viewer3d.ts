@@ -1,7 +1,9 @@
-import { isTone } from './palette';
+import { isTone, MANIM_GOLD, MANIM_INK } from './palette';
+import { drawTexName } from './renderer';
 import { fadeEdgesWithMask } from './edgeFade';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
+import { isManim, smooth as manimSmooth } from './theme';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
 
@@ -12,6 +14,9 @@ export type SpaceItem = {
   label?: string;
   hidden?: boolean;
   color?: string;
+  /** What body this piece belongs to, for the Manim stage's plain grey solids: a ball, a solid with flat faces, an
+   *  image of a solid (a ball if it has many facets), or nothing (a figure, or anything on the globe). */
+  body?: 'round' | 'flat' | 'image';
   opacity: number;
   /** 0 is always drawn; a finer layer (1, 2) only when the object is large on screen. */
   detail?: number;
@@ -28,7 +33,107 @@ interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolea
 /** What is under the pointer on the globe: screen position, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
+
+/** A skin less solid than this is glass: seen through, it hides only its own grid, and it is lit like glass. */
+const GLASS = 0.7;
+
+/** Newell's normal of a face in space: its direction is the side the corners go round counterclockwise. */
+function newell(ring: Vec3[]): Vec3 {
+  let x = 0, y = 0, z = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    x += (a.y - b.y) * (a.z + b.z); y += (a.z - b.z) * (a.x + b.x); z += (a.x - b.x) * (a.y + b.y);
+  }
+  return { x, y, z };
+}
+
+/**
+ * Draws the skin of a surface (the Manim stage's shaded hyperbolic surfaces) with WebGL into a canvas of its own, which
+ * is then laid on the 2D canvas: the GPU shades a thousand small faces smoothly between their corners and keeps only
+ * the nearest at each pixel, which Canvas 2D can only do slowly with a gradient per triangle. Every corner comes already
+ * on the screen, with its shade and alpha worked out by the viewer; this only fills triangles.
+ */
+class SkinLayer {
+  readonly canvas = document.createElement('canvas');
+  private gl: WebGLRenderingContext;
+  private buffer: WebGLBuffer;
+  private data = new Float32Array(0);
+
+  private constructor(gl: WebGLRenderingContext, buffer: WebGLBuffer) { this.gl = gl; this.buffer = buffer; }
+
+  /** A layer, or null where WebGL is not to be had (the skin is then drawn on the 2D canvas). */
+  static make(): SkinLayer | null {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl', { antialias: true, depth: true, premultipliedAlpha: true, alpha: true });
+    if (!gl) return null;
+    const shader = (type: number, source: string) => {
+      const s = gl.createShader(type)!;
+      gl.shaderSource(s, source);
+      gl.compileShader(s);
+      return s;
+    };
+    const program = gl.createProgram()!;
+    // Each corner: position on the screen in clip space, depth, grey and alpha.
+    gl.attachShader(program, shader(gl.VERTEX_SHADER, 'attribute vec3 p; attribute vec2 c; varying vec2 v; void main() { v = c; gl_Position = vec4(p, 1.0); }'));
+    gl.attachShader(program, shader(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec2 v; void main() { gl_FragColor = vec4(vec3(v.x) * v.y, v.y); }'));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+    gl.useProgram(program);
+    const buffer = gl.createBuffer();
+    if (!buffer) return null;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    const p = gl.getAttribLocation(program, 'p'), c = gl.getAttribLocation(program, 'c');
+    gl.enableVertexAttribArray(p);
+    gl.enableVertexAttribArray(c);
+    gl.vertexAttribPointer(p, 3, gl.FLOAT, false, 20, 0);
+    gl.vertexAttribPointer(c, 2, gl.FLOAT, false, 20, 12);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    const layer = new SkinLayer(gl, buffer);
+    (layer as { canvas: HTMLCanvasElement }).canvas = canvas;
+    return layer;
+  }
+
+  /** Fills the faces (screen corners, a shade 0..1 at each, and the alpha of each face) on a canvas of the size given,
+   *  `nearness` telling which corner is nearer the camera (larger is nearer). */
+  render(faces: { pts: Screen[]; shades: number[]; alpha: number; fades?: number[] }[], width: number, height: number, scale: number, nearness: (p: Screen) => number): void {
+    const gl = this.gl;
+    const w = Math.round(width * scale), h = Math.round(height * scale);
+    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    let lo = Infinity, hi = -Infinity, count = 0;
+    for (const f of faces) {
+      count += 3 * Math.max(0, f.pts.length - 2);
+      for (const p of f.pts) { const n = nearness(p); if (n < lo) lo = n; if (n > hi) hi = n; }
+    }
+    if (!count) return;
+    if (this.data.length < count * 5) this.data = new Float32Array(count * 5 * 2);
+    const out = this.data, span = hi - lo || 1;
+    let k = 0;
+    const put = (p: Screen, shade: number, alpha: number) => {
+      out[k++] = p.x / width * 2 - 1;
+      out[k++] = 1 - p.y / height * 2;
+      out[k++] = .98 - 1.96 * (nearness(p) - lo) / span; // the nearest is the smallest
+      out[k++] = (27 + 120 * shade) / 255; // from the edge of the globe's ball (#1b1b1b) past its highlight
+      out[k++] = alpha;
+    };
+    for (const f of faces) {
+      for (let i = 1; i + 1 < f.pts.length; i++) {
+        const a = (j: number) => f.alpha * (f.fades ? f.fades[j] : 1);
+        put(f.pts[0], f.shades[0], a(0));
+        put(f.pts[i], f.shades[i], a(i));
+        put(f.pts[i + 1], f.shades[i + 1], a(i + 1));
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, out.subarray(0, k), gl.STREAM_DRAW);
+    gl.drawArrays(gl.TRIANGLES, 0, count);
+  }
+}
 
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
@@ -41,7 +146,12 @@ const BORN_MS = 750;
 /** On-screen radius (px) from which each finer grid layer of a sphere fades in; it is fully in 30% further. */
 const DETAIL_FROM = [0, 110, 240];
 const DIE_MS = 480;
+/** How long the grid on a model takes to draw itself in, as Manim's Create, or to fade out. */
+const MESH_MS = 1000;
 const smooth = (t: number) => t * t * (3 - 2 * t);
+/** How objects come and go: Manim's Create (one second) and FadeOut on its own rate in the Manim theme. */
+const rate = (t: number) => (isManim() ? manimSmooth(t) : smooth(t));
+const bornMs = () => (isManim() ? 1000 : BORN_MS);
 
 export class Viewer3D {
   private ctx: CanvasRenderingContext2D;
@@ -231,6 +341,16 @@ export class Viewer3D {
   minExtent = 3;
   /** On a globe only the near side can be hovered, as in `pickGlobe`. */
   globe = false;
+  /** Whether a hyperbolic plane is shown on a surface (not the globe of a spherical document). */
+  surface = false;
+  /** Manim: whether the grid on a model (the globe, a hyperbolic surface) is drawn; the model alone is plain.
+   *  Turned on, its lines draw themselves along the surface (Create); turned off, they fade out. */
+  get mesh(): boolean { return this.meshOn; }
+  set mesh(on: boolean) { if (on !== this.meshOn) { this.meshOn = on; this.meshT0 = performance.now(); } }
+  private meshOn = false;
+  private meshT0 = -Infinity;
+  /** How far the grid has come since it was last turned on or off, eased; 1 once it has settled. */
+  private meshStep(now: number): number { return rate(Math.min(1, Math.max(0, (now - this.meshT0) / MESH_MS))); }
   /** Whether the far side of what is shown on the globe can be picked: a surface that is not closed shows its inside. */
   nearOnly = true;
   setShowHidden(on: boolean): void { this.showHidden = on; this.kick(); }
@@ -417,6 +537,7 @@ export class Viewer3D {
     const body: string[] = [];
     const pts = (a: Screen[]) => a.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
     this.forEachDrawable((d) => {
+      if (d.ball) return; // the Manim stage's shaded ball: the paper keeps the sphere's own facets
       const color = ink(d.color);
       if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${color}" stroke-opacity=".5"/>`);
       else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity) * (d.dim ?? 1)}"/>`);
@@ -514,6 +635,103 @@ export class Viewer3D {
     }
     return out;
   }
+
+  /** Manim: the grey of a face lit from the upper left of the screen, by how it faces that light (#1e1e1e to #787878). */
+  private shade(ring: Vec3[]): string {
+    const n = newell(ring);
+    const g = Math.round(30 + 90 * this.lit(n, this.facing(n))).toString(16).padStart(2, '0');
+    return `#${g}${g}${g}`;
+  }
+
+  /** +1 when the side of a surface with normal `n` (in space) faces the camera, else -1. */
+  private facing(n: Vec3): number {
+    const c = this.pc;
+    const y1 = -n.x * c.sy + n.y * c.cy;
+    return -(y1 * c.cp - n.z * c.sp) < 0 ? -1 : 1;
+  }
+
+  /** How strongly the side `side` of a surface with normal `n` is lit from the upper left of the screen, 0 to 1. */
+  private lit(n: Vec3, side: number, glass = false): number {
+    const c = this.pc;
+    const nx = n.x, ny = n.y, nz = n.z;
+    const right = nx * c.cy + ny * c.sy;
+    const y1 = -nx * c.sy + ny * c.cy;
+    const toward = -(y1 * c.cp - nz * c.sp);
+    const up = y1 * c.sp + nz * c.cp;
+    const len = Math.hypot(right, up, toward) || 1;
+    const diffuse = Math.max(0, (-.45 * right + .65 * up + .61 * toward) * side / len);
+    // A glossy highlight, as on the grey ball of the globe: the light's half-way vector with the eye, (-.45, .65, 1.61).
+    const half = Math.max(0, (-.45 * right + .65 * up + 1.61 * toward) * side / len / 1.79);
+    const shine = half ** 24;
+    if (!glass) return Math.min(1, .78 * diffuse ** 1.4 + .4 * shine);
+    // Glass is pale and brightest where it turns away from the eye, so its outline and folds show, as in the videos.
+    const edge = 1 - Math.abs(toward) / len;
+    return Math.min(1, .3 + .4 * diffuse + .7 * edge * edge + .3 * shine);
+  }
+
+  /** The normals of a skin at its corners, each the sum of the normals of the faces that meet there, so it can be
+   *  shaded smoothly; kept until the items change. */
+  private skinNormals = new WeakMap<SpaceItem, Vec3[]>();
+  /** Where the skin is drawn: WebGL, made when first needed; null where there is none (then the 2D canvas draws it). */
+  private skinLayer: SkinLayer | null | undefined;
+  private normalsFor(items: SpaceItem[]): void {
+    const sums = new Map<string, Vec3>();
+    const key = (p: Vec3) => `${Math.round(p.x * 1e5)},${Math.round(p.y * 1e5)},${Math.round(p.z * 1e5)}`;
+    const skins = items.filter((item) => item.label === 'skin' && item.kind.type === 'polygon' && !this.skinNormals.has(item));
+    if (!skins.length) return;
+    for (const item of skins) {
+      const ring = (item.kind as { data: { ring: Vec3[] } }).data.ring;
+      const n = newell(ring), len = Math.hypot(n.x, n.y, n.z) || 1;
+      for (const p of ring) {
+        const k = key(p), s = sums.get(k);
+        if (s) { s.x += n.x / len; s.y += n.y / len; s.z += n.z / len; } else sums.set(k, { x: n.x / len, y: n.y / len, z: n.z / len });
+      }
+    }
+    for (const item of skins) this.skinNormals.set(item, (item.kind as { data: { ring: Vec3[] } }).data.ring.map((p) => sums.get(key(p))!));
+  }
+
+  /** Manim globe: the stretches of a line on the far half of the ball are dashed and fainter, as in the videos, and the
+   *  far pieces of a filled figure are left out (the ball hides them). The ball is centred on the origin, so the far
+   *  half is where the depth is positive. */
+  private farSideDashed(list: Drawable[]): Drawable[] {
+    const out: Drawable[] = [];
+    for (const d of list) {
+      if (d.ball || d.kind === 'point') { out.push(d); continue; }
+      if (d.kind === 'polygon') { if (d.depth <= 0) out.push(d); continue; }
+      const grid = !!d.thin; // the globe's own grid is hidden behind it, not dashed
+      let run: Screen[] = [];
+      let far = d.pts[0].depth > 0;
+      const flush = () => {
+        if (run.length > 1 && !(grid && far)) out.push({ ...d, pts: run, open: undefined, depth: run.reduce((a, p) => a + p.depth, 0) / run.length, dashed: far || undefined, fade: far ? d.fade * .55 : d.fade });
+      };
+      for (const p of d.pts) {
+        const here = p.depth > 0;
+        if (here !== far) { run.push(p); flush(); run = [p]; far = here; } else run.push(p);
+      }
+      flush();
+    }
+    return out;
+  }
+
+  /** Manim: the many facets of one filled figure (a polygon on the globe) become one shape filled once, so no seam
+   *  shows where they meet. Shaded solids and vector heads are left as they are. */
+  private mergedFigures(list: Drawable[]): Drawable[] {
+    const out: Drawable[] = [];
+    const merged = new Map<string, Drawable>();
+    for (const d of list) {
+      if (d.kind !== 'polygon' || d.id === undefined || d.bare || d.head || d.ball || d.unseen) { out.push(d); continue; }
+      const key = `${d.id}|${d.color}`;
+      const into = merged.get(key);
+      if (into) { into.rings!.push(d.pts); into.depth = Math.max(into.depth, d.depth); continue; }
+      const first: Drawable = { ...d, rings: [d.pts] };
+      merged.set(key, first);
+      out.push(first);
+    }
+    return out;
+  }
+
+  /** In the Manim theme what a solid hides is always dashed, as in the videos; elsewhere only in a technical drawing. */
+  private get hiddenDashed(): boolean { return this.technical || isManim(); }
 
   private project(p: Vec3): Screen | null {
     const c = this.pc;
@@ -613,15 +831,74 @@ export class Viewer3D {
       const g = id === undefined || (born >= 1 && fade >= 1) ? undefined : parts.get(id);
       if (!g || !g.n) return null;
       const c = { x: g.x / g.n, y: g.y / g.n, z: g.z / g.n };
-      const size = born < 1 ? born : 0.7 + 0.3 * fade;
+      // Manim's FadeOut only fades; Space lets a deleted solid shrink a little as it goes.
+      const size = born < 1 ? born : isManim() ? 1 : 0.7 + 0.3 * fade;
       return { shown: born < 1 ? fade * born : fade, map: (v: Vec3): Vec3 => ({ x: c.x + (v.x - c.x) * size, y: c.y + (v.y - c.y) * size, z: c.z + (v.z - c.z) * size }) };
     };
+    // The Manim stage draws solids (anything made of several faces: a sphere, a cube, a pyramid) in plain shaded grey,
+    // with light grey edges, and a single flat polygon in its own colour.
+    const manim = isManim();
+    const faces = new Map<number, number>();
+    const bodies = new Map<number, SpaceItem['body']>();
+    if (manim) for (const item of items) {
+      if (item.id === undefined || !item.body) continue;
+      bodies.set(item.id, item.body);
+      if (item.kind.type === 'polygon') faces.set(item.id, (faces.get(item.id) ?? 0) + 1);
+    }
+    const solid = (id: number | undefined) => {
+      const body = id === undefined ? undefined : bodies.get(id);
+      return body === 'round' || body === 'flat' || (body === 'image' && (faces.get(id!) ?? 0) > 1);
+    };
+    // A ball is made of many small facets; its rings are only a wireframe. In the Manim theme it is drawn as one
+    // smoothly shaded disc over its outline, and its facets only hide what is behind them.
+    const curved = (id: number | undefined) => {
+      const body = id === undefined ? undefined : bodies.get(id);
+      return body === 'round' || (body === 'image' && (faces.get(id!) ?? 0) > 24);
+    };
+    const balls = new Map<number, { x: number; y: number; r: number; depth: number; done: boolean }>();
+    if (manim) {
+      const sums = new Map<number, { x: number; y: number; z: number; n: number; ring: Vec3[] }>();
+      for (const item of items) {
+        if (!curved(item.id) || item.kind.type !== 'polygon') continue;
+        const g = sums.get(item.id!) ?? { x: 0, y: 0, z: 0, n: 0, ring: [] };
+        for (const v of item.kind.data.ring) { g.x += v.x; g.y += v.y; g.z += v.z; g.n++; g.ring.push(v); }
+        sums.set(item.id!, g);
+      }
+      for (const [id, g] of sums) {
+        const c = this.project({ x: g.x / g.n, y: g.y / g.n, z: g.z / g.n });
+        if (!c) continue;
+        let r = 0;
+        for (const v of g.ring) { const p = this.project(v); if (p) r = Math.max(r, Math.hypot(p.x - c.x, p.y - c.y)); }
+        balls.set(id, { x: c.x, y: c.y, r, depth: c.depth, done: false });
+      }
+    }
+    // The Manim stage shows the globe as a plain grey ball: its wireframe (the pieces with no object) is left out, the
+    // figure's far side is dashed, and the ball is drawn first, behind everything.
+    const stage = manim && this.globe && !this.surface;
+    if (stage) {
+      const c = this.project({ x: 0, y: 0, z: 0 });
+      let r = 0;
+      for (let i = 0; i < 48; i++) {
+        const a = i * Math.PI / 24, cs = Math.cos(a), sn = Math.sin(a);
+        for (const v of [{ x: cs, y: sn, z: 0 }, { x: cs, y: 0, z: sn }, { x: 0, y: cs, z: sn }]) { const p = this.project(v); if (c && p) r = Math.max(r, Math.hypot(p.x - c.x, p.y - c.y)); }
+      }
+      if (c && r > 0) list.push({ kind: 'polygon', pts: [c, c, c], depth: Infinity, fade: 1, opacity: 1, bare: true, ball: { x: c.x, y: c.y, r } });
+    }
+    // Manim: a surface the plane is shown on (or the ball's sphere) comes with a skin of small faces, shaded grey
+    // like a solid; its grid lines are then drawn dark on it, and its rim light grey, as in the videos.
+    const skinned = manim && items.some((item) => item.label === 'skin');
+    const modelled = skinned || stage; // a model with a plain shaded surface, whose grid is drawn only when asked
+    if (skinned) this.normalsFor(items);
+    const meshT = this.meshStep(performance.now());
+    const meshShown = this.mesh || meshT < 1;
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
+      if (item.label === 'skin' && !manim) continue;
+      if (stage && item.id === undefined && item.kind.type !== 'point' && item.kind.type !== 'label' && !(meshShown && item.opacity < 0.3)) continue;
       let fade = 1;
-      if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - smooth(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
+      if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - rate(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
       let t = 1;
-      if (animated && item.id !== undefined && this.born.has(item.id)) t = smooth(Math.min(1, (now - this.born.get(item.id)!) / BORN_MS));
+      if (animated && item.id !== undefined && this.born.has(item.id)) t = rate(Math.min(1, (now - this.born.get(item.id)!) / bornMs()));
       const k = item.kind;
       if (k.type === 'point' || k.type === 'label') {
         const p = this.project(k.data.position), dim = this.seen(k.data.position.z);
@@ -631,6 +908,17 @@ export class Viewer3D {
       } else if (k.type === 'polyline') {
         const sw = swell(item.id, t, fade);
         const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
+        // Manim: a solid's edges are light grey, and the faint grid of a sphere is left out: its shading shows the shape.
+        if (manim && (thin || curved(item.id)) && solid(item.id)) continue;
+        const scenery = modelled && item.id === undefined;
+        if (scenery && thin && !meshShown) continue;
+        if (scenery && thin && meshT < 1) {
+          // Coming: each line draws itself along the surface as it brightens. Going: they fade out.
+          if (this.mesh) t = Math.min(t, meshT);
+          fade *= this.mesh ? meshT : 1 - meshT;
+        }
+        const lineColor = manim && solid(item.id) ? '#8c8c8c' : scenery ? (thin ? '#0c0c0c' : '#c4c4c4') : item.color;
+        const lineOpacity = scenery && thin ? Math.min(.6, item.opacity * 2.5) : item.opacity;
         let showing = 1;
         if (item.id !== undefined) {
           if (!item.detail) {
@@ -650,14 +938,14 @@ export class Viewer3D {
         for (const run of k.data.runs) {
           const above = this.horizon?.from;
           if (above !== undefined && run.some((v) => v.z > above)) {
-            for (const piece of this.faded(run, place, sw ? 1 : t)) list.push({ kind: 'line', ...piece, depth: piece.pts.reduce((a, p) => a + p.depth, 0) / piece.pts.length, fade: shown, id: item.id, color: item.color, opacity: item.opacity, thin });
+            for (const piece of this.faded(run, place, sw ? 1 : t)) list.push({ kind: 'line', ...piece, depth: piece.pts.reduce((a, p) => a + p.depth, 0) / piece.pts.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
             continue;
           }
           if (run.length === 2) {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
             if (!cut) continue;
-            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: item.color, opacity: item.opacity, thin });
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: lineColor, opacity: lineOpacity, thin });
             continue;
           }
           const pts = run.map(place);
@@ -665,20 +953,41 @@ export class Viewer3D {
           let ok = pts as Screen[];
           if (t < 1 && !sw) ok = truncate(ok, t);
           if (ok.length < 2) continue;
-          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: item.color, opacity: item.opacity, thin });
+          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
         }
       } else {
         const sw = swell(item.id, t, fade);
         const ok = this.visibleRing(sw ? k.data.ring.map(sw.map) : k.data.ring);
         const dim = this.seen(k.data.ring.reduce((a, v) => a + v.z, 0) / k.data.ring.length);
         if (!ok || dim <= 0) continue;
-        list.push({ kind: 'polygon', dim, pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: item.color, opacity: item.opacity * (sw ? 1 : t) });
+        const skin = item.label === 'skin';
+        const grey = manim && (skin || solid(item.id));
+        // Manim: a solid's faces are near opaque, so what is behind them is hidden (and dashed, see `hiddenDashed`).
+        const opacity = skin ? item.opacity : grey ? .94 : manim ? Math.max(.55, item.opacity) : item.opacity;
+        const ball = item.id !== undefined ? balls.get(item.id) : undefined;
+        if (ball && !ball.done) {
+          // The shaded disc, once per sphere, a little behind its nearest facets so they stay in front of what they cover.
+          ball.done = true;
+          const s = sw ? sw.shown : fade;
+          const outline = Array.from({ length: 48 }, (_, i) => ({ x: ball.x + ball.r * Math.cos(i * Math.PI / 24), y: ball.y + ball.r * Math.sin(i * Math.PI / 24), depth: ball.depth }));
+          list.push({ kind: 'polygon', dim, pts: outline, depth: ball.depth + ball.r * 1e-6, fade: s, id: item.id, color: item.color, opacity: .94 * (sw ? 1 : t), bare: true, ball: { x: ball.x, y: ball.y, r: ball.r * (sw ? 1 : t) } });
+        }
+        // A skin is shaded smoothly: each corner lit by the surface's normal there, on the side the face shows.
+        const normals = skin ? this.skinNormals.get(item) : undefined;
+        const side = normals ? this.facing(newell(k.data.ring)) : 0;
+        const shades = normals && ok.length === normals.length ? normals.map((n) => this.lit(n, side, item.opacity < GLASS)) : undefined;
+        // How much of a surface that fades out toward its top is there at each corner, so it fades smoothly too.
+        const fades = shades ? k.data.ring.map((p) => this.seen(p.z)) : undefined;
+        list.push({ kind: 'polygon', dim, shades, fades, pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: grey ? this.shade(k.data.ring) : item.color, opacity: opacity * (sw ? 1 : t), bare: grey || undefined, unseen: ball ? true : undefined, skin: skin || undefined });
       }
     }
-    // Painter's order: far first, so near faces cover far ones and points stay on top.
-    const rank = (d: Drawable) => (d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    if (stage) list = this.farSideDashed(list);
+    if (manim) list = this.mergedFigures(list);
+    // Painter's order: far first, so near faces cover far ones and points stay on top. A surface's skin comes first of
+    // all: what it hides is left out or dashed, and the figure on it lies over it.
+    const rank = (d: Drawable) => (d.skin ? -1 : d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
-    if (this.technical && occlude) list = this.withFaceEdges(list);
+    if (this.hiddenDashed && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
     list.forEach(visit);
   }
@@ -697,11 +1006,14 @@ export class Viewer3D {
       const x = k(a), y = k(b);
       return x < y ? `${x}|${y}` : `${y}|${x}`;
     };
+    // A surface's skin and the figure on it have no edges of their own (the figure's sides are its own lines).
+    if (isManim() && list.some((d) => d.skin)) return list;
     const seen = new Set<string>();
     for (const d of list) if (d.kind === 'line') for (let i = 1; i < d.pts.length; i++) seen.add(key(d.pts[i - 1], d.pts[i]));
     const out: Drawable[] = [];
     for (const d of list) {
-      if (d.kind !== 'polygon' || d.opacity < 0.3) { out.push(d); continue; }
+      // In the Manim theme shaded facets and a figure made of many facets (on the globe) have no edges of their own.
+      if (d.kind !== 'polygon' || d.opacity < 0.3 || (isManim() && (d.bare || (d.rings?.length ?? 1) > 1))) { out.push(d); continue; }
       const own: Drawable = { ...d, bare: true };
       out.push(own);
       for (let i = 0; i < d.pts.length; i++) {
@@ -712,7 +1024,7 @@ export class Viewer3D {
       }
     }
     // Lines are drawn after the faces, so the order of the pieces is kept stable by depth within each kind.
-    const rank = (d: Drawable) => (d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
+    const rank = (d: Drawable) => (d.skin ? -1 : d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     return out.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
   }
 
@@ -720,13 +1032,15 @@ export class Viewer3D {
     const c = this.pc;
     const near = (p: Screen) => (c.perspective ? 1 / (c.distance + p.depth) : -p.depth);
     const eps = c.perspective ? (0.004 * this.extent) / (c.distance * c.distance) : 0.004 * this.extent;
-    type Face = { minX: number; maxX: number; minY: number; maxY: number; tris: number[][]; keep: number; src: Drawable; stamp: number; nmax: number };
+    type Face = { minX: number; maxX: number; minY: number; maxY: number; tris: number[][]; keep: number; src: Drawable; stamp: number; nmax: number; slack: number; glass: boolean };
     const faces: Face[] = [];
     let items = 0;
+    const skinned = isManim() && list.some((d) => d.skin);
     for (const d of list) {
       if (d.kind !== 'polygon') { items += d.pts.length; continue; }
+
       const alpha = Math.min(0.28, d.opacity * 0.5) * d.fade;
-      if (alpha < (this.technical ? 0.005 : 0.02) || d.pts.length < 3 || d.pts.length > 8) continue;
+      if (alpha < (this.hiddenDashed ? 0.005 : 0.02) || d.pts.length < 3 || d.pts.length > 8) continue;
       // The fan below is only right for a convex outline.
       let sign = 0, convex = true;
       for (let i = 0; i < d.pts.length && convex; i++) {
@@ -745,17 +1059,25 @@ export class Viewer3D {
         tris.push([first.x, first.y, b.x, b.y, e.x, e.y, near(first), near(b), near(e), det]);
       }
       if (!tris.length) continue;
-      faces.push({
-        minX: Math.min(...d.pts.map((p) => p.x)), maxX: Math.max(...d.pts.map((p) => p.x)),
-        minY: Math.min(...d.pts.map((p) => p.y)), maxY: Math.max(...d.pts.map((p) => p.y)),
-        tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0,
-        nmax: Math.max(...d.pts.map(near)),
-      });
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, nmin = Infinity, nmax = -Infinity;
+      for (const p of d.pts) {
+        const n = near(p);
+        if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+        if (n < nmin) nmin = n; if (n > nmax) nmax = n;
+      }
+      // A face of a curved surface's skin is a chord of it: what lies on the surface may be a little behind the face,
+      // by up to about half the face's own depth, and is not hidden by it.
+      // A see-through skin (the hyperboloid, the ball's sphere) hides only its own grid behind it, so it reads as one
+      // sheet of glass; the figure shows through it.
+      faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
     }
-    if (!faces.length || faces.length * items > 1_500_000) return list;
+    // Too much to compare is left unoccluded. A surface's skin is many small faces spread over the screen, which the
+    // grid below keeps cheap, so it is judged by the faces over each cell instead of by all of them.
+    if (!faces.length || (!skinned && faces.length * items > 1_500_000)) return list;
 
     // Faces are bucketed on a coarse screen grid, so a vertex is only tested against the few faces over its cell.
-    const CELL = 48;
+    // A skin's faces are small, so a finer grid keeps few of them over each cell.
+    const CELL = skinned ? 20 : 48;
     const cols = Math.ceil(c.width / CELL) + 1, rows = Math.ceil(c.height / CELL) + 1;
     const grid: Face[][] = Array.from({ length: cols * rows }, () => []);
     for (const face of faces) {
@@ -763,18 +1085,28 @@ export class Viewer3D {
       const y0 = Math.max(0, Math.floor(face.minY / CELL)), y1 = Math.min(rows - 1, Math.floor(face.maxY / CELL));
       for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) grid[gy * cols + gx].push(face);
     }
+    if (skinned) {
+      let filled = 0, load = 0;
+      for (const cell of grid) if (cell.length) { filled++; load += cell.length; }
+      if (items * (load / Math.max(1, filled)) > 400_000) return list;
+    }
+    let thinNow = false; // whether what is being tested is a faint grid line, which see-through skins hide too
     const factor = (x: number, y: number, n: number): number => {
       const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL);
       if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) return 1;
       let f = 1;
       for (const face of grid[gy * cols + gx]) {
-        if (x < face.minX || x > face.maxX || y < face.minY || y > face.maxY) continue;
+        if (x < face.minX || x > face.maxX || y < face.minY || y > face.maxY || (face.glass && !thinNow)) continue;
         for (const t of face.tris) {
           const u = ((t[3] - t[5]) * (x - t[4]) + (t[4] - t[2]) * (y - t[5])) / t[9];
           const v = ((t[5] - t[1]) * (x - t[4]) + (t[0] - t[4]) * (y - t[5])) / t[9];
           const w = 1 - u - v;
           if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
-          if (u * t[6] + v * t[7] + w * t[8] > n + eps) f *= face.keep;
+          if (u * t[6] + v * t[7] + w * t[8] > n + eps + face.slack) {
+            // Behind a solid skin is simply hidden: no need to look further.
+            if (skinned) return 0;
+            f *= face.keep;
+          }
           break;
         }
       }
@@ -785,7 +1117,20 @@ export class Viewer3D {
     const covers: Cover[] = [];
     let stamp = 0;
     for (const d of list) {
-      if (d.kind === 'polygon') { out.push(d); continue; }
+      thinNow = !!d.thin;
+      if (d.kind === 'polygon') {
+        // Manim: the pieces of a figure on a surface that the surface's skin hides are not drawn.
+        if (skinned && !d.skin && !d.bare && d.id !== undefined) {
+          const rings = (d.rings ?? [d.pts]).filter((ring) => {
+            const m = ring.reduce((a, p) => ({ x: a.x + p.x / ring.length, y: a.y + p.y / ring.length, depth: a.depth + p.depth / ring.length }), { x: 0, y: 0, depth: 0 });
+            return factor(m.x, m.y, near(m)) >= 1;
+          });
+          if (rings.length) out.push(rings.length === (d.rings ?? [d.pts]).length ? d : { ...d, pts: rings[0], rings });
+          continue;
+        }
+        out.push(d);
+        continue;
+      }
       if (d.kind === 'point') {
         const f = factor(d.pts[0].x, d.pts[0].y, near(d.pts[0]));
         out.push(f < 1 ? { ...d, fade: d.fade * f } : d);
@@ -803,9 +1148,9 @@ export class Viewer3D {
         // A face nearer than the edge's nearest end can hide it; one entirely behind the edge cannot.
         const nmin = Math.min(na, nb) - eps;
         const test = (face: Face): void => {
-          if (face.nmax < nmin || face.src === d.own) return;
+          if (face.nmax < nmin || face.src === d.own || (face.glass && !d.thin)) return;
           if (hix < face.minX || lox > face.maxX || hiy < face.minY || loy > face.maxY) return;
-          for (const t of face.tris) hiddenInTriangle(a.x, a.y, b.x, b.y, na, nb, t, eps, face.keep, covers);
+          for (const t of face.tris) hiddenInTriangle(a.x, a.y, b.x, b.y, na, nb, t, eps + face.slack, face.keep, covers);
         };
         for (let k = 0; k <= steps; k++) {
           const gx = Math.floor((a.x + (b.x - a.x) * (k / steps)) / CELL), gy = Math.floor((a.y + (b.y - a.y) * (k / steps)) / CELL);
@@ -816,31 +1161,31 @@ export class Viewer3D {
             test(face);
           }
         }
-        const parts = pieces(covers, this.technical && !d.thin, d.thin ? 0.5 : undefined);
+        const parts = pieces(covers, this.hiddenDashed && !d.thin, d.thin ? 0.5 : undefined).filter((part) => !(skinned && d.thin && part.level < 1));
         if (parts.length === 1 && parts[0].level === 1) { out.push(d); continue; }
         for (const part of parts) {
           const at = (t: number): Screen => {
             const n = na + (nb - na) * t;
             return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: c.perspective ? 1 / n - c.distance : -n };
           };
-          const hidden = this.technical && !d.thin && part.level < 0.5;
+          const hidden = this.hiddenDashed && !d.thin && part.level < 0.5;
           const ends: [boolean, boolean] | undefined = d.open ? [part.t0 <= 0 && d.open[0], part.t1 >= 1 && d.open[1]] : undefined;
-          out.push({ ...d, pts: [at(part.t0), at(part.t1)], fade: hidden ? d.fade : d.fade * part.level, open: ends, dashed: hidden, dashPhase: part.t0 * len });
+          out.push({ ...d, pts: [at(part.t0), at(part.t1)], fade: hidden ? d.fade : d.fade * part.level, open: ends, dashed: hidden || d.dashed, dashPhase: part.t0 * len });
         }
         continue;
       }
       const pts = d.pts;
-      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p)); return d.thin ? (v < 1 ? 0.5 : 1) : this.technical ? (v < 1 ? 0 : 1) : v; });
+      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p)); return d.thin ? (v < 1 ? 0.5 : 1) : this.hiddenDashed ? (v < 1 ? 0 : 1) : v; });
       if (f.every((v) => v === 1)) { out.push(d); continue; }
       let start = 0;
       for (let i = 1; i <= pts.length; i++) {
         if (i < pts.length && Math.abs(f[i] - f[start]) < 0.04) continue;
         const piece = pts.slice(start, i < pts.length ? i + 1 : i);
-        if (piece.length >= 2) {
+        if (piece.length >= 2 && !(skinned && d.thin && f[start] < 1)) {
           const level = f.slice(start, i).reduce((s, v) => s + v, 0) / (i - start);
           const ends: [boolean, boolean] | undefined = d.open && d.pts.length === 2 ? [start === 0 && d.open[0], i >= pts.length && d.open[1]] : d.open;
-          const hidden = this.technical && !d.thin && level < 0.5;
-          out.push({ ...d, pts: d.pts.length === 2 ? [piece[0], piece[piece.length - 1]] : piece, fade: hidden ? d.fade : d.fade * level, open: ends, dashed: hidden });
+          const hidden = this.hiddenDashed && !d.thin && level < 0.5;
+          out.push({ ...d, pts: d.pts.length === 2 ? [piece[0], piece[piece.length - 1]] : piece, fade: hidden ? d.fade : d.fade * level, open: ends, dashed: hidden || d.dashed });
         }
         start = i;
       }
@@ -868,7 +1213,7 @@ export class Viewer3D {
     ctx.clearRect(0, 0, width, height);
     if (this.spin) this.camera.yaw += Math.min(48, this.last ? now - this.last : 16) * 0.00035;
     this.last = now;
-    for (const [id, t0] of this.born) if (now - t0 > BORN_MS) this.born.delete(id);
+    for (const [id, t0] of this.born) if (now - t0 > bornMs()) this.born.delete(id);
     for (const [id, d] of this.dying) if (now - d.t0 > DIE_MS) this.dying.delete(id);
     const step = Math.min(.1, Math.max(.016, (now - (this.lastP || now)) / 450));
     this.lastP = now;
@@ -883,26 +1228,116 @@ export class Viewer3D {
     ctx.lineCap = 'round';
     const crowded = this.data.items.length > 200;
     const reduced = lowQuality(); // a slow machine that is moving: skip what is costly
-    const light = glow(); // the glows fade away while it lags and fade back after
-    ctx.font = '11px system-ui, sans-serif';
+    const light = glow(); // the glows fade away while it lags and fade back after (and are never there in the Manim theme)
+    const manim = isManim();
+    // Manim: flat strokes as wide as in 2D, plain dots, TeX lettering, and yellow for what is touched.
+    ctx.font = manim ? '16px KaTeX_Main, "Latin Modern Roman", serif' : '11px system-ui, sans-serif';
+    // The skin of a surface comes first and goes to its WebGL layer, which is laid on the canvas before the rest.
+    const skins: { pts: Screen[]; shades: number[]; alpha: number; fades?: number[] }[] = [];
+    const layDown = () => {
+      if (!skins.length) return;
+      const c = this.pc;
+      this.skinLayer!.render(skins, width, height, dpr, (p) => (c.perspective ? 1 / (c.distance + p.depth) : -p.depth));
+      ctx.globalAlpha = 1;
+      ctx.drawImage(this.skinLayer!.canvas, 0, 0, width, height);
+      skins.length = 0;
+    };
     this.forEachDrawable((d) => {
-      const rgb = hexToRgb(d.color) ?? '255,255,255';
+      if (d.skin && d.shades) {
+        if (this.skinLayer === undefined) this.skinLayer = SkinLayer.make();
+        if (this.skinLayer) { skins.push({ pts: d.pts, shades: d.shades, fades: d.fades, alpha: d.opacity * d.fade * (d.fades ? 1 : d.dim ?? 1) }); return; }
+      }
+      layDown();
       const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
       const lit = strong || (d.id !== undefined && d.id === this.hover);
+      const rgb = manim && lit ? MANIM_GOLD : hexToRgb(d.color) ?? (manim ? MANIM_INK : '255,255,255');
       const shown = d.fade * (d.dim ?? 1);
       ctx.globalAlpha = shown;
       // Round ends would overlap where the stretches of a fading line meet and show as beads.
       ctx.lineCap = shown < 1 ? 'butt' : 'round';
+      if (d.kind === 'polygon' && d.unseen) return; // a sphere's facet in the Manim theme: its disc is drawn instead
+      if (d.skin) {
+        // A surface's skin: small grey faces, each cut into triangles filled with the linear gradient that runs through
+        // the shades of its corners, so the light changes smoothly across the surface (Gouraud shading). A solid skin's
+        // triangles are grown by half a pixel so no seam shows between them.
+        const solid = d.opacity >= .9;
+        if (!solid) ctx.globalAlpha = shown * d.opacity;
+        const L = d.shades, P = d.pts;
+        if (!L) {
+          ctx.beginPath();
+          P.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.closePath();
+          ctx.fillStyle = d.color ?? '#444444';
+          ctx.fill();
+          return;
+        }
+        for (let i = 1; i + 1 < P.length; i++) {
+          let a = P[0], b = P[i], e = P[i + 1];
+          const la = L[0], lb = L[i], le = L[i + 1];
+          const ux = b.x - a.x, uy = b.y - a.y, vx = e.x - a.x, vy = e.y - a.y;
+          const det = ux * vy - uy * vx;
+          if (Math.abs(det) < 1e-6) continue;
+          // The screen gradient of the shade over this triangle.
+          const gx = ((lb - la) * vy - (le - la) * uy) / det, gy = (ux * (le - la) - vx * (lb - la)) / det;
+          const g2 = gx * gx + gy * gy;
+          if (solid) {
+            const cx = (a.x + b.x + e.x) / 3, cy = (a.y + b.y + e.y) / 3;
+            const grow = (p: Screen): Screen => { const dx = p.x - cx, dy = p.y - cy, l = Math.hypot(dx, dy) || 1; return { x: p.x + dx / l * .6, y: p.y + dy / l * .6, depth: p.depth }; };
+            a = grow(a); b = grow(b); e = grow(e);
+          }
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(e.x, e.y);
+          ctx.closePath();
+          if (g2 < 1e-12) {
+            const g = Math.round(30 + 90 * la).toString(16).padStart(2, '0');
+            ctx.fillStyle = `#${g}${g}${g}`;
+          } else {
+            // Where the shade would be 0 and where it would be 1, along its gradient.
+            const x0 = P[0].x - gx * la / g2, y0 = P[0].y - gy * la / g2;
+            const ramp = ctx.createLinearGradient(x0, y0, x0 + gx / g2, y0 + gy / g2);
+            ramp.addColorStop(0, '#1e1e1e');
+            ramp.addColorStop(1, '#787878');
+            ctx.fillStyle = ramp;
+          }
+          ctx.fill();
+        }
+        return;
+      }
+      if (d.kind === 'polygon' && d.ball) {
+        // Manim: a sphere is a plain grey ball, lit from the upper left.
+        const { x, y, r } = d.ball;
+        if (r < .5) return;
+        const g = ctx.createRadialGradient(x - .38 * r, y - .42 * r, .05 * r, x, y, r);
+        g.addColorStop(0, '#858585');
+        g.addColorStop(.55, '#444444');
+        g.addColorStop(1, '#1b1b1b');
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = g;
+        ctx.fill();
+        // Picked or under the pointer, it keeps its grey and its outline turns orange, like a stroke.
+        if (lit) {
+          ctx.strokeStyle = `rgb(${MANIM_GOLD})`;
+          ctx.lineWidth = strong ? 3.4 : 2.6;
+          ctx.stroke();
+        }
+        return;
+      }
       if (d.kind === 'polygon') {
         ctx.beginPath();
-        d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        ctx.closePath();
+        for (const ring of d.rings ?? [d.pts]) {
+          ring.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.closePath();
+        }
         // A solid face (a vector's head) is filled opaque and needs no outline; the others are translucent glass.
         const solid = d.opacity >= 0.9;
-        ctx.fillStyle = solid ? `rgb(${rgb})` : `rgba(${rgb},${Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
+        // The Manim stage fills a flat polygon almost solid, as in 2D.
+        ctx.fillStyle = solid ? `rgb(${rgb})` : `rgba(${rgb},${manim ? Math.min(.62, d.opacity) : Math.min(0.28, d.opacity * 0.5) * (lit ? 1.6 : 1)})`;
         ctx.fill();
+        // The shaded facets of a Manim solid are stroked in their own grey, so no seam shows between them.
+        if (manim && solid && d.bare) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1; ctx.stroke(); }
         // Faint faces (a sphere's many facets) get a faint edge; ordinary ones keep theirs.
-        if (!solid && !d.bare && d.opacity >= 0.3) { // the faint facets of a sphere have no outline: its grid lines carry the shape
+        if (!solid && !d.bare && d.opacity >= 0.3 && !manim) { // the faint facets of a sphere have no outline: its grid lines carry the shape
           ctx.strokeStyle = `rgba(${rgb},${lit ? .85 : Math.min(.35, d.opacity * .9)})`;
           ctx.lineWidth = lit ? 1.8 : 1;
           ctx.stroke();
@@ -930,7 +1365,7 @@ export class Viewer3D {
           ctx.stroke();
         }
         ctx.strokeStyle = ink(Math.max(.05, d.opacity));
-        ctx.lineWidth = lit ? 2.2 : d.thin ? 0.7 : 1.4;
+        ctx.lineWidth = manim ? (lit ? 3.4 : d.thin ? 1 : 2.6) : lit ? 2.2 : d.thin ? 0.7 : 1.4;
         ctx.stroke();
         if (d.dashed) { ctx.setLineDash([]); ctx.lineDashOffset = 0; }
       } else {
@@ -952,10 +1387,10 @@ export class Viewer3D {
         }
         ctx.globalAlpha = shown;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, (strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, (manim ? (strong ? 6.4 : 5.5) : strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
         ctx.fill();
-        if (d.fade < 1) {
+        if (d.fade < 1 && !manim) {
           // Like in 2D, a point exhales a ring as it goes.
           ctx.beginPath();
           ctx.arc(p.x, p.y, 6 + 26 * (1 - d.fade), 0, Math.PI * 2);
@@ -963,7 +1398,7 @@ export class Viewer3D {
           ctx.lineWidth = 1;
           ctx.stroke();
         }
-        if (lit) {
+        if (lit && !manim) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, 7.5, 0, Math.PI * 2);
           ctx.strokeStyle = 'rgba(255,255,255,.8)';
@@ -971,13 +1406,21 @@ export class Viewer3D {
           ctx.stroke();
         }
         if (d.label) {
-          ctx.fillStyle = `rgba(255,255,255,${.7 * Math.min(1, d.opacity)})`;
-          ctx.fillText(d.label, p.x + 9, p.y - 9);
+          if (manim) {
+            // Upright Computer Modern in cream, Greek letters in math italic, as in 2D.
+            ctx.fillStyle = `rgba(${MANIM_INK},${.95 * Math.min(1, d.opacity)})`;
+            drawTexName(ctx, d.label, p.x + 11, p.y - 11, 17);
+            ctx.font = '16px KaTeX_Main, "Latin Modern Roman", serif';
+          } else {
+            ctx.fillStyle = `rgba(255,255,255,${.7 * Math.min(1, d.opacity)})`;
+            ctx.fillText(d.label, p.x + 9, p.y - 9);
+          }
         }
       }
-    }, true, !reduced || this.technical); // a technical drawing keeps its dashes while moving: they are what it is for
+    }, true, !reduced || this.hiddenDashed); // a technical drawing keeps its dashes while moving: they are what it is for
+    layDown();
     ctx.globalAlpha = 1;
-    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving()) this.kick();
+    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
   }
 
   private lastP = 0;
@@ -1021,7 +1464,10 @@ export class Viewer3D {
     ctx.save();
     ctx.lineWidth = 1;
     ctx.lineCap = 'butt';
-    const peak = .08 * grow;
+    // The Manim floor is faint cream, a little stronger than the faint white floor of Space.
+    const manim = isManim();
+    const peak = (manim ? .16 : .08) * grow;
+    const ink = manim ? MANIM_INK : '255,255,255';
     // Every line dissolves towards its ends, and lines far from the middle are fainter. A gradient per line is slow to
     // rasterise, so each line is cut into five pieces whose opacity is rounded to one of a few levels, and all the pieces of
     // one level are stroked together: the same dissolve (steps of 1% opacity, invisible) at a handful of strokes per frame.
@@ -1046,7 +1492,7 @@ export class Viewer3D {
       }
     }
     for (let band = 1; band <= LEVELS; band++) {
-      ctx.strokeStyle = `rgba(255,255,255,${(peak * band) / LEVELS})`;
+      ctx.strokeStyle = `rgba(${ink},${(peak * band) / LEVELS})`;
       ctx.stroke(bands[band]);
     }
     ctx.restore();

@@ -1,5 +1,7 @@
-use pnm_core::geometry::GeometryFamily;
-use pnm_core::{Construction, GeometryError, History, Vec2};
+use pnm_core::geometry::{
+    Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily,
+};
+use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Vec2};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -16,6 +18,8 @@ pub struct PnmEngine {
     show_stored: bool,
     /// The surface the 3D view of a hyperbolic document shows the plane on, when not the ball.
     surface: Option<pnm_core::Lift>,
+    /// Whether the 3D view wants the skin of its surfaces, to shade them (the Manim stage).
+    skin: bool,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
@@ -35,6 +39,7 @@ impl PnmEngine {
             model_frame: None,
             show_stored: false,
             surface: None,
+            skin: false,
             export_time: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
@@ -134,8 +139,15 @@ impl PnmEngine {
     /// the object are `origin + t * direction` for `t` in `min..=max`, where
     /// `min`/`max` may be infinite.
     pub fn straight_geometries(&self) -> Vec<f64> {
-        self.construction
-            .straight_geometries()
+        // The lines of a Cayley–Klein chart are drawn like those of the plane, as far as the canvas shows.
+        let straights = if self.construction.is_ck() {
+            self.construction.ck_straights()
+        } else if self.construction.is_normed() || self.construction.is_hilbert() {
+            self.construction.metric_straights()
+        } else {
+            self.construction.straight_geometries()
+        };
+        straights
             .into_iter()
             .flat_map(|(id, g)| {
                 [
@@ -275,6 +287,10 @@ impl PnmEngine {
             "spherical" => Construction::new_spherical(),
             "elliptic" => Construction::new_elliptic(),
             "minkowski" => Construction::new_minkowski(),
+            "cayley_klein" => Construction::new_cayley_klein(0.0, 0.0).map_err(js_error)?,
+            "normed" => Construction::new_normed(GaugeConfig::lp(1.0)).map_err(js_error)?,
+            "hilbert" => Construction::new_hilbert(DomainConfig::of(DomainKind::Triangle))
+                .map_err(js_error)?,
             "torus" => Construction::new_glued(GeometryFamily::Torus).map_err(js_error)?,
             "mobius" => Construction::new_glued(GeometryFamily::Mobius).map_err(js_error)?,
             "klein_bottle" => {
@@ -331,6 +347,9 @@ impl PnmEngine {
             "torus" => GeometryFamily::Torus,
             "mobius" => GeometryFamily::Mobius,
             "klein_bottle" => GeometryFamily::KleinBottle,
+            "cayley_klein" => GeometryFamily::CayleyKlein,
+            "normed" => GeometryFamily::Normed,
+            "hilbert" => GeometryFamily::Hilbert,
             _ => return Err(JsValue::from_str("unknown plane")),
         };
         self.end_turn();
@@ -380,6 +399,169 @@ impl PnmEngine {
             self.solid_redo.clear();
         }
         serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
+    /// Chooses another of the nine Cayley–Klein planes, `k1` and `k2` in `[-1, 1]`; one drag (see
+    /// `begin_action`) is one undo step. The lengths drawn keep their measures where the plane has room for
+    /// them; returns how many could not be kept.
+    pub fn set_signature(&mut self, k1: f64, k2: f64) -> Result<u32, JsValue> {
+        self.end_turn();
+        self.history
+            .set_signature(&mut self.construction, k1, k2)
+            .map(|loosened| loosened.try_into().unwrap_or(u32::MAX))
+            .map_err(js_error)
+    }
+
+    /// Gives a normed plane another norm: `"lp"` with `q = 1/p` in `[0, 1]`, `"hexagon"`, or `"polygon"`, the
+    /// unit ball made from the polygon `polygon` of the document (see `norm::Gauge::from_polygon`). One drag
+    /// is one undo step; the lengths drawn keep their measures where they can. Returns how many could not.
+    pub fn set_gauge(&mut self, kind: &str, q: f64, polygon: Option<u32>) -> Result<u32, JsValue> {
+        let gauge = match kind {
+            "lp" => GaugeConfig::lp(q),
+            "hexagon" => GaugeConfig {
+                kind: GaugeKind::Hexagon,
+                ..GaugeConfig::lp(0.0)
+            },
+            "polygon" => {
+                let corners = self.polygon_corners(polygon)?;
+                let Some(pnm_core::norm::Gauge::Polygon(ball)) =
+                    pnm_core::norm::Gauge::from_polygon(&corners)
+                else {
+                    return Err(JsValue::from_str(
+                        "this polygon makes no unit ball (it needs an area and at most 16 corners when mirrored)",
+                    ));
+                };
+                GaugeConfig {
+                    kind: GaugeKind::Polygon,
+                    corners: Corners::new(&ball)
+                        .ok_or_else(|| JsValue::from_str("too many corners"))?,
+                    ..GaugeConfig::lp(0.0)
+                }
+            }
+            _ => return Err(JsValue::from_str("unknown norm")),
+        };
+        self.end_turn();
+        self.history
+            .set_gauge(&mut self.construction, gauge)
+            .map(|loosened| loosened.try_into().unwrap_or(u32::MAX))
+            .map_err(js_error)
+    }
+
+    /// Gives a Hilbert geometry another domain (`"triangle"`, `"square"`, `"hexagon"`, `"disk"`, or `"polygon"`,
+    /// the convex hull of the polygon `polygon` of the document), measured by Funk's distance when `funk`.
+    pub fn set_domain(
+        &mut self,
+        kind: &str,
+        funk: bool,
+        polygon: Option<u32>,
+    ) -> Result<(), JsValue> {
+        let kind_of = match kind {
+            "triangle" => DomainKind::Triangle,
+            "square" => DomainKind::Square,
+            "hexagon" => DomainKind::Hexagon,
+            "disk" => DomainKind::Disk,
+            "polygon" => DomainKind::Polygon,
+            _ => return Err(JsValue::from_str("unknown domain")),
+        };
+        let corners = if kind_of == DomainKind::Polygon {
+            let hull = pnm_core::norm::convex_hull(&self.polygon_corners(polygon)?);
+            Corners::new(&hull)
+                .filter(|_| hull.len() >= 3)
+                .ok_or_else(|| JsValue::from_str("the domain needs 3 to 16 corners"))?
+        } else {
+            Corners::default()
+        };
+        self.end_turn();
+        self.history
+            .set_domain(
+                &mut self.construction,
+                DomainConfig {
+                    kind: kind_of,
+                    funk,
+                    corners,
+                },
+            )
+            .map_err(js_error)
+    }
+
+    /// The edge of a Hilbert geometry's domain as a closed polyline `[x0, y0, ...]`; empty for any other.
+    pub fn metric_boundary(&self) -> Vec<f64> {
+        self.construction.metric_boundary()
+    }
+
+    /// The circle of a normed plane or Hilbert geometry with centre `(cx, cy)` through `(x, y)`, as a closed
+    /// polyline `[x0, y0, ...]`; empty where there is none.
+    pub fn metric_circle_preview(
+        &self,
+        cx: f64,
+        cy: f64,
+        x: f64,
+        y: f64,
+        pixels_per_unit: f64,
+    ) -> Vec<f64> {
+        self.construction
+            .metric_circle_preview(Vec2::new(cx, cy), Vec2::new(x, y), pixels_per_unit)
+    }
+
+    /// The points of a Hilbert geometry outside its domain, where they have no metric.
+    pub fn metric_outside(&self) -> Vec<u32> {
+        self.construction
+            .metric_outside()
+            .into_iter()
+            .map(|id| id.0)
+            .collect()
+    }
+
+    fn polygon_corners(&self, polygon: Option<u32>) -> Result<Vec<Vec2>, JsValue> {
+        let id = polygon.ok_or_else(|| JsValue::from_str("select a polygon first"))?;
+        let Some(ObjectKind::Polygon { vertices }) =
+            self.construction.get(ObjectId(id)).map(|o| &o.kind)
+        else {
+            return Err(JsValue::from_str("select a polygon first"));
+        };
+        let positions = self.construction.positions();
+        vertices
+            .iter()
+            .map(|v| positions.get(v).copied())
+            .collect::<Option<Vec<Vec2>>>()
+            .ok_or_else(|| JsValue::from_str("the polygon is not defined"))
+    }
+
+    /// `[k1, k2]` of a Cayley–Klein document; empty for any other.
+    pub fn signature(&self) -> Vec<f64> {
+        self.construction
+            .signature()
+            .map_or_else(Vec::new, |s| vec![s.k1, s.k2])
+    }
+
+    /// The absolute of a Cayley–Klein plane as a polyline `[x0, y0, ...]`, NaN between two pieces; empty
+    /// when it has no real point in the chart.
+    pub fn ck_absolute(&self) -> Vec<f64> {
+        self.construction.ck_absolute()
+    }
+
+    /// The circle of a Cayley–Klein plane with centre `(cx, cy)` through `(x, y)` as a polyline `[x0, y0, ...]`,
+    /// NaN between two pieces; empty where there is none.
+    pub fn ck_circle_preview(&self, cx: f64, cy: f64, x: f64, y: f64) -> Vec<f64> {
+        self.construction
+            .ck_circle_preview(Vec2::new(cx, cy), Vec2::new(x, y))
+    }
+
+    /// The two light directions `[x0, y0, x1, y1]` at `(x, y)` in a Cayley–Klein spacetime; empty where
+    /// there are none.
+    pub fn ck_light(&self, x: f64, y: f64) -> Vec<f64> {
+        self.construction
+            .ck_light(Vec2::new(x, y))
+            .map_or_else(Vec::new, |[a, b]| vec![a.x, a.y, b.x, b.y])
+    }
+
+    /// The points of a Cayley–Klein document outside its absolute, where they have no metric.
+    pub fn ck_outside(&self) -> Vec<u32> {
+        self.construction
+            .ck_outside()
+            .into_iter()
+            .map(|id| id.0)
+            .collect()
     }
 
     /// The radius of the boundary (negative curvature) or of the equator (positive); `undefined` when flat
@@ -902,11 +1084,20 @@ impl PnmEngine {
             // The plane on a surface, with the space fading while the ball comes or goes.
             let mut space = pnm_core::space::Space::default();
             space.items = self.construction.hyperbolic_surface_items(lift);
+            if self.skin {
+                space.items.extend(lift.skin());
+            }
             return serde_json::to_string(&space).map_err(js_error);
         }
         if !self.construction.glued_domain().is_empty() {
             let mut space = pnm_core::space::Space::default();
             space.items = self.construction.glued_surface_items();
+            return serde_json::to_string(&space).map_err(js_error);
+        }
+        if self.construction.is_ck() {
+            // A Cayley–Klein plane on its quadric, each point of it a pair of opposite points.
+            let mut space = pnm_core::space::Space::default();
+            space.items = self.construction.ck_surface_items();
             return serde_json::to_string(&space).map_err(js_error);
         }
         let mut space = self.construction.space.clone();
@@ -915,6 +1106,9 @@ impl PnmEngine {
         if self.construction.geometry.family == GeometryFamily::Hyperbolic {
             // The boundary of the ball the space is shown in.
             space.items.push(pnm_core::hyperbolic_boundary());
+            if self.skin {
+                space.items.extend(pnm_core::ball_skin());
+            }
         }
         if self.construction.geometry.family == GeometryFamily::Spherical {
             // A spherical document is shown as a globe: the sphere's graticule with the figure on it.
@@ -927,6 +1121,12 @@ impl PnmEngine {
             space.items.extend(self.construction.projective_items());
         }
         serde_json::to_string(&space).map_err(js_error)
+    }
+
+    /// Whether `space_json` also gives the skin of the surface shown (polygons labelled `skin`), for a view
+    /// that shades surfaces.
+    pub fn set_skin(&mut self, on: bool) {
+        self.skin = on;
     }
 
     /// The plane position `[x, y]` of the globe point in direction `(x, y, z)`, or an empty array when
@@ -971,6 +1171,14 @@ impl PnmEngine {
                 .glued_under(origin, direction)
                 .map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_ck()) {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            return self
+                .construction
+                .ck_under(origin, direction)
+                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
         let ([ox, oy, oz, dx, dy, dz], Some(lift)) = (ray, self.lift()) else {
             return Vec::new();
         };
@@ -1001,6 +1209,9 @@ impl PnmEngine {
     pub fn space_item_count(&self) -> usize {
         if let Some(lift) = self.lift() {
             return self.construction.hyperbolic_surface_items(lift).len();
+        }
+        if self.construction.is_ck() {
+            return self.construction.ck_surface_items().len();
         }
         self.construction.space.items.len()
             + self.construction.solid_items(1.0e5).len()
@@ -1128,6 +1339,28 @@ impl PnmEngine {
             self.solid_redo.clear();
         }
         Ok(removed)
+    }
+
+    /// Copies 3D objects with what they are built from, shifted by `(dx, dy, dz)`, as one undo step;
+    /// returns the copies.
+    pub fn duplicate_solids(
+        &mut self,
+        ids: Vec<u32>,
+        dx: f64,
+        dy: f64,
+        dz: f64,
+    ) -> Result<Vec<u32>, JsValue> {
+        let before = (
+            self.construction.solids.clone(),
+            self.construction.next_solid_id,
+        );
+        let copies = self
+            .construction
+            .duplicate_solids(&ids, pnm_core::space::Vec3::new(dx, dy, dz))
+            .map_err(js_error)?;
+        self.solid_undo.push(before);
+        self.solid_redo.clear();
+        Ok(copies)
     }
 
     pub fn set_solid_hidden(&mut self, id: u32, hidden: bool) -> Result<(), JsValue> {
@@ -1704,10 +1937,10 @@ fn export_options(
     labels: bool,
 ) -> pnm_core::export::ExportOptions {
     pnm_core::export::ExportOptions {
-        theme: if theme == "universe" {
-            pnm_core::export::Theme::Universe
-        } else {
-            pnm_core::export::Theme::Print
+        theme: match theme {
+            "universe" => pnm_core::export::Theme::Universe,
+            "manim" => pnm_core::export::Theme::Manim,
+            _ => pnm_core::export::Theme::Print,
         },
         face: pnm_core::export::PdfFace::Helvetica,
         grid,

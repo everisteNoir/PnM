@@ -623,6 +623,12 @@ impl Construction {
         if self.geometry.family == GeometryFamily::Curvature {
             return self.kappa_curves(pixels_per_unit, tolerance_px);
         }
+        if self.geometry.family == GeometryFamily::CayleyKlein {
+            return self.ck_curves(pixels_per_unit, tolerance_px);
+        }
+        if self.is_metric_plane() {
+            return self.metric_curves(pixels_per_unit, tolerance_px);
+        }
         if self.geometry.family == GeometryFamily::Elliptic {
             if map.is_plain() {
                 return self.elliptic_curves(pixels_per_unit, tolerance_px);
@@ -749,6 +755,12 @@ impl Construction {
     pub fn view_angles(&self, map: ViewMap) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
         if self.geometry.family == GeometryFamily::Minkowski {
             return self.minkowski_angles();
+        }
+        if self.geometry.family == GeometryFamily::CayleyKlein {
+            return self.ck_angles();
+        }
+        if self.is_metric_plane() {
+            return Vec::new();
         }
         if self.glue().is_some() {
             return self.glued_angles();

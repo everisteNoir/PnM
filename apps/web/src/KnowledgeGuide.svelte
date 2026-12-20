@@ -1,5 +1,6 @@
 <script lang="ts">
   import { KNOWLEDGE } from './lib/knowledge';
+  import MathText from './lib/MathText.svelte';
 
   /** The geometry family of the open document: the guide opens on its page. */
   export let family = 'euclidean';
@@ -35,17 +36,17 @@
       </div>
     </header>
     <div class="guide-body">
-      <p class="guide-model">{current.model}</p>
-      <p>{current.summary}</p>
+      <p class="guide-model"><MathText text={current.model} /></p>
+      <p><MathText text={current.summary} /></p>
       {#each current.ideas as idea (idea.title)}
         <section>
-          <h4>{idea.title}</h4>
-          <p>{idea.body}</p>
+          <h4><MathText text={idea.title} /></h4>
+          <p><MathText text={idea.body} /></p>
         </section>
       {/each}
       <section class="guide-missing">
         <h4>What is not there</h4>
-        <p>{current.missing}</p>
+        <p><MathText text={current.missing} /></p>
       </section>
       <p class="guide-code">{current.code}</p>
     </div>

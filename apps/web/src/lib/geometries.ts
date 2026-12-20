@@ -5,7 +5,7 @@
  * another), or none at all (projective geometry is not a curvature). The picker reads `K` from the
  * document (`geometry.curvature`) and falls back to the family's own value.
  */
-export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'projective' | 'torus' | 'mobius' | 'klein_bottle';
+export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'projective' | 'torus' | 'mobius' | 'klein_bottle';
 
 export type CurvatureRule =
   | { kind: 'fixed'; k: number }
@@ -30,6 +30,9 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'spherical', name: 'Spherical', model: 'The sphere', curvature: { kind: 'scalable', k: 1 }, available: true, icon: '<circle cx="12" cy="12" r="8.5" /><ellipse cx="12" cy="12" rx="8.5" ry="3.2" /><path d="M12 3.5v17" />' },
   { id: 'elliptic', name: 'Elliptic', model: 'Sphere, opposite points one', curvature: { kind: 'scalable', k: 1 }, available: true, icon: '<path d="M3.5 15.5a8.5 8.5 0 0 1 17 0" /><ellipse cx="12" cy="15.5" rx="8.5" ry="3.2" /><circle cx="3.5" cy="15.5" r="1.4" /><circle cx="20.5" cy="15.5" r="1.4" />' },
   { id: 'minkowski', name: 'Minkowski', model: 'Spacetime, 1 + 1', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M4 4l16 16M20 4 4 20M12 3v18M3 12h18" />' },
+  { id: 'cayley_klein', name: 'Cayley–Klein', model: 'Projective chart, straight lines', curvature: { kind: 'scalable', k: 0 }, available: true, icon: '<rect x="4" y="4" width="16" height="16" rx="2" /><path d="M9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16" />' },
+  { id: 'normed', name: 'Normed plane', model: 'Flat plane, another unit circle', curvature: { kind: 'none' }, available: true, icon: '<path d="M12 3.5 20.5 12 12 20.5 3.5 12Z" />' },
+  { id: 'hilbert', name: 'Hilbert', model: 'Inside a convex domain', curvature: { kind: 'none' }, available: true, icon: '<path d="M12 3.5 20.5 19.5h-17Z" /><path d="M7 15.5 14.8 8.7" />' },
   { id: 'torus', name: 'Torus', model: 'Flat, opposite sides glued', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<ellipse cx="12" cy="12" rx="9" ry="6" /><path d="M8 11.5c2 2 6 2 8 0M9.3 12.4c1.5-1.4 3.9-1.4 5.4 0" />' },
   { id: 'mobius', name: 'Möbius strip', model: 'Flat, one side only', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M3 9c4-4 8 6 12 6s6-2 6-3-2-3-6-3-8 10-12 6c-1.3-1.3-1.3-4.7 0-6Z" />' },
   { id: 'klein_bottle', name: 'Klein bottle', model: 'Flat, no inside', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<rect x="4" y="6" width="16" height="12" /><path d="M10.5 4.5 13 6l-2.5 1.5M10.5 16.5 13 18l-2.5 1.5M2.5 13 4 10.5 5.5 13M18.5 11 20 13.5 21.5 11" />' },
@@ -41,25 +44,75 @@ export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.f
 /** Whether the geometry is that plane at some curvature. */
 export const bends = (id: string): boolean => id === 'euclidean' || id === 'hyperbolic' || id === 'spherical' || id === 'elliptic';
 /** Whether it is that plane, or the flat one with another metric or with its sides glued. */
-export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'torus' || id === 'mobius' || id === 'klein_bottle';
+export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'torus' || id === 'mobius' || id === 'klein_bottle';
+/** Whether its lines are the straight lines of the picture and only its metric is its own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
+export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
 
 /** What the menu lists besides the plane: the rest of the plane's forms are reached from the plane itself. */
 export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => !isPlane(g.id));
-/** The one plane of constant curvature, by the sign of K: what the menu offers to bend the figure into. */
-export const BENDING: { id: GeometryId; name: string; note: string; k: number }[] = [
-  { id: 'hyperbolic', name: 'Hyperbolic', note: 'K below zero', k: -1 },
-  { id: 'euclidean', name: 'Euclidean', note: 'K zero, flat', k: 0 },
-  { id: 'spherical', name: 'Positive curvature', note: 'Sphere or elliptic', k: 1 },
+/** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
+export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'torus' | 'mobius' | 'klein_bottle';
+/** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */
+export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }
+/** Planes with a norm that does not come from a quadratic form, so not Cayley–Klein planes. */
+export const NORMED: { name: string; tag: string; kind: GaugeInfo['kind']; q?: number }[] = [
+  { name: '$\\ell_p$', tag: '$p$ from $1$ to $\\infty$', kind: 'lp', q: 1 },
+  { name: 'Hexagonal', tag: 'a Radon plane', kind: 'hexagon' },
+  { name: 'Drawn', tag: 'the selected polygon', kind: 'polygon' },
 ];
-/** The flat planes the slider's two lists offer at K = 0. A list entry with no geometry is still to come. */
-export type PlaneId = 'euclidean' | 'minkowski' | 'torus' | 'mobius' | 'klein_bottle';
-export const METRICS: { id: PlaneId | null; name: string }[] = [
-  { id: 'euclidean', name: 'Euclidean' },
-  { id: 'minkowski', name: 'Minkowski' },
-  { id: null, name: 'Taxicab (Manhattan)' },
-  { id: null, name: 'Chebyshev' },
-  { id: null, name: 'Galilean' },
+/** The name of a norm, its formulas marked for KaTeX: `$\ell_1$ · Taxicab`, `$\ell_3$`, `Hexagonal norm`. */
+export function gaugeName(gauge: GaugeInfo | undefined): string {
+  if (!gauge || gauge.kind === 'lp') {
+    const q = gauge?.q ?? 0;
+    if (q === 1) return '$\\ell_1$ · Taxicab';
+    if (q === 0) return '$\\ell_\\infty$ · Chebyshev';
+    if (q === .5) return '$\\ell_2$ · Euclidean';
+    return `$\\ell_{${Number((1 / q).toPrecision(3))}}$`;
+  }
+  return gauge.kind === 'hexagon' ? 'Hexagonal norm' : 'Drawn norm';
+}
+/** The domains a Hilbert geometry offers. */
+export const DOMAINS: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; name: string }[] = [
+  { kind: 'triangle', name: 'Triangle' },
+  { kind: 'square', name: 'Square' },
+  { kind: 'hexagon', name: 'Hexagon' },
+  { kind: 'disk', name: 'Disk' },
+  { kind: 'polygon', name: 'Selected polygon' },
 ];
+
+/**
+ * The nine Cayley–Klein planes: `k1` is the curvature K of distances (the columns), `k2` the kind of angle
+ * (the rows: a turn, a Galilean shear, a Lorentz boost). `plane` is the geometry of the app that a cell
+ * already was before the table, if any; the others are the `cayley_klein` geometry.
+ */
+export interface CkCell {
+  k1: -1 | 0 | 1;
+  k2: -1 | 0 | 1;
+  name: string;
+  /** A short label under the name. */
+  tag: string;
+  plane: 'hyperbolic' | 'euclidean' | 'spherical' | 'minkowski' | null;
+  /** Said on arriving: what is different here. */
+  says: string;
+}
+export const CK_ROWS: { k2: -1 | 0 | 1; name: string }[] = [
+  { k2: 1, name: 'Rotation' },
+  { k2: 0, name: 'Galilean' },
+  { k2: -1, name: 'Boost' },
+];
+export const CK_CELLS: CkCell[] = [
+  { k1: -1, k2: 1, name: 'Hyperbolic', tag: 'K < 0', plane: 'hyperbolic', says: 'lines are geodesics of negative curvature' },
+  { k1: 0, k2: 1, name: 'Euclidean', tag: 'flat', plane: 'euclidean', says: 'the plane of school geometry' },
+  { k1: 1, k2: 1, name: 'Sphere · elliptic', tag: 'K > 0', plane: 'spherical', says: 'every line closes up' },
+  { k1: -1, k2: 0, name: 'Co-Minkowski', tag: 'expanding Newton–Hooke', plane: null, says: 'time is absolute and runs out at two lines of simultaneous events, the absolute' },
+  { k1: 0, k2: 0, name: 'Galilean', tag: 'Newtonian', plane: null, says: 'time is absolute: two events can be simultaneous, and are then measured by their distance in space' },
+  { k1: 1, k2: 0, name: 'Co-Euclidean', tag: 'oscillating Newton–Hooke', plane: null, says: 'time is absolute and closes up on itself' },
+  { k1: -1, k2: -1, name: 'de Sitter', tag: 'relativistic, K < 0', plane: null, says: 'a time-like line is endless, a space-like line closes up' },
+  { k1: 0, k2: -1, name: 'Minkowski', tag: 'relativistic', plane: 'minkowski', says: 'a circle is a hyperbola' },
+  { k1: 1, k2: -1, name: 'Anti-de Sitter', tag: 'relativistic, K > 0', plane: null, says: 'time can loop: a time-like line closes up' },
+];
+/** The cell a signature is in, by the signs of its two numbers. */
+export const cellOf = (k1: number, k2: number): CkCell => CK_CELLS.find((c) => c.k1 === Math.sign(k1) && c.k2 === Math.sign(k2)) ?? CK_CELLS[1];
 export const SHAPES: { id: PlaneId; name: string }[] = [
   { id: 'euclidean', name: 'Plane' },
   { id: 'torus', name: 'Torus' },
@@ -119,10 +172,28 @@ export const TRAITS: Record<GeometryId, Traits> = {
     framed: (model) => (model === 'gnomonic' ? 'The middle of the elliptic plane, seen from the centre of the sphere' : 'The whole elliptic plane'),
     inSpace: 'The hemisphere · its rim is glued to itself, opposite points are one · drag to orbit · pick a tool to build on it, or drag a point',
   },
+  cayley_klein: {
+    curved: () => true, grid: 'square', axes: true, globe: false, sheet: true, edge: () => null, step: null,
+    welcome: 'A Cayley–Klein plane — drawn in its projective chart, so every line is straight; the two sliders choose how distances curve and what an angle is',
+    framed: () => '',
+    inSpace: 'The quadric of the plane · each point of the chart is a pair of opposite points here, so every line is a closed curve, the time-like lines of anti-de Sitter too · drag to orbit · pick a tool to build on it, or drag a point',
+  },
   minkowski: {
     curved: () => false, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
     welcome: 'Minkowski spacetime — space runs across, time upwards: a circle is a hyperbola, an angle a rapidity, and light travels at 45°',
     framed: () => '',
+    inSpace: '',
+  },
+  normed: {
+    curved: () => true, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
+    welcome: 'A normed plane — the lines are straight, but a circle is a copy of the unit circle chosen below: a diamond for taxicab distance, a square for Chebyshev; there are no angles, and perpendicular means nearest',
+    framed: () => '',
+    inSpace: '',
+  },
+  hilbert: {
+    curved: () => true, grid: null, axes: false, globe: false, space: false, edge: () => null, step: 0.05,
+    welcome: 'Hilbert geometry — only the inside of the domain is there, and its edge is infinitely far: a distance is a cross-ratio along the chord; in the disk this is the Klein model of the hyperbolic plane',
+    framed: () => 'The whole domain',
     inSpace: '',
   },
   torus: {
@@ -168,7 +239,7 @@ const HYPERBOLIC_TOOLS = [
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
 ];
 const SPHERICAL_TOOLS = [
-  'ellipse', 'hyperbola', 'parabola',
+  'ellipse', 'hyperbola', 'parabola', 'conic_five',
   'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
   'select', 'point', 'line', 'segment', 'segment_length', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'locus', 'antipode', 'pole', 'polar',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'translate', 'regular_polygon_center',
@@ -178,12 +249,13 @@ const SPHERICAL_TOOLS = [
   'centre_on',
   'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',
 ];
-/** No ray, arc, translation or tangent: a line closes on itself and has no sides. */
+/** No ray or translation: a line closes on itself and has no sides. */
 const ELLIPTIC_TOOLS = [
-  'ellipse', 'hyperbola', 'parabola',
+  'ellipse', 'hyperbola', 'parabola', 'conic_five',
   'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
-  'select', 'point', 'line', 'segment', 'segment_length', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'pole', 'polar',
+  'select', 'point', 'line', 'segment', 'segment_length', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'locus', 'pole', 'polar',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'regular_polygon_center', 'compass',
+  'arc', 'sector', 'tangent', 'tangent_at',
   'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
   'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',
@@ -194,6 +266,23 @@ const MINKOWSKI_TOOLS = [
   'perpendicular_bisector', 'angle_bisector', 'angle', 'angle_lines', 'tangent_at',
   'circle', 'compass', 'circle_three', 'polygon', 'reflect', 'reflect_point', 'boost', 'translate', 'dilate',
   'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
+];
+/** What every one of the nine Cayley–Klein planes has: the straight lines of the chart and what the metric gives. */
+const CAYLEY_KLEIN_TOOLS = [
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center',
+  'parallel', 'limiting_parallel', 'circle', 'polygon', 'angle', 'angle_lines', 'reflect', 'rotate', 'translate', 'conic_five',
+  'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
+];
+/** Straight lines and what a norm gives: no angle, a perpendicular that is the nearest way, and every translation. */
+const NORMED_TOOLS = [
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center',
+  'perpendicular_bisector', 'circle', 'compass', 'polygon', 'translate', 'dilate',
+  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope', 'text',
+];
+/** The chords of the domain and what its cross-ratio metric gives. */
+const HILBERT_TOOLS = [
+  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'center', 'circle', 'compass', 'polygon',
+  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_radius', 'text',
 ];
 /** The flat tools that make sense when going far enough brings you back: no slope, and no inside of a line to order. */
 const GLUED_TOOLS = [
@@ -213,13 +302,16 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
   spherical: new Set(SPHERICAL_TOOLS),
   elliptic: new Set(ELLIPTIC_TOOLS),
   minkowski: new Set(MINKOWSKI_TOOLS),
+  cayley_klein: new Set(CAYLEY_KLEIN_TOOLS),
+  normed: new Set(NORMED_TOOLS),
+  hilbert: new Set(HILBERT_TOOLS),
   torus: new Set(GLUED_TOOLS),
   mobius: new Set(GLUED_TOOLS),
   klein_bottle: new Set(GLUED_TOOLS),
   projective: new Set(PROJECTIVE_TOOLS),
 };
 /** Tools that exist in some geometries only; the others do not offer them. */
-const ONLY_IN: Record<string, GeometryId[]> = { text: ['euclidean', 'minkowski', 'hyperbolic', 'spherical', 'elliptic'], boost: ['minkowski'], light_cone: ['minkowski'], limiting_parallel: ['hyperbolic'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'], common_perpendicular: ['hyperbolic'], antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'], infinity_point: ['projective'], perspectivity: ['projective'], involution: ['projective'], harmonic: ['projective'], projective_map: ['projective'], measure_cross_ratio: ['projective'] };
+const ONLY_IN: Record<string, GeometryId[]> = { text: ['euclidean', 'minkowski', 'cayley_klein', 'normed', 'hilbert', 'hyperbolic', 'spherical', 'elliptic'], boost: ['minkowski'], light_cone: ['minkowski'], limiting_parallel: ['hyperbolic', 'cayley_klein'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'], common_perpendicular: ['hyperbolic'], antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'], infinity_point: ['projective'], perspectivity: ['projective'], involution: ['projective'], harmonic: ['projective'], projective_map: ['projective'], measure_cross_ratio: ['projective'] };
 export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
   if (ONLY_IN[tool] && !ONLY_IN[tool].includes(geometryOf(geometry).id)) return false;
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];
@@ -268,6 +360,7 @@ export function modelFrame(model: string): { x: number; y: number; share: number
   // The rectangle of a glued surface is 12 wide, and it is all there is to see.
   if (model === 'flat_torus' || model === 'mobius_strip' || model === 'flat_klein_bottle') return { x: 0, y: 0, share: .08 };
   if (model === 'sphere' || model === 'gnomonic') return { x: 0, y: 0, share: .2 };
+  if (model === 'hilbert_domain') return { x: 0, y: 0, share: .4 };
   return { x: 0, y: 0, share: .42 };
 }
 
@@ -303,11 +396,12 @@ export function nextModel(geometry: string, id: string): ModelInfo {
   return models[(models.findIndex((m) => m.id === id) + 1) % models.length] ?? modelOf(id);
 }
 
-/** What the 3D view of a hyperbolic document shows: the space itself, or the plane on a surface. */
+/** Where the plane of a hyperbolic document is shown: flat (`ball`, the engine's name for the plane as it is
+ *  kept, used outside the 3D view), or on one of the surfaces the 3D view offers. */
 export type SurfaceId = 'ball' | 'hemisphere' | 'hyperboloid' | 'pseudosphere';
 
+/** The models of the plane the 3D view offers. */
 export const SURFACES: { id: SurfaceId; name: string; note: string }[] = [
-  { id: 'ball', name: 'Ball', note: '3D hyperbolic space' },
   { id: 'hemisphere', name: 'Hemisphere', note: 'lines are upright half circles' },
   { id: 'hyperboloid', name: 'Hyperboloid', note: 'the plane in space-time' },
   { id: 'pseudosphere', name: 'Pseudosphere', note: 'part of the plane, curved as it is' },

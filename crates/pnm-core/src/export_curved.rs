@@ -104,7 +104,17 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
         *hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
     };
     // A plane of chosen curvature is framed round its figure, like the Euclidean one.
-    let bent = family == GeometryFamily::Curvature;
+    let bent = matches!(
+        family,
+        GeometryFamily::Curvature | GeometryFamily::Normed | GeometryFamily::Hilbert
+    );
+    // The domain of a Hilbert geometry is always in the picture.
+    let domain: Vec<Vec2> = construction
+        .metric_boundary()
+        .chunks(2)
+        .map(|p| Vec2::new(p[0], p[1]))
+        .collect();
+    domain.iter().for_each(|p| grow(&mut lo, &mut hi, *p));
     if rim.is_some() && !bent {
         grow(&mut lo, &mut hi, Vec2::new(-size, -size));
         grow(&mut lo, &mut hi, Vec2::new(size, size));
@@ -213,6 +223,17 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
     if half_plane {
         scene.lines.push(SceneLine {
             ends: [Vec2::new(min.x, 0.0), Vec2::new(max.x, 0.0)],
+            style: Style {
+                width: Some(1.6),
+                opacity: Some(0.6),
+                ..Style::default()
+            },
+        });
+    }
+    if !domain.is_empty() {
+        scene.paths.push(ScenePath {
+            runs: vec![domain],
+            filled: false,
             style: Style {
                 width: Some(1.6),
                 opacity: Some(0.6),

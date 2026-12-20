@@ -35,11 +35,16 @@ transitive packages.
 | Package | Declared version | Declared license | Upstream |
 |---|---:|---|---|
 | `svelte` | `5.60.2` | MIT | <https://github.com/sveltejs/svelte> |
+| `katex` | `0.19.1` | MIT | <https://github.com/KaTeX/KaTeX> |
 | `@sveltejs/vite-plugin-svelte` | `7.3.3` | MIT | <https://github.com/sveltejs/vite-plugin-svelte> |
 | `@tauri-apps/cli` | `2.13.0` | Apache-2.0 OR MIT | <https://github.com/tauri-apps/tauri> |
 | `svelte-check` | `4.7.9` | MIT | <https://github.com/sveltejs/language-tools> |
 | `typescript` | `5.9.3` | Apache-2.0 | <https://github.com/microsoft/TypeScript> |
 | `vite` | `8.4.1` | MIT | <https://github.com/vitejs/vite> |
+
+KaTeX typesets the mathematical notation of the interface. It is bundled as a chunk of its own, loaded on
+demand, with its woff2 fonts (part of the KaTeX package, under its MIT license). Its dependency `commander`
+(MIT) serves only KaTeX's command-line tool and is not bundled.
 
 ## Development and reporting tools (not bundled as PnM runtime dependencies)
 

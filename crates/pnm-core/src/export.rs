@@ -7,12 +7,14 @@
 use crate::geometry::GeometryFamily;
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
 
-/// Look of an export. `Print` is dark ink on white; `Universe` mirrors the on-screen black theme.
+/// Look of an export. `Print` is dark ink on white; `Universe` mirrors the on-screen black theme; `Manim` is white
+/// paper like `Print`, with each kind of object in darker shades of the Manim theme's colours, which read on white.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Theme {
     #[default]
     Print,
     Universe,
+    Manim,
 }
 
 /// The built-in PDF font used for labels when no font file is embedded.
@@ -99,6 +101,8 @@ pub struct SceneText {
     pub rotation: f64,
     pub text: String,
     pub from_left: bool,
+    /// How much larger than usual it is written (a measurement's text size; 1 otherwise).
+    pub scale: f64,
 }
 
 /// Everything an exporter draws, in world coordinates.
@@ -478,7 +482,92 @@ fn palette(theme: Theme) -> Palette {
             ink: "#ffffff",
             text: "#d0d0d0",
         },
+        // White paper, as every export is; only the objects take Manim's colours (manim_tone).
+        Theme::Manim => Palette {
+            background: "#ffffff",
+            grid: "#e4e4e4",
+            axis: "#8c8c8c",
+            ink: "#111111",
+            text: "#222222",
+        },
     }
+}
+
+/// The colour a Manim export gives an object of this kind when it has none of its own: the roles of `MANIM_TONES`
+/// in `apps/web/src/lib/palette.ts` (brick-red circles, jade lines and polygons, amber points), in darker shades
+/// that read on white paper; vectors are lavender, like the arrows of the videos.
+fn manim_tone(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "point_on" | "offset" => "#c8711a",
+        "midpoint" | "center" | "antipode" | "pole" | "intersection" | "point_at_infinity"
+        | "conic_pole" | "harmonic_conjugate" | "projective_image" | "inversion"
+        | "triangle_centre" | "perspectivity" | "involution" | "reflect" | "rotate" | "boost"
+        | "translate" | "dilate" | "angle" | "line_angle" => "#b8862a",
+        "perpendicular"
+        | "parallel"
+        | "limiting_parallel"
+        | "common_perpendicular"
+        | "horocycle"
+        | "hypercycle"
+        | "perpendicular_bisector"
+        | "angle_bisector"
+        | "tangent"
+        | "tangent_at"
+        | "polar"
+        | "conic_polar"
+        | "null_line" => "#2e9a78",
+        "circle"
+        | "circle_radius"
+        | "circle_through_three"
+        | "circle_compass"
+        | "arc"
+        | "sector"
+        | "semicircle" => "#b03c22",
+        "ellipse" | "hyperbola" | "parabola" | "conic_five" | "conic_matrix" => "#8a4f78",
+        "polygon" => "#1e8a66",
+        "function" | "implicit" => "#a8781f",
+        "locus" | "envelope" => "#6d64b8",
+        "line" | "segment" | "ray" => "#1e8a66",
+        "vector" => "#6d64b8",
+        "point" => "#c8711a",
+        _ => return None,
+    })
+}
+
+/// The scene to export: in the Manim theme, objects without a colour of their own take their kind's.
+fn scene_for(construction: &Construction, options: &ExportOptions) -> Result<Scene, GeometryError> {
+    if options.theme != Theme::Manim {
+        return build_scene(construction);
+    }
+    let fixed: std::collections::HashSet<crate::ObjectId> = construction
+        .constraints
+        .iter()
+        .filter_map(|c| match c {
+            crate::constraints::Constraint::Fixed { point, .. } => Some(*point),
+            _ => None,
+        })
+        .collect();
+    let mut toned = construction.clone();
+    for object in &mut toned.objects {
+        if object.style.as_ref().is_some_and(|s| s.color.is_some()) {
+            continue;
+        }
+        let kind = serde_json::to_value(&object.kind)
+            .ok()
+            .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_owned));
+        let tone = if fixed.contains(&object.id) {
+            Some("#c0392b")
+        } else {
+            kind.as_deref().and_then(manim_tone)
+        };
+        if let Some(color) = tone {
+            object.style = Some(Style {
+                color: Some(color.into()),
+                ..object.style.clone().unwrap_or_default()
+            });
+        }
+    }
+    build_scene(&toned)
 }
 
 /// Colour with `opacity` blended toward `background` (for formats without transparency).
@@ -549,7 +638,7 @@ pub fn to_svg(
     construction: &Construction,
     options: &ExportOptions,
 ) -> Result<String, GeometryError> {
-    let scene = build_scene(construction)?;
+    let scene = scene_for(construction, options)?;
     let options = &options_for(construction, options);
     let colors = palette(options.theme);
     const WIDTH: f64 = 1200.0;
@@ -710,10 +799,11 @@ pub fn to_svg(
             )
         };
         svg.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" text-anchor=\"{}\" dominant-baseline=\"central\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"15\" fill=\"{}\" stroke=\"none\"{}>{}</text>\n",
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"{}\" dominant-baseline=\"central\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"{}\" fill=\"{}\" stroke=\"none\"{}>{}</text>\n",
             num(tx),
             num(ty),
             if text.from_left { "start" } else { "middle" },
+            num(15.0 * text.scale),
             colors.text,
             turn,
             escape_xml(&text.text)
@@ -753,7 +843,7 @@ pub fn to_tikz(
     construction: &Construction,
     options: &ExportOptions,
 ) -> Result<String, GeometryError> {
-    let scene = build_scene(construction)?;
+    let scene = scene_for(construction, options)?;
     let options = &options_for(construction, options);
     let unit = (12.0 / scene.width()).min(16.0 / scene.height());
     let pair = |p: Vec2| format!("({},{})", num(p.x), num(p.y));
@@ -865,8 +955,13 @@ pub fn to_tikz(
     }
     for text in &scene.texts {
         out.push_str(&format!(
-            "  \\node[{}rotate={}] at {} {{{}}};\n",
+            "  \\node[{}{}rotate={}] at {} {{{}}};\n",
             if text.from_left { "anchor=west, " } else { "" },
+            if text.scale == 1.0 {
+                String::new()
+            } else {
+                format!("scale={}, ", num(text.scale))
+            },
             num(text.rotation.to_degrees()),
             pair(text.position),
             escape_latex(&text.text)
@@ -969,7 +1064,7 @@ fn build_pdf(
     font: Option<&crate::pdf_font::TrueType>,
 ) -> Result<Vec<u8>, GeometryError> {
     let mut used: std::collections::BTreeMap<u16, i32> = std::collections::BTreeMap::new();
-    let scene = build_scene(construction)?;
+    let scene = scene_for(construction, options)?;
     let options = &options_for(construction, options);
     let colors = palette(options.theme);
     let margin = 20.0;
@@ -1162,6 +1257,7 @@ fn build_pdf(
     }
     const SIZE: f64 = 9.5;
     for text in &scene.texts {
+        let size = SIZE * text.scale;
         let written = pdf_writable(&text.text, font);
         let (shown, width) = match font {
             Some(font) => {
@@ -1170,7 +1266,7 @@ fn build_pdf(
                 for ch in written.chars() {
                     let glyph = font.glyph(ch);
                     let advance = *used.entry(glyph).or_insert_with(|| font.width(glyph));
-                    width += f64::from(advance) / 1000.0 * SIZE;
+                    width += f64::from(advance) / 1000.0 * size;
                     hex.push_str(&format!("{glyph:04X}"));
                 }
                 hex.push('>');
@@ -1179,16 +1275,16 @@ fn build_pdf(
             // The built-in fonts carry no widths here; an average is enough to centre a short number.
             None => (
                 format!("({})", pdf_text(&written)),
-                written.chars().count() as f64 * 0.53 * SIZE,
+                written.chars().count() as f64 * 0.53 * size,
             ),
         };
         let (sin, cos) = text.rotation.sin_cos();
         let back = if text.from_left { 0.0 } else { width / 2.0 };
-        let down = SIZE * 0.35;
+        let down = size * 0.35;
         let (tx, ty) = (x(text.position.x), y(text.position.y));
         c.push_str(&format!(
             "BT /F1 {} Tf {} rg {} {} {} {} {} {} Tm {shown} Tj ET\n",
-            num(SIZE),
+            num(size),
             rgb(colors.text),
             num(cos),
             num(sin),
@@ -1395,6 +1491,7 @@ mod tests {
                 opacity: Some(0.5),
                 point_size: None,
                 arrow: false,
+                text_size: None,
             }),
         )
         .unwrap();
@@ -1443,6 +1540,35 @@ mod tests {
         )
         .unwrap();
         assert!(print.contains("#ffffff") && dark.contains("#000000"));
+    }
+
+    #[test]
+    fn manim_theme_gives_each_kind_its_manim_colour() {
+        let mut c = sample();
+        let a = c.add_point(Vec2::new(-1.0, -1.0)).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 0.5)).unwrap();
+        let s = c.add_segment(a, b).unwrap();
+        c.set_style(
+            s,
+            Some(Style {
+                color: Some("#123456".into()),
+                ..Style::default()
+            }),
+        )
+        .unwrap();
+        c.add_circle(a, b).unwrap();
+        let manim = ExportOptions {
+            theme: Theme::Manim,
+            ..ExportOptions::default()
+        };
+        let svg = to_svg(&c, &manim).unwrap();
+        // A circle turns brick red on white paper; a colour of its own is kept.
+        assert!(svg.contains("#b03c22") && svg.contains("#ffffff") && !svg.contains("#000000"));
+        assert!(svg.contains("#123456"));
+        assert!(!to_tikz(&c, &manim).unwrap().contains("fill[black]"));
+        assert!(!to_svg(&c, &ExportOptions::default())
+            .unwrap()
+            .contains("#b03c22"));
     }
 
     #[test]

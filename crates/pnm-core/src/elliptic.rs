@@ -13,6 +13,7 @@
 
 use crate::geometry::GeometryFamily;
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
+use crate::scone::{meet_conics, meet_path, sconic, SConic};
 use crate::sconstruct::{
     angle_between, basis_of, fill_pieces, from_plane, measure_number, meet, perpendicular_part,
     plane_heading, plane_tangent, polygon_metrics, rotated, spherical_dimension, tessellate,
@@ -151,8 +152,112 @@ fn scurve(index: &Index, id: ObjectId, positions: &Positions) -> Option<SCurve> 
             let pole = vec(positions, of)?;
             Some(SCurve::whole(pole, basis_of(pole).0))
         }
+        ObjectKind::Tangent {
+            point,
+            circle,
+            index: which,
+        } => {
+            let ring = scircle(index, *circle, positions)?;
+            // The sphere point nearer the centre, so that the two tangents keep their order whichever of
+            // the pair the point is stored as. A tangent to the circle is one to its antipodes too.
+            let p = vec(positions, point)?;
+            let p = toward(ring.center, p).unwrap_or(p);
+            let e1 = perpendicular_part(ring.center, p)?;
+            let e2 = p.cross(e1);
+            let ratio = ring.rho.sin() / ring.center.dot(e1);
+            if ratio.is_nan() || ratio > 1.0 + RELATIVE_TOLERANCE {
+                return None;
+            }
+            let phi = ratio.min(1.0).acos();
+            let sign = if *which == 0 { 1.0 } else { -1.0 };
+            let n = e1.scale(phi.cos()).add(e2.scale(sign * phi.sin()));
+            Some(SCurve::whole(unit(n)?, p))
+        }
+        ObjectKind::TangentAt { point } => {
+            let ObjectKind::PointOn { curve, .. } = &index.get(point)?.kind else {
+                return None;
+            };
+            let p = vec(positions, point)?;
+            if let Some(conic) = sconic(index, *curve, positions, true) {
+                let ObjectKind::PointOn { parameter, .. } = &index.get(point)?.kind else {
+                    return None;
+                };
+                return Some(SCurve::whole(conic.tangent(*parameter)?, p));
+            }
+            match scircle(index, *curve, positions) {
+                Some(ring) => {
+                    let p = toward(ring.center, p).unwrap_or(p);
+                    Some(SCurve::whole(perpendicular_part(ring.center, p)?, p))
+                }
+                None => {
+                    let mut whole = scurve(index, *curve, positions)?;
+                    whole.arc = None;
+                    Some(whole)
+                }
+            }
+        }
         _ => None,
     }
+}
+
+/// An arc of the elliptic plane: the circle, and how far it runs anticlockwise about the centre from its
+/// parameter 0 (the start point) towards the end point. Both points are taken on the side of the centre.
+#[derive(Clone, Copy)]
+struct EArc {
+    circle: SCircle,
+    sweep: f64,
+}
+
+impl EArc {
+    fn length(&self) -> f64 {
+        self.circle.rho.sin() * self.sweep
+    }
+
+    fn area(&self) -> f64 {
+        (1.0 - self.circle.rho.cos()) * self.sweep
+    }
+
+    /// The pieces of the arc on either side of the equator.
+    fn pieces(&self) -> Vec<(f64, f64, f64)> {
+        let c = self.circle;
+        let (sin, cos) = c.rho.sin_cos();
+        let v = c.center.cross(c.u);
+        let cuts = crossings(c.center.z * cos, sin * c.u.z, sin * v.z, 0.0, self.sweep);
+        pieces(&|t| c.point_at(t), 0.0, self.sweep, &cuts)
+    }
+
+    /// The corners of the sector: the centre, then the arc in small steps, for its outline and its fill.
+    fn sector_corners(&self) -> Vec<Vec3> {
+        let n = ((self.sweep / TAU) * 96.0).ceil().max(4.0) as usize;
+        std::iter::once(self.circle.center)
+            .chain((0..=n).map(|i| self.circle.point_at(self.sweep * i as f64 / n as f64)))
+            .collect()
+    }
+}
+
+fn earc(index: &Index, id: ObjectId, positions: &Positions) -> Option<EArc> {
+    let (ObjectKind::Arc { center, start, end } | ObjectKind::Sector { center, start, end }) =
+        &index.get(&id)?.kind
+    else {
+        return None;
+    };
+    let c = vec(positions, center)?;
+    let s = toward(c, vec(positions, start)?)?;
+    let e = toward(c, vec(positions, end)?)?;
+    let circle = ring(c, angle_between(c, s), Some(s))?;
+    let toward_end = perpendicular_part(e, c)?;
+    let sweep = toward_end
+        .dot(c.cross(circle.u))
+        .atan2(toward_end.dot(circle.u))
+        .rem_euclid(TAU);
+    Some(EArc {
+        circle,
+        sweep: if sweep <= PARAMETER_TOLERANCE {
+            TAU
+        } else {
+            sweep
+        },
+    })
 }
 
 /// A circle of the elliptic plane has a radius under a right angle: at a right angle it is a line.
@@ -209,19 +314,59 @@ fn shape(index: &Index, id: ObjectId, positions: &Positions) -> Option<Shape> {
         .or_else(|| scircle(index, id, positions).map(Shape::Circle))
 }
 
+/// A shape that can be met: a line, segment, circle, … or the arc of an `Arc` or `Sector`, which is its circle
+/// with the sweep it keeps from parameter 0.
+type Reach = (Shape, Option<f64>);
+
+fn reach(index: &Index, id: ObjectId, positions: &Positions) -> Option<Reach> {
+    shape(index, id, positions)
+        .map(|s| (s, None))
+        .or_else(|| earc(index, id, positions).map(|a| (Shape::Circle(a.circle), Some(a.sweep))))
+}
+
+impl EArc {
+    /// The parameter of the point `p` stands for (taken on the side of the centre), from 0 up to a turn.
+    fn turn_of(&self, p: Vec3) -> f64 {
+        let c = self.circle;
+        let q = if p.dot(c.center) < 0.0 {
+            p.scale(-1.0)
+        } else {
+            p
+        };
+        c.parameter(q).rem_euclid(TAU)
+    }
+
+    fn holds(&self, p: Vec3) -> bool {
+        let t = self.turn_of(p);
+        t <= self.sweep + PARAMETER_TOLERANCE || t >= TAU - PARAMETER_TOLERANCE
+    }
+
+    /// The parameter on the arc nearest to the point `p` stands for: its own, or the nearer end.
+    fn nearest(&self, p: Vec3) -> f64 {
+        let t = self.turn_of(p);
+        if t <= self.sweep {
+            t
+        } else if t - self.sweep < TAU - t {
+            self.sweep
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Whether the point `p` stands for lies on the shape, which is known to pass through its great circle.
-fn reaches(shape: Shape, p: Vec3) -> bool {
+fn reaches((shape, sweep): Reach, p: Vec3) -> bool {
     match shape {
         Shape::Curve(c) => {
             c.contains_parameter(c.parameter(p)) || c.contains_parameter(c.parameter(p.scale(-1.0)))
         }
-        Shape::Circle(_) => true,
+        Shape::Circle(circle) => sweep.is_none_or(|sweep| EArc { circle, sweep }.holds(p)),
     }
 }
 
 /// The `which`-th common point of two shapes. Two lines meet once, a line and a circle in up to two points,
 /// and two circles in up to four: a circle of the plane is a circle of the sphere together with its antipodes.
-fn meeting(first: Shape, second: Shape, which: u8) -> Option<Vec3> {
+fn meeting(first: Reach, second: Reach, which: u8) -> Option<Vec3> {
     let whole = |s: Shape| match s {
         Shape::Curve(mut c) => {
             c.arc = None;
@@ -229,7 +374,7 @@ fn meeting(first: Shape, second: Shape, which: u8) -> Option<Vec3> {
         }
         circle => circle,
     };
-    let p = match (first, second) {
+    let p = match (first.0, second.0) {
         (Shape::Curve(a), Shape::Curve(b)) => {
             (which == 0).then_some(())?;
             unit(a.n.cross(b.n))?
@@ -243,15 +388,57 @@ fn meeting(first: Shape, second: Shape, which: u8) -> Option<Vec3> {
         }
         _ => {
             (which < 2).then_some(())?;
-            meet(whole(first), whole(second), which)?
+            meet(whole(first.0), whole(second.0), which)?
         }
     };
     (reaches(first, p) && reaches(second, p)).then(|| canon(p))
 }
 
+/// The `which`-th point where a conic meets a line, a circle or another conic: in order along the line or
+/// circle, or along the first conic when both are conics. A circle here is a circle of the sphere with its antipodes.
+fn conic_meeting(
+    index: &Index,
+    first: ObjectId,
+    second: ObjectId,
+    positions: &Positions,
+    which: u8,
+) -> Option<Vec3> {
+    let (conic, other) = match sconic(index, first, positions, true) {
+        Some(conic) => (conic, second),
+        None => (sconic(index, second, positions, true)?, first),
+    };
+    let found = if let Some(second) = sconic(index, other, positions, true) {
+        meet_conics(&conic, &second)
+    } else {
+        match reach(index, other, positions)? {
+            // Half of a great circle is the whole line here; a segment is its own arc.
+            (Shape::Curve(c), _) => {
+                let (from, to) = if c.arc.is_some() {
+                    c.range()
+                } else {
+                    (0.0, PI)
+                };
+                meet_path(&|t| c.point_at(t), from, to, &conic)
+            }
+            // The circle of the sphere stands for its antipodes too.
+            // An arc keeps its own sweep.
+            (Shape::Circle(c), sweep) => {
+                meet_path(&|t| c.point_at(t), 0.0, sweep.unwrap_or(TAU), &conic)
+            }
+        }
+    };
+    found.get(usize::from(which)).map(|p| canon(*p))
+}
+
 fn on_curve(index: &Index, curve: ObjectId, positions: &Positions, parameter: f64) -> Option<Vec3> {
+    if let Some(conic) = sconic(index, curve, positions, true) {
+        return conic.point(parameter);
+    }
     if let Some(c) = scurve(index, curve, positions) {
         return Some(c.point_at(c.clamp(parameter)));
+    }
+    if let Some(arc) = earc(index, curve, positions) {
+        return Some(arc.circle.point_at(parameter.clamp(0.0, arc.sweep)));
     }
     Some(scircle(index, curve, positions)?.point_at(parameter))
 }
@@ -373,27 +560,31 @@ fn circle_pieces(circle: &SCircle) -> Vec<(f64, f64, f64)> {
 fn is_conic(kind: &ObjectKind) -> bool {
     matches!(
         kind,
-        ObjectKind::Ellipse { .. } | ObjectKind::Hyperbola { .. } | ObjectKind::Parabola { .. }
+        ObjectKind::Ellipse { .. }
+            | ObjectKind::Hyperbola { .. }
+            | ObjectKind::Parabola { .. }
+            | ObjectKind::ConicFive { .. }
     )
 }
 
-/// Each closed curve of the conic `id` with the runs of directions it is defined in, cut at the equator into
-/// the pieces `(from, to, sign)` on one side of it each: `(curve, pieces)`.
+/// The conic `id` with each run of angles along a branch it is defined in, cut at the equator into the pieces
+/// `(from, to, sign)` on one side of it each: `(conic, [(branch, pieces)])`.
 #[allow(clippy::type_complexity)]
 fn conic_pieces(
     index: &Index,
     id: ObjectId,
     positions: &Positions,
-) -> Option<Vec<(crate::sconic::Oval, Vec<(f64, f64, f64)>)>> {
-    let mut out = Vec::new();
-    for oval in crate::sconic::ovals(index, id, positions, true)? {
-        for (from, to) in oval.runs() {
-            let f = |t: f64| oval.point_or_end(t);
-            let cuts = crate::sconic::equator_cuts(&oval, from, to);
-            out.push((oval, pieces(&f, from, to, &cuts)));
-        }
-    }
-    Some(out)
+) -> Option<(SConic, Vec<(usize, Vec<(f64, f64, f64)>)>)> {
+    let conic = sconic(index, id, positions, true)?;
+    let runs = conic
+        .runs()
+        .into_iter()
+        .map(|(k, from, to)| {
+            let cuts = conic.crossings_on(k, from, to, &|p| p.z);
+            (k, pieces(&|t| conic.at_or_end(k, t), from, to, &cuts))
+        })
+        .collect();
+    Some((conic, runs))
 }
 
 /// `[x, y, ...]` of the pieces of the curve `f`, NaN between two of them.
@@ -512,10 +703,16 @@ impl Construction {
                 | ObjectKind::Ellipse { .. }
                 | ObjectKind::Hyperbola { .. }
                 | ObjectKind::Parabola { .. }
+                | ObjectKind::ConicFive { .. }
                 | ObjectKind::PointOn { .. }
                 | ObjectKind::Measure { .. }
                 | ObjectKind::Pole { .. }
                 | ObjectKind::Polar { .. }
+                | ObjectKind::Tangent { .. }
+                | ObjectKind::TangentAt { .. }
+                | ObjectKind::Arc { .. }
+                | ObjectKind::Sector { .. }
+                | ObjectKind::Locus { .. }
         )
     }
 
@@ -571,11 +768,11 @@ impl Construction {
                     second,
                     index: which,
                 } => match (
-                    shape(&index, *first, &positions),
-                    shape(&index, *second, &positions),
+                    reach(&index, *first, &positions),
+                    reach(&index, *second, &positions),
                 ) {
                     (Some(a), Some(b)) => meeting(a, b, *which),
-                    _ => None,
+                    _ => conic_meeting(&index, *first, *second, &positions, *which),
                 },
                 ObjectKind::PointOn { curve, parameter } => {
                     on_curve(&index, *curve, &positions, *parameter)
@@ -646,7 +843,12 @@ impl Construction {
             | ObjectKind::Perpendicular { .. }
             | ObjectKind::PerpendicularBisector { .. }
             | ObjectKind::AngleBisector { .. }
-            | ObjectKind::Polar { .. } => scurve(&index, id, &positions).is_some(),
+            | ObjectKind::Polar { .. }
+            | ObjectKind::Tangent { .. }
+            | ObjectKind::TangentAt { .. } => scurve(&index, id, &positions).is_some(),
+            ObjectKind::Arc { .. } | ObjectKind::Sector { .. } => {
+                earc(&index, id, &positions).is_some()
+            }
             ObjectKind::Circle { .. }
             | ObjectKind::CircleRadius { .. }
             | ObjectKind::CircleCompass { .. }
@@ -659,8 +861,9 @@ impl Construction {
             }
             ObjectKind::Ellipse { .. }
             | ObjectKind::Hyperbola { .. }
-            | ObjectKind::Parabola { .. } => {
-                crate::sconic::ovals(&index, id, &positions, true).is_some()
+            | ObjectKind::Parabola { .. }
+            | ObjectKind::ConicFive { .. } => {
+                sconic(&index, id, &positions, true).is_some_and(|c| c.exists())
             }
             _ => true,
         }
@@ -674,11 +877,11 @@ impl Construction {
     ) -> bool {
         let (positions, index) = self.elliptic_parts();
         match (
-            shape(&index, first, &positions),
-            shape(&index, second, &positions),
+            reach(&index, first, &positions),
+            reach(&index, second, &positions),
         ) {
             (Some(a), Some(b)) => meeting(a, b, which).is_some(),
-            _ => false,
+            _ => conic_meeting(&index, first, second, &positions, which).is_some(),
         }
     }
 
@@ -686,11 +889,17 @@ impl Construction {
     pub(crate) fn elliptic_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
         let (positions, index) = self.elliptic_parts();
         let p = from_plane(wrap(near))?.vector();
+        if let Some(conic) = sconic(&index, curve, &positions, true) {
+            return conic.project(p, true);
+        }
         if let Some(c) = scurve(&index, curve, &positions) {
             let (s, t) = (c.clamp(c.parameter(p)), c.clamp(c.parameter(p.scale(-1.0))));
             let first = c.point_at(s).dot(p);
             let second = c.point_at(t).dot(p.scale(-1.0));
             return Some(if first >= second { s } else { t });
+        }
+        if let Some(arc) = earc(&index, curve, &positions) {
+            return Some(arc.nearest(p));
         }
         let c = scircle(&index, curve, &positions)?;
         Some(c.parameter(if p.dot(c.center) < 0.0 {
@@ -704,6 +913,12 @@ impl Construction {
         let (positions, index) = self.elliptic_parts();
         if let Some(curve) = scurve(&index, id, &positions) {
             return Some(curve.range());
+        }
+        if let Some(conic) = sconic(&index, id, &positions, true) {
+            return Some((0.0, conic.branches() as f64 * TAU));
+        }
+        if let Some(arc) = earc(&index, id, &positions) {
+            return Some((0.0, arc.sweep));
         }
         scircle(&index, id, &positions).map(|_| (0.0, TAU))
     }
@@ -740,11 +955,20 @@ impl Construction {
             .filter_map(|object| {
                 let points = if let ObjectKind::Polygon { vertices } = &object.kind {
                     region(&polygon(&positions, vertices)?, ppu, tol)
+                } else if let ObjectKind::Sector { .. } = &object.kind {
+                    region(
+                        &earc(&index, object.id, &positions)?.sector_corners(),
+                        ppu,
+                        tol,
+                    )
+                } else if let ObjectKind::Arc { .. } = &object.kind {
+                    let arc = earc(&index, object.id, &positions)?;
+                    draw(&|t| arc.circle.point_at(t), &arc.pieces(), ppu, tol)
                 } else if is_conic(&object.kind) {
+                    let (conic, runs) = conic_pieces(&index, object.id, &positions)?;
                     let mut out = Vec::new();
-                    for (oval, pieces) in conic_pieces(&index, object.id, &positions)? {
-                        let f = |t: f64| oval.point_or_end(t);
-                        let drawn = draw(&f, &pieces, ppu, tol);
+                    for (k, pieces) in runs {
+                        let drawn = draw(&|t| conic.at_or_end(k, t), &pieces, ppu, tol);
                         if !out.is_empty() && !drawn.is_empty() {
                             out.extend([f64::NAN, f64::NAN]);
                         }
@@ -815,6 +1039,7 @@ impl Construction {
             let target = targets[0];
             let kind = index.get(&target).map(|o| &o.kind);
             let circle = scircle(&index, target, &positions);
+            let arc = earc(&index, target, &positions);
             let corners = match kind {
                 Some(ObjectKind::Polygon { vertices }) => polygon(&positions, vertices),
                 _ => None,
@@ -851,7 +1076,13 @@ impl Construction {
                         between(vec(&positions, start), vec(&positions, end))
                     }
                     (_, Some(c)) => (Some(TAU * c.rho.sin()), Some(place(c.point_at(FRAC_PI_2)))),
-                    _ => (None, None),
+                    _ => match &arc {
+                        Some(a) => (
+                            Some(a.length()),
+                            Some(place(a.circle.point_at(a.sweep / 2.0))),
+                        ),
+                        None => (None, None),
+                    },
                 },
                 Quantity::Perimeter => match &corners {
                     Some(corners) => (
@@ -866,7 +1097,13 @@ impl Construction {
                         centre_of(corners),
                     ),
                     (_, Some(c)) => (Some(TAU * (1.0 - c.rho.cos())), Some(place(c.center))),
-                    _ => (None, None),
+                    _ => match (&arc, kind) {
+                        (Some(a), Some(ObjectKind::Sector { .. })) => (
+                            Some(a.area()),
+                            unit(a.circle.center.add(a.circle.point_at(a.sweep / 2.0))).map(place),
+                        ),
+                        _ => (None, None),
+                    },
                 },
                 Quantity::Radius => match &circle {
                     Some(c) => (Some(c.rho), Some(place(middle(c.center, c.point_at(0.0))))),
@@ -942,8 +1179,18 @@ impl Construction {
                 item
             };
             let mut fills = Vec::new();
-            let runs = if let ObjectKind::Polygon { vertices } = &object.kind {
-                polygon(&positions, vertices).map(|corners| {
+            let corners = match &object.kind {
+                ObjectKind::Polygon { vertices } => polygon(&positions, vertices),
+                ObjectKind::Sector { .. } => {
+                    earc(&index, object.id, &positions).map(|arc| arc.sector_corners())
+                }
+                _ => None,
+            };
+            let runs = if matches!(
+                object.kind,
+                ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
+            ) {
+                corners.map(|corners| {
                     fills = fill_pieces(&corners);
                     let mut runs = Vec::new();
                     for (i, a) in corners.iter().enumerate() {
@@ -956,11 +1203,13 @@ impl Construction {
                     runs
                 })
             } else {
-                if is_conic(&object.kind) {
-                    conic_pieces(&index, object.id, &positions).map(|ovals| {
-                        ovals
-                            .into_iter()
-                            .flat_map(|(oval, pieces)| on(&|t| oval.point_or_end(t), pieces))
+                if let ObjectKind::Arc { .. } = &object.kind {
+                    earc(&index, object.id, &positions)
+                        .map(|arc| on(&|t| arc.circle.point_at(t), arc.pieces()))
+                } else if is_conic(&object.kind) {
+                    conic_pieces(&index, object.id, &positions).map(|(conic, runs)| {
+                        runs.into_iter()
+                            .flat_map(|(k, pieces)| on(&|t| conic.at_or_end(k, t), pieces))
                             .collect()
                     })
                 } else {
@@ -1062,6 +1311,116 @@ mod tests {
 
     fn point(c: &mut Construction, x: f64, y: f64) -> ObjectId {
         c.add_point(Vec2::new(x, y)).unwrap()
+    }
+
+    #[test]
+    fn tangents_touch_the_circle_and_arcs_measure_their_share_of_it() {
+        let mut c = Construction::new_elliptic();
+        let (o, r, p) = (
+            point(&mut c, 0.0, 0.0),
+            point(&mut c, 0.2, 0.0),
+            point(&mut c, 0.0, 0.6),
+        );
+        let circle = c.add_circle(o, r).unwrap();
+        // Two tangents from a point outside, each meeting the circle once.
+        for which in 0..2 {
+            let t = c.add_tangent(p, circle, which).unwrap();
+            let (positions, index) = c.elliptic_parts();
+            let line = scurve(&index, t, &positions).unwrap();
+            let ring = scircle(&index, circle, &positions).unwrap();
+            // A great circle touches the circle where its distance from the centre is the radius.
+            let reach = line.n.dot(ring.center).abs().asin();
+            assert!((reach - ring.rho).abs() < 1e-9, "{reach} {}", ring.rho);
+        }
+        // From inside there is none.
+        assert!(c.add_tangent(o, circle, 0).is_err());
+        // A quarter arc and sector: the length and area are a quarter of the circle's.
+        let q = point(&mut c, 0.0, 0.2);
+        let arc = c.add_arc(o, r, q).unwrap();
+        let sector = c.add_sector(o, r, q).unwrap();
+        let (whole_length, whole_area) = (
+            c.add_measure(Length, vec![circle]).unwrap(),
+            c.add_measure(Area, vec![circle]).unwrap(),
+        );
+        let (length, area) = (
+            c.add_measure(Length, vec![arc]).unwrap(),
+            c.add_measure(Area, vec![sector]).unwrap(),
+        );
+        let ratio = |a, b| value(&c, a).unwrap() / value(&c, b).unwrap();
+        assert!((ratio(length, whole_length) - 0.25).abs() < 1e-9);
+        assert!((ratio(area, whole_area) - 0.25).abs() < 1e-9);
+        let curves = c.elliptic_curves(100.0, 0.25);
+        assert!(curves.iter().any(|(id, run)| *id == arc && run.len() > 8));
+        assert!(curves
+            .iter()
+            .any(|(id, run)| *id == sector && run.len() > 8));
+        assert!(c.elliptic_items().iter().any(|i| i.id == Some(sector.0)));
+        // A tangent at a point on the circle.
+        let on = c.add_point_on(circle, Vec2::new(-0.2, 0.0)).unwrap();
+        assert!(c.add_tangent_at(on).is_ok());
+    }
+
+    #[test]
+    fn points_lie_on_arcs_and_arcs_meet_only_where_they_run() {
+        let mut c = Construction::new_elliptic();
+        let (o, r, q) = (
+            point(&mut c, 0.0, 0.0),
+            point(&mut c, 0.2, 0.0),
+            point(&mut c, 0.0, 0.2),
+        );
+        // A quarter of the circle, anticlockwise from r to q.
+        let arc = c.add_arc(o, r, q).unwrap();
+        let at = |c: &Construction, id: ObjectId| c.elliptic_positions()[&id];
+        let radius = |p: Vec2| p.x.hypot(p.y);
+        // A point placed off the arc's quarter goes to its nearer end; one beside it onto the arc.
+        let on = c.add_point_on(arc, Vec2::new(0.3, 0.3)).unwrap();
+        let p = at(&c, on);
+        assert!(
+            (radius(p) - 0.2).abs() < 1e-9 && (p.x - p.y).abs() < 1e-9 && p.x > 0.0,
+            "{p:?}"
+        );
+        let end = c.add_point_on(arc, Vec2::new(0.05, -0.3)).unwrap();
+        assert!(at(&c, end).distance(Vec2::new(0.2, 0.0)) < 1e-9);
+        // The line through the centre at 45° meets the circle twice but the arc once; the line at -45° not at all.
+        let (a, b) = (point(&mut c, 0.1, 0.1), point(&mut c, 0.3, 0.3));
+        let line = c.add_line(a, b).unwrap();
+        let met: Vec<_> = (0..2)
+            .filter_map(|i| c.add_intersection(line, arc, i).ok())
+            .collect();
+        assert_eq!(met.len(), 1);
+        let p = at(&c, met[0]);
+        assert!(
+            (radius(p) - 0.2).abs() < 1e-9 && p.x > 0.0 && p.y > 0.0,
+            "{p:?}"
+        );
+        let (d, e) = (point(&mut c, 0.1, -0.1), point(&mut c, -0.3, 0.3));
+        let across = c.add_line(d, e).unwrap();
+        assert!((0..2).all(|i| c.add_intersection(across, arc, i).is_err()));
+        // An arc meets a circle where both run: the circle about r through o crosses the quarter once.
+        let ring = c.add_circle(r, o).unwrap();
+        let met: Vec<_> = (0..4)
+            .filter_map(|i| c.add_intersection(ring, arc, i).ok())
+            .collect();
+        assert_eq!(met.len(), 1);
+        assert!((radius(at(&c, met[0])) - 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_locus_over_the_rim_is_cut_where_it_comes_back_on_the_other_side() {
+        let mut c = Construction::new_elliptic();
+        let (a, b) = (point(&mut c, -0.5, 0.0), point(&mut c, 0.5, 0.0));
+        let line = c.add_line(a, b).unwrap();
+        let mover = c.add_point_on(line, Vec2::new(0.0, 0.0)).unwrap();
+        let tracer = c.add_rotation(mover, a, 30.0).unwrap();
+        let locus = c.add_locus(tracer, mover).unwrap();
+        let traced = &c.conic_geometries()[&locus];
+        assert!(traced.len() > 100);
+        // No step of the drawn curve jumps across the disk.
+        for pair in traced.windows(2) {
+            if pair[0].is_finite() && pair[1].is_finite() {
+                assert!(pair[0].distance(pair[1]) <= 1.0);
+            }
+        }
     }
 
     fn value(c: &Construction, id: ObjectId) -> Option<f64> {

@@ -286,7 +286,7 @@ fn determinant_of(mut m: Vec<Vec<f64>>) -> f64 {
 }
 
 /// Eigenvalues and eigenvectors (as columns) of a symmetric 3×3 matrix, by Jacobi rotations.
-fn symmetric_eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+pub(crate) fn symmetric_eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
     let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     for _ in 0..64 {
         let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
@@ -364,6 +364,11 @@ impl HConic {
 
     fn matrix(self) -> Matrix3 {
         Matrix3(self.0)
+    }
+
+    /// The symmetric matrix, scaled so that its largest entry is 1 in size.
+    pub(crate) fn rows(self) -> [[f64; 3]; 3] {
+        self.0
     }
 
     /// The bilinear form `pᵀ M q`; zero for two points that are conjugate, and `form(p, p) = 0` on the conic.

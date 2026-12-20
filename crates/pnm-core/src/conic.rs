@@ -4,6 +4,7 @@
 //! along the axis `u`, so the curve is `y = x² / 4p`).
 
 use crate::Vec2;
+use std::f64::consts::{PI, TAU};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConicKind {
@@ -27,6 +28,8 @@ pub struct Conic {
 }
 
 const SAMPLES: usize = 400;
+/// The fewest samples [`Conic::samples_at`] gives an ellipse, however small it is drawn.
+const MIN_SAMPLES: usize = 24;
 
 fn perp(u: Vec2) -> Vec2 {
     Vec2::new(-u.y, u.x)
@@ -435,6 +438,56 @@ impl Conic {
         out
     }
 
+    /// [`Conic::samples`] for a curve drawn at `pixels_per_unit`, with as few points as keep each chord within
+    /// `tolerance_px` of the curve, and never more than [`Conic::samples`] gives. A chord of length `v·Δt` where
+    /// the curve turns with radius `ρ` strays `(v·Δt)²/(8ρ)` from it: on an ellipse sampled evenly in its
+    /// parameter that is at most `max(a, b)·Δt²/8`; along a hyperbola it is `a·b·Δt²/(8v)`, so the samples thin
+    /// out towards the asymptotes, where it is nearly straight. A parabola keeps every sample.
+    pub fn samples_at(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<Vec2> {
+        let tolerance = tolerance_px / pixels_per_unit;
+        if !(tolerance.is_finite() && tolerance > 0.0) {
+            return self.samples();
+        }
+        match self.kind {
+            ConicKind::Ellipse => {
+                let count = (TAU * (self.a.max(self.b) / (8.0 * tolerance)).sqrt()).ceil();
+                let count = (count as usize).clamp(MIN_SAMPLES, SAMPLES);
+                (0..=count)
+                    .map(|i| self.point(TAU * i as f64 / count as f64 - PI))
+                    .collect()
+            }
+            ConicKind::Hyperbola => {
+                let (_, end) = self.range(0.0);
+                let mut ts = vec![0.0];
+                let mut t = 0.0;
+                while t < end && ts.len() <= SAMPLES / 2 {
+                    let speed = (self.a * self.a * t.sinh().powi(2)
+                        + self.b * self.b * t.cosh().powi(2))
+                    .sqrt();
+                    t = (t + (8.0 * speed * tolerance / (self.a * self.b)).sqrt()).min(end);
+                    ts.push(t);
+                }
+                if ts.len() > SAMPLES / 2 {
+                    return self.samples();
+                }
+                let mut out = Vec::new();
+                for (piece, offset) in self.offsets().iter().enumerate() {
+                    if piece > 0 {
+                        out.push(Vec2::new(f64::NAN, f64::NAN));
+                    }
+                    let side = ts
+                        .iter()
+                        .rev()
+                        .map(|t| -t)
+                        .chain(ts.iter().skip(1).copied());
+                    out.extend(side.map(|t| self.point(t + offset)));
+                }
+                out
+            }
+            ConicKind::Parabola => self.samples(),
+        }
+    }
+
     /// Intersections with the line `origin + t·direction`, sorted by `t`.
     pub fn line_hits(&self, origin: Vec2, direction: Vec2) -> Vec<f64> {
         let (cxx, cyy, cy, k) = self.implicit();
@@ -536,6 +589,47 @@ impl Conic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn samples_for_the_screen_stay_within_the_tolerance_with_fewer_points() {
+        // An ellipse x²/25 + y²/16 = 1, and the hyperbola x²/4 − y² = 1.
+        let ellipse = Conic::from_coefficients([16.0, 0.0, 25.0, 0.0, 0.0, -400.0]).unwrap();
+        let hyperbola = Conic::from_coefficients([1.0, 0.0, -4.0, 0.0, 0.0, -4.0]).unwrap();
+        // Drawn large, the ellipse needs as many samples as it ever gets.
+        for (conic, ppu, fewer) in [
+            (&ellipse, 50.0, true),
+            (&ellipse, 400.0, false),
+            (&hyperbola, 50.0, true),
+        ] {
+            let (tolerance_px, run) = (0.25, conic.samples_at(ppu, 0.25));
+            assert!(
+                !fewer || run.len() < conic.samples().len() / 2,
+                "{} samples",
+                run.len()
+            );
+            let worst = run
+                .windows(2)
+                .filter(|w| w[0].is_finite() && w[1].is_finite())
+                .map(|w| {
+                    let middle = (w[0] + w[1]) * 0.5;
+                    middle.distance(conic.point(conic.nearest_param(middle)))
+                })
+                .fold(0.0, f64::max);
+            assert!(
+                worst * ppu <= tolerance_px * 1.05,
+                "strays {} px",
+                worst * ppu
+            );
+        }
+        assert_eq!(
+            hyperbola
+                .samples_at(50.0, 0.25)
+                .iter()
+                .filter(|p| !p.is_finite())
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn ellipse_points_satisfy_the_focal_sum() {

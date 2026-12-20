@@ -3,7 +3,7 @@
 //! of the space are Euclidean spheres in the ball, with their centres drawn towards the boundary.
 
 use crate::hyperbolic::DISK_BOUNDARY_MARGIN;
-use crate::solid::{Solid, SolidId, SolidKind};
+use crate::solid::{Solid, SolidId, SolidKind, SolidQuantity};
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{Construction, GeometryError, RELATIVE_TOLERANCE};
 use std::collections::HashMap;
@@ -97,9 +97,9 @@ fn basis(n: Vec3) -> (Vec3, Vec3) {
     (u, n.cross(u))
 }
 
-/// The plane through three points as faces and its circle on the boundary sphere, or `None` when the
-/// points lie on one line.
-fn plane(a: Vec3, b: Vec3, c: Vec3) -> Option<(Vec<Vec<Vec3>>, Vec<Vec3>)> {
+/// The plane through three points of the ball as it is in the Klein model, `n · k = d` with `n` a unit
+/// vector; `None` when the points lie on one line.
+fn klein_plane(a: Vec3, b: Vec3, c: Vec3) -> Option<(Vec3, f64)> {
     let (a, b, c) = (to_klein(a), to_klein(b), to_klein(c));
     let normal = b.sub(a).cross(c.sub(a));
     let length = normal.length();
@@ -107,7 +107,12 @@ fn plane(a: Vec3, b: Vec3, c: Vec3) -> Option<(Vec<Vec<Vec3>>, Vec<Vec3>)> {
         return None;
     }
     let normal = normal.scale(1.0 / length);
-    let foot = normal.scale(normal.dot(a));
+    Some((normal, normal.dot(a)))
+}
+
+/// The plane `normal · k = offset` of the Klein model as faces in the ball and its circle on the boundary.
+fn plane_faces(normal: Vec3, offset: f64) -> (Vec<Vec<Vec3>>, Vec<Vec3>) {
+    let foot = normal.scale(offset);
     let reach = (1.0 - foot.dot(foot)).max(0.0).sqrt();
     let (u, v) = basis(normal);
     let at = |ring: usize, sector: usize| {
@@ -130,7 +135,7 @@ fn plane(a: Vec3, b: Vec3, c: Vec3) -> Option<(Vec<Vec<Vec3>>, Vec<Vec3>)> {
         }
     }
     let rim = (0..=SECTORS).map(|s| at(RINGS, s)).collect();
-    Some((faces, rim))
+    (faces, rim)
 }
 
 /// The faces of the flat (totally geodesic) triangle with these corners.
@@ -163,25 +168,431 @@ pub(crate) fn supports(kind: &SolidKind) -> bool {
         | SolidKind::Plane { .. }
         | SolidKind::Sphere { .. }
         | SolidKind::SphereRadius { .. }
-        | SolidKind::Polygon { .. } => true,
+        | SolidKind::Polygon { .. }
+        | SolidKind::LinePlane { .. }
+        | SolidKind::PlanePlane { .. }
+        | SolidKind::LineSphere { .. }
+        | SolidKind::PointOn { .. }
+        | SolidKind::Reflect { .. }
+        | SolidKind::Rotate { .. }
+        | SolidKind::Translate { .. }
+        | SolidKind::Measure { .. } => true,
         _ => false,
     }
 }
 
-/// Positions of the points, free and derived; objects only use earlier ones.
-fn points(solids: &[Solid]) -> HashMap<SolidId, Vec3> {
-    let mut at = HashMap::new();
+/// Möbius addition in the ball, `a ⊕ x`: the isometry that takes the centre to `a` without turning
+/// directions there. `(-a) ⊕ (a ⊕ x) = x`.
+fn add(a: Vec3, x: Vec3) -> Vec3 {
+    let (ax, aa, xx) = (a.dot(x), a.dot(a), x.dot(x));
+    a.scale(1.0 + 2.0 * ax + xx)
+        .add(x.scale(1.0 - aa))
+        .scale(1.0 / (1.0 + 2.0 * ax + aa * xx))
+}
+
+/// The direction at `from` towards `to`, as a unit vector: the ball is conformal, so the angle between two
+/// such directions is the angle of hyperbolic space.
+fn heading(from: Vec3, to: Vec3) -> Option<Vec3> {
+    add(from.scale(-1.0), to).normalized()
+}
+
+/// The point `p` reflected in the plane `normal · k = offset` of the Klein model, on the hyperboloid:
+/// there the plane is the Minkowski orthogonal of `(normal, offset)` and the reflection is linear.
+fn reflect(p: Vec3, normal: Vec3, offset: f64) -> Option<Vec3> {
+    let gap = 1.0 - p.dot(p);
+    let (space, time) = (p.scale(2.0 / gap), (1.0 + p.dot(p)) / gap);
+    let size = normal.dot(normal) - offset * offset;
+    if size <= RELATIVE_TOLERANCE {
+        return None;
+    }
+    let along = (space.dot(normal) - time * offset) / size;
+    let (space, time) = (
+        space.sub(normal.scale(2.0 * along)),
+        time - 2.0 * along * offset,
+    );
+    Some(space.scale(1.0 / (1.0 + time)))
+}
+
+/// `p` turned by `radians` about the unit vector `axis` through the centre, anticlockwise seen from its tip.
+fn turn(p: Vec3, axis: Vec3, radians: f64) -> Vec3 {
+    let (sin, cos) = radians.sin_cos();
+    p.scale(cos)
+        .add(axis.cross(p).scale(sin))
+        .add(axis.scale(axis.dot(p) * (1.0 - cos)))
+}
+
+/// What an object is, with everything worked out: points in the ball, straight objects and planes in the
+/// Klein model, where they are flat.
+#[derive(Clone)]
+enum HValue {
+    Point(Vec3),
+    /// The chord `a + s (b - a)` of the Klein model for `s` from `from` to `to`.
+    Straight {
+        a: Vec3,
+        b: Vec3,
+        from: f64,
+        to: f64,
+    },
+    /// `normal · k = offset` in the Klein model, with the middle of the points that made it.
+    Plane {
+        normal: Vec3,
+        offset: f64,
+        middle: Vec3,
+    },
+    Sphere {
+        center: Vec3,
+        radius: f64,
+    },
+    Polygon(Vec<Vec3>),
+    Number {
+        value: f64,
+        anchor: Vec3,
+        degrees: bool,
+    },
+}
+
+impl HValue {
+    /// The ends of a straight object in the ball, when it has them (a segment).
+    fn ends(&self) -> Option<(Vec3, Vec3)> {
+        let HValue::Straight { a, b, from, to } = self else {
+            return None;
+        };
+        let at = |s: f64| from_klein(a.add(b.sub(*a).scale(s)));
+        let (p, q) = (at(*from), at(*to));
+        (inside(p) && inside(q)).then_some((p, q))
+    }
+}
+
+/// The parameters of the chord `a + s (b - a)` just inside the boundary, `None` when it misses the ball.
+fn inner_ends(a: Vec3, b: Vec3) -> Option<(f64, f64)> {
+    let d = b.sub(a);
+    let (qa, qb, qc) = (d.dot(d), a.dot(d), a.dot(a) - 1.0);
+    if qa <= RELATIVE_TOLERANCE || qb * qb - qa * qc <= 0.0 {
+        return None;
+    }
+    let (low, high) = ends(a, b)?;
+    let margin = (high - low) * 1.0e-9;
+    Some((low + margin, high - margin))
+}
+
+/// The angle at `v` between the directions to `a` and `b`, in radians.
+fn angle(a: Vec3, v: Vec3, b: Vec3) -> Option<f64> {
+    let (u, w) = (heading(v, a)?, heading(v, b)?);
+    Some(u.cross(w).length().atan2(u.dot(w)))
+}
+
+/// The area of the flat polygon with these corners: what its angles fall short of a flat one's, summed
+/// over the triangles of a fan.
+fn polygon_area(corners: &[Vec3]) -> Option<f64> {
+    let mut area = 0.0;
+    for i in 1..corners.len() - 1 {
+        let (a, b, c) = (corners[0], corners[i], corners[i + 1]);
+        area += std::f64::consts::PI - angle(b, a, c)? - angle(a, b, c)? - angle(a, c, b)?;
+    }
+    Some(area)
+}
+
+/// The value of a measurement in the units of the document (`scale` per unit of the engine), its label's
+/// place and whether it is in degrees.
+fn measure(
+    quantity: SolidQuantity,
+    targets: &[SolidId],
+    at: &HashMap<SolidId, HValue>,
+    scale: f64,
+) -> Option<(f64, Vec3, bool)> {
+    use std::f64::consts::PI;
+    let point = |i: usize| match at.get(targets.get(i)?)? {
+        HValue::Point(p) => Some(*p),
+        _ => None,
+    };
+    let one = || at.get(targets.first()?);
+    let needed = match quantity {
+        SolidQuantity::Distance => 2,
+        SolidQuantity::Angle => 3,
+        _ => 1,
+    };
+    if targets.len() != needed {
+        return None;
+    }
+    let sphere = || match one()? {
+        HValue::Sphere { center, radius } => Some((*center, *radius)),
+        _ => None,
+    };
+    let polygon = || match one()? {
+        HValue::Polygon(corners) => Some(corners.clone()),
+        _ => None,
+    };
+    let middle = |corners: &[Vec3]| {
+        let sum = corners
+            .iter()
+            .fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(to_klein(*p)));
+        from_klein(sum.scale(1.0 / corners.len() as f64))
+    };
+    Some(match quantity {
+        SolidQuantity::Distance => {
+            let (a, b) = (point(0)?, point(1)?);
+            (distance(a, b) * scale, midpoint(a, b), false)
+        }
+        SolidQuantity::Angle => {
+            let (a, v, b) = (point(0)?, point(1)?, point(2)?);
+            let toward = heading(v, a)?.add(heading(v, b)?).normalized()?;
+            let near = a.sub(v).length().min(b.sub(v).length()) * 0.35;
+            (
+                angle(a, v, b)?.to_degrees(),
+                v.add(toward.scale(near)),
+                true,
+            )
+        }
+        SolidQuantity::Length => {
+            let (p, q) = one()?.ends()?;
+            (distance(p, q) * scale, midpoint(p, q), false)
+        }
+        SolidQuantity::Radius => {
+            let (center, radius) = sphere()?;
+            (radius * scale, center, false)
+        }
+        SolidQuantity::Area => match one()? {
+            HValue::Sphere { center, radius } => (
+                4.0 * PI * radius.sinh().powi(2) * scale * scale,
+                *center,
+                false,
+            ),
+            _ => {
+                let corners = polygon()?;
+                (
+                    polygon_area(&corners)? * scale * scale,
+                    middle(&corners),
+                    false,
+                )
+            }
+        },
+        SolidQuantity::Perimeter => {
+            let corners = polygon()?;
+            let sum: f64 = (0..corners.len())
+                .map(|i| distance(corners[i], corners[(i + 1) % corners.len()]))
+                .sum();
+            (sum * scale, middle(&corners), false)
+        }
+        SolidQuantity::Volume => {
+            let (center, r) = sphere()?;
+            (
+                PI * ((2.0 * r).sinh() - 2.0 * r) * scale.powi(3),
+                center,
+                false,
+            )
+        }
+    })
+}
+
+/// Every object worked out, in order (objects only use earlier ones); `scale` is how much longer a length
+/// measures than the engine counts it.
+fn values(solids: &[Solid], scale: f64) -> HashMap<SolidId, HValue> {
+    let mut at: HashMap<SolidId, HValue> = HashMap::new();
     for solid in solids {
-        let found = match &solid.kind {
-            SolidKind::Point { position } => Some(*position),
-            SolidKind::Midpoint { a, b } => match (at.get(a), at.get(b)) {
-                (Some(a), Some(b)) => Some(midpoint(*a, *b)),
-                _ => None,
-            },
+        let point = |id: &SolidId| match at.get(id)? {
+            HValue::Point(p) => Some(*p),
             _ => None,
         };
-        if let Some(p) = found.filter(|p| inside(*p)) {
-            at.insert(solid.id, p);
+        let straight = |id: &SolidId| match at.get(id)? {
+            HValue::Straight { a, b, from, to } => Some((*a, *b, *from, *to)),
+            _ => None,
+        };
+        let plane = |id: &SolidId| match at.get(id)? {
+            HValue::Plane { normal, offset, .. } => Some((*normal, *offset)),
+            _ => None,
+        };
+        let sphere = |id: &SolidId| match at.get(id)? {
+            HValue::Sphere { center, radius } => Some((*center, *radius)),
+            _ => None,
+        };
+        let found = || -> Option<HValue> {
+            Some(match &solid.kind {
+                SolidKind::Point { position } => HValue::Point(*position),
+                SolidKind::Midpoint { a, b } => HValue::Point(midpoint(point(a)?, point(b)?)),
+                SolidKind::Segment { a, b }
+                | SolidKind::Line { a, b }
+                | SolidKind::Ray { a, b } => {
+                    let (a, b) = (to_klein(point(a)?), to_klein(point(b)?));
+                    let (low, high) = inner_ends(a, b)?;
+                    let (from, to) = match solid.kind {
+                        SolidKind::Line { .. } => (low, high),
+                        SolidKind::Ray { .. } => (0.0, high),
+                        _ => (0.0, 1.0),
+                    };
+                    HValue::Straight { a, b, from, to }
+                }
+                SolidKind::Plane { a, b, c } => {
+                    let (a, b, c) = (point(a)?, point(b)?, point(c)?);
+                    let (normal, offset) = klein_plane(a, b, c)?;
+                    let middle = to_klein(a)
+                        .add(to_klein(b))
+                        .add(to_klein(c))
+                        .scale(1.0 / 3.0);
+                    HValue::Plane {
+                        normal,
+                        offset,
+                        middle,
+                    }
+                }
+                SolidKind::Sphere { center, through } => {
+                    let center = point(center)?;
+                    HValue::Sphere {
+                        center,
+                        radius: distance(center, point(through)?),
+                    }
+                }
+                SolidKind::SphereRadius { center, radius } => HValue::Sphere {
+                    center: point(center)?,
+                    radius: *radius,
+                },
+                SolidKind::Polygon { vertices } => {
+                    HValue::Polygon(vertices.iter().map(point).collect::<Option<_>>()?)
+                }
+                SolidKind::LinePlane { line, plane: p } => {
+                    let (a, b, from, to) = straight(line)?;
+                    let (normal, offset) = plane(p)?;
+                    let along = normal.dot(b.sub(a));
+                    if along.abs() <= RELATIVE_TOLERANCE {
+                        return None;
+                    }
+                    let s = (offset - normal.dot(a)) / along;
+                    let tolerance = crate::PARAMETER_TOLERANCE;
+                    if s < from - tolerance || s > to + tolerance {
+                        return None;
+                    }
+                    HValue::Point(from_klein(a.add(b.sub(a).scale(s))))
+                }
+                SolidKind::PlanePlane { a, b } => {
+                    let ((n1, d1), (n2, d2)) = (plane(a)?, plane(b)?);
+                    let u = n1.cross(n2);
+                    let size = u.dot(u);
+                    if size <= RELATIVE_TOLERANCE {
+                        return None;
+                    }
+                    let on = n2
+                        .cross(u)
+                        .scale(d1)
+                        .add(u.cross(n1).scale(d2))
+                        .scale(1.0 / size);
+                    // Start from the point of the line nearest the centre, which is inside when any is.
+                    let u = u.scale(1.0 / size.sqrt());
+                    let foot = on.sub(u.scale(on.dot(u)));
+                    let (from, to) = inner_ends(foot, foot.add(u))?;
+                    HValue::Straight {
+                        a: foot,
+                        b: foot.add(u),
+                        from,
+                        to,
+                    }
+                }
+                SolidKind::LineSphere {
+                    line,
+                    sphere: s,
+                    index,
+                } => {
+                    let (a, b, from, to) = straight(line)?;
+                    let (center, radius) = sphere(s)?;
+                    let (low, high) = inner_ends(a, b)?;
+                    let (from, to) = (from.max(low), to.min(high));
+                    let at = |s: f64| from_klein(a.add(b.sub(a).scale(s)));
+                    let gap = |s: f64| distance(center, at(s)) - radius;
+                    // Along a line the distance from a point falls and then rises.
+                    let (mut lo, mut hi) = (from, to);
+                    for _ in 0..100 {
+                        let third = (hi - lo) / 3.0;
+                        if gap(lo + third) < gap(hi - third) {
+                            hi -= third;
+                        } else {
+                            lo += third;
+                        }
+                    }
+                    let nearest = (lo + hi) / 2.0;
+                    if gap(nearest) > 0.0 {
+                        return None;
+                    }
+                    let outer = if *index == 0 { from } else { to };
+                    if gap(outer) < 0.0 {
+                        return None;
+                    }
+                    let (mut inner, mut outer) = (nearest, outer);
+                    for _ in 0..80 {
+                        let mid = (inner + outer) / 2.0;
+                        if gap(mid) < 0.0 {
+                            inner = mid;
+                        } else {
+                            outer = mid;
+                        }
+                    }
+                    HValue::Point(at(outer))
+                }
+                SolidKind::PointOn { object, at: held } => HValue::Point(match at.get(object)? {
+                    HValue::Straight { a, b, from, to } => {
+                        let s = held.x.clamp(*from, *to);
+                        from_klein(a.add(b.sub(*a).scale(s)))
+                    }
+                    HValue::Plane { normal, middle, .. } => {
+                        let offset = held.sub(normal.scale(held.dot(*normal)));
+                        let k = middle.add(offset);
+                        if k.dot(k) >= 1.0 {
+                            return None;
+                        }
+                        from_klein(k)
+                    }
+                    HValue::Sphere { center, radius } => {
+                        add(*center, held.normalized()?.scale((radius / 2.0).tanh()))
+                    }
+                    _ => return None,
+                }),
+                SolidKind::Reflect { point: p, plane: q } => {
+                    let (normal, offset) = plane(q)?;
+                    HValue::Point(reflect(point(p)?, normal, offset)?)
+                }
+                SolidKind::Rotate {
+                    point: p,
+                    axis,
+                    degrees,
+                } => {
+                    let (a, b, ..) = straight(axis)?;
+                    // Move a point of the axis to the centre, turn about the diameter it has become, and back.
+                    let m = from_klein(a);
+                    let direction = add(m.scale(-1.0), from_klein(b)).normalized()?;
+                    let moved = add(m.scale(-1.0), point(p)?);
+                    HValue::Point(add(m, turn(moved, direction, degrees.to_radians())))
+                }
+                SolidKind::Translate { point: p, from, to } => {
+                    // Along the line from `from` to `to`, as far as they are apart.
+                    let (f, t) = (point(from)?, point(to)?);
+                    let v = add(f.scale(-1.0), t);
+                    HValue::Point(add(f, add(v, add(f.scale(-1.0), point(p)?))))
+                }
+                SolidKind::Measure { quantity, targets } => {
+                    let (value, anchor, degrees) = measure(*quantity, targets, &at, scale)?;
+                    HValue::Number {
+                        value,
+                        anchor,
+                        degrees,
+                    }
+                }
+                _ => return None,
+            })
+        };
+        let valid = match found() {
+            Some(HValue::Point(p)) if inside(p) => Some(HValue::Point(p)),
+            Some(HValue::Point(_)) => None,
+            Some(HValue::Number {
+                value,
+                anchor,
+                degrees,
+            }) if value.is_finite() && anchor.is_valid() => Some(HValue::Number {
+                value,
+                anchor,
+                degrees,
+            }),
+            Some(HValue::Number { .. }) => None,
+            other => other,
+        };
+        if let Some(value) = valid {
+            at.insert(solid.id, value);
         }
     }
     at
@@ -200,8 +611,7 @@ fn item(solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
 }
 
 /// What one object is drawn as; empty when it is undefined.
-fn drawn(solid: &Solid, at: &HashMap<SolidId, Vec3>) -> Vec<Item> {
-    let get = |id: &SolidId| at.get(id).copied();
+fn drawn(solid: &Solid, at: &HashMap<SolidId, HValue>) -> Vec<Item> {
     let run = |runs: Vec<Vec<Vec3>>| item(solid, ItemKind::Polyline { runs }, 1.0);
     let faces = |faces: Vec<Vec<Vec3>>, opacity: f64| {
         faces
@@ -209,84 +619,155 @@ fn drawn(solid: &Solid, at: &HashMap<SolidId, Vec3>) -> Vec<Item> {
             .map(|ring| item(solid, ItemKind::Polygon { ring }, opacity))
             .collect::<Vec<_>>()
     };
-    let made = || -> Option<Vec<Item>> {
-        Some(match &solid.kind {
-            SolidKind::Point { .. } | SolidKind::Midpoint { .. } => {
-                let mut point = item(
-                    solid,
-                    ItemKind::Point {
-                        position: get(&solid.id)?,
-                    },
-                    1.0,
-                );
-                if point.label.is_none() {
-                    point.label = Some(format!("P{}", solid.id));
-                }
-                vec![point]
-            }
-            SolidKind::Segment { a, b } | SolidKind::Line { a, b } | SolidKind::Ray { a, b } => {
-                let (a, b) = (to_klein(get(a)?), to_klein(get(b)?));
-                let (low, high) = ends(a, b)?;
-                let (from, to) = match solid.kind {
-                    SolidKind::Line { .. } => (low, high),
-                    SolidKind::Ray { .. } => (0.0, high),
-                    _ => (0.0, 1.0),
-                };
-                vec![run(vec![chord(a, b, from, to)])]
-            }
-            SolidKind::Plane { a, b, c } => {
-                let (surface, rim) = plane(get(a)?, get(b)?, get(c)?)?;
-                let mut out = faces(surface, PLANE_OPACITY);
-                out.push(run(vec![rim]));
-                out
-            }
-            SolidKind::Sphere { center, .. } | SolidKind::SphereRadius { center, .. } => {
-                let center = get(center)?;
-                let radius = match &solid.kind {
-                    SolidKind::Sphere { through, .. } => distance(center, get(through)?),
-                    SolidKind::SphereRadius { radius, .. } => *radius,
-                    _ => return None,
-                };
-                if !(radius > RELATIVE_TOLERANCE && radius.is_finite()) {
-                    return None;
-                }
-                let (middle, size) = ball_sphere(center, radius);
-                let mut out = faces(crate::solid::sphere_faces(middle, size), SPHERE_OPACITY);
-                // Three great circles are enough to read the shape as a ball.
-                let axes = [
-                    Vec3::new(1.0, 0.0, 0.0),
-                    Vec3::new(0.0, 1.0, 0.0),
-                    Vec3::new(0.0, 0.0, 1.0),
-                ];
-                let circles = axes
-                    .iter()
-                    .filter_map(|axis| crate::space::circle_run(middle, *axis, size, 64))
-                    .collect();
-                out.push(run(circles));
-                out
-            }
-            SolidKind::Polygon { vertices } => {
-                let corners: Vec<Vec3> = vertices.iter().map(get).collect::<Option<_>>()?;
-                let mut out = Vec::new();
-                for i in 1..corners.len() - 1 {
-                    out.extend(faces(
-                        triangle(corners[0], corners[i], corners[i + 1]),
-                        FACE_OPACITY,
-                    ));
-                }
-                let sides = (0..corners.len())
-                    .map(|i| {
-                        let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
-                        chord(to_klein(a), to_klein(b), 0.0, 1.0)
-                    })
-                    .collect();
-                out.push(run(sides));
-                out
-            }
-            _ => return None,
-        })
+    let Some(value) = at.get(&solid.id) else {
+        return Vec::new();
     };
-    made().unwrap_or_default()
+    match value {
+        HValue::Point(position) => {
+            let mut point = item(
+                solid,
+                ItemKind::Point {
+                    position: *position,
+                },
+                1.0,
+            );
+            if point.label.is_none() {
+                point.label = Some(format!("P{}", solid.id));
+            }
+            vec![point]
+        }
+        HValue::Straight { a, b, from, to } => vec![run(vec![chord(*a, *b, *from, *to)])],
+        HValue::Plane { normal, offset, .. } => {
+            let (surface, rim) = plane_faces(*normal, *offset);
+            let mut out = faces(surface, PLANE_OPACITY);
+            out.push(run(vec![rim]));
+            out
+        }
+        HValue::Sphere { center, radius } => {
+            if !(*radius > RELATIVE_TOLERANCE && radius.is_finite()) {
+                return Vec::new();
+            }
+            let (middle, size) = ball_sphere(*center, *radius);
+            let mut out = faces(crate::solid::sphere_faces(middle, size), SPHERE_OPACITY);
+            // Three great circles are enough to read the shape as a ball.
+            let axes = [
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            ];
+            let circles = axes
+                .iter()
+                .filter_map(|axis| crate::space::circle_run(middle, *axis, size, 64))
+                .collect();
+            out.push(run(circles));
+            out
+        }
+        HValue::Polygon(corners) => {
+            let mut out = Vec::new();
+            for i in 1..corners.len() - 1 {
+                out.extend(faces(
+                    triangle(corners[0], corners[i], corners[i + 1]),
+                    FACE_OPACITY,
+                ));
+            }
+            let sides = (0..corners.len())
+                .map(|i| {
+                    let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+                    chord(to_klein(a), to_klein(b), 0.0, 1.0)
+                })
+                .collect();
+            out.push(run(sides));
+            out
+        }
+        HValue::Number {
+            value,
+            anchor,
+            degrees,
+        } => {
+            let mut text = item(solid, ItemKind::Label { position: *anchor }, 1.0);
+            let unit = if *degrees { "°" } else { "" };
+            text.label = Some(format!("{}{unit}", crate::solid::label_number(*value)));
+            vec![text]
+        }
+    }
+}
+
+/// Where on the object a point held there goes, for the viewing ray from `eye` along `look`: what
+/// [`SolidKind::PointOn`] keeps as `at`.
+fn held(host: &HValue, eye: Vec3, look: Vec3) -> Option<Vec3> {
+    let look = look.normalized()?;
+    // Where the ray enters and leaves the ball.
+    let (enter, leave) = inner_ends(eye, eye.add(look))?;
+    let on_ray = |t: f64| eye.add(look.scale(t));
+    match host {
+        HValue::Straight { a, b, from, to } => {
+            // The point of the chord, as drawn, nearest to the ray.
+            let gap = |s: f64| {
+                let p = from_klein(a.add(b.sub(*a).scale(s)));
+                let q = p.sub(eye);
+                q.sub(look.scale(q.dot(look))).length()
+            };
+            let steps = 200;
+            let (best, _) = (0..=steps)
+                .map(|i| from + (to - from) * i as f64 / steps as f64)
+                .map(|s| (s, gap(s)))
+                .min_by(|x, y| x.1.total_cmp(&y.1))?;
+            let step = (to - from) / steps as f64;
+            let (mut lo, mut hi) = ((best - step).max(*from), (best + step).min(*to));
+            for _ in 0..80 {
+                let third = (hi - lo) / 3.0;
+                if gap(lo + third) < gap(hi - third) {
+                    hi -= third;
+                } else {
+                    lo += third;
+                }
+            }
+            Some(Vec3::new((lo + hi) / 2.0, 0.0, 0.0))
+        }
+        HValue::Plane {
+            normal,
+            offset,
+            middle,
+        } => {
+            // The first place along the ray where it crosses the plane as drawn.
+            let side = |t: f64| normal.dot(to_klein(on_ray(t))) - offset;
+            let steps = 400;
+            let start = enter.max(0.0);
+            let step = (leave - start) / steps as f64;
+            let mut last = (start, side(start));
+            for i in 1..=steps {
+                let t = start + step * i as f64;
+                let here = side(t);
+                if last.1 * here <= 0.0 {
+                    let (mut lo, mut hi) = (last.0, t);
+                    for _ in 0..60 {
+                        let mid = (lo + hi) / 2.0;
+                        if (side(mid) < 0.0) == (last.1 < 0.0) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    let k = to_klein(on_ray((lo + hi) / 2.0));
+                    return Some(k.sub(*middle));
+                }
+                last = (t, here);
+            }
+            None
+        }
+        HValue::Sphere { center, radius } => {
+            let (middle, size) = ball_sphere(*center, *radius);
+            let nearest = eye.add(look.scale(middle.sub(eye).dot(look)));
+            let off = nearest.sub(middle).length();
+            let hit = if off < size {
+                nearest.sub(look.scale((size * size - off * off).sqrt()))
+            } else {
+                middle.add(nearest.sub(middle).normalized()?.scale(size))
+            };
+            heading(*center, hit)
+        }
+        _ => None,
+    }
 }
 
 /// The boundary of hyperbolic space, as a faint graticule on the unit sphere.
@@ -318,8 +799,12 @@ pub fn boundary() -> Item {
 }
 
 impl Construction {
+    fn hyperbolic_values(&self) -> HashMap<SolidId, HValue> {
+        values(&self.solids, self.length_scale())
+    }
+
     pub(crate) fn hyperbolic_solid_items(&self) -> Vec<Item> {
-        let at = points(&self.solids);
+        let at = self.hyperbolic_values();
         self.solids
             .iter()
             .flat_map(|solid| drawn(solid, &at))
@@ -340,14 +825,27 @@ impl Construction {
                 },
             ));
         }
-        if drawn(solid, &points(&self.solids)).is_empty() {
+        if !self.hyperbolic_values().contains_key(&solid.id) {
             return Err(GeometryError::DegenerateDefinition);
         }
         Ok(())
     }
 
     pub(crate) fn hyperbolic_solid_point(&self, id: SolidId) -> Option<Vec3> {
-        points(&self.solids).get(&id).copied()
+        match self.hyperbolic_values().get(&id)? {
+            HValue::Point(p) => Some(*p),
+            _ => None,
+        }
+    }
+
+    /// Where on `object` a point held there goes for the viewing ray from `eye` along `look`.
+    pub(crate) fn hyperbolic_held_at(
+        &self,
+        object: SolidId,
+        eye: Vec3,
+        look: Vec3,
+    ) -> Option<Vec3> {
+        held(self.hyperbolic_values().get(&object)?, eye, look).filter(|at| at.is_valid())
     }
 }
 
@@ -383,15 +881,15 @@ mod tests {
         // A point of the line between a and b adds up their distance.
         let between = from_klein(ka.add(kb.sub(ka).scale(0.3)));
         assert!((distance(a, between) + distance(between, b) - distance(a, b)).abs() < 1e-9);
-        let (faces, rim) = plane(a, b, c).unwrap();
+        let (normal, offset) = klein_plane(a, b, c).unwrap();
+        let (faces, rim) = plane_faces(normal, offset);
         assert!(rim.iter().all(|p| (p.length() - 1.0).abs() < 1e-6));
         // Every vertex of the surface lies in the plane of the three points in the Klein model.
-        let normal = kb.sub(ka).cross(to_klein(c).sub(ka));
         assert!(faces
             .iter()
             .flatten()
             .all(|p| normal.dot(to_klein(*p).sub(ka)).abs() < 1e-9));
-        assert!(plane(a, b, midpoint(a, b)).is_none());
+        assert!(klein_plane(a, b, midpoint(a, b)).is_none());
     }
 
     #[test]
@@ -422,5 +920,124 @@ mod tests {
         assert!(items.len() > 100);
         let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
         assert_eq!(back.solid_items(1.0e5).len(), items.len());
+    }
+
+    #[test]
+    fn hyperbolic_space_meets_measures_holds_and_moves() {
+        let mut c = Construction::new_hyperbolic();
+        let p = |c: &mut Construction, x, y, z| c.add_solid_point(v(x, y, z)).unwrap();
+        let (a, b, d) = (
+            p(&mut c, 0.1, 0.0, 0.0),
+            p(&mut c, 0.0, 0.3, 0.0),
+            p(&mut c, -0.2, -0.1, 0.0),
+        );
+        let (e, f) = (p(&mut c, 0.0, 0.0, -0.4), p(&mut c, 0.05, 0.05, 0.5));
+        let plane = c.add_solid(SolidKind::Plane { a, b, c: d }).unwrap();
+        let line = c.add_solid(SolidKind::Line { a: e, b: f }).unwrap();
+        let at = |c: &Construction, id| c.solid_point(id).unwrap();
+        // A line through the plane z = 0 meets it there.
+        let cross = c.add_solid(SolidKind::LinePlane { line, plane }).unwrap();
+        assert!(at(&c, cross).z.abs() < 1e-9);
+        // Two planes meet in a line, on which a held point lies in both.
+        let other = c.add_solid(SolidKind::Plane { a: e, b: f, c: a }).unwrap();
+        let both = c
+            .add_solid(SolidKind::PlanePlane { a: plane, b: other })
+            .unwrap();
+        let held = c
+            .add_solid_point_on(both, v(0.0, -3.0, 0.2), v(0.0, 1.0, 0.0))
+            .unwrap();
+        assert!(at(&c, held).z.abs() < 1e-9);
+        // A sphere about the centre is met by a line through it at its radius, on both sides.
+        let o = p(&mut c, 0.0, 0.0, 0.0);
+        let sphere = c
+            .add_solid(SolidKind::SphereRadius {
+                center: o,
+                radius: 0.7,
+            })
+            .unwrap();
+        for index in 0..2 {
+            let hit = c
+                .add_solid(SolidKind::LineSphere {
+                    line,
+                    sphere,
+                    index,
+                })
+                .unwrap();
+            assert!((distance(at(&c, o), at(&c, hit)) - 0.7).abs() < 1e-9);
+        }
+        let on = c
+            .add_solid_point_on(sphere, v(0.0, -3.0, 0.0), v(0.0, 1.0, 0.0))
+            .unwrap();
+        assert!((distance(at(&c, o), at(&c, on)) - 0.7).abs() < 1e-9);
+        // Reflection, rotation and translation keep distances.
+        let mirrored = c.add_solid(SolidKind::Reflect { point: f, plane }).unwrap();
+        assert!(
+            (distance(at(&c, f), at(&c, a)) - distance(at(&c, mirrored), at(&c, a))).abs() < 1e-9
+        );
+        // The plane z = 0 passes through the centre, where a reflection is the Euclidean one.
+        let (m, g) = (at(&c, mirrored), at(&c, f));
+        assert!(m.sub(v(g.x, g.y, -g.z)).length() < 1e-9);
+        let axis = c.add_solid(SolidKind::Line { a, b }).unwrap();
+        let turned = c
+            .add_solid(SolidKind::Rotate {
+                point: f,
+                axis,
+                degrees: 90.0,
+            })
+            .unwrap();
+        for fixed in [a, b] {
+            assert!(
+                (distance(at(&c, f), at(&c, fixed)) - distance(at(&c, turned), at(&c, fixed)))
+                    .abs()
+                    < 1e-9
+            );
+        }
+        let moved = c
+            .add_solid(SolidKind::Translate {
+                point: a,
+                from: a,
+                to: b,
+            })
+            .unwrap();
+        assert!(distance(at(&c, moved), at(&c, b)) < 1e-9);
+        let carried = c
+            .add_solid(SolidKind::Translate {
+                point: d,
+                from: a,
+                to: b,
+            })
+            .unwrap();
+        assert!(
+            (distance(at(&c, d), at(&c, a)) - distance(at(&c, carried), at(&c, b))).abs() < 1e-9
+        );
+        // Measurements count as the space does.
+        let number = |c: &mut Construction, quantity, targets: Vec<SolidId>| {
+            let id = c
+                .add_solid(SolidKind::Measure { quantity, targets })
+                .unwrap();
+            let values = c.hyperbolic_values();
+            match values.get(&id) {
+                Some(HValue::Number { value, .. }) => *value,
+                _ => panic!("no value"),
+            }
+        };
+        let dist = number(&mut c, SolidQuantity::Distance, vec![a, b]);
+        assert!((dist - distance(at(&c, a), at(&c, b))).abs() < 1e-12);
+        let volume = number(&mut c, SolidQuantity::Volume, vec![sphere]);
+        assert!((volume - std::f64::consts::PI * (1.4f64.sinh() - 1.4)).abs() < 1e-9);
+        let triangle = c
+            .add_solid(SolidKind::Polygon {
+                vertices: vec![a, b, d],
+            })
+            .unwrap();
+        let area = number(&mut c, SolidQuantity::Area, vec![triangle]);
+        let angles = number(&mut c, SolidQuantity::Angle, vec![b, a, d])
+            + number(&mut c, SolidQuantity::Angle, vec![a, b, d])
+            + number(&mut c, SolidQuantity::Angle, vec![a, d, b]);
+        assert!(area > 0.0 && (area - (180.0 - angles).to_radians()).abs() < 1e-9);
+        // The whole document survives a round trip.
+        let items = c.solid_items(1.0e5).len();
+        let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(back.solid_items(1.0e5).len(), items);
     }
 }

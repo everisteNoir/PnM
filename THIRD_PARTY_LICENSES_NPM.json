@@ -132,6 +132,14 @@
         "path": "D:\\PnM\\apps\\web\\node_modules\\clsx",
         "licenseFile": "D:\\PnM\\THIRD_PARTY_NPM_LICENSE_FILES\\clsx@2.1.1-LICENSE.txt"
     },
+    "commander@15.1.0": {
+        "licenses": "MIT",
+        "repository": "https://github.com/tj/commander.js",
+        "publisher": "TJ Holowaychuk",
+        "email": "tj@vision-media.ca",
+        "path": "D:\\PnM\\apps\\web\\node_modules\\commander",
+        "licenseFile": "D:\\PnM\\THIRD_PARTY_NPM_LICENSE_FILES\\commander@15.1.0-LICENSE.txt"
+    },
     "detect-libc@2.1.2": {
         "licenses": "Apache-2.0",
         "repository": "https://github.com/lovell/detect-libc",
@@ -173,6 +181,12 @@
         "publisher": "Rich Harris",
         "path": "D:\\PnM\\apps\\web\\node_modules\\is-reference",
         "licenseFile": "D:\\PnM\\THIRD_PARTY_NPM_LICENSE_FILES\\is-reference@3.0.3-LICENSE.txt"
+    },
+    "katex@0.19.1": {
+        "licenses": "MIT",
+        "repository": "https://github.com/KaTeX/KaTeX",
+        "path": "D:\\PnM\\apps\\web\\node_modules\\katex",
+        "licenseFile": "D:\\PnM\\THIRD_PARTY_NPM_LICENSE_FILES\\katex@0.19.1-LICENSE.txt"
     },
     "lightningcss-win32-x64-msvc@1.33.0": {
         "licenses": "MPL-2.0",

@@ -2,18 +2,18 @@
 
 This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical, elliptic and projective geometry; unreleased work joins the curved ones into one plane of adjustable curvature and adds Minkowski spacetime and the torus, Möbius strip and Klein bottle. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
 
-## Current progress (2026-12-12)
+## Current progress (2026-12-18)
 
-Branch `claude/projective-geometry` is the working line for 0.3.1.
+The curvature work (one plane of any K, the new models, measured lengths kept when bending) was merged into `main` in pull requests 23 and 24.
 
 | Area | State |
 |---|---|
-| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic and projective geometries | Done; 408 unit tests in `pnm-core` and 21 in `pnm-import` passing |
+| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic, projective and Cayley–Klein geometries | Done; 461 unit tests in `pnm-core` and 21 in `pnm-import` passing |
 | Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
 | WASM bridge and web UI for all of the above | Done; main interactions covered by automated UI tests, the rest exercised by hand |
 | Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
 | `npm run check`, `npm run build`, `wasm-pack` build, `cargo fmt`/`clippy -D warnings` | Passing on the author's Windows machine |
-| CI on GitHub for this branch | Not yet confirmed |
+| CI on GitHub | Runs on every pull request. The interaction-test job can fail when the runner's browser takes more than 15 s to start; re-running it clears that |
 | Operation-based undo/redo, labels and styles | Done (undo/redo in `pnm-core`/`pnm-wasm`; styles and an inspector in the UI) |
 | Automated UI tests | Main interactions covered by `scripts/ui-test.mjs` (headless Chrome or Edge), run in CI |
 | Desktop (Tauri) build and smoke test | Not run in this phase |
@@ -46,12 +46,13 @@ Branch `claude/projective-geometry` is the working line for 0.3.1.
 
 ## 0.4.x — Performance and renderer foundation
 
-- [ ] Benchmark scenes at 100, 1,000, and 10,000 objects.
+- [x] Benchmark scenes at 100, 1,000, and 10,000 objects: `--bench` times the renderer and engine alone, `--bench-interact` the frames of real interactions in the flat plane and three Cayley–Klein planes (2026-12-19).
 - [x] Coalesce pointer input and redraws.
-- [ ] Add viewport culling and spatial indexing when justified.
-- [ ] Profile WebAssembly boundary serialization.
-- [ ] Compare Canvas 2D with WebGL 2 on identical workloads.
-- [ ] Publish measured CPU, frame-time, memory, and startup results.
+- [x] Add viewport culling and spatial indexing when justified: measured, not justified (2026-12-19, see `docs/PERFORMANCE.md`). Off-screen parts cost little and cutting circles to the screen did not help; hit-testing stays well under a millisecond.
+- [x] Profile WebAssembly boundary serialization (2026-12-19): about 12 ms per edit and 11 ms per drag event at 10,000 objects; no change needed.
+- [x] Compare Canvas 2D with WebGL 2 on identical workloads (2026-12-19): a WebGL 2 prototype of the line and point layer is at least eight times faster on an integrated GPU. A change of renderer waits for a decision.
+- [x] Publish measured CPU, frame-time, memory, and startup results (`docs/PERFORMANCE.md`, 2026-12-19).
+- [x] Find why opening a 10,000-object draft takes about 11 s (2026-12-19): the Objects list put all 10,000 rows on the page, each gliding in, and the hidden canvas behind the landing page was drawn; both fixed, it now opens in about 6–7 s, the rest being three frames of Canvas 2D raster (see `docs/PERFORMANCE.md`).
 
 ## 0.5.x — Native document model and first importer
 
@@ -91,9 +92,13 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Globe (2026-12-12): place, drag and measure on it with the plane's tools, filled polygons, dimension lines.
 - [x] Spherical leftovers (2026-12-12): turn the sphere to put a point at the centre, circles through the south pole drawn as lines, filled sectors on the globe, `.ggb` export refused (GeoGebra has no spherical plane).
 - [x] Elliptic geometry, the sphere with antipodes identified: disk, gnomonic view and hemisphere (2026-12-17).
-- [ ] Elliptic, still open: arcs and sectors, tangents, loci, and constraints.
+- [x] Constraints on the sphere and in the elliptic plane (fix, distance, perpendicular, equal length, on an ellipse, hyperbola or parabola) (2026-12-18).
+- [x] Elliptic arcs and sectors, tangents (from a point and at a point) and loci (2026-12-19).
+- [x] Elliptic: points on arcs and sectors, and intersections with them, kept to the part of the circle the arc runs over (2026-12-20).
 - [x] Euclidean, hyperbolic, spherical and elliptic geometry as one plane, with a curvature slider from −1 to +1 and, at 0, the choice of metric and shape (2026-12-17).
-- [ ] The Taxicab (Manhattan), Chebyshev and Galilean metrics, listed beside the slider as coming soon.
+- [x] The nine Cayley–Klein planes, with a 3×3 Geometry table, a Time slider and the absolute: Galilean, co-Euclidean, co-Minkowski, de Sitter and anti-de Sitter join the planes already there (2026-12-18).
+- [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon, disk or polygon (2026-12-19).
+- [ ] Cayley–Klein, still open: a conformal disk model for K ≠ 0; points at infinity; arcs and sectors.
 - [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17).
 - [x] Torus, Möbius strip and Klein bottle: their rectangle on the canvas, 3D for the first two, and switching between them and the plane with the construction kept (2026-12-17).
 - [ ] Still open in those three: constraints, loci, arcs and tangent lines; curvature that varies from place to place.
@@ -105,6 +110,16 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Projective: perspectivity and involution tools, two conics meeting in up to four points (2026-12-16).
 - [ ] Projective, still open: conics given by tangents (duality), drawing the line at infinity in the plane view.
 
+**Constant-curvature plane, bending and the curved tools (2026-12-18)**
+- [x] Bending keeps the measure of lengths (segments, polygon sides, radii, measured distances, distance from the origin) with the new plane's ruler; lengths that do not fit are loosened and counted in the status line.
+- [x] Triangle centres (centroid, circumcentre, incentre, orthocentre) and text notes in the hyperbolic, spherical and elliptic planes.
+- [x] Ellipse, hyperbola and parabola by foci and directrix on the sphere and in the elliptic plane, drawn in 2D and on the globe or hemisphere.
+- [x] A polar grid above K = 0 that cross-fades with the square grid; the curvature slider travels with a bend chosen by name.
+- [x] Spherical and elliptic conics: by five points, intersections with lines, circles and other conics, tangents at a point and points held on them (2026-12-19).
+- [ ] Keeping every length when the figure has more than 16 free points. Since 2026-12-19 each point keeps its distance from the origin exactly (a secant search along its ray, about 2 ms a frame at 1000 points) and the panel counts the lengths that change; keeping all of them needs a sparse solver, possibly with the decision spread over several frames.
+- [x] Interaction tests (`scripts/ui-test.mjs`) for the new tools in the curved planes: centres, a measured distance, a fixed point and text on the sphere kept through a bend, and conics on the sphere, in the elliptic and in the hyperbolic plane (2026-12-19).
+- [x] A document opened at K > 0 shows the polar grid at once instead of cross-fading from the square one (2026-12-19).
+
 **Hyperbolic**
 - [x] Klein model beside the Poincaré disk, with the change between them animated (2026-12-17).
 - [x] Upper half-plane, and the gnomonic view of the sphere (2026-12-17).
@@ -113,8 +128,10 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Common perpendicular of two ultra-parallel lines, locus (2026-12-12).
 - [x] Angle of parallelism, horocycles and hypercycles (2026-12-16).
 - [x] Ellipse, hyperbola and parabola as hyperbolic loci; constraints (fix, distance, perpendicular, equal length, on a locus); first 3D objects in the Poincaré ball (point, midpoint, segment, line, ray, plane, polygon, sphere) (2026-12-16).
-- [ ] Still open: envelope, function graphs, conics by five points; intersections, tangents and held points on hyperbolic conics; in 3D: intersections, measurements, held points, transformations and solids.
-- [ ] Point at a given hyperbolic distance (segment with given length), dilation has no meaning there.
+- [x] Hyperbolic conics meet lines, circles, cycles and each other, carry points and have a tangent at a point (2026-12-19).
+- [x] Hyperbolic space (3D): lines meet planes and spheres, planes meet in lines, points are held on lines, planes and spheres, reflections, rotations and translations, and measurements (2026-12-19).
+- [ ] Still open: envelope, function graphs, conics by five points; in 3D: circles, arcs, perpendiculars and parallels, tangents and solids.
+- [x] Segment of given length in the hyperbolic, spherical and elliptic planes (2026-12-18). Dilation has no meaning there.
 - [x] SVG, PDF, TikZ and PNG export of hyperbolic, spherical and projective documents (2026-12-16).
 - [ ] Export to `.ggb` (GeoGebra has no hyperbolic plane, so this stays refused unless a way to express it is found).
 - [x] Limiting-parallel order (index 0/1) no longer swaps when the reference line is moved across a diameter (2026-12-16); the two tangents were checked and do not swap.
@@ -128,14 +145,16 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Tangent lines from a point to a sphere; a point on the sphere (for the tangent plane) is made with the Point tool (2026-12-16).
 - [x] Point on a line, plane, sphere or circle, picked by the viewing ray (2026-12-16).
 - [x] Arc, sector and semicircle in space (2026-12-16).
-- [ ] Measurements as selectable objects in the Objects tab with their own style.
+- [x] Measurements as selectable objects in the Objects tab with their own style: picked by their number on the canvas, with a colour and a text size that are saved and exported (2026-12-19).
 
 **Workspace items from `PLAN.md` (§10, §20)**
 - [x] Search in the Objects tab, a keyboard-shortcut list, saving the draft when the page is hidden (2026-12-12).
-- [x] Duplicate a selection; a context menu on objects (2026-12-16). The 3D view has neither yet.
+- [x] Duplicate a selection; a context menu on objects (2026-12-16), and both in the 3D view (2026-12-19).
 - [x] Layer visibility and locking (2026-12-16).
-- [x] A light theme (2026-12-16).
+- [x] A light theme (2026-12-16); replaced by the Space and Manim themes (2026-12-19).
+- [x] Manim theme follow-ups (2026-12-20): picked, let go and hovered objects turn yellow and thicken and turn back on Manim's
+  `smooth` rate; a floor grid and Create/FadeOut timing in 3D; a "Manim scene" export preset (white paper, objects in darker Manim shades).
 - [x] A command palette (2026-12-16).
-- [ ] Toolbar customisation.
+- [x] Toolbar customisation: hide and reorder tools, kept on the device, with Reset (2026-12-19).
 - [x] A draft store (IndexedDB) for documents too large for localStorage (2026-12-16).
 - [x] Automated UI interaction tests (2026-12-16): placing, dragging, undo/redo, context menu, palette, texts, drafts, video, 3D, the other geometries.

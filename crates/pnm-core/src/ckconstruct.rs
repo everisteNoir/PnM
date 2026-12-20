@@ -1,0 +1,1590 @@
+//! Constructions in a Cayley–Klein document (see `ck`).
+//!
+//! The plane is drawn in its projective chart, so every line is the straight line of the chart through its
+//! points and a point is where it is stored, whatever the signature: moving the two sliders bends the
+//! measures, not the picture. What needs the metric is computed by `ck`: midpoints, perpendiculars,
+//! reflections, circles (a conic of the chart, or at `k2 = 0` two lines of simultaneous events), angles and
+//! measures. A point outside the absolute (`Q ≤ 0`) is still a point of the chart, joined and met like any
+//! other, but has no metric: what would measure from it is undefined.
+
+use crate::bend::LengthPlan;
+use crate::ck::{Kind, Ring, Separation, Signature};
+use crate::conic::{Conic, ConicKind};
+use crate::geometry::{GeometryConfig, GeometryFamily, SignatureConfig};
+use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
+use crate::space::{Item, Vec3};
+use crate::{
+    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, StraightGeometry, Vec2,
+    PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
+};
+use std::collections::{BTreeMap, HashMap};
+use std::f64::consts::{PI, TAU};
+
+/// How far an endless line is drawn from its origin, in world units.
+const REACH: f64 = 1.0e4;
+
+#[derive(Debug, Clone, Copy)]
+struct Straight {
+    origin: Vec2,
+    direction: Vec2,
+    min: f64,
+    max: f64,
+}
+
+impl Straight {
+    fn holds(self, t: f64) -> bool {
+        t >= self.min - PARAMETER_TOLERANCE && t <= self.max + PARAMETER_TOLERANCE
+    }
+
+    fn at(self, t: f64) -> Vec2 {
+        self.origin + self.direction * t
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Round {
+    Conic(Conic),
+    /// The lines `y = y0` and `y = y1`.
+    Pair(f64, f64),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Circle {
+    center: Vec2,
+    round: Round,
+    radius: Separation,
+}
+
+/// Everything a Cayley–Klein document evaluates to, computed in ID order.
+#[derive(Default)]
+struct Solution {
+    points: HashMap<ObjectId, Vec2>,
+    lines: HashMap<ObjectId, Straight>,
+    circles: HashMap<ObjectId, Circle>,
+    /// Conics through five points: the chart is a projective one, so they are the conics of the plane it is drawn on.
+    conics: HashMap<ObjectId, Conic>,
+}
+
+/// Where the line `origin + t direction` meets the horizontal line `y = y`.
+fn meet_level(line: Straight, y: f64) -> Option<f64> {
+    let t = (y - line.origin.y) / line.direction.y;
+    (t.is_finite() && line.holds(t)).then_some(t)
+}
+
+fn cross(a: Vec2, b: Vec2) -> f64 {
+    a.x * b.y - a.y * b.x
+}
+
+impl Solution {
+    /// The `index`-th meet of two curves: one for two lines, two for a line and a circle, four for two circles.
+    fn meet(&self, first: ObjectId, second: ObjectId, index: u8) -> Option<Vec2> {
+        let index = usize::from(index);
+        match (self.lines.get(&first), self.lines.get(&second)) {
+            (Some(a), Some(b)) => {
+                let det = cross(a.direction, b.direction);
+                let size = a.direction.length() * b.direction.length();
+                if index != 0 || det.abs() <= RELATIVE_TOLERANCE * size {
+                    return None;
+                }
+                let gap = b.origin - a.origin;
+                let (s, t) = (cross(gap, b.direction) / det, cross(gap, a.direction) / det);
+                (a.holds(s) && b.holds(t)).then(|| a.at(s))
+            }
+            (Some(line), None) => self.line_meets(*line, self.circles.get(&second)?, index),
+            (None, Some(line)) => self.line_meets(*line, self.circles.get(&first)?, index),
+            (None, None) => {
+                let (a, b) = (self.circles.get(&first)?, self.circles.get(&second)?);
+                let found = match (a.round, b.round) {
+                    (Round::Conic(p), Round::Conic(q)) => p.cross(&|x| q.value(x), &|_| true),
+                    (Round::Pair(y0, y1), Round::Conic(c))
+                    | (Round::Conic(c), Round::Pair(y0, y1)) => {
+                        let mut out = Vec::new();
+                        for y in [y0, y1] {
+                            let level = Straight {
+                                origin: Vec2::new(0.0, y),
+                                direction: Vec2::new(1.0, 0.0),
+                                min: f64::NEG_INFINITY,
+                                max: f64::INFINITY,
+                            };
+                            let hits = c.line_hits(level.origin, level.direction);
+                            out.extend(hits.into_iter().map(|t| level.at(t)));
+                        }
+                        out
+                    }
+                    (Round::Pair(..), Round::Pair(..)) => Vec::new(),
+                };
+                found.get(index).copied()
+            }
+        }
+    }
+
+    fn line_meets(&self, line: Straight, circle: &Circle, index: usize) -> Option<Vec2> {
+        let t = match circle.round {
+            Round::Conic(c) => {
+                let hits = c.line_hits(line.origin, line.direction);
+                // A tangent touches once.
+                if hits.len() == 2 && index == 1 && (hits[1] - hits[0]).abs() <= PARAMETER_TOLERANCE
+                {
+                    return None;
+                }
+                *hits.get(index)?
+            }
+            Round::Pair(y0, y1) => meet_level(line, [y0, y1][index.min(1)])?,
+        };
+        (index <= 1 && line.holds(t)).then(|| line.at(t))
+    }
+
+    fn solve(construction: &Construction, plane: Signature) -> Self {
+        let mut ordered: Vec<&GeometryObject> = construction.objects.iter().collect();
+        ordered.sort_by_key(|object| object.id);
+        let mut solved = Self::default();
+        for object in ordered {
+            let at = |id: &ObjectId| solved.points.get(id).copied();
+            let mut line = None;
+            let found: Option<Vec2> = match &object.kind {
+                ObjectKind::Point { position } => Some(*position),
+                ObjectKind::Line { start, end }
+                | ObjectKind::Segment { start, end }
+                | ObjectKind::Ray {
+                    start,
+                    through: end,
+                } => {
+                    let (min, max) = match object.kind {
+                        ObjectKind::Line { .. } => (f64::NEG_INFINITY, f64::INFINITY),
+                        ObjectKind::Segment { .. } => (0.0, 1.0),
+                        _ => (0.0, f64::INFINITY),
+                    };
+                    if let (Some(a), Some(b)) = (at(start), at(end)) {
+                        if (b - a).length() > 0.0 {
+                            line = Some(Straight {
+                                origin: a,
+                                direction: b - a,
+                                min,
+                                max,
+                            });
+                        }
+                    }
+                    None
+                }
+                ObjectKind::Perpendicular { through, reference } => {
+                    if let (Some(p), Some(r)) = (at(through), solved.lines.get(reference)) {
+                        line = plane
+                            .perpendicular(p, r.origin, r.direction)
+                            .map(|direction| Straight {
+                                origin: p,
+                                direction,
+                                min: f64::NEG_INFINITY,
+                                max: f64::INFINITY,
+                            });
+                    }
+                    None
+                }
+                ObjectKind::Circle { center, through } => {
+                    if let (Some(c), Some(t)) = (at(center), at(through)) {
+                        let round = match plane.circle(c, t) {
+                            Some(Ring::Conic(co)) => Conic::from_coefficients(co).map(Round::Conic),
+                            Some(Ring::Pair(y0, y1)) => Some(Round::Pair(y0, y1)),
+                            None => None,
+                        };
+                        if let (Some(round), Some(radius)) = (round, plane.separation(c, t)) {
+                            solved.circles.insert(
+                                object.id,
+                                Circle {
+                                    center: c,
+                                    round,
+                                    radius,
+                                },
+                            );
+                        }
+                    }
+                    None
+                }
+                ObjectKind::Midpoint { a, b } => match (at(a), at(b)) {
+                    (Some(a), Some(b)) => plane.midpoint(a, b),
+                    _ => None,
+                },
+                ObjectKind::ConicFive { points } => {
+                    let corners: Option<Vec<Vec2>> = points.iter().map(at).collect();
+                    if let Some(conic) = corners.and_then(|c| Conic::through_points(&c)) {
+                        solved.conics.insert(object.id, conic);
+                    }
+                    None
+                }
+                ObjectKind::Center { of } => solved.circles.get(of).map(|c| c.center),
+                ObjectKind::Intersection {
+                    first,
+                    second,
+                    index,
+                } => solved.meet(*first, *second, *index),
+                ObjectKind::PointOn { curve, parameter } => {
+                    if let Some(l) = solved.lines.get(curve) {
+                        Some(l.at(parameter.clamp(l.min, l.max)))
+                    } else {
+                        match solved.circles.get(curve).map(|c| c.round) {
+                            Some(Round::Conic(c)) => Some(c.point(*parameter)),
+                            _ => None,
+                        }
+                    }
+                }
+                ObjectKind::Reflect { point, mirror } => {
+                    match (at(point), solved.lines.get(mirror)) {
+                        (Some(p), Some(m)) => plane.reflect(p, m.origin, m.direction),
+                        _ => None,
+                    }
+                }
+                ObjectKind::Translate { point, from, to } => match (at(point), at(from), at(to)) {
+                    (Some(p), Some(a), Some(b)) => plane.translate(p, a, b),
+                    _ => None,
+                },
+                ObjectKind::Rotate {
+                    point,
+                    center,
+                    degrees,
+                } => match (at(point), at(center)) {
+                    (Some(p), Some(c)) => plane.rotate(p, c, degrees.to_radians()),
+                    _ => None,
+                },
+                ObjectKind::Parallel { through, reference }
+                | ObjectKind::LimitingParallel {
+                    through, reference, ..
+                } => {
+                    // Through the point and a point of the absolute on the line: at K = 0 that point is at
+                    // infinity and the line is the parallel; elsewhere one of the two limiting parallels.
+                    let index = match object.kind {
+                        ObjectKind::LimitingParallel { index, .. } => {
+                            Some(usize::from(index.min(1)))
+                        }
+                        _ => None,
+                    };
+                    if let (Some(p), Some(r)) = (at(through), solved.lines.get(reference)) {
+                        let direction = match (index, plane.k1 == 0.0) {
+                            (None, true) => Some(r.direction),
+                            (Some(i), false) => plane
+                                .absolute_meets(r.origin, r.direction)
+                                .map(|t| r.at(t[i]) - p),
+                            _ => None,
+                        };
+                        if let Some(d) = direction.filter(|d| d.length() > 0.0) {
+                            line = Some(Straight {
+                                origin: p,
+                                direction: d,
+                                min: f64::NEG_INFINITY,
+                                max: f64::INFINITY,
+                            });
+                        }
+                    }
+                    None
+                }
+                _ => None,
+            };
+            if let Some(l) = line.filter(|l| l.origin.is_valid() && l.direction.is_finite()) {
+                solved.lines.insert(object.id, l);
+            }
+            if let Some(p) = found.filter(|p| p.is_valid()) {
+                solved.points.insert(object.id, p);
+            }
+        }
+        solved
+    }
+}
+
+/// The arc drawn for an angle from `u` to `v` (less than a half turn, either way) as `(first, sweep)`.
+fn arc(u: Vec2, v: Vec2) -> (f64, f64) {
+    let (from, to) = (u.y.atan2(u.x), v.y.atan2(v.x));
+    let sweep = (to - from).rem_euclid(TAU);
+    if sweep > PI {
+        (to, TAU - sweep)
+    } else {
+        (from, sweep)
+    }
+}
+
+/// The area of a polygon of the chart: the integral of `dx dy / Q^(3/2)` over it, which is the coordinate area
+/// at K = 0, that of the Klein disk in the hyperbolic cell and that of the sphere seen from its centre in the
+/// elliptic one. Taken as a fan of triangles from the first corner, each integrated until halving it changes
+/// nothing; `None` where the polygon reaches the absolute or beyond, where there is no area.
+fn polygon_area(plane: Signature, corners: &[Vec2]) -> Option<f64> {
+    let n = corners.len();
+    if n < 3 {
+        return None;
+    }
+    let twice: f64 = (0..n)
+        .map(|i| cross(corners[i], corners[(i + 1) % n]))
+        .sum();
+    if plane.k1 == 0.0 {
+        return Some(twice.abs() / 2.0);
+    }
+    let density = |p: Vec2| {
+        let q = plane.q(p);
+        (q > 0.0).then(|| q.powf(-1.5))
+    };
+    let mut total = 0.0;
+    for i in 1..n - 1 {
+        total += triangle_integral(&density, [corners[0], corners[i], corners[i + 1]], 0)?;
+    }
+    let area = total.abs();
+    area.is_finite().then_some(area)
+}
+
+/// Seven-point rule of degree 5 on a triangle (signed by its orientation), split in four until the halves agree.
+fn triangle_integral(f: &dyn Fn(Vec2) -> Option<f64>, t: [Vec2; 3], depth: usize) -> Option<f64> {
+    const MAX_DEPTH: usize = 7;
+    let rule = |t: [Vec2; 3]| -> Option<f64> {
+        let signed = cross(t[1] - t[0], t[2] - t[0]) / 2.0;
+        let at = |l: [f64; 3]| f(t[0] * l[0] + t[1] * l[1] + t[2] * l[2]);
+        let (a1, b1) = (0.059_715_871_789_77, 0.470_142_064_105_115);
+        let (a2, b2) = (0.797_426_985_353_087, 0.101_286_507_323_456);
+        let (w0, w1, w2) = (0.225, 0.132_394_152_788_506, 0.125_939_180_544_827);
+        let mut sum = w0 * at([1.0 / 3.0; 3])?;
+        for l in [[a1, b1, b1], [b1, a1, b1], [b1, b1, a1]] {
+            sum += w1 * at(l)?;
+        }
+        for l in [[a2, b2, b2], [b2, a2, b2], [b2, b2, a2]] {
+            sum += w2 * at(l)?;
+        }
+        Some(sum * signed)
+    };
+    let whole = rule(t)?;
+    let mid = [
+        (t[0] + t[1]) * 0.5,
+        (t[1] + t[2]) * 0.5,
+        (t[2] + t[0]) * 0.5,
+    ];
+    let parts = [
+        [t[0], mid[0], mid[2]],
+        [mid[0], t[1], mid[1]],
+        [mid[2], mid[1], t[2]],
+        [mid[0], mid[1], mid[2]],
+    ];
+    let mut halves = 0.0;
+    for part in parts {
+        halves += rule(part)?;
+    }
+    if (halves - whole).abs() <= RELATIVE_TOLERANCE.sqrt() * halves.abs() || depth >= MAX_DEPTH {
+        return Some(halves);
+    }
+    let mut sum = 0.0;
+    for part in parts {
+        sum += triangle_integral(f, part, depth + 1)?;
+    }
+    Some(sum)
+}
+
+impl Construction {
+    pub fn is_ck(&self) -> bool {
+        self.geometry.family == GeometryFamily::CayleyKlein
+    }
+
+    /// The signature of a Cayley–Klein document.
+    pub fn signature(&self) -> Option<Signature> {
+        let s = self.geometry.signature?;
+        Signature::new(s.k1, s.k2)
+    }
+
+    fn plane(&self) -> Signature {
+        self.signature().unwrap_or(Signature { k1: 0.0, k2: 0.0 })
+    }
+
+    /// An empty Cayley–Klein document with the signature `(k1, k2)`.
+    pub fn new_cayley_klein(k1: f64, k2: f64) -> Result<Self, GeometryError> {
+        let mut c = Self::new();
+        c.geometry = GeometryConfig::new(GeometryFamily::CayleyKlein);
+        c.set_signature(k1, k2)?;
+        Ok(c)
+    }
+
+    /// Chooses another of the nine planes. Free points keep their place in the chart; what is built on them
+    /// follows, and what has no meaning at the new signature is undefined until it has one again.
+    pub fn set_signature(&mut self, k1: f64, k2: f64) -> Result<(), GeometryError> {
+        if !self.is_ck() || Signature::new(k1, k2).is_none() {
+            return Err(GeometryError::InvalidProject(
+                "a Cayley–Klein signature has two numbers between -1 and 1".into(),
+            ));
+        }
+        self.geometry.signature = Some(SignatureConfig { k1, k2 });
+        Ok(())
+    }
+
+    /// `self` at another of the nine planes, with the lengths drawn moving as little as they must to measure
+    /// as they did here (see `keep_lengths`): a change of K or of Time bends the picture, not the measures.
+    /// Every frame of a drag starts from where it began, so one signature always gives one figure; what the
+    /// first frame decides to keep is left in `plan` for the others. Returns how many lengths could not be
+    /// kept.
+    pub fn resigned_planned(
+        &self,
+        k1: f64,
+        k2: f64,
+        plan: &mut Option<LengthPlan>,
+    ) -> Result<(Self, usize), GeometryError> {
+        let mut out = self.clone();
+        out.set_signature(k1, k2)?;
+        if out.geometry == self.geometry {
+            return Ok((out, 0));
+        }
+        let loosened = out.keep_lengths(self, plan);
+        out.validate()?;
+        Ok((out, loosened))
+    }
+
+    pub(crate) fn ck_kind_supported(kind: &ObjectKind) -> bool {
+        matches!(
+            kind,
+            ObjectKind::Point { .. }
+                | ObjectKind::Line { .. }
+                | ObjectKind::Segment { .. }
+                | ObjectKind::Ray { .. }
+                | ObjectKind::Midpoint { .. }
+                | ObjectKind::Center { .. }
+                | ObjectKind::Intersection { .. }
+                | ObjectKind::Perpendicular { .. }
+                | ObjectKind::Circle { .. }
+                | ObjectKind::ConicFive { .. }
+                | ObjectKind::Polygon { .. }
+                | ObjectKind::Angle { .. }
+                | ObjectKind::LineAngle { .. }
+                | ObjectKind::Reflect { .. }
+                | ObjectKind::Translate { .. }
+                | ObjectKind::Rotate { .. }
+                | ObjectKind::Parallel { .. }
+                | ObjectKind::LimitingParallel { .. }
+                | ObjectKind::PointOn { .. }
+                | ObjectKind::Measure { .. }
+                | ObjectKind::Text { .. }
+        )
+    }
+
+    pub(crate) fn validate_ck(&self) -> Result<(), GeometryError> {
+        let unsupported = |what: &str| {
+            Err(GeometryError::InvalidProject(format!(
+                "{what} are not supported in a Cayley–Klein plane"
+            )))
+        };
+        if !self.constraints.is_empty() {
+            return unsupported("constraints");
+        }
+        if !self.space.is_empty() || !self.solids.is_empty() {
+            return unsupported("3D objects");
+        }
+        if !self
+            .objects
+            .iter()
+            .all(|o| Self::ck_kind_supported(&o.kind))
+        {
+            return unsupported("some of these objects");
+        }
+        Ok(())
+    }
+
+    fn ck_solution(&self) -> Solution {
+        Solution::solve(self, self.plane())
+    }
+
+    pub(crate) fn ck_positions(&self) -> HashMap<ObjectId, Vec2> {
+        self.ck_solution().points
+    }
+
+    /// The points that are outside the absolute, where there is no metric.
+    pub fn ck_outside(&self) -> Vec<ObjectId> {
+        let plane = self.plane();
+        let mut out: Vec<ObjectId> = self
+            .ck_positions()
+            .into_iter()
+            .filter(|(_, p)| !plane.inside(*p))
+            .map(|(id, _)| id)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    pub(crate) fn ck_curve_defined(&self, id: ObjectId) -> bool {
+        let solved = self.ck_solution();
+        solved.lines.contains_key(&id)
+            || solved.circles.contains_key(&id)
+            || solved.conics.contains_key(&id)
+    }
+
+    /// Whether the geometry of the object `id` exists with the current points. Other kinds always do.
+    pub(crate) fn ck_object_defined(&self, id: ObjectId) -> bool {
+        let Some(object) = self.get(id) else {
+            return false;
+        };
+        if !Self::ck_kind_supported(&object.kind) {
+            return false;
+        }
+        let solved = self.ck_solution();
+        match &object.kind {
+            ObjectKind::Line { .. }
+            | ObjectKind::Segment { .. }
+            | ObjectKind::Ray { .. }
+            | ObjectKind::Perpendicular { .. }
+            | ObjectKind::Parallel { .. }
+            | ObjectKind::LimitingParallel { .. } => solved.lines.contains_key(&id),
+            ObjectKind::Circle { .. } => solved.circles.contains_key(&id),
+            ObjectKind::ConicFive { .. } => solved.conics.contains_key(&id),
+            ObjectKind::Polygon { vertices } => {
+                vertices.iter().all(|v| solved.points.contains_key(v))
+            }
+            ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
+                self.ck_angles().iter().any(|a| a.0 == id)
+            }
+            kind if kind.is_point() => solved.points.contains_key(&id),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn ck_curves_meet(&self, first: ObjectId, second: ObjectId, index: u8) -> bool {
+        self.ck_solution().meet(first, second, index).is_some()
+    }
+
+    /// The parameter of the point of `curve` nearest to `near`.
+    pub(crate) fn ck_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
+        let solved = self.ck_solution();
+        if let Some(l) = solved.lines.get(&curve) {
+            let d = l.direction;
+            let t =
+                ((near - l.origin).x * d.x + (near - l.origin).y * d.y) / (d.x * d.x + d.y * d.y);
+            return t.is_finite().then(|| t.clamp(l.min, l.max));
+        }
+        match solved.circles.get(&curve)?.round {
+            Round::Conic(c) => Some(c.nearest_param(near)),
+            Round::Pair(..) => None,
+        }
+    }
+
+    pub(crate) fn ck_parameter_range(&self, id: ObjectId) -> Option<(f64, f64)> {
+        let solved = self.ck_solution();
+        if let Some(l) = solved.lines.get(&id) {
+            return Some((l.min.max(-10.0), l.max.min(10.0)));
+        }
+        match solved.circles.get(&id)?.round {
+            Round::Conic(c) if c.kind == ConicKind::Ellipse => Some((-PI, PI)),
+            Round::Conic(_) => Some((-6.0, 6.0)),
+            Round::Pair(..) => None,
+        }
+    }
+
+    /// Every angle as `(id, vertex, arc start, arc sweep, size)`.
+    pub fn ck_angles(&self) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
+        let plane = self.plane();
+        let solved = self.ck_solution();
+        self.objects
+            .iter()
+            .filter_map(|object| {
+                let (vertex, u, mut v) = match &object.kind {
+                    ObjectKind::Angle { a, vertex, b } => {
+                        let at = *solved.points.get(vertex)?;
+                        (at, *solved.points.get(a)? - at, *solved.points.get(b)? - at)
+                    }
+                    ObjectKind::LineAngle { first, second } => {
+                        let (f, g) = (solved.lines.get(first)?, solved.lines.get(second)?);
+                        let det = cross(f.direction, g.direction);
+                        let t = cross(g.origin - f.origin, g.direction) / det;
+                        if !t.is_finite() {
+                            return None;
+                        }
+                        (f.at(t), f.direction, g.direction)
+                    }
+                    _ => return None,
+                };
+                if matches!(object.kind, ObjectKind::LineAngle { .. }) && plane.k2 <= 0.0 {
+                    // A line points both ways: take the end of the second on the side of the first.
+                    if plane.angle(vertex, u, v).is_none()
+                        && plane.angle(vertex, u, v * -1.0).is_some()
+                    {
+                        v = v * -1.0;
+                    }
+                }
+                let size = plane.angle(vertex, u, v)?;
+                let (first, sweep) = arc(u, v);
+                Some((object.id, vertex, first, sweep, size))
+            })
+            .collect()
+    }
+
+    /// Every line, segment, ray, circle and polygon as a polyline `(id, [x0, y0, ...])`, NaN between two
+    /// pieces.
+    /// Lines, segments and rays as straights of the chart, endless ends unbounded, for a canvas that draws
+    /// them only as far as it shows (the polylines of [`Self::ck_curves`] reach far past any screen).
+    pub fn ck_straights(&self) -> BTreeMap<ObjectId, StraightGeometry> {
+        self.ck_solution()
+            .lines
+            .into_iter()
+            .map(|(id, l)| {
+                let straight = StraightGeometry {
+                    origin: l.origin,
+                    direction: l.direction,
+                    min: l.min,
+                    max: l.max,
+                };
+                (id, straight)
+            })
+            .collect()
+    }
+
+    pub fn ck_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<(ObjectId, Vec<f64>)> {
+        let solved = self.ck_solution();
+        let flat = |points: &[Vec2]| points.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f64>>();
+        self.objects
+            .iter()
+            .filter_map(|object| {
+                let points = if let Some(l) = solved.lines.get(&object.id) {
+                    let unit = REACH / l.direction.length();
+                    let (lo, hi) = (l.min.max(-unit), l.max.min(unit));
+                    flat(&[l.at(lo), l.at(hi)])
+                } else if let Some(c) = solved.circles.get(&object.id) {
+                    match c.round {
+                        Round::Conic(conic) => {
+                            flat(&conic.samples_at(pixels_per_unit, tolerance_px))
+                        }
+                        Round::Pair(y0, y1) => flat(&[
+                            Vec2::new(-REACH, y0),
+                            Vec2::new(REACH, y0),
+                            Vec2::new(f64::NAN, f64::NAN),
+                            Vec2::new(-REACH, y1),
+                            Vec2::new(REACH, y1),
+                        ]),
+                    }
+                } else if let Some(conic) = solved.conics.get(&object.id) {
+                    flat(&conic.samples_at(pixels_per_unit, tolerance_px))
+                } else if let ObjectKind::Polygon { vertices } = &object.kind {
+                    let corners: Option<Vec<Vec2>> = vertices
+                        .iter()
+                        .map(|v| solved.points.get(v).copied())
+                        .collect();
+                    let mut corners = corners?;
+                    corners.push(corners[0]);
+                    flat(&corners)
+                } else {
+                    return None;
+                };
+                (points.len() >= 4).then_some((object.id, points))
+            })
+            .collect()
+    }
+
+    /// The absolute of the plane as polylines, NaN between two pieces; empty at `k1 = 0`, where it is the
+    /// line at infinity, and where it has no real point.
+    pub fn ck_absolute(&self) -> Vec<f64> {
+        let plane = self.plane();
+        let Some(co) = plane.absolute() else {
+            return Vec::new();
+        };
+        if plane.k2 == 0.0 {
+            // 1 + k1 y² = 0: two lines of simultaneous events, real when k1 < 0.
+            if plane.k1 >= 0.0 {
+                return Vec::new();
+            }
+            let y = 1.0 / (-plane.k1).sqrt();
+            return vec![
+                -REACH,
+                -y,
+                REACH,
+                -y,
+                f64::NAN,
+                f64::NAN,
+                -REACH,
+                y,
+                REACH,
+                y,
+            ];
+        }
+        Conic::from_coefficients(co).map_or_else(Vec::new, |c| {
+            c.samples().into_iter().flat_map(|p| [p.x, p.y]).collect()
+        })
+    }
+
+    pub(crate) fn ck_measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
+        let plane = self.plane();
+        let solved = self.ck_solution();
+        let at = |id: &ObjectId| solved.points.get(id).copied();
+        let index: HashMap<ObjectId, &GeometryObject> =
+            self.objects.iter().map(|o| (o.id, o)).collect();
+        let offset = DIMENSION_OFFSET_PX / pixels_per_unit.max(f64::MIN_POSITIVE);
+        let mut out = Vec::new();
+        for object in &self.objects {
+            let ObjectKind::Measure { quantity, targets } = &object.kind else {
+                continue;
+            };
+            let target = targets[0];
+            let kind = index.get(&target).map(|o| &o.kind);
+            let ends = match (quantity, kind) {
+                (Quantity::Distance, _) => targets.get(1).and_then(|b| at(&target).zip(at(b))),
+                (Quantity::Length, Some(ObjectKind::Segment { start, end })) => {
+                    at(start).zip(at(end))
+                }
+                _ => None,
+            };
+            let mut dimension = None;
+            let (value, anchor) = match quantity {
+                Quantity::Distance | Quantity::Length => match ends {
+                    Some((a, b)) => {
+                        dimension = self.flat_dimension(a, b, offset);
+                        (
+                            plane.separation(a, b).map(Separation::signed),
+                            Some((a + b) * 0.5),
+                        )
+                    }
+                    None => (None, None),
+                },
+                Quantity::Radius => match solved.circles.get(&target) {
+                    Some(c) => (Some(c.radius.signed()), Some(c.center)),
+                    None => (None, None),
+                },
+                // The area of a flat plane is the area of the chart: shears and boosts have determinant one.
+                Quantity::Area => match kind {
+                    Some(ObjectKind::Polygon { vertices }) => {
+                        let corners: Option<Vec<Vec2>> = vertices.iter().map(at).collect();
+                        match corners {
+                            Some(corners) => {
+                                let sum = corners.iter().fold(Vec2::ZERO, |sum, c| sum + *c);
+                                (
+                                    polygon_area(plane, &corners),
+                                    Some(sum * (1.0 / corners.len() as f64)),
+                                )
+                            }
+                            None => (None, None),
+                        }
+                    }
+                    _ => (None, None),
+                },
+                _ => (None, None),
+            };
+            let anchor = dimension
+                .as_ref()
+                .map(|d: &crate::measure::Dimension| d.middle)
+                .or(anchor);
+            out.push(Measurement {
+                id: object.id,
+                value,
+                anchor: anchor.unwrap_or(Vec2::ZERO),
+                dimension,
+            });
+        }
+        out
+    }
+
+    /// Whether lengths here come in kinds, written as a proper distance `σ` or a proper time `τ`, and angles
+    /// are rapidities or speeds rather than turns.
+    pub(crate) fn ck_spacetime(&self) -> bool {
+        self.is_ck() && self.plane().k2 <= 0.0
+    }
+
+    /// The circle a circle would be with its centre and a point on it where they are given, as a polyline with
+    /// a NaN point between two pieces; empty where there is none.
+    pub fn ck_circle_preview(&self, center: Vec2, through: Vec2) -> Vec<f64> {
+        let round = match self.plane().circle(center, through) {
+            Some(Ring::Conic(co)) => Conic::from_coefficients(co).map(Round::Conic),
+            Some(Ring::Pair(y0, y1)) => Some(Round::Pair(y0, y1)),
+            None => None,
+        };
+        match round {
+            Some(Round::Conic(c)) => c.samples().into_iter().flat_map(|p| [p.x, p.y]).collect(),
+            Some(Round::Pair(y0, y1)) => {
+                vec![
+                    -REACH,
+                    y0,
+                    REACH,
+                    y0,
+                    f64::NAN,
+                    f64::NAN,
+                    -REACH,
+                    y1,
+                    REACH,
+                    y1,
+                ]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// The two light directions at `p` in a Cayley–Klein spacetime; `None` where there are none.
+    pub fn ck_light(&self, p: Vec2) -> Option<[Vec2; 2]> {
+        if !self.is_ck() {
+            return None;
+        }
+        self.plane().light(p)
+    }
+
+    /// The kind of the distance from `a` to `b`, for the status line; `None` without a metric.
+    pub fn ck_kind(&self, a: Vec2, b: Vec2) -> Option<Kind> {
+        self.plane().separation(a, b).map(|s| s.kind)
+    }
+}
+
+/// How far from the centre of space the quadric is shown: past it the sheet runs on out of view.
+const QUADRIC_REACH: f64 = 3.0;
+/// The steps of a whole projective line on the quadric.
+const QUADRIC_STEPS: usize = 240;
+
+/// The coefficients of `X², Y², W²` in the quadric of the plane, `k1 k2 X² + k1 Y² + W² = 1`, and which of the
+/// three is shown upright: the one whose sign is not that of the other two (the axis of a hyperboloid), or
+/// the one that is zero (that of a cylinder); `W` when all three agree.
+fn quadric_axes(plane: Signature) -> ([f64; 3], usize) {
+    let c = [plane.k1 * plane.k2, plane.k1, 1.0];
+    let sign = |x: f64| {
+        if x > 0.0 {
+            1
+        } else if x < 0.0 {
+            -1
+        } else {
+            0
+        }
+    };
+    let up = (0..3)
+        .find(|&i| {
+            let (a, b) = (sign(c[(i + 1) % 3]), sign(c[(i + 2) % 3]));
+            a == b && a != 0 && sign(c[i]) != a
+        })
+        .unwrap_or(2);
+    (c, up)
+}
+
+/// `(X, Y, W)` turned so that the upright axis of the quadric is the third: a cyclic turn of the axes, so
+/// the picture is not mirrored.
+fn upright(plane: Signature, p: [f64; 3]) -> Vec3 {
+    let (_, up) = quadric_axes(plane);
+    Vec3::new(p[(up + 1) % 3], p[(up + 2) % 3], p[up])
+}
+
+/// The homogeneous point `(x0, x, y)` of the chart on the quadric `W² + k1 (k2 X² + Y²) = 1` of the plane:
+/// `(x, y, x0) / √Q`, turned upright. Its opposite is the same point of the plane. `None` where `Q ≤ 0` (on or
+/// past the absolute) or out of reach.
+fn lifted(plane: Signature, h: [f64; 3]) -> Option<Vec3> {
+    let q = h[0] * h[0] + plane.k1 * (plane.k2 * h[1] * h[1] + h[2] * h[2]);
+    if q.is_nan() || q <= 0.0 {
+        return None;
+    }
+    let s = 1.0 / q.sqrt();
+    let out = upright(plane, [h[1] * s, h[2] * s, h[0] * s]);
+    (out.length() <= QUADRIC_REACH && out.is_valid()).then_some(out)
+}
+
+/// The branches of `a u² + b v² = c` as runs of `(u, v)`, each to about `QUADRIC_REACH` away.
+fn conic_branches(a: f64, b: f64, c: f64) -> Vec<Vec<(f64, f64)>> {
+    let n = QUADRIC_STEPS;
+    let sweep = |f: &dyn Fn(f64) -> (f64, f64)| -> Vec<(f64, f64)> {
+        (0..=n)
+            .map(|i| f(2.0 * i as f64 / n as f64 - 1.0))
+            .collect()
+    };
+    let far = QUADRIC_REACH;
+    if a > 0.0 && b > 0.0 && c > 0.0 || a < 0.0 && b < 0.0 && c < 0.0 {
+        let (p, q) = ((c / a).sqrt(), (c / b).sqrt());
+        return vec![sweep(&|t| (p * (t * PI).cos(), q * (t * PI).sin()))];
+    }
+    if a * b < 0.0 && c != 0.0 {
+        // The axis the branches cross is that of the coefficient with the sign of c.
+        let (k, m, swap) = if a * c > 0.0 {
+            (a, b, false)
+        } else {
+            (b, a, true)
+        };
+        let (p, q) = ((c / k).sqrt(), (c / -m).sqrt());
+        let reach = (far / p.min(q).max(1e-9)).asinh().min(6.0);
+        return [1.0, -1.0]
+            .iter()
+            .map(|side| {
+                sweep(&|t| {
+                    let (u, v) = (side * p * (reach * t).cosh(), q * (reach * t).sinh());
+                    if swap {
+                        (v, u)
+                    } else {
+                        (u, v)
+                    }
+                })
+            })
+            .collect();
+    }
+    if a == 0.0 && b * c > 0.0 || b == 0.0 && a * c > 0.0 {
+        let (k, swap) = if a == 0.0 { (b, true) } else { (a, false) };
+        let p = (c / k).sqrt();
+        return [1.0, -1.0]
+            .iter()
+            .map(|side| {
+                sweep(&|t| {
+                    let (u, v) = (side * p, far * t);
+                    if swap {
+                        (v, u)
+                    } else {
+                        (u, v)
+                    }
+                })
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
+/// Runs of points of space, cut where they leave the reach shown.
+fn within_reach(points: impl Iterator<Item = Vec3>) -> Vec<Vec<Vec3>> {
+    let mut runs = vec![Vec::new()];
+    for p in points {
+        if p.is_valid() && p.length() <= QUADRIC_REACH {
+            runs.last_mut().expect("one run at least").push(p);
+        } else if runs.last().is_some_and(|r| !r.is_empty()) {
+            runs.push(Vec::new());
+        }
+    }
+    runs.retain(|r| r.len() > 1);
+    runs
+}
+
+/// A grid on the quadric, upright: the rings across its axis and the meridians through it.
+fn quadric_grid(plane: Signature) -> Vec<Vec<Vec3>> {
+    let (c, up) = quadric_axes(plane);
+    let (ci, cj, co) = (c[(up + 1) % 3], c[(up + 2) % 3], c[up]);
+    let mut grid = Vec::new();
+    // Meridians: the plane through the axis at the angle φ, where ρ runs along (cos φ, sin φ).
+    for k in 0..12 {
+        let phi = PI * f64::from(k) / 12.0;
+        let (cos, sin) = (phi.cos(), phi.sin());
+        let a = ci * cos * cos + cj * sin * sin;
+        for branch in conic_branches(a, co, 1.0) {
+            grid.extend(within_reach(
+                branch
+                    .into_iter()
+                    .map(|(r, w)| Vec3::new(r * cos, r * sin, w)),
+            ));
+        }
+    }
+    // Rings: the sections w = h.
+    for k in -12..=12 {
+        let h = f64::from(k) * 0.25;
+        let rings = if ci == 0.0 && cj == 0.0 {
+            // At K = 0 the two sheets W = ±1 are flat: rings of the chart round the centre.
+            if (co * h * h - 1.0).abs() > RELATIVE_TOLERANCE || k == 0 {
+                continue;
+            }
+            (1..=8)
+                .map(|r| {
+                    let r = 0.25 * f64::from(r);
+                    (0..=QUADRIC_STEPS)
+                        .map(|i| {
+                            let a = TAU * i as f64 / QUADRIC_STEPS as f64;
+                            (r * a.cos(), r * a.sin())
+                        })
+                        .collect()
+                })
+                .collect()
+        } else {
+            conic_branches(ci, cj, 1.0 - co * h * h)
+        };
+        for ring in rings {
+            grid.extend(within_reach(
+                ring.into_iter().map(|(u, v)| Vec3::new(u, v, h)),
+            ));
+        }
+    }
+    grid
+}
+
+/// Runs of lifted points, cut where a point has no place on what is shown.
+fn lifted_runs(plane: Signature, points: impl Iterator<Item = [f64; 3]>) -> Vec<Vec<Vec3>> {
+    let mut runs = vec![Vec::new()];
+    for h in points {
+        match lifted(plane, h) {
+            Some(p) => runs.last_mut().expect("one run at least").push(p),
+            None if runs.last().is_some_and(|r| !r.is_empty()) => runs.push(Vec::new()),
+            None => {}
+        }
+    }
+    runs.retain(|r| r.len() > 1);
+    runs
+}
+
+/// The two copies of a run on the quadric, one the opposite of the other.
+fn both_ways(runs: Vec<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
+    let opposite: Vec<Vec<Vec3>> = runs
+        .iter()
+        .map(|r| r.iter().map(|p| p.scale(-1.0)).collect())
+        .collect();
+    runs.into_iter().chain(opposite).collect()
+}
+
+/// A straight piece of the chart from `t = min` to `max` as homogeneous points: `t = tan θ`, so a whole line,
+/// through its point at infinity, is `θ` over half a turn.
+fn straight_on_quadric(plane: Signature, l: &Straight) -> Vec<Vec<Vec3>> {
+    let (from, to) = (l.min.atan(), l.max.atan());
+    let steps = ((to - from) / PI * QUADRIC_STEPS as f64).ceil().max(2.0) as usize;
+    lifted_runs(
+        plane,
+        (0..=steps).map(|i| {
+            let a = from + (to - from) * i as f64 / steps as f64;
+            let (c, s) = (a.cos(), a.sin());
+            let p = l.origin * c + l.direction * s;
+            [c, p.x, p.y]
+        }),
+    )
+}
+
+impl Construction {
+    /// The Cayley–Klein document as 3D items on its quadric `W² + k1 (k2 X² + Y²) = 1`: the sphere, the
+    /// hyperboloids of de Sitter and anti-de Sitter, the bowl of the hyperbolic plane, or the two flat sheets
+    /// `W = ±1` at K = 0. A point of the chart is a pair of opposite points on it, so both are shown, and a line
+    /// is a whole closed curve: the time-like lines of anti-de Sitter go round. It is a view; the objects are
+    /// built and dragged with the chart point under the pointer ([`Self::ck_under`]).
+    pub fn ck_surface_items(&self) -> Vec<Item> {
+        let Some(plane) = self.signature() else {
+            return Vec::new();
+        };
+        let solved = self.ck_solution();
+        let mut out = Vec::new();
+        // The grid, and the chart's line at infinity, where W = 0.
+        let mut grid = quadric_grid(plane);
+        grid.extend(both_ways(lifted_runs(
+            plane,
+            (0..=QUADRIC_STEPS).map(|i| {
+                let a = PI * i as f64 / QUADRIC_STEPS as f64;
+                [0.0, a.cos(), a.sin()]
+            }),
+        )));
+        let mut lines = Item::polyline(None, grid);
+        lines.opacity = 0.2;
+        lines.color = Some("#8aa0b8".into());
+        out.push(lines);
+
+        let curves: HashMap<ObjectId, Vec<f64>> = self.ck_curves(60.0, 0.25).into_iter().collect();
+        for object in self.objects.iter().filter(|o| !o.hidden) {
+            let color = object.style.as_ref().and_then(|s| s.color.clone());
+            let opacity = object.style.as_ref().and_then(|s| s.opacity);
+            let runs = if let Some(l) = solved.lines.get(&object.id) {
+                Some(straight_on_quadric(plane, l))
+            } else if let Some(flat) = curves.get(&object.id) {
+                // Each piece of the curve between gaps, filled in so that it bends with the sheet.
+                let mut chart: Vec<[f64; 3]> = Vec::new();
+                for pair in flat.chunks(2).collect::<Vec<_>>().windows(2) {
+                    let (a, b) = (
+                        Vec2::new(pair[0][0], pair[0][1]),
+                        Vec2::new(pair[1][0], pair[1][1]),
+                    );
+                    if !(a.is_valid() && b.is_valid()) {
+                        chart.push([f64::NAN; 3]);
+                        continue;
+                    }
+                    let steps = ((b - a).length() * 40.0).ceil().clamp(1.0, 64.0) as usize;
+                    chart.extend((0..steps).map(|i| {
+                        let p = a + (b - a) * (i as f64 / steps as f64);
+                        [1.0, p.x, p.y]
+                    }));
+                }
+                if let Some(last) = flat.len().checked_sub(2) {
+                    chart.push([1.0, flat[last], flat[last + 1]]);
+                }
+                Some(lifted_runs(plane, chart.into_iter()))
+            } else {
+                None
+            };
+            let mut items = Vec::new();
+            if let Some(runs) = runs {
+                items.push(Item::polyline(None, both_ways(runs)));
+            } else if let Some(p) = solved.points.get(&object.id) {
+                if let Some(up) = lifted(plane, [1.0, p.x, p.y]) {
+                    for at in [up, up.scale(-1.0)] {
+                        let mut point = Item::point(Some(format!("P{}", object.id.0)), at);
+                        point.label = object.label.clone().or(point.label);
+                        items.push(point);
+                    }
+                }
+            }
+            for mut item in items {
+                item.id = Some(object.id.0);
+                item.color = color.clone();
+                if let Some(opacity) = opacity {
+                    item.opacity = opacity;
+                }
+                out.push(item);
+            }
+        }
+        out
+    }
+
+    /// The chart point under the ray from `origin` along `direction` on the quadric shown, the nearest place
+    /// it meets in reach; `None` when it misses, or meets it where the chart has its line at infinity.
+    pub fn ck_under(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
+        let plane = self.signature()?;
+        // Back from the upright picture to (X, Y, W).
+        let (_, up) = quadric_axes(plane);
+        let back = |v: Vec3| {
+            let mut out = [0.0; 3];
+            (out[(up + 1) % 3], out[(up + 2) % 3], out[up]) = (v.x, v.y, v.z);
+            Vec3::new(out[0], out[1], out[2])
+        };
+        let (origin, direction) = (back(origin), back(direction));
+        let form = |u: Vec3, v: Vec3| u.z * v.z + plane.k1 * (plane.k2 * u.x * v.x + u.y * v.y);
+        let (a, b, c) = (
+            form(direction, direction),
+            form(origin, direction),
+            form(origin, origin) - 1.0,
+        );
+        let roots: Vec<f64> = if a.abs() <= RELATIVE_TOLERANCE * direction.length().powi(2) {
+            vec![-c / (2.0 * b)]
+        } else {
+            let disc = b * b - a * c;
+            if disc.is_nan() || disc < 0.0 {
+                return None;
+            }
+            let root = disc.sqrt();
+            let mut both = vec![(-b - root) / a, (-b + root) / a];
+            both.sort_by(f64::total_cmp);
+            both
+        };
+        roots
+            .into_iter()
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .map(|s| origin.add(direction.scale(s)))
+            .find(|p| p.length() <= QUADRIC_REACH)
+            .and_then(|p| {
+                let out = Vec2::new(p.x / p.z, p.y / p.z);
+                out.is_valid().then_some(out)
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::export::{to_pdf, to_svg, to_tikz, ExportOptions};
+    use crate::space::ItemKind;
+
+    fn point(c: &mut Construction, x: f64, y: f64) -> ObjectId {
+        c.add_point(Vec2::new(x, y)).unwrap()
+    }
+
+    fn measured(c: &Construction) -> HashMap<ObjectId, Option<f64>> {
+        c.measurements(50.0)
+            .iter()
+            .map(|m| (m.id, m.value))
+            .collect()
+    }
+
+    #[test]
+    fn on_the_quadric_a_time_like_line_of_anti_de_sitter_closes() {
+        let mut c = Construction::new_cayley_klein(1.0, -1.0).unwrap();
+        let (a, b) = (point(&mut c, 0.0, 0.0), point(&mut c, 0.0, 0.3));
+        let line = c.add_line(a, b).unwrap();
+        let items = c.ck_surface_items();
+        let item = items.iter().find(|i| i.id == Some(line.0)).unwrap();
+        let ItemKind::Polyline { runs } = &item.kind else {
+            panic!("a line is a polyline");
+        };
+        // One whole run and its opposite: the run ends where its opposite starts, so they close up.
+        assert_eq!(runs.len(), 2);
+        let (first, last) = (runs[0][0], *runs[0].last().unwrap());
+        assert!(first.add(last).length() < 1e-9, "{first:?} {last:?}");
+        // Every point is on the quadric W² − X² + Y² = 1, shown with X, its axis, upright: (Y, W, X).
+        for p in &runs[0] {
+            assert!((p.y * p.y - p.z * p.z + p.x * p.x - 1.0).abs() < 1e-9);
+        }
+        // A point is a pair, and a click on either is the point.
+        let points: Vec<Vec3> = items
+            .iter()
+            .filter(|i| i.id == Some(b.0))
+            .filter_map(|i| match i.kind {
+                ItemKind::Point { position } => Some(position),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(points.len(), 2);
+        for p in points {
+            let from = p.scale(5.0);
+            let found = c.ck_under(from, p.sub(from)).unwrap();
+            assert!(found.distance(Vec2::new(0.0, 0.3)) < 1e-9, "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_large_figure_keeps_its_reach_when_the_plane_changes() {
+        let mut c = Construction::new_cayley_klein(0.0, 1.0).unwrap();
+        let ids: Vec<ObjectId> = (0..20)
+            .map(|i| {
+                let a = f64::from(i) * 0.31;
+                point(
+                    &mut c,
+                    0.4 * a.cos() * (1.0 + 0.02 * f64::from(i)),
+                    0.4 * a.sin(),
+                )
+            })
+            .collect();
+        for pair in ids.windows(2) {
+            c.add_segment(pair[0], pair[1]).unwrap();
+        }
+        let plane = |c: &Construction| c.signature().unwrap();
+        let reach = |c: &Construction, id: ObjectId| {
+            plane(c).interval(Vec2::ZERO, c.positions()[&id]).unwrap()
+        };
+        let before: Vec<f64> = ids.iter().map(|id| reach(&c, *id)).collect();
+        let (after, loosened) = c.resigned_planned(-0.6, 1.0, &mut None).unwrap();
+        for (id, was) in ids.iter().zip(&before) {
+            let now = reach(&after, *id);
+            assert!((now - was).abs() < 1e-6, "{was} {now}");
+        }
+        // The sides themselves are not all kept, and that is said.
+        assert!(loosened > 0 && loosened <= 19);
+    }
+
+    #[test]
+    fn parallels_turns_and_translations_in_the_planes() {
+        let mut c = Construction::new_cayley_klein(-1.0, 1.0).unwrap();
+        let (a, b, p) = (
+            point(&mut c, -0.4, 0.0),
+            point(&mut c, 0.3, 0.0),
+            point(&mut c, 0.0, 0.5),
+        );
+        let line = c.add_line(a, b).unwrap();
+        // In the Klein disk the limiting parallels run to the ends of the line on the rim.
+        let left = c.add_limiting_parallel(p, line, 0).unwrap();
+        let right = c.add_limiting_parallel(p, line, 1).unwrap();
+        let straights = c.ck_straights();
+        let ends: Vec<f64> = [left, right]
+            .iter()
+            .map(|id| {
+                let s = straights[id];
+                // Where it crosses the x axis.
+                let t = -s.origin.y / s.direction.y;
+                s.origin.x + s.direction.x * t
+            })
+            .collect();
+        assert!(
+            (ends[0] + 1.0).abs() < 1e-9 && (ends[1] - 1.0).abs() < 1e-9,
+            "{ends:?}"
+        );
+        assert!(c.add_parallel(p, line).is_err());
+        // A translation and a turn keep the distance between two points.
+        let moved = c.add_translation(a, p, b).unwrap();
+        let turned = c.add_rotation(b, p, 40.0).unwrap();
+        let d = c
+            .add_measure(Quantity::Distance, vec![moved, turned])
+            .unwrap();
+        let before = c.add_measure(Quantity::Distance, vec![a, turned]).unwrap();
+        let values = measured(&c);
+        assert!(values[&d].is_some() && values[&before].is_some());
+        // At K = 0 there is a single parallel.
+        let mut g = Construction::new_cayley_klein(0.0, 0.0).unwrap();
+        let (a, b, p) = (
+            point(&mut g, -0.4, 0.1),
+            point(&mut g, 0.3, 0.3),
+            point(&mut g, 0.0, 0.5),
+        );
+        let line = g.add_line(a, b).unwrap();
+        let parallel = g.add_parallel(p, line).unwrap();
+        let s = g.ck_straights()[&parallel];
+        assert!(cross(s.direction, Vec2::new(0.7, 0.2)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_conic_through_five_points_is_drawn_in_every_cell() {
+        let mut c = Construction::new_cayley_klein(-1.0, -1.0).unwrap();
+        let ids: Vec<ObjectId> = [
+            (0.3, 0.0),
+            (0.0, 0.2),
+            (-0.3, 0.0),
+            (0.0, -0.2),
+            (0.2, 0.15),
+        ]
+        .iter()
+        .map(|(x, y)| point(&mut c, *x, *y))
+        .collect();
+        let conic = c.add_conic_through(&ids).unwrap();
+        let curves = c.ck_curves(50.0, 0.25);
+        let (_, run) = curves.iter().find(|(id, _)| *id == conic).unwrap();
+        assert!(run.len() > 40);
+        // It does not change when the plane does: the chart is the same projective plane.
+        c.set_signature(1.0, 1.0).unwrap();
+        assert!(c.ck_object_defined(conic));
+        let text = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&text).unwrap(), c);
+    }
+
+    #[test]
+    fn areas_of_the_curved_cells_are_those_of_the_disk_and_the_sphere() {
+        let corners = [
+            Vec2::new(-0.3, -0.2),
+            Vec2::new(0.5, -0.1),
+            Vec2::new(0.1, 0.6),
+        ];
+        // The hyperbolic cell is the Klein disk: the same triangle in the Poincaré disk, measured there.
+        let hyperbolic = polygon_area(Signature::new(-1.0, 1.0).unwrap(), &corners).unwrap();
+        let mut disk = Construction::new_hyperbolic();
+        let poincare = |k: Vec2| k * (1.0 / (1.0 + (1.0 - k.x * k.x - k.y * k.y).sqrt()));
+        let ids: Vec<ObjectId> = corners
+            .iter()
+            .map(|k| disk.add_point(poincare(*k)).unwrap())
+            .collect();
+        let triangle = disk.add_polygon(&ids).unwrap();
+        let area = disk.add_measure(Quantity::Area, vec![triangle]).unwrap();
+        let expected = measured(&disk)[&area].unwrap();
+        assert!(
+            (hyperbolic - expected).abs() < 1e-8,
+            "{hyperbolic} {expected}"
+        );
+        // The elliptic cell is the sphere seen from its centre: the spherical excess of the unit vectors.
+        let elliptic = polygon_area(Signature::new(1.0, 1.0).unwrap(), &corners).unwrap();
+        let unit = |p: Vec2| {
+            let v = [1.0, p.x, p.y];
+            let n = (1.0 + p.x * p.x + p.y * p.y).sqrt();
+            [v[0] / n, v[1] / n, v[2] / n]
+        };
+        let (a, b, c) = (unit(corners[0]), unit(corners[1]), unit(corners[2]));
+        let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        let det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+            + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        let excess = 2.0 * det.abs().atan2(1.0 + dot(a, b) + dot(b, c) + dot(c, a));
+        assert!((elliptic - excess).abs() < 1e-8, "{elliptic} {excess}");
+        // A polygon that reaches past the absolute has no area.
+        let far = [
+            Vec2::new(-0.3, -0.2),
+            Vec2::new(1.5, -0.1),
+            Vec2::new(0.1, 0.6),
+        ];
+        assert!(polygon_area(Signature::new(-1.0, 1.0).unwrap(), &far).is_none());
+    }
+
+    const NINE: [(f64, f64); 9] = [
+        (-1.0, 1.0),
+        (0.0, 1.0),
+        (1.0, 1.0),
+        (-1.0, 0.0),
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (-1.0, -1.0),
+        (0.0, -1.0),
+        (1.0, -1.0),
+    ];
+
+    #[test]
+    fn a_triangle_is_built_and_measured_in_all_nine() {
+        for (k1, k2) in NINE {
+            let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+            let (a, b, t) = (
+                point(&mut c, -0.3, -0.1),
+                point(&mut c, 0.2, -0.2),
+                point(&mut c, 0.05, 0.4),
+            );
+            let side = c.add_segment(a, b).unwrap();
+            let triangle = c.add_polygon(&[a, b, t]).unwrap();
+            let middle = c.add_midpoint(a, b).unwrap();
+            let length = c.add_measure(Quantity::Length, vec![side]).unwrap();
+            let half = c.add_measure(Quantity::Distance, vec![a, middle]).unwrap();
+            let values = measured(&c);
+            let (whole, part) = (values[&length].unwrap(), values[&half].unwrap());
+            assert!((whole - 2.0 * part).abs() < 1e-9, "({k1}, {k2})");
+            let perp = c.add_perpendicular(t, side);
+            let ring = c.add_circle(a, t).unwrap();
+            assert!(c.add_center(ring).is_ok());
+            if k2 > 0.0 {
+                // A line through the centre meets its circle twice (in spacetime only a line of the kind
+                // of the radius does).
+                let through = c.add_line(a, b).unwrap();
+                for index in 0..2 {
+                    let meet = c.add_intersection(through, ring, index).unwrap();
+                    let p = c.positions()[&meet];
+                    let r = c.plane().separation(Vec2::new(-0.3, -0.1), p).unwrap();
+                    let radius = c
+                        .plane()
+                        .separation(Vec2::new(-0.3, -0.1), Vec2::new(0.05, 0.4));
+                    assert!(
+                        (r.value - radius.unwrap().value).abs() < 1e-8,
+                        "({k1}, {k2})"
+                    );
+                }
+            }
+            if let Ok(perp) = perp {
+                let foot = c.add_intersection(perp, side, 0);
+                // In the Euclidean cell the foot is on the side; elsewhere it may be off it.
+                assert!(foot.is_ok() || (k1, k2) != (0.0, 1.0));
+            }
+            assert!(c.add_angle(b, a, t).is_ok() || k2 <= 0.0);
+            assert!(!c.ck_curves(50.0, 0.25).is_empty());
+            assert!(c.ck_object_defined(triangle));
+            let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+            assert_eq!(again, c);
+            let options = ExportOptions::default();
+            assert!(to_svg(&c, &options).unwrap().contains("<"), "({k1}, {k2})");
+            assert!(
+                to_tikz(&c, &options).unwrap().contains("\\draw"),
+                "({k1}, {k2})"
+            );
+            assert!(to_pdf(&c, &options).unwrap().starts_with(b"%PDF"));
+        }
+    }
+
+    #[test]
+    fn the_flat_cells_agree_with_minkowski_and_euclid() {
+        let mut c = Construction::new_cayley_klein(0.0, -1.0).unwrap();
+        let (o, s, t) = (
+            point(&mut c, 0.0, 0.0),
+            point(&mut c, 5.0, 3.0),
+            point(&mut c, 3.0, 5.0),
+        );
+        let space = c.add_measure(Quantity::Distance, vec![o, s]).unwrap();
+        let time = c.add_measure(Quantity::Distance, vec![o, t]).unwrap();
+        let triangle = c.add_polygon(&[o, s, t]).unwrap();
+        let area = c.add_measure(Quantity::Area, vec![triangle]).unwrap();
+        let values = measured(&c);
+        assert!((values[&space].unwrap() - 4.0).abs() < 1e-12);
+        assert!((values[&time].unwrap() + 4.0).abs() < 1e-12);
+        assert!((values[&area].unwrap() - 8.0).abs() < 1e-12);
+        let svg = to_svg(&c, &ExportOptions::default()).unwrap();
+        assert!(svg.contains("σ = 4") && svg.contains("τ = 4"), "{svg}");
+        // The same figure in the Euclidean cell.
+        c.set_signature(0.0, 1.0).unwrap();
+        let values = measured(&c);
+        assert!((values[&space].unwrap() - 34f64.sqrt()).abs() < 1e-12);
+        assert!((values[&area].unwrap() - 8.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn lines_reach_the_canvas_as_straights_of_the_chart() {
+        let mut c = Construction::new_cayley_klein(-1.0, 0.0).unwrap();
+        let (a, b) = (point(&mut c, 0.0, 0.2), point(&mut c, 2.0, 0.5));
+        let line = c.add_line(a, b).unwrap();
+        let side = c.add_segment(a, b).unwrap();
+        let straights = c.ck_straights();
+        let (l, s) = (straights[&line], straights[&side]);
+        // A line is endless both ways and passes through its two points; a segment runs from one to the other.
+        assert!(l.min == f64::NEG_INFINITY && l.max == f64::INFINITY);
+        assert!((l.origin - Vec2::new(0.0, 0.2)).length() < 1e-12);
+        assert!((l.origin + l.direction - Vec2::new(2.0, 0.5)).length() < 1e-12);
+        assert!(s.min == 0.0 && s.max == 1.0);
+        // The document itself is unchanged: exports still draw its lines as polylines.
+        assert!(c.straight_geometries().is_empty());
+        assert!(c.ck_curves(50.0, 0.25).iter().any(|(id, _)| *id == line));
+    }
+
+    #[test]
+    fn galilean_circles_are_lines_of_simultaneous_events() {
+        let mut c = Construction::new_cayley_klein(0.0, 0.0).unwrap();
+        let (o, p) = (point(&mut c, 0.0, 1.0), point(&mut c, 3.0, 3.0));
+        let ring = c.add_circle(o, p).unwrap();
+        let (a, b) = (point(&mut c, 0.0, -5.0), point(&mut c, 1.0, 5.0));
+        let line = c.add_line(a, b).unwrap();
+        let low = c.add_intersection(line, ring, 0).unwrap();
+        let high = c.add_intersection(line, ring, 1).unwrap();
+        let at = c.positions();
+        assert!((at[&low].y + 1.0).abs() < 1e-12 && (at[&high].y - 3.0).abs() < 1e-12);
+        // A simultaneous radius has no circle.
+        let beside = point(&mut c, 2.0, 1.0);
+        assert!(c.add_circle(o, beside).is_err());
+        let apart = c.add_measure(Quantity::Distance, vec![o, beside]).unwrap();
+        assert!((measured(&c)[&apart].unwrap() - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn moving_the_signature_keeps_points_and_undefines_what_has_no_meaning() {
+        let mut c = Construction::new_cayley_klein(0.0, 1.0).unwrap();
+        let (a, b) = (point(&mut c, 0.0, 0.0), point(&mut c, 0.5, 0.5));
+        let d = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        c.set_signature(0.0, -1.0).unwrap();
+        assert_eq!(c.positions()[&b], Vec2::new(0.5, 0.5));
+        assert_eq!(measured(&c)[&d], Some(0.0));
+        // Outside the disk of the hyperbolic cell there is no distance.
+        let far = point(&mut c, 2.0, 0.0);
+        let e = c.add_measure(Quantity::Distance, vec![a, far]).unwrap();
+        c.set_signature(-1.0, 1.0).unwrap();
+        assert_eq!(measured(&c)[&e], None);
+        assert_eq!(c.ck_outside(), vec![far]);
+        assert!(c.set_signature(2.0, 0.0).is_err());
+        assert!(!c.ck_absolute().is_empty());
+    }
+
+    #[test]
+    fn dragging_k_or_time_keeps_the_lengths_drawn() {
+        use crate::history::History;
+        let mut c = Construction::new_cayley_klein(0.0, 1.0).unwrap();
+        let (a, b, p) = (
+            point(&mut c, -0.3, 0.1),
+            point(&mut c, 0.4, -0.2),
+            point(&mut c, 0.1, 0.5),
+        );
+        c.add_segment(a, b).unwrap();
+        c.add_segment(b, p).unwrap();
+        let loose = point(&mut c, 0.6, 0.6);
+        let start = c.clone();
+        let sides = |c: &Construction| {
+            let (plane, at) = (c.signature().unwrap(), c.positions());
+            [(a, b), (b, p)].map(|(u, v)| plane.interval(at[&u], at[&v]).unwrap())
+        };
+        let before = sides(&c);
+        let mut history = History::default();
+        // One drag of Time down to the Galilean plane and into spacetime, then one of K.
+        for step in 1..=20 {
+            let k2 = 1.0 - 1.5 * f64::from(step) / 20.0;
+            assert_eq!(history.set_signature(&mut c, 0.0, k2).unwrap(), 0);
+        }
+        for (now, was) in sides(&c).iter().zip(before) {
+            assert!((now - was).abs() < 1e-6, "{now} against {was}");
+        }
+        // A point nothing joins keeps its place.
+        assert_eq!(c.positions()[&loose], start.positions()[&loose]);
+        history.begin_gesture();
+        for step in 1..=10 {
+            history
+                .set_signature(&mut c, 0.6 * f64::from(step) / 10.0, -0.5)
+                .unwrap();
+        }
+        for (now, was) in sides(&c).iter().zip(before) {
+            assert!((now - was).abs() < 1e-6, "{now} against {was}");
+        }
+        // Each drag is one step, and undoing both gives the figure back.
+        assert!(history.undo(&mut c));
+        assert!(history.undo(&mut c));
+        assert_eq!(c, start);
+        // Back where a drag began, the figure is as it was.
+        for k2 in [0.5, 0.0, 1.0] {
+            history.set_signature(&mut c, 0.0, k2).unwrap();
+        }
+        assert_eq!(c, start);
+        // Time is absolute in the Galilean plane: the times along the sides of a triangle add up, so one of
+        // three that do not cannot be kept.
+        c.add_segment(p, a).unwrap();
+        history.begin_gesture();
+        assert_eq!(history.set_signature(&mut c, 0.0, 0.0).unwrap(), 1);
+    }
+
+    #[test]
+    fn other_kinds_are_refused() {
+        let mut c = Construction::new_cayley_klein(1.0, -1.0).unwrap();
+        let (a, b) = (point(&mut c, 0.0, 0.0), point(&mut c, 0.5, 0.1));
+        let line = c.add_line(a, b).unwrap();
+        assert!(c.add_parallel(a, line).is_err());
+        let flat = c
+            .to_json()
+            .unwrap()
+            .replace("\"cayley_klein\"", "\"euclidean\"")
+            .replace("\"cayley_klein_chart\"", "\"cartesian\"");
+        assert!(Construction::from_json(&flat).is_err());
+    }
+
+    #[test]
+    fn the_flat_plane_goes_to_a_cayley_klein_plane_and_back() {
+        let mut flat = Construction::new_minkowski();
+        let (a, b) = (point(&mut flat, 0.0, 0.0), point(&mut flat, 1.0, 2.0));
+        flat.add_segment(a, b).unwrap();
+        let mut ck = flat
+            .switched(GeometryFamily::CayleyKlein, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ck.signature(), Signature::new(0.0, -1.0));
+        assert_eq!(ck.positions()[&b], Vec2::new(1.0, 2.0));
+        ck.set_signature(0.5, -1.0).unwrap();
+        // Curved distances are not those of the flat plane: it is flattened first.
+        assert!(ck.switched(GeometryFamily::Minkowski, false).is_err());
+        ck.set_signature(0.0, 0.0).unwrap();
+        let back = ck
+            .switched(GeometryFamily::Euclidean, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.geometry.family, GeometryFamily::Euclidean);
+        assert_eq!(back.positions()[&b], Vec2::new(1.0, 2.0));
+        // What has no meaning there is in the way.
+        let mut euclid = Construction::new();
+        let (p, q, r) = (
+            point(&mut euclid, 0.0, 0.0),
+            point(&mut euclid, 1.0, 0.0),
+            point(&mut euclid, 0.0, 1.0),
+        );
+        let circle = euclid.add_circle_three(p, q, r).unwrap();
+        let blockers = euclid.switch_blockers(GeometryFamily::CayleyKlein);
+        assert_eq!(blockers.objects, vec![circle]);
+    }
+}

@@ -1,0 +1,969 @@
+//! Constructions in a normed plane (see `norm`) and in a Hilbert or Funk geometry (see `hilbert`).
+//!
+//! Both are drawn as they are: a point is where it is stored and a line is a straight line (in a Hilbert
+//! geometry, the chord of its domain). What differs from the Euclidean plane is measured by the metric: the
+//! circle, the distance, the midpoint of a Hilbert geometry, Birkhoff's perpendicular and the perpendicular
+//! bisector of a normed plane. An angle has no meaning in either, and is refused.
+
+use crate::bend::LengthPlan;
+use crate::geometry::{DomainConfig, GaugeConfig, GeometryConfig, GeometryFamily};
+use crate::hilbert::Domain;
+use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
+use crate::norm::{polygon_area, Gauge};
+use crate::{
+    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, StraightGeometry, Vec2,
+    PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
+};
+use std::collections::{BTreeMap, HashMap};
+use std::f64::consts::{PI, TAU};
+
+/// How far an endless line of a normed plane is drawn from its origin, in world units.
+const REACH: f64 = 1.0e4;
+/// Steps of the searches along a line or round a circle.
+const STEPS: usize = 80;
+/// Samples round a circle when two circles are met.
+const ROUND: usize = 360;
+
+/// The metric of a normed plane or of a Hilbert geometry.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Metric {
+    Norm(Gauge),
+    Hilbert { domain: Domain, funk: bool },
+}
+
+fn cross(a: Vec2, b: Vec2) -> f64 {
+    a.x * b.y - a.y * b.x
+}
+
+impl Metric {
+    pub(crate) fn distance(&self, a: Vec2, b: Vec2) -> Option<f64> {
+        match self {
+            Self::Norm(g) => Some(g.distance(a, b)).filter(|d| d.is_finite()),
+            Self::Hilbert { domain, funk } => {
+                if domain.inside(a) {
+                    domain.distance(a, b, *funk)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// Whether a point has a metric here: every point of a normed plane, the inside of a domain.
+    pub(crate) fn inside(&self, p: Vec2) -> bool {
+        match self {
+            Self::Norm(_) => p.is_finite(),
+            Self::Hilbert { domain, .. } => domain.inside(p),
+        }
+    }
+
+    /// The point at distance `r` from `c` in the direction of the angle `t`.
+    fn around(&self, c: Vec2, r: f64, t: f64) -> Option<Vec2> {
+        match self {
+            Self::Norm(g) => Some(c + g.ray(t) * r),
+            Self::Hilbert { domain, funk } => {
+                domain.along(c, Vec2::new(t.cos(), t.sin()), r, *funk)
+            }
+        }
+    }
+
+    fn midpoint(&self, a: Vec2, b: Vec2) -> Option<Vec2> {
+        match self {
+            Self::Norm(_) => Some((a + b) * 0.5),
+            Self::Hilbert { domain, funk } => domain.midpoint(a, b, *funk),
+        }
+    }
+
+    /// The circle about `c` of radius `r` as a closed polyline, fine enough for a radius drawn `pixels` long.
+    fn outline(&self, c: Vec2, r: f64, pixels: f64, tolerance_px: f64) -> Option<Vec<Vec2>> {
+        match self {
+            Self::Norm(g) => Some(
+                g.outline(r * pixels, tolerance_px)
+                    .into_iter()
+                    .map(|p| c + p * r)
+                    .collect(),
+            ),
+            Self::Hilbert { domain, funk } => {
+                let count = ((TAU * (r.min(4.0) * pixels / tolerance_px.max(0.05)).sqrt()).ceil()
+                    as usize)
+                    .clamp(48, 360);
+                domain.circle_funk(c, r, count, *funk)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Straight {
+    origin: Vec2,
+    direction: Vec2,
+    min: f64,
+    max: f64,
+}
+
+impl Straight {
+    fn holds(self, t: f64) -> bool {
+        t >= self.min - PARAMETER_TOLERANCE && t <= self.max + PARAMETER_TOLERANCE
+    }
+
+    fn at(self, t: f64) -> Vec2 {
+        self.origin + self.direction * t
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Circle {
+    center: Vec2,
+    radius: f64,
+}
+
+#[derive(Default)]
+struct Solution {
+    points: HashMap<ObjectId, Vec2>,
+    lines: HashMap<ObjectId, Straight>,
+    circles: HashMap<ObjectId, Circle>,
+    /// Perpendicular bisectors, drawn but not met.
+    bisectors: HashMap<ObjectId, Vec<Vec2>>,
+}
+
+/// The smallest of a function that falls and then rises on `[lo, hi]`, by golden sections.
+fn lowest(f: &dyn Fn(f64) -> f64, mut lo: f64, mut hi: f64) -> f64 {
+    let g = (5f64.sqrt() - 1.0) / 2.0;
+    for _ in 0..STEPS {
+        let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+        if f(a) <= f(b) {
+            hi = b;
+        } else {
+            lo = a;
+        }
+    }
+    (lo + hi) * 0.5
+}
+
+/// Where `f` crosses zero on `[lo, hi]`, given that it changes sign there.
+fn crossing(f: &dyn Fn(f64) -> f64, mut lo: f64, mut hi: f64) -> f64 {
+    let below = f(lo) < 0.0;
+    for _ in 0..STEPS {
+        let mid = (lo + hi) * 0.5;
+        if (f(mid) < 0.0) == below {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (lo + hi) * 0.5
+}
+
+impl Solution {
+    fn solve(construction: &Construction, metric: &Metric) -> Self {
+        let mut ordered: Vec<&GeometryObject> = construction.objects.iter().collect();
+        ordered.sort_by_key(|object| object.id);
+        let mut solved = Self::default();
+        let hilbert = matches!(metric, Metric::Hilbert { .. });
+        for object in ordered {
+            let at = |id: &ObjectId| solved.points.get(id).copied();
+            let mut line: Option<Straight> = None;
+            let mut circle: Option<Circle> = None;
+            let found: Option<Vec2> = match &object.kind {
+                ObjectKind::Point { position } => Some(*position),
+                ObjectKind::Line { start, end }
+                | ObjectKind::Segment { start, end }
+                | ObjectKind::Ray {
+                    start,
+                    through: end,
+                } => {
+                    let (min, max) = match object.kind {
+                        ObjectKind::Line { .. } => (f64::NEG_INFINITY, f64::INFINITY),
+                        ObjectKind::Segment { .. } => (0.0, 1.0),
+                        _ => (0.0, f64::INFINITY),
+                    };
+                    if let (Some(a), Some(b)) = (at(start), at(end)) {
+                        line = solved.straight(metric, a, b - a, min, max);
+                    }
+                    None
+                }
+                ObjectKind::Perpendicular { through, reference }
+                | ObjectKind::Parallel { through, reference } => {
+                    if let (Some(p), Some(r), Metric::Norm(g)) =
+                        (at(through), solved.lines.get(reference), metric)
+                    {
+                        let direction = if matches!(object.kind, ObjectKind::Parallel { .. }) {
+                            Some(r.direction)
+                        } else {
+                            g.birkhoff_normal(r.direction)
+                        };
+                        if let Some(d) = direction {
+                            line = solved.straight(metric, p, d, f64::NEG_INFINITY, f64::INFINITY);
+                        }
+                    }
+                    None
+                }
+                ObjectKind::PerpendicularBisector { a, b } => {
+                    if let (Some(a), Some(b), Metric::Norm(g)) = (at(a), at(b), metric) {
+                        // Dense near the segment, sparse far out, where the curve is nearly straight.
+                        let far = (REACH / a.distance(b).max(1e-9)).min(1e6).cbrt();
+                        let offsets: Vec<f64> = (-200..=200)
+                            .map(|i| (f64::from(i) / 200.0 * far).powi(3))
+                            .collect();
+                        let curve = g.bisector(a, b, &offsets);
+                        if curve.len() >= 2 {
+                            solved.bisectors.insert(object.id, curve);
+                        }
+                    }
+                    None
+                }
+                ObjectKind::Circle { center, through } => {
+                    if let (Some(c), Some(t)) = (at(center), at(through)) {
+                        circle = metric
+                            .distance(c, t)
+                            .map(|radius| Circle { center: c, radius });
+                    }
+                    None
+                }
+                ObjectKind::CircleCompass { center, a, b } => {
+                    if let (Some(c), Some(a), Some(b)) = (at(center), at(a), at(b)) {
+                        circle = metric
+                            .distance(a, b)
+                            .filter(|_| metric.inside(c))
+                            .map(|radius| Circle { center: c, radius });
+                    }
+                    None
+                }
+                ObjectKind::Midpoint { a, b } => match (at(a), at(b)) {
+                    (Some(a), Some(b)) => metric.midpoint(a, b),
+                    _ => None,
+                },
+                ObjectKind::Center { of } => solved.circles.get(of).map(|c| c.center),
+                ObjectKind::Intersection {
+                    first,
+                    second,
+                    index,
+                } => solved.meet(metric, *first, *second, *index),
+                ObjectKind::PointOn { curve, parameter } => {
+                    if let Some(l) = solved.lines.get(curve) {
+                        Some(l.at(parameter.clamp(l.min, l.max)))
+                    } else {
+                        solved
+                            .circles
+                            .get(curve)
+                            .and_then(|c| metric.around(c.center, c.radius, *parameter))
+                    }
+                }
+                ObjectKind::Translate { point, from, to } if !hilbert => {
+                    match (at(point), at(from), at(to)) {
+                        (Some(p), Some(a), Some(b)) => Some(p + (b - a)),
+                        _ => None,
+                    }
+                }
+                ObjectKind::Dilate {
+                    point,
+                    center,
+                    factor,
+                } if !hilbert => match (at(point), at(center)) {
+                    (Some(p), Some(c)) => Some(c + (p - c) * *factor),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(l) = line.filter(|l| l.origin.is_valid() && l.direction.is_finite()) {
+                solved.lines.insert(object.id, l);
+            }
+            if let Some(c) = circle.filter(|c| c.radius > 0.0 && c.radius.is_finite()) {
+                solved.circles.insert(object.id, c);
+            }
+            if let Some(p) = found.filter(|p| p.is_valid()) {
+                solved.points.insert(object.id, p);
+            }
+        }
+        solved
+    }
+
+    /// The line from `a` in direction `d` over `[min, max]`; in a Hilbert geometry cut to its chord, and only
+    /// from a point inside.
+    fn straight(&self, metric: &Metric, a: Vec2, d: Vec2, min: f64, max: f64) -> Option<Straight> {
+        if d.length().is_nan() || d.length() <= 0.0 {
+            return None;
+        }
+        let (min, max) = match metric {
+            Metric::Norm(_) => (min, max),
+            Metric::Hilbert { domain, .. } => {
+                let (lo, hi) = domain.exits(a, d)?;
+                // A segment or ray must stay inside, where its points are points of the geometry.
+                if max.is_finite() && max > hi {
+                    return None;
+                }
+                (min.max(lo), max.min(hi))
+            }
+        };
+        Some(Straight {
+            origin: a,
+            direction: d,
+            min,
+            max,
+        })
+    }
+
+    fn meet(&self, metric: &Metric, first: ObjectId, second: ObjectId, index: u8) -> Option<Vec2> {
+        let index = usize::from(index);
+        match (self.lines.get(&first), self.lines.get(&second)) {
+            (Some(a), Some(b)) => {
+                let det = cross(a.direction, b.direction);
+                let size = a.direction.length() * b.direction.length();
+                if index != 0 || det.abs() <= RELATIVE_TOLERANCE * size {
+                    return None;
+                }
+                let gap = b.origin - a.origin;
+                let (s, t) = (cross(gap, b.direction) / det, cross(gap, a.direction) / det);
+                (a.holds(s) && b.holds(t)).then(|| a.at(s))
+            }
+            (Some(line), None) => line_meets(metric, *line, self.circles.get(&second)?, index),
+            (None, Some(line)) => line_meets(metric, *line, self.circles.get(&first)?, index),
+            (None, None) => {
+                let (a, b) = (self.circles.get(&first)?, self.circles.get(&second)?);
+                circles_meet(metric, *a, *b).get(index).copied()
+            }
+        }
+    }
+}
+
+/// The `index`-th point (0 the nearer the start of the line) where a line meets a circle. The distance from
+/// the centre falls and then rises along any line, as circles here are convex.
+fn line_meets(metric: &Metric, line: Straight, circle: &Circle, index: usize) -> Option<Vec2> {
+    if index > 1 {
+        return None;
+    }
+    let d = line.direction;
+    let (lo, hi) = match metric {
+        Metric::Norm(g) => {
+            let t0 = ((circle.center - line.origin).x * d.x
+                + (circle.center - line.origin).y * d.y)
+                / (d.x * d.x + d.y * d.y);
+            let span = (circle.radius * g.reach() * 1.01 + 1e-9) / d.length();
+            (t0 - span, t0 + span)
+        }
+        Metric::Hilbert { .. } => (line.min, line.max),
+    };
+    if !(lo.is_finite() && hi.is_finite()) {
+        return None;
+    }
+    let gap = |t: f64| {
+        metric
+            .distance(circle.center, line.at(t))
+            .map_or(f64::INFINITY, |r| r - circle.radius)
+    };
+    let low = lowest(&gap, lo, hi);
+    let depth = gap(low);
+    let scale = circle.radius.max(1.0);
+    if depth > RELATIVE_TOLERANCE.sqrt() * scale {
+        return None;
+    }
+    // A tangent touches once.
+    if depth >= -RELATIVE_TOLERANCE.sqrt() * scale && index == 1 {
+        return None;
+    }
+    let t = if index == 0 {
+        if gap(lo) <= 0.0 {
+            return None;
+        }
+        crossing(&gap, lo, low)
+    } else {
+        if gap(hi) <= 0.0 {
+            return None;
+        }
+        crossing(&gap, low, hi)
+    };
+    (line.holds(t)).then(|| line.at(t))
+}
+
+/// Where two circles meet, the one on the left of the way from the first centre to the second first.
+fn circles_meet(metric: &Metric, a: Circle, b: Circle) -> Vec<Vec2> {
+    let gap = |t: f64| {
+        metric
+            .around(a.center, a.radius, t)
+            .and_then(|p| metric.distance(b.center, p))
+            .map_or(f64::NAN, |r| r - b.radius)
+    };
+    let mut found: Vec<Vec2> = Vec::new();
+    let step = TAU / ROUND as f64;
+    for i in 0..ROUND {
+        let (t0, t1) = (-PI + step * i as f64, -PI + step * (i + 1) as f64);
+        let (g0, g1) = (gap(t0), gap(t1));
+        if !(g0.is_finite() && g1.is_finite()) || (g0 < 0.0) == (g1 < 0.0) {
+            continue;
+        }
+        let t = crossing(&gap, t0, t1);
+        if let Some(p) = metric.around(a.center, a.radius, t) {
+            if !found
+                .iter()
+                .any(|q| q.distance(p) <= 1e-9 * a.radius.max(1.0))
+            {
+                found.push(p);
+            }
+        }
+    }
+    let way = b.center - a.center;
+    found.sort_by(|p, q| cross(way, *q - a.center).total_cmp(&cross(way, *p - a.center)));
+    found.truncate(2);
+    found
+}
+
+impl Construction {
+    pub fn is_normed(&self) -> bool {
+        self.geometry.family == GeometryFamily::Normed
+    }
+
+    pub fn is_hilbert(&self) -> bool {
+        self.geometry.family == GeometryFamily::Hilbert
+    }
+
+    /// A normed plane or a Hilbert geometry: a plane of straight lines with a metric of its own.
+    pub(crate) fn is_metric_plane(&self) -> bool {
+        self.is_normed() || self.is_hilbert()
+    }
+
+    /// The metric of a normed plane or Hilbert geometry.
+    pub(crate) fn metric(&self) -> Option<Metric> {
+        match self.geometry.family {
+            GeometryFamily::Normed => self.geometry.gauge?.gauge().map(Metric::Norm),
+            GeometryFamily::Hilbert => {
+                let d = self.geometry.domain?;
+                Some(Metric::Hilbert {
+                    domain: d.domain()?,
+                    funk: d.funk,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn new_normed(gauge: GaugeConfig) -> Result<Self, GeometryError> {
+        let mut c = Self::new();
+        c.geometry = GeometryConfig::new(GeometryFamily::Normed);
+        c.set_gauge(gauge)?;
+        Ok(c)
+    }
+
+    pub fn new_hilbert(domain: DomainConfig) -> Result<Self, GeometryError> {
+        let mut c = Self::new();
+        c.geometry = GeometryConfig::new(GeometryFamily::Hilbert);
+        c.set_domain(domain)?;
+        Ok(c)
+    }
+
+    /// Gives a normed plane another norm. Points keep their places.
+    pub fn set_gauge(&mut self, gauge: GaugeConfig) -> Result<(), GeometryError> {
+        if !self.is_normed() || gauge.gauge().is_none() {
+            return Err(GeometryError::InvalidProject(
+                "this is not a norm of a normed plane".into(),
+            ));
+        }
+        self.geometry.gauge = Some(gauge);
+        Ok(())
+    }
+
+    /// Gives a Hilbert geometry another domain, or the Funk distance. Points keep their places; those left
+    /// outside have no metric until they are inside again.
+    pub fn set_domain(&mut self, domain: DomainConfig) -> Result<(), GeometryError> {
+        if !self.is_hilbert() || domain.domain().is_none() {
+            return Err(GeometryError::InvalidProject(
+                "this is not a convex domain".into(),
+            ));
+        }
+        self.geometry.domain = Some(domain);
+        Ok(())
+    }
+
+    /// `self` with another norm, its lengths drawn moving as little as they must to measure as they did (see
+    /// `keep_lengths`), as a change of K does in the curved planes. Returns how many could not be kept.
+    pub fn regauged_planned(
+        &self,
+        gauge: GaugeConfig,
+        plan: &mut Option<LengthPlan>,
+    ) -> Result<(Self, usize), GeometryError> {
+        let mut out = self.clone();
+        out.set_gauge(gauge)?;
+        if out.geometry == self.geometry {
+            return Ok((out, 0));
+        }
+        let loosened = out.keep_lengths(self, plan);
+        out.validate()?;
+        Ok((out, loosened))
+    }
+
+    pub(crate) fn metric_kind_supported(&self, kind: &ObjectKind) -> bool {
+        let both = matches!(
+            kind,
+            ObjectKind::Point { .. }
+                | ObjectKind::Line { .. }
+                | ObjectKind::Segment { .. }
+                | ObjectKind::Ray { .. }
+                | ObjectKind::Midpoint { .. }
+                | ObjectKind::Center { .. }
+                | ObjectKind::Intersection { .. }
+                | ObjectKind::Circle { .. }
+                | ObjectKind::CircleCompass { .. }
+                | ObjectKind::Polygon { .. }
+                | ObjectKind::PointOn { .. }
+                | ObjectKind::Measure { .. }
+                | ObjectKind::Text { .. }
+        );
+        both || self.is_normed()
+            && matches!(
+                kind,
+                ObjectKind::Perpendicular { .. }
+                    | ObjectKind::Parallel { .. }
+                    | ObjectKind::PerpendicularBisector { .. }
+                    | ObjectKind::Translate { .. }
+                    | ObjectKind::Dilate { .. }
+            )
+    }
+
+    pub(crate) fn validate_metric(&self) -> Result<(), GeometryError> {
+        if self.metric().is_none() {
+            return Err(GeometryError::InvalidProject(
+                "this geometry has no metric".into(),
+            ));
+        }
+        if !self.solids.is_empty() || !self.constraints.is_empty() {
+            return Err(GeometryError::InvalidProject(
+                "solids and constraints are not supported in a normed plane or a Hilbert geometry"
+                    .into(),
+            ));
+        }
+        if !self
+            .objects
+            .iter()
+            .all(|o| self.metric_kind_supported(&o.kind))
+        {
+            return Err(GeometryError::InvalidProject(
+                "some of these objects are not supported in a normed plane or a Hilbert geometry"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn metric_solution(&self) -> Solution {
+        match self.metric() {
+            Some(metric) => Solution::solve(self, &metric),
+            None => Solution::default(),
+        }
+    }
+
+    pub(crate) fn metric_positions(&self) -> HashMap<ObjectId, Vec2> {
+        self.metric_solution().points
+    }
+
+    /// The points that have no metric: outside the domain of a Hilbert geometry.
+    pub fn metric_outside(&self) -> Vec<ObjectId> {
+        let Some(metric) = self.metric() else {
+            return Vec::new();
+        };
+        let mut out: Vec<ObjectId> = self
+            .metric_positions()
+            .into_iter()
+            .filter(|(_, p)| !metric.inside(*p))
+            .map(|(id, _)| id)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// The edge of a Hilbert geometry's domain as a closed polyline; empty for a normed plane.
+    pub fn metric_boundary(&self) -> Vec<f64> {
+        match self.metric() {
+            Some(Metric::Hilbert { domain, .. }) => domain
+                .outline()
+                .into_iter()
+                .flat_map(|p| [p.x, p.y])
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn metric_curve_defined(&self, id: ObjectId) -> bool {
+        let solved = self.metric_solution();
+        solved.lines.contains_key(&id)
+            || solved.circles.contains_key(&id)
+            || solved.bisectors.contains_key(&id)
+    }
+
+    pub(crate) fn metric_object_defined(&self, id: ObjectId) -> bool {
+        let Some(object) = self.get(id) else {
+            return false;
+        };
+        if !self.metric_kind_supported(&object.kind) {
+            return false;
+        }
+        let solved = self.metric_solution();
+        match &object.kind {
+            ObjectKind::Line { .. }
+            | ObjectKind::Segment { .. }
+            | ObjectKind::Ray { .. }
+            | ObjectKind::Perpendicular { .. }
+            | ObjectKind::Parallel { .. } => solved.lines.contains_key(&id),
+            ObjectKind::PerpendicularBisector { .. } => solved.bisectors.contains_key(&id),
+            ObjectKind::Circle { .. } | ObjectKind::CircleCompass { .. } => {
+                solved.circles.contains_key(&id)
+            }
+            ObjectKind::Polygon { vertices } => {
+                vertices.iter().all(|v| solved.points.contains_key(v))
+            }
+            kind if kind.is_point() => solved.points.contains_key(&id),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn metric_curves_meet(&self, first: ObjectId, second: ObjectId, index: u8) -> bool {
+        match self.metric() {
+            Some(metric) => self
+                .metric_solution()
+                .meet(&metric, first, second, index)
+                .is_some(),
+            None => false,
+        }
+    }
+
+    /// The parameter of the point of `curve` nearest to `near`: along a line, or the angle round a circle.
+    pub(crate) fn metric_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
+        let solved = self.metric_solution();
+        if let Some(l) = solved.lines.get(&curve) {
+            let d = l.direction;
+            let t =
+                ((near - l.origin).x * d.x + (near - l.origin).y * d.y) / (d.x * d.x + d.y * d.y);
+            return t.is_finite().then(|| t.clamp(l.min, l.max));
+        }
+        let c = solved.circles.get(&curve)?;
+        let v = near - c.center;
+        Some(v.y.atan2(v.x))
+    }
+
+    pub(crate) fn metric_parameter_range(&self, id: ObjectId) -> Option<(f64, f64)> {
+        let solved = self.metric_solution();
+        if let Some(l) = solved.lines.get(&id) {
+            return Some((l.min.max(-10.0), l.max.min(10.0)));
+        }
+        solved.circles.contains_key(&id).then_some((-PI, PI))
+    }
+
+    /// Lines, segments and rays as straights, for a canvas that draws them only as far as it shows.
+    pub fn metric_straights(&self) -> BTreeMap<ObjectId, StraightGeometry> {
+        self.metric_solution()
+            .lines
+            .into_iter()
+            .map(|(id, l)| {
+                (
+                    id,
+                    StraightGeometry {
+                        origin: l.origin,
+                        direction: l.direction,
+                        min: l.min,
+                        max: l.max,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Every line, circle, bisector and polygon as a polyline `(id, [x0, y0, ...])`.
+    pub fn metric_curves(
+        &self,
+        pixels_per_unit: f64,
+        tolerance_px: f64,
+    ) -> Vec<(ObjectId, Vec<f64>)> {
+        let Some(metric) = self.metric() else {
+            return Vec::new();
+        };
+        let solved = self.metric_solution();
+        let flat = |points: &[Vec2]| points.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f64>>();
+        self.objects
+            .iter()
+            .filter_map(|object| {
+                let points = if let Some(l) = solved.lines.get(&object.id) {
+                    let unit = REACH / l.direction.length();
+                    flat(&[l.at(l.min.max(-unit)), l.at(l.max.min(unit))])
+                } else if let Some(c) = solved.circles.get(&object.id) {
+                    flat(&metric.outline(c.center, c.radius, pixels_per_unit, tolerance_px)?)
+                } else if let Some(curve) = solved.bisectors.get(&object.id) {
+                    flat(curve)
+                } else if let ObjectKind::Polygon { vertices } = &object.kind {
+                    let corners: Option<Vec<Vec2>> = vertices
+                        .iter()
+                        .map(|v| solved.points.get(v).copied())
+                        .collect();
+                    let mut corners = corners?;
+                    corners.push(corners[0]);
+                    flat(&corners)
+                } else {
+                    return None;
+                };
+                Some((object.id, points))
+            })
+            .collect()
+    }
+
+    /// The circle about `center` through `through`, as a closed polyline; empty where there is none.
+    pub fn metric_circle_preview(
+        &self,
+        center: Vec2,
+        through: Vec2,
+        pixels_per_unit: f64,
+    ) -> Vec<f64> {
+        let Some(metric) = self.metric() else {
+            return Vec::new();
+        };
+        metric
+            .distance(center, through)
+            .and_then(|r| metric.outline(center, r, pixels_per_unit, 0.25))
+            .map_or_else(Vec::new, |ring| {
+                ring.into_iter().flat_map(|p| [p.x, p.y]).collect()
+            })
+    }
+
+    pub(crate) fn metric_measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
+        let Some(metric) = self.metric() else {
+            return Vec::new();
+        };
+        let solved = self.metric_solution();
+        let at = |id: &ObjectId| solved.points.get(id).copied();
+        let index: HashMap<ObjectId, &GeometryObject> =
+            self.objects.iter().map(|o| (o.id, o)).collect();
+        let offset = DIMENSION_OFFSET_PX / pixels_per_unit.max(f64::MIN_POSITIVE);
+        let corners = |kind: Option<&ObjectKind>| -> Option<Vec<Vec2>> {
+            match kind {
+                Some(ObjectKind::Polygon { vertices }) => vertices.iter().map(at).collect(),
+                _ => None,
+            }
+        };
+        let mut out = Vec::new();
+        for object in &self.objects {
+            let ObjectKind::Measure { quantity, targets } = &object.kind else {
+                continue;
+            };
+            let target = targets[0];
+            let kind = index.get(&target).map(|o| &o.kind);
+            let mut dimension = None;
+            let (value, anchor) = match (quantity, kind) {
+                (Quantity::Distance, _) | (Quantity::Length, Some(ObjectKind::Segment { .. })) => {
+                    let ends = match (quantity, kind) {
+                        (Quantity::Distance, _) => {
+                            targets.get(1).and_then(|b| at(&target).zip(at(b)))
+                        }
+                        (_, Some(ObjectKind::Segment { start, end })) => at(start).zip(at(end)),
+                        _ => None,
+                    };
+                    match ends {
+                        Some((a, b)) => {
+                            dimension = self.flat_dimension(a, b, offset);
+                            (metric.distance(a, b), Some((a + b) * 0.5))
+                        }
+                        None => (None, None),
+                    }
+                }
+                (Quantity::Length, _) => match solved.circles.get(&target) {
+                    Some(c) => {
+                        let length = match &metric {
+                            Metric::Norm(g) => Some(c.radius * g.circumference()),
+                            Metric::Hilbert { .. } => metric
+                                .outline(c.center, c.radius, 400.0, 0.05)
+                                .and_then(|ring| {
+                                    ring.windows(2)
+                                        .map(|w| metric.distance(w[0], w[1]))
+                                        .sum::<Option<f64>>()
+                                }),
+                        };
+                        (length, Some(c.center))
+                    }
+                    None => (None, None),
+                },
+                (Quantity::Radius, _) => match solved.circles.get(&target) {
+                    Some(c) => (Some(c.radius), Some(c.center)),
+                    None => (None, None),
+                },
+                (Quantity::Perimeter, _) => match corners(kind) {
+                    Some(c) => {
+                        let n = c.len();
+                        let sum: Option<f64> =
+                            (0..n).map(|i| metric.distance(c[i], c[(i + 1) % n])).sum();
+                        let middle = c.iter().fold(Vec2::ZERO, |s, p| s + *p) * (1.0 / n as f64);
+                        (sum, Some(middle))
+                    }
+                    None => (None, None),
+                },
+                // The area of a normed plane is counted in coordinate units: a norm gives no other scale.
+                (Quantity::Area, _) => match (&metric, kind) {
+                    (Metric::Norm(g), Some(k)) if k.is_circle() => {
+                        match solved.circles.get(&target) {
+                            Some(c) => (Some(c.radius * c.radius * g.area()), Some(c.center)),
+                            None => (None, None),
+                        }
+                    }
+                    (Metric::Norm(_), _) => match corners(kind) {
+                        Some(c) => {
+                            let middle =
+                                c.iter().fold(Vec2::ZERO, |s, p| s + *p) * (1.0 / c.len() as f64);
+                            (Some(polygon_area(&c)), Some(middle))
+                        }
+                        None => (None, None),
+                    },
+                    _ => (None, None),
+                },
+                (Quantity::Slope, _) => match solved.lines.get(&target) {
+                    Some(l) => {
+                        let slope = l.direction.y / l.direction.x;
+                        (
+                            slope.is_finite().then_some(slope),
+                            Some(l.at(0.5_f64.clamp(l.min, l.max))),
+                        )
+                    }
+                    None => (None, None),
+                },
+                _ => (None, None),
+            };
+            let anchor = dimension
+                .as_ref()
+                .map(|d: &crate::measure::Dimension| d.middle)
+                .or(anchor);
+            out.push(Measurement {
+                id: object.id,
+                value,
+                anchor: anchor.unwrap_or(Vec2::ZERO),
+                dimension,
+            });
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::{Corners, DomainKind, GaugeKind};
+
+    fn distance_of(c: &Construction, measure: ObjectId) -> f64 {
+        c.metric_measurements(50.0)
+            .into_iter()
+            .find(|m| m.id == measure)
+            .and_then(|m| m.value)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_taxicab_circle_is_a_diamond_and_its_points_measure_its_radius() {
+        let mut c = Construction::new_normed(GaugeConfig::lp(1.0)).unwrap();
+        let o = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let t = c.add_point(Vec2::new(1.0, 1.0)).unwrap();
+        let circle = c.add_circle(o, t).unwrap();
+        let radius = c.add_measure(Quantity::Radius, vec![circle]).unwrap();
+        assert!((distance_of(&c, radius) - 2.0).abs() < 1e-12);
+        let curves = c.metric_curves(50.0, 0.25);
+        let (_, ring) = curves.iter().find(|(id, _)| *id == circle).unwrap();
+        for p in ring.chunks(2) {
+            assert!((p[0].abs() + p[1].abs() - 2.0).abs() < 1e-9);
+        }
+        // A line through the centre meets it at the two corners on the x axis.
+        let e = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let axis = c.add_line(o, e).unwrap();
+        let left = c.add_intersection(axis, circle, 0).unwrap();
+        let p = c.point_position(left).unwrap();
+        assert!((p.x + 2.0).abs() < 1e-6 && p.y.abs() < 1e-6, "{p:?}");
+    }
+
+    #[test]
+    fn two_chebyshev_circles_meet_on_the_left_first() {
+        let mut c = Construction::new_normed(GaugeConfig::lp(0.0)).unwrap();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let ta = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(1.5, 0.3)).unwrap();
+        let tb = c.add_point(Vec2::new(2.5, 0.3)).unwrap();
+        let (p, q) = (c.add_circle(a, ta).unwrap(), c.add_circle(b, tb).unwrap());
+        let first = c.add_intersection(p, q, 0).unwrap();
+        let second = c.add_intersection(p, q, 1).unwrap();
+        let (f, s) = (
+            c.point_position(first).unwrap(),
+            c.point_position(second).unwrap(),
+        );
+        assert!(f.y > s.y);
+        for x in [f, s] {
+            assert!((x.x.abs().max(x.y.abs()) - 1.0).abs() < 1e-6);
+            assert!(((x.x - 1.5).abs().max((x.y - 0.3).abs()) - 1.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn birkhoff_perpendicular_and_bisector_in_a_hexagonal_plane() {
+        let hexagon = GaugeConfig {
+            kind: GaugeKind::Hexagon,
+            q: 0.0,
+            corners: Corners::default(),
+        };
+        let mut c = Construction::new_normed(hexagon).unwrap();
+        let a = c.add_point(Vec2::new(-1.0, -0.2)).unwrap();
+        let b = c.add_point(Vec2::new(1.3, 0.5)).unwrap();
+        let bisector = c.add_perpendicular_bisector(a, b).unwrap();
+        assert!(c.metric_curve_defined(bisector));
+        let line = c.add_line(a, b).unwrap();
+        let p = c.add_point(Vec2::new(0.2, 2.0)).unwrap();
+        assert!(c.add_perpendicular(p, line).is_ok());
+        // An angle has no meaning here.
+        assert!(c.add_angle(a, p, b).is_err());
+    }
+
+    #[test]
+    fn hilbert_geometry_measures_inside_its_domain_only() {
+        let mut c = Construction::new_hilbert(DomainConfig::of(DomainKind::Disk)).unwrap();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(0.5, 0.0)).unwrap();
+        let d = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        // In the disk it is the Klein model: 0.5 is artanh(0.5) away from the centre.
+        assert!((distance_of(&c, d) - 0.5f64.atanh()).abs() < 1e-9);
+        let m = c.add_midpoint(a, b).unwrap();
+        let mid = c.point_position(m).unwrap();
+        assert!((mid.x.atanh() - 0.5f64.atanh() / 2.0).abs() < 1e-9);
+        let far = c.add_point(Vec2::new(2.0, 0.0)).unwrap();
+        assert_eq!(c.metric_outside(), vec![far]);
+        assert!(c.add_segment(a, far).is_err());
+        let funk = DomainConfig {
+            funk: true,
+            ..DomainConfig::of(DomainKind::Triangle)
+        };
+        c.set_domain(funk).unwrap();
+        assert!(c.metric_boundary().len() == 8);
+    }
+
+    #[test]
+    fn both_planes_export_as_pictures() {
+        let mut normed = Construction::new_normed(GaugeConfig::lp(0.0)).unwrap();
+        let o = normed.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let t = normed.add_point(Vec2::new(1.0, 0.5)).unwrap();
+        normed.add_circle(o, t).unwrap();
+        let scene = crate::export::build_scene(&normed).unwrap();
+        assert_eq!(scene.paths.len(), 1);
+        assert!(scene.max.x >= 1.0 && scene.min.x <= -1.0);
+        let mut hilbert = Construction::new_hilbert(DomainConfig::of(DomainKind::Square)).unwrap();
+        let o = hilbert.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let t = hilbert.add_point(Vec2::new(0.3, 0.1)).unwrap();
+        hilbert.add_circle(o, t).unwrap();
+        // The domain and the circle.
+        assert_eq!(crate::export::build_scene(&hilbert).unwrap().paths.len(), 2);
+    }
+
+    #[test]
+    fn moving_p_keeps_the_lengths_drawn() {
+        let mut c = Construction::new_normed(GaugeConfig::lp(1.0)).unwrap();
+        let a = c.add_point(Vec2::new(-1.0, -1.0)).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 0.5)).unwrap();
+        c.add_segment(a, b).unwrap();
+        let before =
+            Gauge::Lp(1.0).distance(c.point_position(a).unwrap(), c.point_position(b).unwrap());
+        let (after, loosened) = c.regauged_planned(GaugeConfig::lp(0.5), &mut None).unwrap();
+        assert_eq!(loosened, 0);
+        let now = Gauge::Lp(0.5).distance(
+            after.point_position(a).unwrap(),
+            after.point_position(b).unwrap(),
+        );
+        assert!((now - before).abs() < 1e-6, "{before} {now}");
+        let text = after.to_json().unwrap();
+        assert_eq!(Construction::from_json(&text).unwrap(), after);
+    }
+}

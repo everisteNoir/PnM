@@ -205,6 +205,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .object-dot { width: 14px; text-align: center; font-size: 13px; }
 .object-label { flex: 1; font-size: 12px; }
 .object-id { color: var(--subtle); font: 10px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.more-rows { padding: 6px 9px; color: var(--subtle); font-size: 11px; }
 .empty-list { padding: 8px 4px; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .property-card { border: 1px solid var(--line); background: rgba(255, 255, 255, .03); border-radius: 14px; padding: 12px; }
 .property-type { padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); color: #fff; font-size: 12px; font-weight: 650; text-shadow: 0 0 12px rgba(255, 255, 255, .5); }
@@ -376,7 +377,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 html, body { overscroll-behavior: none; }
 /* No double-tap zoom anywhere (the canvases handle their own pinch and zoom); taps still react at once. */
 html, body { touch-action: manipulation; }
-.finish-chip { position: absolute; left: 50%; translate: -50% 0; bottom: 84px; z-index: 9; display: flex; gap: 6px; padding: 5px; border-radius: 999px; }
+.finish-chip { position: absolute; left: 50%; translate: -50% 0; bottom: 84px; transition: bottom .32s var(--ease); z-index: 9; display: flex; gap: 6px; padding: 5px; border-radius: 999px; }
 .finish-chip button { min-height: 40px; padding: 0 18px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .08); font: inherit; font-size: 13px; }
 .finish-chip button:first-child:not(:last-child) { color: #000; background: #fff; }
 .zoom-pill button.on { background: rgba(255, 255, 255, .12); }
@@ -565,7 +566,7 @@ button:focus-visible { outline-color: var(--accent); }
 .curv-menu button.current em { opacity: 1; }
 .curv-menu hr { margin: 6px 8px; border: 0; border-top: 1px solid var(--line); }
 /* The curvature slider of the curved plane, at the foot of the screen between the two corners. */
-.bend-panel { position: absolute; bottom: 20px; left: 50%; translate: -50% 0; z-index: 5; width: min(340px, calc(100vw - 32px)); padding: 8px 14px 6px; border-radius: 16px; display: flex; flex-direction: column; gap: 4px; }
+.bend-panel { position: absolute; bottom: var(--bend-bottom); left: 50%; translate: -50% 0; z-index: 5; width: min(340px, calc(100vw - 32px)); padding: 8px 14px 6px; border-radius: 16px; display: flex; flex-direction: column; gap: 4px; }
 .bend-panel strong { align-self: center; font: 600 13px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; }
 .bend-panel input { width: 100%; }
 .bend-head { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 20px; }
@@ -595,11 +596,57 @@ button:focus-visible { outline-color: var(--accent); }
 .bend-marks { display: flex; justify-content: space-between; }
 .bend-marks button { font-size: 10.5px; color: var(--muted); padding: 2px 4px; }
 .bend-marks button:hover { color: #fff; }
+/* A normed plane with a fixed unit circle, and the domains of a Hilbert geometry. */
+.bend-note { margin: 2px 0 0; font-size: 11px; line-height: 1.4; color: var(--muted); text-align: center; }
+.domain-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; }
+.domain-row > button[role="radio"] { font-size: 11px; color: var(--muted); padding: 3px 7px; border-radius: 6px; transition: color .18s, background .18s; }
+.domain-row > button[role="radio"]:hover { color: #fff; }
+.domain-row > button.current { color: #fff; background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+.domain-row .bend-switch { margin-left: 6px; }
+/* The panel folded: one pill where it stands, which keeps showing K while the plane bends. */
+.bend-fold i { width: 6px; height: 6px; border: solid currentColor; border-width: 1px 0 0 1px; rotate: 45deg; translate: 0 2px; }
+.bend-fold { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; border-radius: 6px; color: var(--muted); }
+.bend-fold:hover { color: #fff; background: rgba(255, 255, 255, .06); }
+.bend-fold i { rotate: 225deg; translate: 0 -2px; }
+/* The table of the nine Cayley–Klein planes. */
+.ck-menu.menu { width: 600px; padding: 8px 10px; display: grid; grid-template-columns: 1fr 224px; column-gap: 14px; max-height: calc(100dvh - 340px); overflow-x: hidden; }
+.ck-menu > .curv-group { grid-column: 1 / -1; }
+.ck-side { display: flex; flex-direction: column; justify-content: center; border-left: 1px solid var(--line); padding-left: 12px; }
+.ck-side .bend-marks { flex-wrap: wrap; justify-content: space-between; }
+.ck-side .bend-marks button { width: auto; font-size: 10px; padding: 2px 3px; }
+.ck-side > button:not(.ck-absolute) { padding: 4px 6px; font-size: 11px; }
+.ck-side > button.current { color: #fff; background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+.ck-side em { white-space: nowrap; }
+.ck-cell b { width: 100%; text-align: center; }
+.bend-head strong { white-space: nowrap; }
+.ck-grid { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 3px; align-items: stretch; margin: 0 2px 2px; }
+.ck-col, .ck-row { font-size: 9.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); align-self: center; text-align: center; }
+.ck-row { text-align: right; padding-right: 4px; writing-mode: horizontal-tb; }
+.plane-menu .ck-cell { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 1px; padding: 3px; border-radius: 10px; border: 1px solid var(--line); text-align: center; font-size: 10.5px; line-height: 1.2; color: var(--muted); transition: color .25s, border-color .25s, background-color .25s; }
+.plane-menu .ck-cell:hover { color: #fff; border-color: var(--line-strong); }
+.plane-menu .ck-cell.current { color: #fff; border-color: rgba(255, 255, 255, .5); background: rgba(255, 255, 255, .07); box-shadow: 0 0 14px rgba(255, 255, 255, .12); }
+.ck-cell svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
+.ck-cell b { font-weight: 600; }
+.ck-check { display: block; position: absolute; top: 4px; right: 5px; width: 7px; height: 4px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; rotate: -45deg; }
+.time-slider { display: flex; flex-direction: column; gap: 2px; padding: 4px 2px 2px; }
+.time-slider input { width: 100%; }
+.time-name { font-size: 10px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); text-align: center; }
+.time-name b { font: 600 11.5px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; color: #fff; letter-spacing: 0; text-transform: none; margin-left: 4px; }
+.time-row { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 2px; }
+.plane-menu .ck-absolute { width: auto; justify-content: center; margin: 2px auto 4px; }
+.plane-menu .ck-absolute:disabled { opacity: .45; }
+/* Fingers need room: the controls of the panel are at least 44 px there. */
+@media (pointer: coarse) {
+  .bend-fold { width: 44px; height: 44px; }
+  .plane-menu .ck-cell { min-height: 52px; }
+  .bend-marks button, .time-slider .bend-marks button, .plane-pick { min-height: 44px; }
+}
 /* On a narrow screen the corners take the whole bottom edge. */
 /* Where the view controls reach under it, the panel stands above them. */
-@media (max-width: 1080px) { .bend-panel { bottom: 72px; } }
-@media (max-width: 760px) { .bend-panel { bottom: 122px; } }
-.curv-note { margin: 4px 10px 6px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 10.5px; line-height: 1.45; color: var(--muted); }
+/* Where the panel stands; the Cancel chip of a construction stands above it. */
+:root { --bend-bottom: 20px; }
+@media (max-width: 1080px) { :root { --bend-bottom: 72px; } }
+@media (max-width: 760px) { :root { --bend-bottom: 122px; } .ck-menu.menu { width: min(360px, calc(100vw - 24px)); grid-template-columns: 1fr; } .ck-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
 @media (max-width: 760px) {
   .curv-toggle { width: 44px; padding: 0; justify-content: center; }
   .curv-toggle span { display: none; }
@@ -629,7 +676,27 @@ button:focus-visible { outline-color: var(--accent); }
 .layer-tools button { display: inline-flex; align-items: center; gap: 5px; }
 .layer-tools svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* ---- Light theme: the dark drawing with lightness turned over and hues kept, so canvases, panels, effects and
-   animations need no second set of colours. Exports have their own themes and are not affected. ---- */
-html[data-theme='light'] { filter: invert(.94) hue-rotate(180deg); background: #000; color-scheme: dark; }
+/* ---- Changing theme: the stage dips to black and comes back with the other look. ---- */
+.theme-veil { position: fixed; inset: 0; z-index: 10000; background: #000; pointer-events: none; animation: theme-dip ease-in-out both; }
+@keyframes theme-dip { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
 .text-content { width: 100%; min-height: 62px; padding: 8px; resize: vertical; font: inherit; }
+
+/* ---- Manim theme: only the stage changes; the panels, buttons and their effects are those of Space. ----
+   The stage is plain near-black charcoal, a little darker than the Manim videos of the Anphia channel. */
+html[data-theme='manim'] .stage { background: #111111; }
+/* No soft light follows the pointer over the Manim stage. */
+html[data-theme='manim'] .aura { display: none; }
+
+/* ---- Customize toolbar: every tool by family, with a tick to keep it and arrows to move it. ---- */
+.toolbar-editor-actions { display: inline-flex; align-items: center; gap: 8px; }
+.toolbar-editor-note { margin: 0 0 6px; color: var(--muted); }
+.toolbar-editor-list { list-style: none; margin: 0 0 4px; padding: 0; }
+.toolbar-editor-list li { display: flex; align-items: center; gap: 4px; min-height: 30px; border-radius: 8px; transition: opacity .25s, background .2s; }
+.toolbar-editor-list li:hover { background: rgba(255, 255, 255, .05); }
+.toolbar-editor-list li.off { opacity: .45; }
+.toolbar-editor-list li.elsewhere span::after { content: " · not in this view"; color: var(--subtle); font-size: 11px; }
+.toolbar-editor-list label { flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 6px; cursor: pointer; }
+.toolbar-editor-list svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.toolbar-editor-list button { width: 26px; height: 26px; border-radius: 7px; color: var(--muted); }
+.toolbar-editor-list button:not(:disabled):hover { background: rgba(255, 255, 255, .08); color: var(--text); }
+.toolbar-editor-list button:disabled { opacity: .25; cursor: default; }

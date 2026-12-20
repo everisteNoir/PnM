@@ -7,7 +7,7 @@
 
 use crate::sconstruct::{angle_between, basis_of, scurve, unit, vec as vector_of};
 use crate::space::Vec3;
-use crate::{GeometryObject, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
+use crate::{GeometryObject, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE};
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -87,6 +87,11 @@ impl Oval {
         self.base.scale(r.cos()).add(way.scale(r.sin()))
     }
 
+    /// Zero on the curve and of opposite signs on its two sides: what is looked at for where something crosses it.
+    pub(crate) fn level(&self, p: Vec3) -> f64 {
+        self.value(p, distance(self.elliptic, self.base, p))
+    }
+
     /// The point of the curve in the direction `theta`; `None` where the way out ends before it meets the curve.
     pub(crate) fn point(&self, theta: f64) -> Option<Vec3> {
         let reach = self.reach();
@@ -157,7 +162,8 @@ impl Oval {
 
 /// The closed curves of the conic `id`, or `None` when it is not one or is degenerate: an ellipse whose sum is
 /// no more than the distance between the foci, a hyperbola through a point as far from one focus as from the
-/// other or on the line of the foci beyond them, a parabola whose focus is on its line.
+/// other or on the line of the foci beyond them, a parabola whose focus is on its line. Whether the curves are
+/// defined in any direction at all takes a search, left to [`crate::scone::SConic::exists`].
 pub(crate) fn ovals(
     index: &Index,
     id: ObjectId,
@@ -231,41 +237,7 @@ pub(crate) fn ovals(
         }
         _ => return None,
     };
-    found
-        .iter()
-        .any(|oval| !oval.runs().is_empty())
-        .then_some(found)
-}
-
-/// Where the curve crosses the equator `z = 0`, between the directions `from` and `to`: for cutting it where the
-/// elliptic disk shows what is south of it as its antipodes.
-pub(crate) fn equator_cuts(oval: &Oval, from: f64, to: f64) -> Vec<f64> {
-    const STEPS: usize = 240;
-    let z = |t: f64| oval.point_or_end(t).z;
-    let mut cuts = Vec::new();
-    let mut last = (from, z(from));
-    for i in 1..=STEPS {
-        let t = from + (to - from) * i as f64 / STEPS as f64;
-        let here = z(t);
-        if (last.1 > 0.0) != (here > 0.0) {
-            let (mut a, mut b) = (last.0, t);
-            let a_north = last.1 > 0.0;
-            for _ in 0..40 {
-                let m = (a + b) / 2.0;
-                if (z(m) > 0.0) == a_north {
-                    a = m;
-                } else {
-                    b = m;
-                }
-            }
-            let cut = (a + b) / 2.0;
-            if cut > from + PARAMETER_TOLERANCE && cut < to - PARAMETER_TOLERANCE {
-                cuts.push(cut);
-            }
-        }
-        last = (t, here);
-    }
-    cuts
+    Some(found)
 }
 
 #[cfg(test)]

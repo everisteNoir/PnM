@@ -19,6 +19,7 @@
     "licenses:copy": "node ../../scripts/copy-third-party-notices.mjs"
   },
   "dependencies": {
+    "katex": "0.19.1",
     "svelte": "5.60.2"
   },
   "devDependencies": {

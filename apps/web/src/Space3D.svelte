@@ -1,7 +1,8 @@
 <script lang="ts">
   import { toneOfKind } from './lib/palette';
   import { glide } from './lib/motion';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import { isManim, onTheme } from './lib/theme';
   import { Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
 
@@ -36,6 +37,8 @@
   export let workZ = 0;
   export let count = 0;
   export let grid = true;
+  /** Manim: whether the grid on the model (the globe, a hyperbolic surface) is drawn. */
+  export let mesh = false;
   export let axes = true;
   /** Items of the 2D construction, drawn flat on the Oxy plane. */
   export let plane: SpaceItem[] = [];
@@ -43,6 +46,8 @@
   export let onplanedone: (id: number) => void = () => {};
   /** As `FADING_SOLIDS` in the engine. */
   const FADING_SOLIDS = 2 ** 30;
+  /** Solid kinds and what body they make; a transform makes the body of what it carries. */
+  const BODIES: Record<string, 'round' | 'flat' | 'image'> = { sphere: 'round', sphere_radius: 'round', cube: 'flat', pyramid: 'flat', prism: 'flat', reflect: 'image', rotate: 'image', translate: 'image', dilate: 'image' };
   export let onzoom: (zoom: number) => void = () => {};
 
   type Cat = 'point' | 'straight' | 'plane' | 'sphere' | 'any';
@@ -96,6 +101,10 @@
     point_on: 'point', tangent_line: 'straight',
   };
 
+  /** A right click: `ids` are the objects it is about (none for empty space); `figure` says they are
+   *  objects of the plane's figure (on a globe or a surface) rather than objects of space. */
+  export let onmenu: (x: number, y: number, ids: number[], figure: boolean) => void = () => {};
+
   let canvas: HTMLCanvasElement;
   let viewer: Viewer3D | null = null;
   let kinds = new Map<number, string>();
@@ -122,7 +131,10 @@
     const key = (e: KeyboardEvent) => { if (visible && !globe) onKey(e); };
     window.addEventListener('keydown', key);
     let start: { x: number; y: number; t: number } | null = null;
-    const pdown = (e: PointerEvent) => { start = { x: e.clientX, y: e.clientY, t: performance.now() }; globeSpent = false; if (!globe && marked.length) mark([]); };
+    const pdown = (e: PointerEvent) => {
+      if (e.button === 2) { rightAt = { x: e.clientX, y: e.clientY }; return; }
+      start = { x: e.clientX, y: e.clientY, t: performance.now() }; globeSpent = false; if (!globe && marked.length) mark([]);
+    };
     const pup = (e: PointerEvent) => {
       if (!start || e.button !== 0) return;
       const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
@@ -136,7 +148,9 @@
     canvas.addEventListener('pointerdown', pdown);
     canvas.addEventListener('pointerup', pup);
     sync(false);
-    return () => { window.removeEventListener('keydown', key); canvas.removeEventListener('pointerdown', pdown); canvas.removeEventListener('pointerup', pup); };
+    // Default colours belong to the look: read again (once the page has its new tones) when it changes.
+    const stopTheme = onTheme(() => void tick().then(() => sync(false)));
+    return () => { stopTheme(); window.removeEventListener('keydown', key); canvas.removeEventListener('pointerdown', pdown); canvas.removeEventListener('pointerup', pup); };
   });
   onDestroy(() => viewer?.dispose());
 
@@ -149,6 +163,7 @@
    */
   export function sync(animate = true, moving = false): void {
     if (!engine || !viewer) return;
+    engine.set_skin(isManim());
     const data = JSON.parse(engine.space_json()) as SpaceData;
     const reuse = moving && solidsCache !== null;
     const solids = reuse ? solidsCache! : (JSON.parse(engine.solids_json()) as SolidInfo[]);
@@ -178,6 +193,12 @@
       if (item.color || item.id === undefined) continue;
       // The objects of the space fading into or out of a surface come with ids set apart.
       item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
+    }
+    // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.
+    if (!globe && !ball && !surface) for (const item of data.items) {
+      if (item.id === undefined) continue;
+      const type = typeOf.get(item.id >= FADING_SOLIDS ? item.id - FADING_SOLIDS : item.id) ?? '';
+      item.body = BODIES[type];
     }
     data.items.push(...plane);
     count = data.items.length;
@@ -526,6 +547,66 @@
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected !== null) { e.preventDefault(); removeSelected(); }
   }
 
+  /** Where the right button went down: a right drag turns the view and opens no menu. */
+  let rightAt: { x: number; y: number } | null = null;
+  function contextMenu(e: MouseEvent): void {
+    e.preventDefault();
+    if (!visible || !viewer) return;
+    const from = rightAt;
+    rightAt = null;
+    if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 5) return;
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (globe || surface) {
+      const near = viewer.pickGlobe(x, y);
+      const id = near.point ?? near.curve;
+      onmenu(e.clientX, e.clientY, id === null ? [] : [id], true);
+      return;
+    }
+    const id = hit(x, y);
+    if (id === null || !kinds.has(id)) { onmenu(e.clientX, e.clientY, [], false); return; }
+    const ids = marked.includes(id) ? marked : [id];
+    if (ids.length === 1) { mark([]); selected = id; viewer.setSelected(id); }
+    onmenu(e.clientX, e.clientY, ids, false);
+  }
+
+  /** What the selection is: everything after Ctrl+A, else the selected object. */
+  const chosen = (): number[] => (marked.length ? marked : selected !== null && selected > 0 ? [selected] : []);
+
+  /** Copies objects with what they are built from a little to the side, and selects the copies. */
+  export function duplicate(ids: number[] = chosen()): void {
+    if (!engine || !viewer) return;
+    if (!ids.length) { say('Select something to duplicate'); return; }
+    const step = viewer.fitted * 0.08;
+    try {
+      const copies = Array.from(engine.duplicate_solids(Uint32Array.from(ids), step, -step, 0));
+      changed(`Duplicated ${copies.length} object${copies.length === 1 ? '' : 's'}`);
+      if (copies.length === 1) { mark([]); selected = copies[0]; viewer.setSelected(copies[0]); }
+      else { selected = null; viewer.setSelected(null); mark(copies); }
+    } catch (error) { fail(error); }
+  }
+
+  export function remove(ids: number[]): void {
+    if (!engine || !ids.length) return;
+    try {
+      const gone = engine.delete_solids(Uint32Array.from(ids));
+      if (selected !== null && gone.includes(selected)) { selected = null; viewer?.setSelected(null); }
+      mark([]);
+      changed(`Deleted ${gone.length} object${gone.length === 1 ? '' : 's'}`);
+    } catch (error) { fail(error); }
+  }
+
+  export function setHidden(ids: number[], hidden: boolean): void {
+    if (!engine) return;
+    try { for (const id of ids) engine.set_solid_hidden(id, hidden); changed(hidden ? 'Hidden' : 'Shown'); } catch (error) { fail(error); }
+  }
+
+  export const isHidden = (id: number): boolean => hiddenIds.has(id);
+  export function titleOf(id: number): string {
+    const kind = (kinds.get(id) ?? 'object').replace(/_/g, ' ');
+    return `${kind[0].toUpperCase()}${kind.slice(1)} #${id}`;
+  }
+
   function removeMarked(): void {
     if (!engine) return;
     try {
@@ -568,7 +649,8 @@
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
   $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } viewer.kick(); }
-  $: if (viewer) { viewer.minExtent = surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3; viewer.globe = globe; viewer.nearOnly = !surface; }
+  $: if (viewer) { viewer.minExtent = surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3; viewer.globe = globe; viewer.surface = !!surface; viewer.nearOnly = !surface; }
+  $: if (viewer) { viewer.mesh = mesh; viewer.kick(); }
   $: viewer?.setVisible(visible);
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);
@@ -577,7 +659,7 @@
   $: viewer?.setAxes(axes);
 </script>
 
-<canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view"></canvas>
+<canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" oncontextmenu={contextMenu}></canvas>
 
 {#if visible}
   {#if picked.length > 0 || zArmed !== null}
