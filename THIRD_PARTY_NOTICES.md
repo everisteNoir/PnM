@@ -86,6 +86,8 @@ selected by `cargo-about`; PnM may use them under any of the offered licenses.
 
 ## Other assets and tools
 
+- The icon of the web app, `apps/web/public/icon.svg` ("P&M"), was drawn for PnM as plain strokes. It
+  contains no letter from a font and no artwork from elsewhere, and is under PnM's MIT license.
 - PnM application icon files under `src-tauri/icons/` are not the Tauri project logo.
   Their authorship and the origin of the letter-form used in them are **not yet
   confirmed by the project owner**; see <https://github.com/everisteNoir/PnM/blob/main/docs/COPYRIGHT_AUDIT.md>.

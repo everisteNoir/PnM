@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>P&amp;M</title>
+  <rect width="64" height="64" rx="14" fill="#05070c"/>
+  <g fill="none" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#fff" d="M7.5 46V18H13a7.5 7.5 0 0 1 0 15H7.5"/>
+    <path stroke="#74d2ff" stroke-width="3.8" d="M37.5 46 27.4 31.4c-2.6-3.8-.8-8 2.9-8s5 4.7 1.6 7.3l-4 3c-4.7 3.6-3.6 12.3 2.2 12.3 4.4 0 7-4.4 7.4-9.5"/>
+    <path stroke="#fff" d="M43.5 46V18L50 31l6.5-13v28"/>
+  </g>
+</svg>

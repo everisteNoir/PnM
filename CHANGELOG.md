@@ -57,6 +57,7 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- The web app has an **icon**, "P&M", in the browser tab.
 - **Move a selection as one.** Drag any object of a selection in the Euclidean plane and the points all of it is built from move together, as one undo step; with grid snap on it goes by the grid. Points that are fixed or on a locked layer stay, and the app says how many.
 - **Type the coordinates of a free point** in Properties: it glides there and everything built on it follows, as one undo step.
 - **Names of points can be hidden and placed.** Drag a name to where it does not get in the way, or hide it from the right-click menu or Properties. SVG, PDF, TikZ and PNG exports draw it there, and `.ggb` files keep it both ways; the names GeoGebra hides now stay hidden on import. Older builds refuse a project that uses this.
