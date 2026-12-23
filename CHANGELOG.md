@@ -4,6 +4,24 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **The 3D view of the Cayley–Klein planes goes on without end.** The surface used to stop at a hard edge; now it, its
+  grid and the lines on it run far out and dissolve. The lines of the grid are evenly spaced along the surface, and the
+  Co-Minkowski plane has a grid of its straight lines and profiles.
+
+### Performance
+
+- **Dragging and orbiting in that view take a fraction of the time**, and keep up with the display with a few dozen
+  objects. The grid is made once for each plane instead of on every move of the pointer, with corners only where it
+  bends; its lines and those of the figure are drawn by the graphics card, and reach the page as numbers, not as text.
+- In every 3D view the scene is read once for each move instead of twice, and the flat drawing behind it, which is out of
+  sight, is no longer drawn.
+
+### Fixed
+
+- Circles, conics and arcs on those surfaces are smooth, and have no gap where the flat chart is infinitely far away.
+
 ## [0.4.0] — 2026-12-23
 
 ### Summary

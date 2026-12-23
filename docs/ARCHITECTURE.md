@@ -90,7 +90,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 
 The live renderer is Canvas 2D, because it is simple, broadly available, and avoids one DOM element per geometry object. Rust remains responsible for construction semantics. TypeScript only maps scene coordinates to pixels and issues draw calls.
 
-Rasterising many large glowing strokes was its measured bottleneck, so those, and the points, are drawn with WebGL 2 on a hidden canvas and copied over (`docs/PERFORMANCE.md`). Both ways go through the same `Pen` in `renderer.ts`; Canvas 2D takes over where WebGL 2 is missing or would run on the processor, and a layer whose context is lost is made again. Anything new that is stroked should use the pen, so that both draw it. Consider WebGPU later if GPU compute or advanced 3D needs justify its platform and fallback complexity. SVG remains the first vector export target.
+Rasterising many large glowing strokes was its measured bottleneck, so those, and the points, are drawn with WebGL 2 on a hidden canvas and copied over (`docs/PERFORMANCE.md`). Both ways go through the same `Pen` in `renderer.ts`; Canvas 2D takes over where WebGL 2 is missing or would run on the processor, and a layer whose context is lost is made again. Anything new that is stroked should use the pen, so that both draw it. The 3D viewer strokes the lines and the grid of a Cayley–Klein quadric on a layer of the same kind; their points cross from the engine as numbers (`space_lines`), not in the JSON of `space_json`. Consider WebGPU later if GPU compute or advanced 3D needs justify its platform and fallback complexity. SVG remains the first vector export target.
 
 ## Desktop strategy
 

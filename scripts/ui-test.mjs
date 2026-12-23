@@ -1379,6 +1379,44 @@ const TESTS = [
     await page.click(640, 300);
     await page.untilDraft((list) => kinds(list) === 'point', 'a point on the quadric');
   }],
+  ['lets the quadric of a plane run on and dissolve, in 3D', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Galilean"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'the Galilean plane');
+    await page.key('Escape');
+    await page.press('button.mode-toggle');
+    await page.until(`document.body.innerText.includes('The quadric of the plane')`, 'the quadric');
+    // How strongly the grid is drawn, on average over what is drawn at all, by the distance from the middle.
+    const ink = `(() => {
+      const canvas = document.querySelector('canvas.space3d'), { width, height } = canvas;
+      const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+      const sums = [0, 0, 0, 0], counts = [0, 0, 0, 0];
+      for (let y = 0; y < height; y += 2) for (let x = 0; x < width; x += 2) {
+        const alpha = data[(y * width + x) * 4 + 3];
+        const band = Math.floor(Math.abs(x - width / 2) / (width / 8));
+        if (alpha > 1 && band < 4) { sums[band] += alpha; counts[band]++; }
+      }
+      return sums.map((s, i) => [counts[i], counts[i] ? s / counts[i] : 0]);
+    })()`;
+    await page.until(`${ink}[3][0] > 200`, 'the grid to reach the sides of the window');
+    const bands = await page.evaluate(ink);
+    expect(bands[3][1] < bands[1][1] * .8, `the grid does not dissolve outward: ${JSON.stringify(bands)}`);
+    // The flat canvas rests while it is out of sight; what is built meanwhile is on it when it comes back.
+    const flat = `(() => {
+      const canvas = document.querySelector('canvas.geometry-canvas'), { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      let bright = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 200) bright++;
+      return bright;
+    })()`;
+    await page.until(`getComputedStyle(document.querySelector('canvas.geometry-canvas')).transform === 'matrix(0.95, 0, 0, 0.95, 0, 0)'`, 'the flat canvas to be out of sight');
+    const before = await page.evaluate(flat);
+    await page.key('p');
+    await page.click(640, 400);
+    await page.untilDraft((l) => l.length === 1, 'a point on the quadric');
+    await page.press('button.mode-toggle');
+    await page.until(`${flat} > ${before} + 20`, 'the point on the flat canvas');
+  }],
   ['opens the examples of other geometries', async (page) => {
     const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Circles of a normed plane', 'normed', 8]];
     for (const [title, family, count] of open) {

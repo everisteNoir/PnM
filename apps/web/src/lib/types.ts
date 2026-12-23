@@ -323,6 +323,10 @@ export interface PnmEngine {
   surface_to_plane(ray: Float64Array, near: Float64Array): Float64Array;
   /** The heights `[from, to]` between which the surface shown fades out; empty when all of it is there. */
   surface_fade(): Float64Array;
+  /** The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane dissolves; empty elsewhere. */
+  surface_reach(): Float64Array;
+  /** The grid on that quadric as x, y, z triples, NaN between two lines; it changes only with the signature. */
+  surface_grid(): Float64Array;
   /** How many points the surface shown does not reach. */
   surface_hidden_points(): number;
   /** The boundary of the model shown where it is not the unit circle (empty when there is none to draw). */
@@ -367,6 +371,9 @@ export interface PnmEngine {
   set_parameter(name: string, value: number, min: number, max: number): void;
   remove_parameter(name: string): void;
   space_json(): string;
+  /** The points of the polylines that the last `space_json` left empty (on the quadric of a Cayley–Klein plane), one polyline
+   *  after another: for each run the number of its points and their x, y, z, and a 0 after its last run. */
+  space_lines(): Float64Array;
   /** Whether `space_json` also gives the skin of the surface shown, to shade it (the Manim stage). */
   set_skin(on: boolean): void;
   space_item_count(): number;

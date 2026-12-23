@@ -157,6 +157,8 @@
   /** Re-reads the objects from the engine. `animate` false shows a freshly opened document at once. */
   type SolidInfo = { id: number; kind: { type: string; data?: unknown }; hidden?: boolean };
   let solidsCache: SolidInfo[] | null = null;
+  /** The Cayley–Klein plane whose grid the viewer has. */
+  let netOf = '';
   /**
    * `moving` is for a point being dragged: what each object is made of cannot change then, so the definitions are
    * not read and parsed again on every pointer move (only the geometry is).
@@ -165,6 +167,18 @@
     if (!engine || !viewer) return;
     engine.set_skin(isManim());
     const data = JSON.parse(engine.space_json()) as SpaceData;
+    const lines = engine.space_lines();
+    if (lines.length) {
+      let i = 0;
+      for (const { kind } of data.items) {
+        if (kind.type !== 'polyline') continue;
+        for (let n = lines[i++]; n > 0; n = lines[i++]) {
+          const run: { x: number; y: number; z: number }[] = [];
+          for (; n > 0; n--, i += 3) run.push({ x: lines[i], y: lines[i + 1], z: lines[i + 2] });
+          kind.data.runs.push(run);
+        }
+      }
+    }
     const reuse = moving && solidsCache !== null;
     const solids = reuse ? solidsCache! : (JSON.parse(engine.solids_json()) as SolidInfo[]);
     solidsCache = solids;
@@ -202,8 +216,11 @@
     }
     data.items.push(...plane);
     count = data.items.length;
+    // The grid of a quadric depends on the plane alone, so it is not made again while a point is dragged.
+    const signature = String(engine.signature());
+    if (signature !== netOf) { netOf = signature; viewer.setNet(engine.surface_grid(), engine.surface_reach()); }
     const fade = engine.surface_fade();
-    viewer.horizon = fade.length === 2 ? { from: fade[0], to: fade[1] } : null;
+    viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });
     viewer.setData(data, animate && !first);
     viewer.setSelected(selected);
     first = false;
@@ -218,12 +235,11 @@
   /** The scene size the view would settle on for what the engine shows now, on the surface named. */
   export function fitFor(name: string): number {
     if (!viewer) return 3;
-    viewer.held = null;
-    viewer.minExtent = roomFor(name);
+    viewer.set({ held: null, minExtent: roomFor(name) });
     sync(false);
     return viewer.fitted;
   }
-  export function holdFit(size: number | null): void { if (viewer) viewer.held = size; }
+  export function holdFit(size: number | null): void { viewer?.set({ held: size }); }
 
   export function reloaded(): void { first = true; selected = null; mark([]); picked = []; sync(false); }
 
@@ -648,9 +664,12 @@
 
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
-  $: if (viewer && visible) { sync(false); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } viewer.kick(); }
-  $: if (viewer) { viewer.minExtent = surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3; viewer.globe = globe; viewer.surface = !!surface; viewer.nearOnly = !surface; }
-  $: if (viewer) { viewer.mesh = mesh; viewer.kick(); }
+  $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3, globe, surface: !!surface, nearOnly: !surface });
+  $: if (viewer && visible) { follow(globe, ball, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } }
+  $: { viewer?.set({ mesh }); viewer?.kick(); }
+  /** Reads the scene again when what it is told from outside changes (the arguments are only there to be watched).
+   *  The viewer is never assigned to: that would count as a change of it, and read every scene twice. */
+  function follow(..._watched: unknown[]): void { sync(wasVisible); }
   $: viewer?.setVisible(visible);
   $: viewer?.setPerspective(perspective);
   $: viewer?.setShowHidden(showHidden);

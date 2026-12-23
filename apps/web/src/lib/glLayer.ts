@@ -25,7 +25,7 @@ export interface Dot {
 /** How far, in CSS pixels, a chord may stray from its arc. */
 const FLATNESS = 0.05;
 
-const PIECE_FLOATS = 5;
+const PIECE_FLOATS = 6;
 const ARC_FLOATS = 8;
 /** Past this radius, in device pixels, single precision is too coarse for the exact way, and an arc is cut into pieces. */
 const ARC_LIMIT = 20000;
@@ -52,11 +52,11 @@ const NEAREST_DASH = `float nearestDash(float along, float l, float before, vec4
   return gap;
 }`;
 const PIECE_VERTEX = `#version 300 es
-in vec2 corner; in vec4 piece; in float run;
+in vec2 corner; in vec4 piece; in vec2 run;
 uniform vec2 size; uniform float reach;
-out vec2 at; flat out vec4 ends; flat out float before;
+out vec2 at; flat out vec4 ends; flat out float before; flat out float strong;
 void main() {
-  before = run;
+  before = run.x; strong = run.y;
   vec2 d = piece.zw - piece.xy;
   float l = length(d);
   vec2 u = l > 1e-6 ? d / l : vec2(1.0, 0.0);
@@ -66,7 +66,7 @@ void main() {
 }`;
 const PIECE_FRAGMENT = `#version 300 es
 precision highp float;
-in vec2 at; flat in vec4 ends; flat in float before;
+in vec2 at; flat in vec4 ends; flat in float before; flat in float strong;
 uniform vec2 radii; uniform vec4 dash;
 out vec4 cover;
 ${NEAREST_DASH}
@@ -77,7 +77,7 @@ void main() {
     float l = max(length(d), 1e-6);
     away = length(vec2(nearestDash(dot(q, d) / l, l, before, dash, period), (q.x * d.y - q.y * d.x) / l));
   } else away = length(q - d * clamp(dot(q, d) / max(dot(d, d), 1e-12), 0.0, 1.0));
-  cover = vec4(clamp(radii + .5 - away, 0.0, 1.0), 0.0, 1.0);
+  cover = vec4(clamp(radii + .5 - away, 0.0, 1.0) * strong, 0.0, 1.0);
 }`;
 /** An arc is a band of quads along its circle; how near a pixel is to the circle is worked out exactly. */
 const ARC_STEPS = 48;
@@ -211,6 +211,9 @@ export class CurveLayer implements PathSink {
   private arcRuns: number[] = [];
   /** The length of the path up to the pen, for dashes, and the box round its pieces. */
   private run = 0;
+  /** How strong the straight pieces traced next are, from 0 to 1, within one stroke: a line can fade along its way
+   *  without a seam, since where two pieces meet the stronger one counts. */
+  strength = 1;
   private box = [Infinity, Infinity, -Infinity, -Infinity];
   private x = 0; private y = 0; private startX = 0; private startY = 0; private open = false;
   private width = 1; private height = 1; private dpr = 1; private margin = 0;
@@ -285,7 +288,7 @@ export class CurveLayer implements PathSink {
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, PIECE_FLOATS * 4, 0);
     gl.vertexAttribDivisor(1, 1);
     gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, PIECE_FLOATS * 4, 16);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, PIECE_FLOATS * 4, 16);
     gl.vertexAttribDivisor(2, 1);
     gl.canvas.addEventListener('webglcontextlost', lost, { once: true });
     return new CurveLayer(gl, piece, lay, dot, arc, lone, pieceArray, layArray, dotArray, arcArray, loneArray, buffer, dotBuffer, arcBuffer, loneBuffer, texture, target);
@@ -326,6 +329,7 @@ export class CurveLayer implements PathSink {
 
   beginPath(): void {
     this.used = this.run = this.arcCount = 0;
+    this.strength = 1;
     this.arcRuns.length = 0;
     this.open = this.uploaded = false;
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
@@ -412,7 +416,7 @@ export class CurveLayer implements PathSink {
     if (!(right >= -margin && bottom >= -margin && left <= width + margin && top <= height + margin)) return;
     if (this.used + PIECE_FLOATS > this.pieces.length) { const more = new Float32Array(this.pieces.length * 2); more.set(this.pieces); this.pieces = more; }
     const k = this.dpr, p = this.pieces, box = this.box;
-    p[this.used++] = x0 * k; p[this.used++] = y0 * k; p[this.used++] = x1 * k; p[this.used++] = y1 * k; p[this.used++] = run * k;
+    p[this.used++] = x0 * k; p[this.used++] = y0 * k; p[this.used++] = x1 * k; p[this.used++] = y1 * k; p[this.used++] = run * k; p[this.used++] = this.strength;
     if (left < box[0]) box[0] = left;
     if (top < box[1]) box[1] = top;
     if (right > box[2]) box[2] = right;
@@ -487,6 +491,7 @@ export class CurveLayer implements PathSink {
   /** Puts a stroke of a single piece or arc with those that are drawn together. */
   private queue(style: CurveStroke, alpha: number, dash: readonly number[] | null): void {
     this.drawDots();
+    if (this.arcCount === 0) alpha *= this.pieces[5];
     if ((this.loneCount + 1) * LONE_FLOATS > this.lone.length) { const more = new Float32Array(this.lone.length * 2); more.set(this.lone); this.lone = more; }
     const out = this.lone, k = this.dpr, c = channels(style.rgb), arc = this.arcCount === 1;
     let o = this.loneCount++ * LONE_FLOATS;

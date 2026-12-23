@@ -20,6 +20,8 @@ pub struct PnmEngine {
     surface: Option<pnm_core::Lift>,
     /// Whether the 3D view wants the skin of its surfaces, to shade them (the Manim stage).
     skin: bool,
+    /// The lines left out of the last [`Self::space_json`], for [`Self::space_lines`].
+    lines: Vec<f64>,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
@@ -40,6 +42,7 @@ impl PnmEngine {
             show_stored: false,
             surface: None,
             skin: false,
+            lines: Vec::new(),
             export_time: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
@@ -1098,8 +1101,9 @@ impl PnmEngine {
     }
 
     /// The 3D items of the document as JSON: imported static geometry plus the live objects
-    /// (those carry an `id`).
-    pub fn space_json(&self) -> Result<String, JsValue> {
+    /// (those carry an `id`). On the quadric of a Cayley–Klein plane its polylines are empty, and
+    /// [`Self::space_lines`] gives their points.
+    pub fn space_json(&mut self) -> Result<String, JsValue> {
         if let Some(lift) = self.lift() {
             // The plane on a surface, with the space fading while the ball comes or goes.
             let mut space = pnm_core::space::Space {
@@ -1118,9 +1122,20 @@ impl PnmEngine {
         }
         if self.construction.is_ck() {
             // A Cayley–Klein plane on its quadric, each point of it a pair of opposite points.
-            let space = pnm_core::space::Space {
+            let mut space = pnm_core::space::Space {
                 items: self.construction.ck_surface_items(),
             };
+            // Thousands of points on every move of the pointer: as text they cost more than everything else.
+            self.lines.clear();
+            for item in &mut space.items {
+                if let pnm_core::space::ItemKind::Polyline { runs } = &mut item.kind {
+                    for run in runs.drain(..) {
+                        self.lines.push(run.len() as f64);
+                        self.lines.extend(run.iter().flat_map(|p| [p.x, p.y, p.z]));
+                    }
+                    self.lines.push(0.0);
+                }
+            }
             return serde_json::to_string(&space).map_err(js_error);
         }
         let mut space = self.construction.space.clone();
@@ -1144,6 +1159,12 @@ impl PnmEngine {
             space.items.extend(self.construction.projective_items());
         }
         serde_json::to_string(&space).map_err(js_error)
+    }
+
+    /// The polylines left out of the last [`Self::space_json`], one after another: for each run the number of its
+    /// points and their `x, y, z`, and a 0 after the last run of each.
+    pub fn space_lines(&mut self) -> Vec<f64> {
+        std::mem::take(&mut self.lines)
     }
 
     /// Whether `space_json` also gives the skin of the surface shown (polygons labelled `skin`), for a view
@@ -1220,6 +1241,25 @@ impl PnmEngine {
         self.lift()
             .and_then(pnm_core::Lift::fade)
             .map_or_else(Vec::new, |(from, to)| vec![from, to])
+    }
+
+    /// The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane dissolves;
+    /// empty elsewhere.
+    pub fn surface_reach(&self) -> Vec<f64> {
+        self.construction
+            .ck_surface_fade()
+            .map_or_else(Vec::new, |(from, to)| vec![from, to])
+    }
+
+    /// The grid on the quadric of a Cayley–Klein plane as `x, y, z` triples, NaN between two lines. It changes
+    /// only with the signature.
+    pub fn surface_grid(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        for run in self.construction.ck_surface_grid() {
+            out.extend(run.iter().flat_map(|p| [p.x, p.y, p.z]));
+            out.extend([f64::NAN; 3]);
+        }
+        out
     }
 
     /// How many points the surface shown does not reach.
