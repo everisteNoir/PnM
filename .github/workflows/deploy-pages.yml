@@ -1,8 +1,11 @@
 name: Deploy PnM Web to GitHub Pages
 
+# Runs once CI has passed on main, never beside it, so a build that fails its checks is not published.
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
     branches: [main]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -11,16 +14,21 @@ permissions:
   id-token: write
 
 concurrency:
-  group: github-pages
+  # A run that will be skipped (CI failed) gets a group of its own, so it cannot cancel a deployment under way.
+  group: github-pages${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && format('-skipped-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   build:
     name: Build web application
+    # `event == 'push'`: a pull request from a fork's own `main` branch also matches the branch filter above.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source
+      - name: Check out the commit CI passed on
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Install Rust and WebAssembly target
         uses: dtolnay/rust-toolchain@stable

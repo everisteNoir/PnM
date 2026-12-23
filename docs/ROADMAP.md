@@ -130,6 +130,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Ellipse, hyperbola and parabola as hyperbolic loci; constraints (fix, distance, perpendicular, equal length, on a locus); first 3D objects in the Poincaré ball (point, midpoint, segment, line, ray, plane, polygon, sphere) (2026-12-16).
 - [x] Hyperbolic conics meet lines, circles, cycles and each other, carry points and have a tangent at a point (2026-12-19).
 - [x] Hyperbolic space (3D): lines meet planes and spheres, planes meet in lines, points are held on lines, planes and spheres, reflections, rotations and translations, and measurements (2026-12-19).
+- Hyperbolic space has had no way in from the app since 2026-12-20: the 3D view shows the plane on a surface only. The engine (`hsolid.rs`) and its tests are kept. An older document with objects in the ball still opens and keeps them when saved (checked 2026-12-23), but they are not drawn, and the app does not say so.
 - [ ] Still open: envelope, function graphs, conics by five points; in 3D: circles, arcs, perpendiculars and parallels, tangents and solids.
 - [x] Segment of given length in the hyperbolic, spherical and elliptic planes (2026-12-18). Dilation has no meaning there.
 - [x] SVG, PDF, TikZ and PNG export of hyperbolic, spherical and projective documents (2026-12-16).

@@ -6,6 +6,8 @@ All notable changes to PnM are documented here.
 
 ### Testing
 
+- CI also runs the tests of the `.ggb` importer and lints it and the WebAssembly bridge. The web app is published only after CI has passed on `main`; before, it was published beside CI, even when a check failed.
+
 - `--bench` also times the WebAssembly boundary (the snapshot as JS objects and as JSON, the geometry arrays) and the raster cost of its scene, whole and by kind of object. Results, a Canvas 2D experiment and a WebGL 2 comparison are in `docs/PERFORMANCE.md`.
 
 - `node scripts/ui-test.mjs --bench-open 10000` times opening the app with a draft of that many objects and reads the JS heap after it. A new interaction test opens a 1,500-object draft and fails when the hidden canvas is drawn behind the landing page or when every row of the Objects list is on the page at once.

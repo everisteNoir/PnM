@@ -119,7 +119,7 @@ The static production bundle is written to `apps/web/dist`.
 
 ### Deploy automatically
 
-Enable **Settings → Pages → Build and deployment → Source → GitHub Actions** once. After that, every push to `main` builds the Rust/WebAssembly engine and Svelte frontend, then publishes the web app. See [DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Enable **Settings → Pages → Build and deployment → Source → GitHub Actions** once. After that, every push to `main` that passes CI builds the Rust/WebAssembly engine and Svelte frontend, then publishes the web app. See [DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### Optional desktop app
 
