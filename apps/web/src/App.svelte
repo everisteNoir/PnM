@@ -8,15 +8,17 @@
   import CommandPalette, { type Command } from './CommandPalette.svelte';
   import { readDraft, writeDraft } from './lib/draftStore';
   import { startRecording, type Recording } from './lib/record';
-  import { groupObjects, parentMap, isFunctionObject, GROUP_MODES, type GroupMode } from './lib/objectGroups';
+  import { isFunctionObject } from './lib/objectGroups';
+  import { isTransform, layerBit, objectTitle } from './lib/objects';
   import { onMount, tick } from 'svelte';
   import Space3D from './Space3D.svelte';
+  import Inspector from './Inspector.svelte';
   import KnowledgeGuide from './KnowledgeGuide.svelte';
   import MathText from './lib/MathText.svelte';
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { MENU, NORMED, DOMAINS, gaugeName, isChart, CK_CELLS, CK_ROWS, cellOf, type CkCell, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, movesPoints, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { MENU, NORMED, DOMAINS, gaugeName, isChart, CK_CELLS, CK_ROWS, cellOf, type CkCell, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
@@ -31,7 +33,7 @@
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
   import { readGeogebraXml, writeGgb } from './lib/ggb';
   import { pngFromSvg } from './lib/png';
-  import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type ObjectStyle, type DashKind, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
+  import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 2, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
@@ -308,25 +310,6 @@
   let status = 'Loading geometry engine…';
   let filename = 'untitled.pnm.json';
   let engineError = '';
-  let selectedObject: GeometryObject | null = null;
-  $: selectedObject = snapshot.objects.find((object) => object.id === selectedId) ?? null;
-  // Dependency relations of the selected object, recomputed whenever the construction changes.
-  let selectedParents: number[] = [];
-  let selectedChildren: number[] = [];
-  let selectedDescendantCount = 0;
-  $: {
-    snapshot;
-    if (engine && selectedObject) {
-      selectedParents = Array.from(engine.parents_of(selectedObject.id));
-      selectedChildren = Array.from(engine.children_of(selectedObject.id));
-      selectedDescendantCount = engine.descendants_of(selectedObject.id).length;
-    } else {
-      selectedParents = [];
-      selectedChildren = [];
-      selectedDescendantCount = 0;
-    }
-  }
-
   onMount(() => {
     let observer: ResizeObserver | undefined;
     let active = true;
@@ -2478,28 +2461,9 @@
     }
   }
 
-  const DASH_LABELS: [DashKind, string][] = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['dash_dot', 'Dash-dot']];
-  const SWATCHES = ['#ffffff', '#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dd4e0', '#74a7ff', '#c792ff', '#ff8ad8'];
-  $: styleTargets = marqueeIds.length ? marqueeIds : selectedId !== null ? [selectedId] : [];
-  $: currentStyle = (snapshot.objects.find((object) => object.id === styleTargets[0])?.style ?? {}) as ObjectStyle;
-
-  /** Applies a partial style to the selection (one undo step per object). */
-  function applyStyle(patch: Partial<ObjectStyle> | null): void {
-    if (!engine || !styleTargets.length) return;
-    try {
-      const next = patch === null ? null : { ...currentStyle, ...patch };
-      engine.set_style(styleTargets, next ? JSON.stringify(next) : 'null');
-      refresh();
-    } catch (error) {
-      status = error instanceof Error ? error.message : String(error);
-    }
-  }
-
   /** Transformed points travel from their source to their image: a turn, a stretch, a flip or a slide. */
   const MORPH_MS = 1100;
   let morphs = new Map<number, number>();
-
-  const isTransform = (object: GeometryObject | undefined) => !!object && ['reflect', 'rotate', 'boost', 'dilate', 'translate', 'projective_image', 'inversion', 'perspectivity', 'involution'].includes(object.kind.type);
 
   function startMorph(id: number | null): void {
     if (id === null) return;
@@ -3651,59 +3615,15 @@
     showInspector = !showInspector;
   }
 
-  // --- Objects list: grouping modes and the function list ---
-  function savedGroupMode(): GroupMode {
-    try {
-      const saved = window.localStorage.getItem('pnm-object-group');
-      return GROUP_MODES.some((m) => m.id === saved) ? (saved as GroupMode) : 'type';
-    } catch { return 'type'; }
-  }
-  let groupMode: GroupMode = savedGroupMode();
-  let collapsedGroups = new Set<string>();
+  // --- The function list ---
   let functionDockHeight = 0;
   let paramsHeight = 0;
-  function setGroupMode(mode: GroupMode): void {
-    groupMode = mode;
-    try { window.localStorage.setItem('pnm-object-group', mode); } catch { /* Storage may be unavailable. */ }
-  }
-  function toggleGroup(key: string): void {
-    const next = new Set(collapsedGroups);
-    if (next.has(key)) next.delete(key); else next.add(key);
-    collapsedGroups = next;
-  }
-  function parentsFor(_snapshot: unknown, mode: GroupMode): Map<number, number[]> {
-    return mode === 'dependency' && engine ? parentMap(engine.dependency_pairs()) : new Map<number, number[]>();
-  }
   function formulaOf(object: GeometryObject): string {
     if (object.kind.type === 'function') return `y = ${object.kind.data.expression}`;
     return object.kind.type === 'implicit' ? object.kind.data.expression : '';
   }
   $: pinnedPoints = fixedPoints(snapshot.constraints);
   $: globeTones = new Map(snapshot.objects.flatMap((o) => { const color = toneOf(o, pinnedPoints); return color ? [[o.id, color] as const] : []; }));
-  $: objectParents = parentsFor(snapshot, groupMode);
-  /** The Objects tab's search box: matches a row's name, description, kind and number. */
-  let objectFilter = '';
-  $: needle = objectFilter.trim().toLowerCase();
-  $: shownObjects = needle ? snapshot.objects.filter((o) => `${objectTitle(o)} ${objectDetails(o)} ${o.kind.type.replaceAll('_', ' ')} #${o.id}`.toLowerCase().includes(needle)) : snapshot.objects;
-  /** The rows of the list. They wait while the panel is closed: every change would measure each row for a move nobody sees. */
-  let objectGroups: ReturnType<typeof groupObjects> = [];
-  $: if (showInspector) objectGroups = groupObjects(shownObjects, groupMode, objectParents);
-  /** A long group puts its rows on the page a step at a time, as the list is scrolled to its end: ten thousand rows,
-   *  each gliding in, held up the opening of a large drawing for seconds. */
-  const ROW_STEP = 200;
-  let rowLimits: Record<string, number> = {};
-  function moreRows(key: string): void { rowLimits = { ...rowLimits, [key]: (rowLimits[key] ?? ROW_STEP) + ROW_STEP }; }
-  /** Calls `more` when the element comes near the visible part of the inspector. It is watched afresh after every
-   *  step, so a marker still in sight brings the next one. */
-  function whenSeen(node: HTMLElement, options: { shown: number; more: () => void }) {
-    let more = options.more;
-    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) more(); }, { root: node.closest('.inspector'), rootMargin: '300px' });
-    observer.observe(node);
-    return {
-      update(next: { shown: number; more: () => void }) { more = next.more; observer.unobserve(node); observer.observe(node); },
-      destroy() { observer.disconnect(); },
-    };
-  }
   $: functionObjects = snapshot.objects.filter(isFunctionObject);
   // --- Duplicate, the context menu, layers and the command palette ---
   let contextMenu: { x: number; y: number; title: string; items: MenuItem[] } | null = null;
@@ -3711,7 +3631,6 @@
 
   $: hiddenLayers = snapshot.hidden_layers ?? 0;
   $: lockedLayers = snapshot.locked_layers ?? 0;
-  const layerBit = (mask: number, layer: number | undefined) => (mask & (1 << (layer ?? 0))) !== 0;
 
   const selection = (): number[] => (selectedId !== null ? [selectedId] : marqueeIds);
 
@@ -3900,166 +3819,6 @@
       refresh();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
-    }
-  }
-
-  function objectTitle(object: GeometryObject): string {
-    if (object.label) return object.label;
-    switch (object.kind.type) {
-      case 'point': return `Point P${object.id}`;
-      case 'midpoint': return `Midpoint P${object.id}`;
-      case 'center': return `Centre P${object.id}`;
-      case 'antipode': return `Antipode P${object.id}`;
-      case 'pole': return `Pole P${object.id}`;
-      case 'polar': return `Polar ${object.id}`;
-      case 'conic_polar': return `Polar ${object.id}`;
-      case 'conic_pole': return `Pole P${object.id}`;
-      case 'perspectivity': case 'involution': return `Image P${object.id}`;
-      case 'inversion': return `Inverse point P${object.id}`;
-      case 'triangle_centre': return `${object.kind.data.centre[0].toUpperCase()}${object.kind.data.centre.slice(1)} P${object.id}`;
-      case 'point_at_infinity': return `Point at infinity P${object.id}`;
-      case 'harmonic_conjugate': return `Harmonic conjugate P${object.id}`;
-      case 'projective_image': return `Image P${object.id}`;
-      case 'offset': return `Point P${object.id}`;
-      case 'intersection': return `Intersection P${object.id}`;
-      case 'line': return `Line ${object.id}`;
-      case 'segment': return `Segment ${object.id}`;
-      case 'ray': return `Ray ${object.id}`;
-      case 'perpendicular': return `Perpendicular ${object.id}`;
-      case 'parallel': return `Parallel ${object.id}`;
-      case 'limiting_parallel': return `Limiting parallel ${object.id}`;
-      case 'horocycle': return `Horocycle ${object.id}`;
-      case 'hypercycle': return `Hypercycle ${object.id}`;
-      case 'common_perpendicular': return `Common perpendicular ${object.id}`;
-      case 'perpendicular_bisector': return `Perpendicular bisector ${object.id}`;
-      case 'angle_bisector': return `Angle bisector ${object.id}`;
-      case 'circle_through_three': return `Circle ${object.id}`;
-      case 'polygon': return `Polygon ${object.id}`;
-      case 'circle_radius': return `Circle ${object.id}`;
-      case 'tangent': return `Tangent ${object.id}`;
-      case 'point_on': return `Point P${object.id} on #${object.kind.data.curve}`;
-      case 'arc': return `Arc ${object.id}`;
-      case 'sector': return `Sector ${object.id}`;
-      case 'semicircle': return `Semicircle ${object.id}`;
-      case 'function': return `y = ${object.kind.data.expression}`;
-      case 'implicit': return object.kind.data.expression;
-      case 'ellipse': return `Ellipse ${object.id}`;
-      case 'hyperbola': return `Hyperbola ${object.id}`;
-      case 'parabola': return `Parabola ${object.id}`;
-      case 'tangent_at': return `Tangent ${object.id}`;
-      case 'angle': case 'line_angle': return `Angle ${object.id}`;
-      case 'measure': return `Measurement ${object.id}`;
-      case 'text': return `Text ${object.id}`;
-      case 'parametric': return `Curve ${object.id}`;
-      case 'locus': return `Locus ${object.id}`;
-      case 'envelope': return `Envelope ${object.id}`;
-      case 'conic_five': case 'conic_matrix': return `Conic ${object.id}`;
-      case 'circle_compass': return `Circle ${object.id}`;
-      case 'reflect': return `Reflection P${object.id}`;
-      case 'rotate': return `Rotated point P${object.id}`;
-      case 'boost': return `Boosted point P${object.id}`;
-      case 'null_line': return `Light line ${object.id}`;
-      case 'translate': return `Translated point P${object.id}`;
-      case 'dilate': return `Dilated point P${object.id}`;
-      default: return `Circle ${object.id}`;
-    }
-  }
-
-  function objectSymbol(object: GeometryObject): string {
-    switch (object.kind.type) {
-      case 'point': return '•';
-      case 'midpoint': return '◦';
-      case 'center': return '◦';
-      case 'antipode': return '⊗';
-      case 'pole': return '⊙';
-      case 'polar': return '／';
-      case 'conic_polar': return '／';
-      case 'conic_pole': return '⊙';
-      case 'inversion': case 'triangle_centre': case 'perspectivity': case 'involution': return '◦';
-      case 'point_at_infinity': return '∞';
-      case 'harmonic_conjugate': return '◦';
-      case 'projective_image': return '◦';
-      case 'offset': return '◦';
-      case 'intersection': return '×';
-      case 'line': return '／';
-      case 'segment': return '⎯';
-      case 'ray': return '↗';
-      case 'perpendicular': return '⊥';
-      case 'parallel': return '∥';
-      case 'limiting_parallel': return '∥';
-      case 'horocycle': case 'hypercycle': return '○';
-      case 'common_perpendicular': return '⊥';
-      case 'perpendicular_bisector': return '⊥';
-      case 'angle_bisector': return '∠';
-      case 'polygon': return '▱';
-      case 'reflect': case 'rotate': case 'boost': case 'translate': case 'dilate': return '◦';
-      default: return '◯';
-    }
-  }
-
-  function objectDetails(object: GeometryObject): string {
-    switch (object.kind.type) {
-      case 'point': {
-        // In another model of the plane a point is where that model shows it.
-        const at = movesPoints(model) || bendable ? positions.get(object.id) : object.kind.data.position;
-        return at ? `x ${at.x.toFixed(3)} · y ${at.y.toFixed(3)}` : 'On the far hemisphere';
-      }
-      case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
-      case 'center': return `Centre of #${object.kind.data.of}`;
-      case 'antipode': return `Opposite P${object.kind.data.of}`;
-      case 'pole': return `Pole of #${object.kind.data.of}`;
-      case 'polar': return `Polar of P${object.kind.data.of}`;
-      case 'conic_polar': return `Polar of P${object.kind.data.point} for #${object.kind.data.conic}`;
-      case 'conic_pole': return `Pole of #${object.kind.data.line} for #${object.kind.data.conic}`;
-      case 'inversion': return `P${object.kind.data.point} inverted in #${object.kind.data.circle}`;
-      case 'perspectivity': return `P${object.kind.data.point} from P${object.kind.data.center} onto #${object.kind.data.line}`;
-      case 'involution': return `P${object.kind.data.point}, centre P${object.kind.data.center}, axis #${object.kind.data.axis}`;
-      case 'triangle_centre': return `Of the triangle P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c}`;
-      case 'point_at_infinity': return `Direction of #${object.kind.data.of}`;
-      case 'harmonic_conjugate': return `Conjugate of P${object.kind.data.c} for P${object.kind.data.a}, P${object.kind.data.b}`;
-      case 'projective_image': return `Image of P${object.kind.data.point} under P${object.kind.data.from.join(' P')} → P${object.kind.data.to.join(' P')}`;
-      case 'offset': return `${object.kind.data.length} from P${object.kind.data.from} at ${+object.kind.data.degrees.toFixed(2)}°`;
-      case 'intersection': return `Intersection of #${object.kind.data.first} and #${object.kind.data.second}`;
-      case 'line': return `Through P${object.kind.data.start} and P${object.kind.data.end}`;
-      case 'segment': return `From P${object.kind.data.start} to P${object.kind.data.end}`;
-      case 'ray': return `From P${object.kind.data.start} through P${object.kind.data.through}`;
-      case 'perpendicular': return `Through P${object.kind.data.through}, perpendicular to #${object.kind.data.reference}`;
-      case 'parallel': return `Through P${object.kind.data.through}, parallel to #${object.kind.data.reference}`;
-      case 'limiting_parallel': return `Through P${object.kind.data.through}, limiting parallel to #${object.kind.data.reference}`;
-      case 'horocycle': return `About P${object.kind.data.center}, through P${object.kind.data.through}`;
-      case 'hypercycle': return `Of #${object.kind.data.line}, through P${object.kind.data.through}`;
-      case 'common_perpendicular': return `Perpendicular to #${object.kind.data.first} and #${object.kind.data.second}`;
-      case 'perpendicular_bisector': return `Bisects P${object.kind.data.a}–P${object.kind.data.b}`;
-      case 'angle_bisector': return `Angle P${object.kind.data.a} P${object.kind.data.vertex} P${object.kind.data.b}`;
-      case 'circle_through_three': return `Through P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c}`;
-      case 'circle_radius': return `Centre P${object.kind.data.center} · radius ${object.kind.data.radius}`;
-      case 'point_on': return `On #${object.kind.data.curve}`;
-      case 'arc': case 'sector': return `Centre P${object.kind.data.center} from P${object.kind.data.start} to P${object.kind.data.end}`;
-      case 'semicircle': return `Diameter P${object.kind.data.a}–P${object.kind.data.b}`;
-      case 'function': return `f(x) = ${object.kind.data.expression}`;
-      case 'implicit': return `Curve ${object.kind.data.expression}`;
-      case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
-      case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
-      case 'tangent_at': return `At P${object.kind.data.point}`;
-      case 'line_angle': return `#${object.kind.data.first}, #${object.kind.data.second}`;
-      case 'angle': return `P${object.kind.data.a}, P${object.kind.data.vertex}, P${object.kind.data.b}`;
-      case 'text': return object.kind.data.content.replaceAll('\n', ' ').slice(0, 48);
-      case 'parametric': return `(${object.kind.data.x}, ${object.kind.data.y}) for ${object.kind.data.parameter} from ${object.kind.data.from.toFixed(2)} to ${object.kind.data.to.toFixed(2)}`;
-      case 'measure': return `${object.kind.data.quantity} of ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
-      case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
-      case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
-      case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;
-      case 'conic_matrix': return 'Given by its equation';
-      case 'circle_compass': return `Centre P${object.kind.data.center} · radius |P${object.kind.data.a}P${object.kind.data.b}|`;
-      case 'tangent': return `From P${object.kind.data.point} to circle #${object.kind.data.circle}`;
-      case 'polygon': return `Vertices ${object.kind.data.vertices.map((id) => `P${id}`).join(' ')}`;
-      case 'reflect': return `P${object.kind.data.point} mirrored in #${object.kind.data.mirror}`;
-      case 'rotate': return `P${object.kind.data.point} turned ${object.kind.data.degrees}° about P${object.kind.data.center}`;
-      case 'boost': return `P${object.kind.data.point} boosted by ${object.kind.data.rapidity} about P${object.kind.data.center}`;
-      case 'null_line': return `Light through P${object.kind.data.through}, ${object.kind.data.index ? 'to the left' : 'to the right'}`;
-      case 'translate': return `P${object.kind.data.point} moved by P${object.kind.data.from}→P${object.kind.data.to}`;
-      case 'dilate': return `P${object.kind.data.point} scaled ×${object.kind.data.factor} from P${object.kind.data.center}`;
-      default: return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;
     }
   }
 </script>
@@ -4630,166 +4389,6 @@
     </aside>
   {/if}
 
-  <aside class:inspector-open={showInspector} class="inspector glass" aria-hidden={!showInspector}>
-    {#if tool !== 'function'}
-    <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
-      <div class="panel-heading"><strong>Objects</strong><span class="count-pill">{needle ? `${shownObjects.length} / ` : ''}{snapshot.objects.length}</span></div>
-      {#if snapshot.objects.length > 8 || objectFilter}
-        <input type="search" class="object-search" placeholder="Search objects" bind:value={objectFilter} onkeydown={(e) => { if (e.key === 'Escape') objectFilter = ''; }} aria-label="Search objects" transition:glide={{ y: -4, duration: 160 }} />
-      {/if}
-      <div class="group-switch" role="tablist" aria-label="Group objects by">
-        {#each GROUP_MODES as mode (mode.id)}
-          <button role="tab" class:on={groupMode === mode.id} aria-selected={groupMode === mode.id} data-tip={mode.hint} onclick={() => setGroupMode(mode.id)}>{mode.label}</button>
-        {/each}
-      </div>
-      <div class="object-list">
-        {#if snapshot.objects.length === 0}
-          <div class="empty-list">Nothing yet — press <kbd>P</kbd> and click the canvas.</div>
-        {:else if shownObjects.length === 0}
-          <div class="empty-list">Nothing matches.</div>
-        {:else}
-          {#each objectGroups as group (group.key)}
-            {@const limit = rowLimits[group.key] ?? ROW_STEP}
-            <div class="object-group">
-              {#if group.title}
-                <button class="group-head" class:closed={!needle && collapsedGroups.has(group.key)} aria-expanded={!!needle || !collapsedGroups.has(group.key)} onclick={() => toggleGroup(group.key)}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-                  <span>{group.title}</span><em>{group.rows.length}</em>
-                </button>
-                {#if groupMode === 'layer'}
-                  {@const layer = Number(group.key.slice('layer-'.length))}
-                  {@const concealed = layerBit(hiddenLayers, layer)}
-                  {@const locked = layerBit(lockedLayers, layer)}
-                  <div class="layer-tools">
-                    <button class="mini-toggle" aria-pressed={concealed} onclick={() => setLayerState(layer, !concealed, locked)}><svg viewBox="0 0 24 24">{@html concealed ? ICONS.eyeOff : ICONS.eye}</svg>{concealed ? 'Hidden' : 'Shown'}</button>
-                    <button class="mini-toggle" aria-pressed={locked} onclick={() => setLayerState(layer, concealed, !locked)}><svg viewBox="0 0 24 24">{@html locked ? ICONS.lock : ICONS.unlock}</svg>{locked ? 'Locked' : 'Unlocked'}</button>
-                  </div>
-                {/if}
-              {/if}
-              <div class="group-body" class:closed={!needle && collapsedGroups.has(group.key)}>
-                <div class="group-inner">
-                  {#each group.rows.slice(0, limit) as row (row.object.id)}
-                    <div class="object-row" class:selected={selectedId === row.object.id} class:dim={row.object.hidden} role="button" tabindex="0" style:padding-left="{9 + row.depth * 14}px" animate:flip={{ duration: 220 }} in:glide={{ y: 4, duration: 180 }} out:glide={{ y: 0, duration: 140 }}
-                      onclick={() => { selectedId = row.object.id; redraw(); }} oncontextmenu={(e) => { e.preventDefault(); selectedId = row.object.id; marqueeIds = []; redraw(); openObjectMenu([row.object.id], e.clientX, e.clientY); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedId = row.object.id; redraw(); } }}>
-                      <span class="object-dot" style:color={row.object.style?.color ?? toneOf(row.object, pinnedPoints)}>{objectSymbol(row.object)}</span>
-                      <span class="object-text"><span class="object-label">{objectTitle(row.object)}</span><small>{objectDetails(row.object)}</small></span>
-                      <button class="row-action" aria-label={row.object.hidden ? 'Show object' : 'Hide object'} aria-pressed={!row.object.hidden} data-tip={row.object.hidden ? 'Show' : 'Hide'} onclick={(e) => { e.stopPropagation(); setVisible([row.object.id], !!row.object.hidden); }}><svg viewBox="0 0 24 24">{@html row.object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
-                      <button class="row-action danger" aria-label="Delete object" data-tip="Delete" onclick={(e) => { e.stopPropagation(); deleteById(row.object.id); }}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
-                    </div>
-                  {/each}
-                  {#if group.rows.length > limit}
-                    <div class="more-rows" out:glide={{ y: 0, duration: 140 }} use:whenSeen={{ shown: limit, more: () => moreRows(group.key) }}>{group.rows.length - limit} more…</div>
-                  {/if}
-                </div>
-              </div>
-            </div>
-          {/each}
-        {/if}
-      </div>
-    </section>
-    {/if}
-
-    {#if snapshot.constraints?.length || solveReport}
-      <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
-        <div class="panel-heading"><strong>Constraints</strong><span class="count-pill">{snapshot.constraints?.length ?? 0}</span></div>
-        {#if solveReport}
-          <p class="solve-note {solveReport.status}">{solveReport.message}</p>
-        {/if}
-        <div class="object-list">
-          {#each snapshot.constraints ?? [] as constraint, index}
-            <div class="object-row constraint-row">
-              <span class="object-label">{constraint.type.replace('_', ' ')} · {Object.values(constraint.data).map((v) => (Number.isInteger(v) ? `P${v}` : v.toFixed(2))).join(' ')}</span>
-              <button class="mini-toggle" aria-label="Remove constraint" onclick={() => { try { engine?.remove_constraint(index); solveReport = null; refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>×</button>
-            </div>
-          {/each}
-        </div>
-        {#if snapshot.constraints?.length}
-          <button class="mini-toggle wide" onclick={() => { try { solveReport = JSON.parse(engine!.solve_constraints()); status = solveReport!.message; refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>Solve again</button>
-        {/if}
-      </section>
-    {/if}
-
-    <section class="inspector-section properties-section">
-      <div class="panel-heading"><strong>Properties</strong></div>
-      {#if selectedObject}
-        <div class="property-card" transition:glide={{ y: 6, duration: 180 }}>
-          <div class="property-type">{objectTitle(selectedObject)}</div>
-          <div class="property-row"><span>Object ID</span><strong>#{selectedObject.id}</strong></div>
-          <div class="property-row"><span>Layer</span><select class="name-input" aria-label="Drawing layer" value={String(selectedObject.layer ?? 0)} onchange={(event) => { try { engine?.set_layer(selectedObject!.id, Number(event.currentTarget.value)); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>{#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as n}<option value={String(n)}>{n}</option>{/each}</select></div>
-          <div class="property-row"><span>Name</span><input class="name-input" type="text" maxlength="64" placeholder="P{selectedObject.id}" value={selectedObject.label ?? ''} aria-label="Object name" onchange={(event) => { try { engine?.set_label(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }} /></div>
-          {#if selectedObject.kind.type === 'text'}
-            <textarea class="name-input text-content" rows="3" maxlength="2000" aria-label="Words of the text" value={selectedObject.kind.data.content} onchange={(event) => { try { engine?.set_text(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}></textarea>
-          {/if}
-          <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
-          {#if selectedObject.kind.type === 'point'}
-            {@const shownPosition = movesPoints(model) || bendable ? positions.get(selectedObject.id) : selectedObject.kind.data.position}
-            <div class="property-row"><span>x coordinate</span><strong>{shownPosition ? shownPosition.x.toFixed(3) : '—'}</strong></div>
-            <div class="property-row"><span>y coordinate</span><strong>{shownPosition ? shownPosition.y.toFixed(3) : '—'}</strong></div>
-          {:else if isPointObject(selectedObject)}
-            {@const derivedPosition = positions.get(selectedObject.id)}
-            {#if derivedPosition}
-              <div class="property-row"><span>x coordinate</span><strong>{derivedPosition.x.toFixed(3)}</strong></div>
-              <div class="property-row"><span>y coordinate</span><strong>{derivedPosition.y.toFixed(3)}</strong></div>
-            {:else}
-              <div class="property-row"><span>Position</span><strong>undefined</strong></div>
-            {/if}
-            <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
-          {:else}
-            <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
-          {/if}
-          <div class="style-box">
-            <div class="style-title">Style{#if styleTargets.length > 1} · {styleTargets.length} objects{/if}</div>
-            <div class="dash-row" role="group" aria-label="Line style">
-              {#each DASH_LABELS as [kind, label]}
-                <button class="dash-chip" class:on={(currentStyle.dash ?? 'solid') === kind} aria-label={label} data-tip={label} onclick={() => applyStyle({ dash: kind })}>
-                  <svg viewBox="0 0 36 8"><line x1="2" y1="4" x2="34" y2="4" stroke-dasharray={kind === 'solid' ? '' : kind === 'dashed' ? '6 4' : kind === 'dotted' ? '0.1 4.5' : '6 3 0.1 3'} /></svg>
-                </button>
-              {/each}
-            </div>
-            <label class="slider-row"><span>Thickness</span><input type="range" min="0.5" max="8" step="0.1" value={currentStyle.width ?? 1.7} oninput={(event) => applyStyle({ width: Number(event.currentTarget.value) })} /></label>
-            <label class="slider-row"><span>Opacity</span><input type="range" min="0.1" max="1" step="0.05" value={currentStyle.opacity ?? 1} oninput={(event) => applyStyle({ opacity: Number(event.currentTarget.value) })} /></label>
-            {#if isTransform(selectedObject)}
-              <button class="mini-toggle" onclick={() => startMorph(selectedObject!.id)}>Replay the transformation</button>
-            {/if}
-            {#if selectedObject.kind.type === 'measure'}
-              <label class="slider-row"><span>Text size</span><input type="range" min="8" max="40" step="1" value={currentStyle.text_size ?? 12} oninput={(event) => applyStyle({ text_size: Number(event.currentTarget.value) })} /></label>
-            {/if}
-            {#if isPointObject(selectedObject)}
-              <label class="slider-row"><span>Point size</span><input type="range" min="2" max="12" step="0.5" value={currentStyle.point_size ?? 4.4} oninput={(event) => applyStyle({ point_size: Number(event.currentTarget.value) })} /></label>
-            {/if}
-            <div class="swatch-row" role="group" aria-label="Colour">
-              {#each SWATCHES as swatch}
-                <button class="swatch" class:on={currentStyle.color === swatch} style="--c: {swatch}" aria-label="Colour {swatch}" onclick={() => applyStyle({ color: swatch })}></button>
-              {/each}
-              <input class="swatch-custom" type="color" value={currentStyle.color ?? '#ffffff'} aria-label="Custom colour" oninput={(event) => applyStyle({ color: event.currentTarget.value })} />
-            </div>
-            <button class="mini-toggle wide" onclick={() => applyStyle(null)}>Reset style</button>
-          </div>
-          <div class="property-row detail-row dependency-row">
-            <span>Built from</span>
-            <span class="dependency-chips">
-              {#each selectedParents as parentId (parentId)}
-                <button class="dependency-chip" onclick={() => { selectedId = parentId; redraw(); }}>#{parentId}</button>
-              {:else}
-                <em>nothing (free object)</em>
-              {/each}
-            </span>
-          </div>
-          <div class="property-row detail-row dependency-row">
-            <span>Used by</span>
-            <span class="dependency-chips">
-              {#each selectedChildren as childId (childId)}
-                <button class="dependency-chip" onclick={() => { selectedId = childId; redraw(); }}>#{childId}</button>
-              {:else}
-                <em>nothing</em>
-              {/each}
-            </span>
-          </div>
-          <button class="delete-property" onclick={deleteSelected}>{selectedDescendantCount === 0 ? 'Delete object' : `Delete object and ${selectedDescendantCount} dependant${selectedDescendantCount === 1 ? '' : 's'}`}</button>
-        </div>
-      {:else}
-        <div class="inspector-empty"><strong>Nothing selected</strong><span>Pick an object on the canvas or in the list.</span></div>
-      {/if}
-    </section>
-  </aside>
+  <Inspector bind:selectedId bind:marqueeIds bind:status bind:solveReport open={showInspector} {engine} {snapshot} {positions} {model} {bendable} {tool} {pinnedPoints}
+    {refresh} {redraw} {setVisible} {deleteById} {deleteSelected} {setLayerState} {openObjectMenu} {startMorph} />
 </div>

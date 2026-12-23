@@ -1,0 +1,281 @@
+<script lang="ts">
+  import { flip } from 'svelte/animate';
+  import { glide } from './lib/motion';
+  import { fixedPoints, toneOf } from './lib/palette';
+  import { groupObjects, parentMap, GROUP_MODES, type GroupMode } from './lib/objectGroups';
+  import { isTransform, layerBit, objectDetails as detailsOf, objectSymbol, objectTitle } from './lib/objects';
+  import { movesPoints } from './lib/geometries';
+  import { ICONS } from './lib/icons';
+  import { isPointObject, type Construction, type DashKind, type GeometryObject, type ObjectStyle, type PnmEngine, type PointPositions, type SolveReport, type Tool } from './lib/types';
+
+  // --- What App holds ---
+  export let engine: PnmEngine | null;
+  export let snapshot: Construction;
+  export let positions: PointPositions;
+  export let model: Parameters<typeof movesPoints>[0];
+  export let bendable: boolean;
+  export let tool: Tool;
+  export let pinnedPoints: ReturnType<typeof fixedPoints>;
+  export let open: boolean;
+  export let selectedId: number | null;
+  export let marqueeIds: number[];
+  export let status: string;
+  export let solveReport: SolveReport | null;
+  export let refresh: () => void;
+  export let redraw: () => void;
+  export let setVisible: (ids: number[], visible: boolean) => void;
+  export let deleteById: (id: number) => void;
+  export let deleteSelected: () => void;
+  export let setLayerState: (layer: number, hidden: boolean, locked: boolean) => void;
+  export let openObjectMenu: (ids: number[], x: number, y: number) => void;
+  export let startMorph: (id: number | null) => void;
+
+  let selectedObject: GeometryObject | null = null;
+  $: selectedObject = snapshot.objects.find((object) => object.id === selectedId) ?? null;
+  // Dependency relations of the selected object, recomputed whenever the construction changes.
+  let selectedParents: number[] = [];
+  let selectedChildren: number[] = [];
+  let selectedDescendantCount = 0;
+  $: {
+    snapshot;
+    if (engine && selectedObject) {
+      selectedParents = Array.from(engine.parents_of(selectedObject.id));
+      selectedChildren = Array.from(engine.children_of(selectedObject.id));
+      selectedDescendantCount = engine.descendants_of(selectedObject.id).length;
+    } else {
+      selectedParents = [];
+      selectedChildren = [];
+      selectedDescendantCount = 0;
+    }
+  }
+
+  const DASH_LABELS: [DashKind, string][] = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['dash_dot', 'Dash-dot']];
+  const SWATCHES = ['#ffffff', '#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dd4e0', '#74a7ff', '#c792ff', '#ff8ad8'];
+  $: styleTargets = marqueeIds.length ? marqueeIds : selectedId !== null ? [selectedId] : [];
+  $: currentStyle = (snapshot.objects.find((object) => object.id === styleTargets[0])?.style ?? {}) as ObjectStyle;
+
+  /** Applies a partial style to the selection (one undo step per object). */
+  function applyStyle(patch: Partial<ObjectStyle> | null): void {
+    if (!engine || !styleTargets.length) return;
+    try {
+      const next = patch === null ? null : { ...currentStyle, ...patch };
+      engine.set_style(styleTargets, next ? JSON.stringify(next) : 'null');
+      refresh();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  // --- Objects list: grouping modes ---
+  function savedGroupMode(): GroupMode {
+    try {
+      const saved = window.localStorage.getItem('pnm-object-group');
+      return GROUP_MODES.some((m) => m.id === saved) ? (saved as GroupMode) : 'type';
+    } catch { return 'type'; }
+  }
+  let groupMode: GroupMode = savedGroupMode();
+  let collapsedGroups = new Set<string>();
+  function setGroupMode(mode: GroupMode): void {
+    groupMode = mode;
+    try { window.localStorage.setItem('pnm-object-group', mode); } catch { /* Storage may be unavailable. */ }
+  }
+  function toggleGroup(key: string): void {
+    const next = new Set(collapsedGroups);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    collapsedGroups = next;
+  }
+  function parentsFor(_snapshot: unknown, mode: GroupMode): Map<number, number[]> {
+    return mode === 'dependency' && engine ? parentMap(engine.dependency_pairs()) : new Map<number, number[]>();
+  }
+  const objectDetails = (object: GeometryObject) => detailsOf(object, movesPoints(model) || bendable ? positions : null);
+  $: objectParents = parentsFor(snapshot, groupMode);
+  /** The Objects tab's search box: matches a row's name, description, kind and number. */
+  let objectFilter = '';
+  $: needle = objectFilter.trim().toLowerCase();
+  $: shownObjects = needle ? snapshot.objects.filter((o) => `${objectTitle(o)} ${objectDetails(o)} ${o.kind.type.replaceAll('_', ' ')} #${o.id}`.toLowerCase().includes(needle)) : snapshot.objects;
+  /** The rows of the list. They wait while the panel is closed: every change would measure each row for a move nobody sees. */
+  let objectGroups: ReturnType<typeof groupObjects> = [];
+  $: if (open) objectGroups = groupObjects(shownObjects, groupMode, objectParents);
+  /** A long group puts its rows on the page a step at a time, as the list is scrolled to its end: ten thousand rows,
+   *  each gliding in, held up the opening of a large drawing for seconds. */
+  const ROW_STEP = 200;
+  let rowLimits: Record<string, number> = {};
+  function moreRows(key: string): void { rowLimits = { ...rowLimits, [key]: (rowLimits[key] ?? ROW_STEP) + ROW_STEP }; }
+  /** Calls `more` when the element comes near the visible part of the inspector. It is watched afresh after every
+   *  step, so a marker still in sight brings the next one. */
+  function whenSeen(node: HTMLElement, options: { shown: number; more: () => void }) {
+    let more = options.more;
+    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) more(); }, { root: node.closest('.inspector'), rootMargin: '300px' });
+    observer.observe(node);
+    return {
+      update(next: { shown: number; more: () => void }) { more = next.more; observer.unobserve(node); observer.observe(node); },
+      destroy() { observer.disconnect(); },
+    };
+  }
+
+  $: hiddenLayers = snapshot.hidden_layers ?? 0;
+  $: lockedLayers = snapshot.locked_layers ?? 0;
+</script>
+
+<aside class:inspector-open={open} class="inspector glass" aria-hidden={!open}>
+  {#if tool !== 'function'}
+  <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
+    <div class="panel-heading"><strong>Objects</strong><span class="count-pill">{needle ? `${shownObjects.length} / ` : ''}{snapshot.objects.length}</span></div>
+    {#if snapshot.objects.length > 8 || objectFilter}
+      <input type="search" class="object-search" placeholder="Search objects" bind:value={objectFilter} onkeydown={(e) => { if (e.key === 'Escape') objectFilter = ''; }} aria-label="Search objects" transition:glide={{ y: -4, duration: 160 }} />
+    {/if}
+    <div class="group-switch" role="tablist" aria-label="Group objects by">
+      {#each GROUP_MODES as mode (mode.id)}
+        <button role="tab" class:on={groupMode === mode.id} aria-selected={groupMode === mode.id} data-tip={mode.hint} onclick={() => setGroupMode(mode.id)}>{mode.label}</button>
+      {/each}
+    </div>
+    <div class="object-list">
+      {#if snapshot.objects.length === 0}
+        <div class="empty-list">Nothing yet — press <kbd>P</kbd> and click the canvas.</div>
+      {:else if shownObjects.length === 0}
+        <div class="empty-list">Nothing matches.</div>
+      {:else}
+        {#each objectGroups as group (group.key)}
+          {@const limit = rowLimits[group.key] ?? ROW_STEP}
+          <div class="object-group">
+            {#if group.title}
+              <button class="group-head" class:closed={!needle && collapsedGroups.has(group.key)} aria-expanded={!!needle || !collapsedGroups.has(group.key)} onclick={() => toggleGroup(group.key)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+                <span>{group.title}</span><em>{group.rows.length}</em>
+              </button>
+              {#if groupMode === 'layer'}
+                {@const layer = Number(group.key.slice('layer-'.length))}
+                {@const concealed = layerBit(hiddenLayers, layer)}
+                {@const locked = layerBit(lockedLayers, layer)}
+                <div class="layer-tools">
+                  <button class="mini-toggle" aria-pressed={concealed} onclick={() => setLayerState(layer, !concealed, locked)}><svg viewBox="0 0 24 24">{@html concealed ? ICONS.eyeOff : ICONS.eye}</svg>{concealed ? 'Hidden' : 'Shown'}</button>
+                  <button class="mini-toggle" aria-pressed={locked} onclick={() => setLayerState(layer, concealed, !locked)}><svg viewBox="0 0 24 24">{@html locked ? ICONS.lock : ICONS.unlock}</svg>{locked ? 'Locked' : 'Unlocked'}</button>
+                </div>
+              {/if}
+            {/if}
+            <div class="group-body" class:closed={!needle && collapsedGroups.has(group.key)}>
+              <div class="group-inner">
+                {#each group.rows.slice(0, limit) as row (row.object.id)}
+                  <div class="object-row" class:selected={selectedId === row.object.id} class:dim={row.object.hidden} role="button" tabindex="0" style:padding-left="{9 + row.depth * 14}px" animate:flip={{ duration: 220 }} in:glide={{ y: 4, duration: 180 }} out:glide={{ y: 0, duration: 140 }}
+                    onclick={() => { selectedId = row.object.id; redraw(); }} oncontextmenu={(e) => { e.preventDefault(); selectedId = row.object.id; marqueeIds = []; redraw(); openObjectMenu([row.object.id], e.clientX, e.clientY); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedId = row.object.id; redraw(); } }}>
+                    <span class="object-dot" style:color={row.object.style?.color ?? toneOf(row.object, pinnedPoints)}>{objectSymbol(row.object)}</span>
+                    <span class="object-text"><span class="object-label">{objectTitle(row.object)}</span><small>{objectDetails(row.object)}</small></span>
+                    <button class="row-action" aria-label={row.object.hidden ? 'Show object' : 'Hide object'} aria-pressed={!row.object.hidden} data-tip={row.object.hidden ? 'Show' : 'Hide'} onclick={(e) => { e.stopPropagation(); setVisible([row.object.id], !!row.object.hidden); }}><svg viewBox="0 0 24 24">{@html row.object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
+                    <button class="row-action danger" aria-label="Delete object" data-tip="Delete" onclick={(e) => { e.stopPropagation(); deleteById(row.object.id); }}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
+                  </div>
+                {/each}
+                {#if group.rows.length > limit}
+                  <div class="more-rows" out:glide={{ y: 0, duration: 140 }} use:whenSeen={{ shown: limit, more: () => moreRows(group.key) }}>{group.rows.length - limit} more…</div>
+                {/if}
+              </div>
+            </div>
+          </div>
+        {/each}
+      {/if}
+    </div>
+  </section>
+  {/if}
+
+  {#if snapshot.constraints?.length || solveReport}
+    <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
+      <div class="panel-heading"><strong>Constraints</strong><span class="count-pill">{snapshot.constraints?.length ?? 0}</span></div>
+      {#if solveReport}
+        <p class="solve-note {solveReport.status}">{solveReport.message}</p>
+      {/if}
+      <div class="object-list">
+        {#each snapshot.constraints ?? [] as constraint, index}
+          <div class="object-row constraint-row">
+            <span class="object-label">{constraint.type.replace('_', ' ')} · {Object.values(constraint.data).map((v) => (Number.isInteger(v) ? `P${v}` : v.toFixed(2))).join(' ')}</span>
+            <button class="mini-toggle" aria-label="Remove constraint" onclick={() => { try { engine?.remove_constraint(index); solveReport = null; refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>×</button>
+          </div>
+        {/each}
+      </div>
+      {#if snapshot.constraints?.length}
+        <button class="mini-toggle wide" onclick={() => { try { solveReport = JSON.parse(engine!.solve_constraints()); status = solveReport!.message; refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>Solve again</button>
+      {/if}
+    </section>
+  {/if}
+
+  <section class="inspector-section properties-section">
+    <div class="panel-heading"><strong>Properties</strong></div>
+    {#if selectedObject}
+      <div class="property-card" transition:glide={{ y: 6, duration: 180 }}>
+        <div class="property-type">{objectTitle(selectedObject)}</div>
+        <div class="property-row"><span>Object ID</span><strong>#{selectedObject.id}</strong></div>
+        <div class="property-row"><span>Layer</span><select class="name-input" aria-label="Drawing layer" value={String(selectedObject.layer ?? 0)} onchange={(event) => { try { engine?.set_layer(selectedObject!.id, Number(event.currentTarget.value)); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>{#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as n}<option value={String(n)}>{n}</option>{/each}</select></div>
+        <div class="property-row"><span>Name</span><input class="name-input" type="text" maxlength="64" placeholder="P{selectedObject.id}" value={selectedObject.label ?? ''} aria-label="Object name" onchange={(event) => { try { engine?.set_label(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }} /></div>
+        {#if selectedObject.kind.type === 'text'}
+          <textarea class="name-input text-content" rows="3" maxlength="2000" aria-label="Words of the text" value={selectedObject.kind.data.content} onchange={(event) => { try { engine?.set_text(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}></textarea>
+        {/if}
+        <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
+        {#if selectedObject.kind.type === 'point'}
+          {@const shownPosition = movesPoints(model) || bendable ? positions.get(selectedObject.id) : selectedObject.kind.data.position}
+          <div class="property-row"><span>x coordinate</span><strong>{shownPosition ? shownPosition.x.toFixed(3) : '—'}</strong></div>
+          <div class="property-row"><span>y coordinate</span><strong>{shownPosition ? shownPosition.y.toFixed(3) : '—'}</strong></div>
+        {:else if isPointObject(selectedObject)}
+          {@const derivedPosition = positions.get(selectedObject.id)}
+          {#if derivedPosition}
+            <div class="property-row"><span>x coordinate</span><strong>{derivedPosition.x.toFixed(3)}</strong></div>
+            <div class="property-row"><span>y coordinate</span><strong>{derivedPosition.y.toFixed(3)}</strong></div>
+          {:else}
+            <div class="property-row"><span>Position</span><strong>undefined</strong></div>
+          {/if}
+          <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
+        {:else}
+          <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
+        {/if}
+        <div class="style-box">
+          <div class="style-title">Style{#if styleTargets.length > 1} · {styleTargets.length} objects{/if}</div>
+          <div class="dash-row" role="group" aria-label="Line style">
+            {#each DASH_LABELS as [kind, label]}
+              <button class="dash-chip" class:on={(currentStyle.dash ?? 'solid') === kind} aria-label={label} data-tip={label} onclick={() => applyStyle({ dash: kind })}>
+                <svg viewBox="0 0 36 8"><line x1="2" y1="4" x2="34" y2="4" stroke-dasharray={kind === 'solid' ? '' : kind === 'dashed' ? '6 4' : kind === 'dotted' ? '0.1 4.5' : '6 3 0.1 3'} /></svg>
+              </button>
+            {/each}
+          </div>
+          <label class="slider-row"><span>Thickness</span><input type="range" min="0.5" max="8" step="0.1" value={currentStyle.width ?? 1.7} oninput={(event) => applyStyle({ width: Number(event.currentTarget.value) })} /></label>
+          <label class="slider-row"><span>Opacity</span><input type="range" min="0.1" max="1" step="0.05" value={currentStyle.opacity ?? 1} oninput={(event) => applyStyle({ opacity: Number(event.currentTarget.value) })} /></label>
+          {#if isTransform(selectedObject)}
+            <button class="mini-toggle" onclick={() => startMorph(selectedObject!.id)}>Replay the transformation</button>
+          {/if}
+          {#if selectedObject.kind.type === 'measure'}
+            <label class="slider-row"><span>Text size</span><input type="range" min="8" max="40" step="1" value={currentStyle.text_size ?? 12} oninput={(event) => applyStyle({ text_size: Number(event.currentTarget.value) })} /></label>
+          {/if}
+          {#if isPointObject(selectedObject)}
+            <label class="slider-row"><span>Point size</span><input type="range" min="2" max="12" step="0.5" value={currentStyle.point_size ?? 4.4} oninput={(event) => applyStyle({ point_size: Number(event.currentTarget.value) })} /></label>
+          {/if}
+          <div class="swatch-row" role="group" aria-label="Colour">
+            {#each SWATCHES as swatch}
+              <button class="swatch" class:on={currentStyle.color === swatch} style="--c: {swatch}" aria-label="Colour {swatch}" onclick={() => applyStyle({ color: swatch })}></button>
+            {/each}
+            <input class="swatch-custom" type="color" value={currentStyle.color ?? '#ffffff'} aria-label="Custom colour" oninput={(event) => applyStyle({ color: event.currentTarget.value })} />
+          </div>
+          <button class="mini-toggle wide" onclick={() => applyStyle(null)}>Reset style</button>
+        </div>
+        <div class="property-row detail-row dependency-row">
+          <span>Built from</span>
+          <span class="dependency-chips">
+            {#each selectedParents as parentId (parentId)}
+              <button class="dependency-chip" onclick={() => { selectedId = parentId; redraw(); }}>#{parentId}</button>
+            {:else}
+              <em>nothing (free object)</em>
+            {/each}
+          </span>
+        </div>
+        <div class="property-row detail-row dependency-row">
+          <span>Used by</span>
+          <span class="dependency-chips">
+            {#each selectedChildren as childId (childId)}
+              <button class="dependency-chip" onclick={() => { selectedId = childId; redraw(); }}>#{childId}</button>
+            {:else}
+              <em>nothing</em>
+            {/each}
+          </span>
+        </div>
+        <button class="delete-property" onclick={deleteSelected}>{selectedDescendantCount === 0 ? 'Delete object' : `Delete object and ${selectedDescendantCount} dependant${selectedDescendantCount === 1 ? '' : 's'}`}</button>
+      </div>
+    {:else}
+      <div class="inspector-empty"><strong>Nothing selected</strong><span>Pick an object on the canvas or in the list.</span></div>
+    {/if}
+  </section>
+</aside>
