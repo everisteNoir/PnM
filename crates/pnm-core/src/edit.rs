@@ -227,6 +227,25 @@ impl Constraint {
     }
 }
 
+impl ObjectKind {
+    /// This object moved by `by`, for the kinds that have a place of their own: a free point, a text on no point
+    /// and a conic by its equation. Everything else follows what it is built from.
+    pub(crate) fn shifted(&self, by: Vec2) -> Option<Self> {
+        let mut moved = self.clone();
+        match &mut moved {
+            Self::Point { position }
+            | Self::Text {
+                position,
+                anchor: None,
+                ..
+            } => *position = *position + by,
+            Self::ConicMatrix { coefficients } => *coefficients = shifted_conic(*coefficients, by),
+            _ => return None,
+        }
+        Some(moved)
+    }
+}
+
 /// What [`Construction::duplicate`] added.
 pub(crate) struct Duplicated {
     pub objects: Vec<GeometryObject>,
@@ -250,13 +269,7 @@ impl Construction {
         if let Some(missing) = ids.iter().find(|id| self.get(**id).is_none()) {
             return Err(GeometryError::UnknownObject(*missing));
         }
-        let mut wanted: BTreeSet<ObjectId> = ids.iter().copied().collect();
-        // Parents come before their children, so one backwards pass finds every ancestor.
-        for object in self.objects.iter().rev() {
-            if wanted.contains(&object.id) {
-                wanted.extend(object.kind.dependencies());
-            }
-        }
+        let wanted = self.with_ancestors(ids.iter().copied());
         if self.objects.len() + wanted.len() > MAX_OBJECTS {
             return Err(GeometryError::InvalidProject(format!(
                 "project exceeds the {MAX_OBJECTS} object limit"
@@ -276,19 +289,8 @@ impl Construction {
             copy.id = self.allocate_id()?;
             copy.label = None;
             copy.kind.map_dependencies(&|id| renamed[&id]);
-            match &mut copy.kind {
-                ObjectKind::Point { position }
-                | ObjectKind::Text {
-                    position,
-                    anchor: None,
-                    ..
-                } => {
-                    *position = Vec2::new(position.x + offset.x, position.y + offset.y);
-                }
-                ObjectKind::ConicMatrix { coefficients } => {
-                    *coefficients = shifted_conic(*coefficients, offset);
-                }
-                _ => {}
+            if let Some(moved) = copy.kind.shifted(offset) {
+                copy.kind = moved;
             }
             renamed.insert(original.id, copy.id);
             self.objects.push(copy.clone());
@@ -316,6 +318,38 @@ impl Construction {
             .map(|id| renamed[id])
             .collect();
         Ok(Duplicated { objects, copies })
+    }
+
+    /// `ids` and everything they are built from.
+    fn with_ancestors(&self, ids: impl Iterator<Item = ObjectId>) -> BTreeSet<ObjectId> {
+        let mut wanted: BTreeSet<ObjectId> = ids.collect();
+        // Parents come before their children, so one backwards pass finds every ancestor.
+        for object in self.objects.iter().rev() {
+            if wanted.contains(&object.id) {
+                wanted.extend(object.kind.dependencies());
+            }
+        }
+        wanted
+    }
+
+    /// The objects that have to move for `ids` to move as one (see [`ObjectKind::shifted`]), and how many of
+    /// those stay where they are because they are pinned by a constraint or on a locked layer.
+    pub fn movable(&self, ids: &[ObjectId]) -> (Vec<ObjectId>, usize) {
+        let pinned: BTreeSet<ObjectId> = self
+            .constraints
+            .iter()
+            .filter_map(|c| match c {
+                Constraint::Fixed { point, .. } => Some(*point),
+                _ => None,
+            })
+            .collect();
+        let wanted = self.with_ancestors(ids.iter().copied());
+        let (held, free): (Vec<&GeometryObject>, Vec<_>) = self
+            .objects
+            .iter()
+            .filter(|o| wanted.contains(&o.id) && o.kind.shifted(Vec2::ZERO).is_some())
+            .partition(|o| pinned.contains(&o.id) || self.locked_layers & (1 << o.layer) != 0);
+        (free.iter().map(|o| o.id).collect(), held.len())
     }
 
     /// `offset`, or one of its mirror images, or nothing: the first that keeps every free point of
@@ -409,6 +443,79 @@ mod tests {
 
     fn point(c: &mut Construction, x: f64, y: f64) -> ObjectId {
         c.add_point(Vec2::new(x, y)).unwrap()
+    }
+
+    #[test]
+    fn a_selection_moves_as_one_and_is_one_undo_step() {
+        let mut c = Construction::new();
+        let a = point(&mut c, 0.0, 0.0);
+        let b = point(&mut c, 2.0, 0.0);
+        let far = point(&mut c, 9.0, 9.0);
+        let s = c.add_segment(a, b).unwrap();
+        let m = c.add_midpoint(a, b).unwrap();
+        let text = c.add_text("words", Vec2::new(1.0, 1.0), None).unwrap();
+        let start = c.clone();
+        let at = |c: &Construction, id| c.point_position(id).unwrap();
+        let mut history = crate::history::History::new();
+        history.begin_gesture();
+        // Each step is measured from where the drag began.
+        for step in 1..=5 {
+            let by = Vec2::new(0.1 * f64::from(step), -0.3 * f64::from(step));
+            history.move_many(&mut c, &[s, m, text], by).unwrap();
+        }
+        assert_eq!(at(&c, a), Vec2::new(0.5, -1.5));
+        assert_eq!(at(&c, m), Vec2::new(1.5, -1.5));
+        assert_eq!(at(&c, far), Vec2::new(9.0, 9.0));
+        assert_eq!(c.text_positions()[&text], Vec2::new(1.5, -0.5));
+        let moved = c.clone();
+        assert_eq!(history.undo_len(), 1);
+        assert!(history.undo(&mut c));
+        assert_eq!(c, start);
+        assert!(history.redo(&mut c));
+        assert_eq!(c, moved);
+        // Another drag is another step, and one out of range moves nothing.
+        history.begin_gesture();
+        history
+            .move_many(&mut c, &[s], Vec2::new(1.0, 0.0))
+            .unwrap();
+        assert_eq!(history.undo_len(), 2);
+        history.begin_gesture();
+        let before = c.clone();
+        assert_eq!(
+            history.move_many(&mut c, &[s, far], Vec2::new(crate::MAX_ABS_COORDINATE, 0.0)),
+            Err(GeometryError::InvalidCoordinate)
+        );
+        assert_eq!((c, history.undo_len()), (before, 2));
+    }
+
+    #[test]
+    fn pinned_and_locked_points_stay_when_a_selection_moves() {
+        let mut c = Construction::new();
+        let [a, b, d] = [(0.0, 0.0), (2.0, 0.0), (1.0, 2.0)].map(|(x, y)| point(&mut c, x, y));
+        let polygon = c.add_polygon(&[a, b, d]).unwrap();
+        c.add_constraint(Constraint::Fixed {
+            point: a,
+            x: 0.0,
+            y: 0.0,
+        })
+        .unwrap();
+        c.set_layer(b, 4).unwrap();
+        c.set_layer_state(4, false, true).unwrap();
+        assert_eq!(c.movable(&[polygon]), (vec![d], 2));
+        let mut history = crate::history::History::new();
+        history
+            .move_many(&mut c, &[polygon], Vec2::new(1.0, 1.0))
+            .unwrap();
+        let places = [a, b, d].map(|id| c.point_position(id).unwrap());
+        assert_eq!(
+            places,
+            [(0.0, 0.0), (2.0, 0.0), (2.0, 3.0)].map(|(x, y)| Vec2::new(x, y))
+        );
+        // Nothing free to move leaves no step behind.
+        history
+            .move_many(&mut c, &[a, b], Vec2::new(1.0, 1.0))
+            .unwrap();
+        assert_eq!(history.undo_len(), 1);
     }
 
     #[test]

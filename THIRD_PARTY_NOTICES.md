@@ -4,7 +4,7 @@ PnM's original source code is distributed under the MIT License in [`LICENSE`](L
 That project license does **not** replace or relicense the licenses of third-party
 components. Each dependency retains its own license and copyright notices.
 
-This file records the direct dependencies declared by the PnM 0.3.1 manifests.
+This file records the direct dependencies declared by the PnM 0.4.0 manifests.
 It is not a complete transitive inventory: the complete, version-specific inventories
 are the generated reports listed under "Generated reports" below, built from the
 committed lockfiles. See [`docs/LICENSING.md`](docs/LICENSING.md) and
@@ -86,6 +86,8 @@ selected by `cargo-about`; PnM may use them under any of the offered licenses.
 
 ## Other assets and tools
 
+- The icon of the web app, `apps/web/public/icon.svg` ("P&M"), was drawn for PnM as plain strokes. It
+  contains no letter from a font and no artwork from elsewhere, and is under PnM's MIT license.
 - PnM application icon files under `src-tauri/icons/` are not the Tauri project logo.
   Their authorship and the origin of the letter-form used in them are **not yet
   confirmed by the project owner**; see <https://github.com/everisteNoir/PnM/blob/main/docs/COPYRIGHT_AUDIT.md>.

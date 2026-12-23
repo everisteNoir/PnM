@@ -509,13 +509,17 @@ fn hidden_helper(command: &str, inputs: &[String], name: &str, element: &str) ->
 /// Visibility, colour and layer of an object, as GeoGebra element children.
 fn extras(object: &GeometryObject) -> String {
     let mut out = String::new();
+    let style = object.style.clone().unwrap_or_default();
     let _ = write!(
         out,
         "<show object=\"{}\" label=\"{}\"/>",
         !object.hidden,
-        object.kind.is_point()
+        object.kind.is_point() && !style.name_hidden
     );
-    if let Some(color) = object.style.as_ref().and_then(|s| s.color.as_deref()) {
+    if let Some([x, y]) = style.name_offset {
+        let _ = write!(out, "<labelOffset x=\"{x:.0}\" y=\"{y:.0}\"/>");
+    }
+    if let Some(color) = style.color.as_deref() {
         let hex = color.trim_start_matches('#');
         if hex.len() == 6 {
             if let (Ok(r), Ok(g), Ok(b)) = (
@@ -537,6 +541,31 @@ fn extras(object: &GeometryObject) -> String {
 mod tests {
     use super::*;
     use pnm_core::Vec2;
+
+    #[test]
+    fn the_name_of_a_point_keeps_its_place_and_stays_hidden() {
+        let mut c = Construction::new();
+        for (x, name_hidden, name_offset) in [
+            (0.0, true, None),
+            (1.0, false, Some([-25.0, 14.0])),
+            (2.0, false, None),
+        ] {
+            let id = c.add_point(Vec2::new(x, 0.0)).unwrap();
+            let style = pnm_core::Style {
+                name_hidden,
+                name_offset,
+                ..Default::default()
+            };
+            c.set_style(id, Some(style)).unwrap();
+        }
+        let back = crate::geogebra::import(&export_geogebra(&c).xml, None).unwrap();
+        let styles = |c: &Construction| -> Vec<_> {
+            (c.objects().iter())
+                .map(|o| o.style.clone().unwrap_or_default())
+                .collect()
+        };
+        assert_eq!(styles(&back.construction), styles(&c));
+    }
 
     #[test]
     fn a_construction_survives_a_round_trip_through_geogebra_xml() {

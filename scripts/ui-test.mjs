@@ -315,6 +315,92 @@ const TESTS = [
     await page.key('Delete');
     await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'the copy to be deleted');
   }],
+  ['moves a selection as one, in one undo step, and leaves a fixed point where it is', async (page) => {
+    await start(page);
+    const spots = [[420, 430], [620, 430], [520, 300], [900, 560]];
+    await page.key('p');
+    for (const at of spots) await page.click(...at);
+    await page.key('s');
+    await page.click(...spots[0]);
+    await page.click(...spots[1]);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,point,segment', 'four points and a segment');
+    const places = (list) => list.slice(0, 4).map((o) => [o.kind.data.position.x, o.kind.data.position.y].map((v) => v.toFixed(4)).join());
+    const before = places(await page.objects());
+    await page.key('Escape');
+    await page.key('v');
+    const status = (words) => page.until(`document.body.innerText.includes(${JSON.stringify(words)})`, words);
+    const box = async () => { await page.press('button[aria-label="Select area"]'); await page.drag([380, 260], [680, 470]); await status('Selected 4 objects'); };
+    await box();
+    // Held by the segment, away from its points.
+    await page.drag([480, 430], [584, 482]);
+    const after = places(await page.untilDraft((list) => places(list)[0] !== before[0], 'the selection to move'));
+    const by = after.map((p, i) => { const [x, y] = p.split(','), [u, v] = before[i].split(','); return `${(x - u).toFixed(2)},${(y - v).toFixed(2)}`; });
+    expect(by.join(' ') === '2.00,-1.00 2.00,-1.00 2.00,-1.00 0.00,0.00', `the points moved by ${by.join(' ')}`);
+    // Still selected: dragged again by a point, then two undos bring it back in two steps.
+    await page.drag([724, 482], [724, 378]);
+    const again = places(await page.untilDraft((list) => places(list)[0] !== after[0], 'the selection to move again'));
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => places(list).join() === after.join(), 'one undo to take the second drag back');
+    await page.key('y', 'ctrl');
+    await page.untilDraft((list) => places(list).join() === again.join(), 'redo');
+    await page.key('z', 'ctrl');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => places(list).join() === before.join(), 'undo of both drags');
+    // A fixed point stays, and the app says so.
+    await page.key('1');
+    await page.click(...spots[2]);
+    await page.until(`(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.constraints ?? []).length === 1`, 'the fixed point');
+    await page.key('Escape');
+    await page.key('v');
+    await box();
+    await page.drag([480, 430], [532, 430]);
+    const held = places(await page.untilDraft((list) => places(list)[0] !== before[0], 'the rest to move'));
+    expect(held[2] === before[2] && held[3] === before[3] && held[1] !== before[1], `the fixed point did not stay: ${held}`);
+    // A click on the selection picks one object.
+    await box();
+    await page.click(...spots[2]);
+    await page.until(`/Selected (?!\\d+ objects)/.test(document.body.innerText)`, 'one object to be picked');
+  }],
+  ['types the coordinates of a point, and hides and places its name', async (page) => {
+    await start(page);
+    await page.key('p');
+    await page.click(640, 400);
+    await page.click(744, 400);
+    await page.key('s');
+    await page.click(640, 400);
+    await page.click(744, 400);
+    await page.untilDraft((list) => list.length === 3, 'a segment');
+    await page.key('Escape');
+    await page.key('v');
+    await page.click(744, 400);
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    const x = 'input[aria-label="x coordinate"]', at = (list) => list[1].kind.data.position;
+    const type = async (words) => { await page.evaluate(`{ const e = document.querySelector('${x}'); e.focus(); e.select(); }`); await page.type(words); await page.key('Tab'); };
+    await page.until(`document.querySelector('${x}')?.value === '2.000'`, 'the coordinate');
+    await type('3,25');
+    const placed = await page.untilDraft((list) => at(list).x === 3.25, 'the point at the place typed');
+    expect(at(placed).y === 0, 'the other coordinate changed');
+    await page.until(`document.querySelector('${x}').value === '3.250'`, 'the coordinate to follow');
+    await type('far');
+    await page.until(`document.querySelector('${x}').value === '3.250' && document.body.innerText.includes('A coordinate is a number')`, 'the refusal');
+    await page.evaluate('document.activeElement.blur()');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => at(list).x === 2, 'one undo step');
+    // The name is dragged from beside its point (at 744, 400) to its left.
+    const style = (list) => list[1].style ?? {};
+    await page.drag([757, 387], [717, 417]);
+    const named = await page.untilDraft((list) => style(list).name_offset, 'the name in its place');
+    expect(style(named).name_offset.join() === '-40,30' && at(named).x === 2, `the name is at ${style(named).name_offset}, the point at ${at(named).x}`);
+    // It is taken hold of again where it is now, and hidden from the menu there.
+    await page.click(717, 417, 'right');
+    await page.press('[role="menuitem"]', 'Hide the name');
+    await page.untilDraft((list) => style(list).name_hidden === true && style(list).name_offset, 'the name hidden');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => !style(list).name_hidden, 'undo');
+    await page.click(744, 400);
+    await page.press('.name-tools button', 'Put back');
+    await page.untilDraft((list) => !style(list).name_offset, 'the name back in its usual place');
+  }],
   ['writes a text from the command palette', async (page) => {
     await page.key('k', 'ctrl');
     await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');

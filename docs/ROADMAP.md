@@ -1,14 +1,14 @@
 # Roadmap
 
-This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical, elliptic and projective geometry; unreleased work joins the curved ones into one plane of adjustable curvature and adds Minkowski spacetime and the torus, Möbius strip and Klein bottle. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
+This roadmap complements `PLAN.md`. The current release is 0.4.0: a web-first, local-first geometry workspace whose plane has an adjustable curvature (hyperbolic, Euclidean, spherical, elliptic), with the other Cayley–Klein planes, Minkowski spacetime, normed planes, Hilbert and Funk geometry, the projective plane and the torus, Möbius strip and Klein bottle beside it. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
 
-## Current progress (2026-12-18)
+## Current progress (2026-12-23)
 
 The curvature work (one plane of any K, the new models, measured lengths kept when bending) was merged into `main` in pull requests 23 and 24.
 
 | Area | State |
 |---|---|
-| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic, projective and Cayley–Klein geometries | Done; 509 unit tests in `pnm-core` and 21 in `pnm-import` passing |
+| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic, projective and Cayley–Klein geometries | Done; 512 unit tests in `pnm-core` and 22 in `pnm-import` passing |
 | Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
 | WASM bridge and web UI for all of the above | Done; main interactions covered by automated UI tests, the rest exercised by hand |
 | Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
@@ -16,8 +16,8 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 | CI on GitHub | Runs on every pull request. The interaction-test job can fail when the runner's browser takes more than 15 s to start; re-running it clears that |
 | Operation-based undo/redo, labels and styles | Done (undo/redo in `pnm-core`/`pnm-wasm`; styles and an inspector in the UI) |
 | Automated UI tests | Main interactions covered by `scripts/ui-test.mjs` (headless Chrome or Edge), run in CI |
-| Desktop (Tauri) build and smoke test | Not run in this phase |
-| Third-party license compliance | Audit in `docs/COPYRIGHT_AUDIT.md`; MPL-2.0 acceptance and icon provenance still open |
+| Desktop (Tauri) build and smoke test | Not part of 0.4.0, which is released for the web only |
+| Third-party license compliance | Audit in `docs/COPYRIGHT_AUDIT.md`; MPL-2.0 acceptance and the provenance of the desktop icon still open; both concern only the desktop shell |
 
 ## 0.2.0 — Hybrid Architecture Foundation
 
@@ -34,7 +34,7 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 ## 0.3.x — Core interaction and geometry quality
 
 - [x] Pan and zoom with pointer-centered zoom (delivered in 0.3.0).
-- [x] More accurate object hit-testing and selection: curve hit-testing, handles on a selected object's defining points, and marquee multi-select (drag on empty canvas; Delete removes the selection as one undo step). Moving several objects at once is not done.
+- [x] More accurate object hit-testing and selection: curve hit-testing, handles on a selected object's defining points, and marquee multi-select (drag on empty canvas; Delete removes the selection as one undo step). Dragging a selection moves all of it in the Euclidean plane, as one undo step (2026-12-23); the other geometries have no such move yet.
 - [x] Segment, ray, midpoint, and intersection tools (line/segment/ray/circle pairs).
 - [x] Perpendicular and parallel tools.
 - [x] Explicit construction dependency graph.
@@ -155,6 +155,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 **Workspace items from `PLAN.md` (§10, §20)**
 - [x] Search in the Objects tab, a keyboard-shortcut list, saving the draft when the page is hidden (2026-12-12).
 - [x] Duplicate a selection; a context menu on objects (2026-12-16), and both in the 3D view (2026-12-19).
+- [x] Coordinates of a free point typed in Properties; names of points hidden and placed on the canvas (2026-12-23).
 - [x] Layer visibility and locking (2026-12-16).
 - [x] A light theme (2026-12-16); replaced by the Space and Manim themes (2026-12-19).
 - [x] Manim theme follow-ups (2026-12-20): picked, let go and hovered objects turn yellow and thicken and turn back on Manim's

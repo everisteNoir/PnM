@@ -28,6 +28,7 @@
   export let deleteSelected: () => void;
   export let setLayerState: (layer: number, hidden: boolean, locked: boolean) => void;
   export let openObjectMenu: (ids: number[], x: number, y: number) => void;
+  export let placePoint: (id: number, x: number, y: number) => void;
   export let startMorph: (id: number | null) => void;
 
   let selectedObject: GeometryObject | null = null;
@@ -47,6 +48,17 @@
       selectedChildren = [];
       selectedDescendantCount = 0;
     }
+  }
+
+  /** Moves the selected point to the coordinate typed; what is no number is put back. */
+  function typeCoordinate(input: HTMLInputElement, axis: 'x' | 'y'): void {
+    const at = selectedObject && positions.get(selectedObject.id);
+    if (!selectedObject || !at) return;
+    const typed = input.value.trim().replace(',', '.'), value = Number(typed);
+    if (typed && Number.isFinite(value)) placePoint(selectedObject.id, axis === 'x' ? value : at.x, axis === 'y' ? value : at.y);
+    else status = 'A coordinate is a number, such as 1.5';
+    // Shows where the point is, whatever was typed; on its way it is followed.
+    input.value = at[axis].toFixed(3);
   }
 
   const DASH_LABELS: [DashKind, string][] = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['dash_dot', 'Dash-dot']];
@@ -204,14 +216,22 @@
         <div class="property-row"><span>Object ID</span><strong>#{selectedObject.id}</strong></div>
         <div class="property-row"><span>Layer</span><select class="name-input" aria-label="Drawing layer" value={String(selectedObject.layer ?? 0)} onchange={(event) => { try { engine?.set_layer(selectedObject!.id, Number(event.currentTarget.value)); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>{#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as n}<option value={String(n)}>{n}</option>{/each}</select></div>
         <div class="property-row"><span>Name</span><input class="name-input" type="text" maxlength="64" placeholder="P{selectedObject.id}" value={selectedObject.label ?? ''} aria-label="Object name" onchange={(event) => { try { engine?.set_label(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }} /></div>
+        {#if isPointObject(selectedObject)}
+          <div class="property-row"><span>Name on canvas</span><span class="name-tools">
+            {#if currentStyle.name_offset}<button class="mini-toggle" transition:glide={{ y: 0, duration: 160 }} onclick={() => applyStyle({ name_offset: undefined })}>Put back</button>{/if}
+            <button class="mini-toggle" aria-label="Name on canvas" aria-pressed={!currentStyle.name_hidden} onclick={() => applyStyle({ name_hidden: !currentStyle.name_hidden })}>{currentStyle.name_hidden ? 'hidden' : 'shown'}</button>
+          </span></div>
+        {/if}
         {#if selectedObject.kind.type === 'text'}
           <textarea class="name-input text-content" rows="3" maxlength="2000" aria-label="Words of the text" value={selectedObject.kind.data.content} onchange={(event) => { try { engine?.set_text(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}></textarea>
         {/if}
         <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
         {#if selectedObject.kind.type === 'point'}
           {@const shownPosition = movesPoints(model) || bendable ? positions.get(selectedObject.id) : selectedObject.kind.data.position}
-          <div class="property-row"><span>x coordinate</span><strong>{shownPosition ? shownPosition.x.toFixed(3) : '—'}</strong></div>
-          <div class="property-row"><span>y coordinate</span><strong>{shownPosition ? shownPosition.y.toFixed(3) : '—'}</strong></div>
+          {@const still = pinnedPoints.has(selectedObject.id) || layerBit(lockedLayers, selectedObject.layer)}
+          {#each ['x', 'y'] as const as axis (axis)}
+            <div class="property-row"><span>{axis} coordinate</span>{#if shownPosition && !still}<input class="name-input" type="text" inputmode="decimal" aria-label="{axis} coordinate" value={shownPosition[axis].toFixed(3)} onchange={(event) => typeCoordinate(event.currentTarget, axis)} />{:else}<strong>{shownPosition ? shownPosition[axis].toFixed(3) : '—'}</strong>{/if}</div>
+          {/each}
         {:else if isPointObject(selectedObject)}
           {@const derivedPosition = positions.get(selectedObject.id)}
           {#if derivedPosition}

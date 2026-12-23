@@ -11,6 +11,8 @@ pub const MAX_POINT_SIZE: f64 = 14.0;
 pub const MIN_TEXT_SIZE: f64 = 8.0;
 pub const MAX_TEXT_SIZE: f64 = 40.0;
 pub const DEFAULT_TEXT_SIZE: f64 = 12.0;
+/// How far the name of a point may be moved from its usual place, in pixels along each axis.
+pub const MAX_NAME_OFFSET: f64 = 120.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +59,12 @@ pub struct Style {
     /// Size of a measurement's number in pixels (screen) / points (exports).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_size: Option<f64>,
+    /// A point drawn without its name.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub name_hidden: bool,
+    /// How far the name of a point stands from its usual place, right and down, in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_offset: Option<[f64; 2]>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -96,6 +104,11 @@ impl Style {
         }
         if !in_range(self.text_size, MIN_TEXT_SIZE, MAX_TEXT_SIZE) {
             return bad("style text size is out of range");
+        }
+        if (self.name_offset.iter().flatten())
+            .any(|v| !in_range(Some(*v), -MAX_NAME_OFFSET, MAX_NAME_OFFSET))
+        {
+            return bad("the name is too far from its point");
         }
         Ok(())
     }

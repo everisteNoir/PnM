@@ -10,9 +10,9 @@
 | Tagline | *A point is where motion begins.* |
 | Repository | <https://github.com/everisteNoir/PnM> |
 | License | MIT |
-| Current version | **0.3.1 — Web-first, local-first workspace, with hyperbolic, spherical, elliptic and projective geometry** |
+| Current version | **0.4.0 — Web-first, local-first workspace, with a plane of any curvature, the Cayley–Klein, normed and projective planes, spacetime and glued surfaces** |
 | Document status | Living product and engineering plan |
-| Last updated | 2026-12-17 |
+| Last updated | 2026-12-23 |
 
 ---
 
@@ -647,7 +647,9 @@ Avoid promising platform parity before testing the platform-specific WebView, gr
 - Prefer small, focused modules over prematurely splitting every feature into a crate.
 - Run formatter, tests, Clippy, Svelte checks, WASM build, and desktop compile checks before tagging releases.
 
-## 17. Current Release: 0.3.0 — Web-first, Local-first Workspace
+## 17. Web-first, Local-first Workspace (since 0.3.0)
+
+The product contract below still holds in 0.4.0; `CHANGELOG.md` lists what each release added.
 
 ### 17.1 Product contract
 

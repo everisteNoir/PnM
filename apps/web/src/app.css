@@ -197,7 +197,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 
 /* ── Objects & properties: a floating panel that glides in ── */
 .inspector {
-  position: absolute; top: 68px; right: 16px; bottom: 90px; z-index: 8; width: 290px; overflow-y: auto; border-radius: 20px; display: flex; flex-direction: column;
+  position: absolute; top: 68px; right: 16px; bottom: 90px; z-index: 8; width: 290px; overflow-x: hidden; overflow-y: auto; border-radius: 20px; display: flex; flex-direction: column;
   opacity: 0; transform: translateX(28px) scale(.97); pointer-events: none; visibility: hidden;
   transition: opacity .5s var(--ease), transform .7s var(--ease), top .6s var(--ease), visibility 0s .7s;
 }
@@ -283,6 +283,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 /* The row they drop to is reached by gliding, not by a jump. */
 .dock, .hint, .params, .tools3d, .view3d-bar { transition: top .6s var(--ease); }
 .name-input { width: 96px; padding: 3px 8px; color: #fff; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; font: inherit; text-align: right; }
+.name-tools { display: flex; gap: 6px; }
 .mini-toggle { padding: 2px 10px; color: rgba(255,255,255,.8); background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.2); border-radius: 999px; font: inherit; font-size: 11px; cursor: pointer; }
 .mini-toggle[aria-pressed="true"] { color: #000; background: #fff; }
 .mini-toggle.wide { width: 100%; margin-top: 8px; padding: 6px; }

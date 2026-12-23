@@ -737,6 +737,22 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// `[moving, staying]`: how many free objects move when `ids` are moved as one, and how many of theirs are
+    /// pinned or on a locked layer.
+    pub fn movable(&self, ids: Vec<u32>) -> Vec<u32> {
+        let ids: Vec<_> = ids.into_iter().map(oid).collect();
+        let (moving, held) = self.construction.movable(&ids);
+        vec![moving.len() as u32, held as u32]
+    }
+
+    /// Moves `ids` as one, by `(dx, dy)` from where the drag began (see `begin_action`).
+    pub fn move_many(&mut self, ids: Vec<u32>, dx: f64, dy: f64) -> Result<(), JsValue> {
+        let ids: Vec<_> = ids.into_iter().map(oid).collect();
+        self.history
+            .move_many(&mut self.construction, &ids, Vec2::new(dx, dy))
+            .map_err(js_error)
+    }
+
     /// Copies objects with what they are built from, shifted by `(dx, dy)`; returns the copies.
     pub fn duplicate(&mut self, ids: Vec<u32>, dx: f64, dy: f64) -> Result<Vec<u32>, JsValue> {
         let ids: Vec<_> = ids.into_iter().map(pnm_core::ObjectId).collect();
@@ -1743,6 +1759,17 @@ impl PnmEngine {
             let position = self.pointed(x, y);
             let _ = self.construction.move_point(oid(dragged), position);
         }
+    }
+
+    /// The same after a selection was moved by `(dx, dy)`.
+    pub fn end_live_move(&mut self, ids: Vec<u32>, dx: f64, dy: f64) -> Result<(), JsValue> {
+        if let Some(base) = self.live_base.take() {
+            for (id, position) in base {
+                let _ = self.construction.move_point(id, position);
+            }
+            self.move_many(ids, dx, dy)?;
+        }
+        Ok(())
     }
 
     pub fn solve_constraints(&mut self) -> Result<String, JsValue> {

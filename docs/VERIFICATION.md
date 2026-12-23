@@ -1,5 +1,21 @@
 # PnM — Source Verification Notes
 
+## 0.4.0 (2026-12-23)
+
+Released for the web only. Checked on a Windows 10 machine:
+
+- `cargo fmt`, `cargo clippy -D warnings` for the three crates, `cargo test`: 512 tests in `pnm-core` and 22 in `pnm-import`; `cargo check` of the bridge for `wasm32-unknown-unknown`.
+- `npm run check` (0 errors, 0 warnings) and `npm run build`.
+- All 48 interaction tests (`npm run test:ui`) on the release bundle, in Microsoft Edge 159, headless. CI runs them again in Chrome on Linux.
+- Drawings with the main constructions, saved by the 0.3.1 engine in its four geometries, open in 0.4.0 with every point at exactly the same place.
+
+Not checked:
+
+- Firefox and Safari.
+- The Tauri desktop shell beyond the compile check in CI. No desktop build belongs to this release.
+
+## Earlier versions
+
 > Written for 0.3.0. For 0.3.1 the version was set to `0.3.1` in the Rust workspace, the Tauri app (`Cargo.toml`, `tauri.conf.json`), the web package and the lockfiles, and the checks listed in `CLAUDE.md` (`cargo fmt`, `cargo test`, `cargo clippy`, `cargo check` for wasm, `npm run check`, `npm run build`) were run. The Tauri desktop build was not run.
 
 These notes distinguish checks actually performed during source preparation from build and runtime checks that still need a developer or CI runner.
