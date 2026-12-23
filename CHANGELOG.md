@@ -4,6 +4,12 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Minkowski spacetime has a 3D view**, like the other planes of the table: two flat sheets, on which each event is a
+  pair of opposite points. Points, lines, light lines, polygons and hyperbolas are shown, and it is built on with the
+  plane's own tools.
+
 ### Changed
 
 - **The 3D view of the Cayley–Klein planes goes on without end.** The surface used to stop at a hard edge; now it, its
@@ -21,6 +27,8 @@ All notable changes to PnM are documented here.
 ### Fixed
 
 - Circles, conics and arcs on those surfaces are smooth, and have no gap where the flat chart is infinitely far away.
+- In the 3D view of the Galilean plane, a figure a few units wide no longer dissolves with the far part of the sheets: they
+  are shown in a unit that fits it.
 
 ## [0.4.0] — 2026-12-23
 

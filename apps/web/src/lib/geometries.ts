@@ -179,10 +179,10 @@ export const TRAITS: Record<GeometryId, Traits> = {
     inSpace: 'The quadric of the plane · each point of the chart is a pair of opposite points here, so every line is a closed curve, the time-like lines of anti-de Sitter too · drag to orbit · pick a tool to build on it, or drag a point',
   },
   minkowski: {
-    curved: () => false, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
+    curved: () => false, grid: 'square', axes: true, globe: false, sheet: true, edge: () => null, step: null,
     welcome: 'Minkowski spacetime — space runs across, time upwards: a circle is a hyperbola, an angle a rapidity, and light travels at 45°',
     framed: () => '',
-    inSpace: '',
+    inSpace: 'Spacetime is flat, so its quadric is two flat sheets · each event is a pair of opposite points here · drag to orbit · pick a tool to build on it, or drag a point',
   },
   normed: {
     curved: () => true, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,

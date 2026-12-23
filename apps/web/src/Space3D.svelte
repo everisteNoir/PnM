@@ -157,7 +157,7 @@
   /** Re-reads the objects from the engine. `animate` false shows a freshly opened document at once. */
   type SolidInfo = { id: number; kind: { type: string; data?: unknown }; hidden?: boolean };
   let solidsCache: SolidInfo[] | null = null;
-  /** The Cayley–Klein plane whose grid the viewer has. */
+  /** The plane on its quadric whose grid the viewer has. */
   let netOf = '';
   /**
    * `moving` is for a point being dragged: what each object is made of cannot change then, so the definitions are
@@ -166,6 +166,9 @@
   export function sync(animate = true, moving = false): void {
     if (!engine || !viewer) return;
     engine.set_skin(isManim());
+    // The grid of a quadric depends on the plane alone, so it is not made again while a point is dragged.
+    const signature = `${engine.surface_reach()}|${engine.signature()}`;
+    if (signature !== netOf) { netOf = signature; engine.fit_surface(); viewer.setNet(engine.surface_grid(), engine.surface_reach()); }
     const data = JSON.parse(engine.space_json()) as SpaceData;
     const lines = engine.space_lines();
     if (lines.length) {
@@ -216,9 +219,6 @@
     }
     data.items.push(...plane);
     count = data.items.length;
-    // The grid of a quadric depends on the plane alone, so it is not made again while a point is dragged.
-    const signature = String(engine.signature());
-    if (signature !== netOf) { netOf = signature; viewer.setNet(engine.surface_grid(), engine.surface_reach()); }
     const fade = engine.surface_fade();
     viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });
     viewer.setData(data, animate && !first);
@@ -241,7 +241,7 @@
   }
   export function holdFit(size: number | null): void { viewer?.set({ held: size }); }
 
-  export function reloaded(): void { first = true; selected = null; mark([]); picked = []; sync(false); }
+  export function reloaded(): void { engine?.fit_surface(); first = true; selected = null; mark([]); picked = []; sync(false); }
 
   function mark(ids: number[]): void { marked = ids; viewer?.setMarked(ids); }
 

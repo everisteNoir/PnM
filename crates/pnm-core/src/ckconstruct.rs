@@ -15,8 +15,8 @@ use crate::hyperbolic::MAX_TESSELLATION_SEGMENTS;
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::space::{Item, Vec3};
 use crate::{
-    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, StraightGeometry, Vec2,
-    PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
+    curve_of, Construction, Curve, GeometryError, GeometryObject, ObjectId, ObjectKind,
+    StraightGeometry, Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::{PI, TAU};
@@ -1223,11 +1223,107 @@ fn arc_on_quadric(plane: Signature, arc: Arc) -> Option<Vec<Vec<Vec3>>> {
     Some(runs)
 }
 
+/// How far from the origin the free points are on the two flat sheets at most, in the unit they are shown in: well
+/// inside what is all there of them.
+const SHEET_FIGURE: f64 = 2.5;
+
+impl Solution {
+    /// The figure in a unit `unit` times as long.
+    fn in_unit(mut self, unit: f64) -> Self {
+        if unit == 1.0 {
+            return self;
+        }
+        let s = 1.0 / unit;
+        let round = |r: &mut Round| match r {
+            Round::Conic(c) => (c.center, c.a, c.b) = (c.center * s, c.a * s, c.b * s),
+            Round::Pair(y0, y1) => (*y0, *y1) = (*y0 * s, *y1 * s),
+        };
+        self.points.values_mut().for_each(|p| *p = *p * s);
+        for l in self.lines.values_mut() {
+            (l.origin, l.direction) = (l.origin * s, l.direction * s);
+        }
+        self.circles.values_mut().for_each(|c| round(&mut c.round));
+        self.conics.values_mut().for_each(round);
+        for a in self.arcs.values_mut() {
+            (a.center, a.start) = (a.center * s, a.start * s);
+        }
+        self
+    }
+}
+
 impl Construction {
+    /// The plane whose quadric the 3D view shows: that of a Cayley–Klein document, or the one spacetime is.
+    fn quadric_plane(&self) -> Option<Signature> {
+        if self.is_minkowski() {
+            Signature::new(0.0, -1.0)
+        } else {
+            self.signature().filter(|_| self.is_ck())
+        }
+    }
+
+    /// Whether the 3D view of this document is its quadric.
+    pub fn on_quadric(&self) -> bool {
+        self.quadric_plane().is_some()
+    }
+
+    /// The figure as lines and conics of the chart.
+    fn quadric_figure(&self) -> Solution {
+        if !self.is_minkowski() {
+            return self.ck_solution();
+        }
+        let mut out = Solution {
+            points: self.positions(),
+            lines: HashMap::new(),
+            circles: HashMap::new(),
+            conics: HashMap::new(),
+            arcs: HashMap::new(),
+        };
+        let index = self.objects.iter().map(|o| (o.id, o)).collect();
+        for object in &self.objects {
+            match curve_of(&index, object.id, &out.points, true) {
+                Some(Curve::Straight {
+                    origin,
+                    direction,
+                    min,
+                    max,
+                }) => {
+                    let line = Straight {
+                        origin,
+                        direction,
+                        min,
+                        max,
+                    };
+                    out.lines.insert(object.id, line);
+                }
+                Some(Curve::Conic(conic)) => {
+                    out.conics.insert(object.id, Round::Conic(conic));
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The unit of length that shows the free points of the figure well inside what is all there of the quadric.
+    /// Only a flat plane (K = 0) has no length of its own to go by; elsewhere it is 1.
+    pub fn ck_surface_unit(&self) -> f64 {
+        if self.quadric_plane().is_none_or(|plane| plane.k1 != 0.0) {
+            return 1.0;
+        }
+        self.objects
+            .iter()
+            .filter(|o| !o.hidden)
+            .filter_map(|o| match o.kind {
+                ObjectKind::Point { position } => Some(position.length() / SHEET_FIGURE),
+                _ => None,
+            })
+            .fold(1.0, f64::max)
+    }
+
     /// The grid on the quadric of [`Self::ck_surface_items`], with the chart's line at infinity, where `W = 0`. It
     /// depends on the plane alone, so it is asked for only when the plane changes.
     pub fn ck_surface_grid(&self) -> Vec<Vec<Vec3>> {
-        let Some(plane) = self.signature().filter(|_| self.is_ck()) else {
+        let Some(plane) = self.quadric_plane() else {
             return Vec::new();
         };
         let mut grid = quadric_grid(plane);
@@ -1239,19 +1335,23 @@ impl Construction {
 
     /// The distances from the centre of space between which the quadric dissolves, since it has no end.
     pub fn ck_surface_fade(&self) -> Option<(f64, f64)> {
-        self.is_ck().then_some(QUADRIC_FADE)
+        self.on_quadric().then_some(QUADRIC_FADE)
     }
 
-    /// The Cayley–Klein document as 3D items on its quadric `W² + k1 (k2 X² + Y²) = 1`: the sphere, the
+    /// A Cayley–Klein document or one of spacetime as 3D items on its quadric `W² + k1 (k2 X² + Y²) = 1`: the sphere, the
     /// hyperboloids of de Sitter and anti-de Sitter, the bowl of the hyperbolic plane, or the two flat sheets
     /// `W = ±1` at K = 0. A point of the chart is a pair of opposite points on it, so both are shown, and a line
     /// is a whole closed curve: the time-like lines of anti-de Sitter go round. It is a view; the objects are
     /// built and dragged with the chart point under the pointer ([`Self::ck_under`]).
-    pub fn ck_surface_items(&self) -> Vec<Item> {
-        let Some(plane) = self.signature() else {
+    /// At K = 0 it is shown in the given unit of length ([`Self::ck_surface_unit`]).
+    pub fn ck_surface_items(&self, unit: f64) -> Vec<Item> {
+        let Some(plane) = self.quadric_plane() else {
             return Vec::new();
         };
-        let solved = self.ck_solution();
+        let mut solved = self.quadric_figure();
+        if plane.k1 == 0.0 {
+            solved = solved.in_unit(unit);
+        }
         let mut out = Vec::new();
         for object in self.objects.iter().filter(|o| !o.hidden) {
             let color = object.style.as_ref().and_then(|s| s.color.clone());
@@ -1298,8 +1398,9 @@ impl Construction {
 
     /// The chart point under the ray from `origin` along `direction` on the quadric shown, the nearest place
     /// it meets that is well seen; `None` when it misses, or meets it where the chart has its line at infinity.
-    pub fn ck_under(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
-        let plane = self.signature()?;
+    pub fn ck_under(&self, origin: Vec3, direction: Vec3, unit: f64) -> Option<Vec2> {
+        let plane = self.quadric_plane()?;
+        let unit = if plane.k1 == 0.0 { unit } else { 1.0 };
         // Back from the upright picture to (X, Y, W).
         let (_, up) = quadric_axes(plane);
         let back = |v: Vec3| {
@@ -1336,7 +1437,7 @@ impl Construction {
             .iter()
             .find_map(|reach| places.iter().find(|p| p.length() <= *reach).copied())
             .and_then(|p| {
-                let out = Vec2::new(p.x / p.z, p.y / p.z);
+                let out = Vec2::new(p.x / p.z, p.y / p.z) * unit;
                 out.is_valid().then_some(out)
             })
     }
@@ -1364,7 +1465,7 @@ mod tests {
         let mut c = Construction::new_cayley_klein(1.0, -1.0).unwrap();
         let (a, b) = (point(&mut c, 0.0, 0.0), point(&mut c, 0.0, 0.3));
         let line = c.add_line(a, b).unwrap();
-        let items = c.ck_surface_items();
+        let items = c.ck_surface_items(1.0);
         let item = items.iter().find(|i| i.id == Some(line.0)).unwrap();
         let ItemKind::Polyline { runs } = &item.kind else {
             panic!("a line is a polyline");
@@ -1389,7 +1490,7 @@ mod tests {
         assert_eq!(points.len(), 2);
         for p in points {
             let from = p.scale(5.0);
-            let found = c.ck_under(from, p.sub(from)).unwrap();
+            let found = c.ck_under(from, p.sub(from), 1.0).unwrap();
             assert!(found.distance(Vec2::new(0.0, 0.3)) < 1e-9, "{found:?}");
         }
     }
@@ -1440,7 +1541,7 @@ mod tests {
             // So does a line of the figure that leaves the plane.
             let (a, b) = (point(&mut c, 0.0, 0.0), point(&mut c, 0.21, 0.4));
             let line = c.add_line(a, b).unwrap();
-            let items = c.ck_surface_items();
+            let items = c.ck_surface_items(1.0);
             let item = items.iter().find(|i| i.id == Some(line.0)).unwrap();
             let ItemKind::Polyline { runs } = &item.kind else {
                 panic!("a line is a polyline");
@@ -1464,7 +1565,7 @@ mod tests {
                 let Round::Conic(conic) = round else {
                     panic!("a conic");
                 };
-                let items = c.ck_surface_items();
+                let items = c.ck_surface_items(1.0);
                 let item = items.iter().find(|i| i.id == Some(id.0)).unwrap();
                 let ItemKind::Polyline { runs } = &item.kind else {
                     panic!("a circle is a polyline");
@@ -1484,6 +1585,65 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn spacetime_is_two_flat_sheets_with_its_own_figure() {
+        let mut c = Construction::new_minkowski();
+        let (a, b) = (point(&mut c, 0.0, 0.0), point(&mut c, 3.0, 10.0));
+        let light = c.add_null_line(a, 0).unwrap();
+        let circle = c.add_circle(a, b).unwrap();
+        // The figure is larger than what is all there of the sheets, so it is shown in a longer unit.
+        let unit = c.ck_surface_unit();
+        assert!((unit - 109.0_f64.sqrt() / SHEET_FIGURE).abs() < 1e-12);
+        let items = c.ck_surface_items(unit);
+        let runs = |id: ObjectId| match &items.iter().find(|i| i.id == Some(id.0)).unwrap().kind {
+            ItemKind::Polyline { runs } => runs.clone(),
+            _ => panic!("a line is a polyline"),
+        };
+        let to = c.ck_surface_fade().unwrap().1;
+        assert!(!c.ck_surface_grid().is_empty());
+        for id in [light, circle] {
+            let runs = runs(id);
+            // On both sheets, and on until nothing is seen of it.
+            assert!(runs.iter().any(|r| r[0].z > 0.0) && runs.iter().any(|r| r[0].z < 0.0));
+            assert_no_loose_ends(&runs, to);
+        }
+        for p in runs(light).iter().flatten() {
+            assert!((p.x - p.y).abs() < 1e-9 && (p.z.abs() - 1.0).abs() < 1e-9);
+        }
+        // Every event of the circle is at the interval of b from a: 9 − 100.
+        for p in runs(circle).iter().flatten() {
+            let s = (p.x * p.x - p.y * p.y) * unit * unit;
+            assert!((s + 91.0).abs() < 1e-6 * unit * unit * to * to, "{p:?}");
+        }
+        // A click on either of its two places is the event.
+        let places = items.iter().filter(|i| i.id == Some(b.0));
+        let places: Vec<Vec3> = places
+            .filter_map(|i| match i.kind {
+                ItemKind::Point { position } => Some(position),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(places.len(), 2);
+        for p in places {
+            assert!(p.length() < QUADRIC_FADE.0);
+            let from = Vec3::new(p.x, p.y, 5.0 * p.z);
+            let found = c.ck_under(from, p.sub(from), unit).unwrap();
+            assert!(found.distance(Vec2::new(3.0, 10.0)) < 1e-9, "{found:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_flat_plane_is_shown_in_another_unit() {
+        let mut flat = Construction::new_cayley_klein(0.0, 0.0).unwrap();
+        point(&mut flat, 5.0, 0.0);
+        assert_eq!(flat.ck_surface_unit(), 5.0 / SHEET_FIGURE);
+        let mut curved = Construction::new_cayley_klein(1.0, 0.0).unwrap();
+        point(&mut curved, 5.0, 0.0);
+        assert_eq!(curved.ck_surface_unit(), 1.0);
+        assert_eq!(curved.ck_surface_items(1.0), curved.ck_surface_items(4.0));
+        assert_eq!(Construction::new().ck_surface_unit(), 1.0);
     }
 
     #[test]

@@ -323,8 +323,10 @@ export interface PnmEngine {
   surface_to_plane(ray: Float64Array, near: Float64Array): Float64Array;
   /** The heights `[from, to]` between which the surface shown fades out; empty when all of it is there. */
   surface_fade(): Float64Array;
-  /** The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane dissolves; empty elsewhere. */
+  /** The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane or of spacetime dissolves; empty elsewhere. */
   surface_reach(): Float64Array;
+  /** Shows the flat sheets of a plane at K = 0 in a unit that brings the figure into what is seen of them. */
+  fit_surface(): void;
   /** The grid on that quadric as x, y, z triples, NaN between two lines; it changes only with the signature. */
   surface_grid(): Float64Array;
   /** How many points the surface shown does not reach. */
