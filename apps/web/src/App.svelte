@@ -2217,8 +2217,11 @@
       if (isTransform(created)) startMorph(selectedId);
     } catch (error) {
       // Do not leave points the tool created itself behind when the construction is impossible.
+      const uneven = (tool === 'ellipse' || tool === 'hyperbola') && documentT <= 0;
       for (const id of createdByTool.reverse()) { try { engine.delete_object(id); } catch { /* already gone */ } }
-      status = error instanceof Error ? error.message : String(error);
+      status = uneven && documentT !== 0 ? `No ${spec.noun} there: its point must be time-like from both foci, or space-like from both`
+        : uneven ? `No ${spec.noun} there: only times count here, so its point must be ${tool === 'ellipse' ? 'before or after both foci' : 'between the two foci'} in time`
+        : error instanceof Error ? error.message : String(error);
       resetPicks();
       refresh();
     }

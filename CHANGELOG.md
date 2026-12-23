@@ -4,6 +4,11 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Ellipses and hyperbolas from two foci in the nine Cayley–Klein planes and Minkowski spacetime.** They are measured with the distance of the plane, so they change shape with K and Time as a circle does. Where the point is not measured alike from both foci there is no such curve, and the status line says why. Points can be put on them, on conics through five points, and lines and circles meet them.
+- The **conic through five points** is also offered in Minkowski spacetime.
+
 ### Performance
 
 - **Large drawings move smoothly:** lines, curves, points and their glows are now drawn by the graphics card (WebGL 2). With 1,000 objects, hovering, panning and placing a circle keep up with the display, where a frame of the flat plane took about 100 ms on an integrated GPU. The look, the glows and the animations of both themes are kept, and where WebGL 2 is missing the app draws as before.

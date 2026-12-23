@@ -264,13 +264,13 @@ const ELLIPTIC_TOOLS = [
 const MINKOWSKI_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center', 'foot', 'median', 'vector', 'light_cone',
   'perpendicular_bisector', 'angle_bisector', 'angle', 'angle_lines', 'tangent_at',
-  'circle', 'compass', 'circle_three', 'polygon', 'reflect', 'reflect_point', 'boost', 'translate', 'dilate',
+  'circle', 'compass', 'circle_three', 'ellipse', 'hyperbola', 'conic_five', 'polygon', 'reflect', 'reflect_point', 'boost', 'translate', 'dilate',
   'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
 ];
 /** What every one of the nine Cayley–Klein planes has: the straight lines of the chart and what the metric gives. */
 const CAYLEY_KLEIN_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center',
-  'parallel', 'limiting_parallel', 'circle', 'polygon', 'angle', 'angle_lines', 'reflect', 'rotate', 'translate', 'conic_five',
+  'parallel', 'limiting_parallel', 'circle', 'polygon', 'angle', 'angle_lines', 'reflect', 'rotate', 'translate', 'ellipse', 'hyperbola', 'conic_five',
   'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
 ];
 /** Straight lines and what a norm gives: no angle, a perpendicular that is the nearest way, and every translation. */

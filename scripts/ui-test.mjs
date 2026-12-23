@@ -936,6 +936,33 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 1`, 'undo to bring Time back');
   }],
+  ['draws an ellipse of de Sitter space from its foci, and says where there is none', async (page) => {
+    await start(page);
+    await page.key('Escape');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="de Sitter"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === -1`, 'de Sitter space');
+    await bent(page);
+    await page.key('Escape');
+    const choose = async () => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type('Ellipse (2');
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    // One focus above the other, and the point beside them: time-like from neither.
+    await choose();
+    for (const [x, y] of [[640, 420], [650, 370], [730, 395]]) await page.click(x, y);
+    await page.untilDraft((list) => kinds(list).endsWith('ellipse'), 'the ellipse');
+    // Beside one focus and above the other: no sum to keep, and no points left behind.
+    const before = kinds(await page.objects());
+    await choose();
+    for (const [x, y] of [[560, 460], [700, 330], [560, 330]]) await page.click(x, y);
+    await page.until(`document.body.textContent.includes('No ellipse there')`, 'the reason');
+    await sleep(300);
+    expect(kinds(await page.objects()) === before, 'points of the failed ellipse stayed');
+  }],
   ['keeps the length of a segment while the Time slider is dragged', async (page) => {
     await start(page);
     await page.key('s');

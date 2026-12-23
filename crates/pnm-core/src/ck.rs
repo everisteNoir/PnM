@@ -24,7 +24,7 @@
 //! is left after taking out `k1`, so that they stay accurate, and continuous, as `k1` goes through zero. A
 //! point where `Q ≤ 0` is outside the absolute and has no metric.
 
-use crate::{Vec2, RELATIVE_TOLERANCE};
+use crate::{Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
 
 /// What is this close to the light cone (or, at `k2 = 0`, to simultaneity), relative to the size of the
 /// pair, is on it; the same margin as `minkowski`.
@@ -99,6 +99,18 @@ fn length(k: f64, s2: f64, c: f64) -> Option<f64> {
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
     a.x * b.y - a.y * b.x
+}
+
+/// The two lines `y = const` where `a y² + b y + c = 0`.
+fn levels(a: f64, b: f64, c: f64) -> Option<Ring> {
+    let disc = b * b - 4.0 * a * c;
+    if !(a.abs() > RELATIVE_TOLERANCE && disc > 0.0) {
+        return None;
+    }
+    let root = disc.sqrt();
+    let q = -0.5 * (b + b.signum() * root);
+    let (y0, y1) = (q / a, c / q);
+    (y0.is_finite() && y1.is_finite()).then(|| Ring::Pair(y0.min(y1), y0.max(y1)))
 }
 
 impl Signature {
@@ -314,15 +326,7 @@ impl Signature {
         let (cx, cy) = (center.x, center.y);
         if k2 == 0.0 {
             // (1 − rq k1) y² − 2 cy y + cy² − rq = 0: two lines of simultaneous events.
-            let (a, b, c) = (1.0 - rq * k1, -2.0 * cy, cy * cy - rq);
-            let disc = b * b - 4.0 * a * c;
-            if !(a.abs() > RELATIVE_TOLERANCE && disc > 0.0) {
-                return None;
-            }
-            let root = disc.sqrt();
-            let q = -0.5 * (b + b.signum() * root);
-            let (y0, y1) = (q / a, c / q);
-            return (y0.is_finite() && y1.is_finite()).then(|| Ring::Pair(y0.min(y1), y0.max(y1)));
+            return levels(1.0 - rq * k1, -2.0 * cy, cy * cy - rq);
         }
         Some(Ring::Conic([
             k2 + k1 * k2 * cy * cy - rq * k1 * k2,
@@ -332,6 +336,78 @@ impl Signature {
             -2.0 * cy,
             k2 * cx * cx + cy * cy - rq,
         ]))
+    }
+
+    /// The conic with foci `f1` and `f2` through `through`: where the two distances to the foci have the same
+    /// sum as there (`sum`), or the same difference. `None` unless `through` has distances of one kind to both,
+    /// neither light-like nor simultaneous, and where the conic falls apart, as the points as far from one focus
+    /// as from the other do.
+    ///
+    /// With `c`, `s` the cosine- and sine-like functions of the two distances and `C`, `S` those of their sum or
+    /// difference `D`, both cases are `c1² + c2² − 2C c1c2 = k1 S²`. On the chart `c = b(p)/√Q(p)` with `b`
+    /// linear, so this is a conic. Written with `b = 1 + k1 β` it can be divided by `k1²`, and has a meaning at
+    /// `k1 = 0`:
+    /// `(β1 − β2)² = S² (k2 x² + y² − β1 − β2 − k1 β1β2) − S⁴ b1b2 / (1 + C)²`.
+    pub fn focal(self, f1: Vec2, f2: Vec2, through: Vec2, sum: bool) -> Option<Ring> {
+        let kinds = [f1, f2].map(|f| self.separation(f, through).map(|s| s.kind));
+        let kind = kinds[0]?;
+        if kinds[1] != kinds[0] || matches!(kind, Kind::Light | Kind::Simultaneous) {
+            return None;
+        }
+        let (k1, k2) = (self.k1, self.k2);
+        // The sine-like functions squared are negative for a space-like distance.
+        let sign = if kind == Kind::Space { -1.0 } else { 1.0 };
+        let [(s1, c1), (s2, c2)] = [f1, f2].map(|f| {
+            let norm = self.q(f) * self.q(through);
+            let s = (self.w(f, through).0 / norm).abs().sqrt();
+            (s, self.b(f, through) / norm.sqrt())
+        });
+        let way = if sum { 1.0 } else { -1.0 };
+        let (s, c) = (s1 * c2 + way * s2 * c1, c1 * c2 - way * k1 * sign * s1 * s2);
+        let near = (s1 * c2).abs() + (s2 * c1).abs();
+        if s.abs() <= PARAMETER_TOLERANCE * near {
+            return None;
+        }
+        // β = u x + v y + w for each focus.
+        let [(u1, v1, w1), (u2, v2, w2)] = [f1, f2].map(|f| {
+            let root = self.q(f).sqrt();
+            let size = k2 * f.x * f.x + f.y * f.y;
+            (k2 * f.x / root, f.y / root, -size / (root * (1.0 + root)))
+        });
+        let ss = sign * s * s;
+        let g = ss * ss / (1.0 + c).powi(2);
+        let (du, dv, dw) = (u1 - u2, v1 - v2, w1 - w2);
+        let (e1, e2) = (1.0 + k1 * w1, 1.0 + k1 * w2);
+        // β1β2 stands in both terms: k1 S² β1β2 and, through b1b2, k1² g β1β2.
+        let both = k1 * ss + k1 * k1 * g;
+        let co = [
+            du * du - ss * k2 + both * u1 * u2,
+            2.0 * du * dv + both * (u1 * v2 + v1 * u2),
+            dv * dv - ss + both * v1 * v2,
+            2.0 * du * dw
+                + ss * (u1 + u2)
+                + k1 * ss * (u1 * w2 + w1 * u2)
+                + k1 * g * (u1 * e2 + u2 * e1),
+            2.0 * dv * dw
+                + ss * (v1 + v2)
+                + k1 * ss * (v1 * w2 + w1 * v2)
+                + k1 * g * (v1 * e2 + v2 * e1),
+            dw * dw + ss * (w1 + w2) + k1 * ss * w1 * w2 + g * e1 * e2,
+        ];
+        if !co.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        if k2 == 0.0 {
+            // Only times count: two lines of simultaneous events, like a circle. The times to the foci add up to
+            // the time between them at every event in between, and differ by it at every other: no curve.
+            let apart = self.w(f1, f2).0 / (self.q(f1) * self.q(f2));
+            if (ss - apart).abs() <= PARAMETER_TOLERANCE * ss {
+                return None;
+            }
+            let size = co.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            return levels(co[2] / size, co[4] / size, co[5] / size);
+        }
+        Some(Ring::Conic(co))
     }
 
     /// `p` turned half way round `x`: the harmonic homology with centre `x` and axis its polar, which in the

@@ -12,6 +12,7 @@
 //! On the light lines `|x| = |t|` much of this has no meaning (a light line is perpendicular to itself), and
 //! what has none is undefined.
 
+use crate::ck::{Ring, Signature};
 use crate::conic::{Conic, ConicKind};
 use crate::geometry::GeometryFamily;
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
@@ -27,6 +28,8 @@ const LIGHT: f64 = 1.0e3 * RELATIVE_TOLERANCE;
 /// How far from its centre a hyperbola is drawn, in world units.
 const REACH: f64 = 500.0;
 const SAMPLES: usize = 400;
+/// The plane as one of the nine Cayley–Klein ones, whose ellipses and hyperbolas it has.
+const FLAT: Signature = Signature { k1: 0.0, k2: -1.0 };
 
 /// The product of two displacements: `x·x' − t·t'`.
 pub(crate) fn dot(a: Vec2, b: Vec2) -> f64 {
@@ -152,8 +155,11 @@ fn centre_of_three(a: Vec2, b: Vec2, c: Vec2) -> Option<Vec2> {
     centre.is_valid().then_some(centre)
 }
 
-/// Both branches of a hyperbola out to [`REACH`], separated by a NaN point.
+/// Both branches of a hyperbola out to [`REACH`], separated by a NaN point; any other conic as it is.
 fn trace(conic: &Conic) -> Vec<Vec2> {
+    if conic.kind != ConicKind::Hyperbola {
+        return conic.samples();
+    }
     let last = (REACH / conic.a).asinh().max(1.0);
     let mut out = Vec::with_capacity(2 * SAMPLES + 3);
     for side in [1.0, -1.0] {
@@ -196,6 +202,16 @@ pub(crate) fn curve(
             }
             _ => None,
         },
+        ObjectKind::Ellipse { f1, f2, through } | ObjectKind::Hyperbola { f1, f2, through } => {
+            let sum = matches!(kind, ObjectKind::Ellipse { .. });
+            match (at(f1), at(f2), at(through)) {
+                (Some(f1), Some(f2), Some(p)) => match FLAT.focal(f1, f2, p, sum) {
+                    Some(Ring::Conic(co)) => Conic::from_coefficients(co).map(Curve::Conic),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
         ObjectKind::PerpendicularBisector { a, b } => at(a)
             .zip(at(b))
             .and_then(|(a, b)| Some(line((a + b) * 0.5, perpendicular(b - a)?))),
@@ -250,6 +266,9 @@ impl Construction {
                 | ObjectKind::Circle { .. }
                 | ObjectKind::CircleCompass { .. }
                 | ObjectKind::CircleThroughThree { .. }
+                | ObjectKind::Ellipse { .. }
+                | ObjectKind::Hyperbola { .. }
+                | ObjectKind::ConicFive { .. }
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::Angle { .. }
                 | ObjectKind::LineAngle { .. }
@@ -559,6 +578,44 @@ mod tests {
         let through = c.add_circle_three(p, q, r).unwrap();
         let centre = c.add_center(through).unwrap();
         close(c.positions()[&centre], Vec2::new(1.0, 2.0));
+    }
+
+    #[test]
+    fn an_ellipse_and_a_hyperbola_are_measured_by_intervals() {
+        let mut c = Construction::new_minkowski();
+        let (f1, f2) = (point(&mut c, -0.5, -1.0), point(&mut c, 0.5, 1.0));
+        let t = point(&mut c, 0.3, 4.0);
+        let (a, b) = (Vec2::new(-0.5, -1.0), Vec2::new(0.5, 1.0));
+        let total = |p: Vec2, way: f64| (interval(a, p) + way * interval(b, p)).abs();
+        for (id, way) in [
+            (c.add_ellipse(f1, f2, t).unwrap(), 1.0),
+            (c.add_hyperbola(f1, f2, t).unwrap(), -1.0),
+        ] {
+            let wanted = total(Vec2::new(0.3, 4.0), way);
+            let run = c
+                .minkowski_conics()
+                .into_iter()
+                .find(|r| r.0 == id)
+                .unwrap()
+                .1;
+            let near: Vec<Vec2> = run.into_iter().filter(|p| p.length() < 20.0).collect();
+            assert!(near.len() > 20);
+            for p in near {
+                // Where the conic touches a light line of a focus, the sum turns into the difference.
+                let off = [way, -way].map(|w| (total(p, w) - wanted).abs());
+                assert!(off[0].min(off[1]) < 1e-6, "{p:?} {off:?}");
+            }
+        }
+        // Space-like from one focus, time-like from the other: there is nothing to add up.
+        let side = point(&mut c, 9.0, 0.0);
+        assert!(matches!(
+            c.add_ellipse(f1, side, t),
+            Err(GeometryError::DegenerateDefinition)
+        ));
+        let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(again, c);
+        let svg = to_svg(&c, &ExportOptions::default()).unwrap();
+        assert!(svg.contains("<polyline"));
     }
 
     #[test]

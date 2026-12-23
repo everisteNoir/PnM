@@ -61,8 +61,9 @@ struct Solution {
     points: HashMap<ObjectId, Vec2>,
     lines: HashMap<ObjectId, Straight>,
     circles: HashMap<ObjectId, Circle>,
-    /// Conics through five points: the chart is a projective one, so they are the conics of the plane it is drawn on.
-    conics: HashMap<ObjectId, Conic>,
+    /// Conics through five points (the chart is a projective one, so they are the conics of the plane it is drawn
+    /// on), and ellipses and hyperbolas, which are measured from their foci like a circle from its centre.
+    conics: HashMap<ObjectId, Round>,
 }
 
 /// Where the line `origin + t direction` meets the horizontal line `y = y`.
@@ -75,7 +76,37 @@ fn cross(a: Vec2, b: Vec2) -> f64 {
     a.x * b.y - a.y * b.x
 }
 
+impl Round {
+    fn of(ring: Ring) -> Option<Self> {
+        match ring {
+            Ring::Conic(co) => Conic::from_coefficients(co).map(Self::Conic),
+            Ring::Pair(y0, y1) => Some(Self::Pair(y0, y1)),
+        }
+    }
+
+    /// The curve as `[x0, y0, ...]`, NaN between two pieces.
+    fn run(self, samples: impl Fn(Conic) -> Vec<Vec2>) -> Vec<f64> {
+        let points = match self {
+            Self::Conic(c) => samples(c),
+            Self::Pair(y0, y1) => vec![
+                Vec2::new(-REACH, y0),
+                Vec2::new(REACH, y0),
+                Vec2::new(f64::NAN, f64::NAN),
+                Vec2::new(-REACH, y1),
+                Vec2::new(REACH, y1),
+            ],
+        };
+        points.iter().flat_map(|p| [p.x, p.y]).collect()
+    }
+}
+
 impl Solution {
+    /// The circle or conic `id`.
+    fn round(&self, id: &ObjectId) -> Option<Round> {
+        let circle = self.circles.get(id).map(|c| c.round);
+        circle.or_else(|| self.conics.get(id).copied())
+    }
+
     /// The `index`-th meet of two curves: one for two lines, two for a line and a circle, four for two circles.
     fn meet(&self, first: ObjectId, second: ObjectId, index: u8) -> Option<Vec2> {
         let index = usize::from(index);
@@ -90,11 +121,10 @@ impl Solution {
                 let (s, t) = (cross(gap, b.direction) / det, cross(gap, a.direction) / det);
                 (a.holds(s) && b.holds(t)).then(|| a.at(s))
             }
-            (Some(line), None) => self.line_meets(*line, self.circles.get(&second)?, index),
-            (None, Some(line)) => self.line_meets(*line, self.circles.get(&first)?, index),
+            (Some(line), None) => self.line_meets(*line, self.round(&second)?, index),
+            (None, Some(line)) => self.line_meets(*line, self.round(&first)?, index),
             (None, None) => {
-                let (a, b) = (self.circles.get(&first)?, self.circles.get(&second)?);
-                let found = match (a.round, b.round) {
+                let found = match (self.round(&first)?, self.round(&second)?) {
                     (Round::Conic(p), Round::Conic(q)) => p.cross(&|x| q.value(x), &|_| true),
                     (Round::Pair(y0, y1), Round::Conic(c))
                     | (Round::Conic(c), Round::Pair(y0, y1)) => {
@@ -118,8 +148,8 @@ impl Solution {
         }
     }
 
-    fn line_meets(&self, line: Straight, circle: &Circle, index: usize) -> Option<Vec2> {
-        let t = match circle.round {
+    fn line_meets(&self, line: Straight, round: Round, index: usize) -> Option<Vec2> {
+        let t = match round {
             Round::Conic(c) => {
                 let hits = c.line_hits(line.origin, line.direction);
                 // A tangent touches once.
@@ -181,11 +211,7 @@ impl Solution {
                 }
                 ObjectKind::Circle { center, through } => {
                     if let (Some(c), Some(t)) = (at(center), at(through)) {
-                        let round = match plane.circle(c, t) {
-                            Some(Ring::Conic(co)) => Conic::from_coefficients(co).map(Round::Conic),
-                            Some(Ring::Pair(y0, y1)) => Some(Round::Pair(y0, y1)),
-                            None => None,
-                        };
+                        let round = plane.circle(c, t).and_then(Round::of);
                         if let (Some(round), Some(radius)) = (round, plane.separation(c, t)) {
                             solved.circles.insert(
                                 object.id,
@@ -206,7 +232,17 @@ impl Solution {
                 ObjectKind::ConicFive { points } => {
                     let corners: Option<Vec<Vec2>> = points.iter().map(at).collect();
                     if let Some(conic) = corners.and_then(|c| Conic::through_points(&c)) {
-                        solved.conics.insert(object.id, conic);
+                        solved.conics.insert(object.id, Round::Conic(conic));
+                    }
+                    None
+                }
+                ObjectKind::Ellipse { f1, f2, through }
+                | ObjectKind::Hyperbola { f1, f2, through } => {
+                    let sum = matches!(object.kind, ObjectKind::Ellipse { .. });
+                    if let (Some(f1), Some(f2), Some(p)) = (at(f1), at(f2), at(through)) {
+                        if let Some(round) = plane.focal(f1, f2, p, sum).and_then(Round::of) {
+                            solved.conics.insert(object.id, round);
+                        }
                     }
                     None
                 }
@@ -220,7 +256,7 @@ impl Solution {
                     if let Some(l) = solved.lines.get(curve) {
                         Some(l.at(parameter.clamp(l.min, l.max)))
                     } else {
-                        match solved.circles.get(curve).map(|c| c.round) {
+                        match solved.round(curve) {
                             Some(Round::Conic(c)) => Some(c.point(*parameter)),
                             _ => None,
                         }
@@ -439,6 +475,8 @@ impl Construction {
                 | ObjectKind::Perpendicular { .. }
                 | ObjectKind::Circle { .. }
                 | ObjectKind::ConicFive { .. }
+                | ObjectKind::Ellipse { .. }
+                | ObjectKind::Hyperbola { .. }
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::Angle { .. }
                 | ObjectKind::LineAngle { .. }
@@ -520,7 +558,9 @@ impl Construction {
             | ObjectKind::Parallel { .. }
             | ObjectKind::LimitingParallel { .. } => solved.lines.contains_key(&id),
             ObjectKind::Circle { .. } => solved.circles.contains_key(&id),
-            ObjectKind::ConicFive { .. } => solved.conics.contains_key(&id),
+            ObjectKind::ConicFive { .. }
+            | ObjectKind::Ellipse { .. }
+            | ObjectKind::Hyperbola { .. } => solved.conics.contains_key(&id),
             ObjectKind::Polygon { vertices } => {
                 vertices.iter().all(|v| solved.points.contains_key(v))
             }
@@ -545,7 +585,7 @@ impl Construction {
                 ((near - l.origin).x * d.x + (near - l.origin).y * d.y) / (d.x * d.x + d.y * d.y);
             return t.is_finite().then(|| t.clamp(l.min, l.max));
         }
-        match solved.circles.get(&curve)?.round {
+        match solved.round(&curve)? {
             Round::Conic(c) => Some(c.nearest_param(near)),
             Round::Pair(..) => None,
         }
@@ -556,7 +596,7 @@ impl Construction {
         if let Some(l) = solved.lines.get(&id) {
             return Some((l.min.max(-10.0), l.max.min(10.0)));
         }
-        match solved.circles.get(&id)?.round {
+        match solved.round(&id)? {
             Round::Conic(c) if c.kind == ConicKind::Ellipse => Some((-PI, PI)),
             Round::Conic(_) => Some((-6.0, 6.0)),
             Round::Pair(..) => None,
@@ -631,21 +671,8 @@ impl Construction {
                     let unit = REACH / l.direction.length();
                     let (lo, hi) = (l.min.max(-unit), l.max.min(unit));
                     flat(&[l.at(lo), l.at(hi)])
-                } else if let Some(c) = solved.circles.get(&object.id) {
-                    match c.round {
-                        Round::Conic(conic) => {
-                            flat(&conic.samples_at(pixels_per_unit, tolerance_px))
-                        }
-                        Round::Pair(y0, y1) => flat(&[
-                            Vec2::new(-REACH, y0),
-                            Vec2::new(REACH, y0),
-                            Vec2::new(f64::NAN, f64::NAN),
-                            Vec2::new(-REACH, y1),
-                            Vec2::new(REACH, y1),
-                        ]),
-                    }
-                } else if let Some(conic) = solved.conics.get(&object.id) {
-                    flat(&conic.samples_at(pixels_per_unit, tolerance_px))
+                } else if let Some(round) = solved.round(&object.id) {
+                    round.run(|c| c.samples_at(pixels_per_unit, tolerance_px))
                 } else if let ObjectKind::Polygon { vertices } = &object.kind {
                     let corners: Option<Vec<Vec2>> = vertices
                         .iter()
@@ -772,29 +799,8 @@ impl Construction {
     /// The circle a circle would be with its centre and a point on it where they are given, as a polyline with
     /// a NaN point between two pieces; empty where there is none.
     pub fn ck_circle_preview(&self, center: Vec2, through: Vec2) -> Vec<f64> {
-        let round = match self.plane().circle(center, through) {
-            Some(Ring::Conic(co)) => Conic::from_coefficients(co).map(Round::Conic),
-            Some(Ring::Pair(y0, y1)) => Some(Round::Pair(y0, y1)),
-            None => None,
-        };
-        match round {
-            Some(Round::Conic(c)) => c.samples().into_iter().flat_map(|p| [p.x, p.y]).collect(),
-            Some(Round::Pair(y0, y1)) => {
-                vec![
-                    -REACH,
-                    y0,
-                    REACH,
-                    y0,
-                    f64::NAN,
-                    f64::NAN,
-                    -REACH,
-                    y1,
-                    REACH,
-                    y1,
-                ]
-            }
-            None => Vec::new(),
-        }
+        let round = self.plane().circle(center, through).and_then(Round::of);
+        round.map_or_else(Vec::new, |round| round.run(|c| c.samples()))
     }
 
     /// The two light directions at `p` in a Cayley–Klein spacetime; `None` where there are none.
@@ -1293,6 +1299,162 @@ mod tests {
         assert!(c.ck_object_defined(conic));
         let text = c.to_json().unwrap();
         assert_eq!(Construction::from_json(&text).unwrap(), c);
+    }
+
+    #[test]
+    fn five_points_of_a_circle_give_that_circle_in_every_plane_that_has_a_conic_for_one() {
+        for (k1, k2) in [
+            (-1.0, 1.0),
+            (0.0, 1.0),
+            (1.0, 1.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (-0.5, 0.4),
+            (0.7, -0.3),
+        ] {
+            let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+            let (o, t) = (point(&mut c, 0.1, 0.05), point(&mut c, 0.15, 0.4));
+            let circle = c.add_circle(o, t).unwrap();
+            let Round::Conic(round) = c.ck_solution().circles[&circle].round else {
+                panic!("({k1}, {k2}) has a pair of lines")
+            };
+            let on: Vec<ObjectId> = [-1.1, -0.4, 0.2, 0.7, 1.3]
+                .iter()
+                .map(|u| c.add_point_on(circle, round.point(*u)).unwrap())
+                .collect();
+            let conic = c.add_conic_through(&on).unwrap();
+            let solved = c.ck_solution();
+            let Round::Conic(drawn) = solved.conics[&conic] else {
+                panic!("({k1}, {k2}) has a pair of lines")
+            };
+            assert_eq!(drawn.kind, round.kind, "({k1}, {k2})");
+            for i in 0..12 {
+                let p = round.point(-1.5 + 0.25 * f64::from(i));
+                let off = drawn.value(p).abs() / (1.0 + p.length().powi(2));
+                assert!(off < 1e-6, "({k1}, {k2}): {p:?} is off by {off}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_ellipse_and_a_hyperbola_keep_the_sum_and_the_difference_of_the_distances() {
+        for (k1, k2) in [
+            (-1.0, 1.0),
+            (0.0, 1.0),
+            (1.0, 1.0),
+            (-1.0, 0.0),
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1e-9, 1.0),
+            (-1e-7, -0.4),
+            (0.6, 1e-6),
+        ] {
+            let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+            // The second point has space-like distances to its foci where the others have time-like ones; the
+            // third lies between its foci in time.
+            for (feet, through) in [
+                ([(-0.05, -0.2), (0.08, 0.1)], (0.1, 0.45)),
+                ([(-0.2, -0.05), (0.1, 0.08)], (0.45, 0.1)),
+                ([(-0.05, -0.3), (0.08, 0.4)], (0.1, 0.1)),
+            ] {
+                let [f1, f2] = feet.map(|(x, y)| point(&mut c, x, y));
+                let t = point(&mut c, through.0, through.1);
+                let plane = c.plane();
+                let to = |f: (f64, f64), p: Vec2| {
+                    plane.separation(Vec2::new(f.0, f.1), p).map(|s| s.signed())
+                };
+                let at = Vec2::new(through.0, through.1);
+                let (d1, d2) = (to(feet[0], at).unwrap(), to(feet[1], at).unwrap());
+                let between = (feet[0].1 - at.y) * (feet[1].1 - at.y) < 0.0;
+                for sum in [true, false] {
+                    if k2 == 0.0 && sum == between {
+                        // Only times count: they add up to one number everywhere between the foci, and differ by
+                        // one everywhere else.
+                        let none = if sum {
+                            c.add_ellipse(f1, f2, t)
+                        } else {
+                            c.add_hyperbola(f1, f2, t)
+                        };
+                        assert!(none.is_err(), "({k1}, {k2}) {sum}");
+                        continue;
+                    }
+                    let id = if sum {
+                        c.add_ellipse(f1, f2, t).unwrap()
+                    } else {
+                        c.add_hyperbola(f1, f2, t).unwrap()
+                    };
+                    let run = &c
+                        .ck_curves(60.0, 0.05)
+                        .into_iter()
+                        .find(|r| r.0 == id)
+                        .unwrap()
+                        .1;
+                    let wanted = if sum {
+                        (d1 + d2).abs()
+                    } else {
+                        (d1 - d2).abs()
+                    };
+                    let mut checked = 0;
+                    for p in run.chunks(2).map(|p| {
+                        // The lines of a Galilean row are given by their far ends; here, by their middle.
+                        Vec2::new(if k2 == 0.0 { 0.0 } else { p[0] }, p[1])
+                    }) {
+                        // Beyond the absolute there are no distances, and far out little is left of them.
+                        let (Some(a), Some(b)) = (to(feet[0], p), to(feet[1], p)) else {
+                            continue;
+                        };
+                        if p.length() > 3.0 || a * b <= 0.0 {
+                            continue;
+                        }
+                        // One conic can hold both: where it touches a light line of a focus, the sum turns into
+                        // the difference.
+                        let mut off = ((a + b).abs() - wanted).abs();
+                        off = off.min(((a - b).abs() - wanted).abs());
+                        if k1 > 0.0 && k2 >= 0.0 {
+                            // Round a closed line the other way.
+                            let whole = TAU / k1.sqrt();
+                            off = off.min(((a + b).abs() - (whole - wanted)).abs());
+                        }
+                        assert!(
+                            off < 1e-5,
+                            "({k1}, {k2}) {sum} {p:?}: {a} {b}, not {wanted}"
+                        );
+                        checked += 1;
+                    }
+                    assert!(checked > 0, "({k1}, {k2}) {sum}: nothing to check");
+                    let off = match c.ck_solution().conics[&id] {
+                        Round::Conic(k) => (k.point(k.nearest_param(at)) - at).length(),
+                        Round::Pair(y0, y1) => (at.y - y0).abs().min((at.y - y1).abs()),
+                    };
+                    assert!(off < 1e-6, "({k1}, {k2}) {sum}: {off} from its point");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_can_be_put_on_an_ellipse_and_a_line_meets_it() {
+        let mut c = Construction::new_cayley_klein(-1.0, -1.0).unwrap();
+        let (f1, f2) = (point(&mut c, -0.1, -0.2), point(&mut c, 0.1, 0.15));
+        let t = point(&mut c, 0.05, 0.5);
+        let ellipse = c.add_ellipse(f1, f2, t).unwrap();
+        let on = c.add_point_on(ellipse, Vec2::new(0.3, 0.6)).unwrap();
+        let line = c.add_line(f1, on).unwrap();
+        let meet = c.add_intersection(line, ellipse, 0).unwrap();
+        assert!(c.ck_positions().contains_key(&meet));
+        let text = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&text).unwrap(), c);
+        // Time-like from one focus and space-like from the other: there is nothing to add up.
+        let side = point(&mut c, 0.45, 0.2);
+        assert!(c.add_ellipse(f1, side, t).is_err());
+        // As far from one focus as from the other: no hyperbola.
+        let (a, b) = (point(&mut c, -0.1, 0.0), point(&mut c, 0.1, 0.0));
+        let above = point(&mut c, 0.0, 0.4);
+        assert!(c.add_hyperbola(a, b, above).is_err());
     }
 
     #[test]

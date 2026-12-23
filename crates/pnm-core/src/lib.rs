@@ -1652,7 +1652,12 @@ impl Construction {
         } else {
             ObjectKind::Ellipse { f1, f2, through }
         };
-        if self.is_hyperbolic() || self.is_spherical() || self.is_elliptic() {
+        if self.is_hyperbolic()
+            || self.is_spherical()
+            || self.is_elliptic()
+            || self.is_ck()
+            || self.is_minkowski()
+        {
             return self.push_conic(kind);
         }
         let shape = if hyperbola {

@@ -47,9 +47,13 @@ Both sliders keep the lengths drawn (segments, the sides of polygons, the radii 
 
 ## Tools
 
-Point, line, segment, ray, midpoint, intersection, perpendicular, centre, circle, conic through five points (the chart is a projective plane, so it is the same conic in every cell), polygon, the two angle tools, reflection in a line, rotation, translation, the parallel and the limiting parallels, the distance, length, area and radius measures, and text.
+Point, line, segment, ray, midpoint, intersection, perpendicular, centre, circle, ellipse and hyperbola from two foci, conic through five points, polygon, the two angle tools, reflection in a line, rotation, translation, the parallel and the limiting parallels, the distance, length, area and radius measures, and text.
 
 A **rotation** turns by an angle of the plane: degrees when angles turn, a rapidity (in the same units) for a boost, a difference of speeds for a Galilean shear. A **translation** moves along the line from its first point to its second by the interval between them; it is two half turns, so it exists in all nine planes. Where K = 0 a line has one **parallel** through a point. Where the absolute is real, the two **limiting parallels** run from the point to where the line meets the absolute, as in the Klein disk.
+
+**Ellipse and hyperbola** are measured from their foci, so like a circle they look different in every cell: the points whose two distances to the foci have the same sum, or the same difference, as at the point given. Each is one conic of the chart. In the boost row that conic can touch a light line through a focus, and there the sum turns into the difference: both arcs are drawn. The point must be time-like from both foci or space-like from both; otherwise there is no sum to keep, and the status line says so. In the Galilean row only times count, so an ellipse is two lines of simultaneous events outside its foci, and a hyperbola two between them.
+
+A **conic through five points** is not measured at all. Five points have only one conic through them, and the chart is a projective plane, so the same five points give the same curve in every cell. When the five lie on a circle of the plane, it is that circle.
 
 **In 3D** the plane is shown on its quadric `W² + k1 (k2 X² + Y²) = 1`. A chart point `(x, y)` goes to `±(x, y, 1)/√Q`. The quadric is the sphere, the bowl of the hyperbolic plane, the one-sheeted hyperboloids of de Sitter and anti-de Sitter, a cylinder at Time = 0, or two flat sheets at K = 0. Its axis stands upright. The chart is projective, so it is already the quotient by ±: every point is shown as its two opposite points, and every line as a whole closed curve through the chart's line at infinity. That is how the time-like lines of anti-de Sitter close up round the waist of their hyperboloid, while those of de Sitter run off as hyperbolas. You build on the quadric with the plane's own tools; a click is the chart point under it.
 
@@ -60,7 +64,7 @@ The area of a polygon is the integral of `dx dy / Q^(3/2)` over it. At K = 0 tha
 - A point at infinity is undefined.
 - A point cannot be placed on a Galilean circle (a pair of lines).
 - All lengths are kept only in a document of at most 16 points. In a larger one each point keeps its distance from the origin, moving along its ray from there, and the panel says how many of the lengths drawn change.
-- Arcs, sectors, conics other than through five points, loci, constraints and GeoGebra export are not available.
+- Arcs, sectors, parabolas, loci, constraints and GeoGebra export are not available.
 - In 3D the plane is shown on its quadric, but solids cannot be built there.
 
 The work still open is listed in [the roadmap](ROADMAP.md).
