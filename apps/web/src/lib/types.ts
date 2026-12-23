@@ -222,6 +222,9 @@ export interface ExportOptions { theme: 'print' | 'universe'; grid: boolean; axe
 /** Where a bend arrived, and what stood in the way of going all of it. */
 export interface BendReport { curvature: number; blockers: { objects: number[]; constraints: number[]; solids: number[]; scene: boolean }; /** Drawn lengths that could not be kept as they measured. */ loosened: number }
 
+/** A slider: a named number that formulas read. */
+export interface ParameterInfo { name: string; value: number; min: number; max: number; }
+
 export interface PnmEngine {
   snapshot(): Construction;
   to_json(): string;
