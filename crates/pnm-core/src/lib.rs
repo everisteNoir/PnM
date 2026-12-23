@@ -1052,6 +1052,8 @@ pub enum GeometryError {
     /// The defining points are collinear, coincident or otherwise cannot define the object.
     DegenerateDefinition,
     UnsupportedFormatVersion(u32),
+    /// No rotation of the plane about the centre takes the one direction to the other.
+    NoTurn,
     InvalidProject(String),
     Serialization(String),
 }
@@ -1086,6 +1088,10 @@ impl fmt::Display for GeometryError {
             Self::UnsupportedFormatVersion(version) => {
                 write!(f, "project format version {version} is not supported")
             }
+            Self::NoTurn => write!(
+                f,
+                "no turn about the centre takes the start to that side of it"
+            ),
             Self::InvalidProject(message) => write!(f, "invalid project: {message}"),
             Self::Serialization(message) => write!(f, "project serialization failed: {message}"),
         }
@@ -1472,7 +1478,7 @@ impl Construction {
         end: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
         self.check_arc_points(center, start, end)?;
-        self.push_object(ObjectKind::Arc { center, start, end })
+        self.push_arc(ObjectKind::Arc { center, start, end })
     }
 
     pub fn add_sector(
@@ -1482,7 +1488,16 @@ impl Construction {
         end: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
         self.check_arc_points(center, start, end)?;
-        self.push_object(ObjectKind::Sector { center, start, end })
+        self.push_arc(ObjectKind::Sector { center, start, end })
+    }
+
+    /// In a Cayley–Klein plane the turn may not exist: no boost takes a time-like direction to a space-like one.
+    fn push_arc(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
+        let turns = self.is_ck();
+        self.push_object(kind).map_err(|error| match error {
+            GeometryError::DegenerateDefinition if turns => GeometryError::NoTurn,
+            error => error,
+        })
     }
 
     fn check_arc_points(

@@ -465,6 +465,34 @@ impl Signature {
         out.is_valid().then_some(out)
     }
 
+    /// The turn about `center` that takes `start` onto the side of `end`, as an angle for [`Self::rotate`]. Where
+    /// angles turn it is anticlockwise, less than a whole turn; a boost or a shear goes the one way there is, and
+    /// there is none between directions of two kinds or on two sides, nor along a light direction.
+    pub fn sweep(self, center: Vec2, start: Vec2, end: Vec2) -> Option<f64> {
+        let (u, w) = (start - center, end - center);
+        let size = self.angle(center, u, w)?;
+        let left = cross(u, w) >= 0.0;
+        let sweep = if self.k2 > 0.0 {
+            if left {
+                size
+            } else {
+                std::f64::consts::TAU / self.k2.sqrt() - size
+            }
+        } else if left == (self.direction_kind(center, u) != Kind::Space) {
+            // A boost moves the space-like directions the other way round.
+            size
+        } else {
+            -size
+        };
+        (sweep != 0.0).then_some(sweep)
+    }
+
+    /// Whether two chart points on one circle about `center` are on the same side of the chart's line at
+    /// infinity as seen from there: a circle that runs through infinity changes side.
+    pub fn same_side(self, center: Vec2, a: Vec2, b: Vec2) -> bool {
+        self.b(center, a) * self.b(center, b) > 0.0
+    }
+
     /// Where the line `origin + t direction` meets the absolute, as `[t0, t1]` with `t0 < t1`; `None` at
     /// `k1 = 0` (the absolute is at infinity) or where they do not meet in two points.
     pub fn absolute_meets(self, origin: Vec2, direction: Vec2) -> Option<[f64; 2]> {

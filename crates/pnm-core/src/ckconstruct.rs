@@ -11,6 +11,7 @@ use crate::bend::LengthPlan;
 use crate::ck::{Kind, Ring, Separation, Signature};
 use crate::conic::{Conic, ConicKind};
 use crate::geometry::{GeometryConfig, GeometryFamily, SignatureConfig};
+use crate::hyperbolic::MAX_TESSELLATION_SEGMENTS;
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::space::{Item, Vec3};
 use crate::{
@@ -22,6 +23,9 @@ use std::f64::consts::{PI, TAU};
 
 /// How far an endless line is drawn from its origin, in world units.
 const REACH: f64 = 1.0e4;
+
+/// The least number of steps an arc is drawn with.
+const ARC_STEPS: f64 = 48.0;
 
 #[derive(Debug, Clone, Copy)]
 struct Straight {
@@ -55,6 +59,56 @@ struct Circle {
     radius: Separation,
 }
 
+/// The arc or sector about `center` from `start`, turned by `sweep` (see [`Signature::sweep`]).
+#[derive(Debug, Clone, Copy)]
+struct Arc {
+    center: Vec2,
+    start: Vec2,
+    sweep: f64,
+    sector: bool,
+}
+
+impl Arc {
+    /// The arc as a polyline with a NaN point where it runs through infinity, closed through its centre when
+    /// it is a sector's; none for a sector that runs through infinity, which has no inside in the chart.
+    fn run(self, plane: Signature, pixels_per_unit: f64, tolerance_px: f64) -> Option<Vec<f64>> {
+        let turn = self.sweep.abs() * plane.k2.abs().sqrt();
+        let size = (self.start - self.center).length() * pixels_per_unit;
+        let steps = (turn * (size / tolerance_px).sqrt()).ceil();
+        let steps = steps.clamp(ARC_STEPS, MAX_TESSELLATION_SEGMENTS as f64) as usize;
+        let mut out = Vec::with_capacity(2 * steps + 6);
+        if self.sector {
+            out.extend([self.center.x, self.center.y]);
+        }
+        let mut last: Option<Vec2> = None;
+        for i in 0..=steps {
+            let angle = self.sweep * i as f64 / steps as f64;
+            let at = plane
+                .rotate(self.start, self.center, angle)
+                .filter(|p| p.length() <= REACH);
+            let joined = match (last, at) {
+                (Some(a), Some(b)) => plane.same_side(self.center, a, b),
+                (None, Some(_)) => i == 0,
+                _ => false,
+            };
+            if !joined {
+                if self.sector {
+                    return None;
+                }
+                out.extend([f64::NAN, f64::NAN]);
+            }
+            if let Some(p) = at {
+                out.extend([p.x, p.y]);
+            }
+            last = at;
+        }
+        if self.sector {
+            out.extend([self.center.x, self.center.y]);
+        }
+        Some(out)
+    }
+}
+
 /// Everything a Cayley–Klein document evaluates to, computed in ID order.
 #[derive(Default)]
 struct Solution {
@@ -64,6 +118,7 @@ struct Solution {
     /// Conics through five points (the chart is a projective one, so they are the conics of the plane it is drawn
     /// on), and ellipses and hyperbolas, which are measured from their foci like a circle from its centre.
     conics: HashMap<ObjectId, Round>,
+    arcs: HashMap<ObjectId, Arc>,
 }
 
 /// Where the line `origin + t direction` meets the horizontal line `y = y`.
@@ -221,6 +276,24 @@ impl Solution {
                                     radius,
                                 },
                             );
+                        }
+                    }
+                    None
+                }
+                ObjectKind::Arc { center, start, end }
+                | ObjectKind::Sector { center, start, end } => {
+                    if let (Some(c), Some(s), Some(e)) = (at(center), at(start), at(end)) {
+                        if let Some(sweep) = plane.sweep(c, s, e) {
+                            let sector = matches!(object.kind, ObjectKind::Sector { .. });
+                            let arc = Arc {
+                                center: c,
+                                start: s,
+                                sweep,
+                                sector,
+                            };
+                            if arc.run(plane, 1.0, 1.0).is_some() {
+                                solved.arcs.insert(object.id, arc);
+                            }
                         }
                     }
                     None
@@ -474,6 +547,8 @@ impl Construction {
                 | ObjectKind::Intersection { .. }
                 | ObjectKind::Perpendicular { .. }
                 | ObjectKind::Circle { .. }
+                | ObjectKind::Arc { .. }
+                | ObjectKind::Sector { .. }
                 | ObjectKind::ConicFive { .. }
                 | ObjectKind::Ellipse { .. }
                 | ObjectKind::Hyperbola { .. }
@@ -558,6 +633,7 @@ impl Construction {
             | ObjectKind::Parallel { .. }
             | ObjectKind::LimitingParallel { .. } => solved.lines.contains_key(&id),
             ObjectKind::Circle { .. } => solved.circles.contains_key(&id),
+            ObjectKind::Arc { .. } | ObjectKind::Sector { .. } => solved.arcs.contains_key(&id),
             ObjectKind::ConicFive { .. }
             | ObjectKind::Ellipse { .. }
             | ObjectKind::Hyperbola { .. } => solved.conics.contains_key(&id),
@@ -662,6 +738,7 @@ impl Construction {
     }
 
     pub fn ck_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<(ObjectId, Vec<f64>)> {
+        let plane = self.plane();
         let solved = self.ck_solution();
         let flat = |points: &[Vec2]| points.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f64>>();
         self.objects
@@ -673,6 +750,8 @@ impl Construction {
                     flat(&[l.at(lo), l.at(hi)])
                 } else if let Some(round) = solved.round(&object.id) {
                     round.run(|c| c.samples_at(pixels_per_unit, tolerance_px))
+                } else if let Some(arc) = solved.arcs.get(&object.id) {
+                    arc.run(plane, pixels_per_unit, tolerance_px)?
                 } else if let ObjectKind::Polygon { vertices } = &object.kind {
                     let corners: Option<Vec<Vec2>> = vertices
                         .iter()
@@ -1710,6 +1789,105 @@ mod tests {
         c.add_segment(p, a).unwrap();
         history.begin_gesture();
         assert_eq!(history.set_signature(&mut c, 0.0, 0.0).unwrap(), 1);
+    }
+
+    /// Points of the first quadrant and one below: the plain way from `s` to `e` turns left.
+    #[test]
+    fn an_arc_keeps_its_radius_and_ends_on_the_side_it_is_drawn_to() {
+        let vertical = [(0.05, 0.45), (-0.1, 0.3)];
+        for (k1, k2) in [
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (1.0, 0.0),
+            (0.0, 0.0),
+            (-1.0, 0.0),
+            (1.0, -1.0),
+            (0.0, -1.0),
+            (-1.0, -1.0),
+            (0.4, 0.3),
+            (-0.5, -0.2),
+        ] {
+            let plane = Signature::new(k1, k2).unwrap();
+            for centre in [(0.0, 0.0), (0.12, -0.1)] {
+                let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+                let o = point(&mut c, centre.0, centre.1);
+                let [s, e] = vertical.map(|(x, y)| point(&mut c, x, y));
+                for (from, to) in [(s, e), (e, s)] {
+                    let arc = c.add_arc(o, from, to).unwrap();
+                    let sector = c.add_sector(o, from, to).unwrap();
+                    let at = c.positions();
+                    let curves: HashMap<_, _> = c.ck_curves(80.0, 0.1).into_iter().collect();
+                    let run: Vec<Vec2> = curves[&arc]
+                        .chunks(2)
+                        .map(|p| Vec2::new(p[0], p[1]))
+                        .collect();
+                    let radius = plane.separation(at[&o], at[&from]).unwrap();
+                    for p in &run {
+                        let here = plane.separation(at[&o], *p).unwrap();
+                        assert_eq!(here.kind, radius.kind);
+                        assert!((here.value - radius.value).abs() < 1e-7, "{k1} {k2} {p:?}");
+                    }
+                    assert!(run[0].distance(at[&from]) < 1e-9);
+                    let (last, end) = (run[run.len() - 1] - at[&o], at[&to] - at[&o]);
+                    assert!(cross(last, end).abs() < 1e-7 * last.length() * end.length());
+                    assert!(last.x * end.x + last.y * end.y > 0.0, "{k1} {k2}");
+                    // The sector is the same arc closed through its centre.
+                    let around = &curves[&sector];
+                    assert_eq!(around.len(), 2 * run.len() + 4);
+                    assert_eq!(around[..2], around[around.len() - 2..]);
+                }
+                // Where angles turn, the two arcs together are the whole circle; elsewhere they go one way.
+                let there = plane.sweep(c.positions()[&o], c.positions()[&s], c.positions()[&e]);
+                let back = plane.sweep(c.positions()[&o], c.positions()[&e], c.positions()[&s]);
+                let whole = there.unwrap() + back.unwrap();
+                let expected = if k2 > 0.0 { TAU / k2.sqrt() } else { 0.0 };
+                assert!((whole - expected).abs() < 1e-9, "{k1} {k2}: {whole}");
+                let text = c.to_json().unwrap();
+                assert_eq!(Construction::from_json(&text).unwrap(), c);
+            }
+        }
+    }
+
+    #[test]
+    fn no_arc_is_made_where_no_turn_reaches_its_end() {
+        let mut c = Construction::new_cayley_klein(0.0, -1.0).unwrap();
+        let o = point(&mut c, 0.0, 0.0);
+        let up = point(&mut c, 0.1, 0.5);
+        let across = point(&mut c, 0.5, 0.1);
+        let below = point(&mut c, 0.1, -0.5);
+        let beside = point(&mut c, 0.6, -0.2);
+        for end in [across, below] {
+            let before = c.objects.len();
+            let error = c.add_arc(o, up, end).unwrap_err().to_string();
+            assert!(error.contains("no turn"), "{error}");
+            assert!(c.add_sector(o, up, end).is_err());
+            assert_eq!(c.objects.len(), before);
+        }
+        // Two space-like directions on one side are joined by a boost, which goes round the other way.
+        assert!(c.add_arc(o, across, beside).is_ok());
+        // At another Time the three have an arc again, and with angles that turn every end is reached.
+        c.set_signature(0.0, 1.0).unwrap();
+        assert!(c.add_arc(o, up, below).is_ok());
+    }
+
+    #[test]
+    fn an_arc_through_infinity_comes_in_two_pieces_and_is_no_sector() {
+        // On the sphere seen from its centre, a circle round a point near the edge leaves the chart.
+        let mut c = Construction::new_cayley_klein(1.0, 1.0).unwrap();
+        let o = point(&mut c, 3.0, 0.0);
+        let s = point(&mut c, 0.8, -0.5);
+        let e = point(&mut c, 0.8, 0.5);
+        let arc = c.add_arc(o, e, s).unwrap();
+        let back = c.add_arc(o, s, e).unwrap();
+        let sectors = [c.add_sector(o, e, s), c.add_sector(o, s, e)];
+        let curves: HashMap<_, _> = c.ck_curves(50.0, 0.25).into_iter().collect();
+        let broken = [arc, back].map(|id| curves[&id].iter().any(|v| v.is_nan()));
+        assert_ne!(
+            broken[0], broken[1],
+            "one of the two ways round is all in the chart"
+        );
+        assert_eq!(broken, sectors.map(|sector| sector.is_err()));
     }
 
     #[test]

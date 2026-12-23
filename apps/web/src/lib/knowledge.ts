@@ -103,7 +103,7 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: '$\\mathrm{Time} = 0$: Galilean', body: 'Time is absolute: two events at the same height are simultaneous and measured by their distance in space; any other two by the time between them. A circle is two lines of simultaneous events, and a perpendicular is vertical.' },
       { title: '$\\mathrm{Time} < 0$: spacetime', body: 'With a boost for an angle the plane is a spacetime with light lines, of slope $\\sqrt{-\\mathrm{Time}}$. Choose a point to see its light cone. Intervals are proper distances $\\sigma$ or proper times $\\tau$, as in Minkowski spacetime.' },
     ],
-    missing: 'The first round has points, lines, segments, rays, midpoints, perpendiculars, circles, polygons, angles, reflections and measures. No arcs, sectors, loci or conics other than through five points; no constraints and no 3D view. Points at infinity are undefined, and a point cannot be put on a Galilean circle. GeoGebra export is not offered.',
+    missing: 'No loci, parabolas, tangents or constraints. An arc or a sector goes the way a turn about its centre does, so where angles do not turn it needs both ends on one side and of one kind; none carries a point yet. Points at infinity are undefined, and a point cannot be put on a Galilean circle. GeoGebra export is not offered.',
     code: 'crates/pnm-core: ck.rs (kernel, cross-checked against hyperbolic.rs, sphere and minkowski.rs), ckconstruct.rs (constructions).',
   },
   {
