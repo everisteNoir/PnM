@@ -106,7 +106,7 @@ export interface PointOnObject { id: number; label?: string; hidden?: boolean; s
 export interface ArcObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'arc'; data: { center: number; start: number; end: number } }; }
 export interface SectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'sector'; data: { center: number; start: number; end: number } }; }
 export interface SemicircleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'semicircle'; data: { a: number; b: number } }; }
-export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
+export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_tangents'; data: { lines: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
 export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number } }; }
 export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
 export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle'; targets: number[] } }; }
@@ -183,7 +183,7 @@ export interface Construction {
 
 export type Tool =
   | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
-  | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'tangent_at' | 'locus' | 'envelope' | 'angle' | 'angle_lines' | 'vector'
+  | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'conic_tangents' | 'tangent_at' | 'locus' | 'envelope' | 'angle' | 'angle_lines' | 'vector'
   | 'text' | 'perspectivity' | 'involution' | 'tangent_line' | 'horocycle' | 'hypercycle' | 'measure_parallel_angle'
   | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio'
   | 'inversion' | 'circumcentre' | 'incentre' | 'orthocentre' | 'centroid'
@@ -260,6 +260,7 @@ export interface PnmEngine {
   add_hyperbola(f1: number, f2: number, through: number): number;
   add_parabola(focus: number, directrix: number): number;
   add_conic_five(ids: number[] | Uint32Array): number;
+  add_conic_tangents(ids: number[] | Uint32Array): number;
   add_tangent_at(point: number): number;
   add_vector(start: number, end: number): number;
   add_line_angle(first: number, second: number): number;

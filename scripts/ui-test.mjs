@@ -649,6 +649,53 @@ const TESTS = [
     await page.until(`document.querySelector('button.origin')?.getAttribute('aria-label') === 'Continue your canvas'`, 'the drawing to open again');
     expect(kinds(await page.objects()) === before, 'the drawing did not come back whole');
   }],
+  ['draws the line at infinity of the projective chart, and a parabola that touches it', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Projective');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'projective'`, 'the projective plane');
+    if (await page.evaluate(`!!document.querySelector('button[aria-label^="Disk view"]')`)) await page.press('button[aria-label^="Disk view"]');
+    await page.until(`document.querySelector('button[aria-label^="Chart view"]')`, 'the chart');
+    await page.key('Escape');
+    await sleep(800);
+    const palette = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    // Four lines, no three through one point and no two parallel.
+    await page.key('l');
+    const lines = [[[440, 430], [840, 450]], [[500, 300], [600, 520]], [[780, 300], [690, 520]], [[560, 260], [860, 380]]];
+    for (const line of lines) for (const at of line) await page.click(...at);
+    await page.untilDraft((list) => list.filter((o) => o.kind.type === 'line').length === 4, 'four lines');
+    await page.key('Escape');
+    const middle = ([[ax, ay], [bx, by]]) => [ax + (bx - ax) * .3, ay + (by - ay) * .3];
+    await palette('Point at infinity');
+    await page.click(...middle(lines[0]));
+    await page.click(...middle(lines[1]));
+    await page.untilDraft((list) => kinds(list).endsWith('point_at_infinity,point_at_infinity'), 'two points at infinity');
+    await page.key('Escape');
+    // Their join is the line at infinity. Each is drawn on the rim of the view, on the right-hand one of its two sides.
+    const size = await page.evaluate(`(() => { const r = document.querySelector('canvas[aria-label="Geometry construction canvas"]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+    const inset = Math.min(110, Math.min(size.w, size.h) * .3);
+    const rim = (dx, dy) => {
+      const reach = Math.min((size.w / 2 - inset) / Math.abs(dx), (size.h / 2 - inset) / Math.abs(dy));
+      return [size.x + size.w / 2 + dx * reach, size.y + size.h / 2 + dy * reach];
+    };
+    await page.key('l');
+    await page.click(...rim(400, 20));
+    await page.click(...rim(100, 220));
+    await page.untilDraft((list) => list.filter((o) => o.kind.type === 'line').length === 5, 'the line at infinity');
+    expect(kinds(await page.objects()).endsWith('point_at_infinity,line'), 'the ends of the line at infinity were not picked');
+    await page.key('Escape');
+    await palette('Conic touching');
+    for (const line of lines) await page.click(...middle(line));
+    // The rim of the view, away from every line and point.
+    await page.click(size.x + inset, size.y + size.h * .62);
+    await page.untilDraft((list) => kinds(list).endsWith(',conic_tangents'), 'the parabola');
+  }],
   ['draws a conic through five points in the elliptic plane and crosses it with a segment', async (page) => {
     await start(page);
     await page.press('.bend-marks button', 'positive');

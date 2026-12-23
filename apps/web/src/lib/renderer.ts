@@ -268,7 +268,7 @@ export interface CanvasView { x: number; y: number; zoom: number; }
 /** A projective document reports a point at infinity this far out along its direction (the engine's `INFINITE_REACH`). */
 const INFINITY_REACH = 1e8;
 /** Nothing in a real view is this far out, so a position beyond it is a point at infinity. */
-const isAtInfinity = (point: Vec2): boolean => Math.max(Math.abs(point.x), Math.abs(point.y)) >= INFINITY_REACH / 2;
+export const isAtInfinity = (point: Vec2): boolean => Math.max(Math.abs(point.x), Math.abs(point.y)) >= INFINITY_REACH / 2;
 
 /** Where a point at infinity is drawn: on the rim of the view, in its direction from the middle, just inside the edge fade. */
 function rimPoint(point: Vec2, width: number, height: number): Vec2 {

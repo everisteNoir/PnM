@@ -946,6 +946,11 @@ impl PnmEngine {
         self.create(|c| c.add_conic_through(&points))
     }
 
+    pub fn add_conic_tangents(&mut self, ids: Vec<u32>) -> Result<u32, JsValue> {
+        let lines: Vec<pnm_core::ObjectId> = ids.into_iter().map(oid).collect();
+        self.create(|c| c.add_conic_touching(&lines))
+    }
+
     pub fn add_tangent_at(&mut self, point: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_tangent_at(oid(point)))
     }

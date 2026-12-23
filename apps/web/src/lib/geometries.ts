@@ -294,7 +294,7 @@ const GLUED_TOOLS = [
 /** Incidence only: points, lines (the join), intersections (the meet), conics through five points with pole and polar, and what the cross-ratio gives. No metric, circle or order. */
 const PROJECTIVE_TOOLS = [
   'select', 'point', 'line', 'intersection', 'infinity_point', 'harmonic', 'quadrangle', 'projective_map', 'measure_cross_ratio',
-  'conic_five', 'conic_polar', 'conic_pole',
+  'conic_five', 'conic_tangents', 'conic_polar', 'conic_pole',
 ];
 export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> = {
   euclidean: null,

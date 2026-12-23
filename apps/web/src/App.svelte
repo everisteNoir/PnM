@@ -24,7 +24,7 @@
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -115,6 +115,7 @@
     { id: 'hyperbola', label: 'Hyperbola (2 foci, point)', shortcut: 'I' },
     { id: 'parabola', label: 'Parabola (focus, directrix)', shortcut: '' },
     { id: 'conic_five', label: 'Conic through 5 points', shortcut: '' },
+    { id: 'conic_tangents', label: 'Conic touching 5 lines', shortcut: '' },
     { id: 'tangent_at', label: 'Tangent at a point on a curve', shortcut: 'Z' },
     { id: 'vector', label: 'Vector (two points)', shortcut: '' },
     { id: 'boost', label: 'Boost about a point', shortcut: '' },
@@ -167,7 +168,7 @@
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'vector', 'light_cone'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_line', 'angle_size'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
-    { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope'] },
+    { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle'] },
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'measure_parallel_angle', 'text'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
@@ -749,6 +750,7 @@
     hyperbola: { picks: ['point', 'point', 'point'], prompts: ['Choose the first focus', 'choose the second focus', 'choose a point on the hyperbola'], noun: 'hyperbola', build: (e, i) => e.add_hyperbola(i[0], i[1], i[2]) },
     parabola: { picks: ['point', 'curve'], prompts: ['Choose the focus', 'choose the directrix (a line)'], noun: 'parabola', build: (e, i) => e.add_parabola(i[0], i[1]) },
     conic_five: { picks: ['point', 'point', 'point', 'point', 'point'], prompts: ['Choose the first point', 'second point', 'third point', 'fourth point', 'fifth point'], noun: 'conic', build: (e, i) => e.add_conic_five(i) },
+    conic_tangents: { picks: ['curve', 'curve', 'curve', 'curve', 'curve'], prompts: ['Choose the first line it touches', 'second line', 'third line', 'fourth line', 'fifth line'], noun: 'conic', build: (e, i) => e.add_conic_tangents(i) },
     vector: { picks: ['point', 'point'], prompts: ['Choose the start of the vector', 'choose its end'], noun: 'vector', build: (e, i) => e.add_vector(i[0], i[1]) },
     angle_lines: { picks: ['curve', 'curve'], prompts: ['Choose the first line, ray or segment', 'choose the second one (measured anticlockwise from the first)'], noun: 'angle', build: (e, i) => e.add_line_angle(i[0], i[1]) },
     angle: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side (measured anticlockwise)'], noun: 'angle', build: (e, i) => e.add_angle(i[0], i[1], i[2]) },
@@ -2306,6 +2308,7 @@
         const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
         // The sphere and the elliptic plane also put points on arcs and the arcs of sectors.
         const unheld = ['polygon', 'function', 'parametric', 'text', ...(family === 'spherical' || family === 'elliptic' ? [] : ['sector', 'arc', 'semicircle'])];
+        if (host && proj && !projDisk && conics.get(host.id)?.every(isAtInfinity)) { status = 'A point of the line at infinity is the direction of a line: use Point at infinity of a line'; return; }
         if (host && !unheld.includes(host.kind.type)) {
           selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
           status = `Created point #${selectedId} on #${host.id}`;
@@ -2396,7 +2399,7 @@
       const created = snapshot.objects.find((object) => object.id === selectedId);
       if (created && !isPointObject(created)) startReveal(selectedId);
       else pulseAt(selectedId === null ? undefined : positions.get(selectedId));
-      if (proj && !projDisk && created?.kind.type === 'line' && !straights.has(created.id)) status = `Created line #${created.id}, the line at infinity: the chart has no picture of it`;
+      if (proj && !projDisk && created?.kind.type === 'line' && !straights.has(created.id)) status = `Created line #${created.id}, the line at infinity, drawn round the edge of the view`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
       anchorId = null;
@@ -2587,7 +2590,7 @@
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
     if (curved && family !== 'cayley_klein' && !normed) { glideTo(frameOf(model)); status = traits.framed(model); return; }
-    const points = [...positions.values()];
+    const points = [...positions.values()].filter((p) => !isAtInfinity(p));
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
     const minY = Math.min(...points.map((p) => p.y)); const maxY = Math.max(...points.map((p) => p.y));

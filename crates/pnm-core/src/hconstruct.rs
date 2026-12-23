@@ -796,6 +796,7 @@ impl Construction {
                     | ObjectKind::Perspectivity { .. }
                     | ObjectKind::Involution { .. }
                     | ObjectKind::PointAtInfinity { .. }
+                    | ObjectKind::ConicTangents { .. }
                     | ObjectKind::HarmonicConjugate { .. }
                     | ObjectKind::ProjectiveImage { .. }
                     | ObjectKind::NullLine { .. }

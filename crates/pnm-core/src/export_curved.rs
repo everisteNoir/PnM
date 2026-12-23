@@ -339,7 +339,12 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
                 });
             }
         } else if let Some(run) = conics.get(&object.id) {
-            let runs = runs_within(run, min, max);
+            // The line at infinity of the projective chart is drawn round the edge, like its points.
+            let runs = if object.kind.is_straight() && run.iter().all(|p| at_infinity(*p)) {
+                vec![run.iter().map(|p| on_frame(*p, min, max)).collect()]
+            } else {
+                runs_within(run, min, max)
+            };
             if !runs.is_empty() {
                 scene.paths.push(ScenePath {
                     runs,
@@ -532,13 +537,29 @@ mod tests {
         let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
         let b = c.add_point(Vec2::new(2.0, 1.0)).unwrap();
         let line = c.add_line(a, b).unwrap();
-        c.add_point_at_infinity(line).unwrap();
+        let end = c.add_point_at_infinity(line).unwrap();
         let scene = build_scene(&c).unwrap();
         assert!(scene.circles.is_empty());
         assert_eq!(scene.lines.len(), 1);
         let far = scene.points.last().unwrap().position;
         assert!(far.x.abs() <= scene.max.x.abs().max(scene.min.x.abs()));
         assert!(far.y.abs() <= scene.max.y.abs().max(scene.min.y.abs()));
+        // The line at infinity runs round the edge.
+        let d = c.add_point(Vec2::new(0.0, 2.0)).unwrap();
+        let other = c.add_line(a, d).unwrap();
+        let top = c.add_point_at_infinity(other).unwrap();
+        c.add_line(end, top).unwrap();
+        let scene = build_scene(&c).unwrap();
+        let run = &scene.paths.last().unwrap().runs[0];
+        let (width, height) = (scene.max.x - scene.min.x, scene.max.y - scene.min.y);
+        assert!(run.iter().all(|p| {
+            let middle = (scene.min + scene.max) * 0.5;
+            let (x, y) = (
+                (p.x - middle.x).abs() / width,
+                (p.y - middle.y).abs() / height,
+            );
+            (x.max(y) - 0.47).abs() < 1e-9
+        }));
         every_format(&c);
     }
 }

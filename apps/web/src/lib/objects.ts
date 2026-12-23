@@ -52,7 +52,7 @@ export function objectTitle(object: GeometryObject): string {
     case 'parametric': return `Curve ${object.id}`;
     case 'locus': return `Locus ${object.id}`;
     case 'envelope': return `Envelope ${object.id}`;
-    case 'conic_five': case 'conic_matrix': return `Conic ${object.id}`;
+    case 'conic_five': case 'conic_tangents': case 'conic_matrix': return `Conic ${object.id}`;
     case 'circle_compass': return `Circle ${object.id}`;
     case 'reflect': return `Reflection P${object.id}`;
     case 'rotate': return `Rotated point P${object.id}`;
@@ -149,6 +149,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
     case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
     case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;
+    case 'conic_tangents': return `Touching ${object.kind.data.lines.map((id) => `#${id}`).join(' ')}`;
     case 'conic_matrix': return 'Given by its equation';
     case 'circle_compass': return `Centre P${object.kind.data.center} · radius |P${object.kind.data.a}P${object.kind.data.b}|`;
     case 'tangent': return `From P${object.kind.data.point} to circle #${object.kind.data.circle}`;

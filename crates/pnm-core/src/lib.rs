@@ -396,6 +396,10 @@ pub enum ObjectKind {
     ConicFive {
         points: Vec<ObjectId>,
     },
+    /// The conic that touches five lines of the projective plane.
+    ConicTangents {
+        lines: Vec<ObjectId>,
+    },
     /// A conic given by its equation `A x² + B xy + C y² + D x + E y + F = 0`
     /// (`coefficients` in that order); a free object.
     ConicMatrix {
@@ -580,6 +584,7 @@ impl ObjectKind {
             }
             Self::Parabola { focus, directrix } => vec![*focus, *directrix],
             Self::ConicFive { points } => points.clone(),
+            Self::ConicTangents { lines } => lines.clone(),
             Self::ConicMatrix { .. } => Vec::new(),
             Self::TangentAt { point } => vec![*point],
             Self::CircleRadius { center, .. } => vec![*center],
@@ -657,6 +662,7 @@ impl ObjectKind {
                 | Self::Hyperbola { .. }
                 | Self::Parabola { .. }
                 | Self::ConicFive { .. }
+                | Self::ConicTangents { .. }
                 | Self::ConicMatrix { .. }
         )
     }
@@ -3362,7 +3368,7 @@ impl Construction {
                     (ObjectKind::Pole { .. }, _) => {}
                     (ObjectKind::ConicPolar { .. }, 1) | (ObjectKind::ConicPole { .. }, 1)
                         if if self.is_projective() {
-                            !matches!(kind, ObjectKind::ConicFive { .. })
+                            !kind.is_conic()
                         } else {
                             !(kind.is_conic() || kind.is_circle())
                         } =>
@@ -3383,10 +3389,12 @@ impl Construction {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::Perspectivity { .. } | ObjectKind::Involution { .. }, 2) => {}
-                    (ObjectKind::PointAtInfinity { .. }, _) if !kind.is_straight() => {
+                    (ObjectKind::PointAtInfinity { .. } | ObjectKind::ConicTangents { .. }, _)
+                        if !kind.is_straight() =>
+                    {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
-                    (ObjectKind::PointAtInfinity { .. }, _) => {}
+                    (ObjectKind::PointAtInfinity { .. } | ObjectKind::ConicTangents { .. }, _) => {}
                     (ObjectKind::Locus { .. }, 0) if !kind.is_point() => {
                         return Err(GeometryError::ExpectedPoint(dependency));
                     }
@@ -3585,6 +3593,7 @@ impl Construction {
                     if self.geometry.family == geometry::GeometryFamily::Euclidean => {}
                 ObjectKind::PointAtInfinity { .. }
                 | ObjectKind::HarmonicConjugate { .. }
+                | ObjectKind::ConicTangents { .. }
                 | ObjectKind::ConicPolar { .. }
                 | ObjectKind::ConicPole { .. }
                 | ObjectKind::ProjectiveImage { .. }
@@ -3594,6 +3603,13 @@ impl Construction {
                         return Err(GeometryError::InvalidProject(
                             "points at infinity, harmonic conjugates and projective images exist only in projective geometry".into(),
                         ));
+                    }
+                    if let ObjectKind::ConicTangents { lines } = &object.kind {
+                        if lines.len() != 5 || lines.iter().collect::<BTreeSet<_>>().len() != 5 {
+                            return Err(GeometryError::InvalidProject(
+                                "a conic by its tangents needs five different lines".into(),
+                            ));
+                        }
                     }
                     if let ObjectKind::ProjectiveImage { from, to, .. } = &object.kind {
                         if from.len() != 4 || to.len() != 4 {
@@ -3831,6 +3847,7 @@ impl Construction {
                         | ObjectKind::Hyperbola { .. }
                         | ObjectKind::Parabola { .. }
                         | ObjectKind::ConicFive { .. }
+                        | ObjectKind::ConicTangents { .. }
                         | ObjectKind::ConicMatrix { .. },
                     ) => Err(GeometryError::UndefinedPoint(id)),
                     _ => Err(GeometryError::ExpectedCurve(id)),
