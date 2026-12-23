@@ -104,6 +104,9 @@ impl Quantity {
                 self,
                 Self::Distance | Self::Length | Self::Perimeter | Self::Radius
             ),
+            GeometryFamily::Riemannian => {
+                !matches!(self, Self::Slope | Self::CrossRatio | Self::ParallelAngle)
+            }
         }
     }
 }
@@ -512,6 +515,9 @@ impl Construction {
         }
         if self.is_ck() {
             return self.ck_measurements(pixels_per_unit);
+        }
+        if self.is_riemannian() {
+            return self.riemann_measurements(pixels_per_unit);
         }
         if self.is_metric_plane() {
             return self.metric_measurements(pixels_per_unit);

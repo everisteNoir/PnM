@@ -20,12 +20,12 @@
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { DOMAINS, gaugeName, isChart, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { DOMAINS, NEW_MASS, gaugeName, isChart, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
-  import { startCosmos } from './lib/cosmos';
+  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, gridStep, setHoles, readPacked, type HoleShape, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
   import { ICONS, ICONS3D } from './lib/icons';
@@ -142,6 +142,8 @@
     { id: 'constrain_parallel', label: 'Parallel segments', shortcut: '5' },
     { id: 'constrain_perpendicular', label: 'Perpendicular segments', shortcut: '6' },
     { id: 'constrain_equal', label: 'Equal length', shortcut: '7' },
+    { id: 'hole', label: 'Black hole', shortcut: '' },
+    { id: 'beam', label: 'Light fan (source, towards)', shortcut: '' },
     // 3D only
     { id: 'plane', label: 'Plane through 3 points', shortcut: '=' },
     { id: 'perp_plane', label: 'Plane perpendicular to a direction', shortcut: ',' },
@@ -167,6 +169,7 @@
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'conic_pole', 'harmonic', 'centroid', 'circumcentre', 'incentre', 'orthocentre'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'vector', 'light_cone'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_line', 'angle_size'] },
+    { id: 'light', label: 'Black holes', tools: ['hole', 'beam'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle'] },
@@ -176,7 +179,7 @@
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
   ];
-  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
   let menuOpen = false;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
@@ -188,6 +191,7 @@
   $: chart = isChart(family);
   $: normed = family === 'normed';
   $: hilbert = family === 'hilbert';
+  $: riemann = family === 'riemannian';
   /** What is particular to the geometry: see the table in `geometries.ts`. */
   $: traits = traitsOf(family);
   /** Which model of its geometry the document is drawn in. */
@@ -316,7 +320,7 @@
   onMount(() => {
     let observer: ResizeObserver | undefined;
     let active = true;
-    const stopCosmos = cosmosCanvas ? startCosmos(cosmosCanvas, () => view) : () => {};
+    const stopCosmos = cosmosCanvas ? startCosmos(cosmosCanvas, () => view, lenses) : () => {};
     // While the machine lags the sky behind the drawing fades away; it fades back once that is over.
     const stopLag = onLag((now) => { lagging = now; if (!now) skyStopped = false; kick(); });
     onLayerLost(kick);
@@ -438,6 +442,7 @@
       if (planeOpen && !el?.closest('.plane-wrap')) planeOpen = null;
     };
     const handleKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') spacePressed = false; };
+    for (const kind of ['pointerdown', 'keydown']) window.addEventListener(kind, settleMasses, true);
     window.addEventListener('keydown', handleKey);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('pointerdown', handleDocumentPointer);
@@ -476,6 +481,8 @@
       cancelAnimationFrame(raf);
       draft.cancel();
       window.removeEventListener('pagehide', draft.flush);
+      cancelAnimationFrame(massFrame);
+      for (const kind of ['pointerdown', 'keydown']) window.removeEventListener(kind, settleMasses, true);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('pointerdown', handleDocumentPointer);
@@ -522,6 +529,7 @@
       if (!bending) clearBlocked();
       hyper = family === 'hyperbolic';
       proj = family === 'projective';
+      riemann = family === 'riemannian';
       traits = traitsOf(family);
       model = snapshot.geometry?.model ?? 'cartesian';
       projDisk = proj && model === 'projective_disk';
@@ -759,6 +767,8 @@
     parabola: { picks: ['point', 'curve'], prompts: ['Choose the focus', 'choose the directrix (a line)'], noun: 'parabola', build: (e, i) => e.add_parabola(i[0], i[1]) },
     conic_five: { picks: ['point', 'point', 'point', 'point', 'point'], prompts: ['Choose the first point', 'second point', 'third point', 'fourth point', 'fifth point'], noun: 'conic', build: (e, i) => e.add_conic_five(i) },
     conic_tangents: { picks: ['curve', 'curve', 'curve', 'curve', 'curve'], prompts: ['Choose the first line it touches', 'second line', 'third line', 'fourth line', 'fifth line'], noun: 'conic', build: (e, i) => e.add_conic_tangents(i) },
+    hole: { picks: ['point'], prompts: ['Click where the black hole is to stand, or choose a free point'], noun: 'black hole', build: (e, i) => { const id = e.place_hole(i[0], 0, 0); growHole(id); return id; } },
+    beam: { picks: ['point', 'point'], prompts: ['Choose where the light comes from', 'choose where the middle ray goes'], noun: 'light fan', build: (e, i) => e.add_beam(i[0], i[1]) },
     vector: { picks: ['point', 'point'], prompts: ['Choose the start of the vector', 'choose its end'], noun: 'vector', build: (e, i) => e.add_vector(i[0], i[1]) },
     angle_lines: { picks: ['curve', 'curve'], prompts: ['Choose the first line, ray or segment', 'choose the second one (measured anticlockwise from the first)'], noun: 'angle', build: (e, i) => e.add_line_angle(i[0], i[1]) },
     angle: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side (measured anticlockwise)'], noun: 'angle', build: (e, i) => e.add_angle(i[0], i[1], i[2]) },
@@ -1082,6 +1092,87 @@
     }
   }
 
+  // --- Black holes ---
+  let massFrame = 0;
+  let massGoals = new Map<number, number>();
+  /** Gives holes a mass smoothly from the ones they have; what is set belongs to the undo step that is open. */
+  function growMasses(goals: Map<number, number>, ms = 900): void {
+    cancelAnimationFrame(massFrame);
+    massGoals = goals;
+    const from = new Map(snapshot.objects.flatMap((o) => (o.kind.type === 'hole' ? [[o.id, o.kind.data.mass] as const] : [])));
+    const started = performance.now();
+    const step = (now: number): void => {
+      massFrame = 0;
+      if (!engine || !riemann) return;
+      const t = Math.max(0, Math.min(1, (now - started) / ms)), e = t * t * (3 - 2 * t);
+      try {
+        for (const [id, goal] of goals) engine.set_masses([id], (from.get(id) ?? 0) + (goal - (from.get(id) ?? 0)) * e);
+      } catch { return; } // it was deleted meanwhile
+      refresh(t < 1);
+      if (t < 1) massFrame = requestAnimationFrame(step);
+    };
+    massFrame = requestAnimationFrame(step);
+  }
+  /** Whatever is done next finds the holes as heavy as they are going to be. */
+  function settleMasses(): void {
+    if (!massFrame || !engine) return;
+    cancelAnimationFrame(massFrame);
+    massFrame = 0;
+    try {
+      for (const [id, goal] of massGoals) engine.set_masses([id], goal);
+      refresh();
+    } catch { /* It was deleted meanwhile. */ }
+  }
+  const growHole = (id: number) => growMasses(new Map([[id, NEW_MASS]]));
+
+  /** Takes the flat plane among black holes. Without one it is still flat, so one is put in the middle of the view and grows. */
+  function enterRiemann(remove = false): void {
+    switchPlane('riemannian', remove);
+    if (!engine || !riemann || snapshot.objects.some((o) => o.kind.type === 'hole')) return;
+    const id = engine.place_hole(undefined, -view.x / (WORLD_SCALE * view.zoom), view.y / (WORLD_SCALE * view.zoom));
+    refresh();
+    growHole(id);
+  }
+
+  let holes: HoleShape[] = [];
+  /** The holes as the sky behind the plane sees them; the 3D view and the other planes have none. */
+  function lenses(): Lens[] {
+    if (!riemann || !canvas || mode === '3d') return [];
+    const scale = WORLD_SCALE * view.zoom;
+    return holes.map((h) => ({ x: canvas.clientWidth / 2 + view.x + h.x * scale, y: canvas.clientHeight / 2 + view.y - h.y * scale, mass: h.mass * scale }));
+  }
+
+  let lightCache: { key: string; grid: Float64Array } | null = null;
+  /** The rays of light of the grid, made again when a hole changes or the view leaves the part they cover. */
+  function lightGridNow(): Float64Array {
+    const scale = WORLD_SCALE * view.zoom, { step } = gridStep(scale);
+    // The rays run on past the view, so a little panning needs no new ones: the part covered goes by eighths of the screen.
+    const wide = canvas.clientWidth / scale, high = canvas.clientHeight / scale;
+    const cell = [wide / 8, high / 8];
+    const left = Math.floor((-wide / 2 - view.x / scale) / cell[0]) * cell[0], low = Math.floor((-high / 2 + view.y / scale) / cell[1]) * cell[1];
+    const key = `${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${left}|${low}|${view.zoom}|${wide}`;
+    if (lightCache?.key !== key) lightCache = { key, grid: engine!.riemann_grid([left, low, left + wide + cell[0], low + high + cell[1]], step, scale) };
+    return lightCache.grid;
+  }
+
+  /** How far each line went round each hole when it was last drawn. */
+  let sides: Map<number, Float64Array> | null = null;
+  /** When the quickest way goes over to the other side of a hole the line jumps: the old one fades out as the new one comes. */
+  function followSides(): void {
+    const now = readPacked(engine!.riemann_sides()), was = sides;
+    sides = now;
+    if (!was || !hcCache) return;
+    const jumped = snapshot.objects.filter((o) => {
+      const [a, b] = [was.get(o.id), now.get(o.id)];
+      return a && b && a.length === b.length && a.some((turn, i) => Math.abs(turn - b[i]) > Math.PI);
+    });
+    if (!jumped.length) return;
+    const at = performance.now();
+    ghosts = [...ghosts, { t0: at, objects: jumped, positions, straights, circles, texts, shapes: { ...curveShapes(), curves: hcCache.runs } }];
+    for (const object of jumped) if (!object.hidden) fades.set(object.id, { t0: at, show: true });
+    kick();
+  }
+
   // --- The Cayley–Klein table, the time slider and the folded panel ---
   /** Whether the curvature panel is open or folded into its pill; remembered between visits. */
   let bendOpen = true;
@@ -1209,7 +1300,7 @@
   /** Shows how an undo or a redo changed the document. */
   function animateHistory(before: GeometryObject[], k: number, was: string): void {
     // A Cayley–Klein plane keeps its points where they are: what its signature changed fades across.
-    if (isChart(family) || isChart(was)) { crossfade(); animateDiff(before); return; }
+    if (isChart(family) || isChart(was) || family === 'riemannian') { crossfade(); animateDiff(before); return; }
     if (bendable && documentK !== k) { playBend(k); return; }
     if (family !== was) crossfade();
     animateDiff(before);
@@ -1233,7 +1324,7 @@
     // While the plane bends, the camera is moved by the bend or not at all.
     if (!canvas || bending) return;
     // Another metric is the same plane: the figure stays where it is.
-    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed';
+    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed' || of === 'riemannian';
     if (snapshot.objects.length && open(previous) && open(family)) return;
     glideTo(curved && !open(family) ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
   }
@@ -1713,6 +1804,10 @@
         const [tx, ty] = snapWorld(within(preview.to.x, wide), within(preview.to.y, high), null);
         const run = engine.glued_preview(tool, anchor.x, anchor.y, tx, ty);
         preview = run.length ? { ...preview, to: { x: tx, y: ty }, geodesic: run } : null;
+      } else if (riemann) {
+        const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
+        const run = engine.riemann_preview(anchor.x, anchor.y, tx, ty, tool, WORLD_SCALE * view.zoom);
+        preview = run.length ? { ...preview, to: { x: tx, y: ty }, geodesic: run } : null;
       } else if (curved && !chart && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
         // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; near the edge the cursor
         // lands on the boundary circle, where the line would end at infinity.
@@ -1730,7 +1825,7 @@
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const run = engine.metric_circle_preview(anchor.x, anchor.y, tx, ty, WORLD_SCALE * view.zoom);
         preview = run.length ? { ...preview, geodesic: run } : null;
-      } else if (preview && curved && !traits.glued && tool === 'circle') {
+      } else if (preview && curved && !traits.glued && !riemann && tool === 'circle') {
         // The circle about the first point through the cursor is a smaller Euclidean circle in the disk; it exists only when it fits.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const ring = engine.hyperbolic_circle_preview([anchor.x, anchor.y, tx, ty], WORLD_SCALE * view.zoom);
@@ -1761,8 +1856,9 @@
     if (!curved) { setHyperbolicCurves(null); hcCache = null; clipCache = null; modelBoundary = 'circle'; idealPoints = new Set(); modelNote = ''; }
     else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
+      if (riemann) followSides(); else sides = null;
       hcCache = { snapshot, positions, zoom: view.zoom, runs: readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)) };
-      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || chart ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || chart || riemann ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
       if (family === 'cayley_klein') {
@@ -1770,6 +1866,10 @@
         const outside = engine.ck_outside();
         idealPoints = new Set(outside);
         modelNote = outside.length ? `${outside.length} ${outside.length === 1 ? 'point is' : 'points are'} outside the absolute: no distance or angle there` : '';
+      } else if (riemann) {
+        holes = [...readPacked(engine.riemann_holes())].map(([id, h]) => ({ id, x: h[0], y: h[1], mass: h[2], ring: h.subarray(3) }));
+        idealPoints = new Set();
+        modelNote = '';
       } else if (normed || hilbert) {
         // Outside the domain of a Hilbert geometry there is nothing: such a point is drawn hollow, and said.
         const outside = hilbert ? engine.metric_outside() : [];
@@ -1785,8 +1885,8 @@
     }
     if (hcCache) {
       // A Cayley–Klein chart sends its circles of simultaneous events as lines far longer than any screen: they
-      // are cut to the view, again whenever the view moves.
-      if (!chart) setHyperbolicCurves(hcCache.runs);
+      // are cut to the view, again whenever the view moves. So are the rays of light among black holes.
+      if (!chart && !riemann) setHyperbolicCurves(hcCache.runs);
       else {
         const width = canvas.clientWidth, height = canvas.clientHeight, key = `${view.x}|${view.y}|${view.zoom}|${width}|${height}`;
         if (clipCache?.runs !== hcCache.runs || clipCache.key !== key) clipCache = { runs: hcCache.runs, key, clipped: clipRunsToView(hcCache.runs, view, width, height) };
@@ -1794,6 +1894,8 @@
       }
     }
     setModelView(modelBoundary, idealPoints, modelNote);
+    setHoles(riemann ? holes : []);
+    setLightGrid(riemann && gridP > 0 ? lightGridNow() : null);
     setAbsolute(absoluteRun(), absoluteP);
     followCone();
     if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
@@ -2765,7 +2867,7 @@
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
-    if (curved && family !== 'cayley_klein' && !normed) { glideTo(frameOf(model)); status = traits.framed(model); return; }
+    if (curved && family !== 'cayley_klein' && !normed && !riemann) { glideTo(frameOf(model)); status = traits.framed(model); return; }
     const points = [...positions.values()].filter((p) => !isAtInfinity(p));
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
@@ -3451,7 +3553,7 @@
   </main>
 
   <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:status
-    {engine} {canvas} {snapshot} {positions} {selectedId} {family} {proj} {normed} {hilbert} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+    {engine} {canvas} {snapshot} {positions} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {enterRiemann} {growMasses} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
     {refresh} {redraw} {kick} {glideTo} {crossfade} {animatePresence} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
   <div class="hud hud-left">

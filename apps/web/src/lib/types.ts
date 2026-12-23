@@ -90,6 +90,8 @@ export interface ReflectObject { id: number; label?: string; hidden?: boolean; s
 export interface RotateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'rotate'; data: { point: number; center: number; degrees: number } }; }
 export interface BoostObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'boost'; data: { point: number; center: number; rapidity: number } }; }
 export interface NullLineObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'null_line'; data: { through: number; index: number } }; }
+export interface HoleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'hole'; data: { center: number; mass: number } }; }
+export interface BeamObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'beam'; data: { source: number; toward: number } }; }
 export interface TranslateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'translate'; data: { point: number; from: number; to: number } }; }
 export interface DilateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'dilate'; data: { point: number; center: number; factor: number } }; }
 
@@ -129,7 +131,7 @@ export type GeometryObject = { layer?: number } & (
   | InversionObject
   | TriangleCentreObject
   | ReflectObject
-  | RotateObject | BoostObject | NullLineObject
+  | RotateObject | BoostObject | NullLineObject | HoleObject | BeamObject
   | TranslateObject
   | DilateObject
   | PointObject
@@ -174,7 +176,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number } };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number } };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -192,7 +194,7 @@ export type Tool =
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
-  | 'boost' | 'light_cone'
+  | 'boost' | 'light_cone' | 'hole' | 'beam'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
 /** What an import produced and what it could not represent. */
@@ -392,7 +394,7 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
   /** Gives a normed plane another norm (`polygon` names the polygon a drawn unit circle is made from); returns how many lengths could not be kept. */
   set_gauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon?: number): number;
   /** Gives a Hilbert geometry another domain, or Funk's distance. */
@@ -403,6 +405,20 @@ export interface PnmEngine {
   metric_circle_preview(cx: number, cy: number, x: number, y: number, pixelsPerUnit: number): Float64Array;
   /** The points of a Hilbert geometry outside its domain. */
   metric_outside(): Uint32Array;
+  /** Among black holes: a hole of a given mass at a free point; a fan of light from a point. */
+  add_hole(center: number, mass: number): number;
+  add_beam(source: number, toward: number): number;
+  /** A hole at the free point `center`, or at `(x, y)`, still without a mass; the masses set next belong to the same undo step. */
+  place_hole(center: number | undefined, x: number, y: number): number;
+  /** Gives holes another mass; one drag is one undo step. */
+  set_masses(holes: Uint32Array | number[], mass: number): void;
+  /** `[id, count, x, y, mass, x0, y0, ...]`: each hole with the ring round which light circles it. */
+  riemann_holes(): Float64Array;
+  /** `[id, count, turn, ...]`: how far each line goes round each hole; it changes by a whole turn when the shortest way goes over to the other side. */
+  riemann_sides(): Float64Array;
+  /** Rays of light in the view `[x0, y0, x1, y1]`: polylines, each after a point `(NaN, 1)` or, for every other one, `(NaN, 0)`. */
+  riemann_grid(view: Float64Array | number[], step: number, pixelsPerUnit: number): Float64Array;
+  riemann_preview(ax: number, ay: number, bx: number, by: number, kind: string, pixelsPerUnit: number): Float64Array;
   /** Glued surfaces: the meeting of two curves nearest a place; the rectangle and its copies; places taken into it. */
   add_intersection_near(first: number, second: number, x: number, y: number): number;
   glued_domain(): Float64Array;
@@ -415,7 +431,7 @@ export interface PnmEngine {
   /** Bends the plane to curvature `k`; what has no meaning there stops it, unless `remove` deletes it. */
   bend(k: number, elliptic: boolean, remove: boolean): BendReport;
   /** Takes the flat plane to another metric or other sides; what stands in the way stops it, unless `remove`. */
-  switch_plane(plane: 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'torus' | 'mobius' | 'klein_bottle', remove: boolean): BendReport;
+  switch_plane(plane: 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'torus' | 'mobius' | 'klein_bottle', remove: boolean): BendReport;
   /** Cayley–Klein planes: chooses the signature (one drag is one undo step); reads it (`[k1, k2]`, empty elsewhere). */
   /** Returns how many lengths could not be kept. */
   set_signature(k1: number, k2: number): number;

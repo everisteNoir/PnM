@@ -297,6 +297,7 @@ impl PnmEngine {
             "normed" => Construction::new_normed(GaugeConfig::lp(1.0)).map_err(js_error)?,
             "hilbert" => Construction::new_hilbert(DomainConfig::of(DomainKind::Triangle))
                 .map_err(js_error)?,
+            "riemannian" => Construction::new_riemannian(),
             "torus" => Construction::new_glued(GeometryFamily::Torus).map_err(js_error)?,
             "mobius" => Construction::new_glued(GeometryFamily::Mobius).map_err(js_error)?,
             "klein_bottle" => {
@@ -354,6 +355,7 @@ impl PnmEngine {
             "cayley_klein" => GeometryFamily::CayleyKlein,
             "normed" => GeometryFamily::Normed,
             "hilbert" => GeometryFamily::Hilbert,
+            "riemannian" => GeometryFamily::Riemannian,
             _ => return Err(JsValue::from_str("unknown plane")),
         };
         self.end_turn();
@@ -487,6 +489,76 @@ impl PnmEngine {
                 },
             )
             .map_err(js_error)
+    }
+
+    /// A black hole of the given mass at a free point.
+    pub fn add_hole(&mut self, center: u32, mass: f64) -> Result<u32, JsValue> {
+        self.create(|c| c.add_hole(oid(center), mass))
+    }
+
+    /// A fan of light from `source` with its middle ray to `toward`.
+    pub fn add_beam(&mut self, source: u32, toward: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_beam(oid(source), oid(toward)))
+    }
+
+    /// A black hole at the free point `center`, or at `(x, y)`, still without a mass (see `History::place_hole`).
+    pub fn place_hole(&mut self, center: Option<u32>, x: f64, y: f64) -> Result<u32, JsValue> {
+        self.end_turn();
+        self.history
+            .place_hole(&mut self.construction, center.map(oid), Vec2::new(x, y))
+            .map(|id| id.0)
+            .map_err(js_error)
+    }
+
+    /// Gives black holes another mass; one drag of the slider is one undo step.
+    pub fn set_masses(&mut self, holes: Vec<u32>, mass: f64) -> Result<(), JsValue> {
+        self.end_turn();
+        let holes: Vec<ObjectId> = holes.into_iter().map(ObjectId).collect();
+        self.history
+            .set_masses(&mut self.construction, &holes, mass)
+            .map_err(js_error)
+    }
+
+    /// Each black hole as `[id, count, x, y, mass, x0, y0, ...]`: the line round which light circles it for ever
+    /// follows the mass, and `count` numbers follow `count` itself.
+    pub fn riemann_holes(&self) -> Vec<f64> {
+        packed(self.construction.riemann_holes())
+    }
+
+    /// How far each line goes round each hole, as `[id, count, turn, ...]` (see `Construction::riemann_sides`).
+    pub fn riemann_sides(&self) -> Vec<f64> {
+        packed(self.construction.riemann_sides())
+    }
+
+    /// The grid of rays of light in view (see `Construction::riemann_grid`).
+    pub fn riemann_grid(
+        &self,
+        view: &[f64],
+        step: f64,
+        pixels_per_unit: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        let [x0, y0, x1, y1] = view else {
+            return Err(JsValue::from_str("a view has four numbers"));
+        };
+        let (min, max) = (Vec2::new(*x0, *y0), Vec2::new(*x1, *y1));
+        Ok(self
+            .construction
+            .riemann_grid(min, max, step, pixels_per_unit))
+    }
+
+    /// The `segment`, `ray`, `line` or `circle` from `(ax, ay)` through `(bx, by)`, before it is made.
+    pub fn riemann_preview(
+        &self,
+        ax: f64,
+        ay: f64,
+        bx: f64,
+        by: f64,
+        kind: &str,
+        pixels_per_unit: f64,
+    ) -> Vec<f64> {
+        let (a, b) = (Vec2::new(ax, ay), Vec2::new(bx, by));
+        self.construction
+            .riemann_preview(a, b, kind, pixels_per_unit)
     }
 
     /// The edge of a Hilbert geometry's domain as a closed polyline `[x0, y0, ...]`; empty for any other.
@@ -2008,6 +2080,17 @@ fn build_constraint(
 fn model_named(name: &str) -> Result<pnm_core::geometry::GeometryModel, JsValue> {
     serde_json::from_value(serde_json::Value::String(name.to_owned()))
         .map_err(|_| JsValue::from_str(&format!("{name} is not a model of this plane")))
+}
+
+/// Lists that belong to objects, one after another: `[id, count, ...]`.
+fn packed(lists: Vec<(ObjectId, Vec<f64>)>) -> Vec<f64> {
+    lists
+        .into_iter()
+        .flat_map(|(id, list)| {
+            let head = [f64::from(id.0), list.len() as f64];
+            head.into_iter().chain(list)
+        })
+        .collect()
 }
 
 fn oid(id: u32) -> pnm_core::ObjectId {

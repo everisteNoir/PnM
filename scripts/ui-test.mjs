@@ -1367,6 +1367,57 @@ const TESTS = [
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.domain?.funk === true`, "Funk's distance");
     expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Funk')`), 'the geometry button does not say Funk');
   }],
+  ['bends the plane with a black hole, and undoes it in one step', async (page) => {
+    await start(page);
+    await page.key('s');
+    await page.click(440, 330);
+    await page.click(840, 330);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment of the flat plane');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Riemann');
+    // The hole comes in the middle of the view and grows: the plane bends round it.
+    await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'a hole with its whole mass');
+    expect((await page.draft()).geometry.family === 'riemannian', 'the plane is not the Riemannian one');
+    const box = await page.evaluate(`(() => { const b = document.querySelector('.bend-panel input').getBoundingClientRect(); return [b.right - 8, b.top + b.height / 2]; })()`);
+    await page.click(...box);
+    await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > 1.8), 'a heavy hole');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && Math.abs(o.kind.data.mass - .6) < 1e-9), 'the mass from before the slider');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'the flat plane again');
+    expect(((await page.draft()).geometry ?? null) === null, 'the plane is still bent');
+  }],
+  ['sends a fan of light past two black holes and leaves with the figure', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Riemann');
+    await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the first hole');
+    const tool = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    await tool('Black hole');
+    await page.click(860, 300);
+    await page.untilDraft((list) => list.filter((o) => o.kind.type === 'hole' && o.kind.data.mass > .59).length === 2, 'the second hole');
+    await tool('Light fan');
+    await page.click(340, 420);
+    await page.click(460, 410);
+    await page.untilDraft((list) => kinds(list).endsWith('point,point,beam'), 'the fan of light');
+    await page.key('s');
+    await page.click(460, 560);
+    await page.click(820, 540);
+    await page.untilDraft((list) => kinds(list).endsWith('segment'), 'a segment');
+    // Back on the flat plane the holes are gone; the fan of light has no meaning there and is asked about.
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Euclidean"]');
+    await page.press('.bend-blocked button', 'Delete and switch');
+    await page.until(`!JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry`, 'the flat plane');
+    expect(!(await page.draft()).objects.some((o) => ['hole', 'beam'].includes(o.kind.type)), 'a hole or its light is left on the flat plane');
+    expect((await page.draft()).objects.some((o) => o.kind.type === 'segment'), 'the segment is gone');
+  }],
   ['draws a conic through five points in the de Sitter plane', async (page) => {
     await start(page);
     await page.press('button[aria-label="Geometry"]');

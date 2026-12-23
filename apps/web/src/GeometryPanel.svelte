@@ -9,7 +9,7 @@
   import { slide } from 'svelte/transition';
   import { eased, glide, grow, unfold } from './lib/motion';
   import MathText from './lib/MathText.svelte';
-  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SHAPES, bends, type GeometryId, formatK, snapK, snapT, traitsOf } from './lib/geometries';
+  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SHAPES, bends, type GeometryId, SLIDER_MASS, snapMass, formatK, snapK, snapT, traitsOf } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, GeometryObject, PnmEngine, PointPositions } from './lib/types';
 
@@ -25,6 +25,9 @@
   export let proj: boolean;
   export let normed: boolean;
   export let hilbert: boolean;
+  export let riemann: boolean;
+  export let enterRiemann: (remove?: boolean) => void;
+  export let growMasses: (goals: Map<number, number>, ms?: number) => void;
   export let traits: ReturnType<typeof traitsOf>;
   export let documentK: number;
   export let documentT: number;
@@ -45,7 +48,7 @@
   export let geometryButton: HTMLButtonElement | null;
   export let showAbsolute: boolean;
   export let status: string;
-  export let refresh: () => void;
+  export let refresh: (sliding?: boolean) => void;
   export let redraw: () => void;
   export let kick: () => void;
   export let glideTo: (target: CanvasView) => void;
@@ -212,6 +215,64 @@
     gaugeFrame = requestAnimationFrame(step);
   }
 
+  /** Bends the plane flat, from where it takes another metric; false when something stood in the way. */
+  async function flatten(): Promise<boolean> {
+    if (bends(family) && documentK !== 0) { bendTo(0); await settled(); if (blocked || documentK !== 0) return false; }
+    // A Cayley–Klein cell flattens to the Euclidean one first, the way it goes to the Euclidean plane.
+    if (family === 'cayley_klein' && (documentK !== 0 || documentT !== 1)) { await glideSignature(0, 1); if (family !== 'cayley_klein' || documentK !== 0) return false; }
+    return true;
+  }
+
+  // --- Black holes ---
+  /** The holes the slider is for: the one that is selected, or whose centre is, and otherwise all of them. */
+  $: allHoles = snapshot.objects.flatMap((o) => (o.kind.type === 'hole' ? [{ id: o.id, center: o.kind.data.center, mass: o.kind.data.mass }] : []));
+  $: oneHole = allHoles.find((h) => h.id === selectedId || h.center === selectedId);
+  $: massHoles = oneHole ? [oneHole] : allHoles;
+  let massGoal: number | null = null;
+  let massFrame = 0;
+
+  async function chooseRiemann(): Promise<void> {
+    planeOpen = null;
+    if (riemann) return;
+    if (!bendable) { chooseGeometry('riemannian'); if (!riemann && family !== 'riemannian') return; }
+    else if (!(await flatten())) return;
+    enterRiemann();
+  }
+
+  /** One drag, or one run of key presses, of the mass slider is one undo step. */
+  function beginMass(): void {
+    cancelAnimationFrame(massFrame);
+    massFrame = 0;
+    massGoal = null;
+    engine?.begin_action();
+  }
+
+  /** The holes follow the slider smoothly, however far it is asked to go at once. */
+  function easeMass(goal: number): void {
+    massGoal = goal;
+    if (massFrame) return;
+    const ids = massHoles.map((h) => h.id);
+    let at = massHoles[0]?.mass ?? 0, last = performance.now();
+    const step = (now: number): void => {
+      massFrame = 0;
+      if (massGoal === null || !engine || !riemann) return;
+      at += (massGoal - at) * (1 - Math.exp(-Math.max(0, Math.min(48, now - last)) / 80));
+      last = now;
+      if (Math.abs(massGoal - at) < .004) at = massGoal;
+      try { engine.set_masses(ids, at); } catch { massGoal = null; return; } // one was deleted meanwhile
+      refresh(true);
+      status = at === 0 ? 'No mass: the flat plane, where light runs straight' : `Mass ${at.toFixed(2)} — light circles a hole of this mass at the distance ${at.toFixed(2)}`;
+      if (at === massGoal) { massGoal = null; return; }
+      massFrame = requestAnimationFrame(step);
+    };
+    massFrame = requestAnimationFrame(step);
+  }
+
+  function massTo(goal: number): void {
+    beginMass();
+    growMasses(new Map(massHoles.map((h) => [h.id, goal])), 700);
+  }
+
   /** The polygon that is selected, for a drawn unit circle or domain. */
   const selectedPolygon = (): number | undefined => (selectedId !== null && snapshot.objects.find((o) => o.id === selectedId)?.kind.type === 'polygon' ? selectedId : undefined);
   /** Takes the flat plane to a normed one, through K = 0, and gives it the norm. */
@@ -223,9 +284,7 @@
     if (family !== 'normed') {
       if (!bendable) { chooseGeometry('normed'); if (family !== 'normed') return; }
       else {
-        if (bends(family) && documentK !== 0) { bendTo(0); await settled(); if (blocked || documentK !== 0) return; }
-        // A Cayley–Klein cell flattens to the Euclidean one first, the way it goes to the Euclidean plane.
-        if (family === 'cayley_klein' && (documentK !== 0 || documentT !== 1)) { await glideSignature(0, 1); if (family !== 'cayley_klein' || documentK !== 0) return; }
+        if (!(await flatten())) return;
         switchPlane('normed');
         if (family !== 'normed') return;
       }
@@ -409,7 +468,7 @@
     if (!blocked) return;
     const { k, elliptic: asElliptic, plane } = blocked;
     if (plane) {
-      switchPlane(plane, true);
+      if (plane === 'riemannian') enterRiemann(true); else switchPlane(plane, true);
       // The table asked for a cell beyond this plane: on the way there again.
       const cell = pendingCell;
       pendingCell = null;
@@ -434,7 +493,7 @@
       </div>
     {/if}
     <div class="bend-head">
-      {#if proj}<strong>Projective · no K</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
+      {#if proj}<strong>Projective · no K</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={massHoles.length ? `$m = ${(massGoal ?? massHoles[0].mass).toFixed(2)}$` : 'No hole'} /></strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
       {#if documentK > 0 && family !== 'cayley_klein'}
         <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:glide={{ y: 0, duration: 240 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
       {/if}
@@ -464,7 +523,7 @@
               <button class="bend-switch ck-absolute" role="switch" aria-checked={showAbsolute} disabled={family !== 'cayley_klein'} data-tip={family !== 'cayley_klein' ? 'Drawn in the five new cells, where it is not the edge of the picture' : undefined} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>
               <p class="curv-group">Other geometries</p>
               {#each MENU as info (info.id)}
-                <button role="radio" aria-checked={info.id === family} class:current={info.id === family} onclick={() => { planeOpen = null; chooseGeometry(info.id); }}><span class="ck-name"><svg viewBox="0 0 24 24" aria-hidden="true">{@html info.icon}</svg>{info.name}</span><em>{info.model}</em></button>
+                <button role="radio" aria-checked={info.id === family} class:current={info.id === family} onclick={() => { if (info.id === 'riemannian') { void chooseRiemann(); return; } planeOpen = null; chooseGeometry(info.id); }}><span class="ck-name"><svg viewBox="0 0 24 24" aria-hidden="true">{@html info.icon}</svg>{info.name}</span><em>{info.model}</em></button>
               {/each}
               <button class="ck-more" aria-expanded={moreOpen} aria-controls="ck-more" onclick={() => (moreOpen = !moreOpen)}>More<i class:up={moreOpen}></i></button>
               {#if moreOpen}
@@ -483,7 +542,7 @@
           {/if}
         </div>
       {/if}
-      {#if documentK === 0 && family !== 'cayley_klein' && !proj && !normed && !hilbert}
+      {#if documentK === 0 && family !== 'cayley_klein' && !proj && !normed && !hilbert && !riemann}
         <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
           <button class="plane-pick" aria-haspopup="menu" aria-expanded={planeOpen === 'shape'} aria-label="Shape" onclick={() => (planeOpen = planeOpen === 'shape' ? null : 'shape')}><small>Shape</small>{#key family}<span>{SHAPES.find((entry) => entry.id === (traits.glued ? family : 'euclidean'))?.name}</span>{/key}<i class:up={planeOpen === 'shape'}></i></button>
           {#if planeOpen === 'shape'}
@@ -519,6 +578,17 @@
         {/each}
         <button class="bend-switch" role="switch" aria-checked={!!snapshot.geometry?.domain?.funk} aria-label="Funk distance" data-tip="Funk's distance is not symmetric: Hilbert's is the mean of the two ways" onclick={() => setDomain(snapshot.geometry?.domain?.kind ?? 'triangle', !snapshot.geometry?.domain?.funk)}><span class:on={!snapshot.geometry?.domain?.funk}>Hilbert</span><i class:on={!!snapshot.geometry?.domain?.funk}></i><span class:on={!!snapshot.geometry?.domain?.funk}>Funk</span></button>
       </div>
+    {:else if riemann}
+      {#if massHoles.length}
+        <input type="range" min="0" max={SLIDER_MASS} step="0.01" value={massGoal ?? massHoles[0].mass} aria-label={oneHole ? 'Mass of the selected black hole' : 'Mass of the black holes'} onpointerdown={beginMass} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginMass(); }} oninput={(e) => easeMass(snapMass(Number(e.currentTarget.value)))} />
+        <div class="bend-marks">
+          <button onclick={() => massTo(0)}>0 flat</button>
+          {#key !!oneHole || allHoles.length < 2}<button onclick={() => massTo(1)}>1 <span in:glide={{ y: 0, duration: 220 }}>{oneHole && allHoles.length > 1 ? 'this hole' : allHoles.length > 1 ? 'all holes' : 'mass'}</span></button>{/key}
+          <button onclick={() => massTo(SLIDER_MASS)}>{SLIDER_MASS} heavy</button>
+        </div>
+      {:else}
+        <p class="bend-note">Without a hole this is the flat plane. <button class="link" onclick={() => enterRiemann()}>Put a black hole in it</button></p>
+      {/if}
     {:else if !proj}
     <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal !== null && !bendNamed ? bendGoal : documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
     <div class="bend-marks">

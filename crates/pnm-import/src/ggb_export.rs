@@ -339,6 +339,8 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::ConicTangents { .. }
             | ObjectKind::Boost { .. }
             | ObjectKind::NullLine { .. }
+            | ObjectKind::Hole { .. }
+            | ObjectKind::Beam { .. }
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }

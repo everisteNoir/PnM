@@ -622,6 +622,69 @@ impl History {
         Ok(loosened)
     }
 
+    /// Puts a black hole at a free point or at `at`. The masses given to it next belong to the same step, and so does
+    /// the change to its plane when that has just been made and is still without a hole.
+    pub fn place_hole(
+        &mut self,
+        construction: &mut Construction,
+        center: Option<ObjectId>,
+        at: Vec2,
+    ) -> Result<ObjectId, GeometryError> {
+        let (after, id) = construction.with_new_hole(center, at)?;
+        let hole = |o: &GeometryObject| matches!(o.kind, ObjectKind::Hole { .. });
+        let first = !construction.objects.iter().any(hole);
+        let entered = match self.undo.last_mut() {
+            Some(Operation::Bend {
+                before,
+                after: last,
+            }) if !before.is_riemannian() && **last == *construction && first => {
+                **last = after.clone();
+                true
+            }
+            _ => false,
+        };
+        if entered {
+            self.redo.clear();
+        } else {
+            self.push(Operation::Bend {
+                before: Box::new(construction.clone()),
+                after: Box::new(after.clone()),
+            });
+        }
+        self.gesture_open = true;
+        *construction = after;
+        Ok(id)
+    }
+
+    /// Gives black holes another mass; one drag of the slider (see `begin_action`) is one undo step.
+    pub fn set_masses(
+        &mut self,
+        construction: &mut Construction,
+        holes: &[ObjectId],
+        mass: f64,
+    ) -> Result<(), GeometryError> {
+        let mut after = construction.clone();
+        after.set_masses(holes, mass)?;
+        match self.undo.last_mut() {
+            Some(Operation::Bend { after: last, .. })
+                if self.gesture_open && last.is_riemannian() =>
+            {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ if after != *construction => {
+                self.push(Operation::Bend {
+                    before: Box::new(construction.clone()),
+                    after: Box::new(after.clone()),
+                });
+                self.gesture_open = true;
+            }
+            _ => {}
+        }
+        *construction = after;
+        Ok(())
+    }
+
     /// Gives a Hilbert geometry another domain, or switches between Hilbert's and Funk's distance; one step.
     pub fn set_domain(
         &mut self,

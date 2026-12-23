@@ -5,6 +5,7 @@
 mod bend;
 pub mod ck;
 mod ckconstruct;
+mod conformal;
 pub mod conic;
 pub mod constraints;
 mod drawn;
@@ -14,6 +15,7 @@ pub mod export;
 mod export_curved;
 mod export_marks;
 pub mod expr;
+pub mod gconstruct;
 pub mod geometry;
 mod hconic;
 mod hconstruct;
@@ -505,6 +507,16 @@ pub enum ObjectKind {
         center: ObjectId,
         factor: f64,
     },
+    /// Among black holes only: one of the given mass at the free point `center`, which bends the plane.
+    Hole {
+        center: ObjectId,
+        mass: f64,
+    },
+    /// Among black holes only: a fan of light from `source`, its middle ray to `toward`.
+    Beam {
+        source: ObjectId,
+        toward: ObjectId,
+    },
     /// Euclidean only: words on the drawing, at `position` or that far from the point `anchor`.
     Text {
         content: String,
@@ -587,7 +599,8 @@ impl ObjectKind {
             Self::ConicTangents { lines } => lines.clone(),
             Self::ConicMatrix { .. } => Vec::new(),
             Self::TangentAt { point } => vec![*point],
-            Self::CircleRadius { center, .. } => vec![*center],
+            Self::CircleRadius { center, .. } | Self::Hole { center, .. } => vec![*center],
+            Self::Beam { source, toward } => vec![*source, *toward],
             Self::CircleCompass { center, a, b } => vec![*center, *a, *b],
             Self::Tangent { point, circle, .. } => vec![*point, *circle],
             Self::LimitingParallel {
@@ -1916,7 +1929,7 @@ impl Construction {
         if self.is_projective() {
             return self.projective_conics();
         }
-        if self.is_ck() || self.is_metric_plane() {
+        if self.is_ck() || self.is_metric_plane() || self.is_riemannian() {
             return BTreeMap::new();
         }
         if self.is_minkowski() {
@@ -2199,6 +2212,7 @@ impl Construction {
             || self.is_kappa()
             || self.is_ck()
             || self.is_metric_plane()
+            || self.is_riemannian()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -2657,6 +2671,15 @@ impl Construction {
             }
             return self.push_intersection(first, second, index);
         }
+        if self.is_riemannian() {
+            if usize::from(index) >= gconstruct::MOST_MEETINGS {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second || !self.riemann_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
         if self.is_metric_plane() {
             // Circles are convex: two lines meet once, anything with a circle at most twice.
             let circles = [first, second]
@@ -3008,6 +3031,7 @@ impl Construction {
             || self.is_kappa()
             || self.is_ck()
             || self.is_metric_plane()
+            || self.is_riemannian()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -3054,6 +3078,9 @@ impl Construction {
         }
         if self.is_ck() {
             return self.ck_positions();
+        }
+        if self.is_riemannian() {
+            return self.riemann_positions();
         }
         if self.is_metric_plane() {
             return self.metric_positions();
@@ -3267,6 +3294,7 @@ impl Construction {
             geometry::GeometryFamily::Normed | geometry::GeometryFamily::Hilbert => {
                 self.validate_metric()?
             }
+            geometry::GeometryFamily::Riemannian => self.validate_riemannian()?,
             geometry::GeometryFamily::Torus
             | geometry::GeometryFamily::Mobius
             | geometry::GeometryFamily::KleinBottle => self.validate_glued()?,
@@ -3454,8 +3482,10 @@ impl Construction {
             }
             let dependencies = object.kind.dependencies();
             match &object.kind {
-                ObjectKind::Point { .. } => {}
+                // Its mass and its place are checked with the geometry.
+                ObjectKind::Point { .. } | ObjectKind::Hole { .. } => {}
                 ObjectKind::Line { .. }
+                | ObjectKind::Beam { .. }
                 | ObjectKind::Segment { .. }
                 | ObjectKind::Ray { .. }
                 | ObjectKind::Circle { .. }

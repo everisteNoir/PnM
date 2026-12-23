@@ -65,6 +65,24 @@ export interface GluedView { width: number; height: number; twisted: boolean; st
 let glued: GluedView | null = null;
 export function setGlued(view: GluedView | null): void { glued = view; }
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
+/** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together. */
+let lightGrid: ArrayLike<number> | null = null;
+export function setLightGrid(grid: ArrayLike<number> | null): void { lightGrid = grid; }
+/** A black hole: where it is, and the ring round which light circles it. */
+export interface HoleShape { id: number; x: number; y: number; mass: number; ring: Float64Array }
+let holeShapes: readonly HoleShape[] = [];
+export function setHoles(holes: readonly HoleShape[]): void { holeShapes = holes; }
+/** Decodes the engine's `[id, count, ...]` lists. */
+export function readPacked(flat: Float64Array): Map<number, Float64Array> {
+  const map = new Map<number, Float64Array>();
+  for (let i = 0; i + 1 < flat.length; i += 2 + flat[i + 1]) map.set(flat[i], flat.subarray(i + 2, i + 2 + flat[i + 1]));
+  return map;
+}
+/** The spacing of the square grid in world units, and how much of every other line is left before they go. */
+export function gridStep(scale: number): { step: number; finer: number } {
+  const step = Math.max(1, 2 ** Math.ceil(Math.log2(GRID_PX / scale)));
+  return { step, finer: Math.max(0, Math.min(1, (step * scale - GRID_PX) / GRID_PX)) };
+}
 /** Decodes the engine's flat `[id, count, x, y, ...]` list. */
 export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float64Array> {
   const map = new Map<number, Float64Array>();
@@ -469,6 +487,8 @@ const inkOf = (style: ObjectStyle | undefined, emphasised: boolean) => (emphasis
 let pinned: ReadonlySet<number> = new Set();
 /** An object's style with the default colour of its kind filled in. An emphasised object keeps none, so it takes the accent. */
 function toned(object: GeometryObject, emphasised = false): ObjectStyle | undefined {
+  // The rays of a fan of light lie close together: thinner strokes keep them apart.
+  if (object.kind.type === 'beam' && object.style?.width === undefined) object = { ...object, style: { ...object.style, width: (isManim() ? 1.6 : 1.1) + (emphasised ? .5 : 0) } };
   if (object.style?.color || emphasised) return object.style;
   const color = toneOf(object, pinned);
   return color ? { ...object.style, color } : object.style;
@@ -585,7 +605,31 @@ export function drawConstruction(
   context.clearRect(0, 0, width, height);
 
   const gridP = display.showGrid ? easeInOut(display.gridProgress ?? 1) : 0;
-  if (gridP > 0.002 && bent) {
+  if (gridP > 0.002 && lightGrid) {
+    // Rays of light that ran side by side far away, revealed outwards like the square grid they are without a hole.
+    context.save();
+    context.beginPath();
+    context.arc(cx, cy, Math.hypot(width, height) * gridP, 0, Math.PI * 2);
+    context.clip();
+    const { finer } = gridStep(scale);
+    const paths = [new Path2D(), new Path2D()];
+    let path = paths[0], pen = false;
+    for (let i = 0; i + 1 < lightGrid.length; i += 2) {
+      const x = lightGrid[i], y = lightGrid[i + 1];
+      if (!Number.isFinite(x)) { path = paths[y === 1 ? 1 : 0]; pen = false; continue; }
+      if (pen) path.lineTo(cx + x * scale, cy - y * scale);
+      else path.moveTo(cx + x * scale, cy - y * scale);
+      pen = true;
+    }
+    const [ink, full] = gridInk();
+    context.lineWidth = 1;
+    paths.forEach((lines, other) => {
+      const own = other ? (isManim() ? .3 * Math.max(.4, finer) : finer) : 1;
+      context.strokeStyle = `rgba(${ink},${full * 1.35 * Math.min(1, gridP * 1.6) * own})`;
+      context.stroke(lines);
+    });
+    context.restore();
+  } else if (gridP > 0.002 && bent) {
     // Revealed outwards from the origin, like the flat grid it becomes at K = 0.
     context.save();
     context.beginPath();
@@ -657,9 +701,8 @@ export function drawConstruction(
     const [ink, full] = gridInk();
     const strength = full * Math.min(1, gridP * 1.6);
     // Zoomed out, every other line fades away rather than the grid turning into a wash.
-    const step = Math.max(1, 2 ** Math.ceil(Math.log2(GRID_PX / scale)));
+    const { step, finer } = gridStep(scale);
     const spacing = step * scale;
-    const finer = Math.max(0, Math.min(1, (spacing - GRID_PX) / GRID_PX));
     const firstX = ((cx % spacing) + spacing) % spacing;
     const firstY = ((cy % spacing) + spacing) % spacing;
     const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
@@ -871,7 +914,7 @@ export function drawConstruction(
     if (isPointObject(object) || object.kind.type === 'text') continue;
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
-    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || !isDefaultStyle(object.style)) special.push(object);
+    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || object.kind.type === 'beam' || !isDefaultStyle(object.style)) special.push(object);
     else {
       const tone = toneOf(object, pinned);
       const group = shared.get(tone);
@@ -880,6 +923,7 @@ export function drawConstruction(
   }
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
   for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(context, hole, width, height, view);
   const layer = curveLayer();
   layer?.begin(width, height, dpr);
   const pen: Pen = layer ?? canvasPen(context);
@@ -950,6 +994,34 @@ export function drawConstruction(
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
   // The dissolve at the edge of the screen stays however slow the machine is, in both themes.
   fadeEdges(context, width, height);
+}
+
+/** A black hole: the dark inside of its ring, and the light it gathers round itself. The ring is drawn as a curve. */
+function drawHole(context: CanvasRenderingContext2D, hole: HoleShape, width: number, height: number, view: CanvasView): void {
+  const at = screenPoint(hole, width, height, view);
+  const ring = Array.from({ length: hole.ring.length / 2 }, (_, i) => screenPoint({ x: hole.ring[2 * i], y: hole.ring[2 * i + 1] }, width, height, view));
+  const reach = Math.max(...ring.map((p) => Math.hypot(p.x - at.x, p.y - at.y)));
+  if (!(reach > .3) || at.x + 3 * reach < 0 || at.y + 3 * reach < 0 || at.x - 3 * reach > width || at.y - 3 * reach > height) return;
+  const light = isManim() ? '242,178,94' : '255,201,138';
+  const glow = context.createRadialGradient(at.x, at.y, reach * .9, at.x, at.y, reach * 3);
+  const strength = Math.min(1, reach / 12);
+  glow.addColorStop(0, `rgba(${light},${.3 * strength})`);
+  glow.addColorStop(.18, `rgba(${light},${.13 * strength})`);
+  glow.addColorStop(.5, `rgba(${light},${.035 * strength})`);
+  glow.addColorStop(1, `rgba(${light},0)`);
+  context.fillStyle = glow;
+  context.beginPath();
+  context.arc(at.x, at.y, reach * 3, 0, Math.PI * 2);
+  context.fill();
+  const dark = context.createRadialGradient(at.x, at.y, 0, at.x, at.y, reach);
+  dark.addColorStop(0, 'rgba(0,0,0,1)');
+  dark.addColorStop(.72, 'rgba(0,0,0,.97)');
+  dark.addColorStop(1, 'rgba(0,0,0,.8)');
+  context.fillStyle = dark;
+  context.beginPath();
+  for (const p of ring) context.lineTo(p.x, p.y);
+  context.closePath();
+  context.fill();
 }
 
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }

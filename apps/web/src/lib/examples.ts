@@ -145,6 +145,39 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'lensing',
+    title: 'Light past a black hole',
+    blurb: 'A fan of light meets a hole: some rays are swallowed, some go round it, the rest are bent. Drag the hole, or make it heavier with the mass slider.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      const hole = engine.add_hole(engine.add_point(0, 0), .6);
+      const fan = engine.add_beam(engine.add_point(-6.5, 1), engine.add_point(-3.5, .8));
+      steps(engine, [
+        { action: 'draw', targets: [hole], duration_ms: 1400, caption: 'On this ring light goes round for ever' },
+        { action: 'draw', targets: [fan], duration_ms: 3600, caption: 'Closer than that it falls in; farther out it is bent and leaves' },
+      ]);
+    },
+  },
+  {
+    id: 'round-a-hole',
+    title: 'A triangle round a black hole',
+    blurb: 'Its sides are rays of light and its angles add up to far less than 180°. Drag a corner past the hole and a side goes over to the other way round.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      const hole = engine.add_hole(engine.add_point(0, 0), .5);
+      const [a, b, c] = [engine.add_point(-3.4, -2), engine.add_point(3.4, -2), engine.add_point(0, 3.2)];
+      const triangle = engine.add_polygon([a, b, c]);
+      const angles = [engine.add_angle(b, a, c), engine.add_angle(c, b, a), engine.add_angle(a, c, b)];
+      steps(engine, [
+        { action: 'draw', targets: [hole], duration_ms: 1200, caption: 'A black hole' },
+        { action: 'draw', targets: [triangle], duration_ms: 2600, caption: 'The quickest ways between three points round it' },
+        { action: 'indicate', targets: angles, duration_ms: 1500, caption: 'The curvature inside takes most of the 180° away' },
+      ]);
+    },
+  },
+  {
     id: 'orbit',
     title: 'A point around a sphere',
     blurb: 'A 3D point on a formula circles a sphere, then the camera turns around it.',

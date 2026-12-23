@@ -106,7 +106,10 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
     // A plane of chosen curvature is framed round its figure, like the Euclidean one.
     let bent = matches!(
         family,
-        GeometryFamily::Curvature | GeometryFamily::Normed | GeometryFamily::Hilbert
+        GeometryFamily::Curvature
+            | GeometryFamily::Normed
+            | GeometryFamily::Hilbert
+            | GeometryFamily::Riemannian
     );
     // The domain of a Hilbert geometry is always in the picture.
     let domain: Vec<Vec2> = construction
@@ -175,7 +178,9 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
                     o.kind.is_circle()
                         || matches!(
                             o.kind,
-                            ObjectKind::Segment { .. } | ObjectKind::Polygon { .. }
+                            ObjectKind::Segment { .. }
+                                | ObjectKind::Polygon { .. }
+                                | ObjectKind::Hole { .. }
                         )
                 })
             })
@@ -278,7 +283,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             }
             let filled = matches!(
                 object.kind,
-                ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
+                ObjectKind::Polygon { .. } | ObjectKind::Sector { .. } | ObjectKind::Hole { .. }
             );
             // Where the model shows only part of a curve, gaps stand between its runs; a filled outline is
             // closed across them.

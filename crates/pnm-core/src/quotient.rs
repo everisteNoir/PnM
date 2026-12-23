@@ -1018,19 +1018,21 @@ impl Construction {
         second: ObjectId,
         near: Vec2,
     ) -> Result<ObjectId, GeometryError> {
-        let Some(glue) = self.glue() else {
+        let glue = self.glue();
+        let meetings = if glue.is_some() {
+            self.glued_meetings(first, second)
+        } else if self.is_riemannian() {
+            self.riemann_meetings(first, second)
+        } else {
             return Err(GeometryError::InvalidProject(
-                "only a glued surface chooses a meeting by place".into(),
+                "this geometry does not choose a meeting by place".into(),
             ));
         };
-        let index = self
-            .glued_meetings(first, second)
+        let away = |p: Vec2| glue.map_or(p.distance(near), |g| g.distance(p, near));
+        let index = meetings
             .iter()
             .enumerate()
-            .min_by(|a, b| {
-                glue.distance(*a.1, near)
-                    .total_cmp(&glue.distance(*b.1, near))
-            })
+            .min_by(|a, b| away(*a.1).total_cmp(&away(*b.1)))
             .map(|(i, _)| i as u8)
             .ok_or(GeometryError::NoIntersection)?;
         self.add_intersection(first, second, index)

@@ -41,6 +41,8 @@ pub enum GeometryFamily {
     Normed,
     /// The inside of a convex domain with the Hilbert or Funk distance, chosen by its `domain` (see `hilbert`).
     Hilbert,
+    /// A plane whose lengths are stretched from place to place by the black holes in it (see `gconstruct`).
+    Riemannian,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -77,6 +79,8 @@ pub enum GeometryModel {
     NormedPlane,
     /// A Hilbert or Funk geometry, drawn as its domain.
     HilbertDomain,
+    /// A plane of stretched lengths, in coordinates that show its angles as they are.
+    ConformalPlane,
 }
 
 /// The corners of a polygon kept in a document: at most [`crate::norm::MAX_CORNERS`], written as a list.
@@ -302,7 +306,8 @@ impl GeometryFamily {
             | Self::Curvature
             | Self::CayleyKlein
             | Self::Normed
-            | Self::Hilbert => None,
+            | Self::Hilbert
+            | Self::Riemannian => None,
         }
     }
 
@@ -327,6 +332,7 @@ impl GeometryFamily {
             Self::CayleyKlein => GeometryModel::CayleyKleinChart,
             Self::Normed => GeometryModel::NormedPlane,
             Self::Hilbert => GeometryModel::HilbertDomain,
+            Self::Riemannian => GeometryModel::ConformalPlane,
         }
     }
 }
@@ -397,7 +403,7 @@ impl GeometryConfig {
         let measured =
             !matches!(
                 self.family,
-                GeometryFamily::Normed | GeometryFamily::Hilbert
+                GeometryFamily::Normed | GeometryFamily::Hilbert | GeometryFamily::Riemannian
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
         if !curvature || !unit || !signature || !gauge || !domain || !measured {
             return Err(GeometryError::InvalidProject(

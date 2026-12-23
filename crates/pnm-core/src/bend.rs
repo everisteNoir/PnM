@@ -154,6 +154,7 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
             | GeometryFamily::CayleyKlein
             | GeometryFamily::Normed
             | GeometryFamily::Hilbert
+            | GeometryFamily::Riemannian
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle
@@ -558,6 +559,10 @@ impl Construction {
         if source.geometry.family == target {
             return Ok(Ok(source));
         }
+        // Black holes are the metric of their plane, not figures drawn in it: they stay behind, their centres do not.
+        source
+            .objects
+            .retain(|o| !matches!(o.kind, ObjectKind::Hole { .. }));
         if remove {
             let blockers = source.switch_blockers(target);
             for id in &blockers.objects {

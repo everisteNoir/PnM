@@ -6,6 +6,12 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Riemann: the plane round black holes**, in the Geometry table. Lines are rays of light, bent by each hole or swallowed
+  by it, and distances are the time light takes, after an exact solution of general relativity. Choosing it keeps the
+  figure, puts a hole in the view and lets the plane bend round it. A slider sets the masses, the **Black hole** tool adds
+  up to 8, and **Light fan** sends rays past them. With points, lines, circles, polygons, angles and measures, a grid of
+  light, a bright photon ring and, in the Space theme, stars that are seen beside where they stand. Two examples are in the
+  menu; see `docs/RIEMANNIAN.md`.
 - **Minkowski spacetime has a 3D view**, like the other planes of the table: two flat sheets, on which each event is a
   pair of opposite points. Points, lines, light lines, polygons and hyperbolas are shown, and it is built on with the
   plane's own tools.

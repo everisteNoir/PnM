@@ -100,11 +100,12 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Euclidean, hyperbolic, spherical and elliptic geometry as one plane, with a curvature slider from −1 to +1 and, at 0, the choice of metric and shape (2026-12-17).
 - [x] The nine Cayley–Klein planes, with a 3×3 Geometry table, a Time slider and the absolute: Galilean, co-Euclidean, co-Minkowski, de Sitter and anti-de Sitter join the planes already there (2026-12-18).
 - [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon, disk or polygon (2026-12-19).
+- [x] Riemann: a plane whose curvature changes from place to place, that of light among black holes, with rays, circles, areas and photon rings (2026-12-23).
 - [x] Cayley–Klein: arcs and sectors, where a turn of the plane reaches from one end to the other (2026-12-23).
 - [ ] Cayley–Klein, still open: a conformal disk model for K ≠ 0; points at infinity; points on arcs.
 - [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17), and a 3D view on its two flat sheets (2026-12-23).
 - [x] Torus, Möbius strip and Klein bottle: their rectangle on the canvas, 3D for the first two, and switching between them and the plane with the construction kept (2026-12-17).
-- [ ] Still open in those three: constraints, loci, arcs and tangent lines; curvature that varies from place to place.
+- [ ] Still open in those three: constraints, loci, arcs and tangent lines.
 - [x] Spherical: the turn of the sphere is animated, points sliding on a circle given by its radius are carried through it, and the plane view has a grid of latitude and longitude (2026-12-16).
 - [x] Projective (done, 2026-12-12): homogeneous points (including points at infinity, drawn on the rim of the view), join and meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four point pairs, point on a line. Drawn in an affine chart; labelled as "not a curvature".
 - [x] Projective, second part (2026-12-12): the sphere model in the 3D view (points as opposite pairs, lines as great circles, the equator as the line at infinity, building and dragging on it), conics through five points, pole and polar, line and conic meet.

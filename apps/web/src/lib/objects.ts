@@ -58,6 +58,8 @@ export function objectTitle(object: GeometryObject): string {
     case 'rotate': return `Rotated point P${object.id}`;
     case 'boost': return `Boosted point P${object.id}`;
     case 'null_line': return `Light line ${object.id}`;
+    case 'hole': return `Black hole ${object.id}`;
+    case 'beam': return `Light fan ${object.id}`;
     case 'translate': return `Translated point P${object.id}`;
     case 'dilate': return `Dilated point P${object.id}`;
     default: return `Circle ${object.id}`;
@@ -158,6 +160,8 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'rotate': return `P${object.kind.data.point} turned ${object.kind.data.degrees}° about P${object.kind.data.center}`;
     case 'boost': return `P${object.kind.data.point} boosted by ${object.kind.data.rapidity} about P${object.kind.data.center}`;
     case 'null_line': return `Light through P${object.kind.data.through}, ${object.kind.data.index ? 'to the left' : 'to the right'}`;
+    case 'hole': return `At P${object.kind.data.center} · mass ${+object.kind.data.mass.toFixed(3)}`;
+    case 'beam': return `Light from P${object.kind.data.source} towards P${object.kind.data.toward}`;
     case 'translate': return `P${object.kind.data.point} moved by P${object.kind.data.from}→P${object.kind.data.to}`;
     case 'dilate': return `P${object.kind.data.point} scaled ×${object.kind.data.factor} from P${object.kind.data.center}`;
     default: return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;

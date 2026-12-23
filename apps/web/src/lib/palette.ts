@@ -15,6 +15,7 @@ export const TONES = {
   polygon: '#d9a577', // Jupiter: polygons and solids
   curve: '#ff9ecb', // hydrogen pink: functions and equation curves
   trace: '#8fe3e0', // Uranus: loci and envelopes
+  light: '#ffc98a', // starlight: black holes, by the light that circles them, and fans of light
 } as const;
 
 type Tone = keyof typeof TONES;
@@ -31,6 +32,7 @@ export const MANIM_TONES: Record<Tone | 'line' | 'point' | 'vector', string> = {
   polygon: '#2fb88a', // jade
   curve: '#d8b04a', // mustard
   trace: '#a9a3e0', // lavender
+  light: '#f2b25e', // lamplight
   line: '#2fb88a', // jade
   point: '#e8932c', // amber
   vector: '#a9a3e0', // lavender, like the arrows of the videos
@@ -51,6 +53,7 @@ const KINDS: Record<Tone, string[]> = {
   polygon: ['polygon', 'cube', 'pyramid', 'prism'],
   curve: ['function', 'implicit'],
   trace: ['locus', 'envelope'],
+  light: ['hole', 'beam'],
 };
 
 const BY_KIND = new Map<string, string>(Object.entries(KINDS).flatMap(([tone, kinds]) => kinds.map((kind) => [kind, TONES[tone as Tone]] as const)));

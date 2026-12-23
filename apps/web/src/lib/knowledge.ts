@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'elliptic' | 'torus' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'elliptic' | 'torus' | 'projective';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -131,6 +131,21 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No angles, perpendiculars, transformations, arcs, constraints or 3D view. A point outside the domain has no distance and is drawn hollow. GeoGebra export is not offered.',
     code: 'crates/pnm-core: hilbert.rs (domains, distances), nconstruct.rs (constructions).',
+  },
+  {
+    id: 'riemannian',
+    name: 'Riemann: black holes',
+    model: 'A plane whose curvature changes from place to place · $ds = \\left(1 + \\sum_i m_i / r_i\\right)^2 |dx|$',
+    summary: 'Every hole of mass $m$ stretches the plane round it, and what is measured is the time light takes. A line is a ray of light, a segment the quickest way between two points. This is space as light sees it, not the whole spacetime. The holes are those of Majumdar and Papapetrou, an exact solution of general relativity in which several black holes with electric charge stand still: their repulsion balances their gravity.',
+    ideas: [
+      { title: 'The ring', body: 'Round one hole of mass $m$ light can circle for ever at the distance $r = m$ on the picture, the photon ring drawn round each hole. A ray that comes any closer is swallowed; one that passes a little farther out goes round once or more and leaves again. Send a Light fan past a hole to see both.' },
+      { title: 'One line for every way round', body: 'The curvature is negative everywhere, so for each way of passing the holes there is exactly one line between two points. A segment takes the quickest of them. Drag a point behind a hole and the segment goes over to the other side.' },
+      { title: 'Triangles', body: 'The angles of a triangle add up to less than $\\pi$, by the curvature inside it. A triangle drawn round a hole has no area: its inside is infinitely large.' },
+      { title: 'Circles', body: 'The points that light reaches at the same time. Behind a hole the two parts of the wave run into one another, so the circle has a corner there, and the hole itself is never reached.' },
+      { title: 'The mass', body: 'With all masses at $0$ this is the Euclidean plane, distances and angles too. The slider makes the chosen hole heavier, or all of them when none is chosen.' },
+    ],
+    missing: 'No parallels, reflections, rotations, arcs, conics, constraints or 3D view: a plane that is curved differently in every place has no motions that keep distances. At most 8 holes, of mass up to 4. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: conformal.rs (rays, shortest ways, areas), gconstruct.rs (constructions).',
   },
   {
     id: 'elliptic',
