@@ -146,7 +146,7 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Poles and polars', body: 'Every line has one pole, the point a right angle from all of it, and every point one polar. Every perpendicular to a line passes through its pole.' },
       { title: 'A conic is one oval', body: 'The cone through five points meets the sphere in two opposite ovals, and here those are one curve. A line crosses it at most twice, a circle or another conic at most four times.' },
     ],
-    missing: 'No ray, semicircle or translation, no parallels and no dilation. An arc or sector cannot carry a point or be intersected yet. A circle needs a radius under $\\pi/2$ (at $\\pi/2$ it is a line). Constraints, 3D objects and GeoGebra export are not offered.',
+    missing: 'No ray, semicircle or translation, no parallels and no dilation. A circle needs a radius under $\\pi/2$ (at $\\pi/2$ it is a line). Constraints, 3D objects and GeoGebra export are not offered.',
     code: 'crates/pnm-core: elliptic.rs, on the sphere mathematics of sconstruct.rs; conics in sconic.rs and scone.rs.',
   },
   {

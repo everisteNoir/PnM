@@ -620,6 +620,14 @@ impl ObjectKind {
         matches!(self, Self::Horocycle { .. } | Self::Hypercycle { .. })
     }
 
+    /// True for the parts of a circle. Points lie on them, and curves meet them, on the sphere and in the elliptic plane.
+    pub fn is_arc(&self) -> bool {
+        matches!(
+            self,
+            Self::Arc { .. } | Self::Sector { .. } | Self::Semicircle { .. }
+        )
+    }
+
     /// True for objects with a direction: lines, segments, rays and derived lines.
     pub fn is_straight(&self) -> bool {
         matches!(
@@ -2612,10 +2620,13 @@ impl Construction {
             return self.push_intersection(first, second, index);
         }
         if self.is_ck() {
-            // Two lines meet once, a line and a circle twice, two circles up to four times.
+            // Two lines meet once, a line and a circle or conic twice, two of those up to four times.
             let circles = [first, second]
                 .iter()
-                .filter(|id| self.get(**id).is_some_and(|o| o.kind.is_circle()))
+                .filter(|id| {
+                    self.get(**id)
+                        .is_some_and(|o| o.kind.is_circle() || o.kind.is_conic())
+                })
                 .count();
             if index >= [1, 2, 4][circles] {
                 return Err(GeometryError::InvalidIntersectionIndex);
@@ -3303,12 +3314,14 @@ impl Construction {
                 let kind = kinds
                     .get(&dependency)
                     .ok_or(GeometryError::UnknownObject(dependency))?;
+                let holds_points =
+                    kind.is_curve() || kind.is_arc() && (self.is_spherical() || self.is_elliptic());
                 match (&object.kind, slot) {
                     (ObjectKind::CommonPerpendicular { .. }, _) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::CommonPerpendicular { .. }, _) => {}
-                    (ObjectKind::Intersection { .. }, _) if !kind.is_curve() => {
+                    (ObjectKind::Intersection { .. }, _) if !holds_points => {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (
@@ -3388,7 +3401,7 @@ impl Construction {
                         return Err(GeometryError::ExpectedPoint(dependency));
                     }
                     (ObjectKind::Locus { .. } | ObjectKind::Envelope { .. }, _) => {}
-                    (ObjectKind::PointOn { .. }, _) if !kind.is_curve() => {
+                    (ObjectKind::PointOn { .. }, _) if !holds_points => {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (ObjectKind::PointOn { .. }, _) => {}
@@ -3668,7 +3681,14 @@ impl Construction {
                         .any(|id| kinds.get(id).is_some_and(|k| k.is_conic()));
                     let most = match self.glue() {
                         Some(_) => quotient::MOST_MEETINGS as u8 - 1,
-                        None if conic_involved => 3,
+                        // As many as `add_intersection` offers.
+                        None if conic_involved && (self.is_spherical() || self.is_elliptic()) => {
+                            scone::MOST_MEETINGS as u8 - 1
+                        }
+                        None if conic_involved && self.is_hyperbolic() => {
+                            hconic::MOST_MEETINGS as u8 - 1
+                        }
+                        None if conic_involved || self.is_elliptic() || self.is_ck() => 3,
                         None => 1,
                     };
                     if *index > most {

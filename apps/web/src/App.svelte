@@ -2304,8 +2304,8 @@
         // Clicking a line, circle, arc... (not an existing point) puts a point on it that slides along it.
         const onCurve = pointId === null ? curveAt(position) : null;
         const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
-        // The elliptic plane also puts points on arcs and the arcs of sectors.
-        const unheld = elliptic ? ['polygon', 'semicircle', 'function', 'parametric', 'text'] : ['polygon', 'sector', 'arc', 'semicircle', 'function', 'parametric', 'text'];
+        // The sphere and the elliptic plane also put points on arcs and the arcs of sectors.
+        const unheld = ['polygon', 'function', 'parametric', 'text', ...(family === 'spherical' || family === 'elliptic' ? [] : ['sector', 'arc', 'semicircle'])];
         if (host && !unheld.includes(host.kind.type)) {
           selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
           status = `Created point #${selectedId} on #${host.id}`;

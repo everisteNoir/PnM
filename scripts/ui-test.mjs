@@ -616,6 +616,39 @@ const TESTS = [
     await page.click(670, 400);
     await page.untilDraft((list) => kinds(list).endsWith(',tangent,tangent'), 'two tangents');
   }],
+  ['puts a point on an arc of the sphere, meets the arc, and opens the drawing again', async (page) => {
+    await start(page);
+    await page.press('.bend-marks button', 'positive');
+    await bent(page);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'spherical'`, 'the sphere');
+    await sleep(800);
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Arc (centre');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    for (const at of [[640, 400], [700, 400], [640, 340]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,arc', 'an arc');
+    await page.key('Escape');
+    await page.key('p');
+    await page.click(682, 358);
+    await page.untilDraft((list) => kinds(list).endsWith(',arc,point_on'), 'a point on the arc');
+    await page.key('Escape');
+    // A line from the centre crosses the arc once.
+    await page.key('l');
+    await page.click(640, 400);
+    await page.click(720, 370);
+    await page.untilDraft((list) => kinds(list).endsWith(',point,line'), 'a line');
+    await page.key('Escape');
+    await page.key('x');
+    await page.click(661, 392);
+    await page.click(656, 342);
+    await page.untilDraft((list) => kinds(list).endsWith(',line,intersection'), 'the point where they meet');
+    const before = kinds(await page.objects());
+    await page.load('/');
+    await page.until(`document.querySelector('button.origin')?.getAttribute('aria-label') === 'Continue your canvas'`, 'the drawing to open again');
+    expect(kinds(await page.objects()) === before, 'the drawing did not come back whole');
+  }],
   ['draws a conic through five points in the elliptic plane and crosses it with a segment', async (page) => {
     await start(page);
     await page.press('.bend-marks button', 'positive');
@@ -1272,7 +1305,7 @@ const TESTS = [
   }],
   ['keeps the names of a still drawing drawn, with the same pixels', async (page) => {
     await page.load('/empty');
-    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(scene(1000, null))})`);
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-theme', 'manim'); localStorage.setItem('pnm-autosave', ${JSON.stringify(scene(1000, null))})`);
     await page.load('/');
     await page.until(`(() => { const b = document.querySelector('button.origin'); return b && !b.disabled; })()`, 'the engine');
     await page.press('button.origin');
@@ -1295,9 +1328,8 @@ const TESTS = [
         return { written: window.written, pixels: c.getImageData(0, 0, copy.width, copy.height).data };
       };
     }`);
-    await page.until(`(async () => { await frameOf(2); await frameOf(3); return (await frameOf(4)).written < 100; })()`, 'the names to be kept');
-    // A fresh frame, in which the names are written, between two kept ones. Only when those two are alike is nothing else moving: on a busy machine the
-    // glows are left out for a while and fade back in.
+    // A fresh frame, in which the names are written, between two kept ones. Only when those two are alike is nothing else
+    // moving. In Manim's theme there are no glows, which come and go with the speed of the machine.
     await page.until(`(async () => {
       const far = (a, b) => { let far = 0; for (let i = 0; i < a.pixels.length; i++) far = Math.max(far, Math.abs(a.pixels[i] - b.pixels[i])); return far; };
       const kept = await frameOf(5);
@@ -1305,12 +1337,11 @@ const TESTS = [
       const fresh = await frameOf(6);
       await frameOf(7);
       const after = await frameOf(8);
-      if (!fresh.written || far(kept, after)) return false;
-      window.compared = { kept: kept.written, fresh: fresh.written, far: far(kept, fresh) };
+      if (kept.written || fresh.written < 200 || far(kept, after)) return false;
+      window.apart = far(kept, fresh);
       return true;
-    })()`, 'a drawing that stands still');
-    const { kept, fresh, far } = await page.evaluate('window.compared');
-    expect(kept < 100 && fresh > 200, `${kept} names written in a still frame, ${fresh} in a fresh one`);
+    })()`, 'a frame that writes no names, and one that writes them', 40000);
+    const far = await page.evaluate('window.apart');
     // Laying the names down together rounds once more than laying them down one by one.
     expect(far <= 3, `a kept name differs by ${far}`);
   }],

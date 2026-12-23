@@ -1446,6 +1446,15 @@ mod tests {
         let line = c.add_line(f1, on).unwrap();
         let meet = c.add_intersection(line, ellipse, 0).unwrap();
         assert!(c.ck_positions().contains_key(&meet));
+        // From a focus the line leaves the ellipse on either side, and another ellipse crosses it more than once.
+        let other = c.add_intersection(line, ellipse, 1).unwrap();
+        let apart = (c.ck_positions()[&meet] - c.ck_positions()[&other]).length();
+        assert!(apart > 0.1, "{apart}");
+        let round = c.add_circle(f1, t).unwrap();
+        let met: Vec<_> = (0..4)
+            .filter_map(|i| c.add_intersection(round, ellipse, i).ok())
+            .collect();
+        assert!(met.len() > 1, "{} points", met.len());
         let text = c.to_json().unwrap();
         assert_eq!(Construction::from_json(&text).unwrap(), c);
         // Time-like from one focus and space-like from the other: there is nothing to add up.
