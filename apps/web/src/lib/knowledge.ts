@@ -89,7 +89,7 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Circles are hyperbolas', body: 'All events at one interval from a centre lie on a hyperbola. On the light cone itself that interval is zero: draw the cone with its own tool.' },
       { title: 'Rapidity and boosts', body: 'The angle between two directions of one kind, on the same side, is a rapidity $\\varphi$. A boost turns the plane by a rapidity and keeps every interval, every area and the light lines: it is the change to a moving observer.' },
     ],
-    missing: 'No arcs, sectors, loci or conics of foci, no rotation, no constraints and no 3D view. A hyperbola has no length or area, and a polygon no perimeter, since times and distances do not add. GeoGebra export is not offered.',
+    missing: 'No arcs, sectors or loci, no rotation, no constraints and no 3D solids. In 3D spacetime is two flat sheets, each event a pair of opposite points. A hyperbola has no length or area, and a polygon no perimeter, since times and distances do not add. GeoGebra export is not offered.',
     code: 'crates/pnm-core: minkowski.rs.',
   },
   {

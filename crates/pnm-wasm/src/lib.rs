@@ -22,6 +22,8 @@ pub struct PnmEngine {
     skin: bool,
     /// The lines left out of the last [`Self::space_json`], for [`Self::space_lines`].
     lines: Vec<f64>,
+    /// The unit of length a flat quadric is shown in, chosen by [`Self::fit_surface`].
+    unit: f64,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
@@ -43,6 +45,7 @@ impl PnmEngine {
             surface: None,
             skin: false,
             lines: Vec::new(),
+            unit: 1.0,
             export_time: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
@@ -1120,10 +1123,10 @@ impl PnmEngine {
             };
             return serde_json::to_string(&space).map_err(js_error);
         }
-        if self.construction.is_ck() {
-            // A Cayley–Klein plane on its quadric, each point of it a pair of opposite points.
+        if self.construction.on_quadric() {
+            // A Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite points.
             let mut space = pnm_core::space::Space {
-                items: self.construction.ck_surface_items(),
+                items: self.construction.ck_surface_items(self.unit),
             };
             // Thousands of points on every move of the pointer: as text they cost more than everything else.
             self.lines.clear();
@@ -1215,12 +1218,12 @@ impl PnmEngine {
                 .glued_under(origin, direction)
                 .map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
-        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_ck()) {
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.on_quadric()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
             let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
             return self
                 .construction
-                .ck_under(origin, direction)
+                .ck_under(origin, direction, self.unit)
                 .map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
         let ([ox, oy, oz, dx, dy, dz], Some(lift)) = (ray, self.lift()) else {
@@ -1251,6 +1254,12 @@ impl PnmEngine {
             .map_or_else(Vec::new, |(from, to)| vec![from, to])
     }
 
+    /// Shows the two flat sheets of a plane at K = 0 in a unit that brings the figure into what is seen of them. Asked
+    /// for when the view opens, not while a point is dragged, which would move the plane under the pointer.
+    pub fn fit_surface(&mut self) {
+        self.unit = self.construction.ck_surface_unit();
+    }
+
     /// The grid on the quadric of a Cayley–Klein plane as `x, y, z` triples, NaN between two lines. It changes
     /// only with the signature.
     pub fn surface_grid(&self) -> Vec<f64> {
@@ -1273,8 +1282,8 @@ impl PnmEngine {
         if let Some(lift) = self.lift() {
             return self.construction.hyperbolic_surface_items(lift).len();
         }
-        if self.construction.is_ck() {
-            return self.construction.ck_surface_items().len();
+        if self.construction.on_quadric() {
+            return self.construction.ck_surface_items(self.unit).len();
         }
         self.construction.space.items.len()
             + self.construction.solid_items(1.0e5).len()

@@ -1377,6 +1377,7 @@
       mode = '3d';
       useStored(true);
       setTool('select');
+      engine?.fit_surface();
       refreshSpace();
       status = hyper ? surfaceStatus() : traits.globe || traits.sheet ? traits.inSpace : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
     } else {

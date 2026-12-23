@@ -1417,6 +1417,28 @@ const TESTS = [
     await page.press('button.mode-toggle');
     await page.until(`${flat} > ${before} + 20`, 'the point on the flat canvas');
   }],
+  ['shows spacetime in 3D, with an event that is far away, and builds on it there', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Minkowski"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'minkowski'`, 'the plane of spacetime');
+    await page.key('Escape');
+    // About ten units from the origin, where the sheets have dissolved unless they are shown in a longer unit.
+    await page.key('p');
+    await page.click(1100, 170);
+    await page.untilDraft((l) => l.length === 1, 'an event');
+    await page.press('button.mode-toggle');
+    await page.until(`document.body.innerText.includes('two flat sheets')`, 'the sheets');
+    await page.until(`(() => {
+      const canvas = document.querySelector('canvas.space3d'), { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      let bright = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 200) bright++;
+      return bright > 20;
+    })()`, 'the event on a sheet');
+    await page.key('p');
+    await page.click(560, 330);
+    await page.untilDraft((l) => l.length === 2, 'an event placed on a sheet');
+  }],
   ['opens the examples of other geometries', async (page) => {
     const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Circles of a normed plane', 'normed', 8]];
     for (const [title, family, count] of open) {
