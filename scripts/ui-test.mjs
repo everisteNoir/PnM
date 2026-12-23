@@ -59,6 +59,8 @@ async function launch() {
     '--no-first-run', '--no-default-browser-check', '--window-size=1280,860',
     // The browser's own extensions write errors into the page, which the tests would take for the app's.
     '--disable-extensions', '--disable-component-extensions-with-background-pages', '--disable-sync',
+    // A runner without a graphics card still has WebGL then, for the test that asks for it.
+    '--enable-unsafe-swiftshader',
     // A tab the browser takes to be out of sight gets no animation frames, and the app lives on them.
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank',
@@ -265,10 +267,11 @@ async function start(page) {
   await sleep(600);
 }
 
-/** Records how long each frame of the app takes while `act` runs: one pixel is read back every frame, so the
- * canvas's rasterisation is counted too. Gives the median, 90th percentile and worst frame in milliseconds. */
+/** Records how long each frame of the app takes while `act` runs, from one animation frame to the next. The canvas is not read
+ * back in between: that slows the browser's drawing in a way the app never does. Gives the median, 90th percentile
+ * and worst frame in milliseconds. */
 async function frames(page, act) {
-  await page.evaluate(`(() => { window.__dts = []; let last = 0, on = true; const g = document.querySelector('canvas[aria-label="Geometry construction canvas"]').getContext('2d'); const f = (t) => { g.getImageData(0, 0, 1, 1); if (last) window.__dts.push(t - last); last = t; if (on) requestAnimationFrame(f); }; window.__stop = () => { on = false; }; requestAnimationFrame(f); })()`);
+  await page.evaluate(`(() => { window.__dts = []; let last = 0, on = true; const f = (t) => { if (last) window.__dts.push(t - last); last = t; if (on) requestAnimationFrame(f); }; window.__stop = () => { on = false; }; requestAnimationFrame(f); })()`);
   await act();
   return page.evaluate(`(() => { window.__stop(); const d = window.__dts.slice(3).sort((a, b) => a - b); return { p50: d[d.length >> 1], p90: d[Math.floor(d.length * .9)], worst: d[d.length - 1] }; })()`);
 }
@@ -1238,6 +1241,73 @@ const TESTS = [
     await page.until(`document.querySelector('.cosmos.faded')`, 'the sky to fade');
     await page.evaluate(`window.burn = false`);
     await page.until(`!document.querySelector('.cosmos.faded')`, 'the sky to come back');
+  }],
+  ['draws the same with WebGL as with Canvas 2D, in both themes, and again after the graphics card drops the layer', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    const object = (id, type, data, style) => ({ id, kind: { type, data }, ...(style ? { style } : {}) });
+    const objects = [[-6, 2], [-2, 3.3], [-4, -1], [1, 1], [3, 2.5], [5, -1], [2, -3], [-5, -3], [6.5, 3], [-7, 0]].map(([x, y], i) => point(i + 1, x, y)).concat([
+      object(11, 'segment', { start: 1, end: 2 }), object(12, 'line', { start: 3, end: 4 }), object(13, 'circle', { center: 4, through: 5 }), object(14, 'circle', { center: 6, through: 4 }),
+      object(15, 'polygon', { vertices: [3, 7, 8] }), object(16, 'segment', { start: 5, end: 9 }, { arrow: true, width: 3 }), object(17, 'segment', { start: 10, end: 8 }, { dash: 'dashed', color: '#ff8866' }),
+      object(18, 'circle', { center: 7, through: 6 }, { dash: 'dash_dot', width: 2.5 }), object(19, 'segment', { start: 1, end: 7 }, { dash: 'dotted', width: 4, opacity: .6 }), object(20, 'midpoint', { a: 1, b: 2 }),
+      object(21, 'arc', { center: 8, start: 3, end: 10 }),
+    ]);
+    const draft = JSON.stringify({ schema_version: 2, next_id: 22, metadata: {}, objects });
+    const canvas = `document.querySelector('canvas[aria-label="Geometry construction canvas"]')`;
+    // The picture on black, compared with the one kept in this page's session: its light, and the pixels that are far off.
+    const look = (keep) => page.evaluate(`(() => {
+      const from = ${canvas}, copy = document.createElement('canvas');
+      copy.width = from.width; copy.height = from.height;
+      const c = copy.getContext('2d');
+      c.fillStyle = '#000'; c.fillRect(0, 0, copy.width, copy.height); c.drawImage(from, 0, 0);
+      const now = c.getImageData(0, 0, copy.width, copy.height).data;
+      if (${keep}) { window.kept = now; return null; }
+      let light = 0, was = 0, far = 0;
+      for (let i = 0; i < now.length; i += 4) {
+        light += now[i] + now[i + 1] + now[i + 2]; was += kept[i] + kept[i + 1] + kept[i + 2];
+        if (Math.max(Math.abs(now[i] - kept[i]), Math.abs(now[i + 1] - kept[i + 1]), Math.abs(now[i + 2] - kept[i + 2])) > 100) far++;
+      }
+      return { ratio: light / was, far, was };
+    })()`);
+    // `window.refuse` turns WebGL 2 away; otherwise it is given even where it runs on the processor.
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const real = HTMLCanvasElement.prototype.getContext;
+      window.refuse = true;
+      HTMLCanvasElement.prototype.getContext = function (kind, options) {
+        if (kind !== 'webgl2') return real.call(this, kind, options);
+        return window.refuse ? null : (window.layer = real.call(this, kind, { ...options, failIfMajorPerformanceCaveat: false }));
+      };
+    }` });
+    try {
+      for (const theme of ['space', 'manim']) {
+        const open = async (refuse) => {
+          await page.load('/empty');
+          await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-theme', '${theme}'); localStorage.setItem('pnm-autosave', ${JSON.stringify(draft)})`);
+          await page.load('/');
+          await page.evaluate(`window.refuse = ${refuse}`);
+          await page.press('button.origin');
+          await page.until(`!document.querySelector('.landing')`, 'the canvas');
+          await page.until(`(async () => { const c = ${canvas}, before = c.toDataURL(); await new Promise((done) => setTimeout(done, 700)); return before === c.toDataURL(); })()`, 'the drawing to come to rest');
+        };
+        await open(true);
+        await look(true);
+        const kept = await page.evaluate(`(() => { let text = ''; for (let i = 0; i < kept.length; i += 32768) text += String.fromCharCode(...kept.subarray(i, i + 32768)); return btoa(text); })()`);
+        await open(false);
+        expect(await page.evaluate('!!window.layer'), 'WebGL 2 was not used');
+        await page.evaluate(`window.kept = Uint8ClampedArray.from(atob('${kept}'), (c) => c.charCodeAt(0)); 0`);
+        const near = async (when) => {
+          const { ratio, far, was } = await look(false);
+          expect(was > 1e6, 'the drawing is empty');
+          expect(Math.abs(ratio - 1) < .02 && far < 200, `${theme}, ${when}: ${(ratio * 100).toFixed(1)}% of the light, ${far} pixels far off`);
+        };
+        await near('drawn by WebGL');
+        await page.evaluate(`{ window.first = window.layer; window.layer.getExtension('WEBGL_lose_context').loseContext(); }`);
+        await page.until('window.layer !== window.first', 'a new layer');
+        await sleep(200);
+        await near('after the layer was lost');
+      }
+    } finally {
+      await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
   }],
 ];
 

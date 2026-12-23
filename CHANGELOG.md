@@ -4,7 +4,14 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Performance
+
+- **Large drawings move smoothly:** lines, curves, points and their glows are now drawn by the graphics card (WebGL 2). With 1,000 objects, hovering, panning and placing a circle keep up with the display, where a frame of the flat plane took about 100 ms on an integrated GPU. The look, the glows and the animations of both themes are kept, and where WebGL 2 is missing the app draws as before.
+- **The K and Time sliders** are much smoother in a large drawing: the closed Objects panel and the unseen 3D view no longer work along at every step, and each step is drawn once instead of three times.
+
 ### Testing
+
+- A new interaction test draws a sample with WebGL 2 and with Canvas 2D in both themes and fails when the pictures differ, or when the drawing does not come back after the graphics card drops it. `--bench-interact` no longer reads the canvas back every frame, which cost more than the drawing.
 
 - CI also runs the tests of the `.ggb` importer and lints it and the WebAssembly bridge. The web app is published only after CI has passed on `main`; before, it was published beside CI, even when a check failed.
 

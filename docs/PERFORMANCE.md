@@ -1,6 +1,6 @@
 # Performance
 
-Measured 2026-12-19 on the development machine: Windows 10, Intel UHD Graphics 620 (integrated GPU, Direct3D 11 through ANGLE), headless Microsoft Edge, canvas 1280×800 at 1×. Numbers are milliseconds as median / 90th percentile (or mean / p50 / p95 where the line says so). 16.7 ms is one frame at 60 Hz. A faster GPU changes the raster numbers most; the JavaScript and WebAssembly numbers move less.
+Measured 2026-12-19, and again on 2026-12-23 where it says so, on the development machine: Windows 10, Intel UHD Graphics 620 (integrated GPU, Direct3D 11 through ANGLE), headless Microsoft Edge, canvas 1280×800 at 1×. Numbers are milliseconds as median / 90th percentile (or mean / p50 / p95 where the line says so). 16.7 ms is one frame at 60 Hz. A faster GPU changes the raster numbers most; the JavaScript and WebAssembly numbers move less.
 
 How to repeat them (after `npm run build` in `apps/web`):
 
@@ -30,7 +30,7 @@ The WebAssembly module is 3.2 MB as served by the test server (uncompressed). St
 
 - **The Objects list put all 10,000 rows on the page,** behind the landing page, each with its own glide-in. Every glide reads the row's computed style while the rows before it are still being added, so the style of the whole list was worked out again for each row, and the toolbar's unfold transitions then laid out a page of 10,000 rows. That was about 4.6 s before the origin could be clicked. A group now shows 200 rows and 200 more each time its end is scrolled near (a "… more" line marks it), so a row still glides in when it comes.
 - **The canvas was drawn behind the landing page,** where it is invisible (opacity 0), at the unfitted view. The display took about 4 s to rasterise that frame, and the click on the origin waited for it. Nothing is drawn there now until the origin is clicked.
-- **What is left is raster.** Entering takes three frames (the landing page's fade has to start and to finish while the grid spreads and the camera glides to the drawing), and at 10,000 objects one frame takes about 1.5–1.8 s to rasterise on this machine (about 0.12 s at 1,000): the Canvas 2D cost described under Raster below, which only a change of renderer (E4) would cut.
+- **What is left is raster.** Entering takes three frames (the landing page's fade has to start and to finish while the grid spreads and the camera glides to the drawing), and at 10,000 objects one frame takes about 1.5–1.8 s to rasterise on this machine (about 0.12 s at 1,000): the Canvas 2D cost described under Raster below, which only a change of renderer (E4) would cut. With the WebGL 2 layer (2026-12-23) the same draft opens in 3.6 · 1.9 · 1.8 s.
 
 A UI test opens a 1,500-object draft and fails when the hidden canvas has been drawn on or when every row is on the page at once.
 
@@ -47,7 +47,9 @@ A UI test opens a 1,500-object draft and fails when the hidden canvas has been d
 
 **E3, the boundary:** the snapshot crosses once per edit, not per frame, and serde-wasm-bindgen is already about 1.6–2.6× faster than the JSON route. A drag reads only the flat geometry arrays. At 10,000 objects an edit costs about 12 ms and a drag event about 11 ms, under a frame. Sending only what changed would save little next to the raster cost below, so it is not done.
 
-## Raster: where the frames go
+## Raster: where the frames went on Canvas 2D
+
+This section and E4 describe the app as it was before the WebGL 2 layer; the section after them, as it is now.
 
 `--bench-interact 1000` (median / p90 / worst, raster included):
 
@@ -87,4 +89,35 @@ A WebGL 2 prototype drew the same scene: 333 segments, 167 circles as 128-sided 
 | Canvas 2D (the app's way) | 133–150 | — |
 | WebGL 2 prototype | 16.6 (held at 60 Hz) | 10.3 |
 
-**WebGL 2 is clearly faster on this machine, at least eight times.** The prototype leaves out round caps and joins, dashes, per-object colours and the finer anti-aliasing of Canvas 2D. Moving the line and point layer to WebGL 2 would mean drawing those, the glows and every effect of both themes again, while texts, labels and exports stay as they are. That is a change of renderer, not a fix, so it waits for a decision; Canvas 2D stays.
+**WebGL 2 is clearly faster on this machine, at least eight times.** The prototype leaves out round caps and joins, dashes, per-object colours and the finer anti-aliasing of Canvas 2D. Moving the line and point layer to WebGL 2 would mean drawing those, the glows and every effect of both themes again, while texts, labels and exports stay as they are. That is a change of renderer, not a fix, so it waited for a decision. The owner chose it on 2026-12-23.
+
+## The WebGL 2 layer (2026-12-23)
+
+Lines, circles, curves, points and their glows are drawn on a hidden WebGL 2 canvas (`lib/glLayer.ts`) and copied onto the main canvas where they used to be drawn, so the order of the layers, the dark screen edge, the texts and the recorded video are as before. Straight pieces and arcs are instanced shapes whose edge is worked out per pixel. Without WebGL 2, or where it would run on the processor, Canvas 2D draws the same picture.
+
+`--bench-interact 1000`, median / p90 / worst. 16.7 (17.5–18 in some runs of the headless browser) is one frame of the display, so nothing in the table can be lower:
+
+| Plane | Hover | Pan | Circle preview | K / Time slider |
+|---|---|---|---|---|
+| Euclidean | 17.5 / 18.0 / 18.3 | 17.5 / 18.0 / 18.3 | 17.5 / 18.0 / 18.3 | 17.9 / 35.5 / 106.5 |
+| Galilean | 17.5 / 17.9 / 18.2 | 17.5 / 18.0 / 18.3 | 17.5 / 17.8 / 18.3 | 17.7 / 18.1 / 18.3 |
+| de Sitter | 17.9 / 18.0 / 18.1 | 18.0 / 18.0 / 18.1 | 17.9 / 18.0 / 18.1 | 17.9 / 18.0 / 18.3 |
+| Co-Euclidean | 17.5 / 17.9 / 18.4 | 16.7 / 17.5 / 276.8 | 16.6 / 16.7 / 16.8 | 16.7 / 33.3 / 49.9 |
+
+**This benchmark no longer reads a pixel back every frame.** With the WebGL 2 layer the reading itself cost about a frame (33 instead of 17), which the app never pays. So the table is not measured the same way as the one above. Measured the new way, on the same day, the old Canvas 2D build gives 100 / 133 / 150 for a Euclidean hover, 83 / 100 / 183 for a pan and 100 / 117 / 117 for the preview; in the Galilean plane its median was already one frame.
+
+With the display's limit lifted, a frame of the Euclidean scene (mean):
+
+| | Hover | Pan |
+|---|---|---|
+| 1,000 objects, Canvas 2D | 111.5 | 168.8 |
+| 1,000 objects, WebGL 2 layer | 8.4 | 8.2 |
+| 1,000 objects in three styles, with dashes and polygons, WebGL 2 layer | 10.1 | 9.1 |
+| 1,000 objects, Manim theme, WebGL 2 layer | 7.2 | 7.4 |
+| 10,000 objects, WebGL 2 layer | 34.5 | 33.1 |
+
+At 10,000 objects most of what is left is the 5,000 names, which are still drawn as text on Canvas 2D so that they look the same.
+
+**The K and Time sliders** had three more costs, none of them visible: the closed Objects panel measured each of its rows at every step, the 3D scene was built only to count its items, and the canvas was drawn three times a frame. The list now waits while its panel is closed, the count is taken when the 3D view shows, and a step is drawn once.
+
+**Same picture:** a sample drawing with all dash patterns, an arrow, fills and an arc, drawn both ways, has the same light within 0.5 % in both themes, at 1× and 2×; the differences are in the smoothing of the edges. An interaction test compares the two, and checks that the picture comes back after the graphics card drops the layer.

@@ -50,7 +50,8 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 - [x] Coalesce pointer input and redraws.
 - [x] Add viewport culling and spatial indexing when justified: measured, not justified (2026-12-19, see `docs/PERFORMANCE.md`). Off-screen parts cost little and cutting circles to the screen did not help; hit-testing stays well under a millisecond.
 - [x] Profile WebAssembly boundary serialization (2026-12-19): about 12 ms per edit and 11 ms per drag event at 10,000 objects; no change needed.
-- [x] Compare Canvas 2D with WebGL 2 on identical workloads (2026-12-19): a WebGL 2 prototype of the line and point layer is at least eight times faster on an integrated GPU. A change of renderer waits for a decision.
+- [x] Compare Canvas 2D with WebGL 2 on identical workloads (2026-12-19): a WebGL 2 prototype of the line and point layer is at least eight times faster on an integrated GPU.
+- [x] Draw lines, curves, points and their glows with WebGL 2, falling back to Canvas 2D (2026-12-23): 1,000 objects keep to one frame of the display while hovering, panning and drawing, and nearly always while sliding K or Time (see `docs/PERFORMANCE.md`).
 - [x] Publish measured CPU, frame-time, memory, and startup results (`docs/PERFORMANCE.md`, 2026-12-19).
 - [x] Find why opening a 10,000-object draft takes about 11 s (2026-12-19): the Objects list put all 10,000 rows on the page, each gliding in, and the hidden canvas behind the landing page was drawn; both fixed, it now opens in about 6–7 s, the rest being three frames of Canvas 2D raster (see `docs/PERFORMANCE.md`).
 

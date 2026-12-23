@@ -20,7 +20,7 @@
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -330,6 +330,7 @@
     const stopCosmos = cosmosCanvas ? startCosmos(cosmosCanvas, () => view) : () => {};
     // While the machine lags the sky behind the drawing fades away; it fades back once that is over.
     const stopLag = onLag((now) => { lagging = now; if (!now) skyStopped = false; kick(); });
+    onLayerLost(kick);
     // The Manim look has no sky; the drawing is redrawn in the new look as soon as it changes.
     // Default colours depend on the look, so everything that shows them is worked out again.
     // A new look brings its own grid and axes; they fold away or spread out as they do when toggled.
@@ -496,7 +497,8 @@
     };
   });
 
-  function refresh(): void {
+  /** `sliding`: a step of a slider, many times a second. The 3D view, which counts its items by building them all, is counted then only when it shows, and the canvas is left to the frame that `kick` asks for, so it is drawn once. */
+  function refresh(sliding = false): void {
     if (!engine) return;
     marqueeIds = [];
     invalidateImplicit();
@@ -517,7 +519,7 @@
       // What is only being shown is not saved.
       if (!previewing) scheduleSave();
       readParameters();
-      spaceItems = engine.space_item_count();
+      if (!sliding || mode === '3d') spaceItems = engine.space_item_count();
       trackHistory();
       family = snapshot.geometry?.family ?? 'euclidean';
       bendable = isPlane(family);
@@ -537,7 +539,7 @@
       noGrid = traits.grid === null && !isPlain(family, model);
       round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
       followGeometry();
-      redraw();
+      if (!sliding) redraw();
       if (onGlobe) space3d?.sync();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -1055,7 +1057,7 @@
     bending = true;
     try {
       const { blockers, loosened } = engine.bend(k, asElliptic, remove);
-      refresh();
+      refresh(true);
       clearBlocked();
       animatePresence(objects, shown);
       if (!reportBlockers(blockers, { k, elliptic: asElliptic, plane: null })) {
@@ -1063,7 +1065,7 @@
         else if (family !== before) status = traits.welcome;
       }
       if (!toolAvailable(family, tool)) setTool('select');
-      redraw();
+      kick();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     } finally {
@@ -1376,13 +1378,13 @@
     const was = cellOf(documentK, documentT), objects = snapshot.objects, shown = positions;
     try {
       const loosened = engine.set_signature(snapK(k1), snapT(k2));
-      refresh();
+      refresh(true);
       animatePresence(objects, shown);
       const now = cellOf(documentK, documentT);
       if (loosened) status = `${loosened} length${loosened === 1 ? '' : 's'} could not be kept: this plane has no room for all of them`;
       else if (now !== was) status = `${now.name} (${now.tag}) — ${now.says}`;
       if (!toolAvailable(family, tool)) setTool('select');
-      redraw();
+      kick();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -3677,7 +3679,9 @@
   let objectFilter = '';
   $: needle = objectFilter.trim().toLowerCase();
   $: shownObjects = needle ? snapshot.objects.filter((o) => `${objectTitle(o)} ${objectDetails(o)} ${o.kind.type.replaceAll('_', ' ')} #${o.id}`.toLowerCase().includes(needle)) : snapshot.objects;
-  $: objectGroups = groupObjects(shownObjects, groupMode, objectParents);
+  /** The rows of the list. They wait while the panel is closed: every change would measure each row for a move nobody sees. */
+  let objectGroups: ReturnType<typeof groupObjects> = [];
+  $: if (showInspector) objectGroups = groupObjects(shownObjects, groupMode, objectParents);
   /** A long group puts its rows on the page a step at a time, as the list is scrolled to its end: ten thousand rows,
    *  each gliding in, held up the opening of a large drawing for seconds. */
   const ROW_STEP = 200;
