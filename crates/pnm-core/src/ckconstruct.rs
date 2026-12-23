@@ -896,10 +896,19 @@ impl Construction {
     }
 }
 
-/// How far from the centre of space the quadric is shown: past it the sheet runs on out of view.
-const QUADRIC_REACH: f64 = 3.0;
-/// The steps of a whole projective line on the quadric.
-const QUADRIC_STEPS: usize = 240;
+/// The quadric runs on without end: it is all there up to the first distance from the centre of space, and has
+/// dissolved at the second.
+const QUADRIC_FADE: (f64, f64) = (3.0, 8.0);
+/// How far a chord of a line on the quadric may be from it, for each unit it is away from the centre (at least one).
+const QUADRIC_SAG: f64 = 6.0e-4;
+/// How often a step of a line on the quadric is halved at most, to follow it or to find where it ends.
+const QUADRIC_HALVINGS: u32 = 12;
+/// The steps a line of the grid on the quadric is first cut into, and those of a whole projective line, of which
+/// only a short piece may be there.
+const QUADRIC_STEPS: usize = 12;
+const LINE_STEPS: usize = 180;
+/// The distance between two lines of the grid on the quadric, along it.
+const QUADRIC_GRID: f64 = 0.4;
 
 /// The coefficients of `X², Y², W²` in the quadric of the plane, `k1 k2 X² + k1 Y² + W² = 1`, and which of the
 /// three is shown upright: the one whose sign is not that of the other two (the axis of a hyperboloid), or
@@ -941,140 +950,221 @@ fn lifted(plane: Signature, h: [f64; 3]) -> Option<Vec3> {
     }
     let s = 1.0 / q.sqrt();
     let out = upright(plane, [h[1] * s, h[2] * s, h[0] * s]);
-    (out.length() <= QUADRIC_REACH && out.is_valid()).then_some(out)
+    in_reach(out)
 }
 
-/// The branches of `a u² + b v² = c` as runs of `(u, v)`, each to about `QUADRIC_REACH` away.
-fn conic_branches(a: f64, b: f64, c: f64) -> Vec<Vec<(f64, f64)>> {
-    let n = QUADRIC_STEPS;
-    let sweep = |f: &dyn Fn(f64) -> (f64, f64)| -> Vec<(f64, f64)> {
-        (0..=n)
-            .map(|i| f(2.0 * i as f64 / n as f64 - 1.0))
-            .collect()
-    };
-    let far = QUADRIC_REACH;
-    if a > 0.0 && b > 0.0 && c > 0.0 || a < 0.0 && b < 0.0 && c < 0.0 {
-        let (p, q) = ((c / a).sqrt(), (c / b).sqrt());
-        return vec![sweep(&|t| (p * (t * PI).cos(), q * (t * PI).sin()))];
-    }
-    if a * b < 0.0 && c != 0.0 {
-        // The axis the branches cross is that of the coefficient with the sign of c.
-        let (k, m, swap) = if a * c > 0.0 {
-            (a, b, false)
-        } else {
-            (b, a, true)
+/// A point of space, where the quadric has not dissolved yet.
+fn in_reach(p: Vec3) -> Option<Vec3> {
+    (p.is_valid() && p.length() <= QUADRIC_FADE.1).then_some(p)
+}
+
+/// A curve in space over `from..to` as polylines, cut where it has no point: as few corners as follow it, and
+/// its ends found by halving.
+fn traced(from: f64, to: f64, steps: usize, at: &dyn Fn(f64) -> Option<Vec3>) -> Vec<Vec<Vec3>> {
+    type End = (f64, Option<Vec3>);
+    fn add(runs: &mut Vec<Vec<Vec3>>, a: End, b: End, left: u32, at: &dyn Fn(f64) -> Option<Vec3>) {
+        if a.1.is_none() && b.1.is_none() {
+            return;
+        }
+        let middle = 0.5 * (a.0 + b.0);
+        let m = (middle, at(middle));
+        let follows = match (a.1, m.1, b.1) {
+            (Some(p), Some(q), Some(r)) => {
+                off_chord(p, q, r).is_some_and(|off| off <= QUADRIC_SAG * q.length().max(1.0))
+                    || r.sub(p).length() <= RELATIVE_TOLERANCE
+            }
+            _ => false,
         };
-        let (p, q) = ((c / k).sqrt(), (c / -m).sqrt());
-        let reach = (far / p.min(q).max(1e-9)).asinh().min(6.0);
-        return [1.0, -1.0]
-            .iter()
-            .map(|side| {
-                sweep(&|t| {
-                    let (u, v) = (side * p * (reach * t).cosh(), q * (reach * t).sinh());
-                    if swap {
-                        (v, u)
-                    } else {
-                        (u, v)
-                    }
-                })
-            })
-            .collect();
-    }
-    if a == 0.0 && b * c > 0.0 || b == 0.0 && a * c > 0.0 {
-        let (k, swap) = if a == 0.0 { (b, true) } else { (a, false) };
-        let p = (c / k).sqrt();
-        return [1.0, -1.0]
-            .iter()
-            .map(|side| {
-                sweep(&|t| {
-                    let (u, v) = (side * p, far * t);
-                    if swap {
-                        (v, u)
-                    } else {
-                        (u, v)
-                    }
-                })
-            })
-            .collect();
-    }
-    Vec::new()
-}
-
-/// Runs of points of space, cut where they leave the reach shown.
-fn within_reach(points: impl Iterator<Item = Vec3>) -> Vec<Vec<Vec3>> {
-    let mut runs = vec![Vec::new()];
-    for p in points {
-        if p.is_valid() && p.length() <= QUADRIC_REACH {
-            runs.last_mut().expect("one run at least").push(p);
-        } else if runs.last().is_some_and(|r| !r.is_empty()) {
-            runs.push(Vec::new());
+        if !follows && left > 0 {
+            add(runs, a, m, left - 1, at);
+            add(runs, m, b, left - 1, at);
+            return;
+        }
+        // Two places that no halving brings together are not joined: the curve went on from the opposite point.
+        match (a.1, b.1) {
+            (Some(p), Some(q)) if follows => match runs.last_mut() {
+                Some(run) if run.last() == Some(&p) => run.push(q),
+                _ => runs.push(vec![p, q]),
+            },
+            _ => runs.push(Vec::new()),
         }
     }
+    let mut runs = Vec::new();
+    let mut a = (from, at(from));
+    for i in 1..=steps {
+        let t = from + (to - from) * i as f64 / steps as f64;
+        let b = (t, at(t));
+        add(&mut runs, a, b, QUADRIC_HALVINGS, at);
+        a = b;
+    }
     runs.retain(|r| r.len() > 1);
-    runs
+    runs.iter().map(|r| without_spare_corners(r)).collect()
 }
 
-/// A grid on the quadric, upright: the rings across its axis and the meridians through it.
+/// How far the middle place `q` is from the chord `p r`, if it is between its ends.
+fn off_chord(p: Vec3, q: Vec3, r: Vec3) -> Option<f64> {
+    let (chord, to) = (r.sub(p), q.sub(p));
+    let s = to.dot(chord) / chord.dot(chord);
+    (0.0..=1.0)
+        .contains(&s)
+        .then(|| to.sub(chord.scale(s)).length())
+}
+
+/// The run without the corners that are on the chord of their neighbours, as far as [`QUADRIC_SAG`] tells.
+fn without_spare_corners(run: &[Vec3]) -> Vec<Vec3> {
+    let mut out = vec![run[0]];
+    let mut open = vec![(0, run.len() - 1)];
+    while let Some((a, b)) = open.pop() {
+        // The corner furthest from the chord, for what is allowed there; one that is not between the ends comes first.
+        let worst = (a + 1..b)
+            .map(|i| {
+                let off = off_chord(run[a], run[i], run[b]).unwrap_or(f64::INFINITY);
+                (i, off / run[i].length().max(1.0))
+            })
+            .max_by(|x, y| x.1.total_cmp(&y.1));
+        match worst {
+            Some((_, off)) if off.is_infinite() => {
+                let i = (a + b) / 2;
+                open.extend([(i, b), (a, i)]);
+            }
+            Some((i, off)) if off > QUADRIC_SAG => open.extend([(i, b), (a, i)]),
+            _ => out.push(run[b]),
+        }
+    }
+    out
+}
+
+/// `sin(√k t) / √k`, which is `t` at `k = 0` and `sinh(√−k t) / √−k` below.
+fn sine(k: f64, t: f64) -> f64 {
+    if k > 0.0 {
+        (k.sqrt() * t).sin() / k.sqrt()
+    } else if k < 0.0 {
+        ((-k).sqrt() * t).sinh() / (-k).sqrt()
+    } else {
+        t
+    }
+}
+
+/// A branch of a conic, over `-1..=1`.
+type Branch = Box<dyn Fn(f64) -> (f64, f64)>;
+
+/// The branches of `a u² + b v² = c`, each to about where the quadric has dissolved.
+fn conic_branches(a: f64, b: f64, c: f64) -> Vec<Branch> {
+    let far = QUADRIC_FADE.1;
+    if a > 0.0 && b > 0.0 && c > 0.0 || a < 0.0 && b < 0.0 && c < 0.0 {
+        let (p, q) = ((c / a).sqrt(), (c / b).sqrt());
+        return vec![Box::new(move |t| (p * (t * PI).cos(), q * (t * PI).sin()))];
+    }
+    // The axis the branches cross is that of the coefficient with the sign of c.
+    let swap = if a * b < 0.0 && c != 0.0 {
+        a * c < 0.0
+    } else if a == 0.0 && b * c > 0.0 || b == 0.0 && a * c > 0.0 {
+        a == 0.0
+    } else {
+        return Vec::new();
+    };
+    let (k, m) = if swap { (b, a) } else { (a, b) };
+    let p = (c / k).sqrt();
+    [1.0, -1.0]
+        .into_iter()
+        .map(|side| -> Branch {
+            Box::new(move |t| {
+                // Even steps along v, closer together near the turn: `u² = (c − m v²) / k`.
+                let v = far * t * t.abs();
+                let u = side * (p * p - m / k * v * v).sqrt();
+                if swap {
+                    (v, u)
+                } else {
+                    (u, v)
+                }
+            })
+        })
+        .collect()
+}
+
+/// A grid on the quadric, upright, its lines evenly spaced along it: the rings across its axis and the meridians
+/// through it, or the straight lines and the profiles of a cylinder that is open.
 fn quadric_grid(plane: Signature) -> Vec<Vec<Vec3>> {
     let (c, up) = quadric_axes(plane);
     let (ci, cj, co) = (c[(up + 1) % 3], c[(up + 2) % 3], c[up]);
+    let far = QUADRIC_FADE.1;
     let mut grid = Vec::new();
+    let mut draw = |at: &dyn Fn(f64) -> Vec3| {
+        grid.extend(traced(-1.0, 1.0, QUADRIC_STEPS, &|t| in_reach(at(t))));
+    };
+    // The distances along the quadric, and what they come to across it where its curvature is `k`.
+    let steps = |k: f64, from: i32| {
+        (from..)
+            .map(move |i| QUADRIC_GRID * f64::from(i))
+            .take_while(move |t| k <= 0.0 || k.sqrt() * t < PI / 2.0)
+            .map(move |t| sine(k, t))
+            .take_while(move |x| *x <= far)
+    };
+    let either_way = |x: f64| [x, -x].into_iter().take(if x == 0.0 { 1 } else { 2 });
+    if ci == 0.0 && cj < 0.0 {
+        for y in steps(cj, 0).flat_map(either_way) {
+            for w in either_way((1.0 - cj * y * y).sqrt()) {
+                draw(&|t| Vec3::new(far * t, y, w));
+            }
+        }
+        for x in steps(0.0, 0) {
+            for branch in conic_branches(cj, co, 1.0) {
+                for x in either_way(x) {
+                    draw(&|t| {
+                        let (y, w) = branch(t);
+                        Vec3::new(x, y, w)
+                    });
+                }
+            }
+        }
+        return grid;
+    }
     // Meridians: the plane through the axis at the angle φ, where ρ runs along (cos φ, sin φ).
     for k in 0..12 {
-        let phi = PI * f64::from(k) / 12.0;
-        let (cos, sin) = (phi.cos(), phi.sin());
-        let a = ci * cos * cos + cj * sin * sin;
-        for branch in conic_branches(a, co, 1.0) {
-            grid.extend(within_reach(
-                branch
-                    .into_iter()
-                    .map(|(r, w)| Vec3::new(r * cos, r * sin, w)),
-            ));
+        let (sin, cos) = (PI * f64::from(k) / 12.0).sin_cos();
+        for branch in conic_branches(ci * cos * cos + cj * sin * sin, co, 1.0) {
+            draw(&|t| {
+                let (r, w) = branch(t);
+                Vec3::new(r * cos, r * sin, w)
+            });
         }
     }
-    // Rings: the sections w = h.
-    for k in -12..=12 {
-        let h = f64::from(k) * 0.25;
-        let rings = if ci == 0.0 && cj == 0.0 {
-            // At K = 0 the two sheets W = ±1 are flat: rings of the chart round the centre.
-            if (co * h * h - 1.0).abs() > RELATIVE_TOLERANCE || k == 0 {
-                continue;
+    if ci > 0.0 {
+        // Rings: the sections at the heights ±h.
+        for h in steps(co, 0) {
+            for ring in conic_branches(ci, cj, 1.0 - co * h * h) {
+                for h in either_way(h) {
+                    draw(&|t| {
+                        let (u, v) = ring(t);
+                        Vec3::new(u, v, h)
+                    });
+                }
             }
-            (1..=8)
-                .map(|r| {
-                    let r = 0.25 * f64::from(r);
-                    (0..=QUADRIC_STEPS)
-                        .map(|i| {
-                            let a = TAU * i as f64 / QUADRIC_STEPS as f64;
-                            (r * a.cos(), r * a.sin())
-                        })
-                        .collect()
-                })
-                .collect()
-        } else {
-            conic_branches(ci, cj, 1.0 - co * h * h)
-        };
-        for ring in rings {
-            grid.extend(within_reach(
-                ring.into_iter().map(|(u, v)| Vec3::new(u, v, h)),
-            ));
+        }
+    } else {
+        // Two bowls, or two flat sheets: rings round the top of each.
+        let flat = if ci == 0.0 { 1.0 } else { (ci / cj).sqrt() };
+        for r in steps(ci, 1) {
+            let h = (1.0 - ci * r * r).sqrt();
+            for h in either_way(h) {
+                draw(&|t| Vec3::new(r * (t * PI).cos(), flat * r * (t * PI).sin(), h));
+            }
         }
     }
     grid
 }
 
-/// Runs of lifted points, cut where a point has no place on what is shown.
-fn lifted_runs(plane: Signature, points: impl Iterator<Item = [f64; 3]>) -> Vec<Vec<Vec3>> {
-    let mut runs = vec![Vec::new()];
-    for h in points {
-        match lifted(plane, h) {
-            Some(p) => runs.last_mut().expect("one run at least").push(p),
-            None if runs.last().is_some_and(|r| !r.is_empty()) => runs.push(Vec::new()),
-            None => {}
-        }
-    }
-    runs.retain(|r| r.len() > 1);
-    runs
+/// The chart's polyline through the homogeneous points, on the quadric; cut where it has no place there.
+fn lifted_run(plane: Signature, chart: &[[f64; 3]]) -> Vec<Vec<Vec3>> {
+    let last = chart.len().saturating_sub(1);
+    traced(0.0, last as f64, last, &|t| {
+        let i = (t as usize).min(last.saturating_sub(1));
+        let s = t - i as f64;
+        lifted(
+            plane,
+            std::array::from_fn(|k| chart[i][k] * (1.0 - s) + chart[i + 1][k] * s),
+        )
+    })
 }
 
 /// The two copies of a run on the quadric, one the opposite of the other.
@@ -1090,19 +1180,68 @@ fn both_ways(runs: Vec<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
 /// through its point at infinity, is `θ` over half a turn.
 fn straight_on_quadric(plane: Signature, l: &Straight) -> Vec<Vec<Vec3>> {
     let (from, to) = (l.min.atan(), l.max.atan());
-    let steps = ((to - from) / PI * QUADRIC_STEPS as f64).ceil().max(2.0) as usize;
-    lifted_runs(
-        plane,
-        (0..=steps).map(|i| {
-            let a = from + (to - from) * i as f64 / steps as f64;
-            let (c, s) = (a.cos(), a.sin());
-            let p = l.origin * c + l.direction * s;
-            [c, p.x, p.y]
-        }),
-    )
+    let steps = ((to - from) / PI * LINE_STEPS as f64).ceil().max(1.0) as usize;
+    traced(from, to, steps, &|a| {
+        let (s, c) = a.sin_cos();
+        let p = l.origin * c + l.direction * s;
+        lifted(plane, [c, p.x, p.y])
+    })
+}
+
+/// A circle or conic on the quadric, whole: through the chart's line at infinity too.
+fn round_on_quadric(plane: Signature, round: Round) -> Vec<Vec<Vec3>> {
+    match round {
+        Round::Conic(c) => traced(0.0, TAU, LINE_STEPS, &|a| lifted(plane, c.homogeneous(a))),
+        Round::Pair(y0, y1) => [y0, y1]
+            .into_iter()
+            .flat_map(|y| {
+                traced(0.0, PI, LINE_STEPS, &|a| {
+                    lifted(plane, [a.sin(), a.cos(), y * a.sin()])
+                })
+            })
+            .collect(),
+    }
+}
+
+/// An arc on the quadric, with the two sides of a sector; none for a sector that has no inside in the chart.
+fn arc_on_quadric(plane: Signature, arc: Arc) -> Option<Vec<Vec<Vec3>>> {
+    let at = |angle: f64| {
+        plane
+            .rotate(arc.start, arc.center, angle)
+            .map(|p| [1.0, p.x, p.y])
+    };
+    let mut runs = traced(0.0, 1.0, QUADRIC_STEPS, &|t| {
+        lifted(plane, at(arc.sweep * t)?)
+    });
+    if arc.sector {
+        arc.run(plane, 1.0, 1.0)?;
+        let center = [1.0, arc.center.x, arc.center.y];
+        for end in [Some([1.0, arc.start.x, arc.start.y]), at(arc.sweep)] {
+            runs.extend(lifted_run(plane, &[center, end?]));
+        }
+    }
+    Some(runs)
 }
 
 impl Construction {
+    /// The grid on the quadric of [`Self::ck_surface_items`], with the chart's line at infinity, where `W = 0`. It
+    /// depends on the plane alone, so it is asked for only when the plane changes.
+    pub fn ck_surface_grid(&self) -> Vec<Vec<Vec3>> {
+        let Some(plane) = self.signature().filter(|_| self.is_ck()) else {
+            return Vec::new();
+        };
+        let mut grid = quadric_grid(plane);
+        grid.extend(both_ways(traced(0.0, PI, QUADRIC_STEPS, &|a| {
+            lifted(plane, [0.0, a.cos(), a.sin()])
+        })));
+        grid
+    }
+
+    /// The distances from the centre of space between which the quadric dissolves, since it has no end.
+    pub fn ck_surface_fade(&self) -> Option<(f64, f64)> {
+        self.is_ck().then_some(QUADRIC_FADE)
+    }
+
     /// The Cayley–Klein document as 3D items on its quadric `W² + k1 (k2 X² + Y²) = 1`: the sphere, the
     /// hyperboloids of de Sitter and anti-de Sitter, the bowl of the hyperbolic plane, or the two flat sheets
     /// `W = ±1` at K = 0. A point of the chart is a pair of opposite points on it, so both are shown, and a line
@@ -1114,48 +1253,22 @@ impl Construction {
         };
         let solved = self.ck_solution();
         let mut out = Vec::new();
-        // The grid, and the chart's line at infinity, where W = 0.
-        let mut grid = quadric_grid(plane);
-        grid.extend(both_ways(lifted_runs(
-            plane,
-            (0..=QUADRIC_STEPS).map(|i| {
-                let a = PI * i as f64 / QUADRIC_STEPS as f64;
-                [0.0, a.cos(), a.sin()]
-            }),
-        )));
-        let mut lines = Item::polyline(None, grid);
-        lines.opacity = 0.2;
-        lines.color = Some("#8aa0b8".into());
-        out.push(lines);
-
-        let curves: HashMap<ObjectId, Vec<f64>> = self.ck_curves(60.0, 0.25).into_iter().collect();
         for object in self.objects.iter().filter(|o| !o.hidden) {
             let color = object.style.as_ref().and_then(|s| s.color.clone());
             let opacity = object.style.as_ref().and_then(|s| s.opacity);
             let runs = if let Some(l) = solved.lines.get(&object.id) {
                 Some(straight_on_quadric(plane, l))
-            } else if let Some(flat) = curves.get(&object.id) {
-                // Each piece of the curve between gaps, filled in so that it bends with the sheet.
-                let mut chart: Vec<[f64; 3]> = Vec::new();
-                for pair in flat.chunks(2).collect::<Vec<_>>().windows(2) {
-                    let (a, b) = (
-                        Vec2::new(pair[0][0], pair[0][1]),
-                        Vec2::new(pair[1][0], pair[1][1]),
-                    );
-                    if !(a.is_valid() && b.is_valid()) {
-                        chart.push([f64::NAN; 3]);
-                        continue;
-                    }
-                    let steps = ((b - a).length() * 40.0).ceil().clamp(1.0, 64.0) as usize;
-                    chart.extend((0..steps).map(|i| {
-                        let p = a + (b - a) * (i as f64 / steps as f64);
-                        [1.0, p.x, p.y]
-                    }));
-                }
-                if let Some(last) = flat.len().checked_sub(2) {
-                    chart.push([1.0, flat[last], flat[last + 1]]);
-                }
-                Some(lifted_runs(plane, chart.into_iter()))
+            } else if let Some(round) = solved.round(&object.id) {
+                Some(round_on_quadric(plane, round))
+            } else if let Some(arc) = solved.arcs.get(&object.id) {
+                arc_on_quadric(plane, *arc)
+            } else if let ObjectKind::Polygon { vertices } = &object.kind {
+                let corners: Option<Vec<[f64; 3]>> = vertices
+                    .iter()
+                    .chain(vertices.first())
+                    .map(|v| solved.points.get(v).map(|p| [1.0, p.x, p.y]))
+                    .collect();
+                corners.map(|corners| lifted_run(plane, &corners))
             } else {
                 None
             };
@@ -1184,7 +1297,7 @@ impl Construction {
     }
 
     /// The chart point under the ray from `origin` along `direction` on the quadric shown, the nearest place
-    /// it meets in reach; `None` when it misses, or meets it where the chart has its line at infinity.
+    /// it meets that is well seen; `None` when it misses, or meets it where the chart has its line at infinity.
     pub fn ck_under(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
         let plane = self.signature()?;
         // Back from the upright picture to (X, Y, W).
@@ -1213,11 +1326,15 @@ impl Construction {
             both.sort_by(f64::total_cmp);
             both
         };
-        roots
+        let places: Vec<Vec3> = roots
             .into_iter()
             .filter(|s| s.is_finite() && *s > 0.0)
             .map(|s| origin.add(direction.scale(s)))
-            .find(|p| p.length() <= QUADRIC_REACH)
+            .collect();
+        // What is all there comes before a fading part in front of it, and what is hardly seen is not clicked.
+        [QUADRIC_FADE.0, 0.5 * (QUADRIC_FADE.0 + QUADRIC_FADE.1)]
+            .iter()
+            .find_map(|reach| places.iter().find(|p| p.length() <= *reach).copied())
             .and_then(|p| {
                 let out = Vec2::new(p.x / p.z, p.y / p.z);
                 out.is_valid().then_some(out)
@@ -1274,6 +1391,98 @@ mod tests {
             let from = p.scale(5.0);
             let found = c.ck_under(from, p.sub(from)).unwrap();
             assert!(found.distance(Vec2::new(0.0, 0.3)) < 1e-9, "{found:?}");
+        }
+    }
+
+    /// Whether every line on the quadric closes up, goes on in another from the same place, or runs on until
+    /// nothing is seen of it.
+    fn assert_no_loose_ends(runs: &[Vec<Vec3>], to: f64) {
+        let ends: Vec<Vec3> = runs
+            .iter()
+            .flat_map(|r| [r[0], *r.last().unwrap()])
+            .collect();
+        for (i, a) in ends.iter().enumerate() {
+            let met = ends
+                .iter()
+                .enumerate()
+                .any(|(j, b)| i != j && a.sub(*b).length() < 1e-6);
+            assert!(met || a.length() > 0.98 * to, "a loose end at {a:?}");
+        }
+    }
+
+    #[test]
+    fn the_grid_on_the_quadric_runs_on_until_it_has_dissolved() {
+        for (k1, k2) in [
+            (-1.0, 0.0),
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (-1.0, -1.0),
+            (1.0, -1.0),
+            (-0.4, 0.5),
+            (0.3, -0.02),
+        ] {
+            let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+            let (from, to) = c.ck_surface_fade().unwrap();
+            let grid = c.ck_surface_grid();
+            let corners: usize = grid.iter().map(Vec::len).sum();
+            assert!(corners > 200 && corners < 5000, "{k1} {k2}: {corners}");
+            let up = quadric_axes(c.signature().unwrap()).1;
+            for run in &grid {
+                for p in run {
+                    // Back from the upright picture: W² + K (Time·X² + Y²) = 1.
+                    let mut q = [0.0; 3];
+                    (q[(up + 1) % 3], q[(up + 2) % 3], q[up]) = (p.x, p.y, p.z);
+                    let form = q[2] * q[2] + k1 * (k2 * q[0] * q[0] + q[1] * q[1]);
+                    assert!((form - 1.0).abs() < 1e-8, "{k1} {k2}: {p:?}");
+                }
+            }
+            assert_no_loose_ends(&grid, to);
+            // So does a line of the figure that leaves the plane.
+            let (a, b) = (point(&mut c, 0.0, 0.0), point(&mut c, 0.21, 0.4));
+            let line = c.add_line(a, b).unwrap();
+            let items = c.ck_surface_items();
+            let item = items.iter().find(|i| i.id == Some(line.0)).unwrap();
+            let ItemKind::Polyline { runs } = &item.kind else {
+                panic!("a line is a polyline");
+            };
+            assert_no_loose_ends(runs, to);
+            assert!(from < to);
+        }
+    }
+
+    #[test]
+    fn a_circle_on_the_quadric_has_no_gap_where_the_chart_is_infinite() {
+        for (k1, k2) in [(-1.0, -1.0), (1.0, -1.0), (0.6, -0.4)] {
+            let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+            let (to, plane) = (c.ck_surface_fade().unwrap().1, c.signature().unwrap());
+            let (a, b) = (point(&mut c, 0.1, 0.0), point(&mut c, 0.1, 0.3));
+            for id in [c.add_circle(a, b).unwrap(), {
+                let d = point(&mut c, 0.35, 0.05);
+                c.add_circle(a, d).unwrap()
+            }] {
+                let round = c.ck_solution().round(&id).unwrap();
+                let Round::Conic(conic) = round else {
+                    panic!("a conic");
+                };
+                let items = c.ck_surface_items();
+                let item = items.iter().find(|i| i.id == Some(id.0)).unwrap();
+                let ItemKind::Polyline { runs } = &item.kind else {
+                    panic!("a circle is a polyline");
+                };
+                assert!(!runs.is_empty());
+                assert_no_loose_ends(runs, to);
+                let up = quadric_axes(plane).1;
+                for run in runs {
+                    for p in run {
+                        let mut q = [0.0; 3];
+                        (q[(up + 1) % 3], q[(up + 2) % 3], q[up]) = (p.x, p.y, p.z);
+                        if q[2].abs() > 0.1 {
+                            let at = Vec2::new(q[0] / q[2], q[1] / q[2]);
+                            assert!(conic.value(at).abs() < 1e-6, "{k1} {k2}: {at:?}");
+                        }
+                    }
+                }
+            }
         }
     }
 

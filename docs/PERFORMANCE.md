@@ -129,3 +129,28 @@ A profile of the K slider in the flat plane found four more:
 - The status line glided in anew at every step, because the count in it ran.
 
 **Same picture:** a sample drawing with all dash patterns, an arrow, fills and an arc, drawn both ways, has the same light within 0.5 % in both themes, at 1× and 2×; the differences are in the smoothing of the edges. An interaction test compares the two, and checks that the picture comes back after the graphics card drops the layer.
+
+## The Cayley–Klein quadrics in 3D (2026-12-23)
+
+Release build, 1920 × 1080, headless Edge on the Intel UHD 620, with a dev server running beside it, so the numbers are for comparing. Script time in ms per step of an orbit and of a drag of one point:
+
+| 24 objects | 0.4.0, orbit / drag | Now, orbit / drag |
+|---|---|---|
+| Co-Minkowski | 9.5 / 40.8 | 3.7 / 9.0 |
+| Galilean | 13.0 / 48.4 | 3.8 / 7.3 |
+| Co-Euclidean | 14.8 / 61.6 | 2.6 / 6.2 |
+
+With 200 objects, the median time between frames in ms (one frame of the display is 17):
+
+| 200 objects | 0.4.0, orbit / drag | Now, orbit / drag |
+|---|---|---|
+| Galilean | 33 / 67 | 17 / 17 |
+| de Sitter | 100 / 250 | 17 / 17 |
+
+What it was, from a profile:
+
+- The grid was made, sent and cut to the screen again on every move. It depends on the plane alone, so it is now read when K or Time changes.
+- Each line was stroked in up to twelve stretches of different strength on Canvas 2D. They are now one stroke per colour on the WebGL 2 layer, where every piece carries its own strength; the seams between the stretches went with it.
+- The points of the lines crossed from the engine as JSON, most of `space_json`'s time. They now cross as one array of numbers (`space_lines`).
+- The scene was read twice per move, because assigning to a field of the viewer counted as a change of it, and the flat canvas behind the 3D view was drawn although it cannot be seen.
+- Looking for the edges of faces made two strings for every piece of every line, also when no face was there.

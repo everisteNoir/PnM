@@ -438,6 +438,21 @@ impl Conic {
         out
     }
 
+    /// The whole curve as homogeneous points `(x0, x, y)`, once round over a turn: through infinity too, where
+    /// `x0 = 0`, so an open conic closes up.
+    pub(crate) fn homogeneous(&self, angle: f64) -> [f64; 3] {
+        let (sin, cos) = angle.sin_cos();
+        let (w, along, across) = match self.kind {
+            ConicKind::Ellipse => (1.0, self.a * cos, self.b * sin),
+            // (sec, tan) is on the unit hyperbola.
+            ConicKind::Hyperbola => (cos, self.a, self.b * sin),
+            // (p s², 2 p s) with s the tangent of half the angle.
+            ConicKind::Parabola => (0.5 * (1.0 + cos), 0.5 * self.a * (1.0 - cos), self.a * sin),
+        };
+        let p = self.center * w + self.u * along + perp(self.u) * across;
+        [w, p.x, p.y]
+    }
+
     /// [`Conic::samples`] for a curve drawn at `pixels_per_unit`, with as few points as keep each chord within
     /// `tolerance_px` of the curve, and never more than [`Conic::samples`] gives. A chord of length `v·Δt` where
     /// the curve turns with radius `ρ` strays `(v·Δt)²/(8ρ)` from it: on an ellipse sampled evenly in its
@@ -589,6 +604,36 @@ impl Conic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn homogeneous_points_are_on_the_whole_curve_through_infinity() {
+        // An ellipse, a hyperbola and a parabola, all turned and off the origin.
+        for (co, infinite) in [
+            ([5.0, 4.0, 8.0, 3.0, -2.0, -9.0], 0),
+            ([1.0, 6.0, -2.0, 1.0, 4.0, -7.0], 2),
+            ([1.0, 2.0, 1.0, 3.0, -5.0, -2.0], 1),
+        ] {
+            let conic = Conic::from_coefficients(co).unwrap();
+            let mut signs = 0;
+            let mut last = conic.homogeneous(0.01)[0];
+            for i in 1..=720 {
+                let [w, x, y] = conic.homogeneous(0.01 + TAU * f64::from(i) / 720.0);
+                let form = co[0] * x * x
+                    + co[1] * x * y
+                    + co[2] * y * y
+                    + (co[3] * x + co[4] * y + co[5] * w) * w;
+                assert!(form.abs() < 1e-9 * (1.0 + x * x + y * y), "{co:?}: {form}");
+                signs += u32::from(
+                    w * last < 0.0
+                        || w.abs() < 1e-3
+                            && conic.kind == ConicKind::Parabola
+                            && last.abs() >= 1e-3,
+                );
+                last = w;
+            }
+            assert_eq!(signs, infinite, "{co:?}");
+        }
+    }
 
     #[test]
     fn samples_for_the_screen_stay_within_the_tolerance_with_fewer_points() {

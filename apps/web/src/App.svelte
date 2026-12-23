@@ -997,7 +997,7 @@
 
   /** Lets what is about to change at once be seen to fade into what comes. */
   function crossfade(): void {
-    if (!canvas || !afterimage) return;
+    if (!canvas || !afterimage || flatAsleep) return;
     afterimage.width = canvas.width;
     afterimage.height = canvas.height;
     afterimage.getContext('2d')?.drawImage(canvas, 0, 0);
@@ -1693,10 +1693,14 @@
   let idealPoints = new Set<number>();
   let modelNote = '';
 
+  /** Whether the flat canvas has gone out of sight behind the 3D view: from then on it is not drawn, until it comes back. */
+  let flatAsleep = false;
+  $: if (mode !== '3d' && flatAsleep) { flatAsleep = false; kick(); }
+
   function redraw(): void {
     // Behind the landing page the canvas is invisible: drawing a large draft there only kept the display busy
     // for seconds, and the click on the origin waited for it. Entering the canvas draws it.
-    if (!canvas || !engine || landing) return;
+    if (!canvas || !engine || landing || (flatAsleep && mode === '3d')) return;
     let preview: Preview | null = null;
     const anchor = anchorId === null ? null : positions.get(anchorId);
     if (anchor && cursorWorld && (tool === 'line' || tool === 'segment' || tool === 'ray' || tool === 'circle')) {
@@ -3424,6 +3428,7 @@
       onpointercancel={endPointer}
       onpointerleave={() => { if (hoverId !== null || cursorWorld) { hoverId = null; cursorWorld = null; redraw(); kick(); } }}
       onwheel={handleWheel}
+      ontransitionend={(event) => { if (event.propertyName === 'transform' && mode === '3d') flatAsleep = true; }}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
     <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? 'sheet' : ''} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />

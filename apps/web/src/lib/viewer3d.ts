@@ -1,6 +1,7 @@
 import { isTone, MANIM_GOLD, MANIM_INK } from './palette';
 import { drawTexName } from './renderer';
 import { fadeEdgesWithMask } from './edgeFade';
+import { CurveLayer } from './glLayer';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
 import { isManim, smooth as manimSmooth } from './theme';
@@ -33,7 +34,7 @@ interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolea
 /** What is under the pointer on the globe: screen position, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
 
 /** A skin less solid than this is glass: seen through, it hides only its own grid, and it is lit like glass. */
 const GLASS = 0.7;
@@ -142,6 +143,8 @@ export interface PointerHandler {
   up?(event: PointerEvent, x: number, y: number): void;
 }
 
+/** The grid on a surface that goes on forever. */
+const NET_INK = '#8aa0b8', NET_ALPHA = .2;
 const BORN_MS = 750;
 /** On-screen radius (px) from which each finer grid layer of a sphere fades in; it is fully in 30% further. */
 const DETAIL_FROM = [0, 110, 240];
@@ -269,8 +272,10 @@ export class Viewer3D {
     const now = performance.now();
     const live = new Set<number>();
     let far = 1;
-    // What has mostly faded past the horizon runs on out of the view and is not fitted.
-    const see = (p: Vec3) => { if (this.seen(p.z) >= 0.5) far = Math.max(far, Math.hypot(p.x, p.y, p.z)); };
+    // What has mostly faded past the horizon runs on out of the view and is not fitted; nor is what dissolves far out.
+    const veil = this.veil;
+    if (veil) far = veil.from;
+    const see = (p: Vec3) => { if (!veil && this.seen(p) >= 0.5) far = Math.max(far, Math.hypot(p.x, p.y, p.z)); };
     for (const item of data.items) {
       if (item.id !== undefined) {
         live.add(item.id);
@@ -299,36 +304,113 @@ export class Viewer3D {
     this.kick();
   }
 
+  /** Tells it several things at once, without assigning to the viewer itself. */
+  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh'>>): void { Object.assign(this, what); }
+
   /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
   horizon: { from: number; to: number } | null = null;
-  /** How strongly something at this height shows. */
-  private seen(z: number): number {
-    const h = this.horizon;
-    return !h || z <= h.from ? 1 : z >= h.to ? 0 : smooth((h.to - z) / (h.to - h.from));
+  /** On a surface that goes on forever every way, the distances from the centre between which it dissolves. */
+  private veil: { from: number; to: number } | null = null;
+  /** How strongly something at this place shows. */
+  private seen(p: Vec3): number {
+    const h = this.veil ?? this.horizon;
+    if (!h) return 1;
+    const far = this.veil ? Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) : p.z;
+    return far <= h.from ? 1 : far >= h.to ? 0 : smooth((h.to - far) / (h.to - h.from));
   }
-  /** A line that runs up past the horizon, cut into stretches of one strength each, finest where it fades. */
-  private faded(run: Vec3[], place: (v: Vec3) => Screen | null, fraction: number): { pts: Screen[]; dim: number }[] {
+  /** The grid of such a surface, by how strongly it shows: for each level the lines as x, y, z triples, NaN between
+   *  two. Kept from frame to frame, and each level is one stroke. */
+  private net: { dim: number; points: Float32Array }[] = [];
+  /** The grid as the engine gives it (x, y, z triples, NaN between two lines) and the reach of the surface; both empty
+   *  where there is none. */
+  setNet(grid: Float64Array, reach: Float64Array): void {
+    this.veil = reach.length === 2 ? { from: reach[0], to: reach[1] } : null;
+    const levels = new Map<number, number[]>();
+    let run: Vec3[] = [];
+    for (let i = 0; i + 2 < grid.length; i += 3) {
+      if (!Number.isNaN(grid[i])) { run.push({ x: grid[i], y: grid[i + 1], z: grid[i + 2] }); continue; }
+      for (const { points, dim } of this.stretches(run)) {
+        let into = levels.get(dim);
+        if (!into) levels.set(dim, into = []);
+        for (const p of points) into.push(p.x, p.y, p.z);
+        into.push(NaN, NaN, NaN);
+      }
+      run = [];
+    }
+    this.net = [...levels].map(([dim, points]) => ({ dim, points: Float32Array.from(points) }));
+  }
+  /** The lines of the grid on the screen, one list of points (x, y, NaN between two lines) for each strength. */
+  private netOnScreen(): { dim: number; pts: Float32Array }[] {
+    const c = this.pc;
+    return this.net.map(({ dim, points }) => {
+      const pts = new Float32Array(points.length / 3 * 2);
+      for (let i = 0, k = 0; i < points.length; i += 3, k += 2) {
+        const x = points[i], y = points[i + 1], z = points[i + 2];
+        const y1 = -x * c.sy + y * c.cy;
+        const toward = c.distance + y1 * c.cp - z * c.sp;
+        // Too near the eye is no place on the screen, like the gap between two lines.
+        const unit = !c.perspective ? c.unit : toward < c.distance * 0.01 ? NaN : c.unit * c.distance / toward;
+        pts[k] = c.width / 2 + (x * c.cy + y * c.sy) * unit;
+        pts[k + 1] = c.height / 2 - (y1 * c.sp + z * c.cp) * unit;
+      }
+      return { dim, pts };
+    });
+  }
+  /** A line that runs past the horizon, cut into stretches of one strength each, finest where it fades. */
+  private stretches(run: Vec3[], fraction = 1): { points: Vec3[]; dim: number }[] {
+    if (run.length < 2) return [];
     const STEPS = 12;
     const points: Vec3[] = [run[0]];
     const levels: number[] = [];
     for (let i = 1; i < run.length; i++) {
       const a = run[i - 1], b = run[i];
-      const n = Math.max(1, Math.ceil(Math.abs(this.seen(a.z) - this.seen(b.z)) * STEPS));
+      const from = this.seen(a), to = this.seen(b), veil = this.veil;
+      // A straight piece can cross the middle and be equally faint at both ends, so past the clear ball its length counts.
+      const n = veil && (from < 1 || to < 1)
+        ? Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / (veil.to - veil.from) * STEPS)
+        : Math.max(1, Math.ceil(Math.abs(from - to) * STEPS));
       for (let k = 1; k <= n; k++) {
         const at = { x: a.x + (b.x - a.x) * k / n, y: a.y + (b.y - a.y) * k / n, z: a.z + (b.z - a.z) * k / n };
-        levels.push(Math.round(this.seen((points[points.length - 1].z + at.z) / 2) * STEPS) / STEPS);
+        const from = points[points.length - 1];
+        levels.push(Math.round(this.seen({ x: (from.x + at.x) / 2, y: (from.y + at.y) / 2, z: (from.z + at.z) / 2 }) * STEPS) / STEPS);
         points.push(at);
       }
     }
-    const out: { pts: Screen[]; dim: number }[] = [];
+    const out: { points: Vec3[]; dim: number }[] = [];
     const upto = Math.ceil(levels.length * fraction);
     for (let start = 0, i = 1; i <= upto; i++) {
       if (i < upto && levels[i] === levels[start]) continue;
-      if (levels[start] > 0) {
-        const pts = points.slice(start, i + 1).map(place);
-        if (pts.every((q) => q)) out.push({ pts: pts as Screen[], dim: levels[start] });
-      }
+      if (levels[start] > 0) out.push({ points: points.slice(start, i + 1), dim: levels[start] });
       start = i;
+    }
+    return out;
+  }
+  /** The stretches of whole lines, kept while the line and the surface stay as they are. */
+  private kept = new WeakMap<Vec3[], { points: Vec3[]; dim: number }[]>();
+  /** Those stretches on the screen, each with its mean depth; the ones out of sight of an endless surface are left out. */
+  private faded(run: Vec3[], place: (v: Vec3) => Screen | null, fraction: number): { pts: Screen[]; dim: number; depth: number }[] {
+    let parts = fraction < 1 || !this.veil ? undefined : this.kept.get(run);
+    if (!parts) {
+      parts = this.stretches(run, fraction);
+      if (fraction >= 1 && this.veil) this.kept.set(run, parts);
+    }
+    const out: { pts: Screen[]; dim: number; depth: number }[] = [];
+    const { width, height } = this.pc, margin = 40;
+    for (const { points, dim } of parts) {
+      const pts: Screen[] = [];
+      let depth = 0, left = true, right = true, above = true, below = true;
+      for (const v of points) {
+        const p = place(v);
+        if (!p) break;
+        pts.push(p);
+        depth += p.depth;
+        if (p.x > -margin) left = false;
+        if (p.x < width + margin) right = false;
+        if (p.y > -margin) above = false;
+        if (p.y < height + margin) below = false;
+      }
+      if (pts.length < points.length || (this.veil && (left || right || above || below))) continue;
+      out.push({ pts, dim, depth: depth / pts.length });
     }
     return out;
   }
@@ -536,6 +618,12 @@ export class Viewer3D {
     const { width, height } = this.size();
     const body: string[] = [];
     const pts = (a: Screen[]) => a.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    this.prepare();
+    for (const level of this.netOnScreen()) {
+      let d = '';
+      for (let i = 0; i < level.pts.length; i += 2) d += Number.isNaN(level.pts[i]) ? 'M' : `${level.pts[i].toFixed(1)} ${level.pts[i + 1].toFixed(1)} `;
+      body.push(`<path d="${`M${d}`.replace(/M+/g, 'M').replace(/M$/, '')}" fill="none" stroke="${ink(NET_INK)}" stroke-width="1.4" stroke-opacity="${NET_ALPHA * level.dim}"/>`);
+    }
     this.forEachDrawable((d) => {
       if (d.ball) return; // the Manim stage's shaded ball: the paper keeps the sphere's own facets
       const color = ink(d.color);
@@ -804,7 +892,7 @@ export class Viewer3D {
     return pts.some((p) => !p) ? null : (pts as Screen[]);
   }
 
-  private forEachDrawable(visit: (d: Drawable) => void, animated = true, occlude = false): void {
+  private forEachDrawable(visit: (d: Drawable) => void, animated = true, occlude = false, bundle = false): void {
     this.prepare();
     let list: Drawable[] = [];
     const now = performance.now();
@@ -901,7 +989,7 @@ export class Viewer3D {
       if (animated && item.id !== undefined && this.born.has(item.id)) t = rate(Math.min(1, (now - this.born.get(item.id)!) / bornMs()));
       const k = item.kind;
       if (k.type === 'point' || k.type === 'label') {
-        const p = this.project(k.data.position), dim = this.seen(k.data.position.z);
+        const p = this.project(k.data.position), dim = this.seen(k.data.position);
         if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
       } else if (k.type === 'cone') {
         list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
@@ -937,8 +1025,8 @@ export class Viewer3D {
         const place = (v: Vec3): Screen | null => this.project(sw ? sw.map(v) : v);
         for (const run of k.data.runs) {
           const above = this.horizon?.from;
-          if (above !== undefined && run.some((v) => v.z > above)) {
-            for (const piece of this.faded(run, place, sw ? 1 : t)) list.push({ kind: 'line', ...piece, depth: piece.pts.reduce((a, p) => a + p.depth, 0) / piece.pts.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
+          if (this.veil || (above !== undefined && run.some((v) => v.z > above))) {
+            for (const piece of this.faded(run, place, sw ? 1 : t)) list.push({ kind: 'line', ...piece, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
             continue;
           }
           if (run.length === 2) {
@@ -958,7 +1046,8 @@ export class Viewer3D {
       } else {
         const sw = swell(item.id, t, fade);
         const ok = this.visibleRing(sw ? k.data.ring.map(sw.map) : k.data.ring);
-        const dim = this.seen(k.data.ring.reduce((a, v) => a + v.z, 0) / k.data.ring.length);
+        const n = k.data.ring.length;
+        const dim = this.seen(k.data.ring.reduce((a, v) => ({ x: a.x + v.x / n, y: a.y + v.y / n, z: a.z + v.z / n }), { x: 0, y: 0, z: 0 }));
         if (!ok || dim <= 0) continue;
         const skin = item.label === 'skin';
         const grey = manim && (skin || solid(item.id));
@@ -977,7 +1066,7 @@ export class Viewer3D {
         const side = normals ? this.facing(newell(k.data.ring)) : 0;
         const shades = normals && ok.length === normals.length ? normals.map((n) => this.lit(n, side, item.opacity < GLASS)) : undefined;
         // How much of a surface that fades out toward its top is there at each corner, so it fades smoothly too.
-        const fades = shades ? k.data.ring.map((p) => this.seen(p.z)) : undefined;
+        const fades = shades ? k.data.ring.map((p) => this.seen(p)) : undefined;
         list.push({ kind: 'polygon', dim, shades, fades, pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: grey ? this.shade(k.data.ring) : item.color, opacity: opacity * (sw ? 1 : t), bare: grey || undefined, unseen: ball ? true : undefined, skin: skin || undefined });
       }
     }
@@ -989,7 +1078,33 @@ export class Viewer3D {
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
     if (this.hiddenDashed && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
+    if (bundle && this.veil) list = this.bundled(list);
     list.forEach(visit);
+  }
+
+  /** On an endless surface every line is many stretches that differ only in strength. All lines of one look are one
+   *  stroke, since each stroke costs a pass over the screen, and what is touched is a stroke of its own on top. The 2D
+   *  canvas has one strength for a stroke, so there each strength is another. */
+  private bundled(list: Drawable[]): Drawable[] {
+    const out: Drawable[] = [], touched: Drawable[] = [];
+    const bundles = new Map<string, { pts: Screen[]; dim: number }[]>();
+    for (const d of list) {
+      if (d.kind !== 'line' || d.dashed || d.open) {
+        if (d.kind !== 'line') out.push(...touched.splice(0));
+        out.push(d);
+        continue;
+      }
+      const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover || this.marked.has(d.id));
+      const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}`;
+      const strand = { pts: d.pts, dim: d.dim ?? 1 };
+      const strands = bundles.get(key);
+      if (strands) { strands.push(strand); continue; }
+      const first = [strand];
+      bundles.set(key, first);
+      (lit ? touched : out).push({ ...d, strands: first });
+    }
+    out.push(...touched);
+    return out;
   }
 
   /**
@@ -1001,6 +1116,8 @@ export class Viewer3D {
    */
   /** In a technical drawing a face has no outline of its own: its edges are lines (once each), so they can be dashed. */
   private withFaceEdges(list: Drawable[]): Drawable[] {
+    // Looking for the edges of faces costs a key for every piece of every line, so not without a face that has any.
+    if (!list.some((d) => d.kind === 'polygon' && d.opacity >= 0.3)) return list;
     const key = (a: Screen, b: Screen) => {
       const k = (p: Screen) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
       const x = k(a), y = k(b);
@@ -1193,6 +1310,35 @@ export class Viewer3D {
     return out;
   }
 
+  /** Where the lines of an endless surface are drawn: they are long, and the graphics card strokes them many times faster
+   *  than the 2D canvas. Made when first needed; null where there is no WebGL 2 (then the 2D canvas draws them). */
+  private curveLayer: CurveLayer | null | undefined;
+
+  /** The grid of a surface that goes on forever, under the figure on it. */
+  private drawNet(ctx: CanvasRenderingContext2D, layer: CurveLayer | null): void {
+    if (!this.net.length) return;
+    const width = isManim() ? 1 : .7;
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'bevel';
+    ctx.lineWidth = width;
+    ctx.strokeStyle = NET_INK;
+    const to = layer ?? ctx;
+    to.beginPath();
+    for (const { dim, pts } of this.netOnScreen()) {
+      if (layer) layer.strength = dim; else ctx.beginPath();
+      let down = false;
+      for (let i = 0; i < pts.length; i += 2) {
+        if (Number.isNaN(pts[i])) { down = false; continue; }
+        if (down) to.lineTo(pts[i], pts[i + 1]); else to.moveTo(pts[i], pts[i + 1]);
+        down = true;
+      }
+      ctx.globalAlpha = NET_ALPHA * dim;
+      if (!layer) ctx.stroke();
+    }
+    layer?.stroke({ rgb: hexToRgb(NET_INK)!, core: width, coreAlpha: NET_ALPHA, halo: 0, haloAlpha: 0 });
+    ctx.globalAlpha = 1;
+  }
+
   private draw(now: number): void {
     this.frame = 0;
     noteFrame(now);
@@ -1224,12 +1370,27 @@ export class Viewer3D {
     if (this.gridP > 0) this.drawGround(ctx, smooth(this.gridP));
     if (this.axesP > 0) this.drawAxes(ctx, smooth(this.axesP));
     this.drawGuide(ctx);
+    if (this.veil && this.curveLayer === undefined) this.curveLayer = CurveLayer.make(() => { this.curveLayer = undefined; this.kick(); });
+    const layer = this.veil && this.curveLayer && !this.curveLayer.lost ? this.curveLayer : null;
+    layer?.begin(width, height, dpr);
+    /** Whether the layer holds lines that are not on the canvas yet. */
+    let waiting = !!layer;
+    const layLines = () => {
+      if (!waiting) return;
+      layer!.finish();
+      ctx.globalAlpha = 1;
+      ctx.drawImage(layer!.canvas, 0, 0, width, height);
+      layer!.clear();
+      waiting = false;
+    };
+    this.drawNet(ctx, layer);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     const crowded = this.data.items.length > 200;
     const reduced = lowQuality(); // a slow machine that is moving: skip what is costly
     const light = glow(); // the glows fade away while it lags and fade back after (and are never there in the Manim theme)
     const manim = isManim();
+    const lineWidth = (d: Drawable, lit: boolean) => (manim ? (lit ? 3.4 : d.thin ? 1 : 2.6) : lit ? 2.2 : d.thin ? 0.7 : 1.4);
     // Manim: flat strokes as wide as in 2D, plain dots, TeX lettering, and yellow for what is touched.
     ctx.font = manim ? '16px KaTeX_Main, "Latin Modern Roman", serif' : '11px system-ui, sans-serif';
     // The skin of a surface comes first and goes to its WebGL layer, which is laid on the canvas before the rest.
@@ -1248,6 +1409,7 @@ export class Viewer3D {
         if (this.skinLayer) { skins.push({ pts: d.pts, shades: d.shades, fades: d.fades, alpha: d.opacity * d.fade * (d.fades ? 1 : d.dim ?? 1) }); return; }
       }
       layDown();
+      if (d.kind !== 'line' || d.dashed || d.open) layLines();
       const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
       const lit = strong || (d.id !== undefined && d.id === this.hover);
       const rgb = manim && lit ? MANIM_GOLD : hexToRgb(d.color) ?? (manim ? MANIM_INK : '255,255,255');
@@ -1342,9 +1504,20 @@ export class Viewer3D {
           ctx.lineWidth = lit ? 1.8 : 1;
           ctx.stroke();
         }
+      } else if (d.kind === 'line' && layer && !d.dashed && !d.open) {
+        layer.beginPath();
+        for (const { pts, dim } of d.strands ?? [{ pts: d.pts, dim: d.dim ?? 1 }]) {
+          layer.strength = dim;
+          pts.forEach((p, i) => (i === 0 ? layer.moveTo(p.x, p.y) : layer.lineTo(p.x, p.y)));
+        }
+        layer.stroke({
+          rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6,
+          haloAlpha: (!crowded || lit) && light > .01 && !(d.thin && !lit) ? (lit ? .3 : .12) * Math.max(.2, d.opacity) * light : 0,
+        }, d.fade);
+        waiting = true;
       } else if (d.kind === 'line') {
         ctx.beginPath();
-        d.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        for (const { pts } of d.strands ?? [d]) pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
         // Ends with no real end (unbounded, or cut at the camera) dissolve over their last stretch.
         const ink = (alpha: number): string | CanvasGradient => {
           if (!d.open || d.pts.length !== 2 || (!d.open[0] && !d.open[1])) return `rgba(${rgb},${alpha})`;
@@ -1365,7 +1538,7 @@ export class Viewer3D {
           ctx.stroke();
         }
         ctx.strokeStyle = ink(Math.max(.05, d.opacity));
-        ctx.lineWidth = manim ? (lit ? 3.4 : d.thin ? 1 : 2.6) : lit ? 2.2 : d.thin ? 0.7 : 1.4;
+        ctx.lineWidth = lineWidth(d, lit);
         ctx.stroke();
         if (d.dashed) { ctx.setLineDash([]); ctx.lineDashOffset = 0; }
       } else {
@@ -1417,8 +1590,9 @@ export class Viewer3D {
           }
         }
       }
-    }, true, !reduced || this.hiddenDashed); // a technical drawing keeps its dashes while moving: they are what it is for
+    }, true, !reduced || this.hiddenDashed, true); // a technical drawing keeps its dashes while moving: they are what it is for
     layDown();
+    layLines();
     ctx.globalAlpha = 1;
     if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
   }
