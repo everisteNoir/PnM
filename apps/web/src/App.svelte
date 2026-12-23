@@ -6,7 +6,8 @@
   import { Pins } from './lib/pins';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import CommandPalette, { type Command } from './CommandPalette.svelte';
-  import { readDraft, writeDraft } from './lib/draftStore';
+  import { readDraft } from './lib/draftStore';
+  import { Draft, downloadFile, MAX_IMPORT_BYTES, PRESETS, readFile, saveFigure, saveGeogebra, type PdfFace, type PresetId } from './lib/files';
   import { isFunctionObject } from './lib/objectGroups';
   import { isTransform, layerBit, objectTitle } from './lib/objects';
   import { onMount, tick } from 'svelte';
@@ -32,13 +33,10 @@
   import { noteFrame, glowMoving, onLag } from './lib/quality';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
-  import { readGeogebraXml, writeGgb } from './lib/ggb';
-  import { pngFromSvg } from './lib/png';
   import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 2, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
-  const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
 
   let engine: PnmEngine | null = null;
   let canvas: HTMLCanvasElement;
@@ -284,7 +282,6 @@
   let raf = 0;
   let lagging = false;
   let skyStopped = false; // the faded sky is not painted at all
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
   /** A benchmark scene must never overwrite the user's saved draft. */
   let benchmarking = false;
   let lastFrame = 0;
@@ -451,7 +448,7 @@
     window.addEventListener('pointerdown', holdTip);
     window.addEventListener('pointerup', hideTip);
     window.addEventListener('pointercancel', hideTip);
-    window.addEventListener('pagehide', flushDraft);
+    window.addEventListener('pagehide', draft.flush);
     void start();
     // The toolbar and the buttons beside it change width with the tools, the geometry and the file name.
     const dockObserver = new ResizeObserver(fitDock);
@@ -470,8 +467,8 @@
       stopLag();
       stopTheme();
       cancelAnimationFrame(raf);
-      clearTimeout(saveTimer);
-      window.removeEventListener('pagehide', flushDraft);
+      draft.cancel();
+      window.removeEventListener('pagehide', draft.flush);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('pointerdown', handleDocumentPointer);
@@ -541,32 +538,14 @@
     try { return engine.to_json(); } finally { put(current); }
   }
 
+  const draft = new Draft(() => (engine ? documentJson() : null), () => (status = 'The local draft could not be saved in this browser · press Ctrl S to keep a file'));
+
   /** Autosave is debounced: serialising the whole construction on every drag event is wasteful. */
   function scheduleSave(): void {
     trackHistory();
     if (benchmarking) return;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveDraft, 350);
+    draft.later();
   }
-
-  let draftFailed = false;
-  /** Writes the local draft. Storage may be unavailable or full: the user is told once, and can still save a file. */
-  function saveDraft(): void {
-    clearTimeout(saveTimer);
-    saveTimer = undefined;
-    if (!engine) return;
-    const failed = () => {
-      if (!draftFailed) status = 'The local draft could not be saved in this browser · press Ctrl S to keep a file';
-      draftFailed = true;
-    };
-    try {
-      writeDraft(documentJson()).then(() => { draftFailed = false; }, failed);
-    } catch {
-      failed();
-    }
-  }
-  /** An edit still waiting for its delayed write is saved before the page is hidden or closed. */
-  const flushDraft = () => { if (saveTimer !== undefined) saveDraft(); };
 
   /** Cheap refresh for drags: only positions change, so skip the full snapshot until the gesture ends. */
   function refreshGeometry(): void {
@@ -2835,20 +2814,10 @@
     fades = new Map();
     morphs = new Map();
     // Written at once, so that closing the page right now does not bring the old drawing back.
-    saveDraft();
+    draft.save();
     space3d?.reloaded();
     status = 'New empty construction';
     kick();
-  }
-
-  function downloadFile(content: string | Uint8Array | Blob, mime: string, name: string): void {
-    const blob = new Blob([content as BlobPart], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = name;
-    link.click();
-    URL.revokeObjectURL(url);
   }
 
   function saveProject(): void {
@@ -2861,14 +2830,6 @@
     }
   }
 
-  // Publication presets: what a finished figure should look like for its destination.
-  const PRESETS = {
-    paper: { label: 'Paper figure', theme: 'print', grid: false, axes: false, labels: true },
-    worksheet: { label: 'Worksheet', theme: 'print', grid: true, axes: true, labels: true },
-    slide: { label: 'Slide (flat dark)', theme: 'universe', grid: false, axes: false, labels: true },
-    manim: { label: 'Manim scene', theme: 'manim', grid: true, axes: true, labels: true },
-  } as const;
-  type PresetId = keyof typeof PRESETS;
   let exportPreset: PresetId = 'paper';
 
   function cyclePreset(): void {
@@ -2876,8 +2837,6 @@
     exportPreset = ids[(ids.indexOf(exportPreset) + 1) % ids.length];
   }
 
-  /** Font for PDF labels: a built-in face, or a TrueType file the user picked (embedded in the PDF). */
-  type PdfFace = 'helvetica' | 'times' | 'courier' | 'custom';
   let pdfFace: PdfFace = 'helvetica';
   let customFont: Uint8Array | null = null;
   let customFontName = '';
@@ -2909,19 +2868,9 @@
       return;
     }
     try {
-      const name = filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
-      const { theme, grid, axes, labels } = PRESETS[exportPreset];
       // While presenting, exports are still frames of the current timeline position.
       engine.set_export_time(presenting ? presentTime : -1);
-      if (format === 'pdf') {
-        const bytes = pdfFace === 'custom' && customFont ? engine.export_pdf_with_font(theme, grid, axes, labels, customFont) : engine.export_pdf(theme, grid, axes, labels, pdfFace === 'custom' ? 'helvetica' : pdfFace);
-        downloadFile(bytes, 'application/pdf', `${name}.pdf`);
-      } else if (format === 'png') {
-        downloadFile(await pngFromSvg(engine.export_text('svg', theme, grid, axes, labels), 2), 'image/png', `${name}.png`);
-      } else {
-        const text = engine.export_text(format, theme, grid, axes, labels);
-        downloadFile(text, format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'text/x-tex;charset=utf-8', `${name}.${format === 'svg' ? 'svg' : 'tex'}`);
-      }
+      await saveFigure(engine, format, filename, exportPreset, pdfFace, customFont);
       status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}${presenting ? ` · frame at ${(presentTime / 1000).toFixed(1)} s` : ''}`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -2932,9 +2881,7 @@
   function exportGeogebra(): void {
     if (!engine) return;
     try {
-      const { xml, skipped } = JSON.parse(engine.export_geogebra()) as { xml: string; skipped: string[] };
-      const name = filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
-      downloadFile(writeGgb(xml), 'application/vnd.geogebra.file', `${name}.ggb`);
+      const skipped = saveGeogebra(engine, filename);
       status = skipped.length ? `GeoGebra file saved · ${skipped.length} item${skipped.length === 1 ? '' : 's'} could not be written (${skipped[0]})` : 'GeoGebra file saved';
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -3012,20 +2959,7 @@
       return;
     }
     try {
-      const isGgb = /\.ggb$/i.test(file.name);
-      if (isGgb) {
-        const xml = await readGeogebraXml(await file.arrayBuffer());
-        importReport = JSON.parse(engine.import_geogebra(xml, file.name)) as ImportReport;
-        filename = `${file.name.replace(/\.ggb$/i, '')}.pnm.json`;
-        status = importReport.skipped === 0
-          ? `Imported ${importReport.imported} objects from ${file.name}`
-          : `Imported ${importReport.imported} of ${importReport.total} objects — ${importReport.skipped} not supported`;
-      } else {
-        engine.load_json(await file.text());
-        importReport = null;
-        filename = file.name.endsWith('.pnm.json') ? file.name : `${file.name.replace(/\.json$/i, '')}.pnm.json`;
-        status = `Opened ${file.name}`;
-      }
+      ({ report: importReport, filename, status } = await readFile(engine, file));
       finishOpen();
     } catch (error) {
       status = `Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}`;
