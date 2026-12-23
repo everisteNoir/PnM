@@ -24,7 +24,7 @@
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -293,6 +293,12 @@
   let gesture: { dist: number; x: number; y: number } | null = null;
   let spacePressed = false;
   /** A free point pressed while a construction tool is active: a drag moves it, a plain click runs the tool. */
+  /** A press on the selection: a drag moves all of it, a click picks the object pressed. */
+  let groupPress: { hit: number; x: number; y: number; world: Vec2 } | null = null;
+  /** The selection being moved. `grip` is where it was taken hold of: the point pressed, or the place on a curve. */
+  let group: { ids: number[]; grip: Vec2; onPoint: boolean; by: Vec2; note: string } | null = null;
+  /** The name of a point being put somewhere else: where the press was, and where the name stood. */
+  let nameGrab: { id: number; x: number; y: number; from: [number, number]; moved: boolean } | null = null;
   let pendingDrag: { id: number; x: number; y: number; world: Vec2 } | null = null;
   let panStart: { x: number; y: number; viewX: number; viewY: number } | null = null;
   let view: CanvasView = { x: 0, y: 0, zoom: 1 };
@@ -488,7 +494,9 @@
     try {
       oldMaps = { positions, straights, circles, texts, shapes: curveShapes() };
       const before = new Set(snapshot.objects.map((o) => o.id));
+      const old = snapshot.objects;
       snapshot = engine.snapshot();
+      followNames(old, snapshot.objects);
       pins.update(fixedPoints(snapshot.constraints), (id) => before.has(id), performance.now());
       kick();
       readTexts();
@@ -812,7 +820,7 @@
       const line = straights.get(object.id);
       const circle = circles.get(object.id);
       const curve = conics.get(object.id);
-      if (isPointObject(object) && at) out.push({ ...look, id: -(object.id + 1), label: object.label, kind: { type: 'point', data: { position: flat(at) } } });
+      if (isPointObject(object) && at) out.push({ ...look, id: -(object.id + 1), label: object.style?.name_hidden ? undefined : object.label, kind: { type: 'point', data: { position: flat(at) } } });
       else if (line) {
         const lo = clamp(line.min), hi = clamp(line.max);
         const run = [lo, hi].map((t) => flat({ x: line.origin.x + line.direction.x * t, y: line.origin.y + line.direction.y * t }));
@@ -1835,7 +1843,7 @@
     for (const [id, start] of morphs) if (now - start > MORPH_MS) morphs.delete(id);
     if (morphs.size) busy = true;
     for (const [id, fade] of fades) if (now - fade.t0 > FADE_MS) fades.delete(id);
-    if (fades.size) busy = true;
+    if (fades.size || namesMoving(now)) busy = true;
     ghosts = ghosts.filter((ghost) => now - ghost.t0 < GHOST_MS);
     if (ghosts.length) busy = true;
     if (pins.step(now, dt, hoverId)) busy = true;
@@ -2122,10 +2130,10 @@
     const position = pointerPosition(event);
     if (!position) return;
     if (aura) aura.style.transform = `translate3d(${position.x}px, ${position.y}px, 0)`;
-    if (panStart || marquee || draggingId !== null || pendingDrag || !engine) return;
+    if (panStart || marquee || draggingId !== null || pendingDrag || groupPress || group || nameGrab || !engine) return;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
-    const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
+    const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? (tool === 'select' ? hitTestName(snapshot, positions, position.x, position.y, w, h, view) : null) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
     const changed = hit !== hoverId;
     hoverId = hit;
     if (changed) startSweep(hit);
@@ -2145,6 +2153,7 @@
       if (touches.size >= 2) {
         // A second finger turns the press into a view gesture: drop whatever the first one began.
         pendingDrag = null;
+        groupPress = null;
         marquee = null;
         panStart = null;
         finishPointer();
@@ -2166,9 +2175,21 @@
 
     if (tool === 'select') {
       textGrab = null;
-      const hit = pointId ?? hitTestText(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestMeasure(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view);
+      const named = pointId === null ? hitTestName(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) : null;
+      const hit = pointId ?? hitTestText(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestMeasure(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? named ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view);
       const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
-      if (hitObject && draggable(hitObject) && layerBit(lockedLayers, hitObject.layer)) {
+      if (hitObject && family === 'euclidean' && marqueeIds.includes(hitObject.id)) {
+        groupPress = { hit: hitObject.id, x: position.x, y: position.y, world: position.world };
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
+      if (hitObject && hit === named && !layerBit(lockedLayers, hitObject.layer)) {
+        selectedId = hit;
+        draggingId = null;
+        nameGrab = { id: hitObject.id, x: position.x, y: position.y, from: hitObject.style?.name_offset ?? [0, 0], moved: false };
+        canvas.setPointerCapture(event.pointerId);
+        status = `Selected ${objectTitle(hitObject)} · drag its name to place it`;
+      } else if (hitObject && draggable(hitObject) && layerBit(lockedLayers, hitObject.layer)) {
         selectedId = hit;
         draggingId = null;
         status = `Point #${hit} is on a locked layer`;
@@ -2459,9 +2480,71 @@
     kick();
   }
 
+  /** How far, in pixels along each axis, a name may be put from its usual place (`MAX_NAME_OFFSET` in the engine). */
+  const NAME_REACH = 120;
+
+  /** The name follows the pointer; the document learns its place when it is let go. */
+  function dragName(position: { x: number; y: number }): void {
+    if (!nameGrab) return;
+    const grab = nameGrab, dx = position.x - grab.x, dy = position.y - grab.y;
+    if (!grab.moved && Math.hypot(dx, dy) < 4) return;
+    grab.moved = true;
+    const object = snapshot.objects.find((o) => o.id === grab.id);
+    if (!object) return;
+    const within = (v: number) => Math.round(Math.max(-NAME_REACH, Math.min(NAME_REACH, v)));
+    object.style = { ...object.style, name_offset: [within(grab.from[0] + dx), within(grab.from[1] + dy)] };
+    kick();
+  }
+
+  /** Takes hold of the selection, or says why it cannot be moved. */
+  function startGroup(press: NonNullable<typeof groupPress>): void {
+    if (!engine) return;
+    const ids = marqueeIds;
+    const [moving, held] = engine.movable(ids);
+    if (!moving) { status = held ? 'The selection is fixed or on a locked layer' : 'Nothing in the selection can be moved'; return; }
+    engine.begin_action();
+    const pressed = snapshot.objects.find((o) => o.id === press.hit);
+    const point = pressed && isPointObject(pressed) ? positions.get(press.hit) : undefined;
+    group = { ids, grip: point ?? press.world, onPoint: !!point, by: { x: 0, y: 0 }, note: held ? ` · ${held} fixed or locked point${held === 1 ? ' stays' : 's stay'}` : '' };
+  }
+
+  function dragGroup(world: Vec2, press: Vec2): void {
+    if (!engine || !group) return;
+    const { ids, grip, onPoint, note } = group;
+    let by = { x: world.x - press.x, y: world.y - press.y };
+    // Held by a point, that point goes from node to node of the grid; held by a curve, the whole goes by whole steps.
+    if (gridSnap) {
+      const base = onPoint ? grip : { x: 0, y: 0 };
+      const [x, y] = engine.snap_to_grid(base.x + by.x, base.y + by.y, GRID_STEP);
+      by = { x: x - base.x, y: y - base.y };
+    }
+    try {
+      engine.move_many(ids, by.x, by.y);
+      group.by = by;
+      if (snapshot.constraints?.length) engine.live_solve();
+      refreshGeometry();
+      status = `Moving ${ids.length} object${ids.length === 1 ? '' : 's'} · (${by.x.toFixed(2)}, ${by.y.toFixed(2)})${note}`;
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
   function handlePointerMove(event: PointerEvent): void {
     if (touches.size >= 2) { moveGesture(event); return; }
     trackCursor(event);
+    if (nameGrab || groupPress) {
+      const position = pointerPosition(event);
+      if (!position) return;
+      if (nameGrab) { dragName(position); return; }
+      const press = groupPress!;
+      if (!group) {
+        if (Math.hypot(position.x - press.x, position.y - press.y) < 5) return;
+        startGroup(press);
+        if (!group) { groupPress = null; return; }
+      }
+      dragGroup(position.world, press.world);
+      return;
+    }
     if (pendingDrag && engine) {
       if (Math.hypot(event.clientX - canvas.getBoundingClientRect().left - pendingDrag.x, event.clientY - canvas.getBoundingClientRect().top - pendingDrag.y) < 5) return;
       engine.begin_action();
@@ -2529,7 +2612,95 @@
     finishPointer();
   }
 
+  /** Records where a name was let go. */
+  function dropName(): void {
+    const grab = nameGrab;
+    nameGrab = null;
+    const object = grab?.moved ? snapshot.objects.find((o) => o.id === grab.id) : undefined;
+    if (object) setNames([object.id], { name_offset: object.style?.name_offset });
+  }
+
+  /** Changes the place or visibility of the names of points, keeping the rest of each point's style. */
+  function setNames(ids: number[], patch: { name_hidden?: boolean; name_offset?: [number, number] }): void {
+    if (!engine) return;
+    try {
+      for (const id of ids) engine.set_style([id], JSON.stringify({ ...snapshot.objects.find((o) => o.id === id)?.style, ...patch }));
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+    refresh();
+  }
+
+  /** Lets go of the selection where it is; it stays selected. A press that did not move it picks one object. */
+  function dropGroup(): void {
+    const press = groupPress, moved = group;
+    groupPress = null;
+    group = null;
+    if (!moved) {
+      if (!press) return;
+      marqueeIds = [];
+      selectedId = press.hit;
+      const object = snapshot.objects.find((o) => o.id === press.hit);
+      if (object) status = `Selected ${objectTitle(object)}`;
+      redraw();
+      return;
+    }
+    if (!engine) return;
+    try {
+      engine.end_live_move(moved.ids, moved.by.x, moved.by.y);
+      if (snapshot.constraints?.length) { solveReport = JSON.parse(engine.solve_constraints()) as SolveReport; status = solveReport.message; }
+      else status = `Moved ${moved.ids.length} object${moved.ids.length === 1 ? '' : 's'}${moved.note}`;
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+    refresh();
+    marqueeIds = moved.ids;
+    redraw();
+  }
+
+  /** A point whose coordinates are typed glides there, everything built on it following; one undo step. */
+  const PLACE_MS = 320;
+  function placePoint(id: number, x: number, y: number): void {
+    const from = positions.get(id);
+    if (!engine || !from) return;
+    const move = (px: number, py: number) => {
+      engine!.move_point(id, px, py);
+      if (snapshot.constraints?.length) engine!.live_solve();
+    };
+    try {
+      engine.begin_action();
+      engine.move_point(id, x, y); // refused here when there is no such place
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+      return;
+    }
+    const start = { ...from }, t0 = performance.now();
+    let frame = 0;
+    const end = () => {
+      cancelAnimationFrame(frame);
+      for (const kind of ['pointerdown', 'keydown'] as const) window.removeEventListener(kind, end, true);
+      try {
+        move(x, y);
+        engine!.end_live_solve(id, x, y);
+        status = `Point #${id} · (${x.toFixed(2)}, ${y.toFixed(2)})`;
+        if (snapshot.constraints?.length) { solveReport = JSON.parse(engine!.solve_constraints()) as SolveReport; status = solveReport.message; }
+      } catch (error) { status = error instanceof Error ? error.message : String(error); }
+      refresh();
+    };
+    const step = () => {
+      const t = Math.min(1, (performance.now() - t0) / PLACE_MS), eased = t * t * (3 - 2 * t);
+      if (t >= 1) { end(); return; }
+      try { move(start.x + (x - start.x) * eased, start.y + (y - start.y) * eased); refreshGeometry(); } catch { end(); return; }
+      frame = requestAnimationFrame(step);
+    };
+    // Whatever the person does next finds the point already there.
+    for (const kind of ['pointerdown', 'keydown'] as const) window.addEventListener(kind, end, true);
+    step();
+  }
+
   function finishPointer(): void {
+    if (nameGrab) dropName();
+    if (groupPress || group) dropGroup();
     if (pendingDrag) {
       const click = pendingDrag;
       pendingDrag = null;
@@ -2796,6 +2967,9 @@
     marqueeIds = [];
     marquee = null;
     pendingDrag = null;
+    groupPress = null;
+    group = null;
+    nameGrab = null;
     lastDrag = null;
     importReport = null;
     solveReport = null;
@@ -3118,9 +3292,12 @@
     const locked = layerBit(lockedLayers, layer);
     const layerHidden = layerBit(hiddenLayers, layer);
     const layers = objects.map((o) => o.layer ?? 0);
+    const points = objects.filter(isPointObject);
+    const nameless = points.every((o) => o.style?.name_hidden);
     const items: MenuItem[] = [
       { label: 'Duplicate', keys: 'Ctrl D', run: () => duplicate(ids) },
       { label: hidden ? 'Show' : 'Hide', run: () => setVisible(ids, hidden), disabled: layerHidden },
+      ...(points.length ? [{ label: `${nameless ? 'Show' : 'Hide'} ${points.length === 1 ? 'the name' : 'the names'}`, run: () => setNames(points.map((o) => o.id), { name_hidden: !nameless }) }] : []),
       ...(objects.length === 1 ? [{ label: 'Rename…', run: () => void renameObject(first.id) }] : []),
       ...(objects.length === 1 && first.kind.type === 'text' ? [{ label: 'Edit the words…', run: () => void editText(first.id) }] : []),
       { label: 'Bring forward', separated: true, run: () => setLayer(ids, (now) => now + 1), disabled: layers.every((l) => l === 9) },
@@ -3170,6 +3347,7 @@
     const hit = hitTestPoint(snapshot, positions, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 12, view)
       ?? hitTestText(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
       ?? hitTestMeasure(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
+      ?? hitTestName(snapshot, positions, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
       ?? hitTestCurve(snapshot, positions, straights, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 8, view);
     finishPointer();
     if (hit === null) { openCanvasMenu(event.clientX, event.clientY); return; }
@@ -3615,6 +3793,6 @@
     </aside>
   {/if}
 
-  <Inspector bind:selectedId bind:marqueeIds bind:status bind:solveReport open={showInspector} {engine} {snapshot} {positions} {model} {bendable} {tool} {pinnedPoints}
+  <Inspector bind:selectedId bind:marqueeIds bind:status bind:solveReport open={showInspector} {engine} {snapshot} {positions} {model} {bendable} {tool} {pinnedPoints} {placePoint}
     {refresh} {redraw} {setVisible} {deleteById} {deleteSelected} {setLayerState} {openObjectMenu} {startMorph} />
 </div>

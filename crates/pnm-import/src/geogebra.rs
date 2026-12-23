@@ -13,7 +13,7 @@ use pnm_core::measure::Quantity;
 use pnm_core::metadata::{MAX_SKIPPED_ITEMS, MAX_SKIPPED_XML_BYTES};
 use pnm_core::{
     Construction, Dash, GeometryError, ImportSource, ObjectId, ObjectKind, SkippedItem, Style,
-    Vec2, MAX_ABS_COORDINATE, MAX_OBJECTS, MAX_PROJECT_BYTES,
+    Vec2, MAX_ABS_COORDINATE, MAX_NAME_OFFSET, MAX_OBJECTS, MAX_PROJECT_BYTES,
 };
 mod space3d;
 
@@ -209,7 +209,7 @@ impl<'x> Run<'x> {
         }
     }
 
-    /// Dash, thickness, point size and (visible) colour from the element's style tags.
+    /// Dash, thickness, point size, (visible) colour and the name's place from the element's style tags.
     fn apply_style(&mut self, label: &str, id: ObjectId, element: Node) {
         let tag = |name: &str| {
             element
@@ -238,6 +238,19 @@ impl<'x> Run<'x> {
             .filter(|v| *v != 5.0)
         {
             style.point_size = Some((size * 0.88).clamp(1.0, 14.0));
+        }
+        if self.construction.get(id).is_some_and(|o| o.kind.is_point()) {
+            style.name_hidden =
+                tag("show").is_some_and(|show| show.attribute("label") == Some("false"));
+            // Both programs count from their usual place for a name, in pixels to the right and down.
+            style.name_offset = tag("labelOffset").and_then(|offset| {
+                let read = |axis: &str| -> Option<f64> {
+                    let v: f64 = offset.attribute(axis)?.parse().ok()?;
+                    v.is_finite()
+                        .then(|| v.clamp(-MAX_NAME_OFFSET, MAX_NAME_OFFSET))
+                };
+                Some([read("x")?, read("y")?])
+            });
         }
         if let Some(color) = tag("objColor") {
             let channel = |name: &str| color.attribute(name).and_then(|v| v.parse::<u8>().ok());

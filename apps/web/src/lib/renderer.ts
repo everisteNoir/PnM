@@ -1639,6 +1639,61 @@ function drawDot(context: CanvasRenderingContext2D, dot: Dot): void {
   context.restore();
 }
 
+/** How long a name takes to its new place, or to come and go. */
+const NAME_MS = 260;
+/** Names on their way: where each was (right, down) and how strongly it was drawn. */
+const nameMoves = new Map<number, { t0: number; from: [number, number, number] }>();
+const nameRest = (object: GeometryObject): [number, number, number] => [object.style?.name_offset?.[0] ?? 0, object.style?.name_offset?.[1] ?? 0, object.style?.name_hidden ? 0 : 1];
+
+/** Where the name of a point stands from its usual place now, right and down, and how strongly it is drawn. */
+function namePlace(object: GeometryObject): [number, number, number] {
+  const rest = nameRest(object), move = nameMoves.get(object.id);
+  if (!move) return rest;
+  const t = (performance.now() - move.t0) / NAME_MS;
+  if (t >= 1) { nameMoves.delete(object.id); return rest; }
+  return rest.map((to, i) => move.from[i] + (to - move.from[i]) * smoothStep(Math.max(0, t))) as [number, number, number];
+}
+
+/** Starts the names whose place or visibility differs between two states of the document on their way. */
+export function followNames(before: readonly GeometryObject[], after: readonly GeometryObject[]): void {
+  const placed = (object: GeometryObject) => object.style?.name_hidden || object.style?.name_offset;
+  if (!before.some(placed) && !after.some(placed)) return;
+  const was = new Map(before.map((object) => [object.id, object]));
+  for (const object of after) {
+    const old = was.get(object.id);
+    if (!old || !isPointObject(object) || nameRest(old).join() === nameRest(object).join()) continue;
+    nameMoves.set(object.id, { t0: performance.now(), from: namePlace(old) });
+  }
+}
+
+/** Whether a name is still on its way. One that is not drawn any more is let go. */
+export function namesMoving(now: number): boolean {
+  for (const [id, move] of nameMoves) if (now - move.t0 > NAME_MS) nameMoves.delete(id);
+  return nameMoves.size > 0;
+}
+
+/** Where a name stands from its point, and the size of its letters. */
+const nameSpot = () => (isManim() ? { out: 12, px: 18 } : { out: 10, px: 11 });
+
+/** The point whose name is under the screen point `(x, y)`. */
+export function hitTestName(construction: Construction, positions: PointPositions, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
+  const { out, px } = nameSpot();
+  textWidths ??= document.createElement('canvas').getContext('2d');
+  if (textWidths) textWidths.font = isManim() ? `${px}px KaTeX_Main, "Latin Modern Roman", serif` : uiFont(px);
+  for (let i = construction.objects.length - 1; i >= 0; i--) {
+    const object = construction.objects[i];
+    if (!isPointObject(object) || object.hidden || object.style?.name_hidden) continue;
+    const position = positions.get(object.id);
+    if (!position) continue;
+    const p = screenPoint(position, width, height, view), [right, down] = nameRest(object);
+    const left = p.x + out + right, base = p.y - out + down;
+    if (x < left - 3 || y < base - px || y > base + 5) continue;
+    const name = object.label ?? `P${object.id}`;
+    if (x <= left + (textWidths?.measureText(name).width ?? name.length * px) + 3) return object.id;
+  }
+  return null;
+}
+
 /** The colour and lettering of point names, set once for all of them: thousands of names are the slowest part of a frame. */
 function setNameInk(context: CanvasRenderingContext2D): void {
   // The Manim stage names points in upright Computer Modern, in cream.
@@ -1648,10 +1703,13 @@ function setNameInk(context: CanvasRenderingContext2D): void {
 
 function drawPointName(context: CanvasRenderingContext2D, dot: Dot, object: GeometryObject, grow: number): void {
   const name = object.label ?? `P${object.id}`;
+  const [right, down, shown] = namePlace(object);
+  if (shown <= .003) return;
   // The name comes with the growing dot.
-  context.globalAlpha = dot.alpha * grow;
-  if (isManim()) drawTexName(context, name, dot.x + 12, dot.y - 12, 18);
-  else context.fillText(name, dot.x + 10, dot.y - 10);
+  context.globalAlpha = dot.alpha * grow * shown;
+  const { out, px } = nameSpot(), x = dot.x + out + right, y = dot.y - out + down;
+  if (isManim()) drawTexName(context, name, x, y, px);
+  else context.fillText(name, x, y);
 }
 
 /** Names of points that stand still, kept drawn: with thousands of them on the screen they are most of a frame, and
@@ -1674,8 +1732,9 @@ function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject
   let same = !!last && last.ink === ink && last.names.length === dots.length;
   const places = new Float64Array(dots.length * 3), names: (string | number)[] = new Array(dots.length);
   dots.forEach(([dot, object, grow], i) => {
-    places[3 * i] = dot.x; places[3 * i + 1] = dot.y; places[3 * i + 2] = dot.alpha * grow; names[i] = object.label ?? object.id;
-    if (same && (last!.places[3 * i] !== dot.x || last!.places[3 * i + 1] !== dot.y || last!.places[3 * i + 2] !== places[3 * i + 2] || last!.names[i] !== names[i])) same = false;
+    const [right, down, shown] = namePlace(object);
+    places[3 * i] = dot.x + right; places[3 * i + 1] = dot.y + down; places[3 * i + 2] = dot.alpha * grow * shown; names[i] = object.label ?? object.id;
+    if (same && (last!.places[3 * i] !== places[3 * i] || last!.places[3 * i + 1] !== places[3 * i + 1] || last!.places[3 * i + 2] !== places[3 * i + 2] || last!.names[i] !== names[i])) same = false;
   });
   if (!same) {
     nameSheet ??= document.createElement('canvas');

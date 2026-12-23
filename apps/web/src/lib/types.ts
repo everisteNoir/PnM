@@ -1,6 +1,6 @@
 export type DashKind = 'solid' | 'dashed' | 'dotted' | 'dash_dot';
 /** Appearance overrides for one object; absent fields use the theme. */
-export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; text_size?: number; }
+export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; text_size?: number; name_hidden?: boolean; name_offset?: [number, number]; }
 
 export interface Vec2 {
   x: number;
@@ -432,6 +432,11 @@ export interface PnmEngine {
   hyperbolic_preview(ends: number[], kind: 'line' | 'segment' | 'ray', pixelsPerUnit: number, tolerancePx: number): Float64Array;
   begin_action(): void;
   move_point(id: number, x: number, y: number): void;
+  /** `[moving, staying]`: the free objects that move when `ids` move as one, and those of them that are pinned or locked. */
+  movable(ids: number[]): Uint32Array;
+  /** Moves `ids` as one, by `(dx, dy)` from where the drag began. */
+  move_many(ids: number[], dx: number, dy: number): void;
+  end_live_move(ids: number[], dx: number, dy: number): void;
   delete_objects(ids: number[]): void;
   delete_object(id: number): void;
   undo(): boolean;

@@ -52,7 +52,7 @@ pub use view::ViewMap;
 pub use constraints::{Constraint, SolveReport, SolveStatus};
 pub use history::{BendReport, History};
 pub use metadata::{ImportSource, Metadata, SkippedItem};
-pub use style::{Dash, Style};
+pub use style::{Dash, Style, MAX_NAME_OFFSET};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -9,7 +9,7 @@
 use crate::bend::{is_flat_variant, settle_curvature, Blockers, LengthPlan, MIN_CURVATURE};
 use crate::geometry::GeometryFamily;
 use crate::{Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// Most operations kept for undo.
 pub const HISTORY_LIMIT: usize = 500;
@@ -51,6 +51,12 @@ enum Operation {
         from: Vec2,
         to: Vec2,
     },
+    /// A selection moved as one: what the moved objects were, and how far they went.
+    MoveMany {
+        ids: Vec<ObjectId>,
+        from: Vec<(ObjectId, ObjectKind)>,
+        by: Vec2,
+    },
     /// A change of curvature, which may change coordinates, engines and, when asked to, what there is.
     Bend {
         before: Box<Construction>,
@@ -63,6 +69,7 @@ impl Operation {
         match self {
             Self::Remove { removed, .. } => removed.len(),
             Self::AddMany { added, .. } => added.len(),
+            Self::MoveMany { from, .. } => from.len(),
             Self::Bend { before, after } => before.objects.len() + after.objects.len(),
             _ => 1,
         }
@@ -82,7 +89,7 @@ pub struct BendReport {
 pub struct History {
     undo: Vec<Operation>,
     redo: Vec<Operation>,
-    /// True while consecutive moves of one point are merged into one step.
+    /// True while consecutive moves of one point or selection are merged into one step.
     gesture_open: bool,
     /// What the first frame of the bend being dragged decided to keep of the lengths.
     lengths: Option<LengthPlan>,
@@ -320,6 +327,43 @@ impl History {
         Ok(())
     }
 
+    /// Moves what `ids` are built from by `by`, all of it or, when a point would leave the plane, none. Points
+    /// that are pinned or locked stay (see [`Construction::movable`]). Within one drag `by` counts from where the
+    /// drag began, and the drag is one undo step. Only the Euclidean plane has such a move for every figure.
+    pub fn move_many(
+        &mut self,
+        construction: &mut Construction,
+        ids: &[ObjectId],
+        by: Vec2,
+    ) -> Result<(), GeometryError> {
+        if construction.geometry.family != GeometryFamily::Euclidean {
+            return Err(GeometryError::InvalidProject(
+                "a selection can be moved in the Euclidean plane only".into(),
+            ));
+        }
+        let continued = matches!(self.undo.last(), Some(Operation::MoveMany { ids: last, .. }) if self.gesture_open && last == ids);
+        if !continued {
+            let from: Vec<_> = (construction.movable(ids).0.into_iter())
+                .filter_map(|id| Some((id, construction.get(id)?.kind.clone())))
+                .collect();
+            if from.is_empty() {
+                return Ok(());
+            }
+            shift_all(construction, &from, by)?;
+            self.push(Operation::MoveMany {
+                ids: ids.to_vec(),
+                from,
+                by,
+            });
+            self.gesture_open = true;
+        } else if let Some(Operation::MoveMany { from, by: gone, .. }) = self.undo.last_mut() {
+            shift_all(construction, from, by)?;
+            *gone = by;
+            self.redo.clear();
+        }
+        Ok(())
+    }
+
     /// Undoes the latest step. Returns false if there is nothing to undo.
     pub fn undo(&mut self, construction: &mut Construction) -> bool {
         let Some(operation) = self.undo.pop() else {
@@ -365,6 +409,9 @@ impl History {
                 }
             }
             Operation::Move { id, from, .. } => set_position(construction, *id, *from),
+            Operation::MoveMany { from, .. } => {
+                let _ = shift_all(construction, from, Vec2::ZERO);
+            }
             Operation::Bend { before, .. } => *construction = (**before).clone(),
         }
         self.redo.push(operation);
@@ -411,6 +458,9 @@ impl History {
                 }
             }
             Operation::Move { id, to, .. } => set_position(construction, *id, *to),
+            Operation::MoveMany { from, by, .. } => {
+                let _ = shift_all(construction, from, *by);
+            }
             Operation::Bend { after, .. } => *construction = (**after).clone(),
         }
         self.undo.push(operation);
@@ -637,6 +687,31 @@ fn replace_object(construction: &mut Construction, object: &GeometryObject) {
     if let Some(slot) = construction.objects.iter_mut().find(|o| o.id == object.id) {
         *slot = object.clone();
     }
+}
+
+/// Puts every object of `from` where it was, moved by `by`; nothing changes when one of them has no place there.
+fn shift_all(
+    construction: &mut Construction,
+    from: &[(ObjectId, ObjectKind)],
+    by: Vec2,
+) -> Result<(), GeometryError> {
+    let mut moved = HashMap::with_capacity(from.len());
+    for (id, kind) in from {
+        let kind = kind.shifted(by).filter(|kind| match kind {
+            ObjectKind::Point { position } | ObjectKind::Text { position, .. } => {
+                position.is_valid()
+            }
+            ObjectKind::ConicMatrix { coefficients } => coefficients.iter().all(|c| c.is_finite()),
+            _ => true,
+        });
+        moved.insert(*id, kind.ok_or(GeometryError::InvalidCoordinate)?);
+    }
+    for object in &mut construction.objects {
+        if let Some(kind) = moved.remove(&object.id) {
+            object.kind = kind;
+        }
+    }
+    Ok(())
 }
 
 fn set_position(construction: &mut Construction, id: ObjectId, position: Vec2) {

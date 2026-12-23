@@ -17,6 +17,9 @@ pub enum Theme {
     Manim,
 }
 
+/// Points of a PDF or TikZ drawing for a pixel of the screen, for what has a size of its own.
+const PDF_SCALE: f64 = 0.6;
+
 /// The built-in PDF font used for labels when no font file is embedded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PdfFace {
@@ -777,11 +780,12 @@ pub fn to_svg(
             ink,
             opacity
         ));
-        if options.labels {
+        if options.labels && !point.style.name_hidden {
+            let [right, down] = point.style.name_offset.unwrap_or_default();
             svg.push_str(&format!(
                 "<text x=\"{}\" y=\"{}\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"{}\" stroke=\"none\">{}</text>\n",
-                num(px + 9.0),
-                num(py - 9.0),
+                num(px + 9.0 + right),
+                num(py - 9.0 + down),
                 colors.text,
                 escape_xml(&point.label)
             ));
@@ -946,9 +950,19 @@ pub fn to_tikz(
             "  \\filldraw[fill={fill}] {} circle (1.8pt)",
             pair(point.position)
         ));
-        if options.labels {
+        if options.labels && !point.style.name_hidden {
+            let [right, down] = point.style.name_offset.unwrap_or_default();
             out.push_str(&format!(
-                " node[above right] {{{}}}",
+                " node[above right{}] {{{}}}",
+                if (right, down) == (0.0, 0.0) {
+                    String::new()
+                } else {
+                    format!(
+                        ", xshift={}pt, yshift={}pt",
+                        num(right * PDF_SCALE),
+                        num(-down * PDF_SCALE)
+                    )
+                },
                 escape_latex(&point.label)
             ));
         }
@@ -1224,7 +1238,7 @@ fn build_pdf(
         let radius = point
             .style
             .point_size
-            .map_or(if point.derived { 2.4 } else { 2.6 }, |r| r * 0.6);
+            .map_or(if point.derived { 2.4 } else { 2.6 }, |r| r * PDF_SCALE);
         if point.derived {
             c.push_str(&format!("{} rg {} RG\n", rgb(colors.background), tint));
             pdf_circle(&mut c, px, py, radius, "B");
@@ -1233,12 +1247,13 @@ fn build_pdf(
             pdf_circle(&mut c, px, py, radius, "f");
         }
         c.push_str(&format!("{} rg {} RG\n", rgb(colors.ink), rgb(colors.ink)));
-        if options.labels {
+        if options.labels && !point.style.name_hidden {
+            let [right, down] = point.style.name_offset.unwrap_or_default();
             c.push_str(&format!(
                 "BT /F1 10 Tf {} rg {} {} Td {} Tj ET\n",
                 rgb(colors.text),
-                num(px + 5.0),
-                num(py + 5.0),
+                num(px + 5.0 + right * PDF_SCALE),
+                num(py + 5.0 - down * PDF_SCALE),
                 match font {
                     Some(font) => {
                         let mut hex = String::from("<");
@@ -1441,6 +1456,42 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_written_where_it_was_put_or_not_at_all() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::ZERO).unwrap();
+        c.set_label(a, Some("Name".into())).unwrap();
+        let options = ExportOptions::default();
+        let place = |c: &Construction| -> Vec<f64> {
+            let svg = to_svg(c, &options).unwrap();
+            let tag = svg.split("<text ").find(|t| t.contains("Name")).unwrap();
+            (tag.split('"').skip(1).step_by(2).take(2))
+                .map(|v| v.parse().unwrap())
+                .collect()
+        };
+        let before = place(&c);
+        let mut style = Style {
+            name_offset: Some([-30.0, 12.0]),
+            ..Style::default()
+        };
+        c.set_style(a, Some(style.clone())).unwrap();
+        let after = place(&c);
+        assert!((after[0] - before[0] + 30.0).abs() < 0.01);
+        assert!((after[1] - before[1] - 12.0).abs() < 0.01);
+        assert!(to_tikz(&c, &options)
+            .unwrap()
+            .contains("xshift=-18pt, yshift=-7.2pt"));
+        style.name_hidden = true;
+        c.set_style(a, Some(style.clone())).unwrap();
+        assert!(!to_svg(&c, &options).unwrap().contains("Name"));
+        assert!(!to_tikz(&c, &options).unwrap().contains("Name"));
+        // It is kept in the file, and a name far from its point is refused.
+        let read = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(read.get(a).unwrap().style, Some(style.clone()));
+        style.name_offset = Some([0.0, 1e6]);
+        assert!(c.set_style(a, Some(style)).is_err());
+    }
+
+    #[test]
     fn tikz_escapes_latex_and_closes_the_picture() {
         let mut c = sample();
         c.set_label(ObjectId(1), Some("A_1 & $x$".into())).unwrap();
@@ -1491,8 +1542,7 @@ mod tests {
                 dash: crate::Dash::Dashed,
                 opacity: Some(0.5),
                 point_size: None,
-                arrow: false,
-                text_size: None,
+                ..Style::default()
             }),
         )
         .unwrap();

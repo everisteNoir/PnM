@@ -27,6 +27,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- The Objects and Properties panel no longer shows a scrollbar along its bottom edge.
 - **Fitting the view** leaves points at infinity of the projective chart out; it went off to where nothing is drawn.
 - **A saved elliptic drawing opens again** when it has a point on an arc, or the third or fourth point where two circles meet: the file was written, but opening it, and the draft kept in the browser, was refused. The same held for the later meeting points of conics on the sphere, in the elliptic and in the hyperbolic plane, and of circles in the Cayley–Klein planes.
 - The lighter effects of a lagging machine now also come on in a very large drawing, where a frame takes a second or more: such frames used to be taken for a hidden page and ignored. A frame that spans a hidden page is still left out.
@@ -56,6 +57,9 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Move a selection as one.** Drag any object of a selection in the Euclidean plane and the points all of it is built from move together, as one undo step; with grid snap on it goes by the grid. Points that are fixed or on a locked layer stay, and the app says how many.
+- **Type the coordinates of a free point** in Properties: it glides there and everything built on it follows, as one undo step.
+- **Names of points can be hidden and placed.** Drag a name to where it does not get in the way, or hide it from the right-click menu or Properties. SVG, PDF, TikZ and PNG exports draw it there, and `.ggb` files keep it both ways; the names GeoGebra hides now stay hidden on import. Older builds refuse a project that uses this.
 - **Ellipses and hyperbolas from two foci in the nine Cayley–Klein planes and Minkowski spacetime.** They are measured with the distance of the plane, so they change shape with K and Time as a circle does. Where the point is not measured alike from both foci there is no such curve, and the status line says why. Points can be put on them, on conics through five points, and lines and circles meet them.
 - The **conic through five points** is also offered in Minkowski spacetime.
 - **Manim theme:** a picked, let go or hovered object turns yellow and a little thicker, and back, over a moment on Manim's smooth rate, instead of changing at once, and no light runs along it. In 3D the floor is a faint cream grid, and new and deleted objects come and go like Manim's Create and FadeOut. A **Manim scene** export preset writes SVG, PDF, PNG and TikZ on white paper, like every export, with each kind of object in darker shades of the theme's colours so they read on white.
