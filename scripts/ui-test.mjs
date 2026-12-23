@@ -1296,14 +1296,20 @@ const TESTS = [
       };
     }`);
     await page.until(`(async () => { await frameOf(2); await frameOf(3); return (await frameOf(4)).written < 100; })()`, 'the names to be kept');
-    const { kept, fresh, far } = await page.evaluate(`(async () => {
+    // A fresh frame between two kept ones. Only when those two are alike is nothing else moving: on a busy machine the
+    // glows are left out for a while and fade back in.
+    await page.until(`(async () => {
+      const far = (a, b) => { let far = 0; for (let i = 0; i < a.pixels.length; i++) far = Math.max(far, Math.abs(a.pixels[i] - b.pixels[i])); return far; };
       const kept = await frameOf(5);
       document.fonts.dispatchEvent(new Event('loadingdone'));
       const fresh = await frameOf(6);
-      let far = 0;
-      for (let i = 0; i < kept.pixels.length; i++) far = Math.max(far, Math.abs(kept.pixels[i] - fresh.pixels[i]));
-      return { kept: kept.written, fresh: fresh.written, far };
-    })()`);
+      await frameOf(7);
+      const after = await frameOf(8);
+      if (far(kept, after)) return false;
+      window.compared = { kept: kept.written, fresh: fresh.written, far: far(kept, fresh) };
+      return true;
+    })()`, 'a drawing that stands still');
+    const { kept, fresh, far } = await page.evaluate('window.compared');
     expect(kept < 100 && fresh > 200, `${kept} names written in a still frame, ${fresh} in a fresh one`);
     // Laying the names down together rounds once more than laying them down one by one.
     expect(far <= 3, `a kept name differs by ${far}`);
