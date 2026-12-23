@@ -39,3 +39,6 @@ export function grow(node: Element, { duration = 260, from = 0.4 }: { duration?:
     css: (t: number) => `opacity:${t};scale:${from + (1 - from) * t};transform-origin:50% 100%;`,
   };
 }
+
+/** Slow, fast, slow: how the plane travels to a curvature. */
+export const eased = (t: number) => t * t * (3 - 2 * t);

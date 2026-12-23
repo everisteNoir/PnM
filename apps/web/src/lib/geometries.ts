@@ -420,3 +420,8 @@ export function curvatureLabel(info: GeometryInfo, documentK?: number): string |
   if (info.curvature.kind === 'none') return null;
   return `K = ${formatK(documentK ?? info.curvature.k)}`;
 }
+
+/** Nearly flat is flat. */
+export const snapK = (k: number) => (Math.abs(k) <= .04 ? 0 : k);
+/** Nearly Newtonian is Newtonian. */
+export const snapT = (t: number) => (Math.abs(t) <= .04 ? 0 : t);

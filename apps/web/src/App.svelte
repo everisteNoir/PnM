@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { glide, grow, unfold } from './lib/motion';
+  import { eased, glide, grow, unfold } from './lib/motion';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { fixedPoints, toneOf } from './lib/palette';
@@ -12,13 +12,14 @@
   import { isTransform, layerBit, objectTitle } from './lib/objects';
   import { onMount, tick } from 'svelte';
   import Space3D from './Space3D.svelte';
+  import GeometryPanel, { type Blocked } from './GeometryPanel.svelte';
   import Inspector from './Inspector.svelte';
   import KnowledgeGuide from './KnowledgeGuide.svelte';
   import MathText from './lib/MathText.svelte';
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { MENU, NORMED, DOMAINS, gaugeName, isChart, CK_CELLS, CK_ROWS, cellOf, type CkCell, SHAPES, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, formatK, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { DOMAINS, gaugeName, isChart, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
@@ -219,8 +220,6 @@
   /** The name on the geometry button: the cell of a Cayley–Klein plane rather than the family's name. */
   $: geometryName = chart ? nowName : geometry.name;
 
-  /** The names under the K slider: in a Cayley–Klein plane, those of the three cells of the row it is in. */
-  $: kMarks = family === 'cayley_klein' ? CK_CELLS.filter((cell) => cell.k2 === Math.sign(documentT)).map((cell) => cell.name) : ['hyperbolic', 'flat', 'positive'];
   /** Whether the panel at the bottom is on screen. */
   $: bendShown = (bendable || proj || hilbert) && !landing && mode === '2d' && bendOpen;
   /** Whether the curvature is chosen with the slider. */
@@ -971,7 +970,6 @@
   let bendGoal: number | null = null;
   /** The bend under way was asked for by name, not by dragging the slider: the slider then travels with the plane. */
   let bendNamed = false;
-  let bendSlider: HTMLInputElement | null = null;
   /** Which of the two planes of positive curvature the switch is on. */
   let elliptic = false;
   /** While the engine bends, the camera is not moved for it: the figure stays, the plane moves round it. */
@@ -979,16 +977,12 @@
   /** While an undone or redone bend is played; nothing of it is saved. */
   let previewing = false;
   /** What stopped the last change short, and what was asked for: a curvature, or another flat plane. */
-  let blocked: { k: number; elliptic: boolean; plane: PlaneId | null; names: string; ids: number[] } | null = null;
+  let blocked: Blocked | null = null;
   /** Which of the two lists of flat planes is open. */
   let planeOpen: 'geometry' | 'shape' | null = null;
   /** The camera of the flat plane, and the one it was moved to so that a bent one could be seen whole. */
   let flatView: { was: CanvasView; framed: CanvasView } | null = null;
   let afterimage: HTMLCanvasElement | null = null;
-
-  const eased = (t: number) => t * t * (3 - 2 * t);
-  /** Nearly flat is flat. */
-  const snapK = (k: number) => (Math.abs(k) <= .04 ? 0 : k);
 
   function clearBlocked(): void {
     if (blocked && marqueeIds === blocked.ids) marqueeIds = [];
@@ -1099,94 +1093,6 @@
     }
   }
 
-  /** One drag, or one run of key presses, of the slider is one undo step. */
-  function beginBend(): void {
-    stopBend();
-    flatView = null;
-    engine?.begin_action();
-  }
-
-  /** What could not go all the way is told of the curvature that was asked for. */
-  function stoppedShort(goal: number): void {
-    if (blocked) blocked = { ...blocked, k: goal };
-    stopBend();
-    if (bendSlider) bendSlider.value = String(documentK);
-  }
-
-  /** The plane follows the slider smoothly, however far it is asked to go at once. */
-  function easeBend(goal: number): void {
-    bendGoal = goal;
-    bendNamed = false;
-    if (bendFrame) return;
-    // Kept apart from the document's curvature, which reads nearly flat as flat.
-    let at = documentK, last = performance.now();
-    const step = (now: number): void => {
-      if (bendGoal === null) return;
-      at += (bendGoal - at) * (1 - Math.exp(-Math.max(0, Math.min(48, now - last)) / 80));
-      last = now;
-      if (Math.abs(bendGoal - at) < .006) at = bendGoal;
-      const target = bendGoal;
-      bend(at);
-      if (blocked || !bendable) { stoppedShort(target); return; }
-      if (at === target) { stopBend(); return; }
-      bendFrame = requestAnimationFrame(step);
-    };
-    bendFrame = requestAnimationFrame(step);
-  }
-
-  /** The camera for a named curvature: the whole plane comes into view, and the flat one comes back as it was. */
-  function frameBend(target: number): void {
-    const near = (a: CanvasView, b: CanvasView) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.zoom - b.zoom) < .002;
-    if (target === 0) {
-      if (flatView && near(viewTarget ?? view, flatView.framed)) glideTo(flatView.was);
-      flatView = null;
-      return;
-    }
-    const rim = engine?.curvature_rim();
-    if (!rim || !canvas) return;
-    // The boundary is as large as the unit over the root of the curvature.
-    const radius = rim * Math.sqrt(Math.abs(documentK) / Math.abs(target));
-    const rect = canvas.getBoundingClientRect();
-    const room = Math.min(rect.width, rect.height);
-    const now = viewTarget ?? view;
-    const size = radius * WORLD_SCALE * now.zoom;
-    if (size <= .43 * room && size >= .2 * room) return;
-    const framed = { x: 0, y: 0, zoom: (.4 * room) / (WORLD_SCALE * radius) };
-    flatView = { was: flatView?.was ?? now, framed };
-    glideTo(framed);
-  }
-
-  /** Bends the plane smoothly to a named curvature, deleting what stands in the way when `remove`. */
-  function bendTo(target: number, remove = false): void {
-    const kept = flatView;
-    beginBend();
-    flatView = kept;
-    const from = documentK;
-    if (from === target && !remove) return;
-    const started = performance.now();
-    let framed = false;
-    bendGoal = target;
-    bendNamed = true;
-    const step = (now: number): void => {
-      const t = Math.max(0, Math.min(1, (now - started) / 900));
-      bend(t < 1 ? from + (target - from) * eased(t) : target, elliptic, remove);
-      // The size of the boundary is known once the plane is curved.
-      if (!framed && (target === 0 || documentK !== 0)) { framed = true; frameBend(target); }
-      if (blocked || !bendable) { stoppedShort(target); return; }
-      if (t < 1) bendFrame = requestAnimationFrame(step);
-      else stopBend();
-    };
-    bendFrame = requestAnimationFrame(step);
-  }
-
-  /** The switch between the sphere and the elliptic plane: the same curvature, the same figure. */
-  function toggleElliptic(): void {
-    settleBend();
-    crossfade();
-    beginBend();
-    bend(documentK, family !== 'elliptic');
-  }
-
   // --- The Cayley–Klein table, the time slider and the folded panel ---
   /** Whether the curvature panel is open or folded into its pill; remembered between visits. */
   let bendOpen = true;
@@ -1199,17 +1105,7 @@
   let showAbsolute = false;
   let absoluteP = 0;
   let absoluteCache: { key: string; run: Float64Array } | null = null;
-  let timeFrame = 0;
-  /** The kind of angle the plane is on its way to, while it is; `timeNamed` when the slider travels with it. */
-  let timeGoal: number | null = null;
-  let timeNamed = false;
-  /** A cell of the table that a switch on the way to it could not reach yet. */
-  let pendingCell: CkCell | null = null;
-  let cellBusy = false;
-  let enteringCk = false;
   let lightCone: LightCone | null = null;
-  /** Nearly Newtonian is Newtonian. */
-  const snapT = (t: number) => (Math.abs(t) <= .04 ? 0 : t);
   function timeOf(of: string, k2: number | undefined): number {
     return of === 'cayley_klein' ? k2 ?? 1 : of === 'minkowski' ? -1 : 1;
   }
@@ -1234,90 +1130,6 @@
   $: if (!blocked && bendAutoOpened) { bendAutoOpened = false; bendOpen = false; }
 
   // --- The norm of a normed plane and the domain of a Hilbert geometry ---
-  /** `q = 1/p` on its way, while a mark of the p slider is being glided to. */
-  let gaugeGoal: number | null = null;
-  let gaugeFrame = 0;
-  /** Near taxicab, Euclid and Chebyshev is that norm. */
-  const snapQ = (q: number) => (Math.abs(q - .5) <= .012 ? .5 : q >= .99 ? 1 : q <= .01 ? 0 : q);
-  /** `p = 3`, `p = ∞`, or what the unit circle is when it is not that of an ℓp norm. */
-  function pText(gauge: { kind: string; q?: number } | undefined): string {
-    if (gauge && gauge.kind !== 'lp') return 'Unit circle';
-    const q = gaugeGoal ?? gauge?.q ?? 0;
-    return q <= 0 ? '$p = \\infty$' : `$p = ${Number((1 / q).toFixed(2))}$`;
-  }
-  /** One drag, or one run of key presses, of the p slider is one undo step. */
-  function beginGauge(): void {
-    cancelAnimationFrame(gaugeFrame);
-    gaugeGoal = null;
-    engine?.begin_action();
-  }
-  /** Gives the plane the norm; the lengths drawn keep their measure where they can. */
-  function setGauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon?: number): boolean {
-    if (!engine || family !== 'normed') return false;
-    try {
-      const loosened = engine.set_gauge(kind, q, polygon);
-      refresh();
-      status = loosened ? `${loosened} length${loosened === 1 ? '' : 's'} could not be kept with this norm` : `${gaugeName(snapshot.geometry?.gauge)} — a circle is a copy of its unit circle`;
-      redraw();
-      return true;
-    } catch (error) {
-      status = error instanceof Error ? error.message : String(error);
-      return false;
-    }
-  }
-  /** Glides the p slider to `q`, the circles changing shape on the way; one undo step. */
-  function gaugeTo(q: number): void {
-    const from = snapshot.geometry?.gauge?.kind === 'lp' ? snapshot.geometry.gauge.q ?? 0 : null;
-    beginGauge();
-    if (from === null) { crossfade(); setGauge('lp', q); return; }
-    const t0 = performance.now();
-    const step = (now: number) => {
-      const t = Math.min(1, (now - t0) / 420), e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-      gaugeGoal = from + (q - from) * e;
-      if (!setGauge('lp', t >= 1 ? q : gaugeGoal) || t >= 1) { gaugeGoal = null; return; }
-      gaugeFrame = requestAnimationFrame(step);
-    };
-    gaugeFrame = requestAnimationFrame(step);
-  }
-  /** The polygon that is selected, for a drawn unit circle or domain. */
-  const selectedPolygon = (): number | undefined => (selectedId !== null && snapshot.objects.find((o) => o.id === selectedId)?.kind.type === 'polygon' ? selectedId : undefined);
-  /** Takes the flat plane to a normed one, through K = 0, and gives it the norm. */
-  async function chooseNorm(kind: 'lp' | 'hexagon' | 'polygon', q: number): Promise<void> {
-    if (!engine) return;
-    const polygon = selectedPolygon();
-    if (kind === 'polygon' && polygon === undefined) { status = 'Select a polygon first: its shape becomes the unit circle'; return; }
-    planeOpen = null;
-    if (family !== 'normed') {
-      if (!bendable) { chooseGeometry('normed'); if (family !== 'normed') return; }
-      else {
-        if (bends(family) && documentK !== 0) { bendTo(0); await settled(); if (blocked || documentK !== 0) return; }
-        // A Cayley–Klein cell flattens to the Euclidean one first, the way it goes to the Euclidean plane.
-        if (family === 'cayley_klein' && (documentK !== 0 || documentT !== 1)) { await glideSignature(0, 1); if (family !== 'cayley_klein' || documentK !== 0) return; }
-        switchPlane('normed');
-        if (family !== 'normed') return;
-      }
-    } else if (kind === 'lp' && (snapshot.geometry?.gauge?.kind ?? 'lp') === 'lp') return;
-    if (kind === 'lp') { gaugeTo(q); return; }
-    const objects = snapshot.objects, shown = positions;
-    beginGauge();
-    crossfade();
-    if (setGauge(kind, q, polygon)) animatePresence(objects, shown);
-  }
-  /** Gives a Hilbert geometry another domain, or Funk's distance; the figure stays where it is. */
-  function setDomain(kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon', funk: boolean): void {
-    if (!engine || family !== 'hilbert') return;
-    const polygon = selectedPolygon();
-    if (kind === 'polygon' && polygon === undefined) { status = 'Select a convex polygon first: it becomes the domain'; return; }
-    crossfade();
-    try {
-      engine.set_domain(kind, funk, polygon);
-      refresh();
-      status = `${planeName(family, 0, 1)} — the edge is infinitely far away`;
-      redraw();
-    } catch (error) {
-      status = error instanceof Error ? error.message : String(error);
-    }
-  }
 
   function toggleBend(): void {
     const wasOpen = bendOpen;
@@ -1327,12 +1139,6 @@
     try { window.localStorage.setItem('pnm-bend-open', String(bendOpen)); } catch { /* Storage may be unavailable. */ }
     // Focus stays with the control that stands where the other one was.
     void tick().then(() => document.querySelector<HTMLElement>(wasOpen ? '.curv-toggle' : '.bend-fold')?.focus());
-  }
-
-  function toggleAbsolute(): void {
-    showAbsolute = !showAbsolute;
-    try { window.localStorage.setItem('pnm-show-absolute', String(showAbsolute)); } catch { /* Storage may be unavailable. */ }
-    kick();
   }
 
   /** The absolute of the plane as it is now: drawn thin, following both sliders. */
@@ -1374,164 +1180,6 @@
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
-  }
-
-  function stopTime(): void {
-    if (timeFrame) cancelAnimationFrame(timeFrame);
-    timeFrame = 0;
-    timeGoal = null;
-    timeNamed = false;
-  }
-
-  /** One drag, or one run of key presses, of the time slider is one undo step. */
-  function beginTime(): void {
-    stopTime();
-    engine?.begin_action();
-  }
-
-  /** Waits for a bend under way to end. */
-  const settled = () => new Promise<void>((done) => { const wait = () => (bendFrame ? requestAnimationFrame(wait) : done()); requestAnimationFrame(wait); });
-
-  /** Takes the plane into the Cayley–Klein geometry, through the flat plane; false when something stood in the way. */
-  async function enterCk(): Promise<boolean> {
-    if (family === 'cayley_klein') return true;
-    if (enteringCk) return false;
-    enteringCk = true;
-    try {
-      if (bends(family) && documentK !== 0) {
-        bendTo(0);
-        await settled();
-        if (blocked || documentK !== 0) return false;
-      }
-      switchPlane('cayley_klein');
-      return family === 'cayley_klein';
-    } finally {
-      enteringCk = false;
-    }
-  }
-
-  /** The plane follows the time slider smoothly, however far it is asked to go at once. */
-  async function easeTime(goal: number): Promise<void> {
-    timeGoal = goal;
-    timeNamed = false;
-    if (timeFrame || enteringCk) return;
-    if (family !== 'cayley_klein') {
-      if (!(await enterCk())) { stopTime(); return; }
-      engine?.begin_action();
-    }
-    let at = documentT, last = performance.now();
-    const step = (now: number): void => {
-      if (timeGoal === null) return;
-      at += (timeGoal - at) * (1 - Math.exp(-Math.max(0, Math.min(48, now - last)) / 80));
-      last = now;
-      if (Math.abs(timeGoal - at) < .006) at = timeGoal;
-      const target = timeGoal;
-      steer(documentK, at);
-      if (family !== 'cayley_klein' || at === target) { stopTime(); return; }
-      timeFrame = requestAnimationFrame(step);
-    };
-    timeFrame = requestAnimationFrame(step);
-  }
-
-  /** Both numbers travel together to `(k1, k2)`, the sliders with them; one undo step. */
-  function glideSignature(k1: number, k2: number, ms = 900): Promise<void> {
-    return new Promise((done) => {
-      stopTime();
-      stopBend();
-      if (!engine || family !== 'cayley_klein' || (documentK === k1 && documentT === k2)) { done(); return; }
-      engine.begin_action();
-      const [fromK, fromT] = [documentK, documentT], started = performance.now();
-      timeGoal = k2;
-      timeNamed = true;
-      const step = (now: number): void => {
-        const t = Math.max(0, Math.min(1, (now - started) / ms)), e = eased(t);
-        steer(fromK + (k1 - fromK) * e, fromT + (k2 - fromT) * e);
-        if (family !== 'cayley_klein' || t >= 1) { stopTime(); done(); return; }
-        timeFrame = requestAnimationFrame(step);
-      };
-      timeFrame = requestAnimationFrame(step);
-    });
-  }
-
-  /** The time slider's named stops. */
-  async function timeTo(target: number): Promise<void> {
-    if (!(await enterCk())) return;
-    await glideSignature(documentK, target);
-  }
-
-  /** Goes to a cell of the table: K and time slide there together, and through the flat plane between two
-   * geometries, so that nothing changes at once. The cells that were geometries before keep being those. */
-  async function pickCell(cell: CkCell): Promise<void> {
-    if (!engine || cellBusy) return;
-    // From projective geometry a cell starts a new plane, as switching geometry always does.
-    if (family === 'projective') { chooseGeometry('euclidean'); if (family === 'projective') return; }
-    cellBusy = true;
-    pendingCell = cell;
-    try {
-      if (cell.plane === 'hyperbolic' || cell.plane === 'euclidean' || cell.plane === 'spherical') {
-        if (family === 'cayley_klein') {
-          await glideSignature(0, 1);
-          if (family !== 'cayley_klein' || documentK !== 0) return;
-          switchPlane('euclidean');
-        } else if (!bends(family)) switchPlane('euclidean');
-        if (blocked || !bends(family)) return;
-        if (cell.k1 !== documentK) { bendTo(cell.k1); await settled(); }
-        return;
-      }
-      if (!(await enterCk()) || blocked) return;
-      await glideSignature(cell.k1, cell.k2);
-      if (cell.plane === 'minkowski' && family === 'cayley_klein' && documentK === 0 && documentT === -1) switchPlane('minkowski');
-    } finally {
-      cellBusy = false;
-      if (!blocked) pendingCell = null;
-    }
-  }
-
-  /** Arrow keys walk the table; Enter or Space chooses. */
-  function tableKeys(event: KeyboardEvent): void {
-    const moves: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 };
-    if (!(event.key in moves)) return;
-    const cells = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('.ck-cell')];
-    const at = cells.indexOf(document.activeElement as HTMLButtonElement);
-    const next = cells[(at + moves[event.key] + cells.length) % cells.length];
-    event.preventDefault();
-    for (const c of cells) c.tabIndex = c === next ? 0 : -1;
-    next?.focus();
-  }
-
-  /** A small picture of a cell's absolute, in a 24 × 24 box round the origin (y downwards). */
-  function absoluteIcon(cell: CkCell): string {
-    const hyperbola = (up: boolean) => {
-      const pts = Array.from({ length: 13 }, (_, i) => { const t = -1.4 + i * (2.8 / 12); return [Math.sinh(t) * 4.2, Math.cosh(t) * 4.2]; });
-      const branch = (sign: number) => pts.map(([a, b], i) => `${i ? 'L' : 'M'}${(up ? a : sign * b).toFixed(2)} ${(up ? sign * b : a).toFixed(2)}`).join('');
-      return `<path d="${branch(1)}${branch(-1)}" />`;
-    };
-    const rim = '<rect x="-10" y="-10" width="20" height="20" rx="3" stroke-dasharray="2 2.4" opacity=".55" />';
-    if (cell.k1 === 0) {
-      if (cell.k2 === 1) return `${rim}<circle cx="-10" cy="0" r="1.4" /><circle cx="10" cy="0" r="1.4" />`;
-      if (cell.k2 === 0) return `${rim}<circle cx="10" cy="0" r="1.8" fill="currentColor" />`;
-      return `${rim}<path d="M-7 -7 7 7M-7 7 7 -7" stroke-dasharray="2 2" />`;
-    }
-    if (cell.k2 === 1) return `<circle r="8.5" ${cell.k1 > 0 ? 'stroke-dasharray="1.6 2.2"' : ''} />`;
-    if (cell.k2 === 0) return `<path d="M-10 -6H10M-10 6H10" ${cell.k1 > 0 ? 'stroke-dasharray="1.6 2.2"' : ''} />`;
-    // 1 + k1 (k2 x² + y²) = 0 with k2 = −1: across (K > 0) or along the time axis (K < 0).
-    return hyperbola(cell.k1 < 0);
-  }
-
-  function removeBlockers(): void {
-    if (!blocked) return;
-    const { k, elliptic: asElliptic, plane } = blocked;
-    if (plane) {
-      switchPlane(plane, true);
-      // The table asked for a cell beyond this plane: on the way there again.
-      const cell = pendingCell;
-      pendingCell = null;
-      if (cell && !blocked) void pickCell(cell);
-      return;
-    }
-    elliptic = asElliptic;
-    if (k === documentK) crossfade();
-    bendTo(k, true);
   }
 
   /** Plays the way from the curvature `from` to the one the document has just come back to. */
@@ -3868,119 +3516,9 @@
   </main>
 
 
-  {#if bendShown}
-    <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
-      {#if blocked}
-        <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
-          <p>No meaning there: {blocked.names}</p>
-          <div>
-            <button onclick={removeBlockers}>Delete and switch</button>
-            <button onclick={() => { clearBlocked(); pendingCell = null; redraw(); }}>Keep</button>
-          </div>
-        </div>
-      {/if}
-      <div class="bend-head">
-        {#if proj}<strong>Projective · no K</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
-        {#if documentK > 0 && family !== 'cayley_klein'}
-          <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:glide={{ y: 0, duration: 240 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
-        {/if}
-        {#if documentK === 0 || family === 'cayley_klein'}
-          <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
-            <button bind:this={geometryButton} class="plane-pick" aria-haspopup="dialog" aria-expanded={planeOpen === 'geometry'} aria-controls="ck-table" aria-label="Geometry" onclick={() => (planeOpen = planeOpen === 'geometry' ? null : 'geometry')}><small>Geometry</small>{#key nowName}<span><MathText text={nowName} /></span>{/key}<i class:up={planeOpen === 'geometry'}></i></button>
-            {#if planeOpen === 'geometry'}
-              <div id="ck-table" class="menu plane-menu ck-menu" role="dialog" aria-label="The nine Cayley–Klein planes" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 170 }}>
-                <p class="curv-group">Geometry · Cayley–Klein</p>
-                <!-- svelte-ignore a11y_interactive_supports_focus -->
-                <div class="ck-grid" role="radiogroup" aria-label="Distances (columns) and angles (rows)" onkeydown={tableKeys}>
-                  <span></span>
-                  {#each [-1, 0, 1] as k (k)}<span class="ck-col">{k < 0 ? 'K < 0' : k > 0 ? 'K > 0' : 'K = 0'}</span>{/each}
-                  {#each CK_ROWS as row (row.k2)}
-                    <span class="ck-row">{row.name}</span>
-                    {#each CK_CELLS.filter((c) => c.k2 === row.k2) as cell (cell.name)}
-                      {@const on = nowCell === cell}
-                      <button role="radio" aria-checked={on} tabindex={on || (!nowCell && cell.k1 === 0 && cell.k2 === 1) ? 0 : -1} class="ck-cell" class:current={on} onclick={() => void pickCell(cell)} aria-label="{cell.name}, {cell.tag}" data-tip={cell.tag}>
-                        <svg viewBox="-12 -12 24 24" aria-hidden="true">{@html absoluteIcon(cell)}</svg>
-                        <b>{cell.name}</b>
-                        {#if on}<span class="ck-check" aria-hidden="true" transition:glide={{ y: 0, duration: 200 }}></span>{/if}
-                      </button>
-                    {/each}
-                  {/each}
-                </div>
-                <div class="ck-side">
-                <button class="bend-switch ck-absolute" role="switch" aria-checked={showAbsolute} disabled={family !== 'cayley_klein'} data-tip={family !== 'cayley_klein' ? 'Drawn in the five new cells, where it is not the edge of the picture' : undefined} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>
-                <p class="curv-group">Other geometries</p>
-                {#each MENU as info (info.id)}
-                  <button role="radio" aria-checked={info.id === family} class:current={info.id === family} onclick={() => { planeOpen = null; chooseGeometry(info.id); }}>{info.name}<em>{info.model}</em></button>
-                {/each}
-                <p class="curv-group">Normed planes</p>
-                {#each NORMED as entry (entry.name)}
-                  {@const on = normed && (snapshot.geometry?.gauge?.kind ?? 'lp') === entry.kind}
-                  <button role="radio" aria-checked={on} class:current={on} onclick={() => void chooseNorm(entry.kind, entry.q ?? 0)}><MathText text={entry.name} /><em><MathText text={entry.tag} /></em></button>
-                {/each}
-                </div>
-              </div>
-            {/if}
-          </div>
-        {/if}
-        {#if documentK === 0 && family !== 'cayley_klein' && !proj && !normed && !hilbert}
-          <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
-            <button class="plane-pick" aria-haspopup="menu" aria-expanded={planeOpen === 'shape'} aria-label="Shape" onclick={() => (planeOpen = planeOpen === 'shape' ? null : 'shape')}><small>Shape</small>{#key family}<span>{SHAPES.find((entry) => entry.id === (traits.glued ? family : 'euclidean'))?.name}</span>{/key}<i class:up={planeOpen === 'shape'}></i></button>
-            {#if planeOpen === 'shape'}
-              <div class="menu plane-menu" role="menu" aria-label="Shape" transition:glide={{ y: 8, duration: 200 }}>
-                <p class="curv-group">Shape</p>
-                {#each SHAPES as entry (entry.name)}
-                  {@const now = traits.glued ? family : 'euclidean'}
-                  <button role="menuitemradio" aria-checked={entry.id === now} class:current={entry.id === now} onclick={() => { planeOpen = null; if (entry.id !== now) switchPlane(entry.id); }}>{entry.name}</button>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/if}
-        <button class="bend-fold" aria-expanded="true" aria-controls="bend-panel" aria-label="Fold the curvature panel" data-tip="Fold · ⇧ K" onclick={toggleBend}><i></i></button>
-      </div>
-      {#if normed}
-        {@const gauge = snapshot.geometry?.gauge}
-        {#if (gauge?.kind ?? 'lp') === 'lp'}
-          <input type="range" min="0" max="1" step="0.005" value={1 - (gaugeGoal ?? gauge?.q ?? 0)} aria-label="p: the norm, from taxicab (1) through Euclid (2) to Chebyshev (∞)" onpointerdown={beginGauge} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginGauge(); }} oninput={(e) => setGauge('lp', snapQ(1 - Number(e.currentTarget.value)))} />
-          <div class="bend-marks">
-            <button onclick={() => gaugeTo(1)}>1 taxicab</button>
-            <button onclick={() => gaugeTo(.5)}>2 Euclid</button>
-            <button onclick={() => gaugeTo(0)}>∞ Chebyshev</button>
-          </div>
-        {:else}
-          <p class="bend-note" transition:slide={{ duration: 240 }}>{gauge?.kind === 'hexagon' ? 'The unit circle is a regular hexagon: the plane of a hexagonal grid, where Birkhoff perpendicularity goes both ways.' : 'The unit circle is the polygon that was selected, mirrored through its centre and scaled to the area of a circle.'}</p>
-        {/if}
-      {:else if hilbert}
-        <div class="domain-row" role="radiogroup" aria-label="Domain">
-          {#each DOMAINS as entry (entry.kind)}
-            {@const on = (snapshot.geometry?.domain?.kind ?? 'triangle') === entry.kind}
-            <button role="radio" aria-checked={on} class:current={on} onclick={() => setDomain(entry.kind, !!snapshot.geometry?.domain?.funk)}>{entry.name}</button>
-          {/each}
-          <button class="bend-switch" role="switch" aria-checked={!!snapshot.geometry?.domain?.funk} aria-label="Funk distance" data-tip="Funk's distance is not symmetric: Hilbert's is the mean of the two ways" onclick={() => setDomain(snapshot.geometry?.domain?.kind ?? 'triangle', !snapshot.geometry?.domain?.funk)}><span class:on={!snapshot.geometry?.domain?.funk}>Hilbert</span><i class:on={!!snapshot.geometry?.domain?.funk}></i><span class:on={!!snapshot.geometry?.domain?.funk}>Funk</span></button>
-        </div>
-      {:else if !proj}
-      <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal !== null && !bendNamed ? bendGoal : documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
-      <div class="bend-marks">
-        {#each kMarks as name, index (index)}
-          <button onclick={() => bendTo(index - 1)}>{['−1', '0', '+1'][index]} {#key name}<span in:glide={{ y: 0, duration: 220 }}>{name}</span>{/key}</button>
-        {/each}
-      </div>
-      {#if family === 'cayley_klein'}
-        <div class="time-row" transition:slide={{ duration: 320 }}>
-          <div class="time-slider">
-            <span class="time-name">Time <b>{formatK(Number(documentT.toFixed(2)))}</b></span>
-            <input type="range" min="-1" max="1" step="0.01" value={timeGoal !== null && !timeNamed ? timeGoal : documentT} aria-label="Time: the kind of angle, from a Lorentz boost (−1) through a Galilean shear (0) to a turn (+1)" onpointerdown={beginTime} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginTime(); }} oninput={(e) => void easeTime(snapT(Number(e.currentTarget.value)))} />
-            <div class="bend-marks">
-              <button onclick={() => void timeTo(-1)}>−1 relativistic</button>
-              <button onclick={() => void timeTo(0)}>0 Newtonian</button>
-              <button onclick={() => void timeTo(1)}>+1 rotation</button>
-            </div>
-          </div>
-        </div>
-      {/if}
-    {/if}
-    </div>
-  {/if}
+  <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:status
+    {engine} {canvas} {snapshot} {positions} {selectedId} {family} {proj} {normed} {hilbert} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+    {refresh} {redraw} {kick} {glideTo} {crossfade} {animatePresence} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
   <div class="hud hud-left">
     <div class="menu-wrap">
