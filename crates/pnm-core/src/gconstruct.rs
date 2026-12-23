@@ -1,12 +1,16 @@
-//! Constructions in a plane whose lengths are stretched from place to place (see `conformal`), here by black
-//! holes at rest: a line is a ray of light, and a distance is the time light needs.
+//! Constructions in a plane whose lengths are stretched from place to place (see `conformal`): by black holes at
+//! rest, where a line is a ray of light and a distance the time light needs, or as on a curved surface (see
+//! `surfaces`).
 //!
 //! A point is where it is stored, and an angle is as it is drawn. Everything else is traced: a segment is the
 //! shortest ray between its ends, a circle the front of the light that left its centre, without the parts that
 //! light has reached before by the other side of a hole.
+//!
+//! The chart of the ring is a rectangle with its sides glued. Lines and circles are kept as they run on over the sides,
+//! and are brought back into the rectangle where a point of them is asked for or they are drawn.
 
-use crate::conformal::{dot, left, turned, Field, Join, Node};
-use crate::geometry::{GeometryConfig, GeometryFamily};
+use crate::conformal::{dot, left, turned, Field, Join, Node, Shape};
+use crate::geometry::{GeometryConfig, GeometryFamily, SurfaceConfig, SurfaceKind};
 use crate::measure::{lower_side, Dimension, Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use crate::{PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
@@ -24,6 +28,8 @@ pub(crate) const MOST_MEETINGS: usize = 8;
 /// The rays of a fan of light, and the angle between the outer two.
 const BEAM_RAYS: usize = 25;
 const BEAM_SPREAD: f64 = PI / 3.0;
+/// How far a fan of light is followed on the ring, where it goes round and round.
+const BEAM_ROUND: f64 = 14.0;
 /// The first rays of a circle, how far two neighbours may turn from one another, and how often they are halved.
 const FRONT_RAYS: usize = 48;
 const FRONT_TURN: f64 = 0.2;
@@ -73,6 +79,43 @@ struct Solution {
     beams: HashMap<ObjectId, Vec<Vec<Node>>>,
 }
 
+/// The sides of a polygon one after another, as far as each runs on over the sides of the chart: the first point of each
+/// is moved to the end of the last. `None` when the outline goes round the ring and has no inside.
+fn outline(sides: &[Rc<Join>]) -> Option<Vec<Vec<Node>>> {
+    let start = sides[0].nodes[0].at;
+    let mut end = start;
+    let runs = sides
+        .iter()
+        .map(|side| {
+            let by = end - side.nodes[0].at;
+            let run: Vec<Node> = side
+                .nodes
+                .iter()
+                .map(|n| Node {
+                    at: n.at + by,
+                    ..*n
+                })
+                .collect();
+            end = run[run.len() - 1].at;
+            run
+        })
+        .collect();
+    (end.distance(start) <= near(start)).then_some(runs)
+}
+
+/// The outline of a polygon as a closed chain of points, the first only once.
+fn corners(sides: &[Vec<Node>], pixels: f64, tolerance: f64) -> Vec<Vec2> {
+    let mut out = Vec::new();
+    for side in sides {
+        let mut run = Vec::new();
+        let ends = side.iter().map(|n| (n.at, n.way));
+        smooth(ends, pixels, tolerance, &mut run);
+        run.truncate(run.len() - 2);
+        out.extend(run.chunks(2).map(|p| Vec2::new(p[0], p[1])));
+    }
+    out
+}
+
 type Key = [u64; 4];
 
 /// The shortest lines found in one field, for the next frame of a drag, which asks for most of them again.
@@ -84,7 +127,7 @@ struct Found {
 }
 
 /// The objects a solution was made from, and it.
-type Kept = Option<(Vec<GeometryObject>, Rc<Solution>)>;
+type Kept = Option<(Option<SurfaceConfig>, Vec<GeometryObject>, Rc<Solution>)>;
 
 thread_local! {
     static FOUND: RefCell<Found> = RefCell::default();
@@ -167,6 +210,7 @@ impl Line {
         let mut best = (f64::INFINITY, 0.0);
         for w in self.nodes.windows(2) {
             let d = w[1].at - w[0].at;
+            let near = field.close(near, w[0].at);
             let t = (dot(near - w[0].at, d) / dot(d, d)).clamp(0.0, 1.0);
             let off = (w[0].at + d * t).distance(near);
             if off < best.0 {
@@ -176,7 +220,8 @@ impl Line {
         let mut s = best.1;
         for _ in 0..4 {
             let n = self.at(field, s);
-            s = (s + dot(near - n.at, n.way) * field.factor(n.at)).clamp(self.min, self.max);
+            s = (s + dot(field.close(near, n.at) - n.at, n.way) * field.factor(n.at))
+                .clamp(self.min, self.max);
         }
         s
     }
@@ -231,8 +276,9 @@ impl Circle {
     fn first(&self, field: &Field) -> Vec<Vec<Front>> {
         let ends: Vec<(f64, Vec2)> = self.front.iter().map(|f| (f.turn, f.end.at)).collect();
         let mut cuts: Vec<f64> = Vec::new();
-        for (s, t) in crossings(&ends, None) {
-            if let Some((s, t)) = meet(&|s| self.at(field, s), &|t| self.at(field, t), s, t) {
+        for (s, t) in crossings(field, &ends, None) {
+            if let Some((s, t)) = meet(field, &|s| self.at(field, s), &|t| self.at(field, t), s, t)
+            {
                 if (s - t).abs() > PARAMETER_TOLERANCE {
                     cuts.extend([s, t]);
                 }
@@ -309,7 +355,13 @@ impl Circle {
                 ]
             })
             .collect();
-        field.area(&edges)
+        // On the ring a large circle meets itself from the other side, and its parts do not close in the chart.
+        let closed = |from: &Front, to: &Front| from.end.at.distance(to.end.at) <= near(to.end.at);
+        let whole = (0..self.parts.len()).all(|i| {
+            let next = &self.parts[(i + 1) % self.parts.len()];
+            closed(&self.parts[i][self.parts[i].len() - 1], &next[0])
+        });
+        whole.then(|| field.area(&edges))?
     }
 }
 
@@ -341,8 +393,9 @@ fn split(
     split(field, ray, middle, b, center, depth - 1, out)
 }
 
-/// Where two polylines cross, nearly, as a pair of their parameters; without `other`, where one crosses itself.
-fn crossings(one: &[(f64, Vec2)], other: Option<&[(f64, Vec2)]>) -> Vec<(f64, f64)> {
+/// Where two polylines cross, nearly, as a pair of their parameters; without `other`, where one crosses itself. On a chart
+/// whose sides are glued they may do so in different copies of it.
+fn crossings(field: &Field, one: &[(f64, Vec2)], other: Option<&[(f64, Vec2)]>) -> Vec<(f64, f64)> {
     // The curves bend between their points, so a miss by a little counts too.
     const SLACK: f64 = 0.05;
     const RUN: usize = 12;
@@ -364,32 +417,51 @@ fn crossings(one: &[(f64, Vec2)], other: Option<&[(f64, Vec2)]>) -> Vec<(f64, f6
     };
     let (first, second) = (boxes(one), boxes(two));
     let mut out = Vec::new();
+    let glue = field.glue();
+    // The copies in which two boxes overlap, as what is added to the second.
+    let copies = |lo: Vec2, hi: Vec2, low: Vec2, high: Vec2| -> Vec<Vec2> {
+        let Some(glue) = glue else {
+            let apart = lo.x > high.x || low.x > hi.x || lo.y > high.y || low.y > hi.y;
+            return if apart { Vec::new() } else { vec![Vec2::ZERO] };
+        };
+        let range = |from: f64, to: f64, size: f64| {
+            ((from / size).ceil() as i32..=(to / size).floor() as i32)
+                .map(move |k| f64::from(k) * size)
+        };
+        range(lo.x - high.x, hi.x - low.x, glue.width)
+            .flat_map(|x| {
+                range(lo.y - high.y, hi.y - low.y, glue.height).map(move |y| Vec2::new(x, y))
+            })
+            .collect()
+    };
+    let mut cross_runs = |i: usize, k: usize, by: Vec2| {
+        for a in i..(i + RUN).min(one.len() - 1) {
+            for b in k..(k + RUN).min(two.len() - 1) {
+                // Neighbours in one line meet where they are joined.
+                if other.is_none() && (b < a + 2 || (a == 0 && b + 2 == one.len())) {
+                    continue;
+                }
+                let (p, q) = (one[a].1, two[b].1 + by);
+                let (u, v) = (one[a + 1].1 - p, two[b + 1].1 + by - q);
+                let det = cross(u, v);
+                let (s, t) = (cross(q - p, v) / det, cross(q - p, u) / det);
+                let on = |t: f64| (-SLACK..=1.0 + SLACK).contains(&t);
+                if on(s) && on(t) {
+                    out.push((
+                        one[a].0 + (one[a + 1].0 - one[a].0) * s,
+                        two[b].0 + (two[b + 1].0 - two[b].0) * t,
+                    ));
+                }
+            }
+        }
+    };
     for (i, lo, hi) in &first {
         for (k, low, high) in &second {
-            if lo.x > high.x || low.x > hi.x || lo.y > high.y || low.y > hi.y {
-                continue;
-            }
             if other.is_none() && k < i {
                 continue;
             }
-            for a in *i..(i + RUN).min(one.len() - 1) {
-                for b in *k..(k + RUN).min(two.len() - 1) {
-                    // Neighbours in one line meet where they are joined.
-                    if other.is_none() && (b < a + 2 || (a == 0 && b + 2 == one.len())) {
-                        continue;
-                    }
-                    let (p, q) = (one[a].1, two[b].1);
-                    let (u, v) = (one[a + 1].1 - p, two[b + 1].1 - q);
-                    let det = cross(u, v);
-                    let (s, t) = (cross(q - p, v) / det, cross(q - p, u) / det);
-                    let on = |t: f64| (-SLACK..=1.0 + SLACK).contains(&t);
-                    if on(s) && on(t) {
-                        out.push((
-                            one[a].0 + (one[a + 1].0 - one[a].0) * s,
-                            two[b].0 + (two[b + 1].0 - two[b].0) * t,
-                        ));
-                    }
-                }
+            for by in copies(*lo, *hi, *low, *high) {
+                cross_runs(*i, *k, by);
             }
         }
     }
@@ -399,6 +471,7 @@ fn crossings(one: &[(f64, Vec2)], other: Option<&[(f64, Vec2)]>) -> Vec<(f64, f6
 /// Where two curves meet exactly, by Newton's method from a place nearby. Each curve gives its point at a parameter
 /// and how that moves with it.
 fn meet(
+    field: &Field,
     one: &dyn Fn(f64) -> (Vec2, Vec2),
     two: &dyn Fn(f64) -> (Vec2, Vec2),
     mut s: f64,
@@ -407,7 +480,7 @@ fn meet(
     let mut last = f64::INFINITY;
     for _ in 0..16 {
         let ((p, u), (q, v)) = (one(s), two(t));
-        let gap = q - p;
+        let gap = field.close(q, p) - p;
         let off = gap.length();
         if off <= RELATIVE_TOLERANCE * p.length().max(1.0) || (off >= last && off <= near(p)) {
             return Some((s, t));
@@ -457,7 +530,7 @@ fn smooth(
 
 impl Solution {
     fn solve(construction: &Construction) -> Self {
-        let field = construction.holes();
+        let field = construction.field();
         let mut ordered: Vec<&GeometryObject> = construction.objects.iter().collect();
         ordered.sort_by_key(|object| object.id);
         let mut solved = Self {
@@ -470,7 +543,7 @@ impl Solution {
         for object in ordered {
             let point = solved.object(object);
             if let Some(p) = point.filter(|p| p.is_valid()) {
-                solved.points.insert(object.id, p);
+                solved.points.insert(object.id, solved.field.wrap(p));
             }
         }
         solved
@@ -514,10 +587,18 @@ impl Solution {
                 let r = self.lines.get(reference)?;
                 let whole = extended(field, &r.nodes, r.unit);
                 let foot = whole.at(field, whole.nearest(field, p));
-                let way = if foot.at.distance(p) <= near(p) {
+                let way = if foot.at.distance(field.close(p, foot.at)) <= near(p) {
                     left(foot.way)
                 } else {
-                    field.foot(p, &whole.nodes)?.1.arrival()
+                    // On the ring the line comes by again and again: only its next time is looked at.
+                    let reach = field.glue().map_or(f64::INFINITY, |g| g.width * 0.5);
+                    let part: Vec<Node> = whole
+                        .nodes
+                        .iter()
+                        .filter(|n| (n.s - foot.s).abs() <= reach)
+                        .copied()
+                        .collect();
+                    field.foot(p, &part)?.1.arrival()
                 };
                 let line = through(field, p, way, 1.0);
                 self.lines.insert(id, line);
@@ -560,7 +641,8 @@ impl Solution {
                 let n = corners.len();
                 let sides = (0..n)
                     .map(|i| join(field, corners[i], corners[(i + 1) % n]))
-                    .collect::<Option<_>>()?;
+                    .collect::<Option<Vec<_>>>()?;
+                outline(&sides)?;
                 self.polygons.insert(id, sides);
             }
             ObjectKind::Angle { a, vertex, b } => {
@@ -573,15 +655,11 @@ impl Solution {
             ObjectKind::Beam { source, toward } => {
                 let from = at(source)?;
                 let middle = join(field, from, at(toward)?)?.way();
+                let reach = field.glue().map_or(f64::INFINITY, |_| BEAM_ROUND);
                 let rays = (0..BEAM_RAYS)
                     .map(|k| {
                         let part = k as f64 / (BEAM_RAYS - 1) as f64 - 0.5;
-                        field.trace(
-                            from,
-                            turned(middle, part * BEAM_SPREAD),
-                            f64::INFINITY,
-                            true,
-                        )
+                        field.trace(from, turned(middle, part * BEAM_SPREAD), reach, true)
                     })
                     .collect();
                 self.beams.insert(id, rays);
@@ -622,17 +700,19 @@ impl Solution {
             return Vec::new();
         };
         let mut out: Vec<(f64, Vec2)> = Vec::new();
-        for (s, t) in crossings(&one, Some(&two)) {
-            let Some((s, t)) = meet(&|s| at(first, s), &|t| at(second, t), s, t) else {
+        for (s, t) in crossings(field, &one, Some(&two)) {
+            let Some((s, t)) = meet(field, &|s| at(first, s), &|t| at(second, t), s, t) else {
                 continue;
             };
-            let p = at(first, s).0;
+            let p = field.wrap(at(first, s).0);
             let s = if self.circles.contains_key(&first) {
                 (s + PI).rem_euclid(TAU) - PI
             } else {
                 s
             };
-            if out.iter().all(|(_, q)| q.distance(p) > near(p))
+            if out
+                .iter()
+                .all(|(_, q)| field.close(*q, p).distance(p) > near(p))
                 && on(first, s, p)
                 && on(second, t, p)
             {
@@ -695,9 +775,18 @@ impl Construction {
         self.check_holes()
     }
 
-    /// The holes as the document has them. Their centres are free points, so they do not depend on the metric.
-    fn holes(&self) -> Field {
+    /// What the lengths are stretched by: the surface, or the holes as the document has them. Their centres are free
+    /// points, so they do not depend on the metric.
+    fn field(&self) -> Field {
+        if let Some(surface) = self.geometry.surface {
+            let neck = surface.kind == SurfaceKind::Wormhole && surface.size > 0.0;
+            return Field {
+                shape: surface.shape(),
+                holes: Vec::from_iter(neck.then_some((Vec2::ZERO, surface.size))),
+            };
+        }
         Field {
+            shape: Shape::Holes,
             holes: self
                 .objects
                 .iter()
@@ -723,6 +812,9 @@ impl Construction {
             };
             if !self.is_riemannian() {
                 return refuse("a black hole needs a plane whose metric it can bend");
+            }
+            if self.geometry.surface.is_some() {
+                return refuse("black holes stand in the flat plane, not on a curved surface");
             }
             if !(0.0..=MAX_MASS).contains(mass) {
                 return refuse("this is not a mass a black hole can have here");
@@ -788,12 +880,20 @@ impl Construction {
     /// The solution of this document, made once for all that is asked about it.
     fn riemann_solution(&self) -> Rc<Solution> {
         let kept = KEPT.with_borrow(|kept| match kept {
-            Some((objects, solution)) if *objects == self.objects => Some(solution.clone()),
+            Some((surface, objects, solution))
+                if *surface == self.geometry.surface && *objects == self.objects =>
+            {
+                Some(solution.clone())
+            }
             _ => None,
         });
         kept.unwrap_or_else(|| {
             let solution = Rc::new(Solution::solve(self));
-            KEPT.set(Some((self.objects.clone(), solution.clone())));
+            KEPT.set(Some((
+                self.geometry.surface,
+                self.objects.clone(),
+                solution.clone(),
+            )));
             solution
         })
     }
@@ -806,7 +906,7 @@ impl Construction {
         if a == b {
             return Some(0.0);
         }
-        join(&self.holes(), a, b).map(|j| j.length)
+        join(&self.field(), a, b).map(|j| j.length)
     }
 
     pub(crate) fn riemann_curve_defined(&self, id: ObjectId) -> bool {
@@ -849,6 +949,7 @@ impl Construction {
         let mut best = (f64::INFINITY, 0.0);
         for w in c.parts.iter().flat_map(|p| p.windows(2)) {
             let d = w[1].end.at - w[0].end.at;
+            let near = solved.field.close(near, w[0].end.at);
             let t = (dot(near - w[0].end.at, d) / dot(d, d)).clamp(0.0, 1.0);
             let off = (w[0].end.at + d * t).distance(near);
             if off < best.0 {
@@ -873,6 +974,7 @@ impl Construction {
         tolerance_px: f64,
     ) -> Vec<(ObjectId, Vec<f64>)> {
         let solved = self.riemann_solution();
+        let glue = solved.field.glue();
         let way = |n: &Node| (n.at, n.way);
         let mut rings: HashMap<ObjectId, Vec<f64>> = self
             .riemann_holes()
@@ -916,6 +1018,22 @@ impl Construction {
                         out.extend_from_slice(if i == 0 { &run } else { &run[2..] });
                     }
                 }
+                if let Some(glue) = glue {
+                    let sides = solved.polygons.get(&object.id);
+                    out = match sides.and_then(|sides| outline(sides)) {
+                        Some(sides) => glue.region(&corners(&sides, pixels_per_unit, tolerance_px)),
+                        None => glue.brought_back(&out),
+                    };
+                    // A line that goes round for ever has no end to show where it is no longer followed.
+                    let loose = match object.kind {
+                        ObjectKind::Line { .. } | ObjectKind::Perpendicular { .. } => [true; 2],
+                        ObjectKind::Ray { .. } => [false, true],
+                        _ => [false; 2],
+                    };
+                    if loose[1] {
+                        out = fading_ends(&out, loose, glue.width * 0.5);
+                    }
+                }
                 Some((object.id, out))
             })
             .collect()
@@ -923,7 +1041,7 @@ impl Construction {
 
     /// Where each hole is and the line round which light circles it for ever: `[x, y, mass, x0, y0, ...]`.
     pub fn riemann_holes(&self) -> Vec<(ObjectId, Vec<f64>)> {
-        let field = self.holes();
+        let field = self.field();
         let mut place = 0;
         self.objects
             .iter()
@@ -944,10 +1062,31 @@ impl Construction {
             .collect()
     }
 
-    /// How far each segment, line and ray goes round each hole between its two points, in radians. When a point
-    /// moves these change gradually, but by a whole turn when the shortest way goes over to the other side.
+    /// How far each segment, line and ray goes round each hole between its two points, in radians, and on the ring how
+    /// far round that and round its tube. When a point moves these change gradually, but by a whole turn when the
+    /// shortest way goes over to the other side.
     pub fn riemann_sides(&self) -> Vec<(ObjectId, Vec<f64>)> {
         let solved = self.riemann_solution();
+        if let Some(glue) = solved.field.glue() {
+            let gone = |nodes: &[Node]| {
+                let by = nodes[nodes.len() - 1].at - nodes[0].at;
+                [TAU * by.x / glue.width, TAU * by.y / glue.height]
+            };
+            return self
+                .objects
+                .iter()
+                .filter_map(|object| {
+                    if let Some(sides) = solved.polygons.get(&object.id) {
+                        let all = sides.iter().flat_map(|j| gone(&j.nodes)).collect();
+                        return Some((object.id, all));
+                    }
+                    let l = solved.lines.get(&object.id)?;
+                    let first = l.nodes.partition_point(|n| n.s < 0.0);
+                    let last = l.nodes.partition_point(|n| n.s <= l.unit);
+                    Some((object.id, gone(&l.nodes[first..last]).to_vec()))
+                })
+                .collect();
+        }
         let round = |nodes: &[Node], h: Vec2| -> f64 {
             nodes
                 .windows(2)
@@ -982,10 +1121,18 @@ impl Construction {
     /// Rays of light that were side by side far away, some from the left and some from below, as far as they are in
     /// view: the grid of the plane. Each is a polyline with a NaN point
     /// before each line, whose second number is 1 for every other one: those fade as they come close together.
+    /// A surface has the net it has in space instead.
     pub fn riemann_grid(&self, min: Vec2, max: Vec2, step: f64, pixels_per_unit: f64) -> Vec<f64> {
-        let field = self.holes();
+        let field = self.field();
         let mut out = Vec::new();
         if !(step > 0.0 && min.is_valid() && max.is_valid()) {
+            return out;
+        }
+        if let Some(surface) = self.geometry.surface {
+            for line in surface.net(Some((min, max, step))) {
+                out.extend([f64::NAN, 0.0]);
+                out.extend(line.iter().flat_map(|p| [p.x, p.y]));
+            }
             return out;
         }
         let mass: f64 = field.holes.iter().map(|h| h.1).sum();
@@ -1033,6 +1180,60 @@ impl Construction {
         out
     }
 
+    pub(crate) fn riemann_factor(&self, at: Vec2) -> f64 {
+        self.field().factor(at)
+    }
+
+    /// The outline of a polygon in the plane, or none where it has a hole in it.
+    pub(crate) fn riemann_outline(&self, polygon: ObjectId, pixels_per_unit: f64) -> Vec<Vec2> {
+        let solved = self.riemann_solution();
+        let Some(sides) = solved.polygons.get(&polygon).and_then(|s| outline(s)) else {
+            return Vec::new();
+        };
+        let edges: Vec<[(Vec2, Vec2); 2]> = sides
+            .iter()
+            .flat_map(|side| side.windows(2))
+            .map(|w| [(w[0].at, w[0].way), (w[1].at, w[1].way)])
+            .collect();
+        if solved.field.area(&edges).is_none() {
+            return Vec::new();
+        }
+        corners(&sides, pixels_per_unit, 1.0)
+    }
+
+    /// The Gaussian curvature at places of the plane, from -1 to 1: as a part of the strongest there is on the surface, or
+    /// of what a single hole has on its ring.
+    pub fn riemann_tints(&self, places: &[Vec2]) -> Vec<f64> {
+        let field = self.field();
+        let most = field.strongest();
+        places
+            .iter()
+            .map(|p| {
+                let k = field.curvature(*p) / most;
+                if k.is_finite() {
+                    k.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    /// The curvature over a view, row by row from its lower left corner, for a picture of it in colours.
+    pub fn riemann_tint(&self, min: Vec2, max: Vec2, columns: usize, rows: usize) -> Vec<f64> {
+        let at = |i: usize, n: usize| (i as f64 + 0.5) / n as f64;
+        let places: Vec<Vec2> = (0..rows)
+            .flat_map(|j| (0..columns).map(move |i| (i, j)))
+            .map(|(i, j)| {
+                Vec2::new(
+                    min.x + (max.x - min.x) * at(i, columns),
+                    min.y + (max.y - min.y) * at(j, rows),
+                )
+            })
+            .collect();
+        self.riemann_tints(&places)
+    }
+
     pub(crate) fn riemann_angles(&self) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
         let solved = self.riemann_solution();
         self.objects
@@ -1062,7 +1263,7 @@ impl Construction {
 
     /// The segment, ray or line from `a` through `b`, or the circle about `a` through `b`, before it is made.
     pub fn riemann_preview(&self, a: Vec2, b: Vec2, kind: &str, pixels_per_unit: f64) -> Vec<f64> {
-        let field = self.holes();
+        let field = self.field();
         let mut out = Vec::new();
         let Some(j) = join(&field, a, b) else {
             return out;
@@ -1081,7 +1282,10 @@ impl Construction {
                 0.25,
                 &mut out,
             );
-            return out;
+            return match field.glue() {
+                Some(glue) => glue.brought_back(&out),
+                None => out,
+            };
         }
         for part in Circle::new(&field, a, j.length)
             .into_iter()
@@ -1093,7 +1297,10 @@ impl Construction {
             let ends = part.iter().map(|f| (f.end.at, left(f.end.way)));
             smooth(ends, pixels_per_unit, 0.25, &mut out);
         }
-        out
+        match field.glue() {
+            Some(glue) => glue.brought_back(&out),
+            None => out,
+        }
     }
 
     pub(crate) fn riemann_measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
@@ -1121,7 +1328,11 @@ impl Construction {
                 };
                 let dimension = line
                     .as_ref()
-                    .and_then(|j| beside(field, j, offset, pixels_per_unit));
+                    .and_then(|j| beside(field, j, offset, pixels_per_unit))
+                    .map(|d| match field.glue() {
+                        Some(glue) => glue.dimension(&d),
+                        None => d,
+                    });
                 let value = match quantity {
                     Quantity::Distance => line.map(|j| j.length),
                     Quantity::Length => line
@@ -1132,9 +1343,10 @@ impl Construction {
                     Quantity::Area => match (circle, sides) {
                         (Some(c), _) => c.area(field),
                         (_, Some(sides)) => {
+                            let sides = outline(sides)?;
                             let edges: Vec<[(Vec2, Vec2); 2]> = sides
                                 .iter()
-                                .flat_map(|j| j.nodes.windows(2))
+                                .flat_map(|side| side.windows(2))
                                 .map(|w| [(w[0].at, w[0].way), (w[1].at, w[1].way)])
                                 .collect();
                             field.area(&edges)
@@ -1144,8 +1356,9 @@ impl Construction {
                     _ => None,
                 };
                 let middle = |sides: &Vec<Rc<Join>>| {
-                    let sum = sides.iter().fold(Vec2::ZERO, |s, j| s + j.nodes[0].at);
-                    sum * (1.0 / sides.len() as f64)
+                    let runs = outline(sides).unwrap_or_default();
+                    let sum = runs.iter().fold(Vec2::ZERO, |s, run| s + run[0].at);
+                    field.wrap(sum * (1.0 / sides.len() as f64))
                 };
                 let anchor = dimension
                     .as_ref()
@@ -1186,6 +1399,54 @@ fn beside(field: &Field, j: &Join, offset: f64, pixels: f64) -> Option<Dimension
         feet: [foot(&j.nodes[0]), foot(j.nodes.last()?)],
         middle: off(&middle, 1.0),
     })
+}
+
+/// How many steps an endless line fades in.
+const FADE_STEPS: f64 = 10.0;
+
+/// A curve whose loose ends fade out over the length `over`: before each stretch of another strength stands a NaN whose
+/// second number is that strength, from 0 to 1, with a minus sign.
+fn fading_ends(curve: &[f64], loose: [bool; 2], over: f64) -> Vec<f64> {
+    let points: Vec<Vec2> = curve.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
+    let step = |a: Vec2, b: Vec2| {
+        if a.x.is_nan() || b.x.is_nan() {
+            0.0
+        } else {
+            a.distance(b)
+        }
+    };
+    let total: f64 = points.windows(2).map(|w| step(w[0], w[1])).sum();
+    let mut out: Vec<f64> = curve[..2].to_vec();
+    let (mut gone, mut strength) = (0.0, 1.0);
+    for w in points.windows(2) {
+        let length = step(w[0], w[1]);
+        if length == 0.0 {
+            out.extend([w[1].x, w[1].y]);
+            continue;
+        }
+        let fading = |at: f64| (loose[0] && at < over) || (loose[1] && total - at < over);
+        let n = if fading(gone) || fading(gone + length) {
+            (length / over * FADE_STEPS).ceil()
+        } else {
+            1.0
+        };
+        for k in 0..n as usize {
+            let at = gone + length * (k as f64 + 0.5) / n;
+            let near = |loose: bool, end: f64| if loose { end / over } else { 1.0 };
+            let part = near(loose[0], at).min(near(loose[1], total - at)).min(1.0);
+            let level = (part * FADE_STEPS).ceil() / FADE_STEPS;
+            let place = |k: usize| w[0] + (w[1] - w[0]) * (k as f64 / n);
+            if level != strength {
+                strength = level;
+                let from = place(k);
+                out.extend([f64::NAN, -level, from.x, from.y]);
+            }
+            let to = place(k + 1);
+            out.extend([to.x, to.y]);
+        }
+        gone += length;
+    }
+    out
 }
 
 #[cfg(test)]

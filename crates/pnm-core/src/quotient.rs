@@ -327,6 +327,68 @@ impl Glue {
         out
     }
 
+    /// A drawn curve (`x0, y0, x1, y1, …` with NaN between its pieces) as runs inside the rectangle, with the marks the flat
+    /// view reads.
+    pub(crate) fn brought_back(self, curve: &[f64]) -> Vec<f64> {
+        let points: Vec<Vec2> = curve.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
+        let mut out = Vec::new();
+        for run in points
+            .split(|p| p.x.is_nan())
+            .flat_map(|piece| self.reduce(piece))
+        {
+            if !out.is_empty() {
+                out.extend([f64::NAN, NEXT_RUN]);
+            }
+            out.extend(run.iter().flat_map(|p| [p.x, p.y]));
+        }
+        out
+    }
+
+    /// The outline of a polygon of the plane in each copy of the rectangle, with the marks that leave the edges of the
+    /// rectangle undrawn.
+    pub(crate) fn region(self, corners: &[Vec2]) -> Vec<f64> {
+        let mark = |out: &mut Vec<f64>, kind: f64| out.extend([f64::NAN, kind]);
+        let mut out: Vec<f64> = Vec::new();
+        for ring in self.pieces(corners) {
+            if !out.is_empty() {
+                mark(&mut out, NEXT_RUN);
+            }
+            out.extend([ring[0].x, ring[0].y]);
+            for i in 0..ring.len() {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                let edge = self.along_edge(a, b);
+                if edge {
+                    mark(&mut out, PEN_UP);
+                }
+                out.extend([b.x, b.y]);
+                if edge {
+                    mark(&mut out, PEN_DOWN);
+                }
+            }
+        }
+        out
+    }
+
+    /// A dimension line as it is drawn. Only the rectangle is shown: what a dimension line or a number has beyond a side
+    /// comes in on the glued one.
+    pub(crate) fn dimension(self, d: &crate::measure::Dimension) -> crate::measure::Dimension {
+        let cut = |line: &[Vec2]| -> Vec<Vec2> {
+            let mut out: Vec<Vec2> = Vec::new();
+            for run in self.reduce(line) {
+                if !out.is_empty() {
+                    out.push(Vec2::new(f64::NAN, f64::NAN));
+                }
+                out.extend(run);
+            }
+            out
+        };
+        crate::measure::Dimension {
+            line: cut(&d.line),
+            feet: [cut(&d.feet[0]), cut(&d.feet[1])],
+            middle: self.wrap(d.middle).map_or(d.middle, |(at, _)| at),
+        }
+    }
+
     /// The point of the embedded torus or strip above `p`; the plane is taken to it evenly, whichever copy
     /// `p` is in. Lengths are not kept: no such picture of a flat surface can keep them in this space.
     pub fn embed(self, p: Vec2) -> Vec3 {
@@ -1018,8 +1080,7 @@ impl Construction {
         second: ObjectId,
         near: Vec2,
     ) -> Result<ObjectId, GeometryError> {
-        let glue = self.glue();
-        let meetings = if glue.is_some() {
+        let meetings = if self.glue().is_some() {
             self.glued_meetings(first, second)
         } else if self.is_riemannian() {
             self.riemann_meetings(first, second)
@@ -1028,7 +1089,10 @@ impl Construction {
                 "this geometry does not choose a meeting by place".into(),
             ));
         };
-        let away = |p: Vec2| glue.map_or(p.distance(near), |g| g.distance(p, near));
+        let away = |p: Vec2| {
+            self.sheet()
+                .map_or(p.distance(near), |g| g.distance(p, near))
+        };
         let index = meetings
             .iter()
             .enumerate()
@@ -1085,34 +1149,17 @@ impl Construction {
     /// them (a NaN `x`, the kind of break in `y`).
     pub(crate) fn glued_curves(&self) -> Vec<(ObjectId, Vec<f64>)> {
         let (glue, positions, index) = self.glued_parts();
-        let mark = |out: &mut Vec<f64>, kind: f64| out.extend([f64::NAN, kind]);
         self.objects
             .iter()
             .filter_map(|object| {
                 let mut out: Vec<f64> = Vec::new();
                 if let ObjectKind::Polygon { vertices } = &object.kind {
-                    for ring in glue.pieces(&polygon(glue, &positions, vertices)?) {
-                        if !out.is_empty() {
-                            mark(&mut out, NEXT_RUN);
-                        }
-                        out.extend([ring[0].x, ring[0].y]);
-                        for i in 0..ring.len() {
-                            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-                            let edge = glue.along_edge(a, b);
-                            if edge {
-                                mark(&mut out, PEN_UP);
-                            }
-                            out.extend([b.x, b.y]);
-                            if edge {
-                                mark(&mut out, PEN_DOWN);
-                            }
-                        }
-                    }
+                    out = glue.region(&polygon(glue, &positions, vertices)?);
                 } else {
                     let curve = shape(glue, &index, object.id, &positions)?.once(glue);
                     for run in glue.reduce(&curve.samples()) {
                         if !out.is_empty() {
-                            mark(&mut out, NEXT_RUN);
+                            out.extend([f64::NAN, NEXT_RUN]);
                         }
                         out.extend(run.iter().flat_map(|p| [p.x, p.y]));
                     }
@@ -1192,25 +1239,8 @@ impl Construction {
                 }),
                 _ => (None, None),
             };
-            // Only the rectangle is shown: what a dimension line or a number has beyond a side comes in on the
-            // glued one.
             let inside = |p: Vec2| glue.wrap(p).map_or(p, |(at, _)| at);
-            let cut = |line: &[Vec2]| -> Vec<Vec2> {
-                let mut out: Vec<Vec2> = Vec::new();
-                for run in glue.reduce(line) {
-                    if !out.is_empty() {
-                        out.push(Vec2::new(f64::NAN, f64::NAN));
-                    }
-                    out.extend(run);
-                }
-                out
-            };
-            let dimension =
-                dimension.map(|d: crate::measure::Dimension| crate::measure::Dimension {
-                    line: cut(&d.line),
-                    feet: [cut(&d.feet[0]), cut(&d.feet[1])],
-                    middle: inside(d.middle),
-                });
+            let dimension = dimension.map(|d: crate::measure::Dimension| glue.dimension(&d));
             let anchor = dimension
                 .as_ref()
                 .map(|d| d.middle)
@@ -1225,14 +1255,20 @@ impl Construction {
         out
     }
 
-    /// The copy of `b` nearest `a`, for a rubber band or an animation that goes the short way.
-    pub fn glued_nearest(&self, a: Vec2, b: Vec2) -> Option<Vec2> {
-        self.glue().map(|glue| glue.lift(b, a))
+    /// The rectangle the document is drawn in: of a glued surface, or the chart of a ring.
+    pub(crate) fn sheet(&self) -> Option<Glue> {
+        self.glue()
+            .or_else(|| self.geometry.surface.and_then(|s| s.glue()))
     }
 
-    /// The rectangle of a glued surface as `[width, height, twisted, strip]`; empty for other documents.
+    /// The copy of `b` nearest `a`, for a rubber band or an animation that goes the short way.
+    pub fn glued_nearest(&self, a: Vec2, b: Vec2) -> Option<Vec2> {
+        self.sheet().map(|glue| glue.lift(b, a))
+    }
+
+    /// The rectangle of a glued surface or of a ring as `[width, height, twisted, strip]`; empty for other documents.
     pub fn glued_domain(&self) -> Vec<f64> {
-        self.glue().map_or_else(Vec::new, |g| {
+        self.sheet().map_or_else(Vec::new, |g| {
             vec![
                 g.width,
                 g.height,
@@ -1282,7 +1318,7 @@ impl Construction {
 
     /// The point of the surface at `p` of the plane; `None` where there is none.
     pub fn glued_wrap(&self, p: Vec2) -> Option<Vec2> {
-        self.glue()?.wrap(p).map(|(at, _)| at)
+        self.sheet()?.wrap(p).map(|(at, _)| at)
     }
 
     /// The point of the embedded torus or strip under a ray of the 3D view.

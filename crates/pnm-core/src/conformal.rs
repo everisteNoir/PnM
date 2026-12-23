@@ -4,12 +4,15 @@
 //! and a direction together with its Jacobi field: how far a neighbouring line has moved away. That field turns
 //! "find the line from `a` to `b`" into Newton's method, and gives the length of a circle.
 //!
-//! The factor used here is `(1 + Σ mᵢ/rᵢ)²`, the optical metric of black holes at rest (see
-//! `docs/RIEMANNIAN.md`). Its curvature is negative everywhere, so there is exactly one line from `a` to `b` for
-//! each way round the holes; the shortest of them is the distance.
+//! The factors used here are `(1 + Σ mᵢ/rᵢ)²`, the optical metric of black holes at rest, and those of three
+//! surfaces (see `docs/RIEMANNIAN.md` and `surfaces`). All but the ring are curved negatively everywhere, so there is
+//! exactly one line from `a` to `b` for each way round the holes; the shortest of them is the distance. On the ring,
+//! which is curved both ways, several paths are pulled tight and the shortest is taken.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
+use crate::quotient::Glue;
+use crate::surfaces::{ring_glue, RING_WIDTH};
 use crate::{Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
 
 /// A step of a traced line, as a part of the distance to the nearest hole.
@@ -18,6 +21,8 @@ const STEP: f64 = 0.16;
 const ROUGH: f64 = 0.3;
 /// How far an endless line is traced from the origin, in world units.
 pub(crate) const REACH: f64 = 1.0e4;
+/// The same on the ring, where a line goes round and round, as a length.
+const RING_REACH: f64 = 30.0;
 /// An endless line has fallen into a hole when it is this near, as a part of the mass.
 const FALLEN: f64 = 0.02;
 /// The most steps of one line. One that circles a hole for ever stops here.
@@ -46,8 +51,25 @@ struct Jet {
     yy: f64,
 }
 
+/// What the lengths are stretched by.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) enum Shape {
+    /// `(1 + Σ mᵢ/rᵢ)²`
+    #[default]
+    Holes,
+    /// `1 + a²/r²`, the catenoid. Its other plane is inside the circle `r = a`, with the middle for its infinity, which
+    /// is infinitely far away as a hole is: it stands among the holes, with `a` for its mass.
+    Neck,
+    /// `1 + s²r²`, Enneper's surface.
+    Saddle(f64),
+    /// `1 + ρ cos φ`, the torus of revolution whose tube has `ρ` times the radius of the ring. The chart is a rectangle
+    /// with its sides glued, `y` the height at which angles are kept.
+    Ring(f64),
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Field {
+    pub shape: Shape,
     /// Where each hole is, and its mass.
     pub holes: Vec<(Vec2, f64)>,
 }
@@ -84,7 +106,66 @@ impl Join {
 }
 
 impl Field {
+    /// How fast the angle of the ring's tube goes with the height in the chart.
+    fn winding(part: f64) -> f64 {
+        TAU * (1.0 - part * part).sqrt() / (part * RING_WIDTH)
+    }
+
+    /// The rectangle of a chart whose sides are glued.
+    pub(crate) fn glue(&self) -> Option<Glue> {
+        match self.shape {
+            Shape::Ring(part) => Some(ring_glue(part)),
+            _ => None,
+        }
+    }
+
+    /// The copy of `p` that is nearest to `near` in the chart.
+    pub(crate) fn close(&self, p: Vec2, near: Vec2) -> Vec2 {
+        self.glue().map_or(p, |g| g.nearest(p, near).0)
+    }
+
+    /// The point of the plane at `p` of its chart.
+    pub(crate) fn wrap(&self, p: Vec2) -> Vec2 {
+        match self.glue().and_then(|g| g.wrap(p)) {
+            Some((at, _)) => at,
+            None => p,
+        }
+    }
+
     fn jet(&self, x: Vec2) -> Jet {
+        // `ln(1 + g)` for a `g` that depends on the distance from the middle, given with its first derivative over the
+        // distance and with that of the latter.
+        let round = |g: f64, first: f64, second: f64| {
+            let slope = x * (first / (1.0 + g));
+            Jet {
+                value: g.ln_1p(),
+                slope,
+                xx: (first + second * x.x * x.x) / (1.0 + g) - slope.x * slope.x,
+                xy: second * x.x * x.y / (1.0 + g) - slope.x * slope.y,
+                yy: (first + second * x.y * x.y) / (1.0 + g) - slope.y * slope.y,
+            }
+        };
+        match self.shape {
+            Shape::Holes => {}
+            Shape::Neck => {
+                let q = 1.0 / dot(x, x);
+                let g = self.neck() * q;
+                return round(g, -2.0 * g * q, 8.0 * g * q * q);
+            }
+            Shape::Saddle(s) => return round(s * s * dot(x, x), 2.0 * s * s, 0.0),
+            Shape::Ring(part) => {
+                let w = Self::winding(part);
+                let (sin, cos) = (w * x.y).sin_cos();
+                let below = 1.0 - part * cos;
+                return Jet {
+                    value: ((1.0 - part * part) / below).ln(),
+                    slope: Vec2::new(0.0, -part * w * sin / below),
+                    xx: 0.0,
+                    xy: 0.0,
+                    yy: -part * w * w * (cos - part) / (below * below),
+                };
+            }
+        }
         let (mut u, mut s) = (1.0, Vec2::ZERO);
         let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
         for (h, m) in &self.holes {
@@ -108,8 +189,22 @@ impl Field {
         }
     }
 
+    /// The square of the radius of the neck, 0 when it is closed.
+    fn neck(&self) -> f64 {
+        self.holes.first().map_or(0.0, |(_, a)| a * a)
+    }
+
     /// The factor `λ`; infinite at a hole.
     pub(crate) fn factor(&self, x: Vec2) -> f64 {
+        match self.shape {
+            Shape::Holes => {}
+            Shape::Neck if self.holes.is_empty() => return 1.0,
+            Shape::Neck => return 1.0 + self.neck() / dot(x, x),
+            Shape::Saddle(s) => return 1.0 + s * s * dot(x, x),
+            Shape::Ring(part) => {
+                return (1.0 - part * part) / (1.0 - part * (Self::winding(part) * x.y).cos())
+            }
+        }
         let u: f64 = 1.0
             + self
                 .holes
@@ -119,7 +214,24 @@ impl Field {
         u * u
     }
 
-    #[cfg(test)]
+    /// The size of the strongest curvature on a surface, or on the ring of its smallest hole; 0 on a flat plane.
+    pub(crate) fn strongest(&self) -> f64 {
+        match self.shape {
+            Shape::Holes => {
+                let least = self.holes.iter().map(|h| h.1).fold(f64::INFINITY, f64::min);
+                1.0 / (32.0 * least * least)
+            }
+            Shape::Neck if self.holes.is_empty() => 0.0,
+            Shape::Neck => 0.25 / self.neck(),
+            Shape::Saddle(s) => 4.0 * s * s,
+            // On the innermost circle.
+            Shape::Ring(part) => self
+                .curvature(Vec2::new(0.0, ring_glue(part).height * 0.5))
+                .abs(),
+        }
+    }
+
+    /// The Gaussian curvature.
     pub(crate) fn curvature(&self, x: Vec2) -> f64 {
         let j = self.jet(x);
         -(j.xx + j.yy) * (-2.0 * j.value).exp()
@@ -130,8 +242,14 @@ impl Field {
         x.is_valid() && self.factor(x).is_finite()
     }
 
-    /// The distance to the nearest hole, over which the factor changes.
+    /// The length in the chart over which the factor changes: the distance to the nearest hole, or to the nearest place
+    /// where the factor would have one if coordinates could be complex.
     fn scale(&self, x: Vec2) -> f64 {
+        match self.shape {
+            Shape::Saddle(s) if s > 0.0 => return x.length().hypot(1.0 / s),
+            Shape::Ring(part) => return (1.0 / part).acosh() / Self::winding(part),
+            _ => {}
+        }
         self.holes
             .iter()
             .map(|(h, _)| x.distance(*h))
@@ -140,6 +258,15 @@ impl Field {
 
     /// `(factor, turning to the left, growth of the spread)`, each for one unit of length.
     fn law(&self, x: Vec2, way: Vec2) -> (f64, f64, f64) {
+        if self.shape != Shape::Holes {
+            let j = self.jet(x);
+            let slow = (-j.value).exp();
+            return (
+                slow,
+                dot(j.slope, left(way)) * slow,
+                (j.xx + j.yy) * slow * slow,
+            );
+        }
         let (mut u, mut s, mut lap) = (1.0, Vec2::ZERO, 0.0);
         for (h, m) in &self.holes {
             let d = x - *h;
@@ -227,7 +354,21 @@ impl Field {
             rate: f64::from(u8::from(fan)),
         };
         let mut nodes = vec![n];
+        let length = match self.shape {
+            Shape::Ring(_) => length.min(RING_REACH),
+            _ => length,
+        };
         let endless = length.is_infinite();
+        // The factors of the surfaces change more within that distance.
+        let part = match self.shape {
+            Shape::Holes => STEP,
+            _ => STEP * 0.6,
+        };
+        // The other plane of a neck goes on as far as this one.
+        let fallen = |m: f64| match self.shape {
+            Shape::Neck => m * m / REACH,
+            _ => FALLEN * m,
+        };
         for _ in 0..MAX_STEPS {
             let near = self.scale(n.at);
             if endless
@@ -235,12 +376,12 @@ impl Field {
                     || self
                         .holes
                         .iter()
-                        .any(|(h, m)| n.at.distance(*h) < FALLEN * m))
+                        .any(|(h, m)| n.at.distance(*h) < fallen(*m)))
             {
                 break;
             }
             // Without a hole one step reaches the end.
-            let h = STEP * near * self.factor(n.at);
+            let h = part * near * self.factor(n.at);
             let rest = length - n.s;
             if h.is_infinite() && endless {
                 n = self.step(&n, REACH);
@@ -391,11 +532,11 @@ impl Field {
 
     /// The line the path stands for: pulled tight, then hit exactly by shooting from its start.
     fn settle(&self, path: &mut Vec<Vec2>, under: Option<f64>) -> Option<Join> {
-        let (a, b) = (path[0], path[path.len() - 1]);
         if path.len() < 3 {
-            path.insert(1, (a + b) * 0.5);
+            path.insert(1, (path[0] + path[1]) * 0.5);
         }
         self.tighten(path);
+        let (a, b) = (path[0], path[path.len() - 1]);
         let mut way = unit(path[1] - a)?;
         // The first piece leans by half of its bend.
         let bend = unit(path[2] - path[1])?;
@@ -453,6 +594,9 @@ impl Field {
 
     /// The shortest line from `a` to `b`; `None` when either is a hole, or they are one point.
     pub(crate) fn join(&self, a: Vec2, b: Vec2) -> Option<Join> {
+        if let Some(glue) = self.glue() {
+            return self.join_round(a, b, glue);
+        }
         // It is looked for from the end nearer to a hole: seen from there the other end is a large target, while a
         // ray that comes from outside spreads far apart on its way in.
         if self.scale(a) <= self.scale(b) {
@@ -464,6 +608,51 @@ impl Field {
             (n.s, n.way) = (j.length - n.s, n.way * -1.0);
         }
         Some(j)
+    }
+
+    /// The shortest line on the ring, from `a` to the copy of `b` it ends at.
+    fn join_round(&self, a: Vec2, b: Vec2, glue: Glue) -> Option<Join> {
+        let Shape::Ring(part) = self.shape else {
+            return None;
+        };
+        // Going farther round the ring only takes longer, and so does going round the tube by more than one turn: a
+        // path that does can be folded back at the innermost and the outermost circle. So `b` is above or below.
+        let near = glue.nearest(b, a).0;
+        if !near.is_finite() || near == a {
+            return None;
+        }
+        let other = near + Vec2::new(0.0, glue.height.copysign(a.y - near.y));
+        // Lines of this length and less have no neighbours that come together again, so they are the only ones of
+        // their kind; a longer one may have a shorter one on either side.
+        let alone = PI * RING_WIDTH / TAU * (part * (1.0 + part)).sqrt();
+        let mut best: Option<Join> = None;
+        for end in [near, other] {
+            let under = best.as_ref().map(|j| j.length);
+            if under.is_some_and(|u| a.distance(end) * (1.0 - part) >= u) {
+                continue;
+            }
+            let bulge = glue.height / 6.0;
+            let bends: &[f64] = if a.distance(end) * (1.0 + part) < alone {
+                &[0.0]
+            } else {
+                &[-1.0, 1.0]
+            };
+            for bend in bends {
+                let mut path = self.dotted(&[a, end]);
+                let count = path.len() - 1;
+                for (i, p) in path.iter_mut().enumerate() {
+                    p.y += bend * bulge * (PI * i as f64 / count as f64).sin();
+                }
+                (path[0], path[count]) = (a, end);
+                let under = best.as_ref().map(|j| j.length);
+                if let Some(j) = self.settle(&mut path, under) {
+                    if under.is_none_or(|u| j.length < u) {
+                        best = Some(j);
+                    }
+                }
+            }
+        }
+        best
     }
 
     fn search(&self, a: Vec2, b: Vec2) -> Option<Join> {
@@ -547,16 +736,41 @@ impl Field {
             self.join(n.at, p).map(|j| (dot(j.way(), n.way), j))
         };
         let every = line.len().div_ceil(24);
-        let mut looked: Vec<(f64, f64, f64)> = Vec::new();
-        for n in line.iter().step_by(every).chain(line.last()) {
-            if looked.last().is_none_or(|l| l.0 < n.s) {
-                if let Some((f, j)) = lean(n.s) {
-                    looked.push((n.s, f, j.length));
-                }
+        let mut places: Vec<&Node> = line.iter().step_by(every).chain(line.last()).collect();
+        places.dedup_by(|a, b| a.s <= b.s);
+        // The nearest are looked at first. A step along the line changes the distance by no more than its length, so
+        // most of the others are known to be too far away, and so is all that lies next to them.
+        let mut order: Vec<usize> = (0..places.len()).collect();
+        let off = |i: &usize| self.close(p, places[*i].at).distance(places[*i].at);
+        order.sort_by(|a, b| off(a).total_cmp(&off(b)));
+        let gap = |i: usize| {
+            let step = |j: usize| (places[j].s - places[i].s).abs();
+            step(i.saturating_sub(1)).max(step((i + 1).min(places.len() - 1)))
+        };
+        let mut looked: Vec<Option<(f64, f64, f64)>> = vec![None; places.len()];
+        let mut least = f64::INFINITY;
+        for i in order {
+            let s = places[i].s;
+            let bound = looked
+                .iter()
+                .flatten()
+                .map(|l| l.2 - (l.0 - s).abs())
+                .fold(0.0, f64::max);
+            if bound > least + gap(i) {
+                continue;
+            }
+            if let Some((f, j)) = lean(s) {
+                least = least.min(j.length);
+                looked[i] = Some((s, f, j.length));
             }
         }
         let mut best: Option<(f64, Join)> = None;
-        for w in looked.windows(2).filter(|w| w[0].1 >= 0.0 && w[1].1 <= 0.0) {
+        for w in looked.windows(2) {
+            let [Some(a), Some(b)] = w else { continue };
+            if a.1 < 0.0 || b.1 > 0.0 {
+                continue;
+            }
+            let w = [*a, *b];
             // Between the two by false position; an end that stays put counts half each time.
             let (mut lo, mut hi) = ((w[0].0, w[0].1), (w[1].0, w[1].1));
             let mut last = 0.0;
@@ -835,6 +1049,7 @@ mod tests {
 
     fn field(holes: &[(f64, f64, f64)]) -> Field {
         Field {
+            shape: Shape::Holes,
             holes: holes.iter().map(|(x, y, m)| (v(*x, *y), *m)).collect(),
         }
     }

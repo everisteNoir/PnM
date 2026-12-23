@@ -307,6 +307,7 @@ impl Construction {
             signature: None,
             gauge: None,
             domain: None,
+            surface: None,
         }
     }
 

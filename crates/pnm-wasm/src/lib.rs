@@ -1,5 +1,6 @@
 use pnm_core::geometry::{
-    Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily,
+    Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, SurfaceConfig,
+    SurfaceKind,
 };
 use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Vec2};
 use wasm_bindgen::prelude::*;
@@ -24,6 +25,8 @@ pub struct PnmEngine {
     lines: Vec<f64>,
     /// The unit of length a flat quadric is shown in, chosen by [`Self::fit_surface`].
     unit: f64,
+    /// How far the wormhole of the 3D view is twisted, from the catenoid (0) to the helicoid (1).
+    twist: f64,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
@@ -46,6 +49,7 @@ impl PnmEngine {
             skin: false,
             lines: Vec::new(),
             unit: 1.0,
+            twist: 0.0,
             export_time: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
@@ -508,6 +512,74 @@ impl PnmEngine {
             .place_hole(&mut self.construction, center.map(oid), Vec2::new(x, y))
             .map(|id| id.0)
             .map_err(js_error)
+    }
+
+    /// Takes the plane to a curved surface (`"wormhole"`, `"saddle"` or `"ring"`) of the given size, or to the plane of the
+    /// black holes (`"holes"`); reports what stands in the way as [`Self::switch_plane`] does.
+    pub fn enter_surface(
+        &mut self,
+        kind: &str,
+        size: f64,
+        remove: bool,
+    ) -> Result<JsValue, JsValue> {
+        let kind = match kind {
+            "holes" => None,
+            "wormhole" => Some(SurfaceKind::Wormhole),
+            "saddle" => Some(SurfaceKind::Saddle),
+            "ring" => Some(SurfaceKind::Ring),
+            _ => return Err(JsValue::from_str("unknown surface")),
+        };
+        self.end_turn();
+        let solids = self.construction.solids.clone();
+        let surface = kind.map(|kind| SurfaceConfig { kind, size });
+        let report = self
+            .history
+            .enter_surface(&mut self.construction, surface, remove)
+            .map_err(js_error)?;
+        if self.construction.solids != solids {
+            self.solid_undo.clear();
+            self.solid_redo.clear();
+        }
+        serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
+    /// Gives the surface another size; one drag of the slider is one undo step.
+    pub fn set_surface_size(&mut self, size: f64) -> Result<(), JsValue> {
+        self.end_turn();
+        self.history
+            .set_surface_size(&mut self.construction, size)
+            .map_err(js_error)
+    }
+
+    /// Twists the wormhole of the 3D view open, from the catenoid (0) to the helicoid (1). Every length on it stays, so
+    /// it belongs to the view and not to the document.
+    pub fn set_twist(&mut self, twist: f64) {
+        self.twist = twist.clamp(0.0, 1.0);
+    }
+
+    /// The curvature over a view, `rows` of `columns` from the lower left corner, from -1 to 1 (see
+    /// `Construction::riemann_tint`).
+    pub fn riemann_tint(&self, view: &[f64], columns: usize, rows: usize) -> Vec<f64> {
+        let [x0, y0, x1, y1] = *view else {
+            return Vec::new();
+        };
+        self.construction.riemann_tint(
+            Vec2::new(x0, y0),
+            Vec2::new(x1, y1),
+            columns.min(512),
+            rows.min(512),
+        )
+    }
+
+    /// `[kind, size, twist]` of the curved surface of the 3D view; empty when there is none.
+    pub fn surface_state(&self) -> Vec<f64> {
+        self.construction.curved_surface_state(self.twist)
+    }
+
+    /// The curved surface of the 3D view as places in rows, to fill it with colour (see
+    /// `Construction::curved_surface_mesh`).
+    pub fn surface_mesh(&self) -> Vec<f64> {
+        self.construction.curved_surface_mesh(self.twist)
     }
 
     /// Gives black holes another mass; one drag of the slider is one undo step.
@@ -1189,16 +1261,22 @@ impl PnmEngine {
             }
             return serde_json::to_string(&space).map_err(js_error);
         }
-        if !self.construction.glued_domain().is_empty() {
+        let curved = self.construction.on_curved_surface();
+        if !curved && !self.construction.glued_domain().is_empty() {
             let space = pnm_core::space::Space {
                 items: self.construction.glued_surface_items(),
             };
             return serde_json::to_string(&space).map_err(js_error);
         }
-        if self.construction.on_quadric() {
-            // A Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite points.
+        if curved || self.construction.on_quadric() {
+            // A curved surface, or a Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite
+            // points.
             let mut space = pnm_core::space::Space {
-                items: self.construction.ck_surface_items(self.unit),
+                items: if curved {
+                    self.construction.curved_surface_items(self.twist)
+                } else {
+                    self.construction.ck_surface_items(self.unit)
+                },
             };
             // Thousands of points on every move of the pointer: as text they cost more than everything else.
             self.lines.clear();
@@ -1280,6 +1358,14 @@ impl PnmEngine {
     /// shown, for a click on it; empty when the ray misses. Where one spot shows several places of the
     /// plane, `near` (`[x, y]`, or empty) picks the closest to it.
     pub fn surface_to_plane(&self, ray: &[f64], near: &[f64]) -> Vec<f64> {
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.on_curved_surface()) {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            return self
+                .construction
+                .curved_surface_under(origin, direction, self.twist)
+                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
         if let ([ox, oy, oz, dx, dy, dz], false) =
             (ray, self.construction.glued_domain().is_empty())
         {
@@ -1323,6 +1409,7 @@ impl PnmEngine {
     pub fn surface_reach(&self) -> Vec<f64> {
         self.construction
             .ck_surface_fade()
+            .or_else(|| self.construction.curved_surface_fade())
             .map_or_else(Vec::new, |(from, to)| vec![from, to])
     }
 
@@ -1336,7 +1423,12 @@ impl PnmEngine {
     /// only with the signature.
     pub fn surface_grid(&self) -> Vec<f64> {
         let mut out = Vec::new();
-        for run in self.construction.ck_surface_grid() {
+        let net = if self.construction.on_curved_surface() {
+            self.construction.curved_surface_net(self.twist)
+        } else {
+            self.construction.ck_surface_grid()
+        };
+        for run in net {
             out.extend(run.iter().flat_map(|p| [p.x, p.y, p.z]));
             out.extend([f64::NAN; 3]);
         }
@@ -1351,11 +1443,13 @@ impl PnmEngine {
 
     /// Number of 3D items (imported plus live), without building JSON.
     pub fn space_item_count(&self) -> usize {
-        if let Some(lift) = self.lift() {
-            return self.construction.hyperbolic_surface_items(lift).len();
-        }
-        if self.construction.on_quadric() {
-            return self.construction.ck_surface_items(self.unit).len();
+        if self.lift().is_some()
+            || self.construction.on_quadric()
+            || self.construction.on_curved_surface()
+        {
+            // The plane on a surface: what is built in it, counted without laying it there.
+            let shown = self.construction.objects().iter().filter(|o| !o.hidden);
+            return shown.count();
         }
         self.construction.space.items.len()
             + self.construction.solid_items(1.0e5).len()

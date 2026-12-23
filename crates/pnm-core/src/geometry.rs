@@ -268,6 +268,26 @@ pub struct SignatureConfig {
     pub k2: f64,
 }
 
+/// A curved surface of the Riemannian family (see `surfaces`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceKind {
+    /// A catenoid, two planes joined through a neck.
+    Wormhole,
+    /// Enneper's surface.
+    Saddle,
+    /// The torus of revolution.
+    Ring,
+}
+
+/// Which surface it is, and how much it is curved.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SurfaceConfig {
+    pub kind: SurfaceKind,
+    pub size: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryConfig {
@@ -291,6 +311,9 @@ pub struct GeometryConfig {
     /// The domain of a Hilbert geometry; only that family has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domain: Option<DomainConfig>,
+    /// The surface of a Riemannian plane; without one it is flat, with the black holes put into it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<SurfaceConfig>,
 }
 
 impl GeometryFamily {
@@ -349,6 +372,7 @@ impl GeometryConfig {
             gauge: (family == GeometryFamily::Normed).then(|| GaugeConfig::lp(1.0)),
             domain: (family == GeometryFamily::Hilbert)
                 .then(|| DomainConfig::of(DomainKind::Triangle)),
+            surface: None,
         }
     }
 
@@ -400,12 +424,15 @@ impl GeometryConfig {
             (GeometryFamily::Hilbert, None) => false,
             (_, domain) => domain.is_none(),
         };
+        let surface = self
+            .surface
+            .is_none_or(|s| self.family == GeometryFamily::Riemannian && s.is_valid());
         let measured =
             !matches!(
                 self.family,
                 GeometryFamily::Normed | GeometryFamily::Hilbert | GeometryFamily::Riemannian
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
-        if !curvature || !unit || !signature || !gauge || !domain || !measured {
+        if !curvature || !unit || !signature || !gauge || !domain || !surface || !measured {
             return Err(GeometryError::InvalidProject(
                 "this geometry cannot have this curvature".into(),
             ));

@@ -1,4 +1,4 @@
-import { isTone, MANIM_GOLD, MANIM_INK } from './palette';
+import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
 import { drawTexName } from './renderer';
 import { fadeEdgesWithMask } from './edgeFade';
 import { CurveLayer } from './glLayer';
@@ -75,9 +75,9 @@ class SkinLayer {
       return s;
     };
     const program = gl.createProgram()!;
-    // Each corner: position on the screen in clip space, depth, grey and alpha.
-    gl.attachShader(program, shader(gl.VERTEX_SHADER, 'attribute vec3 p; attribute vec2 c; varying vec2 v; void main() { v = c; gl_Position = vec4(p, 1.0); }'));
-    gl.attachShader(program, shader(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec2 v; void main() { gl_FragColor = vec4(vec3(v.x) * v.y, v.y); }'));
+    // Each corner: position on the screen in clip space, depth, colour and alpha.
+    gl.attachShader(program, shader(gl.VERTEX_SHADER, 'attribute vec3 p; attribute vec4 c; varying vec4 v; void main() { v = c; gl_Position = vec4(p, 1.0); }'));
+    gl.attachShader(program, shader(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec4 v; void main() { gl_FragColor = vec4(v.rgb * v.a, v.a); }'));
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
     gl.useProgram(program);
@@ -87,8 +87,9 @@ class SkinLayer {
     const p = gl.getAttribLocation(program, 'p'), c = gl.getAttribLocation(program, 'c');
     gl.enableVertexAttribArray(p);
     gl.enableVertexAttribArray(c);
-    gl.vertexAttribPointer(p, 3, gl.FLOAT, false, 20, 0);
-    gl.vertexAttribPointer(c, 2, gl.FLOAT, false, 20, 12);
+    gl.vertexAttribPointer(p, 3, gl.FLOAT, false, 28, 0);
+    gl.vertexAttribPointer(c, 4, gl.FLOAT, false, 28, 12);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     const layer = new SkinLayer(gl, buffer);
@@ -96,9 +97,8 @@ class SkinLayer {
     return layer;
   }
 
-  /** Fills the faces (screen corners, a shade 0..1 at each, and the alpha of each face) on a canvas of the size given,
-   *  `nearness` telling which corner is nearer the camera (larger is nearer). */
-  render(faces: { pts: Screen[]; shades: number[]; alpha: number; fades?: number[] }[], width: number, height: number, scale: number, nearness: (p: Screen) => number): void {
+  /** Clears the canvas, of the size given. */
+  private clear(width: number, height: number, scale: number): void {
     const gl = this.gl;
     const w = Math.round(width * scale), h = Math.round(height * scale);
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
@@ -106,20 +106,42 @@ class SkinLayer {
     gl.clearColor(0, 0, 0, 0);
     gl.clearDepth(1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  }
+
+  /** Fills triangles, three `faces` each, between corners already in clip space: x, y, depth, red, green, blue, alpha.
+   *  They are glass, each laid over the ones before it. */
+  fill(corners: Float32Array, faces: Uint16Array, width: number, height: number, scale: number): void {
+    this.clear(width, height, scale);
+    const gl = this.gl;
+    gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STREAM_DRAW);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STREAM_DRAW);
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawElements(gl.TRIANGLES, faces.length, gl.UNSIGNED_SHORT, 0);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+  }
+
+  /** Fills the faces (screen corners, a shade 0..1 at each, and the alpha of each face) on a canvas of the size given,
+   *  `nearness` telling which corner is nearer the camera (larger is nearer). */
+  render(faces: { pts: Screen[]; shades: number[]; alpha: number; fades?: number[] }[], width: number, height: number, scale: number, nearness: (p: Screen) => number): void {
+    const gl = this.gl;
+    this.clear(width, height, scale);
     let lo = Infinity, hi = -Infinity, count = 0;
     for (const f of faces) {
       count += 3 * Math.max(0, f.pts.length - 2);
       for (const p of f.pts) { const n = nearness(p); if (n < lo) lo = n; if (n > hi) hi = n; }
     }
     if (!count) return;
-    if (this.data.length < count * 5) this.data = new Float32Array(count * 5 * 2);
+    if (this.data.length < count * 7) this.data = new Float32Array(count * 7 * 2);
     const out = this.data, span = hi - lo || 1;
     let k = 0;
     const put = (p: Screen, shade: number, alpha: number) => {
       out[k++] = p.x / width * 2 - 1;
       out[k++] = 1 - p.y / height * 2;
       out[k++] = .98 - 1.96 * (nearness(p) - lo) / span; // the nearest is the smallest
-      out[k++] = (27 + 120 * shade) / 255; // from the edge of the globe's ball (#1b1b1b) past its highlight
+      out[k++] = out[k++] = out[k++] = (27 + 120 * shade) / 255; // from the edge of the globe's ball (#1b1b1b) past its highlight
       out[k++] = alpha;
     };
     for (const f of faces) {
@@ -300,12 +322,13 @@ export class Viewer3D {
     this.known = live;
     if (live.size) this.spin = false; // never orbit by itself while someone is building
     if (this.held !== null) this.extent = this.held;
+    else if (this.sheet && veil) this.extent = Math.max(far, this.minExtent);
     else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     this.kick();
   }
 
   /** Tells it several things at once, without assigning to the viewer itself. */
-  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh'>>): void { Object.assign(this, what); }
+  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint'>>): void { Object.assign(this, what); }
 
   /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
   horizon: { from: number; to: number } | null = null;
@@ -322,7 +345,7 @@ export class Viewer3D {
    *  way to the others as the view turns. */
   private nearer(p: Vec3): number {
     const c = this.pc, len = Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
-    if (!this.veil || len === 0) return 1;
+    if (!this.veil || this.sheet || len === 0) return 1;
     const toward = -((-p.x * c.sy + p.y * c.cy) * c.cp - p.z * c.sp) / len;
     return smooth(Math.max(0, Math.min(1, .5 + toward / .24)));
   }
@@ -346,6 +369,162 @@ export class Viewer3D {
       run = [];
     }
     this.net = [...levels].map(([dim, points]) => ({ dim, points: Float32Array.from(points) }));
+  }
+  /** A curved surface under its net: the corners of a grid in space, the normal and the curvature (-1 to 1) at each, and
+   *  the triangles between them. */
+  private sheet: { at: Float32Array; normal: Float32Array; tone: Float32Array; faces: Uint16Array } | null = null;
+  private sheetData = new Float32Array(0);
+  /** The surface as the engine gives it: how many places are in a row and in a turn, then x, y, z and the curvature of
+   *  each, turn by turn; empty where there is none. */
+  setSheet(mesh: Float64Array): void {
+    if (mesh.length < 2) { this.sheet = null; return; }
+    const columns = mesh[0], count = mesh[1], rows = count / columns, total = (mesh.length - 2) / 4;
+    const at = new Float32Array(3 * total), normal = new Float32Array(3 * total), tone = new Float32Array(total);
+    for (let i = 0; i < total; i++) {
+      at.set(mesh.subarray(2 + 4 * i, 5 + 4 * i), 3 * i);
+      tone[i] = mesh[5 + 4 * i];
+    }
+    const faces = new Uint16Array(total / count * (rows - 1) * (columns - 1) * 6);
+    let n = 0;
+    for (let first = 0; first < total; first += count) for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
+      const corner = (r: number, c: number) => first + Math.max(0, Math.min(rows - 1, r)) * columns + Math.max(0, Math.min(columns - 1, c));
+      const [e, w, s, t] = [corner(row, column + 1), corner(row, column - 1), corner(row + 1, column), corner(row - 1, column)].map((k) => 3 * k);
+      const u = [0, 1, 2].map((k) => at[e + k] - at[w + k]), v = [0, 1, 2].map((k) => at[s + k] - at[t + k]), k = corner(row, column);
+      normal.set([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], 3 * k);
+      if (row + 1 < rows && column + 1 < columns) { faces.set([k, k + 1, k + columns + 1, k, k + columns + 1, k + columns], n); n += 6; }
+    }
+    this.sheet = { at, normal, tone, faces };
+  }
+  /** The triangles of that surface from the farthest to the nearest, as glass is laid over what is behind it. */
+  private farToNear(corners: Float32Array, faces: Uint16Array, own: number): Uint16Array {
+    // What fills a polygon lies on the surface, and is laid over the glass there: its corners come after the `own` ones.
+    const INSIDE = .06;
+    const BINS = 1024, count = faces.length / 3, bin = new Uint16Array(count), start = new Uint32Array(BINS + 1);
+    for (let i = 0; i < count; i++) {
+      // The nearest corners are at -1 and the farthest at 1.
+      const depth = (corners[7 * faces[3 * i] + 2] + corners[7 * faces[3 * i + 1] + 2] + corners[7 * faces[3 * i + 2] + 2]) / 3 - (faces[3 * i] < own ? 0 : INSIDE);
+      bin[i] = Math.max(0, Math.min(BINS - 1, Math.floor((1 - depth) / 2 * BINS)));
+      start[bin[i] + 1]++;
+    }
+    for (let b = 0; b < BINS; b++) start[b + 1] += start[b];
+    const out = new Uint16Array(faces.length);
+    for (let i = 0; i < count; i++) out.set(faces.subarray(3 * i, 3 * i + 3), 3 * start[bin[i]]++);
+    return out;
+  }
+  /** Whether that surface is coloured by its curvature, and how far the colours have come. */
+  tint = true;
+  private tintP = 1;
+  /** How deep the surface is where it is nearest the eye, for each small square of the screen; empty without one. */
+  private front = { columns: 0, rows: 0, depth: new Float32Array(0) };
+  /** Finds that from the triangles of the surface: `faces` between corners of 7 numbers, on the screen in clip space, and
+   *  the depth of each corner. What has mostly dissolved hides nothing. */
+  private findFront(corners: Float32Array, depths: Float32Array, faces: Uint16Array, width: number, height: number): void {
+    const SIDE = 5, columns = Math.ceil(width / SIDE), rows = Math.ceil(height / SIDE);
+    if (this.front.columns !== columns || this.front.rows !== rows) this.front = { columns, rows, depth: new Float32Array(columns * rows) };
+    const front = this.front.depth.fill(Infinity);
+    const x = (k: number) => (corners[7 * k] + 1) / 2 * width / SIDE - .5, y = (k: number) => (1 - corners[7 * k + 1]) / 2 * height / SIDE - .5;
+    for (let i = 0; i < faces.length; i += 3) {
+      const a = faces[i], b = faces[i + 1], c = faces[i + 2];
+      if (Number.isNaN(depths[a] + depths[b] + depths[c])) continue;
+      const ax = x(a), ay = y(a), bx = x(b) - ax, by = y(b) - ay, cx = x(c) - ax, cy = y(c) - ay, whole = bx * cy - by * cx;
+      if (!whole) continue;
+      const x1 = Math.min(columns - 1, Math.floor(ax + Math.max(0, bx, cx))), y1 = Math.min(rows - 1, Math.floor(ay + Math.max(0, by, cy)));
+      for (let row = Math.max(0, Math.ceil(ay + Math.min(0, by, cy))); row <= y1; row++) for (let column = Math.max(0, Math.ceil(ax + Math.min(0, bx, cx))); column <= x1; column++) {
+        const px = column - ax, py = row - ay, u = (px * cy - py * cx) / whole, v = (bx * py - by * px) / whole;
+        if (u < 0 || v < 0 || u + v > 1) continue;
+        const depth = depths[a] + (depths[b] - depths[a]) * u + (depths[c] - depths[a]) * v, at = row * columns + column;
+        if (depth < front[at]) front[at] = depth;
+      }
+    }
+  }
+  /** How strongly something shows that is behind the surface, or on its far side: glass dims what is seen through it. */
+  private through(p: Screen): number {
+    const { columns, rows, depth } = this.front;
+    if (!this.sheet || !columns) return 1;
+    const column = Math.floor(p.x / this.pc.width * columns), row = Math.floor(p.y / this.pc.height * rows);
+    if (column < 0 || row < 0 || column >= columns || row >= rows) return 1;
+    const behind = p.depth - depth[row * columns + column];
+    return behind > .06 ? 1 - .62 * smooth(Math.min(1, (behind - .06) / .16)) : 1;
+  }
+  /** A line on the screen cut where it goes behind the surface, each piece with its strength. */
+  private dimmed(pts: Screen[], dim = 1): { pts: Screen[]; dim: number }[] {
+    if (!this.sheet) return [{ pts, dim }];
+    const STEPS = 8, out: { pts: Screen[]; dim: number }[] = [];
+    let level = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const now = Math.round(this.through({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, depth: (a.depth + b.depth) / 2 }) * STEPS) / STEPS;
+      if (now === level) out[out.length - 1].pts.push(b);
+      else { level = now; out.push({ pts: [a, b], dim: dim * now }); }
+    }
+    return out;
+  }
+  /** Draws the surface as glass: clear where it faces the eye and pale where it turns away from it. The insides of
+   *  polygons lie on it. */
+  private drawSheet(ctx: CanvasRenderingContext2D, width: number, height: number, dpr: number): void {
+    const s = this.sheet;
+    if (!s) return;
+    if (this.skinLayer === undefined) this.skinLayer = SkinLayer.make();
+    if (!this.skinLayer) return;
+    const c = this.pc, own = s.tone.length, veil = this.veil, tint = smooth(this.tintP);
+    // The triangles of the insides go on after the corners of the surface; there are as many as short numbers can name.
+    const now = performance.now(), fills: { runs: Vec3[][]; rgb: number[]; alpha: number }[] = [];
+    let total = own;
+    for (const item of [...this.data.items, ...[...this.dying.values()].flatMap((d) => d.items)]) {
+      if (item.label !== 'fill' || item.kind.type !== 'polyline' || item.hidden) continue;
+      const runs = item.kind.data.runs;
+      if (total + 3 * runs.length > 0xffff) break;
+      total += 3 * runs.length;
+      const born = this.born.get(item.id ?? -1), gone = this.dying.get(item.id ?? -1);
+      const lit = item.id === this.selected || item.id === this.hover || this.marked.has(item.id ?? -1);
+      const alpha = item.opacity * (lit ? 1.6 : 1) * (born === undefined ? 1 : rate(Math.min(1, (now - born) / bornMs()))) * (gone ? 1 - rate(Math.min(1, (now - gone.t0) / DIE_MS)) : 1);
+      fills.push({ runs, alpha, rgb: (hexToRgb(item.color) ?? '255,255,255').split(',').map((v) => Number(v) / 255) });
+    }
+    if (this.sheetData.length !== 7 * total) this.sheetData = new Float32Array(7 * total);
+    const depths = new Float32Array(total);
+    const out = this.sheetData, plain = isManim() ? [150, 150, 150] : [150, 172, 210], cool = curvatureInk(-1), warm = curvatureInk(1);
+    let lo = Infinity, hi = -Infinity;
+    /** Puts a corner on the screen and says how much of the surface there is at that place. */
+    const put = (i: number, x: number, y: number, z: number): number => {
+      const k = 7 * i, y1 = -x * c.sy + y * c.cy, toward = c.distance + y1 * c.cp - z * c.sp;
+      const unit = !c.perspective ? c.unit : c.unit * c.distance / Math.max(toward, c.distance * .01);
+      out[k] = (x * c.cy + y * c.sy) * unit / width * 2;
+      out[k + 1] = (y1 * c.sp + z * c.cp) * unit / height * 2;
+      const near = out[k + 2] = c.perspective ? unit : -toward;
+      if (near < lo) lo = near;
+      if (near > hi) hi = near;
+      const far = veil ? Math.sqrt(x * x + y * y + z * z) : 0;
+      const seen = !veil || far <= veil.from ? 1 : far >= veil.to ? 0 : smooth((veil.to - far) / (veil.to - veil.from));
+      depths[i] = seen < .3 ? NaN : toward - c.distance;
+      return seen;
+    };
+    for (let i = 0, k = 0; i < own; i++, k += 7) {
+      const seen = put(i, s.at[3 * i], s.at[3 * i + 1], s.at[3 * i + 2]);
+      const nx = s.normal[3 * i], ny = s.normal[3 * i + 1], nz = s.normal[3 * i + 2];
+      const n1 = -nx * c.sy + ny * c.cy, right = nx * c.cy + ny * c.sy, up = n1 * c.sp + nz * c.cp, facing = -(n1 * c.cp - nz * c.sp);
+      const len = Math.hypot(right, up, facing) || 1, edge = 1 - Math.abs(facing) / len;
+      const light = .62 + .38 * Math.max(0, (-.45 * right + .65 * up + .61 * facing) * Math.sign(facing) / len);
+      const tone = s.tone[i], hue = Math.abs(tone) ** .6 * tint, ink = tone < 0 ? cool : warm;
+      for (let j = 0; j < 3; j++) out[k + 3 + j] = Math.min(1, (plain[j] + (ink[j] - plain[j]) * hue) / 255 * light);
+      out[k + 6] = seen * Math.min(.85, .07 + .4 * edge * edge + .42 * hue);
+    }
+    let faces = s.faces;
+    if (total > own) {
+      faces = new Uint16Array(s.faces.length + total - own);
+      faces.set(s.faces);
+      let i = own;
+      for (const { runs, rgb, alpha } of fills) for (const run of runs) for (const p of run) {
+        const seen = put(i, p.x, p.y, p.z);
+        out.set(rgb, 7 * i + 3);
+        out[7 * i + 6] = alpha * seen;
+        faces[s.faces.length + i - own] = i++;
+      }
+    }
+    for (let k = 2; k < out.length; k += 7) out[k] = .98 - 1.96 * (out[k] - lo) / (hi - lo || 1);
+    this.findFront(out, depths, s.faces, width, height);
+    this.skinLayer.fill(out, this.farToNear(out, faces, own), width, height, dpr);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(this.skinLayer.canvas, 0, 0, width, height);
   }
   /** The lines of the grid on the screen, one list of points (x, y, NaN between two lines) for each strength. */
   private netOnScreen(): { dim: number; pts: Float32Array }[] {
@@ -997,10 +1176,12 @@ export class Viewer3D {
       if (animated && item.id !== undefined && this.born.has(item.id)) t = rate(Math.min(1, (now - this.born.get(item.id)!) / bornMs()));
       const k = item.kind;
       if (k.type === 'point' || k.type === 'label') {
-        const p = this.project(k.data.position), dim = this.seen(k.data.position) * (k.type === 'label' ? this.nearer(k.data.position) : 1);
+        const p = this.project(k.data.position), dim = this.seen(k.data.position) * (k.type === 'label' ? this.nearer(k.data.position) : 1) * (p ? this.through(p) : 1);
         if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
       } else if (k.type === 'cone') {
         list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
+      } else if (item.label === 'fill') {
+        continue; // the inside of a polygon is drawn with the surface it lies on
       } else if (k.type === 'polyline') {
         const sw = swell(item.id, t, fade);
         const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
@@ -1034,10 +1215,10 @@ export class Viewer3D {
         for (const run of k.data.runs) {
           const above = this.horizon?.from;
           if (this.veil || (above !== undefined && run.some((v) => v.z > above))) {
-            for (const piece of this.faded(run, place, sw ? 1 : t)) list.push({ kind: 'line', ...piece, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
+            for (const piece of this.faded(run, place, sw ? 1 : t)) for (const part of this.dimmed(piece.pts, piece.dim)) list.push({ kind: 'line', ...part, depth: piece.depth, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
             continue;
           }
-          if (run.length === 2) {
+          if (run.length === 2 && !this.sheet) {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
             if (!cut) continue;
@@ -1049,7 +1230,7 @@ export class Viewer3D {
           let ok = pts as Screen[];
           if (t < 1 && !sw) ok = truncate(ok, t);
           if (ok.length < 2) continue;
-          list.push({ kind: 'line', pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
+          for (const part of this.dimmed(ok)) list.push({ kind: 'line', ...part, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
         }
       } else {
         const sw = swell(item.id, t, fade);
@@ -1086,7 +1267,7 @@ export class Viewer3D {
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
     if (this.hiddenDashed && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
-    if (bundle && this.veil) list = this.bundled(list);
+    if (bundle && (this.veil || this.sheet)) list = this.bundled(list);
     list.forEach(visit);
   }
 
@@ -1378,8 +1559,8 @@ export class Viewer3D {
     if (this.gridP > 0) this.drawGround(ctx, smooth(this.gridP));
     if (this.axesP > 0) this.drawAxes(ctx, smooth(this.axesP));
     this.drawGuide(ctx);
-    if (this.veil && this.curveLayer === undefined) this.curveLayer = CurveLayer.make(() => { this.curveLayer = undefined; this.kick(); });
-    const layer = this.veil && this.curveLayer && !this.curveLayer.lost ? this.curveLayer : null;
+    if ((this.veil || this.sheet) && this.curveLayer === undefined) this.curveLayer = CurveLayer.make(() => { this.curveLayer = undefined; this.kick(); });
+    const layer = (this.veil || this.sheet) && this.curveLayer && !this.curveLayer.lost ? this.curveLayer : null;
     layer?.begin(width, height, dpr);
     /** Whether the layer holds lines that are not on the canvas yet. */
     let waiting = !!layer;
@@ -1391,6 +1572,8 @@ export class Viewer3D {
       layer!.clear();
       waiting = false;
     };
+    this.tintP = ease(this.tintP, this.tint);
+    this.drawSheet(ctx, width, height, dpr);
     this.drawNet(ctx, layer);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';

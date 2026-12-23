@@ -76,6 +76,10 @@ export function toneOf(object: { id: number; kind: { type: string } }, fixed: Re
   return fixed.has(object.id) ? (isManim() ? MANIM_TONES : TONES).fixed : toneOfKind(object.kind.type);
 }
 
+/** The colours of curvature: cool where the plane is like a saddle, warm where it is like a ball. */
+export const curvatureInk = (k: number): [number, number, number] =>
+  k < 0 ? (isManim() ? [88, 196, 221] : [104, 124, 255]) : isManim() ? [252, 98, 85] : [255, 148, 82];
+
 const THEME = new Set<string>([...Object.values(TONES), ...Object.values(MANIM_TONES)]);
 /** True for a default colour: exports on white paper draw these in black, like white. */
 export const isTone = (color: string): boolean => THEME.has(color.toLowerCase());

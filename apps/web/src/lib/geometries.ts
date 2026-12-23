@@ -36,7 +36,7 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'torus', name: 'Torus', model: 'Flat, opposite sides glued', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<ellipse cx="12" cy="12" rx="9" ry="6" /><path d="M8 11.5c2 2 6 2 8 0M9.3 12.4c1.5-1.4 3.9-1.4 5.4 0" />' },
   { id: 'mobius', name: 'Möbius strip', model: 'Flat, one side only', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M3 9c4-4 8 6 12 6s6-2 6-3-2-3-6-3-8 10-12 6c-1.3-1.3-1.3-4.7 0-6Z" />' },
   { id: 'klein_bottle', name: 'Klein bottle', model: 'Flat, no inside', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<rect x="4" y="6" width="16" height="12" /><path d="M10.5 4.5 13 6l-2.5 1.5M10.5 16.5 13 18l-2.5 1.5M2.5 13 4 10.5 5.5 13M18.5 11 20 13.5 21.5 11" />' },
-  { id: 'riemannian', name: 'Riemann', model: 'Black holes', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
+  { id: 'riemannian', name: 'Riemann', model: 'Curved from place to place', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
   { id: 'projective', name: 'Projective', model: 'Incidence geometry', curvature: { kind: 'none' }, available: true, icon: '<path d="M3 20 12 4l9 16M7.5 12h9M3 20h18" />' },
 ];
 
@@ -231,7 +231,54 @@ export const TRAITS: Record<GeometryId, Traits> = {
   },
 };
 
-export const traitsOf = (id: string | undefined): Traits => TRAITS[geometryOf(id).id];
+/** The curved surfaces of the Riemannian plane, besides the plane of the black holes. */
+export type SurfaceKind = 'wormhole' | 'saddle' | 'ring';
+export interface CurvedSurface {
+  id: SurfaceKind;
+  name: string;
+  /** What its slider changes, the letter for it, the sizes there are and the one it opens with. */
+  of: string;
+  sign: string;
+  min: number;
+  max: number;
+  start: number;
+  marks: [number, string][];
+  /** Said of a size. */
+  says: (size: number) => string;
+  welcome: string;
+  framed: string;
+  inSpace: string;
+}
+export const CURVED_SURFACES: CurvedSurface[] = [
+  {
+    id: 'wormhole', name: 'Wormhole', of: 'Radius of the neck', sign: 'a', min: 0, max: 3, start: 1.5, marks: [[0, 'flat'], [1.5, 'neck'], [3, 'wide']],
+    says: (a) => (a === 0 ? 'No neck: the flat plane' : `The shortest way round the neck is ${(4 * Math.PI * a).toFixed(1)} long`),
+    welcome: 'A wormhole — two planes joined at a neck, the bright ring: what lies inside it is the whole other plane, and a line through it comes out there',
+    framed: '', inSpace: 'The wormhole · drag to orbit · Twist makes it a spiral staircase and keeps every length · build on it',
+  },
+  {
+    id: 'saddle', name: 'Saddle', of: 'Depth of the saddle', sign: 's', min: 0, max: .5, start: .25, marks: [[0, 'flat'], [.25, 'saddle'], [.5, 'deep']],
+    says: (s) => (s === 0 ? 'No bend: the flat plane' : `Curvature ${(-4 * s * s).toFixed(2)} in the middle, and less and less farther out`),
+    welcome: 'On a saddle — curved the most in the middle and flatter farther out: lines that start side by side drift apart, and a triangle has less than 180°',
+    framed: '', inSpace: 'The saddle · drag to orbit · it dissolves where it would pass through itself · build on it, or drag a point',
+  },
+  {
+    id: 'ring', name: 'Ring', of: 'Thickness of the tube', sign: '\\rho', min: .2, max: .8, start: .6, marks: [[.2, 'thin'], [.5, 'half'], [.8, 'fat']],
+    says: (part) => `The tube is ${part.toFixed(2)} as wide as the circle it runs along`,
+    welcome: 'On a ring — curved like a ball outside and like a saddle inside: the rectangle is the whole surface, and what leaves one side comes back on the opposite one',
+    framed: 'The rectangle that is the whole ring', inSpace: 'The ring · here every length is true, unlike on the flat torus · drag to orbit · build on it, or drag a point',
+  },
+];
+export const surfaceNamed = (id: SurfaceKind): CurvedSurface => CURVED_SURFACES.find((s) => s.id === id)!;
+/** Nearly the flat plane is the flat plane. */
+export const snapSize = (surface: CurvedSurface, size: number): number => (surface.min === 0 && size <= surface.max * .015 ? 0 : size);
+
+const { space: _none, ...RIEMANNIAN } = TRAITS.riemannian;
+const SURFACE_TRAITS = Object.fromEntries(CURVED_SURFACES.map((s) => [s.id, {
+  ...RIEMANNIAN, sheet: true, ...(s.id === 'ring' ? { glued: true } : {}), welcome: s.welcome, framed: () => s.framed, inSpace: s.inSpace,
+}])) as unknown as Record<SurfaceKind, Traits>;
+/** What is particular to a geometry, or to a curved surface of the Riemannian one. */
+export const traitsOf = (id: string | undefined, surface?: SurfaceKind | null): Traits => (surface ? SURFACE_TRAITS[surface] : TRAITS[geometryOf(id).id]);
 
 /**
  * Which tools mean something in which geometry. `null` is "all of them" (the Euclidean plane has every
@@ -327,7 +374,8 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
 };
 /** Tools that exist in some geometries only; the others do not offer them. */
 const ONLY_IN: Record<string, GeometryId[]> = { hole: ['riemannian'], beam: ['riemannian'], text: ['euclidean', 'minkowski', 'cayley_klein', 'normed', 'hilbert', 'riemannian', 'hyperbolic', 'spherical', 'elliptic'], boost: ['minkowski'], light_cone: ['minkowski'], limiting_parallel: ['hyperbolic', 'cayley_klein'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'], common_perpendicular: ['hyperbolic'], antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'], infinity_point: ['projective'], perspectivity: ['projective'], involution: ['projective'], harmonic: ['projective'], projective_map: ['projective'], measure_cross_ratio: ['projective'] };
-export const toolAvailable = (geometry: string | undefined, tool: string): boolean => {
+export const toolAvailable = (geometry: string | undefined, tool: string, surface?: SurfaceKind | null): boolean => {
+  if (surface && tool === 'hole') return false;
   if (ONLY_IN[tool] && !ONLY_IN[tool].includes(geometryOf(geometry).id)) return false;
   const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];
   return tools === null || tools.has(tool);

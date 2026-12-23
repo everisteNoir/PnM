@@ -637,7 +637,10 @@ impl History {
             Some(Operation::Bend {
                 before,
                 after: last,
-            }) if !before.is_riemannian() && **last == *construction && first => {
+            }) if (!before.is_riemannian() || before.on_curved_surface())
+                && **last == *construction
+                && first =>
+            {
                 **last = after.clone();
                 true
             }
@@ -654,6 +657,64 @@ impl History {
         self.gesture_open = true;
         *construction = after;
         Ok(id)
+    }
+
+    /// Takes the plane to a curved surface of the Riemannian family, or with `None` to the plane of the black holes, as one
+    /// step. The size given to the surface next belongs to the same step, so that it can be seen to bend. What has no
+    /// place there is reported as by [`Self::switch_plane`].
+    pub fn enter_surface(
+        &mut self,
+        construction: &mut Construction,
+        surface: Option<crate::geometry::SurfaceConfig>,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.on_surface(surface, remove)? {
+            Ok(after) => {
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    self.gesture_open = true;
+                    *construction = after;
+                }
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: 0.0,
+            blockers,
+            loosened: 0,
+        })
+    }
+
+    /// Gives the surface another size; one drag of the slider (see `begin_action`) is one undo step.
+    pub fn set_surface_size(
+        &mut self,
+        construction: &mut Construction,
+        size: f64,
+    ) -> Result<(), GeometryError> {
+        let kind = |c: &Construction| c.geometry.surface.map(|s| s.kind);
+        let after = construction.with_surface_size(size)?;
+        match self.undo.last_mut() {
+            Some(Operation::Bend { after: last, .. })
+                if self.gesture_open && kind(last) == kind(&after) =>
+            {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ if after != *construction => {
+                self.push(Operation::Bend {
+                    before: Box::new(construction.clone()),
+                    after: Box::new(after.clone()),
+                });
+                self.gesture_open = true;
+            }
+            _ => {}
+        }
+        *construction = after;
+        Ok(())
     }
 
     /// Gives black holes another mass; one drag of the slider (see `begin_action`) is one undo step.

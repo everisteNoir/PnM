@@ -176,7 +176,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number } };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring'; size: number } };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -412,6 +412,18 @@ export interface PnmEngine {
   place_hole(center: number | undefined, x: number, y: number): number;
   /** Gives holes another mass; one drag is one undo step. */
   set_masses(holes: Uint32Array | number[], mass: number): void;
+  /** Takes the plane to a curved surface, or to the plane of the black holes; the size given next belongs to the same undo step. */
+  enter_surface(kind: 'holes' | 'wormhole' | 'saddle' | 'ring', size: number, remove: boolean): BendReport;
+  /** Gives the surface another size; one drag is one undo step. */
+  set_surface_size(size: number): void;
+  /** Twists the wormhole of the 3D view, from the catenoid (0) to the helicoid (1); it belongs to the view. */
+  set_twist(twist: number): void;
+  /** The curvature over the view `[x0, y0, x1, y1]` from -1 to 1, `rows` of `columns` from the lower left. */
+  riemann_tint(view: Float64Array | number[], columns: number, rows: number): Float64Array;
+  /** `[kind, size, twist]` of the curved surface of the 3D view; empty when there is none. */
+  surface_state(): Float64Array;
+  /** That surface as a grid: how many places are in a row and in a turn, then `x, y, z` and the curvature of each, turn by turn. */
+  surface_mesh(): Float64Array;
   /** `[id, count, x, y, mass, x0, y0, ...]`: each hole with the ring round which light circles it. */
   riemann_holes(): Float64Array;
   /** `[id, count, turn, ...]`: how far each line goes round each hole; it changes by a whole turn when the shortest way goes over to the other side. */

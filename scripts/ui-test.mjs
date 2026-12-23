@@ -1418,6 +1418,68 @@ const TESTS = [
     expect(!(await page.draft()).objects.some((o) => ['hole', 'beam'].includes(o.kind.type)), 'a hole or its light is left on the flat plane');
     expect((await page.draft()).objects.some((o) => o.kind.type === 'segment'), 'the segment is gone');
   }],
+  ['curves the plane into a wormhole, a saddle and a ring, each in one undo step', async (page) => {
+    await start(page);
+    await page.key('s');
+    await page.click(440, 330);
+    await page.click(840, 330);
+    await page.key('p');
+    await page.click(1200, 400);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment,point', 'a segment and a point far out');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Riemann');
+    await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole');
+    const surface = (kind, size) => page.until(`(() => { const s = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.surface; return s?.kind === '${kind}' && Math.abs(s.size - ${size}) < 1e-9; })()`, `the ${kind} of size ${size}`);
+    // The hole and its centre belong to the plane of the holes; the figure stays.
+    await page.press('.domain-row button', 'Wormhole');
+    await surface('wormhole', 1.5);
+    expect(kinds(await page.objects()) === 'point,point,segment,point', `on the wormhole there are ${kinds(await page.objects())}`);
+    await page.press('.domain-row button', 'Saddle');
+    await surface('saddle', .25);
+    await page.press('.bend-marks button', 'deep');
+    await surface('saddle', .5);
+    // The rectangle of the ring has no room for the point far out.
+    await page.press('.domain-row button', 'Ring');
+    await page.until(`document.querySelector('.bend-blocked')`, 'the far point to be named');
+    await page.press('.bend-blocked button', 'Delete and switch');
+    await surface('ring', .6);
+    expect(kinds(await page.objects()) === 'point,point,segment', 'the far point is still there');
+    for (const [kind, size] of [['saddle', .5], ['saddle', .25], ['wormhole', 1.5]]) {
+      await page.key('z', 'ctrl');
+      await surface(kind, size);
+    }
+    expect(kinds(await page.objects()) === 'point,point,segment,point', 'undo did not bring the far point back');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole again');
+  }],
+  ['twists a wormhole open in 3D, and builds and drags on it', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Riemann');
+    await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole');
+    await page.press('.domain-row button', 'Wormhole');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.surface?.size === 1.5`, 'the wormhole');
+    await page.press('button.mode-toggle');
+    await page.until(`document.querySelector('.time-row')`, 'the Twist slider');
+    await sleep(1200);
+    // On the near side of the upper plane.
+    await page.key('p');
+    await page.click(420, 300);
+    await page.untilDraft((list) => kinds(list) === 'point', 'a point on the wormhole');
+    await page.key('v');
+    const at = async () => (await page.objects())[0].kind.data.position;
+    const before = await at();
+    await page.drag([420, 300], [470, 285]);
+    await page.until(`(() => { const p = JSON.parse(localStorage.getItem('pnm-autosave')).objects[0].kind.data.position; return Math.hypot(p.x - ${before.x}, p.y - ${before.y}) > .1; })()`, 'the point to be dragged on the surface');
+    const dragged = await at();
+    await page.press('.time-row button', 'helicoid');
+    await page.until(`document.querySelector('.time-name b').textContent === '1.00'`, 'the helicoid');
+    const after = await at();
+    expect(after.x === dragged.x && after.y === dragged.y, 'twisting moved the point on the surface');
+    // Colours are a matter of the picture and are remembered.
+    await page.press('button[aria-label="Colour by curvature"]');
+    await page.until(`localStorage.getItem('pnm-curvature-colour') === 'false' && document.querySelector('button[aria-label="Colour by curvature"]').getAttribute('aria-checked') === 'false'`, 'the colours to be put out');
+  }],
   ['draws a conic through five points in the de Sitter plane', async (page) => {
     await start(page);
     await page.press('button[aria-label="Geometry"]');
@@ -1537,7 +1599,7 @@ const TESTS = [
     await page.untilDraft((l) => l.length === 2, 'an event placed on a sheet');
   }],
   ['opens the examples of other geometries', async (page) => {
-    const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Circles of a normed plane', 'normed', 8]];
+    const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Light at a wormhole', 'riemannian', 7], ['Two triangles on a ring', 'riemannian', 14], ['Circles of a normed plane', 'normed', 8]];
     for (const [title, family, count] of open) {
       await start(page);
       await page.press('button[aria-label="Menu"]');

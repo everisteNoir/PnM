@@ -178,6 +178,45 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'wormhole',
+    title: 'Light at a wormhole',
+    blurb: 'Two planes are joined at the bright ring. Some of the light goes through to the other plane, the rest swings round and comes back. Press 3D and twist it open.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('wormhole', 1.2, false);
+      const fan = engine.add_beam(engine.add_point(-6.5, 2.4), engine.add_point(-3.5, 2.2));
+      const [a, b, c] = [engine.add_point(-3, -2.6), engine.add_point(3.2, -2.4), engine.add_point(3.4, 2.4)];
+      const loop = engine.add_polygon([a, b, c]);
+      steps(engine, [
+        { action: 'draw', targets: [fan], duration_ms: 3600, caption: 'Inside the ring lies the other plane' },
+        { action: 'draw', targets: [loop], duration_ms: 2200, caption: 'A loop round the neck cannot be drawn together' },
+      ]);
+    },
+  },
+  {
+    id: 'ring',
+    title: 'Two triangles on a ring',
+    blurb: 'On the outside of the ring the angles add up to more than 180°, on the inside to less. Press 3D to see why.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('ring', .6, false);
+      const triangle = (x: number, y: number, s: number): [number, number[]] => {
+        const [a, b, c] = [engine.add_point(x - s, y - .8 * s), engine.add_point(x + s, y - .8 * s), engine.add_point(x, y + .9 * s)];
+        return [engine.add_polygon([a, b, c]), [engine.add_angle(b, a, c), engine.add_angle(c, b, a), engine.add_angle(a, c, b)]];
+      };
+      const [outer, wide] = triangle(-3, 0, 1.2);
+      const [inner, narrow] = triangle(3, 3.1, 1.2);
+      steps(engine, [
+        { action: 'draw', targets: [outer], duration_ms: 1600, caption: 'On the outside the ring is curved like a ball' },
+        { action: 'indicate', targets: wide, duration_ms: 1300, caption: 'The angles add up to 257°' },
+        { action: 'draw', targets: [inner], duration_ms: 1600, caption: 'On the inside it is curved like a saddle' },
+        { action: 'indicate', targets: narrow, duration_ms: 1300, caption: 'Here they stay under 180°' },
+      ]);
+    },
+  },
+  {
     id: 'orbit',
     title: 'A point around a sphere',
     blurb: 'A 3D point on a formula circles a sphere, then the camera turns around it.',

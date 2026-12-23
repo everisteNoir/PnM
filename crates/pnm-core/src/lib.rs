@@ -43,6 +43,7 @@ pub mod solid;
 pub mod space;
 pub mod spherical;
 pub mod style;
+mod surfaces;
 pub mod timeline;
 pub mod vecexpr;
 mod view;

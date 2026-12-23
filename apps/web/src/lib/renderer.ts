@@ -1,5 +1,5 @@
 import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
-import { fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
+import { curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
 import { glow } from './quality';
@@ -70,6 +70,13 @@ let lightGrid: ArrayLike<number> | null = null;
 export function setLightGrid(grid: ArrayLike<number> | null): void { lightGrid = grid; }
 /** A black hole: where it is, and the ring round which light circles it. */
 export interface HoleShape { id: number; x: number; y: number; mass: number; ring: Float64Array }
+/** The neck of a wormhole: the circle of this radius round the origin. */
+let neck = 0;
+export function setNeck(radius: number): void { neck = radius; }
+/** The curvature over the view from -1 to 1, `rows` of `columns` from the lower left, shown `strength` strong. */
+export interface Tint { values: ArrayLike<number>; columns: number; rows: number; strength: number }
+let tint: Tint | null = null;
+export function setTint(next: Tint | null): void { tint = next; }
 let holeShapes: readonly HoleShape[] = [];
 export function setHoles(holes: readonly HoleShape[]): void { holeShapes = holes; }
 /** Decodes the engine's `[id, count, ...]` lists. */
@@ -379,6 +386,7 @@ export function hitTestCurve(
         distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
       }
     } else if (object.kind.type === 'polygon') {
+      if (hyperbolicShapes) continue; // it has no sides there
       const ring = object.kind.data.vertices.map((id) => positions.get(id));
       if (ring.some((corner) => !corner)) continue;
       const screen = ring.map((corner) => screenPoint(corner!, width, height, view));
@@ -604,10 +612,12 @@ export function drawConstruction(
   // Transparent: the cosmos canvas behind provides the black sky and the stars.
   context.clearRect(0, 0, width, height);
 
+  if (tint && tint.strength > .002) drawTint(context, tint, width, height, cx, cy, scale);
   const gridP = display.showGrid ? easeInOut(display.gridProgress ?? 1) : 0;
   if (gridP > 0.002 && lightGrid) {
     // Rays of light that ran side by side far away, revealed outwards like the square grid they are without a hole.
     context.save();
+    if (glued) clipToDomain(context, glued, cx, cy, scale);
     context.beginPath();
     context.arc(cx, cy, Math.hypot(width, height) * gridP, 0, Math.PI * 2);
     context.clip();
@@ -689,11 +699,7 @@ export function drawConstruction(
     context.stroke();
   } else if (gridP > 0.002) {
     context.save();
-    if (glued) {
-      context.beginPath();
-      context.rect(cx - glued.width / 2 * scale, cy - glued.height / 2 * scale, glued.width * scale, glued.height * scale);
-      context.clip();
-    }
+    if (glued) clipToDomain(context, glued, cx, cy, scale);
     // Lines appear in rings around the origin; the whole grid also fades with the progress.
     const reach = Math.hypot(width, height) * gridP;
     // The ring's edge is soft: lines fade in over a band instead of snapping on at a hard border.
@@ -923,6 +929,7 @@ export function drawConstruction(
   }
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
   for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  if (neck > 0) drawNeck(context, cx, cy, neck * scale);
   for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(context, hole, width, height, view);
   const layer = curveLayer();
   layer?.begin(width, height, dpr);
@@ -994,6 +1001,64 @@ export function drawConstruction(
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
   // The dissolve at the edge of the screen stays however slow the machine is, in both themes.
   fadeEdges(context, width, height);
+}
+
+function clipToDomain(context: CanvasRenderingContext2D, surface: GluedView, cx: number, cy: number, scale: number): void {
+  context.beginPath();
+  context.rect(cx - surface.width / 2 * scale, cy - surface.height / 2 * scale, surface.width * scale, surface.height * scale);
+  context.clip();
+}
+
+/** The small picture the curvature is painted in, and what it shows. */
+let tintPicture: { canvas: HTMLCanvasElement; of: ArrayLike<number>; manim: boolean } | null = null;
+/** The plane coloured by its curvature: a small picture, one pixel for each value, stretched smoothly over the view. */
+function drawTint(context: CanvasRenderingContext2D, { values, columns, rows, strength }: Tint, width: number, height: number, cx: number, cy: number, scale: number): void {
+  tintPicture ??= { canvas: document.createElement('canvas'), of: [], manim: false };
+  const { canvas } = tintPicture;
+  if (tintPicture.of !== values || tintPicture.manim !== isManim()) {
+    tintPicture.of = values;
+    tintPicture.manim = isManim();
+    canvas.width = columns;
+    canvas.height = rows;
+    const ink = canvas.getContext('2d')!, image = ink.createImageData(columns, rows);
+    const tones = [curvatureInk(-1), curvatureInk(1)];
+    for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
+      const k = values[row * columns + column], at = 4 * ((rows - 1 - row) * columns + column);
+      image.data.set(tones[k < 0 ? 0 : 1], at);
+      image.data[at + 3] = 105 * Math.abs(k) ** .7;
+    }
+    ink.putImageData(image, 0, 0);
+  }
+  context.save();
+  if (glued) clipToDomain(context, glued, cx, cy, scale);
+  context.globalAlpha = strength;
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(canvas, 0, 0, width, height);
+  context.restore();
+}
+
+/** The neck of a wormhole: the shortest circle round it, and the light it seems to give off. */
+function drawNeck(context: CanvasRenderingContext2D, cx: number, cy: number, radius: number): void {
+  if (radius < 1) return;
+  const light = isManim() ? '242,178,94' : '255,201,138', strength = Math.min(1, radius / 14);
+  const from = radius * .55, to = radius * 1.7, at = (radius - from) / (to - from);
+  const glow = context.createRadialGradient(cx, cy, from, cx, cy, to);
+  glow.addColorStop(0, `rgba(${light},0)`);
+  glow.addColorStop(at * .7, `rgba(${light},${.06 * strength})`);
+  glow.addColorStop(at, `rgba(${light},${.26 * strength})`);
+  glow.addColorStop(at + (1 - at) * .3, `rgba(${light},${.06 * strength})`);
+  glow.addColorStop(1, `rgba(${light},0)`);
+  context.fillStyle = glow;
+  context.beginPath();
+  context.arc(cx, cy, to, 0, Math.PI * 2);
+  context.arc(cx, cy, from, 0, Math.PI * 2, true);
+  context.fill();
+  context.beginPath();
+  context.arc(cx, cy, radius, 0, Math.PI * 2);
+  context.lineWidth = isManim() ? 2.4 : 1.6;
+  context.strokeStyle = `rgba(${light},${.85 * strength})`;
+  context.stroke();
 }
 
 /** A black hole: the dark inside of its ring, and the light it gathers round itself. The ring is drawn as a curve. */
@@ -1901,12 +1966,14 @@ function traceCurve(
     // Where the model shows only part of the curve, a NaN point stands between two runs: a stroke breaks
     // there and a fill is closed across it. NaN points whose y is 1 and 2 bracket a stretch along the rim of
     // the elliptic disk, which belongs to a region but is not one of its sides, and one whose y is 3 stands
-    // between the two rings of such a region, which a fill does not join.
+    // between the two rings of such a region, which a fill does not join. One whose y is not above 0 stands before a
+    // stretch that is -y strong: an endless line fades out where it is no longer followed.
     let broken = false, rim = false;
     for (let i = 1; i <= whole; i++) {
       if (!Number.isFinite(run[2 * i])) {
         const mark = run[2 * i + 1];
-        if (mark === 1 || mark === 2) rim = !filling && mark === 1;
+        if (mark <= 0) { if ('strength' in context) context.strength = -mark; broken = true; }
+        else if (mark === 1 || mark === 2) rim = !filling && mark === 1;
         else broken = mark === 3 || !filling;
         continue;
       }
@@ -1923,7 +1990,10 @@ function traceCurve(
     }
     if (animating && tips && (!closed || progress < .55)) tips.push(tip.x, tip.y);
     if (!animating && closed && (filling || !run.some(Number.isNaN))) context.closePath();
+    if ('strength' in context) context.strength = 1;
   } else if (object.kind.type === 'polygon') {
+    // On a curved surface it can have no sides: the shortest ways between its corners go round the surface.
+    if (hyperbolicShapes) return;
     const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
     if (corners.some((corner) => !corner)) return;
     const screen = corners.map((corner) => screenPoint(corner!, width, height, view));

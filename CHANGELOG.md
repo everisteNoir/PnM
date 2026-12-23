@@ -12,6 +12,13 @@ All notable changes to PnM are documented here.
   up to 8, and **Light fan** sends rays past them. With points, lines, circles, polygons, angles and measures, a grid of
   light, a bright photon ring and, in the Space theme, stars that are seen beside where they stand. Two examples are in the
   menu; see `docs/RIEMANNIAN.md`.
+- **Riemann: three curved surfaces**, beside the black holes: a **wormhole** (two planes joined by a neck), a **saddle** and
+  a **ring** (the torus of space, curved like a ball outside and like a saddle inside). Each grows out of the flat plane
+  with the figure on it, has a slider for its size, and can be coloured by its curvature. In 3D the surface is glass, with
+  the figure, its measures, angles and texts on it; points are placed and dragged there. **Twist** turns the wormhole into
+  a helicoid without changing any length on it. Two examples are in the menu.
+- A polygon on the torus, the Möbius strip or the Klein bottle whose sides go round the surface, and so enclose nothing, is no longer
+  drawn as if it lay on the plane.
 - **Minkowski spacetime has a 3D view**, like the other planes of the table: two flat sheets, on which each event is a
   pair of opposite points. Points, lines, light lines, polygons and hyperbolas are shown, and it is built on with the
   plane's own tools.
