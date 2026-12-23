@@ -99,7 +99,7 @@ Lines, circles, curves, points and their glows are drawn on a hidden WebGL 2 can
 
 | Plane | Hover | Pan | Circle preview | K / Time slider |
 |---|---|---|---|---|
-| Euclidean | 17.5 / 18.0 / 18.3 | 17.5 / 18.0 / 18.3 | 17.5 / 18.0 / 18.3 | 17.9 / 35.5 / 106.5 |
+| Euclidean | 16.7 / 16.7 / 16.8 | 16.7 / 16.7 / 16.8 | 16.6 / 16.7 / 16.9 | 16.8–33.1 / 33.4 / 66.6 |
 | Galilean | 17.5 / 17.9 / 18.2 | 17.5 / 18.0 / 18.3 | 17.5 / 17.8 / 18.3 | 17.7 / 18.1 / 18.3 |
 | de Sitter | 17.9 / 18.0 / 18.1 | 18.0 / 18.0 / 18.1 | 17.9 / 18.0 / 18.1 | 17.9 / 18.0 / 18.3 |
 | Co-Euclidean | 17.5 / 17.9 / 18.4 | 16.7 / 17.5 / 276.8 | 16.6 / 16.7 / 16.8 | 16.7 / 33.3 / 49.9 |
@@ -114,10 +114,18 @@ With the display's limit lifted, a frame of the Euclidean scene (mean):
 | 1,000 objects, WebGL 2 layer | 8.4 | 8.2 |
 | 1,000 objects in three styles, with dashes and polygons, WebGL 2 layer | 10.1 | 9.1 |
 | 1,000 objects, Manim theme, WebGL 2 layer | 7.2 | 7.4 |
-| 10,000 objects, WebGL 2 layer | 34.5 | 33.1 |
+| 10,000 objects, WebGL 2 layer | 43.7 | 40.5 |
+| 10,000 objects, with still names kept drawn | 18.1 | 24.2 |
 
-At 10,000 objects most of what is left is the 5,000 names, which are still drawn as text on Canvas 2D so that they look the same.
+At 10,000 objects most of a frame was the 5,000 names, drawn as text on Canvas 2D so that they look the same. While they stand still they are now drawn once, on a canvas of their own, and copied; an interaction test checks that the pixels are the same. A pan that is moving still writes them all.
 
 **The K and Time sliders** had three more costs, none of them visible: the closed Objects panel measured each of its rows at every step, the 3D scene was built only to count its items, and the canvas was drawn three times a frame. The list now waits while its panel is closed, the count is taken when the 3D view shows, and a step is drawn once.
+
+A profile of the K slider in the flat plane found four more:
+
+- `f64::hypot`, behind every length: WebAssembly has no instruction for it, and the software version took 0.4 s of the 1.45 s the engine worked. `Vec2::length` is now a plain square root, safe within the coordinate limit.
+- The guide "How these geometries are built" laid out all its formulas behind its closed panel whenever the plane changed (about 0.2 s, once). Its page is now set when it is opened.
+- The Sphere / Elliptic switch, drawn with an empty `<i>`, had the browser load the italic system font (0.13 s, once) for a line without text.
+- The status line glided in anew at every step, because the count in it ran.
 
 **Same picture:** a sample drawing with all dash patterns, an arrow, fills and an arc, drawn both ways, has the same light within 0.5 % in both themes, at 1× and 2×; the differences are in the smoothing of the edges. An interaction test compares the two, and checks that the picture comes back after the graphics card drops the layer.

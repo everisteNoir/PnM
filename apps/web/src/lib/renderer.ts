@@ -930,9 +930,7 @@ export function drawConstruction(
     }
   }
   lay();
-  if (dots.length) setNameInk(context);
-  for (const [dot, object, grow] of dots) drawPointName(context, dot, object, grow);
-  context.globalAlpha = 1;
+  drawNames(context, dots, width, height, dpr);
   drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
   drawMeasures(context, construction, width, height, view, lit);
   for (const object of construction.objects) {
@@ -1654,6 +1652,42 @@ function drawPointName(context: CanvasRenderingContext2D, dot: Dot, object: Geom
   context.globalAlpha = dot.alpha * grow;
   if (isManim()) drawTexName(context, name, dot.x + 12, dot.y - 12, 18);
   else context.fillText(name, dot.x + 10, dot.y - 10);
+}
+
+/** Names of points that stand still, kept drawn: with thousands of them on the screen they are most of a frame, and
+ *  while the pointer only passes over the drawing they are the same in every one. */
+const NAMES_KEPT = 200;
+let nameSheet: HTMLCanvasElement | null = null;
+let namesDrawn: { places: Float64Array; names: (string | number)[]; ink: string } | null = null;
+let sheetReady = false;
+if (typeof document !== 'undefined') document.fonts?.addEventListener('loadingdone', () => { namesDrawn = null; });
+
+function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject, number][], width: number, height: number, dpr: number): void {
+  const draw = (on: CanvasRenderingContext2D) => {
+    if (dots.length) setNameInk(on);
+    for (const [dot, object, grow] of dots) drawPointName(on, dot, object, grow);
+    on.globalAlpha = 1;
+  };
+  if (dots.length < NAMES_KEPT) { namesDrawn = null; draw(context); return; }
+  // The same names at the same places as in the frame before?
+  const ink = `${isManim()}|${width}|${height}|${dpr}`, last = namesDrawn;
+  let same = !!last && last.ink === ink && last.names.length === dots.length;
+  const places = new Float64Array(dots.length * 3), names: (string | number)[] = new Array(dots.length);
+  dots.forEach(([dot, object, grow], i) => {
+    places[3 * i] = dot.x; places[3 * i + 1] = dot.y; places[3 * i + 2] = dot.alpha * grow; names[i] = object.label ?? object.id;
+    if (same && (last!.places[3 * i] !== dot.x || last!.places[3 * i + 1] !== dot.y || last!.places[3 * i + 2] !== places[3 * i + 2] || last!.names[i] !== names[i])) same = false;
+  });
+  if (!same) { namesDrawn = { places, names, ink }; sheetReady = false; draw(context); return; }
+  if (!sheetReady) {
+    nameSheet ??= document.createElement('canvas');
+    nameSheet.width = context.canvas.width; nameSheet.height = context.canvas.height;
+    const on = nameSheet.getContext('2d');
+    if (!on) { draw(context); return; }
+    on.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw(on);
+    sheetReady = true;
+  }
+  context.drawImage(nameSheet!, 0, 0, width, height);
 }
 
 const GREEK = /[\u0370-\u03ff]+/g;

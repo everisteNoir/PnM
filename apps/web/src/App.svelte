@@ -302,6 +302,9 @@
   /** The landing page: shows on every visit (not while benchmarking) until the origin is clicked. */
   let landing = !(Number(new URLSearchParams(window.location.search).get('bench')) > 0);
   let entering = false;
+  /** What the status line says without the count it opens with: a number that runs while a slider moves changes in
+   *  place, where a new line gliding in at every step would never be read. */
+  $: statusKey = status.replace(/^\d+ lengths?/, 'lengths');
   let status = 'Loading geometry engine…';
   let filename = 'untitled.pnm.json';
   let engineError = '';
@@ -4512,7 +4515,7 @@
   <KnowledgeGuide {family} hidden={landing || family === 'euclidean'} />
 
   <div class="hint" aria-live="polite">
-    {#key status}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}
+    {#key statusKey}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}
     {#if tool === 'function'}
       <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
         <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>

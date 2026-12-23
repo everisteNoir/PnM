@@ -91,8 +91,10 @@ impl Vec2 {
         (self - other).length()
     }
 
+    /// Not `hypot`: WebAssembly has no instruction for it, and its software version, which guards against
+    /// overflow far beyond [`MAX_ABS_COORDINATE`], took a quarter of the engine's time on a large drawing.
     pub fn length(self) -> f64 {
-        self.x.hypot(self.y)
+        (self.x * self.x + self.y * self.y).sqrt()
     }
 
     pub fn is_finite(self) -> bool {

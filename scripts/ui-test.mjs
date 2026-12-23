@@ -1023,7 +1023,8 @@ const TESTS = [
     await page.key('Escape');
     await sleep(1200);
     // The canvas's light, read twice: just after the undo, while the circle fades, and once it is gone.
-    const light = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 16) s += d[i]; return s; })()`;
+    // A pixel counts as much as it covers: a faint grid line would otherwise count like a bright curve.
+    const light = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 16) s += d[i] * d[i + 3] / 255; return s; })()`;
     const [fading, gone] = await page.evaluate(`(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
       await new Promise((r) => setTimeout(r, 60));
@@ -1268,6 +1269,44 @@ const TESTS = [
     await page.until(`document.querySelector('.cosmos.faded')`, 'the sky to fade');
     await page.evaluate(`window.burn = false`);
     await page.until(`!document.querySelector('.cosmos.faded')`, 'the sky to come back');
+  }],
+  ['keeps the names of a still drawing drawn, with the same pixels', async (page) => {
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(scene(1000, null))})`);
+    await page.load('/');
+    await page.until(`(() => { const b = document.querySelector('button.origin'); return b && !b.disabled; })()`, 'the engine');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas');
+    // Counts the names written on any canvas in one frame, and keeps the picture of that frame.
+    await page.evaluate(`{
+      window.written = 0;
+      const real = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (...a) { window.written++; return real.apply(this, a); };
+      window.frameOf = async (x) => {
+        const canvas = document.querySelector('canvas[aria-label="Geometry construction canvas"]');
+        window.written = 0;
+        canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: 3 }));
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
+        // On black: the colour of a pixel that is all but clear means nothing.
+        const copy = document.createElement('canvas');
+        copy.width = canvas.width; copy.height = canvas.height;
+        const c = copy.getContext('2d');
+        c.fillStyle = '#000'; c.fillRect(0, 0, copy.width, copy.height); c.drawImage(canvas, 0, 0);
+        return { written: window.written, pixels: c.getImageData(0, 0, copy.width, copy.height).data };
+      };
+    }`);
+    await page.until(`(async () => { await frameOf(2); await frameOf(3); return (await frameOf(4)).written < 100; })()`, 'the names to be kept');
+    const { kept, fresh, far } = await page.evaluate(`(async () => {
+      const kept = await frameOf(5);
+      document.fonts.dispatchEvent(new Event('loadingdone'));
+      const fresh = await frameOf(6);
+      let far = 0;
+      for (let i = 0; i < kept.pixels.length; i++) far = Math.max(far, Math.abs(kept.pixels[i] - fresh.pixels[i]));
+      return { kept: kept.written, fresh: fresh.written, far };
+    })()`);
+    expect(kept < 100 && fresh > 200, `${kept} names written in a still frame, ${fresh} in a fresh one`);
+    // Laying the names down together rounds once more than laying them down one by one.
+    expect(far <= 3, `a kept name differs by ${far}`);
   }],
   ['draws the same with WebGL as with Canvas 2D, in both themes, and again after the graphics card drops the layer', async (page) => {
     const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });

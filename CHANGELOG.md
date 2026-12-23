@@ -4,15 +4,12 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
-### Added
-
-- **Ellipses and hyperbolas from two foci in the nine Cayley–Klein planes and Minkowski spacetime.** They are measured with the distance of the plane, so they change shape with K and Time as a circle does. Where the point is not measured alike from both foci there is no such curve, and the status line says why. Points can be put on them, on conics through five points, and lines and circles meet them.
-- The **conic through five points** is also offered in Minkowski spacetime.
-
 ### Performance
 
 - **Large drawings move smoothly:** lines, curves, points and their glows are now drawn by the graphics card (WebGL 2). With 1,000 objects, hovering, panning and placing a circle keep up with the display, where a frame of the flat plane took about 100 ms on an integrated GPU. The look, the glows and the animations of both themes are kept, and where WebGL 2 is missing the app draws as before.
-- **The K and Time sliders** are much smoother in a large drawing: the closed Objects panel and the unseen 3D view no longer work along at every step, and each step is drawn once instead of three times.
+- **The K and Time sliders** are much smoother in a large drawing: the closed Objects panel and the unseen 3D view no longer work along at every step, and each step is drawn once instead of three times. The status line keeps its place while a count in it runs, so it can be read.
+- **Ten thousand objects:** the names of points that stand still are kept drawn between frames, so hovering over such a drawing takes less than half the time.
+- **Bending the plane** no longer stops for a moment when the slider leaves or crosses K = 0. The closed guide laid out all its formulas then, and a font was loaded for a switch without text. The engine also computes lengths faster in the browser.
 
 ### Testing
 
@@ -53,6 +50,8 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Ellipses and hyperbolas from two foci in the nine Cayley–Klein planes and Minkowski spacetime.** They are measured with the distance of the plane, so they change shape with K and Time as a circle does. Where the point is not measured alike from both foci there is no such curve, and the status line says why. Points can be put on them, on conics through five points, and lines and circles meet them.
+- The **conic through five points** is also offered in Minkowski spacetime.
 - **Manim theme:** a picked, let go or hovered object turns yellow and a little thicker, and back, over a moment on Manim's smooth rate, instead of changing at once, and no light runs along it. In 3D the floor is a faint cream grid, and new and deleted objects come and go like Manim's Create and FadeOut. A **Manim scene** export preset writes SVG, PDF, PNG and TikZ on white paper, like every export, with each kind of object in darker shades of the theme's colours so they read on white.
 
 - **A measurement is picked by its number.** Clicking or right-clicking the number of a length, distance, area or other measurement on the canvas selects it, as the Objects tab does, and its style has a **Text size** (8–40 px) besides its colour. The size is saved with the document and kept in SVG, PDF and TikZ exports.
