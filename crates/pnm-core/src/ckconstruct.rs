@@ -10,10 +10,11 @@
 use crate::bend::LengthPlan;
 use crate::ck::{Kind, Ring, Separation, Signature};
 use crate::conic::{Conic, ConicKind};
+use crate::export_marks::{interval_text, number};
 use crate::geometry::{GeometryConfig, GeometryFamily, SignatureConfig};
 use crate::hyperbolic::MAX_TESSELLATION_SEGMENTS;
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
-use crate::space::{Item, Vec3};
+use crate::space::{Item, ItemKind, Vec3};
 use crate::{
     curve_of, Construction, Curve, GeometryError, GeometryObject, ObjectId, ObjectKind,
     StraightGeometry, Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
@@ -909,6 +910,12 @@ const QUADRIC_STEPS: usize = 12;
 const LINE_STEPS: usize = 180;
 /// The distance between two lines of the grid on the quadric, along it.
 const QUADRIC_GRID: f64 = 0.4;
+/// The radius of the arc of an angle on the quadric, how much further out its size is written, the steps the arc is
+/// drawn with, and how far a dimension line stands off what it measures.
+const ANGLE_ARC: f64 = 0.24;
+const ANGLE_WORDS: f64 = 1.7;
+const ANGLE_STEPS: u32 = 24;
+const DIMENSION_OFFSET: f64 = 0.18;
 
 /// The coefficients of `X², Y², W²` in the quadric of the plane, `k1 k2 X² + k1 Y² + W² = 1`, and which of the
 /// three is shown upright: the one whose sign is not that of the other two (the axis of a hyperboloid), or
@@ -951,6 +958,20 @@ fn lifted(plane: Signature, h: [f64; 3]) -> Option<Vec3> {
     let s = 1.0 / q.sqrt();
     let out = upright(plane, [h[1] * s, h[2] * s, h[0] * s]);
     in_reach(out)
+}
+
+/// The direction on the quadric, of length 1 there, in which a point of the chart sets out along `u`; and how fast it
+/// goes. `None` where the point is not on it.
+fn lifted_direction(plane: Signature, at: Vec2, u: Vec2) -> Option<(Vec3, f64)> {
+    let q = 1.0 + plane.k1 * (plane.k2 * at.x * at.x + at.y * at.y);
+    if q.is_nan() || q <= 0.0 {
+        return None;
+    }
+    let s = 1.0 / q.sqrt();
+    let turn = plane.k1 * (plane.k2 * at.x * u.x + at.y * u.y) * s * s * s;
+    let along = upright(plane, [u.x * s - at.x * turn, u.y * s - at.y * turn, -turn]);
+    let speed = along.length();
+    (speed > 0.0 && speed.is_finite()).then(|| (along.scale(1.0 / speed), speed))
 }
 
 /// A point of space, where the quadric has not dissolved yet.
@@ -1165,6 +1186,22 @@ fn lifted_run(plane: Signature, chart: &[[f64; 3]]) -> Vec<Vec<Vec3>> {
             std::array::from_fn(|k| chart[i][k] * (1.0 - s) + chart[i + 1][k] * s),
         )
     })
+}
+
+/// Words at a place on the quadric and at its opposite, of which the view shows the one nearer the eye.
+fn push_words(object: &GeometryObject, words: String, at: Option<Vec3>, out: &mut Vec<Item>) {
+    let Some(at) = at else { return };
+    for position in [at, at.scale(-1.0)] {
+        out.push(Item {
+            id: Some(object.id.0),
+            label: Some(words.clone()),
+            hidden: false,
+            color: object.style.as_ref().and_then(|s| s.color.clone()),
+            opacity: 1.0,
+            detail: 0,
+            kind: ItemKind::Label { position },
+        });
+    }
 }
 
 /// The two copies of a run on the quadric, one the opposite of the other.
@@ -1393,7 +1430,116 @@ impl Construction {
                 out.push(item);
             }
         }
+        self.quadric_angle_items(plane, unit, &mut out);
+        self.quadric_measure_items(plane, unit, &solved, &mut out);
+        for (id, at) in self.text_positions() {
+            let Some(object) = self.get(id).filter(|o| !o.hidden) else {
+                continue;
+            };
+            if let ObjectKind::Text { content, .. } = &object.kind {
+                let place = lifted(plane, [unit, at.x, at.y]);
+                push_words(object, content.clone(), place, &mut out);
+            }
+        }
         out
+    }
+
+    /// The arc of every angle about its vertex, the same size wherever it is on the quadric, and its size.
+    fn quadric_angle_items(&self, plane: Signature, unit: f64, out: &mut Vec<Item>) {
+        let angles = if self.is_minkowski() {
+            self.minkowski_angles()
+        } else {
+            self.ck_angles()
+        };
+        for (id, vertex, first, sweep, size) in angles {
+            let Some(object) = self.get(id).filter(|o| !o.hidden) else {
+                continue;
+            };
+            let vertex = vertex * (1.0 / unit);
+            let Some(middle) = lifted(plane, [1.0, vertex.x, vertex.y]) else {
+                continue;
+            };
+            let at = |part: f64, radius: f64| {
+                let (sin, cos) = (first + sweep * part).sin_cos();
+                let (along, _) = lifted_direction(plane, vertex, Vec2::new(cos, sin))?;
+                Some(middle.add(along.scale(radius)))
+            };
+            let arc: Vec<Vec3> = (0..=ANGLE_STEPS)
+                .filter_map(|i| at(f64::from(i) / f64::from(ANGLE_STEPS), ANGLE_ARC))
+                .collect();
+            let mut line = Item::polyline(None, both_ways(vec![arc]));
+            line.id = Some(id.0);
+            line.color = object.style.as_ref().and_then(|s| s.color.clone());
+            line.opacity = 0.85;
+            out.push(line);
+            let words = if self.is_minkowski() || self.ck_spacetime() {
+                format!("φ = {}", number(size))
+            } else {
+                format!("{:.1}°", size.to_degrees())
+            };
+            push_words(object, words, at(0.5, ANGLE_ARC * ANGLE_WORDS), out);
+        }
+    }
+
+    /// Every measurement's number where the chart writes it, with its dimension line standing off as far everywhere on
+    /// the quadric. The figure in `solved` is in the unit shown.
+    fn quadric_measure_items(
+        &self,
+        plane: Signature,
+        unit: f64,
+        solved: &Solution,
+        out: &mut Vec<Item>,
+    ) {
+        let spacetime = self.is_minkowski() || self.ck_spacetime();
+        for m in self.measurements(1.0) {
+            let Some(object) = self.get(m.id).filter(|o| !o.hidden) else {
+                continue;
+            };
+            let ObjectKind::Measure { quantity, targets } = &object.kind else {
+                continue;
+            };
+            let ends = match self.get(targets[0]).map(|o| &o.kind) {
+                Some(ObjectKind::Segment { start, end }) => Some((*start, *end)),
+                _ => targets.get(1).map(|b| (targets[0], *b)),
+            }
+            .filter(|_| m.dimension.is_some())
+            .and_then(|(a, b)| solved.points.get(&a).zip(solved.points.get(&b)));
+            let anchor = m.anchor * (1.0 / unit);
+            let mut place = lifted(plane, [1.0, anchor.x, anchor.y]);
+            if let Some((a, b)) = ends {
+                // It is on the side the chart has it.
+                let side = self
+                    .flat_dimension(*a, *b, 1.0)
+                    .map_or(Vec2::ZERO, |d| d.middle - (*a + *b) * 0.5);
+                let off = |t: f64, by: f64| {
+                    let at = *a + (*b - *a) * t;
+                    let up = lifted(plane, [1.0, at.x, at.y])?;
+                    let (along, _) = lifted_direction(plane, at, *b - *a)?;
+                    let (toward, _) = lifted_direction(plane, at, side)?;
+                    let across = toward.sub(along.scale(toward.dot(along))).normalized()?;
+                    Some(up.add(across.scale(DIMENSION_OFFSET * by)))
+                };
+                let mut runs = traced(0.0, 1.0, QUADRIC_STEPS, &|t| off(t, 1.0));
+                for end in [0.0, 1.0] {
+                    runs.extend(off(end, 0.0).zip(off(end, 1.15)).map(|(p, q)| vec![p, q]));
+                }
+                let mut line = Item::polyline(None, both_ways(runs));
+                line.id = Some(m.id.0);
+                line.color = object.style.as_ref().and_then(|s| s.color.clone());
+                line.opacity = 0.7;
+                out.push(line);
+                place = off(0.5, 1.0).or(place);
+            }
+            let words = match m.value {
+                Some(value) if spacetime && *quantity != Quantity::Area => interval_text(value),
+                value => format!(
+                    "{} = {}",
+                    quantity.symbol(),
+                    value.map_or("undefined".into(), number)
+                ),
+            };
+            push_words(object, words, place, out);
+        }
     }
 
     /// The chart point under the ray from `origin` along `direction` on the quadric shown, the nearest place
@@ -1631,6 +1777,98 @@ mod tests {
             let from = Vec3::new(p.x, p.y, 5.0 * p.z);
             let found = c.ck_under(from, p.sub(from), unit).unwrap();
             assert!(found.distance(Vec2::new(3.0, 10.0)) < 1e-9, "{found:?}");
+        }
+    }
+
+    #[test]
+    fn the_quadric_says_what_the_chart_says_in_all_nine_planes() {
+        for k1 in [-1.0, 0.0, 1.0] {
+            for k2 in [-1.0, 0.0, 1.0] {
+                let mut c = if (k1, k2) == (0.0, -1.0) {
+                    Construction::new_minkowski()
+                } else {
+                    Construction::new_cayley_klein(k1, k2).unwrap()
+                };
+                let a = point(&mut c, 0.1, 0.05);
+                let b = point(&mut c, 0.5, 0.15);
+                let d = point(&mut c, 0.6, -0.05);
+                c.add_angle(b, a, d).unwrap();
+                c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+                let triangle = c.add_polygon(&[a, b, d]).unwrap();
+                c.add_measure(Quantity::Area, vec![triangle]).unwrap();
+                c.add_text("two\nlines", Vec2::new(0.3, 0.3), None).unwrap();
+                let items = c.ck_surface_items(c.ck_surface_unit());
+                let words: Vec<(&str, Vec3)> = items
+                    .iter()
+                    .filter_map(|i| match i.kind {
+                        ItemKind::Label { position } => Some((i.label.as_deref()?, position)),
+                        _ => None,
+                    })
+                    .collect();
+                // Each at two opposite places of the quadric.
+                assert_eq!(words.len(), 8, "k1 = {k1}, k2 = {k2}: {words:?}");
+                for pair in words.chunks(2) {
+                    assert_eq!(pair[0].0, pair[1].0);
+                    assert!(pair[0].1.add(pair[1].1).length() < 1e-12);
+                }
+                let svg = c.to_svg().unwrap();
+                for (text, _) in words.iter().filter(|w| !w.0.contains('\n')) {
+                    let number = text.rsplit(' ').next().unwrap();
+                    assert!(number != "undefined" && svg.contains(number), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dimension_line_stands_off_as_far_next_to_the_absolute() {
+        let mut c = Construction::new_cayley_klein(1.0, -1.0).unwrap();
+        let a = point(&mut c, 0.0, 0.0);
+        let b = point(&mut c, 0.96, 0.0);
+        let m = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        let line = c
+            .ck_surface_items(1.0)
+            .into_iter()
+            .find_map(|i| match i.kind {
+                ItemKind::Polyline { runs } if i.id == Some(m.0) => Some(runs),
+                _ => None,
+            })
+            .unwrap();
+        let ends = [0.0, 0.96].map(|x| {
+            let up = lifted(c.signature().unwrap(), [1.0, x, 0.0]).unwrap();
+            (up, up.scale(-1.0))
+        });
+        for p in [line[0][0], *line[0].last().unwrap()] {
+            let off = ends
+                .iter()
+                .flat_map(|(p, q)| [*p, *q])
+                .map(|q| p.sub(q).length())
+                .fold(f64::INFINITY, f64::min);
+            assert!((off - DIMENSION_OFFSET).abs() < 1e-9, "{off}");
+        }
+        assert!(line.iter().flatten().all(|p| p.length() < 6.0));
+    }
+
+    #[test]
+    fn an_angle_has_the_same_arc_wherever_it_is_on_the_quadric() {
+        let plane = Signature::new(1.0, -1.0).unwrap();
+        for at in [Vec2::ZERO, Vec2::new(0.6, 0.2), Vec2::new(-0.3, 2.0)] {
+            for turn in [0.0f64, 0.4, 1.3, 2.9] {
+                let u = Vec2::new(turn.cos(), turn.sin());
+                let (along, speed) = lifted_direction(plane, at, u).unwrap();
+                assert!((along.length() - 1.0).abs() < 1e-12);
+                // It is the way the lifted point goes.
+                let step = 1e-6;
+                let from = lifted(plane, [1.0, at.x, at.y]).unwrap();
+                let to = lifted(plane, [1.0, at.x + step * u.x, at.y + step * u.y]).unwrap();
+                assert!(
+                    to.sub(from)
+                        .scale(1.0 / step)
+                        .sub(along.scale(speed))
+                        .length()
+                        < 1e-4
+                );
+            }
         }
     }
 

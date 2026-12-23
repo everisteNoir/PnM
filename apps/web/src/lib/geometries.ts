@@ -49,7 +49,9 @@ export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' 
 export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
 
 /** What the menu lists besides the plane: the rest of the plane's forms are reached from the plane itself. */
-export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => !isPlane(g.id));
+export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => !isPlane(g.id) && g.id !== 'hilbert');
+/** What it lists under More, after the normed planes. */
+export const MORE: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'hilbert');
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
 export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'torus' | 'mobius' | 'klein_bottle';
 /** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */

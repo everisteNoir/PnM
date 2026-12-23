@@ -318,6 +318,14 @@ export class Viewer3D {
     const far = this.veil ? Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) : p.z;
     return far <= h.from ? 1 : far >= h.to ? 0 : smooth((h.to - far) / (h.to - h.from));
   }
+  /** Words on a quadric stand at both of the opposite places that are one point: the ones nearer the eye show, and give
+   *  way to the others as the view turns. */
+  private nearer(p: Vec3): number {
+    const c = this.pc, len = Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+    if (!this.veil || len === 0) return 1;
+    const toward = -((-p.x * c.sy + p.y * c.cy) * c.cp - p.z * c.sp) / len;
+    return smooth(Math.max(0, Math.min(1, .5 + toward / .24)));
+  }
   /** The grid of such a surface, by how strongly it shows: for each level the lines as x, y, z triples, NaN between
    *  two. Kept from frame to frame, and each level is one stroke. */
   private net: { dim: number; points: Float32Array }[] = [];
@@ -629,7 +637,7 @@ export class Viewer3D {
       const color = ink(d.color);
       if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${color}" stroke-opacity=".5"/>`);
       else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity) * (d.dim ?? 1)}"/>`);
-      else if (d.textOnly) body.push(`<text x="${d.pts[0].x.toFixed(1)}" y="${d.pts[0].y.toFixed(1)}" font-size="12" text-anchor="middle" fill="${color}">${(d.label ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
+      else if (d.textOnly) (d.label ?? '').split('\n').forEach((line, row, all) => body.push(`<text x="${d.pts[0].x.toFixed(1)}" y="${(d.pts[0].y + (row - (all.length - 1) / 2) * 15).toFixed(1)}" font-size="12" text-anchor="middle" fill="${color}" fill-opacity="${(d.dim ?? 1).toFixed(2)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`));
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
     }, false);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
@@ -989,7 +997,7 @@ export class Viewer3D {
       if (animated && item.id !== undefined && this.born.has(item.id)) t = rate(Math.min(1, (now - this.born.get(item.id)!) / bornMs()));
       const k = item.kind;
       if (k.type === 'point' || k.type === 'label') {
-        const p = this.project(k.data.position), dim = this.seen(k.data.position);
+        const p = this.project(k.data.position), dim = this.seen(k.data.position) * (k.type === 'label' ? this.nearer(k.data.position) : 1);
         if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
       } else if (k.type === 'cone') {
         list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
@@ -1544,11 +1552,11 @@ export class Viewer3D {
       } else {
         const p = d.pts[0];
         if (d.textOnly) {
-          // A measurement: only its number, standing where the engine put it.
+          // A measurement or a text: only its words, standing where the engine put them.
           ctx.globalAlpha = shown;
           ctx.fillStyle = `rgba(${rgb},${.95 * Math.min(1, d.opacity)})`;
           ctx.textAlign = 'center';
-          ctx.fillText(d.label ?? '', p.x, p.y);
+          (d.label ?? '').split('\n').forEach((line, row, all) => ctx.fillText(line, p.x, p.y + (row - (all.length - 1) / 2) * 17));
           ctx.textAlign = 'start';
           return;
         }

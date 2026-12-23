@@ -9,9 +9,14 @@ All notable changes to PnM are documented here.
 - **Minkowski spacetime has a 3D view**, like the other planes of the table: two flat sheets, on which each event is a
   pair of opposite points. Points, lines, light lines, polygons and hyperbolas are shown, and it is built on with the
   plane's own tools.
+- **Measurements, angles and texts in the 3D view of the Cayley–Klein planes**, spacetime included. A dimension line and the
+  arc of an angle are the same size wherever they are on the surface. Each point is two opposite points there, so the words
+  are written at the one nearer the eye, and move to the other as the view turns.
 
 ### Changed
 
+- The cells of the Geometry table have their picture and name in the middle, and the whole table shows without scrolling in
+  a window 700 px high. The normed planes and Hilbert geometry are in a list of their own, under **More**.
 - **The 3D view of the Cayley–Klein planes goes on without end.** The surface used to stop at a hard edge; now it, its
   grid and the lines on it run far out and dissolve. The lines of the grid are evenly spaced along the surface, and the
   Co-Minkowski plane has a grid of its straight lines and profiles.
