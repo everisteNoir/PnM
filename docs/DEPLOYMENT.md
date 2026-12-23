@@ -30,7 +30,7 @@ After the one-time Pages setting is enabled, every push to `main` automatically:
 
 The deployed attribution index is available at `https://everistenoir.github.io/PnM/third-party/THIRD_PARTY_LICENSES.html`. The report index links to the complete Rust/npm reports when those have been generated; see [LICENSING.md](LICENSING.md) before making a release.
 
-Pull requests continue to run the normal CI checks, but they do not publish the production site. Merge the pull request into `main` to deploy it.
+Pull requests continue to run the normal CI checks, but they do not publish the production site. Merge the pull request into `main` to deploy it: the deployment starts when the CI run on `main` has passed, and publishes the commit it passed on. If CI fails on `main`, the site stays as it was; re-running CI until it passes deploys it.
 
 ### Documentation site
 
@@ -58,8 +58,8 @@ Then open `http://localhost:4180/docs/`. The page loads docsify 5.1.0 from `cdn.
 
 - **Pages shows 404:** confirm **Settings → Pages → Source** is set to **GitHub Actions**, then inspect the latest workflow run.
 - **The site loads but the geometry engine does not:** check that `apps/web/dist/wasm/pnm_core.js` and the corresponding `.wasm` file exist in the uploaded artifact; inspect the browser console for the failing URL.
-- **Changes do not appear:** check that the deployment run for the latest `main` commit succeeded; perform a hard refresh after deployment.
-- **A pull request did not update the live site:** that is intentional. Only pushes to `main` and manual workflow runs deploy production.
+- **Changes do not appear:** check that CI passed on the latest `main` commit and that the deployment run after it succeeded; perform a hard refresh after deployment.
+- **A pull request did not update the live site:** that is intentional. Only pushes to `main` that pass CI, and manual workflow runs, deploy production.
 
 GitHub Pages publishes a public website. Do not put secrets, private construction files, or credentials in the deployed site bundle.
 

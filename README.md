@@ -25,7 +25,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 ## What is in it today
 
 - Independent Rust `pnm-core` geometry engine, `pnm-import` file adapters and `pnm-wasm` browser bridge.
-- Svelte 5 + TypeScript + Vite web application drawn on Canvas 2D, over a calm starry background.
+- Svelte 5 + TypeScript + Vite web application drawn on Canvas 2D and WebGL 2, over a calm starry background.
 - **2D constructions:** points, lines, segments, rays, vectors, circles (centre and point, three points, compass, radius), arcs, sectors, semicircles, polygons, midpoints, intersections, perpendicular and parallel lines, bisectors, tangents, angles, reflections, rotations, translations, dilations and inversion in a circle, triangle centres, pole and polar, plus measurements (distance, length, perimeter, area, radius, slope).
 - **One plane of any curvature, and more**: the geometry button opens the panel at the bottom, which chooses the plane (or **Projective** and **Hilbert / Funk** geometry, under *Other geometries*, and the **normed planes** ℓp, hexagonal or drawn, under *Normed planes*; see `docs/NORMED.md`). In the plane a slider sets K from −1 to +1 and the figure follows: **hyperbolic** below zero (Poincaré disk, Klein disk or upper half-plane, with limiting parallels, horocycles, hypercycles, the angle of parallelism, conics, constraints, triangle centres, segments of given length, text, and in 3D on the hemisphere, the hyperboloid or the pseudosphere), Euclidean at zero, **spherical** above it (drawn on the plane stereographically or gnomonically, and on a globe in 3D) or, by a switch, **elliptic** (the sphere with opposite points counted as one: a disk with its rim glued to itself or the gnomonic view, and a hemisphere in 3D). A **Geometry** table chooses one of the nine **Cayley–Klein** planes, and a **Time** slider moves between them: angles that are turns, Galilean shears or Lorentz boosts, so the plane can also be **Galilean**, **Minkowski** spacetime (with intervals, rapidities, boosts and light lines), **de Sitter**, **anti-de Sitter** or one of the two Newton–Hooke spacetimes. At K = 0 a list chooses the **shape** (the plane, or the flat **torus**, **Möbius strip** and **Klein bottle**; the torus and the strip also in 3D). **Projective** geometry (the real projective plane as an affine chart, a disk, or a half sphere in 3D, with harmonic conjugates, projectivities, perspectivities and involutions) stands apart, having no metric. They share the same tools, animations and effects wherever a tool has a meaning there; the dock only offers what the geometry supports. A book button at the bottom right opens a *Geometry guide* on what each model is built from.
 - **Conics:** ellipse, hyperbola (both branches), parabola, conic through five points or from its equation, tangent at a point, conic–conic and conic–circle intersections.
@@ -53,13 +53,13 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 ## Deliberately not included yet
 
 - Outside the Euclidean plane: `.ggb` export and function graphs. Spacetime and glued-surface documents have no constraints, loci, arcs or 3D objects; glued surfaces have no slope or tangent lines. The Taxicab, Chebyshev and Galilean metrics are only listed, not built.
-- Elliptic documents have no rays, arcs, sectors, tangents, translations, loci or 3D objects beyond the half sphere. Spherical documents have no 3D objects beyond the globe, and the spherical and elliptic planes have conics only as ellipse, hyperbola and parabola by foci (no conic through five points). Projective documents have no constraints and no conic sections other than the conic through five points. Hyperbolic conics cannot yet be intersected or carry points, and hyperbolic 3D has points, midpoints, segments, lines, rays, planes, polygons and spheres only. Tools that have no meaning in a geometry are not offered in its dock.
+- Elliptic documents have no rays, semicircles, translations or 3D objects beyond the half sphere. Spherical documents have no 3D objects beyond the globe. Projective documents have no constraints and no conic sections other than those through five points or touching five lines. Arcs of a Cayley–Klein plane carry no points, and in 3D a hyperbolic document shows its plane on a surface only. Tools that have no meaning in a geometry are not offered in its dock.
 - Cloud accounts, synchronization, collaboration, sharing links, or server-side storage.
 - Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer skips tangents at a point, compass circles, conic equations and translations.
 - Lists, statistics, spreadsheet, CAS and scripting from GeoGebra files.
 - Layer visibility toggles (layers here only set the drawing order, as in GeoGebra).
 - Attaching a 3D point to a plane as a lasting constraint (snapping only lands it there).
-- WebGL 2 / WebGPU rendering and video export.
+- WebGPU rendering and video export.
 - A universal 60 FPS guarantee (measured results are in `docs/PERFORMANCE.md`).
 
 See [PLAN.md](PLAN.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
@@ -73,7 +73,7 @@ See [PLAN.md](PLAN.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/COMPATIBILITY.
 | Web UI | Svelte 5 |
 | UI language | TypeScript |
 | Build tool | Vite |
-| 2D renderer | Canvas 2D |
+| 2D renderer | Canvas 2D, with a WebGL 2 layer for lines, curves and points |
 | Desktop shell | Tauri 2 (optional target) |
 | Native project | Versioned JSON (`.pnm.json`) |
 | Vector export | SVG, generated in Rust |
@@ -119,7 +119,7 @@ The static production bundle is written to `apps/web/dist`.
 
 ### Deploy automatically
 
-Enable **Settings → Pages → Build and deployment → Source → GitHub Actions** once. After that, every push to `main` builds the Rust/WebAssembly engine and Svelte frontend, then publishes the web app. See [DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Enable **Settings → Pages → Build and deployment → Source → GitHub Actions** once. After that, every push to `main` that passes CI builds the Rust/WebAssembly engine and Svelte frontend, then publishes the web app. See [DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### Optional desktop app
 

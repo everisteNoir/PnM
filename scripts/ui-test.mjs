@@ -59,6 +59,8 @@ async function launch() {
     '--no-first-run', '--no-default-browser-check', '--window-size=1280,860',
     // The browser's own extensions write errors into the page, which the tests would take for the app's.
     '--disable-extensions', '--disable-component-extensions-with-background-pages', '--disable-sync',
+    // A runner without a graphics card still has WebGL then, for the test that asks for it.
+    '--enable-unsafe-swiftshader',
     // A tab the browser takes to be out of sight gets no animation frames, and the app lives on them.
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank',
@@ -265,10 +267,11 @@ async function start(page) {
   await sleep(600);
 }
 
-/** Records how long each frame of the app takes while `act` runs: one pixel is read back every frame, so the
- * canvas's rasterisation is counted too. Gives the median, 90th percentile and worst frame in milliseconds. */
+/** Records how long each frame of the app takes while `act` runs, from one animation frame to the next. The canvas is not read
+ * back in between: that slows the browser's drawing in a way the app never does. Gives the median, 90th percentile
+ * and worst frame in milliseconds. */
 async function frames(page, act) {
-  await page.evaluate(`(() => { window.__dts = []; let last = 0, on = true; const g = document.querySelector('canvas[aria-label="Geometry construction canvas"]').getContext('2d'); const f = (t) => { g.getImageData(0, 0, 1, 1); if (last) window.__dts.push(t - last); last = t; if (on) requestAnimationFrame(f); }; window.__stop = () => { on = false; }; requestAnimationFrame(f); })()`);
+  await page.evaluate(`(() => { window.__dts = []; let last = 0, on = true; const f = (t) => { if (last) window.__dts.push(t - last); last = t; if (on) requestAnimationFrame(f); }; window.__stop = () => { on = false; }; requestAnimationFrame(f); })()`);
   await act();
   return page.evaluate(`(() => { window.__stop(); const d = window.__dts.slice(3).sort((a, b) => a - b); return { p50: d[d.length >> 1], p90: d[Math.floor(d.length * .9)], worst: d[d.length - 1] }; })()`);
 }
@@ -613,6 +616,86 @@ const TESTS = [
     await page.click(670, 400);
     await page.untilDraft((list) => kinds(list).endsWith(',tangent,tangent'), 'two tangents');
   }],
+  ['puts a point on an arc of the sphere, meets the arc, and opens the drawing again', async (page) => {
+    await start(page);
+    await page.press('.bend-marks button', 'positive');
+    await bent(page);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'spherical'`, 'the sphere');
+    await sleep(800);
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Arc (centre');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    for (const at of [[640, 400], [700, 400], [640, 340]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,arc', 'an arc');
+    await page.key('Escape');
+    await page.key('p');
+    await page.click(682, 358);
+    await page.untilDraft((list) => kinds(list).endsWith(',arc,point_on'), 'a point on the arc');
+    await page.key('Escape');
+    // A line from the centre crosses the arc once.
+    await page.key('l');
+    await page.click(640, 400);
+    await page.click(720, 370);
+    await page.untilDraft((list) => kinds(list).endsWith(',point,line'), 'a line');
+    await page.key('Escape');
+    await page.key('x');
+    await page.click(661, 392);
+    await page.click(656, 342);
+    await page.untilDraft((list) => kinds(list).endsWith(',line,intersection'), 'the point where they meet');
+    const before = kinds(await page.objects());
+    await page.load('/');
+    await page.until(`document.querySelector('button.origin')?.getAttribute('aria-label') === 'Continue your canvas'`, 'the drawing to open again');
+    expect(kinds(await page.objects()) === before, 'the drawing did not come back whole');
+  }],
+  ['draws the line at infinity of the projective chart, and a parabola that touches it', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Projective');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'projective'`, 'the projective plane');
+    if (await page.evaluate(`!!document.querySelector('button[aria-label^="Disk view"]')`)) await page.press('button[aria-label^="Disk view"]');
+    await page.until(`document.querySelector('button[aria-label^="Chart view"]')`, 'the chart');
+    await page.key('Escape');
+    await sleep(800);
+    const palette = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    // Four lines, no three through one point and no two parallel.
+    await page.key('l');
+    const lines = [[[440, 430], [840, 450]], [[500, 300], [600, 520]], [[780, 300], [690, 520]], [[560, 260], [860, 380]]];
+    for (const line of lines) for (const at of line) await page.click(...at);
+    await page.untilDraft((list) => list.filter((o) => o.kind.type === 'line').length === 4, 'four lines');
+    await page.key('Escape');
+    const middle = ([[ax, ay], [bx, by]]) => [ax + (bx - ax) * .3, ay + (by - ay) * .3];
+    await palette('Point at infinity');
+    await page.click(...middle(lines[0]));
+    await page.click(...middle(lines[1]));
+    await page.untilDraft((list) => kinds(list).endsWith('point_at_infinity,point_at_infinity'), 'two points at infinity');
+    await page.key('Escape');
+    // Their join is the line at infinity. Each is drawn on the rim of the view, on the right-hand one of its two sides.
+    const size = await page.evaluate(`(() => { const r = document.querySelector('canvas[aria-label="Geometry construction canvas"]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+    const inset = Math.min(110, Math.min(size.w, size.h) * .3);
+    const rim = (dx, dy) => {
+      const reach = Math.min((size.w / 2 - inset) / Math.abs(dx), (size.h / 2 - inset) / Math.abs(dy));
+      return [size.x + size.w / 2 + dx * reach, size.y + size.h / 2 + dy * reach];
+    };
+    await page.key('l');
+    await page.click(...rim(400, 20));
+    await page.click(...rim(100, 220));
+    await page.untilDraft((list) => list.filter((o) => o.kind.type === 'line').length === 5, 'the line at infinity');
+    expect(kinds(await page.objects()).endsWith('point_at_infinity,line'), 'the ends of the line at infinity were not picked');
+    await page.key('Escape');
+    await palette('Conic touching');
+    for (const line of lines) await page.click(...middle(line));
+    // The rim of the view, away from every line and point.
+    await page.click(size.x + inset, size.y + size.h * .62);
+    await page.untilDraft((list) => kinds(list).endsWith(',conic_tangents'), 'the parabola');
+  }],
   ['draws a conic through five points in the elliptic plane and crosses it with a segment', async (page) => {
     await start(page);
     await page.press('.bend-marks button', 'positive');
@@ -657,10 +740,10 @@ const TESTS = [
     await page.press('button[aria-label="Menu"]');
     const items = await page.evaluate(`[...document.querySelectorAll('.menu button')].map((b) => b.textContent.trim())`);
     expect(!items.some((text) => /light theme/i.test(text)), 'the light theme is still offered');
-    expect(items.some((text) => text.startsWith('Space theme')) && items.some((text) => text.startsWith('Manim theme')), `no theme choice: ${items}`);
+    expect(items.some((text) => text === 'Space') && items.some((text) => text === 'Manim'), `no theme choice: ${items}`);
     await page.evaluate(`[...document.querySelectorAll('button[role="menuitemradio"]')].find((b) => b.textContent.includes('Manim'))?.scrollIntoView({ block: 'center' })`);
     await sleep(300);
-    await page.press('button[role="menuitemradio"]', 'Manim theme');
+    await page.press('button[role="menuitemradio"]', 'Manim');
     await page.until(`document.documentElement.dataset.theme === 'manim'`, 'the Manim theme');
     await page.key('Escape');
     await sleep(900);
@@ -674,10 +757,12 @@ const TESTS = [
     await sleep(700);
     const [r2, g2, b2] = await page.evaluate(ink);
     expect(r2 > b2 + 60, `a picked line in Manim is not yellow: ${[r2, g2, b2]}`);
+    // The colour is read on every frame of the turn back (about half a second), so a slow machine cannot miss it.
+    const watch = page.evaluate(`new Promise((done) => { const seen = []; const t0 = performance.now(); const step = () => { seen.push(${ink}[0]); if (performance.now() - t0 < 900) requestAnimationFrame(step); else done(seen); }; requestAnimationFrame(step); })`);
     await page.click(220, 640);
-    await sleep(50); // early in the turn back, which takes about half a second
-    const [r3, , b3] = await page.evaluate(ink);
-    expect(r3 > 75 && r3 < r2 - 40, `a line let go did not turn back gradually: ${[r3, b3]}`);
+    const reds = await watch;
+    const settled = reds[reds.length - 1];
+    expect(reds.some((r) => r > settled + 20 && r < r2 - 20), `a line let go did not turn back gradually: ${reds.join(',')}`);
     await sleep(900);
     const [r4, g4, b4] = await page.evaluate(ink);
     expect(g4 > r4 + 60 && b4 > r4 + 60, `a line let go did not turn back to BLUE: ${[r4, g4, b4]}`);
@@ -686,7 +771,7 @@ const TESTS = [
     await page.press('button[aria-label="Menu"]');
     await page.evaluate(`[...document.querySelectorAll('button[role="menuitemradio"]')].find((b) => b.textContent.includes('Space'))?.scrollIntoView({ block: 'center' })`);
     await sleep(300);
-    await page.press('button[role="menuitemradio"]', 'Space theme');
+    await page.press('button[role="menuitemradio"]', 'Space');
     await page.until(`!document.documentElement.dataset.theme`, 'the Space theme');
     await page.key('Escape');
     await sleep(1800);
@@ -694,7 +779,7 @@ const TESTS = [
     await page.press('button[aria-label="Menu"]');
     await page.evaluate(`[...document.querySelectorAll('button[role="menuitemradio"]')].find((b) => b.textContent.includes('Manim'))?.scrollIntoView({ block: 'center' })`);
     await sleep(300);
-    await page.press('button[role="menuitemradio"]', 'Manim theme');
+    await page.press('button[role="menuitemradio"]', 'Manim');
     await page.until(`document.documentElement.dataset.theme === 'manim'`, 'the Manim theme again');
     await page.key('Escape');
     // It survives a reload, and the old light theme comes back as Space.
@@ -931,6 +1016,76 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 1`, 'undo to bring Time back');
   }],
+  ['draws an ellipse of de Sitter space from its foci, and says where there is none', async (page) => {
+    await start(page);
+    await page.key('Escape');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="de Sitter"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === -1`, 'de Sitter space');
+    await bent(page);
+    await page.key('Escape');
+    const choose = async () => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type('Ellipse (2');
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    // One focus above the other, and the point beside them: time-like from neither.
+    await choose();
+    for (const [x, y] of [[640, 420], [650, 370], [730, 395]]) await page.click(x, y);
+    await page.untilDraft((list) => kinds(list).endsWith('ellipse'), 'the ellipse');
+    // Beside one focus and above the other: no sum to keep, and no points left behind.
+    const before = kinds(await page.objects());
+    await choose();
+    for (const [x, y] of [[560, 460], [700, 330], [560, 330]]) await page.click(x, y);
+    await page.until(`document.body.textContent.includes('No ellipse there')`, 'the reason');
+    await sleep(300);
+    expect(kinds(await page.objects()) === before, 'points of the failed ellipse stayed');
+  }],
+  ['draws a sector of de Sitter space where a boost reaches, and a hyperbolic conic through five points', async (page) => {
+    await start(page);
+    await page.key('Escape');
+    const palette = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="de Sitter"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === -1`, 'de Sitter space');
+    await bent(page);
+    await page.key('Escape');
+    // Both ends above the centre: a sector. Then one above it and one beside it: no boost goes there.
+    await palette('Sector (centre');
+    for (const at of [[640, 420], [625, 370], [660, 365]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,sector', 'the sector');
+    await palette('Arc (centre');
+    for (const at of [[640, 420], [625, 370], [700, 425]]) await page.click(...at);
+    await page.until(`document.body.textContent.includes('no turn about the centre')`, 'the reason');
+    expect(!kinds(await page.objects()).includes('arc'), 'an arc was made where there is none');
+    // The hyperbolic plane: a conic through five points, and a segment that crosses it twice.
+    await start(page);
+    await page.press('.bend-marks button', 'hyperbolic');
+    await bent(page);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'hyperbolic'`, 'the hyperbolic plane');
+    await sleep(800);
+    await palette('Conic through 5');
+    for (const at of [[720, 400], [650, 340], [560, 390], [600, 460], [690, 450]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,point,point,conic_five', 'the conic');
+    await page.key('Escape');
+    await page.key('s');
+    await page.click(500, 420);
+    await page.click(790, 420);
+    await page.untilDraft((list) => kinds(list).endsWith(',segment'), 'a segment across it');
+    await page.key('Escape');
+    await page.key('x');
+    await page.click(530, 420);
+    await page.click(702, 435);
+    await page.untilDraft((list) => kinds(list).endsWith(',segment,intersection,intersection'), 'the two points where they meet');
+  }],
   ['keeps the length of a segment while the Time slider is dragged', async (page) => {
     await start(page);
     await page.key('s');
@@ -991,7 +1146,8 @@ const TESTS = [
     await page.key('Escape');
     await sleep(1200);
     // The canvas's light, read twice: just after the undo, while the circle fades, and once it is gone.
-    const light = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 16) s += d[i]; return s; })()`;
+    // A pixel counts as much as it covers: a faint grid line would otherwise count like a bright curve.
+    const light = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 16) s += d[i] * d[i + 3] / 255; return s; })()`;
     const [fading, gone] = await page.evaluate(`(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
       await new Promise((r) => setTimeout(r, 60));
@@ -1236,6 +1392,125 @@ const TESTS = [
     await page.until(`document.querySelector('.cosmos.faded')`, 'the sky to fade');
     await page.evaluate(`window.burn = false`);
     await page.until(`!document.querySelector('.cosmos.faded')`, 'the sky to come back');
+  }],
+  ['keeps the names of a still drawing drawn, with the same pixels', async (page) => {
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-theme', 'manim'); localStorage.setItem('pnm-autosave', ${JSON.stringify(scene(1000, null))})`);
+    await page.load('/');
+    await page.until(`(() => { const b = document.querySelector('button.origin'); return b && !b.disabled; })()`, 'the engine');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas');
+    // Counts the names written on any canvas and the pictures laid on the drawing, one or more for every frame drawn.
+    await page.evaluate(`{
+      window.written = 0; window.laid = 0;
+      const { fillText, drawImage } = CanvasRenderingContext2D.prototype;
+      const canvas = document.querySelector('canvas[aria-label="Geometry construction canvas"]');
+      CanvasRenderingContext2D.prototype.fillText = function (...a) { window.written++; return fillText.apply(this, a); };
+      CanvasRenderingContext2D.prototype.drawImage = function (...a) { if (this.canvas === canvas) window.laid++; return drawImage.apply(this, a); };
+      const picture = () => {
+        // On black: the colour of a pixel that is all but clear means nothing.
+        const copy = document.createElement('canvas');
+        copy.width = canvas.width; copy.height = canvas.height;
+        const c = copy.getContext('2d');
+        c.fillStyle = '#000'; c.fillRect(0, 0, copy.width, copy.height); c.drawImage(canvas, 0, 0);
+        return c.getImageData(0, 0, copy.width, copy.height).data;
+      };
+      window.apart = (a, b) => { let far = 0; for (let i = 0; i < a.length; i++) far = Math.max(far, Math.abs(a[i] - b[i])); return far; };
+      // Passes the pointer over the drawing, which draws it again, and waits until it stands still.
+      window.pass = async () => {
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        const move = (x, y) => canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y }));
+        window.written = 0; window.laid = 0;
+        for (let x = 400; x <= 880; x += 40) { move(x, 400); await wait(30); }
+        move(3, 3);
+        let last = picture();
+        for (let i = 0; i < 40; i++) {
+          await wait(150);
+          const now = picture();
+          if (window.laid && !apart(last, now)) return { written, laid, now };
+          last = now;
+        }
+        return { written, laid, now: null };
+      };
+    }`);
+    // In Manim's theme there are no glows, which come and go with the speed of the machine.
+    const { still, kept, fresh, far } = await page.evaluate(`(async () => {
+      await pass();
+      const kept = await pass();
+      document.fonts.dispatchEvent(new Event('loadingdone'));
+      const fresh = await pass();
+      return { still: !!kept.now && !!fresh.now, kept: kept.written, fresh: fresh.written, far: kept.now && fresh.now ? apart(kept.now, fresh.now) : -1 };
+    })()`);
+    expect(still, 'the drawing did not come to rest');
+    expect(kept === 0 && fresh > 200, `${kept} names written while the pointer passed over a still drawing, ${fresh} after the fonts changed`);
+    expect(far === 0, `a name written anew differs by ${far} from the one that was kept`);
+  }],
+  ['draws the same with WebGL as with Canvas 2D, in both themes, and again after the graphics card drops the layer', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    const object = (id, type, data, style) => ({ id, kind: { type, data }, ...(style ? { style } : {}) });
+    const objects = [[-6, 2], [-2, 3.3], [-4, -1], [1, 1], [3, 2.5], [5, -1], [2, -3], [-5, -3], [6.5, 3], [-7, 0]].map(([x, y], i) => point(i + 1, x, y)).concat([
+      object(11, 'segment', { start: 1, end: 2 }), object(12, 'line', { start: 3, end: 4 }), object(13, 'circle', { center: 4, through: 5 }), object(14, 'circle', { center: 6, through: 4 }),
+      object(15, 'polygon', { vertices: [3, 7, 8] }), object(16, 'segment', { start: 5, end: 9 }, { arrow: true, width: 3 }), object(17, 'segment', { start: 10, end: 8 }, { dash: 'dashed', color: '#ff8866' }),
+      object(18, 'circle', { center: 7, through: 6 }, { dash: 'dash_dot', width: 2.5 }), object(19, 'segment', { start: 1, end: 7 }, { dash: 'dotted', width: 4, opacity: .6 }), object(20, 'midpoint', { a: 1, b: 2 }),
+      object(21, 'arc', { center: 8, start: 3, end: 10 }),
+    ]);
+    const draft = JSON.stringify({ schema_version: 2, next_id: 22, metadata: {}, objects });
+    const canvas = `document.querySelector('canvas[aria-label="Geometry construction canvas"]')`;
+    // The picture on black, compared with the one kept in this page's session: its light, and the pixels that are far off.
+    const look = (keep) => page.evaluate(`(() => {
+      const from = ${canvas}, copy = document.createElement('canvas');
+      copy.width = from.width; copy.height = from.height;
+      const c = copy.getContext('2d');
+      c.fillStyle = '#000'; c.fillRect(0, 0, copy.width, copy.height); c.drawImage(from, 0, 0);
+      const now = c.getImageData(0, 0, copy.width, copy.height).data;
+      if (${keep}) { window.kept = now; return null; }
+      let light = 0, was = 0, far = 0;
+      for (let i = 0; i < now.length; i += 4) {
+        light += now[i] + now[i + 1] + now[i + 2]; was += kept[i] + kept[i + 1] + kept[i + 2];
+        if (Math.max(Math.abs(now[i] - kept[i]), Math.abs(now[i + 1] - kept[i + 1]), Math.abs(now[i + 2] - kept[i + 2])) > 100) far++;
+      }
+      return { ratio: light / was, far, was };
+    })()`);
+    // `window.refuse` turns WebGL 2 away; otherwise it is given even where it runs on the processor.
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const real = HTMLCanvasElement.prototype.getContext;
+      window.refuse = true;
+      HTMLCanvasElement.prototype.getContext = function (kind, options) {
+        if (kind !== 'webgl2') return real.call(this, kind, options);
+        return window.refuse ? null : (window.layer = real.call(this, kind, { ...options, failIfMajorPerformanceCaveat: false }));
+      };
+    }` });
+    try {
+      for (const theme of ['space', 'manim']) {
+        const open = async (refuse) => {
+          await page.load('/empty');
+          await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-theme', '${theme}'); localStorage.setItem('pnm-autosave', ${JSON.stringify(draft)})`);
+          await page.load('/');
+          await page.evaluate(`window.refuse = ${refuse}`);
+          await page.press('button.origin');
+          await page.until(`!document.querySelector('.landing')`, 'the canvas');
+          await page.until(`(async () => { const c = ${canvas}, before = c.toDataURL(); await new Promise((done) => setTimeout(done, 700)); return before === c.toDataURL(); })()`, 'the drawing to come to rest');
+        };
+        await open(true);
+        await look(true);
+        const kept = await page.evaluate(`(() => { let text = ''; for (let i = 0; i < kept.length; i += 32768) text += String.fromCharCode(...kept.subarray(i, i + 32768)); return btoa(text); })()`);
+        await open(false);
+        expect(await page.evaluate('!!window.layer'), 'WebGL 2 was not used');
+        await page.evaluate(`window.kept = Uint8ClampedArray.from(atob('${kept}'), (c) => c.charCodeAt(0)); 0`);
+        const near = async (when) => {
+          const { ratio, far, was } = await look(false);
+          expect(was > 1e6, 'the drawing is empty');
+          expect(Math.abs(ratio - 1) < .02 && far < 200, `${theme}, ${when}: ${(ratio * 100).toFixed(1)}% of the light, ${far} pixels far off`);
+        };
+        await near('drawn by WebGL');
+        await page.evaluate(`{ window.first = window.layer; window.layer.getExtension('WEBGL_lose_context').loseContext(); }`);
+        await page.until('window.layer !== window.first', 'a new layer');
+        await sleep(200);
+        await near('after the layer was lost');
+      }
+    } finally {
+      await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
   }],
 ];
 

@@ -4,7 +4,18 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
+### Performance
+
+- **Large drawings move smoothly:** lines, curves, points and their glows are now drawn by the graphics card (WebGL 2). With 1,000 objects, hovering, panning and placing a circle keep up with the display, where a frame of the flat plane took about 100 ms on an integrated GPU. The look, the glows and the animations of both themes are kept, and where WebGL 2 is missing the app draws as before.
+- **The K and Time sliders** are much smoother in a large drawing: the closed Objects panel and the unseen 3D view no longer work along at every step, and each step is drawn once instead of three times. The status line keeps its place while a count in it runs, so it can be read.
+- **Ten thousand objects:** the names of points that stand still are kept drawn between frames, so hovering over such a drawing takes less than half the time.
+- **Bending the plane** no longer stops for a moment when the slider leaves or crosses K = 0. The closed guide laid out all its formulas then, and a font was loaded for a switch without text. The engine also computes lengths faster in the browser.
+
 ### Testing
+
+- A new interaction test draws a sample with WebGL 2 and with Canvas 2D in both themes and fails when the pictures differ, or when the drawing does not come back after the graphics card drops it. `--bench-interact` no longer reads the canvas back every frame, which cost more than the drawing.
+
+- CI also runs the tests of the `.ggb` importer and lints it and the WebAssembly bridge. The web app is published only after CI has passed on `main`; before, it was published beside CI, even when a check failed.
 
 - `--bench` also times the WebAssembly boundary (the snapshot as JS objects and as JSON, the geometry arrays) and the raster cost of its scene, whole and by kind of object. Results, a Canvas 2D experiment and a WebGL 2 comparison are in `docs/PERFORMANCE.md`.
 
@@ -16,6 +27,8 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- **Fitting the view** leaves points at infinity of the projective chart out; it went off to where nothing is drawn.
+- **A saved elliptic drawing opens again** when it has a point on an arc, or the third or fourth point where two circles meet: the file was written, but opening it, and the draft kept in the browser, was refused. The same held for the later meeting points of conics on the sphere, in the elliptic and in the hyperbolic plane, and of circles in the Cayley–Klein planes.
 - The lighter effects of a lagging machine now also come on in a very large drawing, where a frame takes a second or more: such frames used to be taken for a hidden page and ignored. A frame that spans a hidden page is still left out.
 - **A large drawing opens in less than half the time:** a 10,000-object draft took about 15 s to reach the canvas and now takes 6–7 s, and the page holds 9 MB of JavaScript memory instead of 51 MB. The **Objects list** shows the first 200 rows of each group and the next 200 each time its end is scrolled near, marked by a "… more" line, instead of putting every row on the page at once, each gliding in. The canvas is no longer drawn while it is hidden behind the landing page, which held up the click on the origin.
 - A document that opens **on the sphere or in the elliptic plane** shows the grid of circles and rays about the origin at once, instead of cross-fading to it from the square grid as if the plane were being bent.
@@ -32,6 +45,10 @@ All notable changes to PnM are documented here.
 ### Changed
 
 - **The 3D view of the hyperbolic plane shows it on a surface only**: it opens on the hemisphere, and the list offers the hemisphere, the hyperboloid and the pseudosphere; hyperbolic 3D space in the Poincaré ball is no longer offered. The hyperboloid is now a solid, glossy bowl like the other surfaces, cut off at a height of 6 with a light rim instead of fading out (what lies farther out in the plane is counted in the status line), and the view rises to look into it.
+- **Arcs and sectors in the Cayley–Klein planes**: about a centre from one point to the side of another, as a turn of that plane goes. Where Time is zero or below a turn is a shear or a boost, which does not reach every side, and the app says so.
+- **A conic through five points of the hyperbolic plane**, which carries points, has tangents and meets the other curves. A flat drawing with one can now be bent below K = 0.
+- **Projective conics by their tangents, and the line at infinity in the chart**: a tool draws the conic that touches five lines and follows them. The line at infinity, which the chart had no picture of, is drawn round the edge of the view and can be picked; as one of the five tangents it makes the conic a parabola.
+- **Points on arcs of the sphere, and intersections with them**: arcs, the arcs of sectors and semicircles take a point that slides between their two ends, a tangent there, and meet lines, circles, conics and each other where they run. Turning the sphere carries such points along.
 - **Points on elliptic arcs, and intersections with them**: in the elliptic plane the point tool puts a point on an arc or the arc of a sector, where it slides between the two ends, and the intersection tool finds where an arc meets a line, a circle, another arc or a conic, keeping only the points on the part the arc runs over.
 - **Two themes, Space and Manim, in place of the light theme** (menu or command palette). Space is the look PnM has always had and stays the default. Manim draws like the Manim videos of the Anphia channel: a plain charcoal stage without stars, grid or axes (both can be turned back on, and come back in Space), brick-red circles, jade lines and polygons filled almost solid under every stroke, amber points named in upright Computer Modern (Greek letters in math italic), angles as filled jade wedges with their name inside, cream lettering and an orange highlight. In 3D every solid is plain shaded grey, a sphere a smooth grey ball, the globe of spherical geometry too, and what a solid or the globe hides is dashed. The hyperbolic models follow the same rules: the hemisphere, the hyperboloid and the pseudosphere are smooth, glossy grey surfaces like the globe's ball, rims light grey, and what a surface hides is dashed or left out. The grid on a model (the globe or a hyperbolic surface) is off and comes back with the Grid button: its lines draw themselves along the surface as they brighten, in one second, and fade out when it is turned off. A picked sphere keeps its grey and its outline turns orange. The surfaces are shaded on the GPU (WebGL), so turning them stays smooth. The panels, buttons and their effects are those of Space. Its motion is Manim's: a new object is drawn in by Create in one second on Manim's `smooth` rate, a point grows out of its centre, a text is written (Write), a deleted object fades out (FadeOut), transforms move on `smooth`, a picked object turns yellow and an indicated one swells in yellow. The 3D view follows the same look. Changing theme dips the stage to black and back; a light theme saved before opens as Space.
 
@@ -39,6 +56,8 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Ellipses and hyperbolas from two foci in the nine Cayley–Klein planes and Minkowski spacetime.** They are measured with the distance of the plane, so they change shape with K and Time as a circle does. Where the point is not measured alike from both foci there is no such curve, and the status line says why. Points can be put on them, on conics through five points, and lines and circles meet them.
+- The **conic through five points** is also offered in Minkowski spacetime.
 - **Manim theme:** a picked, let go or hovered object turns yellow and a little thicker, and back, over a moment on Manim's smooth rate, instead of changing at once, and no light runs along it. In 3D the floor is a faint cream grid, and new and deleted objects come and go like Manim's Create and FadeOut. A **Manim scene** export preset writes SVG, PDF, PNG and TikZ on white paper, like every export, with each kind of object in darker shades of the theme's colours so they read on white.
 
 - **A measurement is picked by its number.** Clicking or right-clicking the number of a length, distance, area or other measurement on the canvas selects it, as the Objects tab does, and its style has a **Text size** (8–40 px) besides its colour. The size is saved with the document and kept in SVG, PDF and TikZ exports.

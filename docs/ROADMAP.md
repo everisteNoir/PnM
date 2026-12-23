@@ -8,7 +8,7 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 
 | Area | State |
 |---|---|
-| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic, projective and Cayley–Klein geometries | Done; 461 unit tests in `pnm-core` and 21 in `pnm-import` passing |
+| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic, projective and Cayley–Klein geometries | Done; 509 unit tests in `pnm-core` and 21 in `pnm-import` passing |
 | Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
 | WASM bridge and web UI for all of the above | Done; main interactions covered by automated UI tests, the rest exercised by hand |
 | Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
@@ -50,7 +50,8 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 - [x] Coalesce pointer input and redraws.
 - [x] Add viewport culling and spatial indexing when justified: measured, not justified (2026-12-19, see `docs/PERFORMANCE.md`). Off-screen parts cost little and cutting circles to the screen did not help; hit-testing stays well under a millisecond.
 - [x] Profile WebAssembly boundary serialization (2026-12-19): about 12 ms per edit and 11 ms per drag event at 10,000 objects; no change needed.
-- [x] Compare Canvas 2D with WebGL 2 on identical workloads (2026-12-19): a WebGL 2 prototype of the line and point layer is at least eight times faster on an integrated GPU. A change of renderer waits for a decision.
+- [x] Compare Canvas 2D with WebGL 2 on identical workloads (2026-12-19): a WebGL 2 prototype of the line and point layer is at least eight times faster on an integrated GPU.
+- [x] Draw lines, curves, points and their glows with WebGL 2, falling back to Canvas 2D (2026-12-23): 1,000 objects keep to one frame of the display while hovering, panning and drawing, and nearly always while sliding K or Time (see `docs/PERFORMANCE.md`).
 - [x] Publish measured CPU, frame-time, memory, and startup results (`docs/PERFORMANCE.md`, 2026-12-19).
 - [x] Find why opening a 10,000-object draft takes about 11 s (2026-12-19): the Objects list put all 10,000 rows on the page, each gliding in, and the hidden canvas behind the landing page was drawn; both fixed, it now opens in about 6–7 s, the rest being three frames of Canvas 2D raster (see `docs/PERFORMANCE.md`).
 
@@ -95,10 +96,12 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Constraints on the sphere and in the elliptic plane (fix, distance, perpendicular, equal length, on an ellipse, hyperbola or parabola) (2026-12-18).
 - [x] Elliptic arcs and sectors, tangents (from a point and at a point) and loci (2026-12-19).
 - [x] Elliptic: points on arcs and sectors, and intersections with them, kept to the part of the circle the arc runs over (2026-12-20).
+- [x] Spherical: points on arcs, sectors and semicircles, and intersections with them (2026-12-23).
 - [x] Euclidean, hyperbolic, spherical and elliptic geometry as one plane, with a curvature slider from −1 to +1 and, at 0, the choice of metric and shape (2026-12-17).
 - [x] The nine Cayley–Klein planes, with a 3×3 Geometry table, a Time slider and the absolute: Galilean, co-Euclidean, co-Minkowski, de Sitter and anti-de Sitter join the planes already there (2026-12-18).
 - [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon, disk or polygon (2026-12-19).
-- [ ] Cayley–Klein, still open: a conformal disk model for K ≠ 0; points at infinity; arcs and sectors.
+- [x] Cayley–Klein: arcs and sectors, where a turn of the plane reaches from one end to the other (2026-12-23).
+- [ ] Cayley–Klein, still open: a conformal disk model for K ≠ 0; points at infinity; points on arcs.
 - [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17).
 - [x] Torus, Möbius strip and Klein bottle: their rectangle on the canvas, 3D for the first two, and switching between them and the plane with the construction kept (2026-12-17).
 - [ ] Still open in those three: constraints, loci, arcs and tangent lines; curvature that varies from place to place.
@@ -108,7 +111,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Projective half-sphere model and disk view (2026-12-12): the closed upper hemisphere in 3D and its orthographic top view as a disk, opposite rim points identified, switchable with the affine chart.
 - [x] Projective complete quadrangle tool (2026-12-12): six sides and three diagonal points from four points; the harmonic property is tested.
 - [x] Projective: perspectivity and involution tools, two conics meeting in up to four points (2026-12-16).
-- [ ] Projective, still open: conics given by tangents (duality), drawing the line at infinity in the plane view.
+- [x] Projective: conics given by five tangents (duality), and the line at infinity drawn round the edge of the chart (2026-12-23).
 
 **Constant-curvature plane, bending and the curved tools (2026-12-18)**
 - [x] Bending keeps the measure of lengths (segments, polygon sides, radii, measured distances, distance from the origin) with the new plane's ruler; lengths that do not fit are loosened and counted in the status line.
@@ -130,7 +133,9 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Ellipse, hyperbola and parabola as hyperbolic loci; constraints (fix, distance, perpendicular, equal length, on a locus); first 3D objects in the Poincaré ball (point, midpoint, segment, line, ray, plane, polygon, sphere) (2026-12-16).
 - [x] Hyperbolic conics meet lines, circles, cycles and each other, carry points and have a tangent at a point (2026-12-19).
 - [x] Hyperbolic space (3D): lines meet planes and spheres, planes meet in lines, points are held on lines, planes and spheres, reflections, rotations and translations, and measurements (2026-12-19).
-- [ ] Still open: envelope, function graphs, conics by five points; in 3D: circles, arcs, perpendiculars and parallels, tangents and solids.
+- Hyperbolic space has had no way in from the app since 2026-12-20: the 3D view shows the plane on a surface only. The engine (`hsolid.rs`) and its tests are kept. An older document with objects in the ball still opens and keeps them when saved (checked 2026-12-23), but they are not drawn, and the app does not say so.
+- [x] Conic through five points, that of the Klein model (2026-12-23).
+- [ ] Still open: envelope, function graphs; in 3D: circles, arcs, perpendiculars and parallels, tangents and solids.
 - [x] Segment of given length in the hyperbolic, spherical and elliptic planes (2026-12-18). Dilation has no meaning there.
 - [x] SVG, PDF, TikZ and PNG export of hyperbolic, spherical and projective documents (2026-12-16).
 - [ ] Export to `.ggb` (GeoGebra has no hyperbolic plane, so this stays refused unless a way to express it is found).

@@ -172,7 +172,8 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         if matches!(
             construction.get(*id).map(|o| &o.kind),
             Some(ObjectKind::Ellipse { .. })
-        ) {
+        ) && !construction.is_minkowski()
+        {
             run.iter().for_each(|p| grow(*p));
         }
     }

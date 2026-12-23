@@ -8,6 +8,10 @@
 
   let open = false;
   let chosen: string | null = null;
+  // The page is set when the guide is first opened, and stays while it closes: laying out all its formulas behind
+  // a closed guide held up the frame in which the plane changed for a quarter of a second.
+  let set = '';
+  $: if (open || set !== family) set = open ? family : '';
   // The three glued surfaces share one page.
   $: current = KNOWLEDGE.find((entry) => entry.id === (chosen ?? (family === 'mobius' || family === 'klein_bottle' ? 'torus' : family))) ?? KNOWLEDGE[0];
 
@@ -35,6 +39,7 @@
         {/each}
       </div>
     </header>
+    {#if open || set}
     <div class="guide-body">
       <p class="guide-model"><MathText text={current.model} /></p>
       <p><MathText text={current.summary} /></p>
@@ -50,6 +55,7 @@
       </section>
       <p class="guide-code">{current.code}</p>
     </div>
+    {/if}
   </aside>
 {/if}
 

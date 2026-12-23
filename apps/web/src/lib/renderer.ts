@@ -1,3 +1,4 @@
+import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
 import { fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
@@ -267,7 +268,7 @@ export interface CanvasView { x: number; y: number; zoom: number; }
 /** A projective document reports a point at infinity this far out along its direction (the engine's `INFINITE_REACH`). */
 const INFINITY_REACH = 1e8;
 /** Nothing in a real view is this far out, so a position beyond it is a point at infinity. */
-const isAtInfinity = (point: Vec2): boolean => Math.max(Math.abs(point.x), Math.abs(point.y)) >= INFINITY_REACH / 2;
+export const isAtInfinity = (point: Vec2): boolean => Math.max(Math.abs(point.x), Math.abs(point.y)) >= INFINITY_REACH / 2;
 
 /** Where a point at infinity is drawn: on the rim of the view, in its direction from the middle, just inside the edge fade. */
 function rimPoint(point: Vec2, width: number, height: number): Vec2 {
@@ -516,6 +517,11 @@ function uiFont(px: number, style = ''): string {
 /** Pre-rendered soft glows (one per colour), stamped with drawImage: far cheaper than a gradient or shadowBlur per object. */
 const glowSprites = new Map<string, HTMLCanvasElement>();
 function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radius: number, alpha: number, rgb = WHITE): void {
+  const light = glow();
+  if (light > .01) stampSprite(context, x, y, radius, alpha * light, rgb);
+}
+
+function stampSprite(context: CanvasRenderingContext2D, x: number, y: number, radius: number, alpha: number, rgb: string): void {
   let sprite = glowSprites.get(rgb);
   if (!sprite) {
     sprite = document.createElement('canvas');
@@ -529,10 +535,8 @@ function stampGlow(context: CanvasRenderingContext2D, x: number, y: number, radi
     g.fillRect(0, 0, 64, 64);
     glowSprites.set(rgb, sprite);
   }
-  const light = glow();
-  if (light <= .01) return;
   const outer = context.globalAlpha; // keep any fade the caller set
-  context.globalAlpha = outer * alpha * light;
+  context.globalAlpha = outer * alpha;
   context.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
   context.globalAlpha = outer;
 }
@@ -876,20 +880,57 @@ export function drawConstruction(
   }
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
   for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  const layer = curveLayer();
+  layer?.begin(width, height, dpr);
+  const pen: Pen = layer ?? canvasPen(context);
   for (const [color, group] of shared) {
-    context.beginPath();
-    for (const object of group) traceCurve(context, maps, object, width, height, view, 1, null);
-    glowStroke(context, false, color ? { color } : undefined);
+    pen.beginPath();
+    for (const object of group) traceCurve(pen, maps, object, width, height, view, 1, null);
+    pen.stroke(strokeOf(false, color ? { color } : undefined));
   }
-  for (const object of special) drawCurve(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)), sweepProgress(extras, object.id), extras.indicate?.get(object.id) ?? 0, extras.levels?.get(object.id));
+  /** Copies the WebGL layer onto the drawing and empties it. */
+  const lay = () => { if (layer) { layer.finish(); context.drawImage(layer.canvas, 0, 0, width, height); layer.clear(); } };
+  let batch: string | null = null;
+  for (const object of special) {
+    const on = lit(object.id), alpha = visibility(object, extras, on);
+    // On the layer, neighbours of one style that are doing nothing are stroked together.
+    const still = layer && !on && !object.hidden && !object.style?.arrow && !extras.levels?.has(object.id) && !extras.timeline?.has(object.id) && !extras.reveals.has(object.id)
+      && !extras.draw?.has(object.id) && !extras.indicate?.has(object.id) && !extras.sweeps?.has(object.id) && !extras.fades?.has(object.id);
+    const key = still ? JSON.stringify([toned(object), alpha]) : null;
+    if (layer && batch !== null && key !== batch) { const [style, faded] = JSON.parse(batch); layer.stroke(strokeOf(false, style ?? undefined), Math.min(1, faded)); }
+    if (key !== null) {
+      if (key !== batch) pen.beginPath();
+      if (alpha > .003) traceCurve(pen, maps, object, width, height, view, 1, null);
+    } else drawCurve(pen, maps, object, width, height, view, revealProgress(extras, object.id), on, alpha, sweepProgress(extras, object.id), extras.indicate?.get(object.id) ?? 0, extras.levels?.get(object.id));
+    batch = key;
+  }
+  if (layer && batch !== null) { const [style, faded] = JSON.parse(batch); layer.stroke(strokeOf(false, style ?? undefined), Math.min(1, faded)); }
+  // Arrowheads and the preview are drawn by Canvas 2D between the curves and the points; without any, one copy does for both.
+  const arrows = special.filter((o) => o.style?.arrow && o.kind.type === 'segment');
+  if (arrows.length || extras.preview) lay();
+  for (const object of arrows) {
+    const alpha = visibility(object, extras, lit(object.id)), progress = revealProgress(extras, object.id);
+    if (alpha <= .003 || progress <= 0) continue;
+    context.globalAlpha = Math.min(1, alpha);
+    drawArrowhead(context, maps, object, width, height, view, progress);
+    context.globalAlpha = 1;
+  }
   if (extras.preview) drawPreview(context, extras.preview, width, height, view);
+  const dots: [Dot, GeometryObject, number][] = [];
+  const light = glow();
   for (const object of construction.objects) {
-    if (!isPointObject(object)) continue;
+    if (!isPointObject(object) || !pointPositions.has(object.id)) continue; // a derived point with no current solution is not drawn
     const alpha = visibility(object, extras, lit(object.id));
+    if (alpha <= .003) continue;
     // A new point grows out of its centre in the Manim theme (its Create); Space marks it with rings instead.
     const grow = isManim() ? revealProgress(extras, object.id) : 1;
-    if (alpha > .003) drawPoint(context, pointPositions, object, width, height, lit(object.id), view, margin, alpha, extras.indicate?.get(object.id) ?? 0, grow);
+    for (const dot of dotsOf(pointPositions, object, width, height, lit(object.id), view, margin, alpha, extras.indicate?.get(object.id) ?? 0, grow, light)) {
+      if (layer) { layer.dot(dot); dots.push([dot, object, grow]); }
+      else { drawDot(context, dot); setNameInk(context); drawPointName(context, dot, object, grow); context.globalAlpha = 1; }
+    }
   }
+  lay();
+  drawNames(context, dots, width, height, dpr);
   drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
   drawMeasures(context, construction, width, height, view, lit);
   for (const object of construction.objects) {
@@ -981,49 +1022,37 @@ function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: Ge
   context.restore();
 }
 
-function drawCurve(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1, pulse = 0, level?: number): void {
+function drawCurve(pen: Pen, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1, pulse = 0, level?: number): void {
   if (alpha <= .003) return;
   const tips: number[] = [];
-  context.save();
-  context.globalAlpha = Math.min(1, alpha);
-  context.beginPath();
-  traceCurve(context, maps, object, width, height, view, progress, tips);
+  const faded = Math.min(1, alpha);
+  pen.beginPath();
+  traceCurve(pen, maps, object, width, height, view, progress, tips);
   // In the Manim theme a picked or hovered object turns yellow and thickens over a moment, and turns back the same way,
   // instead of a light running along it.
   const turning = isManim() && level !== undefined;
   const plain = toned(object);
-  glowStroke(context, turning ? false : emphasised, turning
+  pen.stroke(strokeOf(turning ? false : emphasised, turning
     ? { ...plain, color: object.style?.color ?? mixed(rgbOf(plain), accent(), level), width: object.style?.width ?? 3 + .6 * level }
-    : toned(object, emphasised));
+    : toned(object, emphasised)), faded);
   // Manim's Indicate: the object swells in yellow and settles back.
   if (pulse > 0 && isManim()) {
-    context.setLineDash([]);
-    context.strokeStyle = `rgba(${accent()},${pulse})`;
-    context.lineWidth = (object.style?.width ?? 3) + 3 * pulse;
-    context.stroke();
+    pen.stroke(plainStroke(accent(), (object.style?.width ?? 3) + 3 * pulse, pulse), faded);
   }
   // Indicated by the presentation: a wide soft stroke of accent light swells and settles.
   const light = glow();
   if (pulse > 0 && light > .01) {
-    context.setLineDash([]);
-    context.strokeStyle = `rgba(${accent()},${.4 * pulse * light})`;
-    context.lineWidth = (object.style?.width ?? 2.4) + 10 * pulse;
-    context.stroke();
+    pen.stroke(plainStroke(accent(), (object.style?.width ?? 2.4) + 10 * pulse, .4 * pulse * light), faded);
   }
   // A picked object: the same path drawn again from its start to its end in white-hot light with an accent glow at the head, then gone.
   if (sweep < 1 && progress >= 1 && light > .01) {
     const head: number[] = [];
-    context.beginPath();
-    traceCurve(context, maps, object, width, height, view, easeOut(sweep), head);
-    context.setLineDash([]);
-    context.strokeStyle = `rgba(235,250,255,${.95 * (1 - sweep * sweep) * light})`;
-    context.lineWidth = (object.style?.width ?? 2.4) + 1.6;
-    context.stroke();
-    for (let i = 0; i < head.length; i += 2) stampGlow(context, head[i], head[i + 1], 22, 1 - sweep, ACCENT);
+    pen.beginPath();
+    traceCurve(pen, maps, object, width, height, view, easeOut(sweep), head);
+    pen.stroke(plainStroke('235,250,255', (object.style?.width ?? 2.4) + 1.6, .95 * (1 - sweep * sweep) * light), faded);
+    for (let i = 0; i < head.length; i += 2) pen.glow(head[i], head[i + 1], 22, (1 - sweep) * light * faded, ACCENT);
   }
-  for (let i = 0; i < tips.length; i += 2) stampGlow(context, tips[i], tips[i + 1], 16, 1);
-  if (object.style?.arrow && object.kind.type === 'segment' && progress > 0) drawArrowhead(context, maps, object, width, height, view, progress);
-  context.restore();
+  if (light > .01) for (let i = 0; i < tips.length; i += 2) pen.glow(tips[i], tips[i + 1], 16, light * faded, WHITE);
 }
 
 /** The head of a vector: a filled triangle at the segment's end. While the vector is drawn in, the head rides the growing tip and swells to full size. */
@@ -1419,7 +1448,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         // Points exhale a ring as they go.
         const position = ghost.positions.get(object.id);
         if (!position) continue;
-        drawPoint(context, ghost.positions, object, width, height, false, view, margin, alpha);
+        for (const dot of dotsOf(ghost.positions, object, width, height, false, view, margin, alpha)) { drawDot(context, dot); setNameInk(context); drawPointName(context, dot, object, 1); context.globalAlpha = 1; }
         if (manim) continue;
         const p = screenPoint(position, width, height, view);
         context.beginPath();
@@ -1432,7 +1461,12 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         if (world) drawText(context, object, screenPoint(world, width, height, view), false, alpha);
       } else {
         drawFill(context, maps, object, width, height, view, 1, false, alpha);
-        drawCurve(context, maps, object, width, height, view, 1, false, alpha);
+        drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
+        if (object.style?.arrow && object.kind.type === 'segment') {
+          context.globalAlpha = Math.min(1, alpha);
+          drawArrowhead(context, maps, object, width, height, view);
+          context.globalAlpha = 1;
+        }
       }
     }
   }
@@ -1471,26 +1505,61 @@ function drawSelectionHandles(
   context.restore();
 }
 
-/** A white stroke with a soft halo: a wide faint pass under a crisp one. */
-function glowStroke(context: CanvasRenderingContext2D, emphasised: boolean, style?: ObjectStyle): void {
-  context.lineCap = 'round';
-  const rgb = inkOf(style, emphasised);
+let layerMade: CurveLayer | null | undefined;
+let layerLost = (): void => {};
+/** Told when the graphics card has dropped the layer, whose part of the picture is then to be drawn again. */
+export function onLayerLost(listener: () => void): void { layerLost = listener; }
+/** The WebGL layer of the curves and points; null where Canvas 2D draws them. A lost layer is made anew. */
+function curveLayer(): CurveLayer | null {
+  if (layerMade === undefined || layerMade?.lost) layerMade = CurveLayer.make(() => layerLost());
+  return layerMade;
+}
+
+/** The two passes of a glowing stroke: its colour, and the width and strength of the core and of the halo. */
+function strokeOf(emphasised: boolean, style?: ObjectStyle): CurveStroke {
   // Manim's strokes are wider and flat: no halo (glow() is 0 there) and no softening.
   const core = style?.width ?? (isManim() ? (emphasised ? 3.6 : 3) : (emphasised ? 2.4 : 1.7));
-  const pattern = DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(core, 1.2));
-  context.setLineDash(pattern);
-  // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.
-  // One halo pass instead of two: a wide stroke is the most expensive thing drawn per frame.
   const light = glow();
-  if (light > .01) {
-    context.strokeStyle = `rgba(${rgb},${(emphasised ? .13 : .08) * light})`;
-    context.lineWidth = core * (emphasised ? 4.4 : 4.2);
-    context.stroke();
-  }
-  context.strokeStyle = `rgba(${rgb},${emphasised || isManim() ? 1 : .9})`;
-  context.lineWidth = core;
-  context.stroke();
-  context.setLineDash([]);
+  return {
+    rgb: inkOf(style, emphasised),
+    core, coreAlpha: emphasised || isManim() ? 1 : .9,
+    // One halo pass instead of two: a wide stroke is the most expensive thing drawn per frame.
+    halo: core * (emphasised ? 4.4 : 4.2), haloAlpha: light > .01 ? (emphasised ? .13 : .08) * light : 0,
+    // The soft halo only follows solid lines faithfully; dashes keep it, scaled to the stroke.
+    dash: DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(core, 1.2)),
+  };
+}
+
+const plainStroke = (rgb: string, core: number, coreAlpha: number): CurveStroke => ({ rgb, core, coreAlpha, halo: 0, haloAlpha: 0 });
+
+/** What curves are stroked with: the WebGL layer, or Canvas 2D. */
+type Pen = PathSink & Pick<CurveLayer, 'beginPath' | 'stroke' | 'glow'>;
+
+/** A Canvas 2D pen. A stroke has a soft halo: a wide faint pass under a crisp one. */
+function canvasPen(context: CanvasRenderingContext2D): Pen {
+  return {
+    beginPath: () => context.beginPath(),
+    moveTo: (x, y) => context.moveTo(x, y),
+    lineTo: (x, y) => context.lineTo(x, y),
+    arc: (x, y, radius, start, end, anticlockwise) => context.arc(x, y, radius, start, end, anticlockwise),
+    closePath: () => context.closePath(),
+    stroke: ({ rgb, core, coreAlpha, halo, haloAlpha, dash }, alpha = 1) => {
+      context.lineCap = context.lineJoin = 'round';
+      context.globalAlpha = alpha;
+      context.setLineDash([...(dash ?? [])]);
+      if (haloAlpha > 0) {
+        context.strokeStyle = `rgba(${rgb},${haloAlpha})`;
+        context.lineWidth = halo;
+        context.stroke();
+      }
+      context.strokeStyle = `rgba(${rgb},${coreAlpha})`;
+      context.lineWidth = core;
+      context.stroke();
+      context.setLineDash([]);
+      context.globalAlpha = 1;
+    },
+    glow: (x, y, radius, alpha, rgb) => stampSprite(context, x, y, radius, alpha, rgb),
+  };
 }
 
 /** Draw-in progress (0..1, eased) of an object, or 1 when it is not animating. */
@@ -1517,86 +1586,110 @@ function mixed(from: string, to: string, t: number): string {
   return `#${a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
 }
 
-function drawPoint(
-  context: CanvasRenderingContext2D,
-  pointPositions: PointPositions,
-  object: GeometryObject,
-  width: number,
-  height: number,
-  emphasised: boolean,
-  view: CanvasView,
-  margin: number,
-  alpha = 1,
-  pulse = 0,
-  grow = 1,
-): void {
-  const position = pointPositions.get(object.id);
-  if (!position) return; // A derived point with no current solution is not drawn.
-  drawPointAt(context, position, object, width, height, emphasised, view, margin, alpha, pulse, grow);
-  // On the rim of the projective disk the point is also at the opposite place: the same point, drawn again with the same effects.
-  const twin = rimTwin(position);
-  if (twin) drawPointAt(context, twin, object, width, height, emphasised, view, margin, alpha, pulse, grow);
-}
-
-function drawPointAt(
-  context: CanvasRenderingContext2D,
-  position: Vec2,
-  object: GeometryObject,
-  width: number,
-  height: number,
-  emphasised: boolean,
-  view: CanvasView,
-  margin: number,
-  alpha: number,
-  pulse: number,
-  grow = 1,
-): void {
+/** How a point is drawn, or null when it is off the screen or has not grown yet. */
+function dotAt(position: Vec2, object: GeometryObject, width: number, height: number, emphasised: boolean, view: CanvasView, margin: number, alpha: number, pulse: number, grow: number, light: number): Dot | null {
   const p = screenPoint(position, width, height, view);
-  if (p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin) return; // off-screen
+  if (p.x < -margin || p.y < -margin || p.x > width + margin || p.y > height + margin) return null; // off-screen
   const derived = object.kind.type !== 'point';
-
   const manim = isManim();
   const base = inkOf(toned(object, emphasised), emphasised);
   const rgb = manim && pulse > 0 ? rgbOf({ color: mixed(base, accent(), pulse) }) : base;
   // Manim's Dot: a plain filled disc, larger than a star.
   // Indicated, Manim swells it by a fifth in yellow; Space lets it flare.
   const size = (object.style?.point_size ?? (manim ? (derived ? 5 : 5.5) : derived ? 2.8 : 3.6)) * (1 + (manim ? .2 : .7) * pulse) * grow;
-  if (size <= .05) return;
-  context.save();
-  context.globalAlpha = Math.min(1, alpha);
-  stampGlow(context, p.x, p.y, ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), Math.min(1, (emphasised ? .85 : .6) + .4 * pulse), rgb);
+  if (size <= .05) return null;
   // A point on the boundary circle of the Poincaré disk, or a projective point at infinity, is not in the plane: drawn hollow.
   const ideal = isAtInfinity(position) || idealPoints.has(object.id);
-  context.beginPath();
-  context.arc(p.x, p.y, size, 0, Math.PI * 2);
-  if (ideal) {
-    context.fillStyle = manim ? 'rgba(17,17,17,.95)' : 'rgba(6,9,15,.92)';
-    context.fill();
-    context.lineWidth = 1.8;
-    context.strokeStyle = `rgb(${rgb})`;
-    context.stroke();
-  } else {
-    context.fillStyle = `rgb(${rgb})`;
-    context.fill();
-  }
+  return {
+    x: p.x, y: p.y, size, rgb, alpha: Math.min(1, alpha),
+    glow: ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), glowAlpha: light > .01 ? Math.min(1, (emphasised ? .85 : .6) + .4 * pulse) * light : 0,
+    ring: (derived || emphasised) && !manim ? (emphasised ? 7.5 : 5.5) : 0, ringRgb: emphasised ? rgb : inkRgb(), ringAlpha: emphasised ? .85 : .5,
+    hollow: ideal ? (manim ? '17,17,17,.95' : '6,9,15,.92') : null,
+  };
+}
 
-  if ((derived || emphasised) && !manim) {
+/** A point as it is drawn. On the rim of the projective disk it is also at the opposite place: the same point, drawn again with the same effects. */
+function dotsOf(positions: PointPositions, object: GeometryObject, width: number, height: number, emphasised: boolean, view: CanvasView, margin: number, alpha = 1, pulse = 0, grow = 1, light = glow()): Dot[] {
+  const position = positions.get(object.id);
+  const twin = position && rimTwin(position);
+  return (position ? (twin ? [position, twin] : [position]) : [])
+    .map((spot) => dotAt(spot, object, width, height, emphasised, view, margin, alpha, pulse, grow, light)).filter((dot) => dot !== null);
+}
+
+function drawDot(context: CanvasRenderingContext2D, dot: Dot): void {
+  context.save();
+  context.globalAlpha = dot.alpha;
+  if (dot.glowAlpha > 0) stampSprite(context, dot.x, dot.y, dot.glow, dot.glowAlpha, dot.rgb);
+  context.beginPath();
+  context.arc(dot.x, dot.y, dot.size, 0, Math.PI * 2);
+  context.fillStyle = dot.hollow ? `rgba(${dot.hollow})` : `rgb(${dot.rgb})`;
+  context.fill();
+  if (dot.hollow) {
+    context.lineWidth = 1.8;
+    context.strokeStyle = `rgb(${dot.rgb})`;
+    context.stroke();
+  }
+  if (dot.ring) {
     context.beginPath();
-    context.arc(p.x, p.y, emphasised ? 7.5 : 5.5, 0, Math.PI * 2);
-    context.strokeStyle = `rgba(${emphasised ? rgb : inkRgb()},${emphasised ? .85 : .5})`;
+    context.arc(dot.x, dot.y, dot.ring, 0, Math.PI * 2);
+    context.strokeStyle = `rgba(${dot.ringRgb},${dot.ringAlpha})`;
     context.lineWidth = 1;
     context.stroke();
   }
-
-  // The Manim stage names points in upright Computer Modern, in cream; the name comes with the growing dot.
-  context.fillStyle = `rgba(${inkRgb()},${manim ? .95 * grow : .62})`;
-  const name = object.label ?? `P${object.id}`;
-  if (manim) drawTexName(context, name, p.x + 12, p.y - 12, 18);
-  else {
-    context.font = uiFont(11);
-    context.fillText(name, p.x + 10, p.y - 10);
-  }
   context.restore();
+}
+
+/** The colour and lettering of point names, set once for all of them: thousands of names are the slowest part of a frame. */
+function setNameInk(context: CanvasRenderingContext2D): void {
+  // The Manim stage names points in upright Computer Modern, in cream.
+  context.fillStyle = `rgba(${inkRgb()},${isManim() ? .95 : .62})`;
+  if (!isManim()) context.font = uiFont(11);
+}
+
+function drawPointName(context: CanvasRenderingContext2D, dot: Dot, object: GeometryObject, grow: number): void {
+  const name = object.label ?? `P${object.id}`;
+  // The name comes with the growing dot.
+  context.globalAlpha = dot.alpha * grow;
+  if (isManim()) drawTexName(context, name, dot.x + 12, dot.y - 12, 18);
+  else context.fillText(name, dot.x + 10, dot.y - 10);
+}
+
+/** Names of points that stand still, kept drawn: with thousands of them on the screen they are most of a frame, and
+ *  while the pointer only passes over the drawing they are the same in every one. Moving names go through the same sheet:
+ *  letters laid down on the drawing itself come out a little different at their edges, and would shimmer as they stop. */
+const NAMES_KEPT = 200;
+let nameSheet: HTMLCanvasElement | null = null;
+let namesDrawn: { places: Float64Array; names: (string | number)[]; ink: string } | null = null;
+if (typeof document !== 'undefined') document.fonts?.addEventListener('loadingdone', () => { namesDrawn = null; });
+
+function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject, number][], width: number, height: number, dpr: number): void {
+  const draw = (on: CanvasRenderingContext2D) => {
+    if (dots.length) setNameInk(on);
+    for (const [dot, object, grow] of dots) drawPointName(on, dot, object, grow);
+    on.globalAlpha = 1;
+  };
+  if (dots.length < NAMES_KEPT) { namesDrawn = null; draw(context); return; }
+  // The same names at the same places as in the frame before?
+  const ink = `${isManim()}|${width}|${height}|${dpr}`, last = namesDrawn;
+  let same = !!last && last.ink === ink && last.names.length === dots.length;
+  const places = new Float64Array(dots.length * 3), names: (string | number)[] = new Array(dots.length);
+  dots.forEach(([dot, object, grow], i) => {
+    places[3 * i] = dot.x; places[3 * i + 1] = dot.y; places[3 * i + 2] = dot.alpha * grow; names[i] = object.label ?? object.id;
+    if (same && (last!.places[3 * i] !== dot.x || last!.places[3 * i + 1] !== dot.y || last!.places[3 * i + 2] !== places[3 * i + 2] || last!.names[i] !== names[i])) same = false;
+  });
+  if (!same) {
+    nameSheet ??= document.createElement('canvas');
+    const { width: w, height: h } = context.canvas;
+    if (nameSheet.width !== w || nameSheet.height !== h) { nameSheet.width = w; nameSheet.height = h; }
+    const on = nameSheet.getContext('2d');
+    if (!on) { draw(context); return; }
+    on.setTransform(1, 0, 0, 1, 0, 0);
+    on.clearRect(0, 0, w, h);
+    on.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw(on);
+    namesDrawn = { places, names, ink };
+  }
+  context.drawImage(nameSheet!, 0, 0, width, height);
 }
 
 const GREEK = /[\u0370-\u03ff]+/g;
@@ -1605,23 +1698,23 @@ export function drawTexName(context: CanvasRenderingContext2D, name: string, x: 
   const upright = `${px}px KaTeX_Main, "Latin Modern Roman", serif`;
   const italic = `italic ${px}px KaTeX_Math, "Latin Modern Math", serif`;
   let at = x, from = 0;
-  const run = (text: string, font: string) => {
+  const run = (text: string, font: string, last = false) => {
     if (!text) return;
     context.font = font;
     context.fillText(text, at, y);
-    at += context.measureText(text).width;
+    if (!last) at += context.measureText(text).width;
   };
   for (const match of name.matchAll(GREEK)) {
     run(name.slice(from, match.index), upright);
     run(match[0], italic);
     from = match.index! + match[0].length;
   }
-  run(name.slice(from), upright);
+  run(name.slice(from), upright, true);
 }
 
 /** Adds a curve to the current path (no stroking). `tips` receives the growing ends of an animating curve. */
 function traceCurve(
-  context: CanvasRenderingContext2D,
+  context: PathSink,
   maps: SceneMaps,
   object: GeometryObject,
   width: number,

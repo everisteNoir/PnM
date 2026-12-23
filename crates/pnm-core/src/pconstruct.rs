@@ -53,6 +53,10 @@ struct Solution {
 /// How many samples a conic of the disk view is drawn with.
 const DISK_CONIC_STEPS: usize = 480;
 
+/// How many points of the line at infinity the chart is given: the view draws them along its edge, whose corners
+/// must not look cut.
+const INFINITY_STEPS: usize = 1920;
+
 /// How many steps an arc of the disk view is drawn with.
 const DISK_STEPS: usize = 160;
 
@@ -332,6 +336,25 @@ impl Solution {
                     }
                     None
                 }
+                ObjectKind::ConicTangents { lines } => {
+                    let found: Option<Vec<HLine>> = lines
+                        .iter()
+                        .map(|id| solved.lines.get(id).copied())
+                        .collect();
+                    // Its meets with another conic are counted from where it touches the first line.
+                    if let Some((conic, anchor)) = found
+                        .and_then(|l| <[HLine; 5]>::try_from(l).ok())
+                        .and_then(|l| {
+                            let conic = HConic::touching(l).ok()?;
+                            Some((conic, conic.pole(l[0]).ok()?))
+                        })
+                        .filter(|(conic, _)| chart_conic(*conic).is_some())
+                    {
+                        solved.conics.insert(object.id, conic);
+                        solved.anchors.insert(object.id, anchor);
+                    }
+                    None
+                }
                 ObjectKind::ConicPolar { point, conic } => {
                     if let (Some(point), Some(conic)) =
                         (solved.points.get(point), solved.conics.get(conic))
@@ -524,6 +547,7 @@ impl Construction {
                 | ObjectKind::Perspectivity { .. }
                 | ObjectKind::Involution { .. }
                 | ObjectKind::ConicFive { .. }
+                | ObjectKind::ConicTangents { .. }
                 | ObjectKind::ConicPolar { .. }
                 | ObjectKind::ConicPole { .. }
                 | ObjectKind::Measure { .. }
@@ -586,10 +610,22 @@ impl Construction {
     }
 
     /// The conics of the document as the chart curves they are drawn as (a hyperbola has both its branches).
+    /// The chart has no place for the line at infinity: a line there is handed over as all of its points, each
+    /// reported as any point at infinity is ([`INFINITE_REACH`] away in its direction).
     pub(crate) fn projective_conics(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
         let disk = self.projective_disk();
-        Solution::solve(self)
-            .conics
+        let Solution { lines, conics, .. } = Solution::solve(self);
+        let at_infinity = lines
+            .into_iter()
+            .filter(|(_, line)| !disk && line.is_at_infinity())
+            .map(|(id, _)| {
+                let run = (0..=INFINITY_STEPS).map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / INFINITY_STEPS as f64;
+                    Vec2::new(t.cos(), t.sin()) * INFINITE_REACH
+                });
+                (id, run.collect())
+            });
+        conics
             .into_iter()
             .filter_map(|(id, conic)| {
                 let chart = chart_conic(conic)?;
@@ -608,6 +644,7 @@ impl Construction {
                 }
                 Some((id, run))
             })
+            .chain(at_infinity)
             .collect()
     }
 
@@ -627,7 +664,9 @@ impl Construction {
             ObjectKind::Line { .. } | ObjectKind::ConicPolar { .. } => {
                 solved.lines.contains_key(&id)
             }
-            ObjectKind::ConicFive { .. } => solved.conics.contains_key(&id),
+            ObjectKind::ConicFive { .. } | ObjectKind::ConicTangents { .. } => {
+                solved.conics.contains_key(&id)
+            }
             kind if kind.is_point() => solved.points.contains_key(&id),
             _ => true,
         }
@@ -803,7 +842,7 @@ impl Construction {
                     .lines
                     .get(&object.id)
                     .map(|line| vec![upper_arc(*line, 120).into_iter().map(vec).collect()]),
-                ObjectKind::ConicFive { .. } => solved
+                ObjectKind::ConicFive { .. } | ObjectKind::ConicTangents { .. } => solved
                     .conics
                     .get(&object.id)
                     .and_then(|conic| conic.on_sphere(DISK_CONIC_STEPS))
@@ -848,6 +887,24 @@ impl Construction {
         out
     }
 
+    /// The conic that touches five lines; one of them may be the line at infinity, which makes it a parabola.
+    pub fn add_conic_touching(&mut self, lines: &[ObjectId]) -> Result<ObjectId, GeometryError> {
+        self.expect_projective()?;
+        crate::ensure_distinct(lines)?;
+        if lines.len() != 5 {
+            return Err(GeometryError::DegenerateDefinition);
+        }
+        for id in lines {
+            let object = self.get(*id).ok_or(GeometryError::UnknownObject(*id))?;
+            if !object.kind.is_straight() {
+                return Err(GeometryError::ExpectedStraight(*id));
+            }
+        }
+        self.push_conic(ObjectKind::ConicTangents {
+            lines: lines.to_vec(),
+        })
+    }
+
     /// The polar line of `point` with respect to `conic`: the tangent when the point is on the conic.
     pub fn add_conic_polar(
         &mut self,
@@ -879,10 +936,9 @@ impl Construction {
 
     fn expect_conic(&self, id: ObjectId) -> Result<(), GeometryError> {
         let object = self.get(id).ok_or(GeometryError::UnknownObject(id))?;
-        // In the projective plane a conic is given by five points; in the Euclidean one any circle or
-        // conic has poles and polars.
+        // In the Euclidean plane circles have poles and polars too.
         let suits = match self.geometry.family {
-            GeometryFamily::Projective => matches!(object.kind, ObjectKind::ConicFive { .. }),
+            GeometryFamily::Projective => object.kind.is_conic(),
             GeometryFamily::Euclidean => object.kind.is_conic() || object.kind.is_circle(),
             _ => {
                 return Err(GeometryError::InvalidProject(
@@ -1272,6 +1328,100 @@ mod tests {
             .map(|(x, y)| point(&mut c, *x, *y))
             .collect();
         assert!(c.add_conic_through(&line).is_err());
+    }
+
+    /// The line at infinity, as the join of the points at infinity of two lines.
+    fn line_at_infinity(c: &mut Construction) -> ObjectId {
+        let ends: Vec<ObjectId> = [(1.0, 0.0), (0.0, 1.0)]
+            .iter()
+            .map(|(x, y)| {
+                let (a, b) = (point(c, 0.0, 0.0), point(c, *x, *y));
+                let line = c.add_line(a, b).unwrap();
+                c.add_point_at_infinity(line).unwrap()
+            })
+            .collect();
+        c.add_line(ends[0], ends[1]).unwrap()
+    }
+
+    #[test]
+    fn a_conic_touches_five_lines_and_follows_them() {
+        let mut c = doc();
+        // Tangents of the unit circle, each through two free points.
+        let mut free = Vec::new();
+        let lines: Vec<ObjectId> = [0.2f64, 1.4, 2.6, 3.9, 5.1]
+            .iter()
+            .map(|t| {
+                let (x, y) = (t.cos(), t.sin());
+                let a = point(&mut c, x - y, y + x);
+                let b = point(&mut c, x + y, y - x);
+                free.push((a, b));
+                c.add_line(a, b).unwrap()
+            })
+            .collect();
+        let conic = c.add_conic_touching(&lines).unwrap();
+        let samples = &c.conic_geometries()[&conic];
+        assert!(samples.len() > 50);
+        assert!(samples.iter().all(|p| (p.length() - 1.0).abs() < 1e-6));
+        // A line it touches meets it once, and its pole is that point.
+        let touch = c.add_intersection(lines[0], conic, 0).unwrap();
+        assert!(c.add_intersection(lines[0], conic, 1).is_err());
+        let pole = c.add_conic_pole(lines[0], conic).unwrap();
+        assert!(c.positions()[&touch].distance(c.positions()[&pole]) < 1e-5);
+        // It holds a point, and moving a line carries the conic along.
+        c.add_point_on(conic, Vec2::new(0.0, 1.0)).unwrap();
+        c.move_point(free[0].0, Vec2::new(1.4, 1.1)).unwrap();
+        let touch = c.positions()[&pole];
+        assert!(c.conic_geometries()[&conic]
+            .iter()
+            .any(|p| p.distance(touch) < 0.05));
+        // The file keeps it; fewer lines, a line twice and a point are refused.
+        let text = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&text).unwrap(), c);
+        assert!(c.add_conic_touching(&lines[..4]).is_err());
+        let twice = [lines[0], lines[0], lines[1], lines[2], lines[3]];
+        assert!(c.add_conic_touching(&twice).is_err());
+        let with_point = [free[0].0, lines[1], lines[2], lines[3], lines[4]];
+        assert!(c.add_conic_touching(&with_point).is_err());
+        assert!(Construction::new().add_conic_touching(&lines).is_err());
+        assert!(!Construction::new().kind_supported(&c.get(conic).unwrap().kind));
+    }
+
+    #[test]
+    fn four_lines_and_the_line_at_infinity_touch_a_parabola() {
+        let mut c = doc();
+        let mut lines = vec![line_at_infinity(&mut c)];
+        for t in [-1.0f64, 0.0, 0.5, 2.0] {
+            // The tangent of y = x² at (t, t²).
+            let (a, b) = (
+                point(&mut c, t, t * t),
+                point(&mut c, t + 1.0, t * t + 2.0 * t),
+            );
+            lines.push(c.add_line(a, b).unwrap());
+        }
+        let conic = c.add_conic_touching(&lines).unwrap();
+        let near: Vec<Vec2> = c.conic_geometries()[&conic]
+            .iter()
+            .copied()
+            .filter(|p| p.is_finite() && p.length() < 5.0)
+            .collect();
+        assert!(near.len() > 10);
+        assert!(near.iter().all(|p| (p.y - p.x * p.x).abs() < 1e-6));
+    }
+
+    #[test]
+    fn the_line_at_infinity_is_handed_to_the_chart_as_its_points() {
+        let mut c = doc();
+        let line = line_at_infinity(&mut c);
+        assert!(!c.straight_geometries().contains_key(&line));
+        let run = &c.conic_geometries()[&line];
+        assert!(run
+            .iter()
+            .all(|p| (p.length() / INFINITE_REACH - 1.0).abs() < 1e-9));
+        assert!(run[0].distance(run[run.len() - 1]) < 1e-3);
+        // In the disk it is the rim, an ordinary curve there.
+        c.set_projective_view(true).unwrap();
+        assert!(!c.conic_geometries().contains_key(&line));
+        assert!(c.projective_disk_curves().contains_key(&line));
     }
 
     #[test]

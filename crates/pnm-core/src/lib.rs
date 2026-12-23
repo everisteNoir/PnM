@@ -91,8 +91,10 @@ impl Vec2 {
         (self - other).length()
     }
 
+    /// Not `hypot`: WebAssembly has no instruction for it, and its software version, which guards against
+    /// overflow far beyond [`MAX_ABS_COORDINATE`], took a quarter of the engine's time on a large drawing.
     pub fn length(self) -> f64 {
-        self.x.hypot(self.y)
+        (self.x * self.x + self.y * self.y).sqrt()
     }
 
     pub fn is_finite(self) -> bool {
@@ -394,6 +396,10 @@ pub enum ObjectKind {
     ConicFive {
         points: Vec<ObjectId>,
     },
+    /// The conic that touches five lines of the projective plane.
+    ConicTangents {
+        lines: Vec<ObjectId>,
+    },
     /// A conic given by its equation `A x² + B xy + C y² + D x + E y + F = 0`
     /// (`coefficients` in that order); a free object.
     ConicMatrix {
@@ -578,6 +584,7 @@ impl ObjectKind {
             }
             Self::Parabola { focus, directrix } => vec![*focus, *directrix],
             Self::ConicFive { points } => points.clone(),
+            Self::ConicTangents { lines } => lines.clone(),
             Self::ConicMatrix { .. } => Vec::new(),
             Self::TangentAt { point } => vec![*point],
             Self::CircleRadius { center, .. } => vec![*center],
@@ -618,6 +625,14 @@ impl ObjectKind {
         matches!(self, Self::Horocycle { .. } | Self::Hypercycle { .. })
     }
 
+    /// True for the parts of a circle. Points lie on them, and curves meet them, on the sphere and in the elliptic plane.
+    pub fn is_arc(&self) -> bool {
+        matches!(
+            self,
+            Self::Arc { .. } | Self::Sector { .. } | Self::Semicircle { .. }
+        )
+    }
+
     /// True for objects with a direction: lines, segments, rays and derived lines.
     pub fn is_straight(&self) -> bool {
         matches!(
@@ -647,6 +662,7 @@ impl ObjectKind {
                 | Self::Hyperbola { .. }
                 | Self::Parabola { .. }
                 | Self::ConicFive { .. }
+                | Self::ConicTangents { .. }
                 | Self::ConicMatrix { .. }
         )
     }
@@ -1036,6 +1052,8 @@ pub enum GeometryError {
     /// The defining points are collinear, coincident or otherwise cannot define the object.
     DegenerateDefinition,
     UnsupportedFormatVersion(u32),
+    /// No rotation of the plane about the centre takes the one direction to the other.
+    NoTurn,
     InvalidProject(String),
     Serialization(String),
 }
@@ -1070,6 +1088,10 @@ impl fmt::Display for GeometryError {
             Self::UnsupportedFormatVersion(version) => {
                 write!(f, "project format version {version} is not supported")
             }
+            Self::NoTurn => write!(
+                f,
+                "no turn about the centre takes the start to that side of it"
+            ),
             Self::InvalidProject(message) => write!(f, "invalid project: {message}"),
             Self::Serialization(message) => write!(f, "project serialization failed: {message}"),
         }
@@ -1456,7 +1478,7 @@ impl Construction {
         end: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
         self.check_arc_points(center, start, end)?;
-        self.push_object(ObjectKind::Arc { center, start, end })
+        self.push_arc(ObjectKind::Arc { center, start, end })
     }
 
     pub fn add_sector(
@@ -1466,7 +1488,16 @@ impl Construction {
         end: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
         self.check_arc_points(center, start, end)?;
-        self.push_object(ObjectKind::Sector { center, start, end })
+        self.push_arc(ObjectKind::Sector { center, start, end })
+    }
+
+    /// In a Cayley–Klein plane the turn may not exist: no boost takes a time-like direction to a space-like one.
+    fn push_arc(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
+        let turns = self.is_ck();
+        self.push_object(kind).map_err(|error| match error {
+            GeometryError::DegenerateDefinition if turns => GeometryError::NoTurn,
+            error => error,
+        })
     }
 
     fn check_arc_points(
@@ -1652,7 +1683,12 @@ impl Construction {
         } else {
             ObjectKind::Ellipse { f1, f2, through }
         };
-        if self.is_hyperbolic() || self.is_spherical() || self.is_elliptic() {
+        if self.is_hyperbolic()
+            || self.is_spherical()
+            || self.is_elliptic()
+            || self.is_ck()
+            || self.is_minkowski()
+        {
             return self.push_conic(kind);
         }
         let shape = if hyperbola {
@@ -2605,10 +2641,13 @@ impl Construction {
             return self.push_intersection(first, second, index);
         }
         if self.is_ck() {
-            // Two lines meet once, a line and a circle twice, two circles up to four times.
+            // Two lines meet once, a line and a circle or conic twice, two of those up to four times.
             let circles = [first, second]
                 .iter()
-                .filter(|id| self.get(**id).is_some_and(|o| o.kind.is_circle()))
+                .filter(|id| {
+                    self.get(**id)
+                        .is_some_and(|o| o.kind.is_circle() || o.kind.is_conic())
+                })
                 .count();
             if index >= [1, 2, 4][circles] {
                 return Err(GeometryError::InvalidIntersectionIndex);
@@ -3296,12 +3335,14 @@ impl Construction {
                 let kind = kinds
                     .get(&dependency)
                     .ok_or(GeometryError::UnknownObject(dependency))?;
+                let holds_points =
+                    kind.is_curve() || kind.is_arc() && (self.is_spherical() || self.is_elliptic());
                 match (&object.kind, slot) {
                     (ObjectKind::CommonPerpendicular { .. }, _) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::CommonPerpendicular { .. }, _) => {}
-                    (ObjectKind::Intersection { .. }, _) if !kind.is_curve() => {
+                    (ObjectKind::Intersection { .. }, _) if !holds_points => {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (
@@ -3342,7 +3383,7 @@ impl Construction {
                     (ObjectKind::Pole { .. }, _) => {}
                     (ObjectKind::ConicPolar { .. }, 1) | (ObjectKind::ConicPole { .. }, 1)
                         if if self.is_projective() {
-                            !matches!(kind, ObjectKind::ConicFive { .. })
+                            !kind.is_conic()
                         } else {
                             !(kind.is_conic() || kind.is_circle())
                         } =>
@@ -3363,10 +3404,12 @@ impl Construction {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::Perspectivity { .. } | ObjectKind::Involution { .. }, 2) => {}
-                    (ObjectKind::PointAtInfinity { .. }, _) if !kind.is_straight() => {
+                    (ObjectKind::PointAtInfinity { .. } | ObjectKind::ConicTangents { .. }, _)
+                        if !kind.is_straight() =>
+                    {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
-                    (ObjectKind::PointAtInfinity { .. }, _) => {}
+                    (ObjectKind::PointAtInfinity { .. } | ObjectKind::ConicTangents { .. }, _) => {}
                     (ObjectKind::Locus { .. }, 0) if !kind.is_point() => {
                         return Err(GeometryError::ExpectedPoint(dependency));
                     }
@@ -3381,7 +3424,7 @@ impl Construction {
                         return Err(GeometryError::ExpectedPoint(dependency));
                     }
                     (ObjectKind::Locus { .. } | ObjectKind::Envelope { .. }, _) => {}
-                    (ObjectKind::PointOn { .. }, _) if !kind.is_curve() => {
+                    (ObjectKind::PointOn { .. }, _) if !holds_points => {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (ObjectKind::PointOn { .. }, _) => {}
@@ -3565,6 +3608,7 @@ impl Construction {
                     if self.geometry.family == geometry::GeometryFamily::Euclidean => {}
                 ObjectKind::PointAtInfinity { .. }
                 | ObjectKind::HarmonicConjugate { .. }
+                | ObjectKind::ConicTangents { .. }
                 | ObjectKind::ConicPolar { .. }
                 | ObjectKind::ConicPole { .. }
                 | ObjectKind::ProjectiveImage { .. }
@@ -3574,6 +3618,13 @@ impl Construction {
                         return Err(GeometryError::InvalidProject(
                             "points at infinity, harmonic conjugates and projective images exist only in projective geometry".into(),
                         ));
+                    }
+                    if let ObjectKind::ConicTangents { lines } = &object.kind {
+                        if lines.len() != 5 || lines.iter().collect::<BTreeSet<_>>().len() != 5 {
+                            return Err(GeometryError::InvalidProject(
+                                "a conic by its tangents needs five different lines".into(),
+                            ));
+                        }
                     }
                     if let ObjectKind::ProjectiveImage { from, to, .. } = &object.kind {
                         if from.len() != 4 || to.len() != 4 {
@@ -3661,7 +3712,14 @@ impl Construction {
                         .any(|id| kinds.get(id).is_some_and(|k| k.is_conic()));
                     let most = match self.glue() {
                         Some(_) => quotient::MOST_MEETINGS as u8 - 1,
-                        None if conic_involved => 3,
+                        // As many as `add_intersection` offers.
+                        None if conic_involved && (self.is_spherical() || self.is_elliptic()) => {
+                            scone::MOST_MEETINGS as u8 - 1
+                        }
+                        None if conic_involved && self.is_hyperbolic() => {
+                            hconic::MOST_MEETINGS as u8 - 1
+                        }
+                        None if conic_involved || self.is_elliptic() || self.is_ck() => 3,
                         None => 1,
                     };
                     if *index > most {
@@ -3804,6 +3862,7 @@ impl Construction {
                         | ObjectKind::Hyperbola { .. }
                         | ObjectKind::Parabola { .. }
                         | ObjectKind::ConicFive { .. }
+                        | ObjectKind::ConicTangents { .. }
                         | ObjectKind::ConicMatrix { .. },
                     ) => Err(GeometryError::UndefinedPoint(id)),
                     _ => Err(GeometryError::ExpectedCurve(id)),

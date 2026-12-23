@@ -19,7 +19,7 @@ pnm-core (Rust)
         +-- project validation / serialization
         +-- basic SVG export
 
-Canvas 2D <--- construction snapshot
+Canvas 2D + WebGL 2 layer <--- construction snapshot
 
 Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 ```
@@ -55,7 +55,7 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 - TypeScript pointer and keyboard event handling.
 - Converts canvas coordinates into mathematical world coordinates.
 - Calls the WASM engine for all construction operations.
-- Draws the returned model using Canvas 2D.
+- Draws the returned model on Canvas 2D (`lib/renderer.ts`), with lines, curves, points and their glows from a hidden WebGL 2 canvas (`lib/glLayer.ts`) copied onto it.
 - Typesets mathematical notation in interface text with KaTeX (`lib/math.ts`, `lib/MathText.svelte`): text marks formulas with `$…$`, KaTeX is a lazily loaded chunk prefetched when the browser is idle, only woff2 fonts are shipped, and each formula is rendered once and cached. Canvas labels, tooltips and accessible names stay plain Unicode text.
 - Two themes (`lib/theme.ts`): Space, the default, and Manim. The theme sits on `<html data-theme>` and in localStorage; CSS gives the Manim stage its charcoal background (the panels stay as in Space), grid and axes are kept per theme (off in Manim), and the renderers ask `isManim()` for colours (`lib/palette.ts`), stroke widths, fonts (KaTeX's Computer Modern, loaded with the theme) and the kind of motion (Manim's `smooth` rate, Create, Write, FadeOut). Glows report zero in the Manim theme (`lib/quality.ts`), which removes every halo at once. For the Manim stage the engine also gives the skin of a hyperbolic surface (`set_skin`, `Lift::skin` and `ball_skin` in `hsurface.rs`: small faces labelled `skin`); the 3D viewer shades it smoothly from corner normals and fills it with WebGL on a canvas of its own laid under the figure, the one place WebGL is used, while Canvas 2D draws everything else. A solid skin hides and dashes what is behind it; a see-through one (opacity under 0.7) is lit like glass, brightest toward its outline, and hides only its own grid.
 - Handles browser file picker and Blob-based downloads.
@@ -88,9 +88,9 @@ Tauri 2 ---> desktop WebView hosting this same frontend/WASM package
 
 ## Renderer strategy
 
-Canvas 2D is the initial live renderer because it is simple, broadly available, and avoids one DOM element per geometry object. Rust remains responsible for construction semantics. TypeScript only maps scene coordinates to pixels and issues draw calls.
+The live renderer is Canvas 2D, because it is simple, broadly available, and avoids one DOM element per geometry object. Rust remains responsible for construction semantics. TypeScript only maps scene coordinates to pixels and issues draw calls.
 
-Measure Canvas 2D first. Consider WebGL 2 if scene complexity or draw-call cost becomes a measured bottleneck. Consider WebGPU later if GPU compute or advanced 3D needs justify its platform and fallback complexity. SVG remains the first vector export target.
+Rasterising many large glowing strokes was its measured bottleneck, so those, and the points, are drawn with WebGL 2 on a hidden canvas and copied over (`docs/PERFORMANCE.md`). Both ways go through the same `Pen` in `renderer.ts`; Canvas 2D takes over where WebGL 2 is missing or would run on the processor, and a layer whose context is lost is made again. Anything new that is stroked should use the pen, so that both draw it. Consider WebGPU later if GPU compute or advanced 3D needs justify its platform and fallback complexity. SVG remains the first vector export target.
 
 ## Desktop strategy
 

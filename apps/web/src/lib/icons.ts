@@ -63,6 +63,7 @@ export const ICONS: Record<string, string> = {
   hyperbola: `<path d="M4 4c3 5 3 11 0 16M20 4c-3 5-3 11 0 16"/>${dot(9, 12, 1.5)}${dot(15, 12, 1.5)}`,
   parabola: `<path d="M5 4c1 14 4 14 7 14s6 0 7-14"/>${dot(12, 11, 1.6)}<path d="M3 21h18" stroke-dasharray="2.5 2.5"/>`,
   conic_five: `<ellipse cx="12" cy="12" rx="9" ry="5.5" transform="rotate(-25 12 12)"/>${dot(5, 15, 1.4)}${dot(19, 9, 1.4)}${dot(12, 6.7, 1.4)}${dot(12, 17.3, 1.4)}${dot(18, 15, 1.4)}`,
+  conic_tangents: `<ellipse cx="12" cy="12" rx="6" ry="4.6"/><path d="M2 7.4h20M2 16.6h20M6 2v20M15 2l7 11M14 22l8-9.5" opacity=".75"/>`,
   vector: `<path d="M4 19L19 5"/><path d="M19 5l-6 1.6M19 5l-1.6 6"/>`,
   measure_distance: '<path d="M4 15h16M4 11v8M20 11v8M12 15v-2.5"/>',
   measure_length: `<path d="M4 18L20 6"/><path d="M4 14l-1.5 3 3 1.5M20 10l1.5-3-3-1.5" opacity=".7"/>`,

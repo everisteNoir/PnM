@@ -515,6 +515,9 @@ pub(crate) fn scurve(index: &Index, id: ObjectId, positions: &Positions) -> Opti
             match scircle(index, *curve, positions) {
                 Some(ring) => Some(SCurve::whole(perpendicular_part(ring.center, p)?, p)),
                 None => {
+                    if let Some(arc) = sarc(&index.get(curve)?.kind, positions) {
+                        return Some(SCurve::whole(perpendicular_part(arc.centre, p)?, p));
+                    }
                     let mut whole = scurve(index, *curve, positions)?;
                     whole.arc = None;
                     Some(whole)
@@ -569,6 +572,45 @@ fn shape(index: &Index, id: ObjectId, positions: &Positions) -> Option<Shape> {
     scurve(index, id, positions)
         .map(Shape::Curve)
         .or_else(|| scircle(index, id, positions).map(Shape::Circle))
+}
+
+/// A shape that can be met: a line, segment, circle, … or the arc of an `Arc`, `Sector` or `Semicircle`, which is
+/// its circle with the sweep it keeps from parameter 0.
+type Reach = (Shape, Option<f64>);
+
+fn reach(index: &Index, id: ObjectId, positions: &Positions) -> Option<Reach> {
+    shape(index, id, positions).map(|s| (s, None)).or_else(|| {
+        let arc = sarc(&index.get(&id)?.kind, positions)?;
+        Some((Shape::Circle(arc.circle), Some(arc.sweep)))
+    })
+}
+
+/// Whether the parameter `t` of a circle lies on the arc that sweeps from 0.
+pub(crate) fn sweep_holds(sweep: f64, t: f64) -> bool {
+    let t = t.rem_euclid(TAU);
+    t <= sweep + PARAMETER_TOLERANCE || t >= TAU - PARAMETER_TOLERANCE
+}
+
+/// The parameter on the arc that sweeps from 0 nearest to `t`: its own, or the nearer end.
+pub(crate) fn sweep_nearest(sweep: f64, t: f64) -> f64 {
+    let t = t.rem_euclid(TAU);
+    if t <= sweep {
+        t
+    } else if t - sweep < TAU - t {
+        sweep
+    } else {
+        0.0
+    }
+}
+
+/// [`meet`], but an arc is met only where it runs.
+fn meeting(first: Reach, second: Reach, which: u8) -> Option<Vec3> {
+    let p = meet(first.0, second.0, which)?;
+    let runs = |(shape, sweep): Reach| match (shape, sweep) {
+        (Shape::Circle(c), Some(sweep)) => sweep_holds(sweep, c.parameter(p)),
+        _ => true,
+    };
+    (runs(first) && runs(second)).then_some(p)
 }
 
 /// The `which`-th point where two shapes meet. Two great circles meet in two opposite points; a great
@@ -628,12 +670,14 @@ fn conic_meeting(
     let found = if let Some(second) = sconic(index, other, positions, false) {
         meet_conics(&conic, &second)
     } else {
-        match shape(index, other, positions)? {
-            Shape::Curve(c) => {
+        match reach(index, other, positions)? {
+            (Shape::Curve(c), _) => {
                 let (from, to) = c.range();
                 meet_path(&|t| c.point_at(t), from, to, &conic)
             }
-            Shape::Circle(c) => meet_path(&|t| c.point_at(t), 0.0, TAU, &conic),
+            (Shape::Circle(c), sweep) => {
+                meet_path(&|t| c.point_at(t), 0.0, sweep.unwrap_or(TAU), &conic)
+            }
         }
     };
     found.get(usize::from(which)).copied()
@@ -646,6 +690,9 @@ fn on_curve(index: &Index, curve: ObjectId, positions: &Positions, parameter: f6
     }
     if let Some(c) = scurve(index, curve, positions) {
         return Some(c.point_at(c.clamp(parameter)));
+    }
+    if let Some(arc) = sarc(&index.get(&curve)?.kind, positions) {
+        return Some(arc.point_at(parameter.clamp(0.0, arc.sweep)));
     }
     Some(scircle(index, curve, positions)?.point_at(parameter))
 }
@@ -1022,10 +1069,10 @@ impl Construction {
                     second,
                     index: which,
                 } => match (
-                    shape(&index, *first, &positions),
-                    shape(&index, *second, &positions),
+                    reach(&index, *first, &positions),
+                    reach(&index, *second, &positions),
                 ) {
-                    (Some(a), Some(b)) => meet(a, b, *which),
+                    (Some(a), Some(b)) => meeting(a, b, *which),
                     _ => conic_meeting(&index, *first, *second, &positions, *which),
                 },
                 ObjectKind::PointOn { curve, parameter } => {
@@ -1134,10 +1181,10 @@ impl Construction {
         let positions = self.spherical_positions();
         let index: Index = self.objects.iter().map(|o| (o.id, o)).collect();
         match (
-            shape(&index, first, &positions),
-            shape(&index, second, &positions),
+            reach(&index, first, &positions),
+            reach(&index, second, &positions),
         ) {
-            (Some(a), Some(b)) => meet(a, b, which).and_then(to_plane).is_some(),
+            (Some(a), Some(b)) => meeting(a, b, which).and_then(to_plane).is_some(),
             _ => conic_meeting(&index, first, second, &positions, which)
                 .and_then(to_plane)
                 .is_some(),
@@ -1312,6 +1359,9 @@ impl Construction {
         if let Some(c) = scurve(&index, curve, &positions) {
             return Some(c.clamp(c.parameter(p)));
         }
+        if let Some(arc) = sarc(&index.get(&curve)?.kind, &positions) {
+            return Some(sweep_nearest(arc.sweep, arc.circle.parameter(p)));
+        }
         Some(scircle(&index, curve, &positions)?.parameter(p))
     }
 
@@ -1464,6 +1514,9 @@ impl Construction {
         }
         if let Some(conic) = sconic(&index, id, &positions, false) {
             return Some((0.0, conic.branches() as f64 * TAU));
+        }
+        if let Some(arc) = sarc(&index.get(&id)?.kind, &positions) {
+            return Some((0.0, arc.sweep));
         }
         scircle(&index, id, &positions).map(|_| (0.0, TAU))
     }
@@ -2219,6 +2272,73 @@ mod tests {
         assert!(c.positions()[&moved].distance(c.positions()[&y]) < 1e-9);
         // The globe lists the graticule plus every visible object.
         assert!(c.spherical_items().len() > 8);
+    }
+
+    #[test]
+    fn points_lie_on_arcs_of_the_sphere_and_arcs_meet_only_where_they_run() {
+        let mut c = doc();
+        let spot =
+            |c: &Construction, id: ObjectId| from_plane(c.positions()[&id]).unwrap().vector();
+        let (o, r, q) = (
+            c.add_point(Vec2::ZERO).unwrap(),
+            c.add_point(at(0.0, 0.8)).unwrap(),
+            c.add_point(at(FRAC_PI_2, 0.8)).unwrap(),
+        );
+        // A quarter of a circle about the north pole, a sector on it, and the semicircle over r and q.
+        let arc = c.add_arc(o, r, q).unwrap();
+        let sector = c.add_sector(o, r, q).unwrap();
+        let half = c.add_semicircle(r, q).unwrap();
+        for host in [arc, sector] {
+            // Beside the arc: onto it. Past an end: to that end, on the shorter way round.
+            for (near_to, there) in [
+                (at(0.6, 0.3), at(0.6, 0.8)),
+                (at(-0.5, 0.8), at(0.0, 0.8)),
+                (at(2.5, 0.8), at(FRAC_PI_2, 0.8)),
+            ] {
+                let on = c.add_point_on(host, near_to).unwrap();
+                assert!(c.positions()[&on].distance(there) < 1e-9);
+            }
+        }
+        // The point on the semicircle sees its diameter's ends equally far from the midpoint.
+        let middle = unit(spot(&c, r).add(spot(&c, q))).unwrap();
+        let on = c.add_point_on(half, at(FRAC_PI_2 / 2.0, 0.1)).unwrap();
+        let radius = angle_between(middle, spot(&c, r));
+        assert!(near(angle_between(middle, spot(&c, on)), radius));
+        // A tangent touches an arc at a point on it.
+        assert!(c.add_tangent_at(on).is_ok());
+        // The meridian at 45° meets the whole circle twice, the quarter once; the one at −45° never.
+        let meridian = |c: &mut Construction, along: f64| {
+            let a = c.add_point(at(along, 1.0)).unwrap();
+            c.add_line(o, a).unwrap()
+        };
+        let through = meridian(&mut c, FRAC_PI_2 / 2.0);
+        let past = meridian(&mut c, -FRAC_PI_2 / 2.0);
+        let ring = c.add_circle(r, o).unwrap();
+        for host in [arc, sector] {
+            let met: Vec<_> = (0..2)
+                .filter_map(|i| c.add_intersection(through, host, i).ok())
+                .collect();
+            assert_eq!(met.len(), 1);
+            assert!(c.positions()[&met[0]].distance(at(FRAC_PI_2 / 2.0, 0.8)) < 1e-9);
+            assert!((0..2).all(|i| c.add_intersection(past, host, i).is_err()));
+            // Of the two points where the circles meet, one lies on the quarter.
+            let met = (0..2)
+                .filter(|i| c.add_intersection(ring, host, *i).is_ok())
+                .count();
+            assert_eq!(met, 1);
+        }
+        // Turning the sphere carries the points on arcs along, and the file keeps them.
+        let sliding: Vec<ObjectId> = c.add_point_on(arc, at(0.9, 0.8)).into_iter().collect();
+        let apart = |c: &Construction| angle_between(spot(c, sliding[0]), spot(c, r));
+        let before = apart(&c);
+        c.recentre_sphere(q).unwrap();
+        assert!(near(apart(&c), before));
+        let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert!(near(apart(&again), before));
+        // An arc dragged shorter keeps its point at the end it can no longer pass.
+        let free = c.add_point(at(1.0, 1.2)).unwrap();
+        let short = c.add_arc(q, r, free).unwrap();
+        assert!(c.add_point_on(short, at(0.3, 0.3)).is_ok());
     }
 
     #[test]

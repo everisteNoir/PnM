@@ -7,8 +7,12 @@
 //! (branch `k` over `k·2π .. (k+1)·2π`). Where something meets it is found where the quantity that defines it,
 //! which is zero on the curve, changes sign along the other thing: along a line or circle, which are quick to
 //! follow, or along the first conic when both are conics.
+//!
+//! The conic through five points is that of the Klein model, where lines are straight: what the disk holds of
+//! the one conic of the projective plane through them, as on the sphere and in the Cayley–Klein planes.
 
 use crate::hyperbolic::{DiskPoint, Geodesic};
+use crate::projective::{self, HPoint};
 use crate::{Vec2, RELATIVE_TOLERANCE};
 use std::f64::consts::TAU;
 
@@ -117,14 +121,78 @@ enum Rule {
     Line { directrix: Geodesic },
 }
 
-/// One branch of a conic, found along the rays out of its focus.
+/// One branch of a conic.
 #[derive(Clone, Copy)]
-pub(crate) struct Oval {
+pub(crate) enum Oval {
+    /// Found along the rays out of its focus.
+    Focal(Focal),
+    /// The whole conic through five points.
+    Through(Through),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Focal {
     focus: DiskPoint,
     rule: Rule,
 }
 
-impl Oval {
+/// A conic of the Klein model through `A`, `B` and `C`, as `s² a + s t b + t² c` in homogeneous coordinates,
+/// where `a` and `c` stand for `A` and `C`, `b` for the point where the tangents there cross, and `(1, 1)` is `B`.
+/// These three points are spread over half of the parameter, so it is even enough wherever the conic leaves the disk,
+/// and it follows them when they move.
+#[derive(Clone, Copy)]
+pub(crate) struct Through {
+    conic: projective::HConic,
+    frame: [[f64; 3]; 3],
+}
+
+/// The homogeneous Klein coordinates of a point of the Poincaré disk or of its boundary.
+fn klein(p: Vec2) -> Option<HPoint> {
+    HPoint::new(2.0 * p.x, 2.0 * p.y, 1.0 + p.x * p.x + p.y * p.y).ok()
+}
+
+impl Through {
+    /// `(s, t)` is the cosine and sine of half the angle, so a whole turn goes once round the conic.
+    fn point(&self, angle: f64) -> Option<Vec2> {
+        let (t, s) = (angle / 2.0).sin_cos();
+        let [a, b, c] = self.frame;
+        let [x, y, z]: [f64; 3] =
+            std::array::from_fn(|i| s * s * a[i] + s * t * b[i] + t * t * c[i]);
+        // Inside the disk of the Klein model, and from there to the Poincaré disk.
+        let inside = z * z - x * x - y * y;
+        if inside.is_nan() || inside <= 0.0 {
+            return None;
+        }
+        let reach = z.signum() / (z.abs() + inside.sqrt());
+        DiskPoint::new(Vec2::new(x, y) * reach)
+            .ok()
+            .map(DiskPoint::position)
+    }
+
+    fn level(&self, p: DiskPoint) -> Option<f64> {
+        let p = klein(p.position())?;
+        Some(self.conic.form(p, p))
+    }
+}
+
+/// The conic through five points of the disk or its boundary, or `None` when three of them are on a line.
+pub(crate) fn conic_through(points: [Vec2; 5]) -> Option<HConic> {
+    let mut on = [HPoint::at_infinity(1.0, 0.0).ok()?; 5];
+    for (place, p) in on.iter_mut().zip(points) {
+        *place = klein(p)?;
+    }
+    let conic = projective::HConic::through(on).ok()?;
+    let [a, b, c, ..] = on;
+    let corner = conic.pole(a.join(c).ok()?).ok()?;
+    // The three as columns, scaled so that they add up to `B`.
+    let columns = projective::Matrix3::from_standard_frame([a, corner, c, b]).ok()?;
+    let frame = std::array::from_fn(|k| columns.rows().map(|row| row[k]));
+    Some(HConic {
+        ovals: vec![Oval::Through(Through { conic, frame })],
+    })
+}
+
+impl Focal {
     /// Never decreasing along a ray, `r` from the focus: below zero before the curve and above it after.
     fn value(&self, p: DiskPoint, r: f64) -> Option<f64> {
         Some(match self.rule {
@@ -133,19 +201,29 @@ impl Oval {
             Rule::Line { directrix } => r - p.distance(directrix.foot_of(p.position()).ok()?),
         })
     }
+}
 
+impl Oval {
     /// Zero on the branch and of opposite signs on its two sides.
     fn level(&self, p: DiskPoint) -> Option<f64> {
-        self.value(p, p.distance(self.focus))
+        match self {
+            Self::Focal(oval) => oval.value(p, p.distance(oval.focus)),
+            Self::Through(oval) => oval.level(p),
+        }
     }
 
-    /// The point of the branch in the direction `angle` from the focus; `None` where that ray misses it.
+    /// The point of the branch at `angle`, for a focal one the direction from the focus; `None` where that ray
+    /// misses it, or where the conic is outside the disk.
     fn point(&self, angle: f64) -> Option<Vec2> {
-        crossing(self.focus, angle, |p, r| self.value(p, r))
+        match self {
+            Self::Focal(oval) => crossing(oval.focus, angle, |p, r| oval.value(p, r)),
+            Self::Through(oval) => oval.point(angle),
+        }
     }
 }
 
-/// A conic of the hyperbolic plane: an ellipse or a parabola is one branch, a hyperbola two.
+/// A conic of the hyperbolic plane: an ellipse, a parabola or a conic through five points is one branch, a
+/// hyperbola two.
 pub(crate) struct HConic {
     ovals: Vec<Oval>,
 }
@@ -170,7 +248,7 @@ pub(crate) fn conic_by_foci(
             value: sum,
         };
         return Some(HConic {
-            ovals: vec![Oval { focus: f1, rule }],
+            ovals: vec![Oval::Focal(Focal { focus: f1, rule })],
         });
     }
     let difference = (d1 - d2).abs();
@@ -180,12 +258,14 @@ pub(crate) fn conic_by_foci(
     // One branch round each focus: the points `difference` farther from the other one.
     let ovals = [(f1, f2), (f2, f1)]
         .into_iter()
-        .map(|(near, far)| Oval {
-            focus: near,
-            rule: Rule::Gap {
-                other: far,
-                value: difference,
-            },
+        .map(|(near, far)| {
+            Oval::Focal(Focal {
+                focus: near,
+                rule: Rule::Gap {
+                    other: far,
+                    value: difference,
+                },
+            })
         })
         .collect();
     Some(HConic { ovals })
@@ -193,10 +273,10 @@ pub(crate) fn conic_by_foci(
 
 /// The points as far from `focus` as from `directrix`, or `None` when the focus is on the line.
 pub(crate) fn parabola_of(focus: DiskPoint, directrix: Geodesic) -> Option<HConic> {
-    let oval = Oval {
+    let oval = Oval::Focal(Focal {
         focus,
         rule: Rule::Line { directrix },
-    };
+    });
     if focus.distance(directrix.foot_of(focus.position()).ok()?) <= RELATIVE_TOLERANCE.sqrt() {
         return None;
     }
@@ -428,6 +508,48 @@ mod tests {
         assert_eq!(sides, (true, true));
         assert!(curve.iter().any(|p| p.is_finite() && p.length() > 0.999));
         assert!(nearest(&curve, t) < STEP);
+    }
+
+    #[test]
+    fn five_points_of_a_conic_give_that_conic() {
+        // Of a circle, an ellipse by its foci and a hyperbola, whose five points are on both branches.
+        let circle: Vec<Vec2> = (0..5)
+            .map(|i| walk(at(0.3, -0.2), 1.3 * f64::from(i), 1.1).unwrap())
+            .map(DiskPoint::position)
+            .collect();
+        let round = conic_through(circle.clone().try_into().unwrap()).unwrap();
+        for p in inner(&round.outline().unwrap()) {
+            assert!((p.distance(at(0.3, -0.2)) - 1.1).abs() < 1e-7);
+        }
+        let (f1, f2) = (at(-0.4, 0.1), at(0.35, -0.2));
+        for (through, hyperbola) in [(at(0.1, 0.6), false), (at(0.4, 0.3), true)] {
+            let focal = conic_by_foci(f1, f2, through, hyperbola).unwrap();
+            let turns = TAU * focal.branches() as f64;
+            let on: Vec<Vec2> = (0..400)
+                .filter_map(|i| focal.point(turns * f64::from(i) / 400.0))
+                .filter(|p| p.length() < 0.95)
+                .collect();
+            let five: [Vec2; 5] = std::array::from_fn(|i| on[i * on.len() / 5]);
+            let conic = conic_through(five).unwrap();
+            let outline = conic.outline().unwrap();
+            // The same curve both ways round, and the three first points where the parameter puts them.
+            for p in inner(&outline) {
+                assert!(focal.level(p.position()).unwrap().abs() < 1e-5);
+            }
+            for p in &on {
+                assert!(nearest(&outline, DiskPoint::new(*p).unwrap()) < STEP);
+            }
+            for (i, turn) in [0.0, 0.25, 0.5].into_iter().enumerate() {
+                assert!(conic.point(turn * TAU).unwrap().distance(five[i]) < 1e-9);
+            }
+        }
+        // Points of the boundary count too, and three on a line leave nothing.
+        let ideal = [0.3f64, 2.0, 4.1].map(|t| Vec2::new(t.cos(), t.sin()));
+        let [a, b, c] = ideal;
+        let (p, q) = (Vec2::new(0.2, 0.1), Vec2::new(-0.3, -0.1));
+        assert!(conic_through([p, a, q, b, c]).unwrap().outline().is_some());
+        let line = [-0.5, 0.0, 0.4].map(|x| Vec2::new(x, 0.0));
+        assert!(conic_through([line[0], line[1], line[2], a, b]).is_none());
     }
 
     #[test]

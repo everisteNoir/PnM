@@ -362,6 +362,13 @@ impl HConic {
         .map(|m| Self(m.rows()))
     }
 
+    /// The conic that touches five lines, no three of them through one point. By duality the lines are five
+    /// points of the dual plane; the conic through those has the inverse matrix.
+    pub fn touching(lines: [HLine; 5]) -> Result<Self, ProjectiveError> {
+        let dual = Self::through(lines.map(|line| HPoint(line.0)))?;
+        dual.matrix().inverse().map(|m| Self(m.rows()))
+    }
+
     fn matrix(self) -> Matrix3 {
         Matrix3(self.0)
     }
@@ -594,7 +601,7 @@ impl Matrix3 {
 
     /// The transformation that takes the unit points `(1:0:0)`, `(0:1:0)`, `(0:0:1)` and `(1:1:1)`
     /// to four points no three of which are collinear.
-    fn from_standard_frame(points: [HPoint; 4]) -> Result<Self, ProjectiveError> {
+    pub(crate) fn from_standard_frame(points: [HPoint; 4]) -> Result<Self, ProjectiveError> {
         let [a, b, c, d] = points.map(HPoint::coords);
         let determinant = dot(a, cross(b, c));
         if determinant.abs() <= RELATIVE_TOLERANCE {
@@ -848,6 +855,41 @@ mod tests {
             affine(1.0, 1.0)
         ])
         .is_err());
+    }
+
+    #[test]
+    fn the_conic_touching_five_lines_has_each_of_them_as_a_tangent() {
+        // Tangents of x²/4 + y² = 1, and of the parabola y = x² with the line at infinity as one of them.
+        let ellipse = |t: f64| HLine::new(t.cos() / 2.0, t.sin(), -1.0).unwrap();
+        let parabola = |t: f64| HLine::new(2.0 * t, -1.0, -t * t).unwrap();
+        let families: [[HLine; 5]; 2] = [
+            [0.2, 1.1, 2.4, 3.6, 5.0].map(ellipse),
+            [
+                HLine::at_infinity(),
+                parabola(-1.0),
+                parabola(0.0),
+                parabola(0.5),
+                parabola(2.0),
+            ],
+        ];
+        for lines in families {
+            let conic = HConic::touching(lines).unwrap();
+            for line in lines {
+                let touch = conic.pole(line).unwrap();
+                assert!(conic.form(touch, touch).abs() < 1e-9);
+                assert!(touch.lies_on(line));
+            }
+        }
+        let conic = HConic::touching(families[0]).unwrap();
+        for (x, y) in [(2.0, 0.0), (0.0, 1.0), (-2.0, 0.0), (0.0, -1.0)] {
+            assert!(conic.form(affine(x, y), affine(x, y)).abs() < 1e-9);
+        }
+        // Three of the lines through one point leave no conic.
+        let mut pencil = families[0];
+        pencil[1] = HLine::new(1.0, 0.0, 0.0).unwrap();
+        pencil[2] = HLine::new(0.0, 1.0, 0.0).unwrap();
+        pencil[3] = HLine::new(1.0, 1.0, 0.0).unwrap();
+        assert!(HConic::touching(pencil).is_err());
     }
 
     #[test]

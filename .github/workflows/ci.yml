@@ -21,8 +21,10 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run core tests
         run: cargo test -p pnm-core
-      - name: Lint core
-        run: cargo clippy -p pnm-core --all-targets -- -D warnings
+      - name: Run importer tests
+        run: cargo test -p pnm-import
+      - name: Lint core, importer and WebAssembly bridge
+        run: cargo clippy -p pnm-core -p pnm-import -p pnm-wasm --all-targets -- -D warnings
 
   web:
     name: WebAssembly and Svelte

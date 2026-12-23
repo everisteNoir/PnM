@@ -335,8 +335,6 @@ impl PnmEngine {
             .collect()
     }
 
-    /// Bends the plane of a document of chosen curvature; one drag of the slider is one undo step.
-
     /// Takes the flat plane to another metric or other sides (`"euclidean"`, `"minkowski"`, `"torus"`,
     /// `"mobius"` or `"klein_bottle"`), flattening a curved plane on the way; one undo step. Returns what
     /// `bend` returns: what stands in the way leaves the document as it was, unless `remove` deletes it.
@@ -386,6 +384,7 @@ impl PnmEngine {
         seen.map(|_| ()).map_err(js_error)
     }
 
+    /// Bends the plane of a document of chosen curvature; one drag of the slider is one undo step.
     pub fn bend(&mut self, k: f64, elliptic: bool, remove: bool) -> Result<JsValue, JsValue> {
         self.end_turn();
         let solids = self.construction.solids.clone();
@@ -947,6 +946,11 @@ impl PnmEngine {
         self.create(|c| c.add_conic_through(&points))
     }
 
+    pub fn add_conic_tangents(&mut self, ids: Vec<u32>) -> Result<u32, JsValue> {
+        let lines: Vec<pnm_core::ObjectId> = ids.into_iter().map(oid).collect();
+        self.create(|c| c.add_conic_touching(&lines))
+    }
+
     pub fn add_tangent_at(&mut self, point: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_tangent_at(oid(point)))
     }
@@ -1082,22 +1086,25 @@ impl PnmEngine {
     pub fn space_json(&self) -> Result<String, JsValue> {
         if let Some(lift) = self.lift() {
             // The plane on a surface, with the space fading while the ball comes or goes.
-            let mut space = pnm_core::space::Space::default();
-            space.items = self.construction.hyperbolic_surface_items(lift);
+            let mut space = pnm_core::space::Space {
+                items: self.construction.hyperbolic_surface_items(lift),
+            };
             if self.skin {
                 space.items.extend(lift.skin());
             }
             return serde_json::to_string(&space).map_err(js_error);
         }
         if !self.construction.glued_domain().is_empty() {
-            let mut space = pnm_core::space::Space::default();
-            space.items = self.construction.glued_surface_items();
+            let space = pnm_core::space::Space {
+                items: self.construction.glued_surface_items(),
+            };
             return serde_json::to_string(&space).map_err(js_error);
         }
         if self.construction.is_ck() {
             // A Cayley–Klein plane on its quadric, each point of it a pair of opposite points.
-            let mut space = pnm_core::space::Space::default();
-            space.items = self.construction.ck_surface_items();
+            let space = pnm_core::space::Space {
+                items: self.construction.ck_surface_items(),
+            };
             return serde_json::to_string(&space).map_err(js_error);
         }
         let mut space = self.construction.space.clone();
@@ -1426,6 +1433,7 @@ impl PnmEngine {
     }
 
     /// The frame at `time_ms` as JSON: `{alpha: {id: 0..1}, highlight: [ids], camera, caption, ...}`.
+    #[allow(clippy::too_many_arguments)]
     pub fn timeline_frame(
         &self,
         time_ms: u32,

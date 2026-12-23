@@ -16,8 +16,8 @@ use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::scone::{meet_conics, meet_path, sconic, SConic};
 use crate::sconstruct::{
     angle_between, basis_of, fill_pieces, from_plane, measure_number, meet, perpendicular_part,
-    plane_heading, plane_tangent, polygon_metrics, rotated, spherical_dimension, tessellate,
-    through, to_plane, triangle_centre, unit, SCircle, SCurve, Shape,
+    plane_heading, plane_tangent, polygon_metrics, rotated, spherical_dimension, sweep_holds,
+    sweep_nearest, tessellate, through, to_plane, triangle_centre, unit, SCircle, SCurve, Shape,
 };
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{
@@ -190,6 +190,10 @@ fn scurve(index: &Index, id: ObjectId, positions: &Positions) -> Option<SCurve> 
                     Some(SCurve::whole(perpendicular_part(ring.center, p)?, p))
                 }
                 None => {
+                    if let Some(arc) = earc(index, *curve, positions) {
+                        let p = toward(arc.circle.center, p).unwrap_or(p);
+                        return Some(SCurve::whole(perpendicular_part(arc.circle.center, p)?, p));
+                    }
                     let mut whole = scurve(index, *curve, positions)?;
                     whole.arc = None;
                     Some(whole)
@@ -337,20 +341,12 @@ impl EArc {
     }
 
     fn holds(&self, p: Vec3) -> bool {
-        let t = self.turn_of(p);
-        t <= self.sweep + PARAMETER_TOLERANCE || t >= TAU - PARAMETER_TOLERANCE
+        sweep_holds(self.sweep, self.turn_of(p))
     }
 
     /// The parameter on the arc nearest to the point `p` stands for: its own, or the nearer end.
     fn nearest(&self, p: Vec3) -> f64 {
-        let t = self.turn_of(p);
-        if t <= self.sweep {
-            t
-        } else if t - self.sweep < TAU - t {
-            self.sweep
-        } else {
-            0.0
-        }
+        sweep_nearest(self.sweep, self.turn_of(p))
     }
 }
 
@@ -1403,6 +1399,27 @@ mod tests {
             .collect();
         assert_eq!(met.len(), 1);
         assert!((radius(at(&c, met[0])) - 0.2).abs() < 1e-9);
+        // The file opens again with the points where they were.
+        let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert!(at(&again, on).distance(at(&c, on)) < 1e-9);
+        assert!(at(&again, met[0]).distance(at(&c, met[0])) < 1e-9);
+    }
+
+    #[test]
+    fn every_meeting_point_of_two_circles_survives_the_file() {
+        let mut c = Construction::new_elliptic();
+        let (a, b) = (point(&mut c, -0.45, 0.0), point(&mut c, 0.45, 0.0));
+        let (p, q) = (point(&mut c, 0.0, 0.62), point(&mut c, 0.0, -0.62));
+        let first = c.add_circle(a, p).unwrap();
+        let second = c.add_circle(b, q).unwrap();
+        let met: Vec<ObjectId> = (0..4)
+            .filter_map(|i| c.add_intersection(first, second, i).ok())
+            .collect();
+        assert!(met.len() > 2, "{} points", met.len());
+        let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        for id in met {
+            assert!(again.positions()[&id].distance(c.positions()[&id]) < 1e-9);
+        }
     }
 
     #[test]

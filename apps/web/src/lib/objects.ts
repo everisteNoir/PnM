@@ -1,0 +1,169 @@
+import type { GeometryObject, PointPositions } from './types';
+
+// What an object is called and how it is described, wherever the interface lists or names one.
+
+export function objectTitle(object: GeometryObject): string {
+  if (object.label) return object.label;
+  switch (object.kind.type) {
+    case 'point': return `Point P${object.id}`;
+    case 'midpoint': return `Midpoint P${object.id}`;
+    case 'center': return `Centre P${object.id}`;
+    case 'antipode': return `Antipode P${object.id}`;
+    case 'pole': return `Pole P${object.id}`;
+    case 'polar': return `Polar ${object.id}`;
+    case 'conic_polar': return `Polar ${object.id}`;
+    case 'conic_pole': return `Pole P${object.id}`;
+    case 'perspectivity': case 'involution': return `Image P${object.id}`;
+    case 'inversion': return `Inverse point P${object.id}`;
+    case 'triangle_centre': return `${object.kind.data.centre[0].toUpperCase()}${object.kind.data.centre.slice(1)} P${object.id}`;
+    case 'point_at_infinity': return `Point at infinity P${object.id}`;
+    case 'harmonic_conjugate': return `Harmonic conjugate P${object.id}`;
+    case 'projective_image': return `Image P${object.id}`;
+    case 'offset': return `Point P${object.id}`;
+    case 'intersection': return `Intersection P${object.id}`;
+    case 'line': return `Line ${object.id}`;
+    case 'segment': return `Segment ${object.id}`;
+    case 'ray': return `Ray ${object.id}`;
+    case 'perpendicular': return `Perpendicular ${object.id}`;
+    case 'parallel': return `Parallel ${object.id}`;
+    case 'limiting_parallel': return `Limiting parallel ${object.id}`;
+    case 'horocycle': return `Horocycle ${object.id}`;
+    case 'hypercycle': return `Hypercycle ${object.id}`;
+    case 'common_perpendicular': return `Common perpendicular ${object.id}`;
+    case 'perpendicular_bisector': return `Perpendicular bisector ${object.id}`;
+    case 'angle_bisector': return `Angle bisector ${object.id}`;
+    case 'circle_through_three': return `Circle ${object.id}`;
+    case 'polygon': return `Polygon ${object.id}`;
+    case 'circle_radius': return `Circle ${object.id}`;
+    case 'tangent': return `Tangent ${object.id}`;
+    case 'point_on': return `Point P${object.id} on #${object.kind.data.curve}`;
+    case 'arc': return `Arc ${object.id}`;
+    case 'sector': return `Sector ${object.id}`;
+    case 'semicircle': return `Semicircle ${object.id}`;
+    case 'function': return `y = ${object.kind.data.expression}`;
+    case 'implicit': return object.kind.data.expression;
+    case 'ellipse': return `Ellipse ${object.id}`;
+    case 'hyperbola': return `Hyperbola ${object.id}`;
+    case 'parabola': return `Parabola ${object.id}`;
+    case 'tangent_at': return `Tangent ${object.id}`;
+    case 'angle': case 'line_angle': return `Angle ${object.id}`;
+    case 'measure': return `Measurement ${object.id}`;
+    case 'text': return `Text ${object.id}`;
+    case 'parametric': return `Curve ${object.id}`;
+    case 'locus': return `Locus ${object.id}`;
+    case 'envelope': return `Envelope ${object.id}`;
+    case 'conic_five': case 'conic_tangents': case 'conic_matrix': return `Conic ${object.id}`;
+    case 'circle_compass': return `Circle ${object.id}`;
+    case 'reflect': return `Reflection P${object.id}`;
+    case 'rotate': return `Rotated point P${object.id}`;
+    case 'boost': return `Boosted point P${object.id}`;
+    case 'null_line': return `Light line ${object.id}`;
+    case 'translate': return `Translated point P${object.id}`;
+    case 'dilate': return `Dilated point P${object.id}`;
+    default: return `Circle ${object.id}`;
+  }
+}
+
+export function objectSymbol(object: GeometryObject): string {
+  switch (object.kind.type) {
+    case 'point': return '•';
+    case 'midpoint': return '◦';
+    case 'center': return '◦';
+    case 'antipode': return '⊗';
+    case 'pole': return '⊙';
+    case 'polar': return '／';
+    case 'conic_polar': return '／';
+    case 'conic_pole': return '⊙';
+    case 'inversion': case 'triangle_centre': case 'perspectivity': case 'involution': return '◦';
+    case 'point_at_infinity': return '∞';
+    case 'harmonic_conjugate': return '◦';
+    case 'projective_image': return '◦';
+    case 'offset': return '◦';
+    case 'intersection': return '×';
+    case 'line': return '／';
+    case 'segment': return '⎯';
+    case 'ray': return '↗';
+    case 'perpendicular': return '⊥';
+    case 'parallel': return '∥';
+    case 'limiting_parallel': return '∥';
+    case 'horocycle': case 'hypercycle': return '○';
+    case 'common_perpendicular': return '⊥';
+    case 'perpendicular_bisector': return '⊥';
+    case 'angle_bisector': return '∠';
+    case 'polygon': return '▱';
+    case 'reflect': case 'rotate': case 'boost': case 'translate': case 'dilate': return '◦';
+    default: return '◯';
+  }
+}
+
+/** `shown` holds where the points are drawn, in a model of the plane that moves them. */
+export function objectDetails(object: GeometryObject, shown: PointPositions | null): string {
+  switch (object.kind.type) {
+    case 'point': {
+      // In another model of the plane a point is where that model shows it.
+      const at = shown ? shown.get(object.id) : object.kind.data.position;
+      return at ? `x ${at.x.toFixed(3)} · y ${at.y.toFixed(3)}` : 'On the far hemisphere';
+    }
+    case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
+    case 'center': return `Centre of #${object.kind.data.of}`;
+    case 'antipode': return `Opposite P${object.kind.data.of}`;
+    case 'pole': return `Pole of #${object.kind.data.of}`;
+    case 'polar': return `Polar of P${object.kind.data.of}`;
+    case 'conic_polar': return `Polar of P${object.kind.data.point} for #${object.kind.data.conic}`;
+    case 'conic_pole': return `Pole of #${object.kind.data.line} for #${object.kind.data.conic}`;
+    case 'inversion': return `P${object.kind.data.point} inverted in #${object.kind.data.circle}`;
+    case 'perspectivity': return `P${object.kind.data.point} from P${object.kind.data.center} onto #${object.kind.data.line}`;
+    case 'involution': return `P${object.kind.data.point}, centre P${object.kind.data.center}, axis #${object.kind.data.axis}`;
+    case 'triangle_centre': return `Of the triangle P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c}`;
+    case 'point_at_infinity': return `Direction of #${object.kind.data.of}`;
+    case 'harmonic_conjugate': return `Conjugate of P${object.kind.data.c} for P${object.kind.data.a}, P${object.kind.data.b}`;
+    case 'projective_image': return `Image of P${object.kind.data.point} under P${object.kind.data.from.join(' P')} → P${object.kind.data.to.join(' P')}`;
+    case 'offset': return `${object.kind.data.length} from P${object.kind.data.from} at ${+object.kind.data.degrees.toFixed(2)}°`;
+    case 'intersection': return `Intersection of #${object.kind.data.first} and #${object.kind.data.second}`;
+    case 'line': return `Through P${object.kind.data.start} and P${object.kind.data.end}`;
+    case 'segment': return `From P${object.kind.data.start} to P${object.kind.data.end}`;
+    case 'ray': return `From P${object.kind.data.start} through P${object.kind.data.through}`;
+    case 'perpendicular': return `Through P${object.kind.data.through}, perpendicular to #${object.kind.data.reference}`;
+    case 'parallel': return `Through P${object.kind.data.through}, parallel to #${object.kind.data.reference}`;
+    case 'limiting_parallel': return `Through P${object.kind.data.through}, limiting parallel to #${object.kind.data.reference}`;
+    case 'horocycle': return `About P${object.kind.data.center}, through P${object.kind.data.through}`;
+    case 'hypercycle': return `Of #${object.kind.data.line}, through P${object.kind.data.through}`;
+    case 'common_perpendicular': return `Perpendicular to #${object.kind.data.first} and #${object.kind.data.second}`;
+    case 'perpendicular_bisector': return `Bisects P${object.kind.data.a}–P${object.kind.data.b}`;
+    case 'angle_bisector': return `Angle P${object.kind.data.a} P${object.kind.data.vertex} P${object.kind.data.b}`;
+    case 'circle_through_three': return `Through P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c}`;
+    case 'circle_radius': return `Centre P${object.kind.data.center} · radius ${object.kind.data.radius}`;
+    case 'point_on': return `On #${object.kind.data.curve}`;
+    case 'arc': case 'sector': return `Centre P${object.kind.data.center} from P${object.kind.data.start} to P${object.kind.data.end}`;
+    case 'semicircle': return `Diameter P${object.kind.data.a}–P${object.kind.data.b}`;
+    case 'function': return `f(x) = ${object.kind.data.expression}`;
+    case 'implicit': return `Curve ${object.kind.data.expression}`;
+    case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
+    case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
+    case 'tangent_at': return `At P${object.kind.data.point}`;
+    case 'line_angle': return `#${object.kind.data.first}, #${object.kind.data.second}`;
+    case 'angle': return `P${object.kind.data.a}, P${object.kind.data.vertex}, P${object.kind.data.b}`;
+    case 'text': return object.kind.data.content.replaceAll('\n', ' ').slice(0, 48);
+    case 'parametric': return `(${object.kind.data.x}, ${object.kind.data.y}) for ${object.kind.data.parameter} from ${object.kind.data.from.toFixed(2)} to ${object.kind.data.to.toFixed(2)}`;
+    case 'measure': return `${object.kind.data.quantity} of ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
+    case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
+    case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
+    case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;
+    case 'conic_tangents': return `Touching ${object.kind.data.lines.map((id) => `#${id}`).join(' ')}`;
+    case 'conic_matrix': return 'Given by its equation';
+    case 'circle_compass': return `Centre P${object.kind.data.center} · radius |P${object.kind.data.a}P${object.kind.data.b}|`;
+    case 'tangent': return `From P${object.kind.data.point} to circle #${object.kind.data.circle}`;
+    case 'polygon': return `Vertices ${object.kind.data.vertices.map((id) => `P${id}`).join(' ')}`;
+    case 'reflect': return `P${object.kind.data.point} mirrored in #${object.kind.data.mirror}`;
+    case 'rotate': return `P${object.kind.data.point} turned ${object.kind.data.degrees}° about P${object.kind.data.center}`;
+    case 'boost': return `P${object.kind.data.point} boosted by ${object.kind.data.rapidity} about P${object.kind.data.center}`;
+    case 'null_line': return `Light through P${object.kind.data.through}, ${object.kind.data.index ? 'to the left' : 'to the right'}`;
+    case 'translate': return `P${object.kind.data.point} moved by P${object.kind.data.from}→P${object.kind.data.to}`;
+    case 'dilate': return `P${object.kind.data.point} scaled ×${object.kind.data.factor} from P${object.kind.data.center}`;
+    default: return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;
+  }
+}
+
+export const isTransform = (object: GeometryObject | undefined) => !!object && ['reflect', 'rotate', 'boost', 'dilate', 'translate', 'projective_image', 'inversion', 'perspectivity', 'involution'].includes(object.kind.type);
+
+export const layerBit = (mask: number, layer: number | undefined) => (mask & (1 << (layer ?? 0))) !== 0;

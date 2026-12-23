@@ -231,7 +231,7 @@ export const traitsOf = (id: string | undefined): Traits => TRAITS[geometryOf(id
  */
 const HYPERBOLIC_TOOLS = [
   'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
-  'select', 'point', 'line', 'segment', 'segment_length', 'ray', 'midpoint', 'intersection', 'perpendicular', 'limiting_parallel', 'horocycle', 'hypercycle', 'measure_parallel_angle', 'common_perpendicular', 'center', 'angle_size', 'foot', 'median', 'locus', 'ellipse', 'hyperbola', 'parabola',
+  'select', 'point', 'line', 'segment', 'segment_length', 'ray', 'midpoint', 'intersection', 'perpendicular', 'limiting_parallel', 'horocycle', 'hypercycle', 'measure_parallel_angle', 'common_perpendicular', 'center', 'angle_size', 'foot', 'median', 'locus', 'ellipse', 'hyperbola', 'parabola', 'conic_five',
   'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'translate', 'regular_polygon_center',
   'vector', 'compass', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at',
@@ -264,13 +264,13 @@ const ELLIPTIC_TOOLS = [
 const MINKOWSKI_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center', 'foot', 'median', 'vector', 'light_cone',
   'perpendicular_bisector', 'angle_bisector', 'angle', 'angle_lines', 'tangent_at',
-  'circle', 'compass', 'circle_three', 'polygon', 'reflect', 'reflect_point', 'boost', 'translate', 'dilate',
+  'circle', 'compass', 'circle_three', 'ellipse', 'hyperbola', 'conic_five', 'polygon', 'reflect', 'reflect_point', 'boost', 'translate', 'dilate',
   'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
 ];
 /** What every one of the nine Cayley–Klein planes has: the straight lines of the chart and what the metric gives. */
 const CAYLEY_KLEIN_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center',
-  'parallel', 'limiting_parallel', 'circle', 'polygon', 'angle', 'angle_lines', 'reflect', 'rotate', 'translate', 'conic_five',
+  'parallel', 'limiting_parallel', 'circle', 'arc', 'sector', 'polygon', 'angle', 'angle_lines', 'reflect', 'rotate', 'translate', 'ellipse', 'hyperbola', 'conic_five',
   'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
 ];
 /** Straight lines and what a norm gives: no angle, a perpendicular that is the nearest way, and every translation. */
@@ -294,7 +294,7 @@ const GLUED_TOOLS = [
 /** Incidence only: points, lines (the join), intersections (the meet), conics through five points with pole and polar, and what the cross-ratio gives. No metric, circle or order. */
 const PROJECTIVE_TOOLS = [
   'select', 'point', 'line', 'intersection', 'infinity_point', 'harmonic', 'quadrangle', 'projective_map', 'measure_cross_ratio',
-  'conic_five', 'conic_polar', 'conic_pole',
+  'conic_five', 'conic_tangents', 'conic_polar', 'conic_pole',
 ];
 export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> = {
   euclidean: null,
@@ -420,3 +420,8 @@ export function curvatureLabel(info: GeometryInfo, documentK?: number): string |
   if (info.curvature.kind === 'none') return null;
   return `K = ${formatK(documentK ?? info.curvature.k)}`;
 }
+
+/** Nearly flat is flat. */
+export const snapK = (k: number) => (Math.abs(k) <= .04 ? 0 : k);
+/** Nearly Newtonian is Newtonian. */
+export const snapT = (t: number) => (Math.abs(t) <= .04 ? 0 : t);
