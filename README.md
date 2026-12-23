@@ -5,7 +5,7 @@
 > A point is where motion begins.
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
-![Version](https://img.shields.io/badge/version-0.3.1-informational.svg)
+![Version](https://img.shields.io/badge/version-0.4.0-informational.svg)
 ![Core](https://img.shields.io/badge/core-Rust-orange.svg)
 ![Web](https://img.shields.io/badge/app-web--first-4c8.svg)
 
@@ -39,7 +39,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Move tool and touch:** one Move tool drags points and pans the canvas; *Select area* (or Shift-drag) draws a selection box. Pinch and two-finger gestures work in 2D and 3D, the dock wraps on phones, and a long press opens a tool group.
 - **Infinite feel:** lines, grids and curves dissolve towards the edges of the view instead of stopping; 3D lines are cut to the screen so they never end short.
 - **Animation:** objects draw themselves in and fade out when deleted or hidden, grid and axes toggles animate, and 2D/3D switch with a cross-fade.
-- **Landing page and examples:** the origin of the coordinate plane opens your latest local draft (or a blank canvas); the menu's *Examples* section opens four ready-made constructions (2D and 3D), each with a presentation to play.
+- **Landing page and examples:** the origin of the coordinate plane opens your latest local draft (or a blank canvas); the menu's *Examples* section opens eight ready-made constructions (2D and 3D), each with a presentation to play.
 - **Presentation mode:** a document-level timeline with steps (show, draw-in, hide, highlight, indicate, camera, pause, captions, sliders animated from one value to another with an easing, and in 3D an orbit or full spin of the view) and deterministic playback, which can be recorded as a video (WebM, or MP4 where the browser offers only that).
 - **Import:** GeoGebra `.ggb` files (points, lines, circles, conics, loci, envelopes, vectors, angles, polygons, transformations, styles) with an honest report of what could not be imported. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Export:** `.ggb` (GeoGebra), SVG, PDF (built-in or embedded TrueType font), TikZ and PNG for 2D in every geometry (publication presets, light and dark; `.ggb` is Euclidean only), SVG and PNG for 3D.
@@ -52,14 +52,13 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 
 ## Deliberately not included yet
 
-- Outside the Euclidean plane: `.ggb` export and function graphs. Spacetime and glued-surface documents have no constraints, loci, arcs or 3D objects; glued surfaces have no slope or tangent lines. The Taxicab, Chebyshev and Galilean metrics are only listed, not built.
+- Outside the Euclidean plane: `.ggb` export and function graphs. Spacetime and glued-surface documents have no constraints, loci, arcs or 3D objects; glued surfaces have no slope or tangent lines.
 - Elliptic documents have no rays, semicircles, translations or 3D objects beyond the half sphere. Spherical documents have no 3D objects beyond the globe. Projective documents have no constraints and no conic sections other than those through five points or touching five lines. Arcs of a Cayley–Klein plane carry no points, and in 3D a hyperbolic document shows its plane on a surface only. Tools that have no meaning in a geometry are not offered in its dock.
 - Cloud accounts, synchronization, collaboration, sharing links, or server-side storage.
-- Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer skips tangents at a point, compass circles, conic equations and translations.
+- Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer leaves out conics given by an equation, constraints and what GeoGebra has no command for, and lists them.
 - Lists, statistics, spreadsheet, CAS and scripting from GeoGebra files.
-- Layer visibility toggles (layers here only set the drawing order, as in GeoGebra).
-- Attaching a 3D point to a plane as a lasting constraint (snapping only lands it there).
-- WebGPU rendering and video export.
+- Moving a selection as one outside the Euclidean plane.
+- WebGPU rendering.
 - A universal 60 FPS guarantee (measured results are in `docs/PERFORMANCE.md`).
 
 See [PLAN.md](PLAN.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).

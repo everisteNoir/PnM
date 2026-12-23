@@ -1,8 +1,8 @@
 # Roadmap
 
-This roadmap complements `PLAN.md`. The current release is 0.3.1: a web-first, local-first geometry workspace with Euclidean, hyperbolic, spherical, elliptic and projective geometry; unreleased work joins the curved ones into one plane of adjustable curvature and adds Minkowski spacetime and the torus, Möbius strip and Klein bottle. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
+This roadmap complements `PLAN.md`. The current release is 0.4.0: a web-first, local-first geometry workspace whose plane has an adjustable curvature (hyperbolic, Euclidean, spherical, elliptic), with the other Cayley–Klein planes, Minkowski spacetime, normed planes, Hilbert and Funk geometry, the projective plane and the torus, Möbius strip and Klein bottle beside it. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
 
-## Current progress (2026-12-18)
+## Current progress (2026-12-23)
 
 The curvature work (one plane of any K, the new models, measured lengths kept when bending) was merged into `main` in pull requests 23 and 24.
 
@@ -16,8 +16,8 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 | CI on GitHub | Runs on every pull request. The interaction-test job can fail when the runner's browser takes more than 15 s to start; re-running it clears that |
 | Operation-based undo/redo, labels and styles | Done (undo/redo in `pnm-core`/`pnm-wasm`; styles and an inspector in the UI) |
 | Automated UI tests | Main interactions covered by `scripts/ui-test.mjs` (headless Chrome or Edge), run in CI |
-| Desktop (Tauri) build and smoke test | Not run in this phase |
-| Third-party license compliance | Audit in `docs/COPYRIGHT_AUDIT.md`; MPL-2.0 acceptance and icon provenance still open |
+| Desktop (Tauri) build and smoke test | Not part of 0.4.0, which is released for the web only |
+| Third-party license compliance | Audit in `docs/COPYRIGHT_AUDIT.md`; MPL-2.0 acceptance and the provenance of the desktop icon still open; both concern only the desktop shell |
 
 ## 0.2.0 — Hybrid Architecture Foundation
 

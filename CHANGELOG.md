@@ -4,56 +4,14 @@ All notable changes to PnM are documented here.
 
 ## [Unreleased]
 
-### Performance
+## [0.4.0] — 2026-12-23
 
-- **Large drawings move smoothly:** lines, curves, points and their glows are now drawn by the graphics card (WebGL 2). With 1,000 objects, hovering, panning and placing a circle keep up with the display, where a frame of the flat plane took about 100 ms on an integrated GPU. The look, the glows and the animations of both themes are kept, and where WebGL 2 is missing the app draws as before.
-- **The K and Time sliders** are much smoother in a large drawing: the closed Objects panel and the unseen 3D view no longer work along at every step, and each step is drawn once instead of three times. The status line keeps its place while a count in it runs, so it can be read.
-- **Ten thousand objects:** the names of points that stand still are kept drawn between frames, so hovering over such a drawing takes less than half the time.
-- **Bending the plane** no longer stops for a moment when the slider leaves or crosses K = 0. The closed guide laid out all its formulas then, and a font was loaded for a switch without text. The engine also computes lengths faster in the browser.
+### Summary
 
-### Testing
-
-- A new interaction test draws a sample with WebGL 2 and with Canvas 2D in both themes and fails when the pictures differ, or when the drawing does not come back after the graphics card drops it. `--bench-interact` no longer reads the canvas back every frame, which cost more than the drawing.
-
-- CI also runs the tests of the `.ggb` importer and lints it and the WebAssembly bridge. The web app is published only after CI has passed on `main`; before, it was published beside CI, even when a check failed.
-
-- `--bench` also times the WebAssembly boundary (the snapshot as JS objects and as JSON, the geometry arrays) and the raster cost of its scene, whole and by kind of object. Results, a Canvas 2D experiment and a WebGL 2 comparison are in `docs/PERFORMANCE.md`.
-
-- `node scripts/ui-test.mjs --bench-open 10000` times opening the app with a draft of that many objects and reads the JS heap after it. A new interaction test opens a 1,500-object draft and fails when the hidden canvas is drawn behind the landing page or when every row of the Objects list is on the page at once.
-
-- `node scripts/ui-test.mjs --only <text>` runs only the tests whose name contains the text.
-
-- `node scripts/ui-test.mjs --bench-interact 1000` loads the same scene of about that many objects in the flat plane and in the Galilean, de Sitter and co-Euclidean planes and reports how long the app's frames take while hovering, panning, placing a circle and dragging the K or Time slider, raster included. A new interaction test fails when placing a Galilean circle takes more than 50 ms a frame.
-
-### Fixed
-
-- The Objects and Properties panel no longer shows a scrollbar along its bottom edge.
-- **Fitting the view** leaves points at infinity of the projective chart out; it went off to where nothing is drawn.
-- **A saved elliptic drawing opens again** when it has a point on an arc, or the third or fourth point where two circles meet: the file was written, but opening it, and the draft kept in the browser, was refused. The same held for the later meeting points of conics on the sphere, in the elliptic and in the hyperbolic plane, and of circles in the Cayley–Klein planes.
-- The lighter effects of a lagging machine now also come on in a very large drawing, where a frame takes a second or more: such frames used to be taken for a hidden page and ignored. A frame that spans a hidden page is still left out.
-- **A large drawing opens in less than half the time:** a 10,000-object draft took about 15 s to reach the canvas and now takes 6–7 s, and the page holds 9 MB of JavaScript memory instead of 51 MB. The **Objects list** shows the first 200 rows of each group and the next 200 each time its end is scrolled near, marked by a "… more" line, instead of putting every row on the page at once, each gliding in. The canvas is no longer drawn while it is hidden behind the landing page, which held up the click on the origin.
-- A document that opens **on the sphere or in the elliptic plane** shows the grid of circles and rays about the origin at once, instead of cross-fading to it from the square grid as if the plane were being bent.
-- Making a circle in the **Galilean and co-Euclidean planes** no longer slows the app to a few frames a second. Its dashed guide (two lines of simultaneous events) reached ten thousand units past the screen, and a dashed stroke costs its whole length; the guide, and the dashed absolute of a Cayley–Klein plane, are now cut to the view first (about 180 ms a frame before, one frame of 16.7 ms now).
-- A curve that is deleted or undone in the **hyperbolic, spherical, elliptic or Cayley–Klein** planes now fades out as it does in the flat plane, instead of vanishing at once. The fading copy used to be drawn from the engine's shapes, which no longer held the deleted object; it now keeps the shapes the engine last gave every curve, arc, conic and angle.
-- A **Galilean circle** (two lines of simultaneous events) is no longer drawn with a third, slanting line joining its two lines, and the lines of a Cayley–Klein plane no longer end short of the screen after the view has been moved far.
-- The **Cancel** button of a construction under way stands above the panel at the bottom instead of over the marks of its K slider, and slides along when the panel grows or shrinks.
-- On a narrow screen the **Geometry table** no longer runs off the left edge: it is centred on the panel rather than on its button.
-- **Circles of the Cayley–Klein planes** are sampled for the size they are drawn at, so they cost far less to compute, send and draw: where Time is below zero a circle is a hyperbola, and it now takes about 40 points instead of 800.
-- Every object a step creates now draws itself in (or pulses, for a point), not only the one the tool selects: the second light line of a light cone, the other tangent, the sides and diagonal points of a complete quadrangle, and objects that come back on undo.
-- Lines of a **Cayley–Klein plane** draw in the way lines of the flat plane do, out from between their two points and only as far as the screen shows. They used to be sent thousands of units long, so their draw-in happened almost entirely off screen and they seemed to appear at once. Dragging the **Time** slider near 0, where a circle becomes a very long ellipse or two lines of simultaneous events, no longer stutters either. A reflection there now slides its point to its image along the line through the mirror's pole.
-- The dimension line of a **distance on the sphere** (and in the elliptic plane) whose arc runs through the far side no longer flies off across the screen: its stand-off and gauge lines are scaled by the largest stretch of the map along the arc.
-
-### Changed
-
-- **The 3D view of the hyperbolic plane shows it on a surface only**: it opens on the hemisphere, and the list offers the hemisphere, the hyperboloid and the pseudosphere; hyperbolic 3D space in the Poincaré ball is no longer offered. The hyperboloid is now a solid, glossy bowl like the other surfaces, cut off at a height of 6 with a light rim instead of fading out (what lies farther out in the plane is counted in the status line), and the view rises to look into it.
-- **Arcs and sectors in the Cayley–Klein planes**: about a centre from one point to the side of another, as a turn of that plane goes. Where Time is zero or below a turn is a shear or a boost, which does not reach every side, and the app says so.
-- **A conic through five points of the hyperbolic plane**, which carries points, has tangents and meets the other curves. A flat drawing with one can now be bent below K = 0.
-- **Projective conics by their tangents, and the line at infinity in the chart**: a tool draws the conic that touches five lines and follows them. The line at infinity, which the chart had no picture of, is drawn round the edge of the view and can be picked; as one of the five tangents it makes the conic a parabola.
-- **Points on arcs of the sphere, and intersections with them**: arcs, the arcs of sectors and semicircles take a point that slides between their two ends, a tangent there, and meet lines, circles, conics and each other where they run. Turning the sphere carries such points along.
-- **Points on elliptic arcs, and intersections with them**: in the elliptic plane the point tool puts a point on an arc or the arc of a sector, where it slides between the two ends, and the intersection tool finds where an arc meets a line, a circle, another arc or a conic, keeping only the points on the part the arc runs over.
-- **Two themes, Space and Manim, in place of the light theme** (menu or command palette). Space is the look PnM has always had and stays the default. Manim draws like the Manim videos of the Anphia channel: a plain charcoal stage without stars, grid or axes (both can be turned back on, and come back in Space), brick-red circles, jade lines and polygons filled almost solid under every stroke, amber points named in upright Computer Modern (Greek letters in math italic), angles as filled jade wedges with their name inside, cream lettering and an orange highlight. In 3D every solid is plain shaded grey, a sphere a smooth grey ball, the globe of spherical geometry too, and what a solid or the globe hides is dashed. The hyperbolic models follow the same rules: the hemisphere, the hyperboloid and the pseudosphere are smooth, glossy grey surfaces like the globe's ball, rims light grey, and what a surface hides is dashed or left out. The grid on a model (the globe or a hyperbolic surface) is off and comes back with the Grid button: its lines draw themselves along the surface as they brighten, in one second, and fade out when it is turned off. A picked sphere keeps its grey and its outline turns orange. The surfaces are shaded on the GPU (WebGL), so turning them stays smooth. The panels, buttons and their effects are those of Space. Its motion is Manim's: a new object is drawn in by Create in one second on Manim's `smooth` rate, a point grows out of its centre, a text is written (Write), a deleted object fades out (FadeOut), transforms move on `smooth`, a picked object turns yellow and an indicated one swells in yellow. The 3D view follows the same look. Changing theme dips the stage to black and back; a light theme saved before opens as Space.
-
-- When a figure has more than 16 points, a bend now keeps each point's distance from the origin exactly, and says how many drawn lengths change. Before, a large figure only followed the radial map.
+- One plane of any curvature, with the nine Cayley–Klein planes, normed planes, Hilbert and Funk geometry, Minkowski spacetime and glued surfaces beside it.
+- Lines, curves and points are drawn by the graphics card, so a drawing of 1,000 objects moves with the display.
+- Two themes, Space and Manim; selections that move as one; coordinates that can be typed; names of points that can be placed.
+- Projects saved by 0.3.1 open unchanged. Older builds refuse a project that uses what is new here.
 
 ### Added
 
@@ -127,13 +85,61 @@ All notable changes to PnM are documented here.
 - A list of keyboard shortcuts, opened with `?` or from the menu.
 - Default colours after things in the night sky, the same in every geometry and in 3D: free points and plain lines stay white; a pinned point is red-giant orange, a point sliding on a curve aurora green, a constructed point and an angle Sun gold, a constructed line Neptune blue, a circle Saturn sand, a conic nebula violet, a polygon Jupiter tan, a function graph pink, a locus Uranus cyan. A colour you pick still wins, the white swatch now means white, and **Reset style** returns the default colour. Exports from the engine are unchanged.
 
+### Changed
+
+- **The 3D view of the hyperbolic plane shows it on a surface only**: it opens on the hemisphere, and the list offers the hemisphere, the hyperboloid and the pseudosphere; hyperbolic 3D space in the Poincaré ball is no longer offered. The hyperboloid is now a solid, glossy bowl like the other surfaces, cut off at a height of 6 with a light rim instead of fading out (what lies farther out in the plane is counted in the status line), and the view rises to look into it.
+- **Arcs and sectors in the Cayley–Klein planes**: about a centre from one point to the side of another, as a turn of that plane goes. Where Time is zero or below a turn is a shear or a boost, which does not reach every side, and the app says so.
+- **A conic through five points of the hyperbolic plane**, which carries points, has tangents and meets the other curves. A flat drawing with one can now be bent below K = 0.
+- **Projective conics by their tangents, and the line at infinity in the chart**: a tool draws the conic that touches five lines and follows them. The line at infinity, which the chart had no picture of, is drawn round the edge of the view and can be picked; as one of the five tangents it makes the conic a parabola.
+- **Points on arcs of the sphere, and intersections with them**: arcs, the arcs of sectors and semicircles take a point that slides between their two ends, a tangent there, and meet lines, circles, conics and each other where they run. Turning the sphere carries such points along.
+- **Points on elliptic arcs, and intersections with them**: in the elliptic plane the point tool puts a point on an arc or the arc of a sector, where it slides between the two ends, and the intersection tool finds where an arc meets a line, a circle, another arc or a conic, keeping only the points on the part the arc runs over.
+- **Two themes, Space and Manim, in place of the light theme** (menu or command palette). Space is the look PnM has always had and stays the default. Manim draws like the Manim videos of the Anphia channel: a plain charcoal stage without stars, grid or axes (both can be turned back on, and come back in Space), brick-red circles, jade lines and polygons filled almost solid under every stroke, amber points named in upright Computer Modern (Greek letters in math italic), angles as filled jade wedges with their name inside, cream lettering and an orange highlight. In 3D every solid is plain shaded grey, a sphere a smooth grey ball, the globe of spherical geometry too, and what a solid or the globe hides is dashed. The hyperbolic models follow the same rules: the hemisphere, the hyperboloid and the pseudosphere are smooth, glossy grey surfaces like the globe's ball, rims light grey, and what a surface hides is dashed or left out. The grid on a model (the globe or a hyperbolic surface) is off and comes back with the Grid button: its lines draw themselves along the surface as they brighten, in one second, and fade out when it is turned off. A picked sphere keeps its grey and its outline turns orange. The surfaces are shaded on the GPU (WebGL), so turning them stays smooth. The panels, buttons and their effects are those of Space. Its motion is Manim's: a new object is drawn in by Create in one second on Manim's `smooth` rate, a point grows out of its centre, a text is written (Write), a deleted object fades out (FadeOut), transforms move on `smooth`, a picked object turns yellow and an indicated one swells in yellow. The 3D view follows the same look. Changing theme dips the stage to black and back; a light theme saved before opens as Space.
+
+- When a figure has more than 16 points, a bend now keeps each point's distance from the origin exactly, and says how many drawn lengths change. Before, a large figure only followed the radial map.
+
+### Performance
+
+- **Large drawings move smoothly:** lines, curves, points and their glows are now drawn by the graphics card (WebGL 2). With 1,000 objects, hovering, panning and placing a circle keep up with the display, where a frame of the flat plane took about 100 ms on an integrated GPU. The look, the glows and the animations of both themes are kept, and where WebGL 2 is missing the app draws as before.
+- **The K and Time sliders** are much smoother in a large drawing: the closed Objects panel and the unseen 3D view no longer work along at every step, and each step is drawn once instead of three times. The status line keeps its place while a count in it runs, so it can be read.
+- **Ten thousand objects:** the names of points that stand still are kept drawn between frames, so hovering over such a drawing takes less than half the time.
+- **Bending the plane** no longer stops for a moment when the slider leaves or crosses K = 0. The closed guide laid out all its formulas then, and a font was loaded for a switch without text. The engine also computes lengths faster in the browser.
+
 ### Fixed
 
+- The Objects and Properties panel no longer shows a scrollbar along its bottom edge.
+- **Fitting the view** leaves points at infinity of the projective chart out; it went off to where nothing is drawn.
+- **A saved elliptic drawing opens again** when it has a point on an arc, or the third or fourth point where two circles meet: the file was written, but opening it, and the draft kept in the browser, was refused. The same held for the later meeting points of conics on the sphere, in the elliptic and in the hyperbolic plane, and of circles in the Cayley–Klein planes.
+- The lighter effects of a lagging machine now also come on in a very large drawing, where a frame takes a second or more: such frames used to be taken for a hidden page and ignored. A frame that spans a hidden page is still left out.
+- **A large drawing opens in less than half the time:** a 10,000-object draft took about 15 s to reach the canvas and now takes 6–7 s, and the page holds 9 MB of JavaScript memory instead of 51 MB. The **Objects list** shows the first 200 rows of each group and the next 200 each time its end is scrolled near, marked by a "… more" line, instead of putting every row on the page at once, each gliding in. The canvas is no longer drawn while it is hidden behind the landing page, which held up the click on the origin.
+- A document that opens **on the sphere or in the elliptic plane** shows the grid of circles and rays about the origin at once, instead of cross-fading to it from the square grid as if the plane were being bent.
+- Making a circle in the **Galilean and co-Euclidean planes** no longer slows the app to a few frames a second. Its dashed guide (two lines of simultaneous events) reached ten thousand units past the screen, and a dashed stroke costs its whole length; the guide, and the dashed absolute of a Cayley–Klein plane, are now cut to the view first (about 180 ms a frame before, one frame of 16.7 ms now).
+- A curve that is deleted or undone in the **hyperbolic, spherical, elliptic or Cayley–Klein** planes now fades out as it does in the flat plane, instead of vanishing at once. The fading copy used to be drawn from the engine's shapes, which no longer held the deleted object; it now keeps the shapes the engine last gave every curve, arc, conic and angle.
+- A **Galilean circle** (two lines of simultaneous events) is no longer drawn with a third, slanting line joining its two lines, and the lines of a Cayley–Klein plane no longer end short of the screen after the view has been moved far.
+- The **Cancel** button of a construction under way stands above the panel at the bottom instead of over the marks of its K slider, and slides along when the panel grows or shrinks.
+- On a narrow screen the **Geometry table** no longer runs off the left edge: it is centred on the panel rather than on its button.
+- **Circles of the Cayley–Klein planes** are sampled for the size they are drawn at, so they cost far less to compute, send and draw: where Time is below zero a circle is a hyperbola, and it now takes about 40 points instead of 800.
+- Every object a step creates now draws itself in (or pulses, for a point), not only the one the tool selects: the second light line of a light cone, the other tangent, the sides and diagonal points of a complete quadrangle, and objects that come back on undo.
+- Lines of a **Cayley–Klein plane** draw in the way lines of the flat plane do, out from between their two points and only as far as the screen shows. They used to be sent thousands of units long, so their draw-in happened almost entirely off screen and they seemed to appear at once. Dragging the **Time** slider near 0, where a circle becomes a very long ellipse or two lines of simultaneous events, no longer stutters either. A reflection there now slides its point to its image along the line through the mirror's pole.
+- The dimension line of a **distance on the sphere** (and in the elliptic plane) whose arc runs through the far side no longer flies off across the screen: its stand-off and gauge lines are scaled by the largest stretch of the map along the arc.
 - The pulsing ring around the origin of the landing page is centred on the point again, stays one thin line and comes less often.
 - Two circles of **spherical** geometry that are asked for their intersection now meet on both of them: unless their centres were a right angle apart, the point was put off the circles.
 - Hyperbolic limiting parallels could swap their numbers when the reference line was moved across the centre of the disk, carrying whatever was built on one over to the other.
 - Several keys did not do what the toolbar said: `O` picked the Locus tool instead of toggling object snap, `=` picked the 3D plane tool instead of zooming in the 2D view, and `-` picked a parabola constraint instead of zooming out. Hints for keys that were taken by another tool (arc, sector, ellipse, parabola, five-point conic) are gone.
 - A draft edit made just before the page is hidden or closed is now saved, and a draft that cannot be written is reported instead of being dropped silently.
+
+### Testing
+
+- A new interaction test draws a sample with WebGL 2 and with Canvas 2D in both themes and fails when the pictures differ, or when the drawing does not come back after the graphics card drops it. `--bench-interact` no longer reads the canvas back every frame, which cost more than the drawing.
+
+- CI also runs the tests of the `.ggb` importer and lints it and the WebAssembly bridge. The web app is published only after CI has passed on `main`; before, it was published beside CI, even when a check failed.
+
+- `--bench` also times the WebAssembly boundary (the snapshot as JS objects and as JSON, the geometry arrays) and the raster cost of its scene, whole and by kind of object. Results, a Canvas 2D experiment and a WebGL 2 comparison are in `docs/PERFORMANCE.md`.
+
+- `node scripts/ui-test.mjs --bench-open 10000` times opening the app with a draft of that many objects and reads the JS heap after it. A new interaction test opens a 1,500-object draft and fails when the hidden canvas is drawn behind the landing page or when every row of the Objects list is on the page at once.
+
+- `node scripts/ui-test.mjs --only <text>` runs only the tests whose name contains the text.
+
+- `node scripts/ui-test.mjs --bench-interact 1000` loads the same scene of about that many objects in the flat plane and in the Galilean, de Sitter and co-Euclidean planes and reports how long the app's frames take while hovering, panning, placing a circle and dragging the K or Time slider, raster included. A new interaction test fails when placing a Galilean circle takes more than 50 ms a frame.
 
 ## [0.3.1] — 2026-12-12
 
