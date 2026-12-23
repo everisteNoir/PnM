@@ -278,6 +278,11 @@ async function frames(page, act) {
 const glide = async (page, steps, at, extra = {}) => {
   for (let i = 0; i < steps; i++) { const [x, y] = at(i); await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, ...extra }); await sleep(16); }
 };
+/** Unfolds the list under More in the table of geometries, and waits until it stands still. */
+const openMore = async (page) => {
+  await page.press('.ck-more');
+  await page.until(`(async () => { const list = document.querySelector('#ck-more'), at = () => list?.getBoundingClientRect().height ?? 0, was = at(); await new Promise((done) => setTimeout(done, 120)); return was > 40 && at() === was; })()`, 'the list under More');
+};
 const press = (page, type, x, y) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
 
 const A = [420, 430];
@@ -1039,9 +1044,17 @@ const TESTS = [
   ['builds a circle, a light cone and a boost in spacetime', async (page) => {
     await start(page);
     await page.press('button[aria-label="Geometry"]');
-    // The nine Cayley–Klein planes can be chosen, and so can the normed planes beside them.
+    // The nine Cayley–Klein planes can be chosen, and so can the normed planes beside them, under More.
+    await openMore(page);
     expect(await page.evaluate(`[...document.querySelectorAll('.ck-side button')].map((b) => b.textContent).join()`).then((text) => text.includes('ℓp') && text.includes('Hexagonal') && text.includes('Hilbert')), 'the normed planes and Hilbert geometry are not listed');
     expect(await page.evaluate(`document.querySelectorAll('.ck-grid [role="radio"]').length`) === 9, 'the table does not have nine planes');
+    // Picture and name stand in the middle of their cell, and the table is there without scrolling.
+    const off = await page.evaluate(`Math.max(...[...document.querySelectorAll('.ck-cell')].map((cell) => {
+      const box = cell.getBoundingClientRect(), top = cell.querySelector('svg').getBoundingClientRect(), name = cell.querySelector('b').getBoundingClientRect();
+      return Math.max(Math.abs((top.top + name.bottom) / 2 - (box.top + box.bottom) / 2), Math.abs((name.left + name.right) / 2 - (box.left + box.right) / 2), Math.abs((top.left + top.right) / 2 - (box.left + box.right) / 2));
+    }))`);
+    expect(off <= 1, `a cell of the table is ${off} px off its middle`);
+    expect(await page.evaluate(`(() => { const menu = document.querySelector('#ck-table').getBoundingClientRect(); return [...document.querySelectorAll('.ck-cell')].every((c) => c.getBoundingClientRect().bottom <= menu.bottom); })()`), 'a row of the table is cut off');
     await page.press('.ck-cell[aria-label^="Minkowski"]');
     // Through the Galilean plane: Time slides to −1 and the document becomes Minkowski spacetime again.
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'minkowski'`, 'the plane to reach Minkowski');
@@ -1285,7 +1298,8 @@ const TESTS = [
     await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment');
     await page.key('Escape');
     await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'ℓp');
+    await openMore(page);
+    await page.press('#ck-more button', 'ℓp');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.gauge?.q === 1`, 'the taxicab plane');
     expect(kinds(await page.objects()) === 'point,point,segment', 'the segment did not come along');
     expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Taxicab')`), 'the geometry button does not name the norm');
@@ -1332,14 +1346,16 @@ const TESTS = [
     await page.key('Escape');
     await page.click(640, 315);
     await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Drawn');
+    await openMore(page);
+    await page.press('#ck-more button', 'Drawn');
     // A triangle and its mirror image make a hexagon.
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.gauge?.corners?.length === 6`, 'the drawn unit circle');
   }],
   ['measures inside a Hilbert domain and switches to Funk', async (page) => {
     await start(page);
     await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Hilbert');
+    await openMore(page);
+    await page.press('#ck-more button', 'Hilbert');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'hilbert' || !!document.querySelector('.domain-row')`, 'the Hilbert geometry');
     await page.press('.domain-row button', 'Disk');
     await page.key('c');
@@ -1378,6 +1394,36 @@ const TESTS = [
     await page.key('p');
     await page.click(640, 300);
     await page.untilDraft((list) => kinds(list) === 'point', 'a point on the quadric');
+  }],
+  ['writes measurements, angles and texts on the quadric of a plane, in 3D', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Anti-de Sitter"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === -1`, 'anti-de Sitter');
+    await page.key('p');
+    for (const [x, y] of [[640, 400], [680, 380], [690, 410]]) await page.click(x, y);
+    await page.untilDraft((l) => l.length === 3, 'three events');
+    // The same document with an angle, a distance and a text of two lines.
+    const doc = await page.draft();
+    const [a, b, c] = doc.objects.map((o) => o.id);
+    const add = (type, data) => doc.objects.push({ id: doc.next_id++, kind: { type, data } });
+    add('angle', { a: b, vertex: a, b: c });
+    add('measure', { quantity: 'distance', targets: [a, b] });
+    add('text', { content: 'first line\nsecond line', position: { x: .2, y: -.4 } });
+    await page.load('/empty');
+    await page.evaluate(`localStorage.setItem('pnm-autosave', ${JSON.stringify(JSON.stringify(doc))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas');
+    await page.evaluate(`(() => {
+      window.written = { flat: new Set(), space: new Set() };
+      const plain = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...at) { window.written[this.canvas.classList.contains('space3d') ? 'space' : 'flat'].add(text); return plain.call(this, text, ...at); };
+    })()`);
+    await page.press('button.mode-toggle');
+    const said = `[...window.written.space]`;
+    await page.until(`${said}.includes('first line') && ${said}.includes('second line')`, 'the text on the quadric');
+    await page.until(`${said}.some((t) => /^φ = [0-9.]+$/.test(t)) && ${said}.some((t) => /^[στ] = [0-9.]+$/.test(t))`, 'the angle and the distance on the quadric');
   }],
   ['lets the quadric of a plane run on and dissolve, in 3D', async (page) => {
     await start(page);

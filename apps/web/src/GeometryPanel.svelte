@@ -9,7 +9,7 @@
   import { slide } from 'svelte/transition';
   import { eased, glide, grow, unfold } from './lib/motion';
   import MathText from './lib/MathText.svelte';
-  import { MENU, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SHAPES, bends, type GeometryId, formatK, snapK, snapT, traitsOf } from './lib/geometries';
+  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SHAPES, bends, type GeometryId, formatK, snapK, snapT, traitsOf } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, GeometryObject, PnmEngine, PointPositions } from './lib/types';
 
@@ -253,6 +253,10 @@
     }
   }
 
+  /** Whether the list under More is unfolded: asked for, or because the document is in one of them. */
+  let moreOpen = false;
+  $: if (planeOpen === 'geometry' && (normed || hilbert)) moreOpen = true;
+
   function toggleAbsolute(): void {
     showAbsolute = !showAbsolute;
     try { window.localStorage.setItem('pnm-show-absolute', String(showAbsolute)); } catch { /* Storage may be unavailable. */ }
@@ -460,13 +464,20 @@
               <button class="bend-switch ck-absolute" role="switch" aria-checked={showAbsolute} disabled={family !== 'cayley_klein'} data-tip={family !== 'cayley_klein' ? 'Drawn in the five new cells, where it is not the edge of the picture' : undefined} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>
               <p class="curv-group">Other geometries</p>
               {#each MENU as info (info.id)}
-                <button role="radio" aria-checked={info.id === family} class:current={info.id === family} onclick={() => { planeOpen = null; chooseGeometry(info.id); }}>{info.name}<em>{info.model}</em></button>
+                <button role="radio" aria-checked={info.id === family} class:current={info.id === family} onclick={() => { planeOpen = null; chooseGeometry(info.id); }}><span class="ck-name"><svg viewBox="0 0 24 24" aria-hidden="true">{@html info.icon}</svg>{info.name}</span><em>{info.model}</em></button>
               {/each}
-              <p class="curv-group">Normed planes</p>
-              {#each NORMED as entry (entry.name)}
-                {@const on = normed && (snapshot.geometry?.gauge?.kind ?? 'lp') === entry.kind}
-                <button role="radio" aria-checked={on} class:current={on} onclick={() => void chooseNorm(entry.kind, entry.q ?? 0)}><MathText text={entry.name} /><em><MathText text={entry.tag} /></em></button>
-              {/each}
+              <button class="ck-more" aria-expanded={moreOpen} aria-controls="ck-more" onclick={() => (moreOpen = !moreOpen)}>More<i class:up={moreOpen}></i></button>
+              {#if moreOpen}
+                <div id="ck-more" transition:slide={{ duration: 260 }}>
+                  {#each NORMED as entry (entry.name)}
+                    {@const on = normed && (snapshot.geometry?.gauge?.kind ?? 'lp') === entry.kind}
+                    <button role="radio" aria-checked={on} class:current={on} onclick={() => void chooseNorm(entry.kind, entry.q ?? 0)}><MathText text={entry.name} /><em><MathText text={entry.tag} /></em></button>
+                  {/each}
+                  {#each MORE as info (info.id)}
+                    <button role="radio" aria-checked={info.id === family} class:current={info.id === family} onclick={() => { planeOpen = null; chooseGeometry(info.id); }}>{info.name}<em>{info.model}</em></button>
+                  {/each}
+                </div>
+              {/if}
               </div>
             </div>
           {/if}

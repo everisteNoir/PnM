@@ -300,7 +300,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
 }
 
 /// `σ` for a proper distance, `τ` for a proper time, `s = 0` along light.
-fn interval_text(value: f64) -> String {
+pub(crate) fn interval_text(value: f64) -> String {
     if value > 0.0 {
         format!("σ = {}", number(value))
     } else if value < 0.0 {

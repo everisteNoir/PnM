@@ -1,6 +1,6 @@
 # Normed planes and Hilbert geometry
 
-Beside the nine Cayley–Klein planes, the **Geometry** table lists two more kinds of geometry whose lines are the straight lines of the picture and whose distances are their own:
+Beside the nine Cayley–Klein planes, the **Geometry** table lists, under *More*, two more kinds of geometry whose lines are the straight lines of the picture and whose distances are their own:
 
 - **normed planes**, where the distance from `a` to `b` is `‖b − a‖` for a norm other than the Euclidean one;
 - **Hilbert geometry**, the inside of a convex domain measured by cross-ratios, and its one-way cousin, **Funk geometry**.
@@ -38,7 +38,7 @@ Angles, rotations other than a half turn, reflections in a line, arcs, conics an
 
 ## Hilbert and Funk geometry
 
-Choose **Hilbert** under *Other geometries*. Only the inside of the **domain** is the geometry, and its edge is infinitely far away. The domains are a triangle, a square, a hexagon, the disk, or a convex polygon of the document (*Selected polygon*).
+Choose **Hilbert** under *More*. Only the inside of the **domain** is the geometry, and its edge is infinitely far away. The domains are a triangle, a square, a hexagon, the disk, or a convex polygon of the document (*Selected polygon*).
 
 For two points `a` and `b` inside, let the line through them leave the domain at `a⁻` beyond `a` and at `b⁺` beyond `b`. Then
 
