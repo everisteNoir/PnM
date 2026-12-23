@@ -601,7 +601,7 @@ impl Matrix3 {
 
     /// The transformation that takes the unit points `(1:0:0)`, `(0:1:0)`, `(0:0:1)` and `(1:1:1)`
     /// to four points no three of which are collinear.
-    fn from_standard_frame(points: [HPoint; 4]) -> Result<Self, ProjectiveError> {
+    pub(crate) fn from_standard_frame(points: [HPoint; 4]) -> Result<Self, ProjectiveError> {
         let [a, b, c, d] = points.map(HPoint::coords);
         let determinant = dot(a, cross(b, c));
         if determinant.abs() <= RELATIVE_TOLERANCE {

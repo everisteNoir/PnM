@@ -231,7 +231,7 @@ export const traitsOf = (id: string | undefined): Traits => TRAITS[geometryOf(id
  */
 const HYPERBOLIC_TOOLS = [
   'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
-  'select', 'point', 'line', 'segment', 'segment_length', 'ray', 'midpoint', 'intersection', 'perpendicular', 'limiting_parallel', 'horocycle', 'hypercycle', 'measure_parallel_angle', 'common_perpendicular', 'center', 'angle_size', 'foot', 'median', 'locus', 'ellipse', 'hyperbola', 'parabola',
+  'select', 'point', 'line', 'segment', 'segment_length', 'ray', 'midpoint', 'intersection', 'perpendicular', 'limiting_parallel', 'horocycle', 'hypercycle', 'measure_parallel_angle', 'common_perpendicular', 'center', 'angle_size', 'foot', 'median', 'locus', 'ellipse', 'hyperbola', 'parabola', 'conic_five',
   'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',
   'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'translate', 'regular_polygon_center',
   'vector', 'compass', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at',

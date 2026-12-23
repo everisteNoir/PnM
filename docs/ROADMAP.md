@@ -8,7 +8,7 @@ The curvature work (one plane of any K, the new models, measured lengths kept wh
 
 | Area | State |
 |---|---|
-| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic, projective and Cayley–Klein geometries | Done; 461 unit tests in `pnm-core` and 21 in `pnm-import` passing |
+| Rust core: 2D constructions, conics, constraints, measurements, 3D, presentation timeline, and the hyperbolic, spherical, elliptic, projective and Cayley–Klein geometries | Done; 509 unit tests in `pnm-core` and 21 in `pnm-import` passing |
 | Explicit dependency graph (parents, children, ancestors, descendants) | Done; used for deletion and the properties panel |
 | WASM bridge and web UI for all of the above | Done; main interactions covered by automated UI tests, the rest exercised by hand |
 | Tool rail: mouse-drag scrolling, hidden scrollbar | Done |
@@ -134,7 +134,8 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Hyperbolic conics meet lines, circles, cycles and each other, carry points and have a tangent at a point (2026-12-19).
 - [x] Hyperbolic space (3D): lines meet planes and spheres, planes meet in lines, points are held on lines, planes and spheres, reflections, rotations and translations, and measurements (2026-12-19).
 - Hyperbolic space has had no way in from the app since 2026-12-20: the 3D view shows the plane on a surface only. The engine (`hsolid.rs`) and its tests are kept. An older document with objects in the ball still opens and keeps them when saved (checked 2026-12-23), but they are not drawn, and the app does not say so.
-- [ ] Still open: envelope, function graphs, conics by five points; in 3D: circles, arcs, perpendiculars and parallels, tangents and solids.
+- [x] Conic through five points, that of the Klein model (2026-12-23).
+- [ ] Still open: envelope, function graphs; in 3D: circles, arcs, perpendiculars and parallels, tangents and solids.
 - [x] Segment of given length in the hyperbolic, spherical and elliptic planes (2026-12-18). Dilation has no meaning there.
 - [x] SVG, PDF, TikZ and PNG export of hyperbolic, spherical and projective documents (2026-12-16).
 - [ ] Export to `.ggb` (GeoGebra has no hyperbolic plane, so this stays refused unless a way to express it is found).

@@ -1043,6 +1043,49 @@ const TESTS = [
     await sleep(300);
     expect(kinds(await page.objects()) === before, 'points of the failed ellipse stayed');
   }],
+  ['draws a sector of de Sitter space where a boost reaches, and a hyperbolic conic through five points', async (page) => {
+    await start(page);
+    await page.key('Escape');
+    const palette = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="de Sitter"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === -1`, 'de Sitter space');
+    await bent(page);
+    await page.key('Escape');
+    // Both ends above the centre: a sector. Then one above it and one beside it: no boost goes there.
+    await palette('Sector (centre');
+    for (const at of [[640, 420], [625, 370], [660, 365]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,sector', 'the sector');
+    await palette('Arc (centre');
+    for (const at of [[640, 420], [625, 370], [700, 425]]) await page.click(...at);
+    await page.until(`document.body.textContent.includes('no turn about the centre')`, 'the reason');
+    expect(!kinds(await page.objects()).includes('arc'), 'an arc was made where there is none');
+    // The hyperbolic plane: a conic through five points, and a segment that crosses it twice.
+    await start(page);
+    await page.press('.bend-marks button', 'hyperbolic');
+    await bent(page);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'hyperbolic'`, 'the hyperbolic plane');
+    await sleep(800);
+    await palette('Conic through 5');
+    for (const at of [[720, 400], [650, 340], [560, 390], [600, 460], [690, 450]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,point,point,conic_five', 'the conic');
+    await page.key('Escape');
+    await page.key('s');
+    await page.click(500, 420);
+    await page.click(790, 420);
+    await page.untilDraft((list) => kinds(list).endsWith(',segment'), 'a segment across it');
+    await page.key('Escape');
+    await page.key('x');
+    await page.click(530, 420);
+    await page.click(702, 435);
+    await page.untilDraft((list) => kinds(list).endsWith(',segment,intersection,intersection'), 'the two points where they meet');
+  }],
   ['keeps the length of a segment while the Time slider is dragged', async (page) => {
     await start(page);
     await page.key('s');

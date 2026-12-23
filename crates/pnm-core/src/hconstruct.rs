@@ -461,6 +461,10 @@ fn hconic_of(
         ObjectKind::Parabola { focus, directrix } => {
             hconic::parabola_of(at(focus)?, hcurve(index, *directrix, positions)?.geodesic)
         }
+        ObjectKind::ConicFive { points } => {
+            let on: Option<Vec<Vec2>> = points.iter().map(|p| positions.get(p).copied()).collect();
+            hconic::conic_through(on?.try_into().ok()?)
+        }
         _ => None,
     }
 }
@@ -842,6 +846,7 @@ impl Construction {
                     | ObjectKind::Ellipse { .. }
                     | ObjectKind::Hyperbola { .. }
                     | ObjectKind::Parabola { .. }
+                    | ObjectKind::ConicFive { .. }
             ),
             GeometryFamily::Spherical => Self::spherical_kind_supported(kind),
             GeometryFamily::Projective => Self::projective_kind_supported(kind),
@@ -2454,6 +2459,44 @@ mod cycle_tests {
             }
             last = now;
         }
+    }
+
+    #[test]
+    fn a_conic_through_five_hyperbolic_points_is_met_and_carries_points() {
+        let mut c = Construction::new_hyperbolic();
+        let on = [
+            (0.5, 0.0),
+            (0.1, 0.35),
+            (-0.45, 0.1),
+            (-0.2, -0.3),
+            (0.3, -0.25),
+        ];
+        let five = on.map(|(x, y)| c.add_point(Vec2::new(x, y)).unwrap());
+        let conic = c.add_conic_through(&five).unwrap();
+        // The line through two of its points meets it there and nowhere else.
+        let line = c.add_line(five[0], five[2]).unwrap();
+        let meets = [0, 1].map(|i| c.add_intersection(line, conic, i).unwrap());
+        assert!(c.add_intersection(line, conic, 2).is_err());
+        let slides = c.add_point_on(conic, Vec2::new(0.1, 0.35)).unwrap();
+        let tangent = c.add_tangent_at(slides).unwrap();
+        let at = c.positions();
+        for (x, y) in [on[0], on[2]] {
+            let p = Vec2::new(x, y);
+            assert!(meets.iter().any(|m| at[m].distance(p) < 1e-9));
+        }
+        assert!(at[&slides].distance(Vec2::new(0.1, 0.35)) < 1e-6);
+        assert!(c.hyperbolic_object_defined(tangent));
+        // A point near the first stays near it while another of the five is moved.
+        let near = c.add_point_on(conic, Vec2::new(0.49, 0.03)).unwrap();
+        for step in 1..=30 {
+            c.move_point(five[4], Vec2::new(0.3 + 0.01 * f64::from(step), -0.25))
+                .unwrap();
+            assert!(c.positions()[&near].distance(Vec2::new(0.5, 0.0)) < 0.1);
+        }
+        assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
+        let line = [(-0.5, 0.0), (0.0, 0.0), (0.4, 0.0), (0.1, 0.5), (0.2, -0.3)];
+        let flat = line.map(|(x, y)| c.add_point(Vec2::new(x, y)).unwrap());
+        assert!(c.add_conic_through(&flat).is_err());
     }
 
     #[test]
