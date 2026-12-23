@@ -102,7 +102,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon, disk or polygon (2026-12-19).
 - [x] Cayley–Klein: arcs and sectors, where a turn of the plane reaches from one end to the other (2026-12-23).
 - [ ] Cayley–Klein, still open: a conformal disk model for K ≠ 0; points at infinity; points on arcs.
-- [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17).
+- [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17), and a 3D view on its two flat sheets (2026-12-23).
 - [x] Torus, Möbius strip and Klein bottle: their rectangle on the canvas, 3D for the first two, and switching between them and the plane with the construction kept (2026-12-17).
 - [ ] Still open in those three: constraints, loci, arcs and tangent lines; curvature that varies from place to place.
 - [x] Spherical: the turn of the sphere is animated, points sliding on a circle given by its radius are carried through it, and the plane view has a grid of latitude and longitude (2026-12-16).
