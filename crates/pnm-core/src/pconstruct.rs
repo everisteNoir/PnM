@@ -53,6 +53,10 @@ struct Solution {
 /// How many samples a conic of the disk view is drawn with.
 const DISK_CONIC_STEPS: usize = 480;
 
+/// How many points of the line at infinity the chart is given: the view draws them along its edge, whose corners
+/// must not look cut.
+const INFINITY_STEPS: usize = 1920;
+
 /// How many steps an arc of the disk view is drawn with.
 const DISK_STEPS: usize = 160;
 
@@ -615,8 +619,8 @@ impl Construction {
             .into_iter()
             .filter(|(_, line)| !disk && line.is_at_infinity())
             .map(|(id, _)| {
-                let run = (0..=DISK_CONIC_STEPS).map(|k| {
-                    let t = std::f64::consts::TAU * k as f64 / DISK_CONIC_STEPS as f64;
+                let run = (0..=INFINITY_STEPS).map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / INFINITY_STEPS as f64;
                     Vec2::new(t.cos(), t.sin()) * INFINITE_REACH
                 });
                 (id, run.collect())

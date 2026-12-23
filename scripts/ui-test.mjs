@@ -1400,40 +1400,50 @@ const TESTS = [
     await page.until(`(() => { const b = document.querySelector('button.origin'); return b && !b.disabled; })()`, 'the engine');
     await page.press('button.origin');
     await page.until(`!document.querySelector('.landing')`, 'the canvas');
-    // Counts the names written on any canvas in one frame, and keeps the picture of that frame.
+    // Counts the names written on any canvas and the pictures laid on the drawing, one or more for every frame drawn.
     await page.evaluate(`{
-      window.written = 0;
-      const real = CanvasRenderingContext2D.prototype.fillText;
-      CanvasRenderingContext2D.prototype.fillText = function (...a) { window.written++; return real.apply(this, a); };
-      window.frameOf = async (x) => {
-        const canvas = document.querySelector('canvas[aria-label="Geometry construction canvas"]');
-        window.written = 0;
-        canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: 3 }));
-        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
+      window.written = 0; window.laid = 0;
+      const { fillText, drawImage } = CanvasRenderingContext2D.prototype;
+      const canvas = document.querySelector('canvas[aria-label="Geometry construction canvas"]');
+      CanvasRenderingContext2D.prototype.fillText = function (...a) { window.written++; return fillText.apply(this, a); };
+      CanvasRenderingContext2D.prototype.drawImage = function (...a) { if (this.canvas === canvas) window.laid++; return drawImage.apply(this, a); };
+      const picture = () => {
         // On black: the colour of a pixel that is all but clear means nothing.
         const copy = document.createElement('canvas');
         copy.width = canvas.width; copy.height = canvas.height;
         const c = copy.getContext('2d');
         c.fillStyle = '#000'; c.fillRect(0, 0, copy.width, copy.height); c.drawImage(canvas, 0, 0);
-        return { written: window.written, pixels: c.getImageData(0, 0, copy.width, copy.height).data };
+        return c.getImageData(0, 0, copy.width, copy.height).data;
+      };
+      window.apart = (a, b) => { let far = 0; for (let i = 0; i < a.length; i++) far = Math.max(far, Math.abs(a[i] - b[i])); return far; };
+      // Passes the pointer over the drawing, which draws it again, and waits until it stands still.
+      window.pass = async () => {
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        const move = (x, y) => canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y }));
+        window.written = 0; window.laid = 0;
+        for (let x = 400; x <= 880; x += 40) { move(x, 400); await wait(30); }
+        move(3, 3);
+        let last = picture();
+        for (let i = 0; i < 40; i++) {
+          await wait(150);
+          const now = picture();
+          if (window.laid && !apart(last, now)) return { written, laid, now };
+          last = now;
+        }
+        return { written, laid, now: null };
       };
     }`);
-    // A fresh frame, in which the names are written, between two kept ones. Only when those two are alike is nothing else
-    // moving. In Manim's theme there are no glows, which come and go with the speed of the machine.
-    await page.until(`(async () => {
-      const far = (a, b) => { let far = 0; for (let i = 0; i < a.pixels.length; i++) far = Math.max(far, Math.abs(a.pixels[i] - b.pixels[i])); return far; };
-      const kept = await frameOf(5);
+    // In Manim's theme there are no glows, which come and go with the speed of the machine.
+    const { still, kept, fresh, far } = await page.evaluate(`(async () => {
+      await pass();
+      const kept = await pass();
       document.fonts.dispatchEvent(new Event('loadingdone'));
-      const fresh = await frameOf(6);
-      await frameOf(7);
-      const after = await frameOf(8);
-      if (kept.written || fresh.written < 200 || far(kept, after)) return false;
-      window.apart = far(kept, fresh);
-      return true;
-    })()`, 'a frame that writes no names, and one that writes them', 40000);
-    const far = await page.evaluate('window.apart');
-    // Laying the names down together rounds once more than laying them down one by one.
-    expect(far <= 3, `a kept name differs by ${far}`);
+      const fresh = await pass();
+      return { still: !!kept.now && !!fresh.now, kept: kept.written, fresh: fresh.written, far: kept.now && fresh.now ? apart(kept.now, fresh.now) : -1 };
+    })()`);
+    expect(still, 'the drawing did not come to rest');
+    expect(kept === 0 && fresh > 200, `${kept} names written while the pointer passed over a still drawing, ${fresh} after the fonts changed`);
+    expect(far === 0, `a name written anew differs by ${far} from the one that was kept`);
   }],
   ['draws the same with WebGL as with Canvas 2D, in both themes, and again after the graphics card drops the layer', async (page) => {
     const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });

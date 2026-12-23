@@ -1655,11 +1655,11 @@ function drawPointName(context: CanvasRenderingContext2D, dot: Dot, object: Geom
 }
 
 /** Names of points that stand still, kept drawn: with thousands of them on the screen they are most of a frame, and
- *  while the pointer only passes over the drawing they are the same in every one. */
+ *  while the pointer only passes over the drawing they are the same in every one. Moving names go through the same sheet:
+ *  letters laid down on the drawing itself come out a little different at their edges, and would shimmer as they stop. */
 const NAMES_KEPT = 200;
 let nameSheet: HTMLCanvasElement | null = null;
 let namesDrawn: { places: Float64Array; names: (string | number)[]; ink: string } | null = null;
-let sheetReady = false;
 if (typeof document !== 'undefined') document.fonts?.addEventListener('loadingdone', () => { namesDrawn = null; });
 
 function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject, number][], width: number, height: number, dpr: number): void {
@@ -1677,15 +1677,17 @@ function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject
     places[3 * i] = dot.x; places[3 * i + 1] = dot.y; places[3 * i + 2] = dot.alpha * grow; names[i] = object.label ?? object.id;
     if (same && (last!.places[3 * i] !== dot.x || last!.places[3 * i + 1] !== dot.y || last!.places[3 * i + 2] !== places[3 * i + 2] || last!.names[i] !== names[i])) same = false;
   });
-  if (!same) { namesDrawn = { places, names, ink }; sheetReady = false; draw(context); return; }
-  if (!sheetReady) {
+  if (!same) {
     nameSheet ??= document.createElement('canvas');
-    nameSheet.width = context.canvas.width; nameSheet.height = context.canvas.height;
+    const { width: w, height: h } = context.canvas;
+    if (nameSheet.width !== w || nameSheet.height !== h) { nameSheet.width = w; nameSheet.height = h; }
     const on = nameSheet.getContext('2d');
     if (!on) { draw(context); return; }
+    on.setTransform(1, 0, 0, 1, 0, 0);
+    on.clearRect(0, 0, w, h);
     on.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw(on);
-    sheetReady = true;
+    namesDrawn = { places, names, ink };
   }
   context.drawImage(nameSheet!, 0, 0, width, height);
 }
