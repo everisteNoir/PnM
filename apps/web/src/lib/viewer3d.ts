@@ -1,4 +1,5 @@
 import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
+import { legible, legibleHex, onLight } from './ground';
 import { drawTexName } from './renderer';
 import { fadeEdgesWithMask } from './edgeFade';
 import { CurveLayer } from './glLayer';
@@ -147,7 +148,7 @@ class SkinLayer {
       out[k++] = p.x / width * 2 - 1;
       out[k++] = 1 - p.y / height * 2;
       out[k++] = .98 - 1.96 * (nearness(p) - lo) / span; // the nearest is the smallest
-      out[k++] = out[k++] = out[k++] = (27 + 120 * shade) / 255; // from the edge of the globe's ball (#1b1b1b) past its highlight
+      out[k++] = out[k++] = out[k++] = bodyGrey(27 + 120 * shade) / 255; // from the edge of the globe's ball (#1b1b1b) past its highlight
       out[k++] = alpha;
     };
     for (const f of faces) {
@@ -172,7 +173,13 @@ export interface PointerHandler {
 }
 
 /** The grid on a surface that goes on forever. */
-const NET_INK = '#8aa0b8', NET_ALPHA = .2;
+const NET_INK = legibleHex('#8aa0b8'), NET_ALPHA = .2;
+/** The ink of points, lines, names and axes without a colour of their own. */
+const WHITE = legible('255,255,255');
+/** Manim: a grey of a shaded body, and of the rims and edges on it. On a light ground bodies are light, so that names are read on them. */
+const bodyGrey = (v: number): number => (onLight ? Math.min(255, Math.round(145 + .75 * v)) : v);
+const greyHex = (v: number): string => `#${bodyGrey(v).toString(16).padStart(2, '0').repeat(3)}`;
+const RIM = onLight ? '#5a5a5a' : '#c4c4c4', EDGE = onLight ? '#6c6c6c' : '#8c8c8c';
 const BORN_MS = 750;
 /** On-screen radius (px) from which each finer grid layer of a sphere fades in; it is fully in 30% further. */
 const DETAIL_FROM = [0, 110, 240];
@@ -362,7 +369,7 @@ export class Viewer3D {
     for (const [t0, groups] of come) next.push({ copies: copies!, groups, t0, gone: false });
     this.copies = next;
     if (next.length) for (const { id, color } of data.items) if (id !== undefined && color) this.copyInk.set(id, color);
-    this.copyInk.set(0, '#8aa0b8');
+    this.copyInk.set(0, NET_INK);
   }
   /** Lays the copies down on the layer; false where the graphics card cannot, and they are drawn like all the rest. */
   private drawCopies(layer: CurveLayer, now: number, width: (thin: boolean, lit: boolean) => number): boolean {
@@ -377,7 +384,7 @@ export class Viewer3D {
       turn: [c.sy, c.cy, c.sp, c.cp], view: [c.width / 2, c.height / 2, c.unit, c.perspective ? c.distance : 0],
       fade: fade ? [fade.from, fade.to, this.veil ? 1 : 2] : [0, 0, 0], front: this.sheet && this.front.columns ? this.front : null, sphere: this.globe, behind: .38,
     }, ({ id }) => ({
-      rgb: manim && lit(id) ? MANIM_GOLD : hexToRgb(this.copyInk.get(id)) ?? (manim ? MANIM_INK : '255,255,255'),
+      rgb: manim && lit(id) ? MANIM_GOLD : hexToRgb(this.copyInk.get(id)) ?? (manim ? MANIM_INK : WHITE),
       core: width(id === 0, lit(id)), coreAlpha: 1, halo: lit(id) ? 9 : 6, haloAlpha: id === 0 || light <= .01 ? 0 : (lit(id) ? .3 : .12) * light,
     }), manim ? [5.5, 5.5, 0] : [3.1, 13, .45 * light]);
   }
@@ -539,7 +546,7 @@ export class Viewer3D {
       const born = this.born.get(item.id ?? -1), gone = this.dying.get(item.id ?? -1);
       const lit = item.id === this.selected || item.id === this.hover || this.marked.has(item.id ?? -1);
       const alpha = item.opacity * (lit ? 1.6 : 1) * (born === undefined ? 1 : rate(Math.min(1, (now - born) / bornMs()))) * (gone ? 1 - rate(Math.min(1, (now - gone.t0) / DIE_MS)) : 1);
-      fills.push({ runs, alpha, rgb: (hexToRgb(item.color) ?? '255,255,255').split(',').map((v) => Number(v) / 255) });
+      fills.push({ runs, alpha, rgb: (hexToRgb(item.color) ?? WHITE).split(',').map((v) => Number(v) / 255) });
     }
     if (this.sheetData.length !== 7 * total) this.sheetData = new Float32Array(7 * total);
     const depths = new Float32Array(total);
@@ -977,8 +984,7 @@ export class Viewer3D {
   /** Manim: the grey of a face lit from the upper left of the screen, by how it faces that light (#1e1e1e to #787878). */
   private shade(ring: Vec3[]): string {
     const n = newell(ring);
-    const g = Math.round(30 + 90 * this.lit(n, this.facing(n))).toString(16).padStart(2, '0');
-    return `#${g}${g}${g}`;
+    return greyHex(Math.round(30 + 90 * this.lit(n, this.facing(n))));
   }
 
   /** +1 when the side of a surface with normal `n` (in space) faces the camera, else -1. */
@@ -1258,7 +1264,7 @@ export class Viewer3D {
           if (this.mesh) t = Math.min(t, meshT);
           fade *= this.mesh ? meshT : 1 - meshT;
         }
-        const lineColor = manim && solid(item.id) ? '#8c8c8c' : scenery ? (thin ? '#0c0c0c' : '#c4c4c4') : item.color;
+        const lineColor = manim && solid(item.id) ? EDGE : scenery ? (thin ? '#0c0c0c' : RIM) : item.color;
         const lineOpacity = scenery && thin ? Math.min(.6, item.opacity * 2.5) : item.opacity;
         let showing = 1;
         if (item.id !== undefined) {
@@ -1684,7 +1690,7 @@ export class Viewer3D {
       if (d.kind !== 'line' || d.dashed || d.open) layLines();
       const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
       const lit = strong || (d.id !== undefined && d.id === this.hover);
-      const rgb = manim && lit ? MANIM_GOLD : hexToRgb(d.color) ?? (manim ? MANIM_INK : '255,255,255');
+      const rgb = manim && lit ? MANIM_GOLD : hexToRgb(d.color) ?? (manim ? MANIM_INK : WHITE);
       const shown = d.fade * (d.dim ?? 1);
       ctx.globalAlpha = shown;
       // Round ends would overlap where the stretches of a fading line meet and show as beads.
@@ -1701,7 +1707,7 @@ export class Viewer3D {
           ctx.beginPath();
           P.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
           ctx.closePath();
-          ctx.fillStyle = d.color ?? '#444444';
+          ctx.fillStyle = d.color ?? greyHex(0x44);
           ctx.fill();
           return;
         }
@@ -1723,14 +1729,13 @@ export class Viewer3D {
           ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(e.x, e.y);
           ctx.closePath();
           if (g2 < 1e-12) {
-            const g = Math.round(30 + 90 * la).toString(16).padStart(2, '0');
-            ctx.fillStyle = `#${g}${g}${g}`;
+            ctx.fillStyle = greyHex(Math.round(30 + 90 * la));
           } else {
             // Where the shade would be 0 and where it would be 1, along its gradient.
             const x0 = P[0].x - gx * la / g2, y0 = P[0].y - gy * la / g2;
             const ramp = ctx.createLinearGradient(x0, y0, x0 + gx / g2, y0 + gy / g2);
-            ramp.addColorStop(0, '#1e1e1e');
-            ramp.addColorStop(1, '#787878');
+            ramp.addColorStop(0, greyHex(30));
+            ramp.addColorStop(1, greyHex(120));
             ctx.fillStyle = ramp;
           }
           ctx.fill();
@@ -1742,9 +1747,9 @@ export class Viewer3D {
         const { x, y, r } = d.ball;
         if (r < .5) return;
         const g = ctx.createRadialGradient(x - .38 * r, y - .42 * r, .05 * r, x, y, r);
-        g.addColorStop(0, '#858585');
-        g.addColorStop(.55, '#444444');
-        g.addColorStop(1, '#1b1b1b');
+        g.addColorStop(0, greyHex(0x85));
+        g.addColorStop(.55, greyHex(0x44));
+        g.addColorStop(1, greyHex(0x1b));
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fillStyle = g;
@@ -1839,14 +1844,14 @@ export class Viewer3D {
           // Like in 2D, a point exhales a ring as it goes.
           ctx.beginPath();
           ctx.arc(p.x, p.y, 6 + 26 * (1 - d.fade), 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(255,255,255,${.5 * d.fade})`;
+          ctx.strokeStyle = `rgba(${WHITE},${.5 * d.fade})`;
           ctx.lineWidth = 1;
           ctx.stroke();
         }
         if (lit && !manim) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, 7.5, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(255,255,255,.8)';
+          ctx.strokeStyle = `rgba(${WHITE},.8)`;
           ctx.lineWidth = 1;
           ctx.stroke();
         }
@@ -1857,7 +1862,7 @@ export class Viewer3D {
             drawTexName(ctx, d.label, p.x + 11, p.y - 11, 17);
             ctx.font = '16px KaTeX_Main, "Latin Modern Roman", serif';
           } else {
-            ctx.fillStyle = `rgba(255,255,255,${.7 * Math.min(1, d.opacity)})`;
+            ctx.fillStyle = `rgba(${WHITE},${.7 * Math.min(1, d.opacity)})`;
             ctx.fillText(d.label, p.x + 9, p.y - 9);
           }
         }
@@ -1914,7 +1919,7 @@ export class Viewer3D {
     // The Manim floor is faint cream, a little stronger than the faint white floor of Space.
     const manim = isManim();
     const peak = (manim ? .16 : .08) * grow;
-    const ink = manim ? MANIM_INK : '255,255,255';
+    const ink = manim ? MANIM_INK : WHITE;
     // Every line dissolves towards its ends, and lines far from the middle are fainter. A gradient per line is slow to
     // rasterise, so each line is cut into five pieces whose opacity is rounded to one of a few levels, and all the pieces of
     // one level are stroked together: the same dissolve (steps of 1% opacity, invisible) at a handful of strokes per frame.
@@ -1969,7 +1974,7 @@ export class Viewer3D {
             const p = this.project({ x: g.at.x + pa[0], y: g.at.y + pa[1], z: g.at.z });
             const q = this.project({ x: g.at.x + pb[0], y: g.at.y + pb[1], z: g.at.z });
             if (!p || !q) continue;
-            ctx.strokeStyle = `rgba(150,205,255,${.5 * alpha * alpha})`;
+            ctx.strokeStyle = `rgba(${legible('150,205,255')},${.5 * alpha * alpha})`;
             ctx.beginPath();
             ctx.moveTo(p.x, p.y);
             ctx.lineTo(q.x, q.y);
@@ -1980,7 +1985,7 @@ export class Viewer3D {
       ctx.setLineDash([]);
       const label = this.project({ x: g.at.x + this.extent * 0.5, y: g.at.y + this.extent * 0.5, z: g.at.z });
       if (label) {
-        ctx.fillStyle = 'rgba(170,215,255,.85)';
+        ctx.fillStyle = `rgba(${legible('170,215,255')},.85)`;
         ctx.font = '11px system-ui, sans-serif';
         ctx.fillText(`plane z = ${Math.round(g.at.z * 100) / 100}`, label.x, label.y);
       }
@@ -1991,12 +1996,12 @@ export class Viewer3D {
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
-        ctx.strokeStyle = 'rgba(255,200,120,.85)';
+        ctx.strokeStyle = `rgba(${legible('255,200,120')},.85)`;
         ctx.lineWidth = 1.6;
         ctx.setLineDash([6, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = 'rgba(255,215,150,.95)';
+        ctx.fillStyle = `rgba(${legible('255,215,150')},.95)`;
         ctx.font = '11px system-ui, sans-serif';
         ctx.fillText(`Oz · z = ${Math.round(g.at.z * 100) / 100}`, b.x + 6, b.y + 4);
       }
@@ -2018,9 +2023,9 @@ export class Viewer3D {
       ctx.beginPath();
       ctx.moveTo(origin.x, origin.y);
       ctx.lineTo(p.x, p.y);
-      ctx.strokeStyle = `rgba(255,255,255,${.28 * grow})`;
+      ctx.strokeStyle = `rgba(${WHITE},${.28 * grow})`;
       ctx.stroke();
-      ctx.fillStyle = `rgba(255,255,255,${.45 * grow})`;
+      ctx.fillStyle = `rgba(${WHITE},${.45 * grow})`;
       ctx.fillText(name, p.x + 4, p.y - 4);
     }
     ctx.restore();

@@ -3,6 +3,7 @@
   import { glide } from './lib/motion';
   import { onDestroy, onMount, tick } from 'svelte';
   import { embedded } from './lib/embed';
+  import { legibleHex } from './lib/ground';
   import { isManim, onTheme } from './lib/theme';
   import { readCopies } from './lib/spaceCopies';
   import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
@@ -224,6 +225,8 @@
       item.body = BODIES[type];
     }
     data.items.push(...plane);
+    // The shades of a surface's skin are those of a grey body, on any ground.
+    for (const item of data.items) if (item.color && item.label !== 'skin') item.color = legibleHex(item.color);
     count = data.items.length;
     const fade = engine.surface_fade();
     viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });

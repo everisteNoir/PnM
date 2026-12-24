@@ -3,6 +3,7 @@
  * and a selected or hovered object still takes the accent. Free points and the lines drawn through them stay
  * white, like most stars.
  */
+import { legible } from './ground';
 import { isManim } from './theme';
 
 export const TONES = {
@@ -38,8 +39,8 @@ export const MANIM_TONES: Record<Tone | 'line' | 'point' | 'vector', string> = {
   vector: '#a9a3e0', // lavender, like the arrows of the videos
 };
 /** The Manim theme's ink (names, axes, marks) and its highlight, as "r,g,b". */
-export const MANIM_INK = '233,220,195';
-export const MANIM_GOLD = '227,145,47';
+export const MANIM_INK = legible('233,220,195');
+export const MANIM_GOLD = legible('227,145,47');
 const MANIM_LINES = ['line', 'segment', 'ray', 'line3d', 'segment3d'];
 
 /** Object kinds of the plane and of space. Kinds that are not listed (free points, lines, segments, rays, vectors) stay white. */

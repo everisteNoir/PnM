@@ -3,7 +3,7 @@ import type { Theme } from './theme';
 
 /**
  * What the address asks for: a figure to open (`src`), the bare page for an iframe (`embed=1`) and how the figure is
- * first shown (`view`, `grid`, `axes`, `theme`). Read once, as the page loads. See docs/EMBEDDING.md.
+ * first shown (`view`, `grid`, `axes`, `theme`, and `bg` in an iframe). Read once, as the page loads. See docs/EMBEDDING.md.
  */
 const query = new URLSearchParams(window.location.search);
 
@@ -17,12 +17,15 @@ export const linked = embedded || source !== null;
 const given = (name: string): string | null => (linked ? query.get(name) : null);
 const onOff = (name: string): boolean | null => (given(name) === '1' ? true : given(name) === '0' ? false : null);
 const look = given('theme');
+const ground = embedded ? given('bg') : null;
 /** How the figure is first shown; `null` where the address says nothing. */
 export const asked = {
   space: given('view') === '3d',
   grid: onOff('grid'),
   axes: onOff('axes'),
   theme: look === 'space' || look === 'manim' ? (look as Theme) : null,
+  /** The colour of the page around the frame, as `#rrggbb`. The script in index.html paints it before this is there. */
+  ground: ground && /^[0-9a-f]{6}$/i.test(ground) ? `#${ground}` : null,
 };
 
 /** Embedded, the wheel scrolls the page around the frame, and zooms the figure only with Ctrl or Cmd held. */

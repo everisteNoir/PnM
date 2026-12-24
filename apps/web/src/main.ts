@@ -2,6 +2,7 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import './app.css';
 import { asked, embedded } from './lib/embed';
+import { onLight } from './lib/ground';
 import { prefetchMath } from './lib/math';
 import { loadTheme } from './lib/theme';
 
@@ -9,6 +10,10 @@ import { loadTheme } from './lib/theme';
 // (Double-tap zoom is turned off with `touch-action: manipulation` in app.css, which keeps quick repeated taps working.)
 for (const type of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(type, (event) => event.preventDefault());
 if (embedded) document.documentElement.dataset.embed = '';
+if (asked.ground) {
+  document.documentElement.style.setProperty('--bg', asked.ground);
+  document.documentElement.dataset.ground = onLight ? 'light' : 'dark';
+}
 // Set before the first paint so the Manim theme does not flash the Space one.
 loadTheme(asked.theme ?? (embedded ? 'space' : null));
 const app = mount(App, {

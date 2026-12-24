@@ -752,3 +752,16 @@ html[data-embed] .geometry-canvas, html[data-embed] .space3d { touch-action: pan
 html[data-embed] .zoom-pill { left: 10px; bottom: 10px; }
 html[data-embed] .params { right: 10px; bottom: 10px; }
 @media (max-width: 760px) { html[data-embed] .params { left: 10px; bottom: 66px; } }
+/* The page around gives the colour of the ground (bg): the frame has it from edge to edge, and nothing else shows there. */
+html[data-ground] .stage, html[data-ground] .canvas-overlay { background: var(--bg); }
+/* A shadow that ends before the border of the frame, which would cut it off. */
+html[data-ground] .glass { box-shadow: 0 1px 8px rgba(0, 0, 0, .14); }
+/* A light one: dark letters on light glass. The colours of the figure itself are in lib/ground.ts. */
+html[data-ground='light'] {
+  --text: #121212; --muted: #4a4a52; --subtle: #6a6a74; --line: rgba(0, 0, 0, .12); --line-strong: rgba(0, 0, 0, .22);
+  --glass: rgba(255, 255, 255, .84); --glass-solid: rgba(255, 255, 255, .94); --accent: #0f6fa3; --accent-rgb: 15, 111, 163;
+  color-scheme: light;
+}
+html[data-ground='light'] .zoom-pill button:hover { background: rgba(0, 0, 0, .07); color: var(--text); }
+html[data-ground='light'] .params .num { color: var(--text); background: rgba(0, 0, 0, .04); border-color: rgba(0, 0, 0, .22); }
+html[data-ground='light'] .loading-orb { background: var(--text); box-shadow: none; --ring-colour: rgba(0, 0, 0, .6); }
