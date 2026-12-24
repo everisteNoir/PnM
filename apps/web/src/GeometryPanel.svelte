@@ -11,7 +11,7 @@
   import MathText from './lib/MathText.svelte';
   import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SHAPES, bends, type GeometryId, SLIDER_MASS, snapMass, snapSize, CURVED_SURFACES, surfaceNamed, formatK, snapK, snapT, traitsOf } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
-  import type { Construction, FlowKind, GeometryObject, PnmEngine, PointPositions } from './lib/types';
+  import type { Construction, FlowKind, PnmEngine } from './lib/types';
 
   const WORLD_SCALE = 52;
 
@@ -19,7 +19,6 @@
   export let engine: PnmEngine | null;
   export let canvas: HTMLCanvasElement;
   export let snapshot: Construction;
-  export let positions: PointPositions;
   export let selectedId: number | null;
   export let family: string;
   export let proj: boolean;
@@ -68,7 +67,6 @@
   export let kick: () => void;
   export let glideTo: (target: CanvasView) => void;
   export let crossfade: () => void;
-  export let animatePresence: (before: GeometryObject[], were: PointPositions) => void;
   export let bend: (k: number, asElliptic?: boolean, remove?: boolean) => void;
   export let steer: (k1: number, k2: number) => void;
   export let switchPlane: (target: PlaneId, remove?: boolean) => void;
@@ -259,10 +257,10 @@
   }
 
   /** Gives the plane the norm; the lengths drawn keep their measure where they can. */
-  function setGauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon?: number): boolean {
+  function setGauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon?: number, share = 1): boolean {
     if (!engine || family !== 'normed') return false;
     try {
-      const loosened = engine.set_gauge(kind, q, polygon);
+      const loosened = engine.set_gauge(kind, q, polygon, share);
       refresh();
       status = loosened ? `${loosened} length${loosened === 1 ? '' : 's'} could not be kept with this norm` : `${gaugeName(snapshot.geometry?.gauge)} — a circle is a copy of its unit circle`;
       redraw();
@@ -273,11 +271,39 @@
     }
   }
 
+  /** The change from one shape to another that is on its way, and the one chosen meanwhile, which comes after it. */
+  let shaping: { at: (share: number) => boolean; next: (() => void) | null } | null = null;
+  /** Changes the unit circle or the domain smoothly in one undo step: `at` puts it a share of the way, and stops it with false. */
+  function reshape(at: (share: number) => boolean): void {
+    if (shaping) { shaping.next = () => reshape(at); return; }
+    beginGauge();
+    const own = shaping = { at, next: null as (() => void) | null };
+    let t = 0, last = performance.now();
+    const step = (now: number) => {
+      if (shaping !== own) return;
+      // What waits for it makes it hurry.
+      t = Math.min(1, t + Math.max(0, now - last) / (own.next ? 150 : 600));
+      last = now;
+      if (at(t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2) && t < 1) { gaugeFrame = requestAnimationFrame(step); return; }
+      shaping = null;
+      own.next?.();
+    };
+    gaugeFrame = requestAnimationFrame(step);
+  }
+  /** Whatever is done next finds the shape as it is going to be; only another choice of shape waits. */
+  function settleShape(event: Event): void {
+    if (!shaping || (event.target as Element | null)?.closest?.('.domain-row button, .bend-marks button, .ck-side button')) return;
+    const { at } = shaping;
+    shaping = null;
+    at(1);
+  }
+
   /** Glides the p slider to `q`, the circles changing shape on the way; one undo step. */
   function gaugeTo(q: number): void {
+    if (shaping) { shaping.next = () => gaugeTo(q); return; }
     const from = snapshot.geometry?.gauge?.kind === 'lp' ? snapshot.geometry.gauge.q ?? 0 : null;
+    if (from === null) { reshape((share) => setGauge('lp', q, undefined, share)); return; }
     beginGauge();
-    if (from === null) { crossfade(); setGauge('lp', q); return; }
     const t0 = performance.now();
     const step = (now: number) => {
       const t = Math.min(1, (now - t0) / 420), e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
@@ -469,10 +495,7 @@
       }
     } else if (kind === 'lp' && (snapshot.geometry?.gauge?.kind ?? 'lp') === 'lp') return;
     if (kind === 'lp') { gaugeTo(q); return; }
-    const objects = snapshot.objects, shown = positions;
-    beginGauge();
-    crossfade();
-    if (setGauge(kind, q, polygon)) animatePresence(objects, shown);
+    reshape((share) => setGauge(kind, q, polygon, share));
   }
 
   /** Gives a Hilbert geometry another domain, or Funk's distance; the figure stays where it is. */
@@ -480,15 +503,19 @@
     if (!engine || family !== 'hilbert') return;
     const polygon = selectedPolygon();
     if (kind === 'polygon' && polygon === undefined) { status = 'Select a convex polygon first: it becomes the domain'; return; }
-    crossfade();
-    try {
-      engine.set_domain(kind, funk, polygon);
-      refresh();
-      status = `${planeName(family, 0, 1)} — the edge is infinitely far away`;
-      redraw();
-    } catch (error) {
-      status = error instanceof Error ? error.message : String(error);
-    }
+    reshape((share) => {
+      if (!engine || family !== 'hilbert') return false;
+      try {
+        engine.set_domain(kind, funk, polygon, share);
+        refresh();
+        status = `${planeName(family, 0, 1)} — the edge is infinitely far away`;
+        redraw();
+        return true;
+      } catch (error) {
+        status = error instanceof Error ? error.message : String(error);
+        return false;
+      }
+    });
   }
 
   /** Whether the list under More is unfolded: asked for, or because the document is in one of them. */
@@ -660,6 +687,8 @@
     bendTo(k, true);
   }
 </script>
+
+<svelte:window onpointerdowncapture={settleShape} onkeydowncapture={settleShape} />
 
 {#if bendShown}
   <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family)} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>

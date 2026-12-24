@@ -401,9 +401,10 @@ export interface PnmEngine {
   straight_geometries(): Float64Array;
   new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
   /** Gives a normed plane another norm (`polygon` names the polygon a drawn unit circle is made from); returns how many lengths could not be kept. */
-  set_gauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon?: number): number;
+  /** `share` below 1 is that part of the way from the norm it had. */
+  set_gauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon: number | undefined, share: number): number;
   /** Gives a Hilbert geometry another domain, or Funk's distance. */
-  set_domain(kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon', funk: boolean, polygon?: number): void;
+  set_domain(kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon', funk: boolean, polygon: number | undefined, share: number): void;
   /** The edge of a Hilbert geometry's domain as a closed polyline. */
   metric_boundary(): Float64Array;
   /** The circle of a normed plane or Hilbert geometry about `(cx, cy)` through `(x, y)` as a closed polyline; empty where there is none. */
@@ -478,6 +479,11 @@ export interface PnmEngine {
   /** Shows the picture `share` of the way back to where nothing is moved; at 1 it stays there. */
   settle_motion(share: number): void;
   /** The grid moved as the picture is, in the form of `riemann_grid`. */
+  /** Circles at equal steps about a point or the middle, and the net of a Hilbert geometry, as `[count, strength, x, y, ...]`. */
+  metric_rings(about: number | undefined, view: Float64Array | number[], step: number, finer: number, pixelsPerUnit: number, share: number): Float64Array;
+  metric_grid(view: Float64Array | number[], step: number, finer: number, pixelsPerUnit: number): Float64Array;
+  /** How many units of distance one unit of the picture is worth in view, where that is least. */
+  metric_density(view: Float64Array | number[]): number;
   inversive_grid(view: Float64Array | number[], step: number, pixelsPerUnit: number): Float64Array;
   /** A line, segment, ray or circle through places `[x, y, ...]` of the picture; a NaN place is infinity. */
   inversive_preview(places: Float64Array | number[], kind: string, pixelsPerUnit: number): Float64Array;

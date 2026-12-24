@@ -7,7 +7,7 @@
 //! not with the size of the document.
 
 use crate::bend::{is_flat_variant, settle_curvature, Blockers, LengthPlan, MIN_CURVATURE};
-use crate::geometry::GeometryFamily;
+use crate::geometry::{GeometryFamily, Passing};
 use crate::{Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use std::collections::{BTreeSet, HashMap};
 
@@ -95,13 +95,15 @@ pub struct History {
     lengths: Option<LengthPlan>,
 }
 
-/// Puts another document in the place of one. How the picture of an inversive plane is moved is no part of what is undone.
+/// Puts another document in the place of one. How the picture of an inversive plane is moved is no part of what is undone,
+/// and a shape that was still changing has arrived.
 fn replace_document(construction: &mut Construction, by: &Construction) {
     let motion = construction.geometry.motion;
     *construction = by.clone();
     if construction.is_inversive() {
         construction.geometry.motion = motion;
     }
+    construction.geometry.passing = None;
 }
 
 impl History {
@@ -692,12 +694,13 @@ impl History {
         Ok(loosened)
     }
 
-    /// Gives a normed plane another norm, keeping the lengths drawn where it can; one drag of the p slider
-    /// (see `begin_action`) is one undo step. Returns how many lengths could not be kept.
+    /// Gives a normed plane another norm, or that `share` of the way to it, keeping the lengths drawn where it can; one drag
+    /// of the p slider or one such way (see `begin_action`) is one undo step. Returns how many lengths could not be kept.
     pub fn set_gauge(
         &mut self,
         construction: &mut Construction,
         gauge: crate::geometry::GaugeConfig,
+        share: f64,
     ) -> Result<usize, GeometryError> {
         let began = match self.undo.last() {
             Some(Operation::Bend { before, .. }) if self.gesture_open && before.is_normed() => {
@@ -708,7 +711,7 @@ impl History {
         let merged = began.is_some();
         let mut plan = if merged { self.lengths.take() } else { None };
         let began = began.unwrap_or_else(|| construction.clone());
-        let (after, loosened) = began.regauged_planned(gauge, &mut plan)?;
+        let (after, loosened) = began.regauged_planned(gauge, share, &mut plan)?;
         self.lengths = plan;
         if merged {
             if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
@@ -856,21 +859,43 @@ impl History {
         Ok(())
     }
 
-    /// Gives a Hilbert geometry another domain, or switches between Hilbert's and Funk's distance; one step.
+    /// Gives a Hilbert geometry another domain, or switches between Hilbert's and Funk's distance, `share` of the way; one
+    /// such way (see `begin_action`) is one undo step.
     pub fn set_domain(
         &mut self,
         construction: &mut Construction,
         domain: crate::geometry::DomainConfig,
+        share: f64,
     ) -> Result<(), GeometryError> {
-        let mut after = construction.clone();
+        let began = match self.undo.last() {
+            Some(Operation::Bend { before, .. }) if self.gesture_open && before.is_hilbert() => {
+                Some((**before).clone())
+            }
+            _ => None,
+        };
+        let merged = began.is_some();
+        let began = began.unwrap_or_else(|| construction.clone());
+        let mut after = began.clone();
         after.set_domain(domain)?;
-        if after != *construction {
+        if after == began && !merged {
+            // It is the one there is, or was on its way to.
+            construction.geometry.passing = None;
+            return Ok(());
+        }
+        after.geometry.passing = Passing::from(&began.geometry, share);
+        if merged {
+            if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
+                **last = after.clone();
+                self.redo.clear();
+            }
+        } else {
             self.push(Operation::Bend {
-                before: Box::new(construction.clone()),
+                before: Box::new(began),
                 after: Box::new(after.clone()),
             });
-            *construction = after;
+            self.gesture_open = true;
         }
+        *construction = after;
         Ok(())
     }
 

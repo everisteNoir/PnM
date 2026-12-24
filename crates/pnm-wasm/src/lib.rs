@@ -4,7 +4,7 @@ use pnm_core::geometry::{
 };
 use pnm_core::inversive::{FlowKind, MotionConfig};
 use pnm_core::symmetry::{Deck, SymmetryConfig};
-use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Vec2};
+use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Ruling, Vec2};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -436,7 +436,14 @@ impl PnmEngine {
     /// Gives a normed plane another norm: `"lp"` with `q = 1/p` in `[0, 1]`, `"hexagon"`, or `"polygon"`, the
     /// unit ball made from the polygon `polygon` of the document (see `norm::Gauge::from_polygon`). One drag
     /// is one undo step; the lengths drawn keep their measures where they can. Returns how many could not.
-    pub fn set_gauge(&mut self, kind: &str, q: f64, polygon: Option<u32>) -> Result<u32, JsValue> {
+    /// `share` below 1 is that part of the way from the norm it had; calls after one `begin_action` are one undo step.
+    pub fn set_gauge(
+        &mut self,
+        kind: &str,
+        q: f64,
+        polygon: Option<u32>,
+        share: f64,
+    ) -> Result<u32, JsValue> {
         let gauge = match kind {
             "lp" => GaugeConfig::lp(q),
             "hexagon" => GaugeConfig {
@@ -463,18 +470,20 @@ impl PnmEngine {
         };
         self.end_turn();
         self.history
-            .set_gauge(&mut self.construction, gauge)
+            .set_gauge(&mut self.construction, gauge, share)
             .map(|loosened| loosened.try_into().unwrap_or(u32::MAX))
             .map_err(js_error)
     }
 
     /// Gives a Hilbert geometry another domain (`"triangle"`, `"square"`, `"hexagon"`, `"disk"`, or `"polygon"`,
-    /// the convex hull of the polygon `polygon` of the document), measured by Funk's distance when `funk`.
+    /// the convex hull of the polygon `polygon` of the document), measured by Funk's distance when `funk`. `share` as in
+    /// `set_gauge`.
     pub fn set_domain(
         &mut self,
         kind: &str,
         funk: bool,
         polygon: Option<u32>,
+        share: f64,
     ) -> Result<(), JsValue> {
         let kind_of = match kind {
             "triangle" => DomainKind::Triangle,
@@ -501,6 +510,7 @@ impl PnmEngine {
                     funk,
                     corners,
                 },
+                share,
             )
             .map_err(js_error)
     }
@@ -841,6 +851,41 @@ impl PnmEngine {
         self.construction
             .set_motion(base.settled(share.clamp(0.0, 1.0)))
             .map_err(js_error)
+    }
+
+    /// How many units of distance one unit of the picture is worth in view (see `Construction::metric_density`).
+    pub fn metric_density(&self, view: &[f64]) -> Result<f64, JsValue> {
+        let (min, max) = corners(view)?;
+        Ok(self.construction.metric_density(min, max))
+    }
+
+    /// The circles at equal steps about the point `about`, or the middle, of a normed plane or a Hilbert geometry (see
+    /// `Construction::metric_rings`).
+    pub fn metric_rings(
+        &self,
+        about: Option<u32>,
+        view: &[f64],
+        step: f64,
+        finer: f64,
+        pixels_per_unit: f64,
+        share: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        let ruling = ruling(view, step, finer, pixels_per_unit)?;
+        Ok(self
+            .construction
+            .metric_rings(about.map(oid), &ruling, share))
+    }
+
+    /// The net of a Hilbert geometry (see `Construction::metric_grid`).
+    pub fn metric_grid(
+        &self,
+        view: &[f64],
+        step: f64,
+        finer: f64,
+        pixels_per_unit: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        let ruling = ruling(view, step, finer, pixels_per_unit)?;
+        Ok(self.construction.metric_grid(&ruling))
     }
 
     /// The grid of an inversive plane in view (see `Construction::inversive_grid`).
@@ -2497,6 +2542,17 @@ fn corners(view: &[f64]) -> Result<(Vec2, Vec2), JsValue> {
         [x0, y0, x1, y1] => Ok((Vec2::new(*x0, *y0), Vec2::new(*x1, *y1))),
         _ => Err(JsValue::from_str("a view has four numbers")),
     }
+}
+
+fn ruling(view: &[f64], step: f64, finer: f64, pixels: f64) -> Result<Ruling, JsValue> {
+    let (low, high) = corners(view)?;
+    Ok(Ruling {
+        low,
+        high,
+        step,
+        finer,
+        pixels,
+    })
 }
 
 fn oid(id: u32) -> pnm_core::ObjectId {

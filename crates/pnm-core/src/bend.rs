@@ -312,6 +312,7 @@ impl Construction {
             // A kaleidoscope goes on as long as the plane is curved the way its tiles need.
             symmetry: self.geometry.symmetry.filter(|s| s.is_valid(family)),
             motion: None,
+            passing: None,
         }
     }
 

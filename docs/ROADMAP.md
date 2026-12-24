@@ -104,6 +104,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Riemann: a wormhole, a saddle and a ring, in the plane and in 3D, coloured by curvature, the wormhole twisted into a helicoid (2026-12-24).
 - [x] Symmetry: a kaleidoscope {p, q} on the sphere, the Euclidean and the hyperbolic plane, in 2D and 3D, whose copies can all be dragged (2026-12-24).
 - [x] Inversive geometry: circles and lines as one kind, Möbius maps, touching circles, chains and packings, a flow between two poles, and the Riemann sphere (2026-12-24).
+- [x] Normed planes and Hilbert geometry: circles at equal steps about the chosen point, a grid of the domain that crowds towards its edge, and smooth changes of unit circle and domain (2026-12-24).
 - [x] Cayley–Klein: arcs and sectors, where a turn of the plane reaches from one end to the other (2026-12-23).
 - [ ] Cayley–Klein, still open: a conformal disk model for K ≠ 0; points at infinity; points on arcs.
 - [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17), and a 3D view on its two flat sheets (2026-12-23).

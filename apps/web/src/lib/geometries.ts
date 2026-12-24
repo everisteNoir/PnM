@@ -195,7 +195,7 @@ export const TRAITS: Record<GeometryId, Traits> = {
     inSpace: '',
   },
   hilbert: {
-    curved: () => true, grid: null, axes: false, globe: false, space: false, edge: () => null, step: 0.05,
+    curved: () => true, grid: 'light', axes: false, globe: false, space: false, edge: () => null, step: 0.05,
     welcome: 'Hilbert geometry — only the inside of the domain is there, and its edge is infinitely far: a distance is a cross-ratio along the chord; in the disk this is the Klein model of the hyperbolic plane',
     framed: () => 'The whole domain',
     inSpace: '',

@@ -25,7 +25,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -1307,6 +1307,34 @@
     return holes.map((h) => ({ x: canvas.clientWidth / 2 + view.x + h.x * scale, y: canvas.clientHeight / 2 + view.y - h.y * scale, mass: h.mass * scale }));
   }
 
+  /** Milliseconds the circles of `distanceNow` take to spread, and those before them to go. */
+  const RINGS_MS = 1100, LEAVE_MS = 320;
+  /** The point those circles are about (none: the middle), since when, and what is drawn of them. */
+  let spread: { about: number | undefined; t0: number; key: string; rings: Float64Array; net: Float64Array } | null = null;
+  let leaving: { rings: Float64Array; t0: number } | null = null;
+  /** The circles at equal steps about the chosen point, or the middle, that show what distance looks like here. They spread out
+   *  from it, and again from the next one that is chosen. */
+  function distanceNow(now: number): DistanceShape | null {
+    if (!(normed || hilbert) || !gridP) { spread = leaving = null; return null; }
+    const chosen = snapshot.objects.find((o) => o.id === selectedId), about = chosen && isPointObject(chosen) && positions.has(chosen.id) ? chosen.id : undefined;
+    if (!spread || spread.about !== about) {
+      if (spread) leaving = { rings: spread.rings, t0: now };
+      spread = { about, t0: now, key: '', rings: new Float64Array(), net: new Float64Array() };
+    }
+    const t = Math.min(1, (now - spread.t0) / RINGS_MS), share = 1 - (1 - t) ** 3;
+    const key = `${share}|${view.x}|${view.y}|${view.zoom}|${canvas.clientWidth}|${canvas.clientHeight}`;
+    if (spread.key !== key || shapeOf !== snapshot || shapeAt !== positions) {
+      shapeOf = snapshot;
+      shapeAt = positions;
+      const seen = visibleWorld(), scale = WORLD_SCALE * view.zoom, { step, finer } = gridStep(scale / engine!.metric_density(seen), hilbert ? 0 : 1);
+      Object.assign(spread, { key, rings: engine!.metric_rings(about, seen, step, finer, scale, share), net: engine!.metric_grid(seen, step, finer, scale) });
+    }
+    if (leaving && now - leaving.t0 >= LEAVE_MS) leaving = null;
+    return { net: spread.net, rings: spread.rings, leaving: leaving?.rings ?? new Float64Array(), left: leaving ? 1 - (now - leaving.t0) / LEAVE_MS : 0 };
+  }
+  /** What the circles were last made from. */
+  let shapeOf: Construction | null = null, shapeAt: PointPositions | null = null;
+
   let lightCache: { key: string; grid: Float64Array } | null = null;
   /** The rays of light of the grid, made again when a hole changes or the view leaves the part they cover. */
   function lightGridNow(): Float64Array {
@@ -2147,6 +2175,7 @@
     setNeck(surfaceKind === 'wormhole' ? snapshot.geometry!.surface!.size : 0);
     setTint(riemann && tintP > 0 ? tintNow() : null);
     setLightGrid(gridP > 0 ? (riemann ? lightGridNow() : inversive ? inversiveGridNow() : null) : null);
+    setDistanceShape(distanceNow(performance.now()));
     setAbsolute(absoluteRun(), absoluteP);
     followCone();
     if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
@@ -2196,6 +2225,7 @@
     const tintTarget = tinted && riemann ? 1 : 0;
     if (tintP !== tintTarget) { tintP = tintTarget > tintP ? Math.min(1, tintP + dt / 600) : Math.max(0, tintP - dt / 300); busy = true; }
     if (coneMoving(now)) busy = true;
+    if (leaving || (spread && now - spread.t0 < RINGS_MS)) busy = true;
     if (turnWheel(dt)) busy = true;
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step * .7); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
@@ -2895,7 +2925,7 @@
     const mx = (a.x + b.x) / 2;
     const my = (a.y + b.y) / 2;
     const rect = canvas.getBoundingClientRect();
-    const zoom = Math.min(4, Math.max(0.25, view.zoom * (dist / gesture.dist)));
+    const zoom = Math.min(mostZoom(), Math.max(0.25, view.zoom * (dist / gesture.dist)));
     const f = zoom / view.zoom;
     const px = mx - rect.left - rect.width / 2;
     const py = my - rect.top - rect.height / 2;
@@ -3162,11 +3192,14 @@
     zoomAt(event.clientX - rect.left, event.clientY - rect.top, Math.exp(-event.deltaY * 0.0014));
   }
 
+  /** The nearest the plane is looked at. A domain is small, and its edge is worth coming close to. */
+  const mostZoom = (): number => (hilbert ? 16 * frameOf(model).zoom : 4);
+
   /** Zooms about a screen point, gliding there; repeated wheel ticks accumulate on the pending target. */
   function zoomAt(px: number, py: number, factor: number): void {
     const rect = canvas.getBoundingClientRect();
     const base = viewTarget ?? view;
-    const zoom = Math.min(4, Math.max(0.25, base.zoom * factor));
+    const zoom = Math.min(mostZoom(), Math.max(0.25, base.zoom * factor));
     const f = zoom / base.zoom;
     viewTarget = { x: px - rect.width / 2 - (px - rect.width / 2 - base.x) * f, y: py - rect.height / 2 - (py - rect.height / 2 - base.y) * f, zoom };
     kick();
@@ -3888,8 +3921,8 @@
   </main>
 
   <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
-    {engine} {canvas} {snapshot} {positions} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
-    {refresh} {redraw} {kick} {glideTo} {crossfade} {animatePresence} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
+    {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+    {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
   <div class="hud hud-left">
     <div class="menu-wrap">

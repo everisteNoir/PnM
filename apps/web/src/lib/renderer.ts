@@ -69,6 +69,11 @@ export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): v
 /** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together. */
 let lightGrid: ArrayLike<number> | null = null;
 export function setLightGrid(grid: ArrayLike<number> | null): void { lightGrid = grid; }
+/** The shape of distance in a normed plane or a Hilbert geometry: circles at equal steps, those that are leaving with what is
+ *  left of them, and the net of a domain, each as runs `[count, strength, x, y, ...]`. */
+export interface DistanceShape { net: ArrayLike<number>; rings: ArrayLike<number>; leaving: ArrayLike<number>; left: number }
+let distanceShape: DistanceShape | null = null;
+export function setDistanceShape(shape: DistanceShape | null): void { distanceShape = shape; }
 /** A black hole: where it is, and the ring round which light circles it. */
 export interface HoleShape { id: number; x: number; y: number; mass: number; ring: Float64Array }
 /** The neck of a wormhole: the circle of this radius round the origin. */
@@ -89,8 +94,8 @@ export function readPacked(flat: Float64Array): Map<number, Float64Array> {
   return map;
 }
 /** The spacing of the square grid in world units, and how much of every other line is left before they go. */
-export function gridStep(scale: number): { step: number; finer: number } {
-  const step = Math.max(1, 2 ** Math.ceil(Math.log2(GRID_PX / scale)));
+export function gridStep(scale: number, least = 1): { step: number; finer: number } {
+  const step = Math.max(least, 2 ** Math.ceil(Math.log2(GRID_PX / scale)));
   return { step, finer: Math.max(0, Math.min(1, (step * scale - GRID_PX) / GRID_PX)) };
 }
 /** Decodes the engine's flat `[id, count, x, y, ...]` list. */
@@ -645,6 +650,15 @@ export function drawConstruction(
       context.stroke(lines);
     });
     context.restore();
+  } else if (gridP > 0.002 && distanceShape?.net.length) {
+    // The net of a domain comes in from its middle.
+    context.save();
+    context.beginPath();
+    context.arc(cx, cy, Math.hypot(Math.max(cx, width - cx), Math.max(cy, height - cy)) * gridP, 0, Math.PI * 2);
+    context.clip();
+    const [ink, full] = gridInk();
+    strokeRuns(context, distanceShape.net, cx, cy, scale, ink, full * 1.6 * Math.min(1, gridP * 1.6));
+    context.restore();
   } else if (gridP > 0.002 && bent) {
     // Revealed outwards from the origin, like the flat grid it becomes at K = 0.
     context.save();
@@ -661,25 +675,8 @@ export function drawConstruction(
     const mix = easeInOut(bent.polarMix);
     const strokeGrid = (grid: ArrayLike<number>, share: number): void => {
       if (share <= 0.002) return;
-      const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
-      for (let i = 0; i < grid.length; ) {
-        const count = grid[i++], strength = grid[i++];
-        const path = levels[Math.max(0, Math.min(GRID_LEVELS - 1, Math.ceil(strength * GRID_LEVELS) - 1))];
-        let pen = false;
-        for (let k = 0; k < count; k++, i += 2) {
-          const x = grid[i], y = grid[i + 1];
-          if (!Number.isFinite(x)) { pen = false; continue; }
-          if (pen) path.lineTo(cx + x * scale, cy - y * scale);
-          else path.moveTo(cx + x * scale, cy - y * scale);
-          pen = true;
-        }
-      }
-      context.lineWidth = 1;
-      levels.forEach((path, level) => {
-        const [ink, strength] = gridInk();
-        context.strokeStyle = `rgba(${ink},${strength * Math.min(1, gridP * 1.6) * share * (level + .5) / GRID_LEVELS})`;
-        context.stroke(path);
-      });
+      const [ink, strength] = gridInk();
+      strokeRuns(context, grid, cx, cy, scale, ink, strength * Math.min(1, gridP * 1.6) * share);
     };
     strokeGrid(bent.grid, 1 - mix);
     strokeGrid(bent.polar, mix);
@@ -733,6 +730,12 @@ export function drawConstruction(
       context.stroke(path);
     });
     context.restore();
+  }
+
+  if (gridP > 0.002 && distanceShape) {
+    const ink = rgbOf({ color: (isManim() ? MANIM_TONES : TONES).circle }), full = (isManim() ? .5 : .3) * Math.min(1, gridP * 1.6);
+    if (distanceShape.left > .002) strokeRuns(context, distanceShape.leaving, cx, cy, scale, ink, full * distanceShape.left);
+    strokeRuns(context, distanceShape.rings, cx, cy, scale, ink, full);
   }
 
   const axesP = display.showAxes ? easeInOut(display.axesProgress ?? 1) : 0;
@@ -1147,6 +1150,28 @@ function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, heigh
     context.fillText(words, cx, cy + h + 17);
   }
   context.restore();
+}
+
+/** Strokes thin lines given as `[count, strength, x, y, ...]`, those of about one strength together. */
+function strokeRuns(context: CanvasRenderingContext2D, runs: ArrayLike<number>, cx: number, cy: number, scale: number, ink: string, alpha: number): void {
+  const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
+  for (let i = 0; i < runs.length; ) {
+    const count = runs[i++], strength = runs[i++];
+    const path = levels[Math.max(0, Math.min(GRID_LEVELS - 1, Math.ceil(strength * GRID_LEVELS) - 1))];
+    let pen = false;
+    for (let k = 0; k < count; k++, i += 2) {
+      const x = runs[i], y = runs[i + 1];
+      if (!Number.isFinite(x)) { pen = false; continue; }
+      if (pen) path.lineTo(cx + x * scale, cy - y * scale);
+      else path.moveTo(cx + x * scale, cy - y * scale);
+      pen = true;
+    }
+  }
+  context.lineWidth = 1;
+  levels.forEach((path, level) => {
+    context.strokeStyle = `rgba(${ink},${alpha * (level + .5) / GRID_LEVELS})`;
+    context.stroke(path);
+  });
 }
 
 /** Draws one curve or polygon with its own style, opacity and (for new objects) draw-in progress. */

@@ -28,6 +28,9 @@ All notable changes to PnM are documented here.
   and complex cross-ratios. The **Flow** slider carries the whole plane between two poles, along circles or spirals, and in
   3D the plane is the Riemann sphere: turn the ball, and the picture in the plane changes with it. Two examples are in the
   menu; see `docs/INVERSIVE.md`.
+- **The shape of distance in the normed planes and in Hilbert geometry.** With the grid on, circles at equal steps spread out
+  from the middle, or from the point that is selected, and follow it as it is dragged: diamonds, squares, hexagons, or the
+  polygons of a domain. A Hilbert domain has a grid of its own, whose lines crowd towards the edge without end.
 - A polygon on the torus, the Möbius strip or the Klein bottle whose sides go round the surface, and so enclose nothing, is no longer
   drawn as if it lay on the plane.
 - **Minkowski spacetime has a 3D view**, like the other planes of the table: two flat sheets, on which each event is a
@@ -41,6 +44,9 @@ All notable changes to PnM are documented here.
 
 - The cells of the Geometry table have their picture and name in the middle, and the whole table shows without scrolling in
   a window 700 px high. The normed planes and Hilbert geometry are in a list of their own, under **More**.
+- Choosing another domain, another unit circle, or Funk's distance instead of Hilbert's changes the shape smoothly from the
+  one to the other, circles and all, as one undo step.
+- A Hilbert domain can be looked at from much nearer, up to 16 times the size that fills the window.
 - **The 3D view of the Cayley–Klein planes goes on without end.** The surface used to stop at a hard edge; now it, its
   grid and the lines on it run far out and dissolve. The lines of the grid are evenly spaced along the surface, and the
   Co-Minkowski plane has a grid of its straight lines and profiles.
@@ -55,6 +61,8 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Zooming in on a Hilbert domain made it smaller at first.
+- Circles in a polygonal Hilbert domain have their exact corners, which were slightly cut off.
 - Circles, conics and arcs on those surfaces are smooth, and have no gap where the flat chart is infinitely far away.
 - **A saved drawing with an angle between two lines opens again:** the file was written, but opening it, and the draft kept
   in the browser, was refused.

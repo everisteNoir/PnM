@@ -324,6 +324,28 @@ pub struct GeometryConfig {
     /// How the picture of an inversive plane is moved; none while it is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<crate::inversive::MotionConfig>,
+    /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
+    #[serde(skip)]
+    pub passing: Option<Passing>,
+}
+
+/// Where a normed plane or a Hilbert geometry comes from while its shape changes, and how far it has come, from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Passing {
+    pub gauge: Option<GaugeConfig>,
+    pub domain: Option<DomainConfig>,
+    pub share: f64,
+}
+
+impl Passing {
+    /// `share` of the way from what `before` is; `None` when it has arrived.
+    pub fn from(before: &GeometryConfig, share: f64) -> Option<Self> {
+        (share < 1.0).then_some(Self {
+            gauge: before.gauge,
+            domain: before.domain,
+            share: share.max(0.0),
+        })
+    }
 }
 
 impl GeometryFamily {
@@ -387,6 +409,7 @@ impl GeometryConfig {
             surface: None,
             symmetry: None,
             motion: None,
+            passing: None,
         }
     }
 

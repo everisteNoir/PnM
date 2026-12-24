@@ -1382,6 +1382,44 @@ const TESTS = [
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.domain?.funk === true`, "Funk's distance");
     expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Funk')`), 'the geometry button does not say Funk');
   }],
+  ['rules a Hilbert domain up to its edge and changes its shape in one step', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await openMore(page);
+    await page.press('#ck-more button', 'Hilbert');
+    const domain = (kind) => page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.domain?.kind === '${kind}'`, `the domain ${kind}`);
+    await page.press('.domain-row button', 'Disk');
+    await domain('disk');
+    // The places of the lines on a row left of the middle: rings and net, nearer one another towards the edge.
+    const lines = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), s = c.width / c.clientWidth; const d = c.getContext('2d').getImageData(Math.round(324 * s), Math.round(409 * s), Math.round(312 * s), 1).data; const v = [...Array(d.length / 4).keys()].map((i) => d[4 * i] + d[4 * i + 1] + d[4 * i + 2] + d[4 * i + 3]); return v.flatMap((x, i) => (i > 2 && i < v.length - 3 && x > v[i - 1] && x >= v[i + 1] && x > 6 + Math.min(v[i - 3], v[i - 2], v[i + 2], v[i + 3]) ? [i / s] : [])); })()`;
+    await page.until(`(() => { const at = ${lines}; return at.filter((x) => x < 104).length > at.filter((x) => x > 208).length + 3; })()`, 'lines that crowd towards the edge');
+    await page.press('button[aria-label="Toggle grid"]');
+    await page.until(`${lines}.length === 0`, 'the domain without lines');
+    await page.press('button[aria-label="Toggle grid"]');
+    // Another shape chosen on the way waits for the first; each is a step of its own.
+    await page.press('.domain-row button', 'Square');
+    await page.press('.domain-row button', 'Hexagon');
+    await domain('hexagon');
+    await page.key('z', 'ctrl');
+    await domain('square');
+    await page.key('z', 'ctrl');
+    await domain('disk');
+    // A point set on the way finds the shape it is going to be.
+    await page.press('.domain-row button', 'Square');
+    await page.key('p');
+    await page.click(600, 380);
+    await page.untilDraft((list) => kinds(list) === 'point', 'a point');
+    await domain('square');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => !list.length, 'no point');
+    await page.key('z', 'ctrl');
+    await domain('disk');
+    // The edge can be looked at from nearby.
+    const zoom = `parseFloat([...document.querySelectorAll('span')].find((b) => /^\\d+%$/.test(b.textContent.trim())).textContent)`;
+    const before = await page.evaluate(zoom);
+    await page.press('button[aria-label="Zoom in"]');
+    await page.until(`${zoom} > ${before}`, 'a nearer view');
+  }],
   ['bends the plane with a black hole, and undoes it in one step', async (page) => {
     await start(page);
     await page.key('s');
