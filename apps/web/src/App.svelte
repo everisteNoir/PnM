@@ -25,7 +25,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -627,7 +627,6 @@
     draft.later();
   }
 
-  /** Cheap refresh for drags: only positions change, so skip the full snapshot until the gesture ends. */
   /** Where everything stands now: after a drag, or when a slider has moved something. */
   function readGeometry(): void {
     if (!engine) return;
@@ -639,6 +638,7 @@
     conics = readConics(engine.conic_geometries());
   }
 
+  /** Cheap refresh for drags: only positions change, so skip the full snapshot until the gesture ends. */
   function refreshGeometry(): void {
     if (!engine) return;
     readGeometry();
@@ -954,8 +954,8 @@
     return refs.flatMap((ref) => freeParents(ref, seen));
   }
 
-  /** A point the pointer can take hold of: a free one, or one at a given distance, which turns about its start. */
-  const draggable = (object: { kind: { type: string } }): boolean => object.kind.type === 'point' || object.kind.type === 'offset';
+  /** A point the pointer can take hold of: a free one, one on a curve, which slides along it, or one at a given distance, which turns about its start. */
+  const draggable = (object: { kind: { type: string } }): boolean => ['point', 'point_on', 'offset'].includes(object.kind.type);
 
   function movePlanePoint(id: number, x: number, y: number, first: boolean): void {
     if (!engine) return;
@@ -1759,16 +1759,44 @@
     try { parameters = JSON.parse(engine.parameters_json()); } catch { parameters = []; }
   }
 
+  /** `k = 2` makes a slider, or sets one, and `k = 2, 0..3` says where it ends. */
+  function sliderIn(text: string): ParameterInfo | null {
+    const number = String.raw`\s*([-+]?(?:\d+\.?\d*|\.\d+))\s*`;
+    const found = new RegExp(String.raw`^\s*(\p{L}[\p{L}\d_]*)\s*=${number}(?:,${number}\.\.${number})?$`, 'u').exec(text);
+    if (!found || found[1] === 'x' || found[1] === 'y') return null;
+    const [value, from, to] = found.slice(2).map(Number);
+    const old = parameters.find((p) => p.name === found[1]);
+    const reach = Math.max(5, 2 * Math.abs(value));
+    return { name: found[1], value, min: Math.min(value, found[3] ? from : old?.min ?? -reach), max: Math.max(value, found[3] ? to : old?.max ?? reach) };
+  }
+
+  /** What hangs on the sliders is worked out again. */
+  function slidersChanged(): void {
+    readParameters();
+    invalidateImplicit();
+    readGeometry();
+    scheduleSave();
+    kick();
+    if (mode === '3d') space3d?.sync(false);
+  }
+
+  function removeParameter(name: string): void {
+    if (!engine) return;
+    try {
+      engine.remove_parameter(name);
+      // A presentation being played does not bring it back.
+      baseParameters = baseParameters.filter((p) => p.name !== name);
+      slidersChanged();
+      refresh();
+      status = `Removed the slider ${name}`;
+    } catch (error) { status = error instanceof Error ? error.message : String(error); }
+  }
+
   function changeParameter(parameter: ParameterInfo, value: number): void {
     if (!engine || !Number.isFinite(value)) return;
     try {
       engine.set_parameter(parameter.name, value, Math.min(parameter.min, value), Math.max(parameter.max, value));
-      readParameters();
-      invalidateImplicit();
-      readGeometry();
-      scheduleSave();
-      kick();
-      if (mode === '3d') space3d?.sync(false);
+      slidersChanged();
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
@@ -1819,7 +1847,7 @@
       suggestions = word ? JSON.parse(engine.suggest(word, 7)) : [];
       suggestIndex = 0;
       const check = JSON.parse(engine.check_expression(formula));
-      formulaError = check.ok || !formula.trim() ? '' : `${check.message}${check.suggestion ? ` — did you mean ${check.suggestion}?` : ''}`;
+      formulaError = check.ok || !formula.trim() || sliderIn(formula) ? '' : `${check.message}${check.suggestion ? ` — did you mean ${check.suggestion}?` : ''}`;
     } catch { suggestions = []; }
   }
 
@@ -1846,6 +1874,15 @@
   function addFunction(): void {
     if (!engine) return;
     try {
+      const slider = sliderIn(formula);
+      if (slider) {
+        engine.add_slider(slider.name, slider.value, slider.min, slider.max);
+        suggestions = [];
+        slidersChanged();
+        refresh();
+        status = `Slider ${slider.name} from ${slider.min} to ${slider.max}`;
+        return;
+      }
       selectedId = engine.add_formula(formula);
       suggestions = [];
       formulaError = '';
@@ -2268,7 +2305,8 @@
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_runs(id, x0, y0, x1, y1, cols, rows) ?? null);
-    setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null);
+    setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
+      (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
     drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now() });
   }
 
@@ -2328,11 +2366,17 @@
 
   /** Remembers what is about to disappear so it can fade out instead of vanishing. */
   let texts = new Map<number, Vec2>();
+  /** Why a text with values in it shows a `?`. */
+  let textProblems = new Map<number, string>();
   function readTexts(): void {
     const flat = engine!.text_positions();
     texts = new Map();
     for (let i = 0; i + 2 < flat.length; i += 3) texts.set(flat[i], { x: flat[i + 1], y: flat[i + 2] });
     setTextPositions(texts);
+    const live = snapshot.objects.some((o) => o.kind.type === 'text' && o.kind.data.live) ? JSON.parse(engine!.live_texts()) as [number, string, string | null][] : [];
+    const said = new Map(live.map(([id, shown]) => [id, shown]));
+    for (const o of snapshot.objects) if (o.kind.type === 'text') setLiveText(o.id, said.get(o.id) ?? null);
+    textProblems = new Map(live.flatMap(([id, , problem]) => (problem ? [[id, problem]] : [])));
   }
   /** Where the pointer took hold of the text being dragged, from its corner. */
   let textGrab: Vec2 | null = null;
@@ -2580,7 +2624,7 @@
       : next === 'point'
         ? 'Click the canvas to create a point'
         : next === 'function'
-          ? 'Type a formula in x, an equation or inequalities, and press Enter'
+          ? 'Type a formula in x, an equation, inequalities, or k = 2 for a slider, and press Enter'
           : next === 'region_corners' ? 'Click the region that the inequalities have in common'
           : next === 'text' ? 'Click to place a text' : MULTI_TOOLS[next]?.prompts[0] ?? TWO_STEP_TOOLS[next].first;
   }
@@ -3113,8 +3157,9 @@
       lastDrag = { x, y };
       if (snapshot.constraints?.length) engine.live_solve();
       refreshGeometry();
-      // A point dragged over the elliptic rim is not where the pointer is.
-      const at = ((traits.edge(model) === 'rim' || traits.glued) && !textGrab && positions.get(draggingId)) || { x, y };
+      // A point dragged over the elliptic rim is not where the pointer is, nor is one on a curve.
+      const slides = snapshot.objects.find((o) => o.id === draggingId)?.kind.type === 'point_on';
+      const at = ((traits.edge(model) === 'rim' || traits.glued || slides) && !textGrab && positions.get(draggingId)) || { x, y };
       status = `${textGrab ? 'Text' : `Point #${draggingId}`} · (${at.x.toFixed(2)}, ${at.y.toFixed(2)})`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -4164,11 +4209,12 @@
   {#if parameters.length}
     <aside class="params glass" aria-label="Parameters" bind:offsetHeight={paramsHeight} style:--fd-up={tool === 'function' ? `${functionDockHeight + 14}px` : null} transition:glide>
       {#each parameters as parameter (parameter.name)}
-        <label>
+        <div class="slider" class:removable={!embedded} transition:glide={{ y: 0, duration: 180 }}>
           <b>{parameter.name}</b>
           <input type="range" min={parameter.min} max={parameter.max} step={(parameter.max - parameter.min) / 200 || 0.01} value={parameter.value} oninput={(e) => changeParameter(parameter, Number(e.currentTarget.value))} aria-label={`Parameter ${parameter.name}`} />
           <input class="num" type="number" step="any" value={parameter.value} onchange={(e) => changeParameter(parameter, Number(e.currentTarget.value))} aria-label={`Value of ${parameter.name}`} />
-        </label>
+          {#if !embedded}<button aria-label={`Remove the slider ${parameter.name}`} onclick={() => removeParameter(parameter.name)}>×</button>{/if}
+        </div>
       {/each}
     </aside>
   {/if}
@@ -4239,9 +4285,10 @@
         <ul>
           <li><code>x^2 + y^2 = 1</code> circle · <code>x^2/4 + y^2 = 1</code> ellipse · <code>x*y = 1</code> hyperbola</li>
           <li><code>y^2 = x^3</code>, <code>sin(x) = y^2</code>, <code>x = 2</code> (vertical line)</li>
-          <li>Names of sliders can be used too: <code>(x - a)^2 + y^2 = r^2</code>.</li>
+          <li>Inequalities shade a region: <code>y &gt; x^2</code>, or several at once, <code>x &gt;= 0, y &gt;= 0, x + 2y &lt; 4</code>.</li>
+          <li><code>k = 2</code> makes a slider, and <code>k = 2, 0..3</code> one that runs from 0 to 3. Any formula can use it: <code>(x - k)^2 + y^2 = 4</code>.</li>
         </ul>
-        <p>Operators: <code>+ − * / ^</code>, <code>x²</code>, <code>2x</code>, <code>|x|</code>, <code>x!</code>, <code>30°</code>, comparisons <code>&lt; ≤ == ≠ &amp;&amp; ||</code>, <code>if(cond, a, b)</code>. Equations take <code>y</code> only on a curve; inequalities are not drawn.</p>
+        <p>Operators: <code>+ − * / ^</code>, <code>x²</code>, <code>2x</code>, <code>|x|</code>, <code>x!</code>, <code>30°</code>, comparisons <code>&lt; ≤ == ≠ &amp;&amp; ||</code>, <code>if(cond, a, b)</code>.</p>
       </section>
       {#if reference}
         <input type="search" class="ref-search" placeholder="Search functions" bind:value={referenceFilter} aria-label="Search functions" />
@@ -4409,7 +4456,7 @@
       </aside>
     {/if}
 
-    <Inspector bind:selectedId bind:marqueeIds bind:status bind:solveReport open={showInspector} {engine} {snapshot} {positions} {model} {bendable} {tool} {pinnedPoints} {placePoint}
+    <Inspector textProblem={selectedId === null ? undefined : textProblems.get(selectedId)} bind:selectedId bind:marqueeIds bind:status bind:solveReport open={showInspector} {engine} {snapshot} {positions} {model} {bendable} {tool} {pinnedPoints} {placePoint}
       {refresh} {redraw} {setVisible} {deleteById} {deleteSelected} {setLayerState} {openObjectMenu} {startMorph} />
   {/if}
 </div>

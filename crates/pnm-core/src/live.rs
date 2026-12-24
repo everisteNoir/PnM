@@ -1,0 +1,963 @@
+//! Texts with values of the figure in them: `a² = {BC^2}` always says what the square is now.
+//!
+//! Between braces stands a formula of the formula language ([`crate::expr`]) that may also name objects: `BC` is a
+//! distance, `∠BAC` an angle, `area(ABC)` an area. Every name is looked up here and measured by the same code as the
+//! measurements on the canvas, on a copy of the document that holds what is asked for. The formula then sees numbers.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::f64::consts::{PI, TAU};
+
+use crate::export_marks::{angles, number};
+use crate::expr::{is_reserved, Expr, Op};
+use crate::measure::Quantity;
+use crate::{drawn, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind};
+
+/// What a text says now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveText {
+    pub shown: String,
+    /// Why there is a `?` in it, if there is one.
+    pub problem: Option<String>,
+}
+
+/// The most decimals that may be asked for.
+const MOST_DECIMALS: usize = 10;
+/// Enough for the measured values, which do not depend on it.
+const PIXELS_PER_UNIT: f64 = 50.0;
+
+/// A stretch of the content of a text, in characters, that names an object.
+type Reference = (usize, usize, ObjectId);
+
+/// Something a formula asks the figure for.
+enum Ask {
+    Measured(ObjectId),
+    /// An angle; one between three points is the smaller of the two they make.
+    Angle(ObjectId, bool),
+    X(ObjectId),
+    Y(ObjectId),
+}
+
+enum Piece {
+    Words(String),
+    Formula(Result<Reading, String>),
+}
+
+/// A formula in which every name of an object has become a name of a value.
+enum Reading {
+    Place(ObjectId, Option<usize>),
+    Value(Expr, Option<usize>),
+}
+
+/// Whether a value is an angle, which is written in degrees. Zero and multiples of π may be either.
+#[derive(Clone, Copy, PartialEq)]
+enum Unit {
+    Plain,
+    Angle,
+    Either,
+}
+
+/// Where the word that starts at `from` ends; `from` itself when none does.
+fn word_at(chars: &[char], from: usize) -> usize {
+    // `²` and `³` are powers, though they count as digits.
+    let within =
+        |c: &char| c.is_alphanumeric() && !matches!(c, '²' | '³') || matches!(c, '_' | '\'');
+    match chars.get(from) {
+        Some(c) if c.is_alphabetic() || *c == '_' => {
+            from + chars[from..].iter().take_while(|c| within(c)).count()
+        }
+        _ => from,
+    }
+}
+
+struct Reader<'a> {
+    figure: &'a Construction,
+    names: HashMap<String, Vec<ObjectId>>,
+    /// The figure with everything that is asked for added to it.
+    asked: Construction,
+    asks: Vec<Ask>,
+    references: Vec<Reference>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(figure: &'a Construction) -> Self {
+        let mut names: HashMap<String, Vec<ObjectId>> = HashMap::new();
+        for object in &figure.objects {
+            if let Some(name) = object.written_name() {
+                names.entry(name).or_default().push(object.id);
+            }
+        }
+        Self {
+            figure,
+            names,
+            asked: figure.clone(),
+            asks: Vec::new(),
+            references: Vec::new(),
+        }
+    }
+
+    fn kind(&self, id: ObjectId) -> &'a ObjectKind {
+        &self.figure.get(id).expect("a named object exists").kind
+    }
+
+    /// The object called exactly `word`.
+    fn exact(&self, word: &str) -> Result<Option<ObjectId>, String> {
+        let slider = self.figure.parameters.iter().any(|p| p.name == word);
+        match self.names.get(word).map_or(&[][..], Vec::as_slice) {
+            [] => Ok(None),
+            [id] if !slider => Ok(Some(*id)),
+            _ => Err(format!("more than one object is called {word}")),
+        }
+    }
+
+    /// `word`, which starts at `at`, as the names of points one after the other; the number of them must be `wanted`.
+    fn points(
+        &mut self,
+        word: &str,
+        at: usize,
+        wanted: impl Fn(usize) -> bool,
+    ) -> Result<Vec<ObjectId>, String> {
+        let chars: Vec<char> = word.chars().collect();
+        let n = chars.len();
+        if n > crate::MAX_LABEL_CHARS {
+            return Err(format!("there is nothing called {word}"));
+        }
+        let point = |from: usize, to: usize| -> Option<&Vec<ObjectId>> {
+            let ids = self
+                .names
+                .get(&chars[from..to].iter().collect::<String>())?;
+            ids.iter()
+                .all(|id| self.kind(*id).is_point())
+                .then_some(ids)
+        };
+        // How many ways there are, up to two, to read what follows a place as so many points.
+        let mut ways = vec![vec![0_u8; n + 1]; n + 1];
+        ways[n][0] = 1;
+        for from in (0..n).rev() {
+            for to in from + 1..=n {
+                if point(from, to).is_some() {
+                    for k in 0..n {
+                        ways[from][k + 1] = (ways[from][k + 1] + ways[to][k]).min(2);
+                    }
+                }
+            }
+        }
+        let counts: Vec<usize> = (1..=n).filter(|k| wanted(*k) && ways[0][*k] > 0).collect();
+        let mut left = match counts.as_slice() {
+            [] => return Err(format!("there is nothing called {word}")),
+            [k] if ways[0][*k] == 1 => *k,
+            _ => return Err(format!("{word} can be read in more than one way")),
+        };
+        let (mut from, mut found) = (0, Vec::new());
+        while left > 0 {
+            let to = (from + 1..=n)
+                .find(|to| point(from, *to).is_some() && ways[*to][left - 1] > 0)
+                .expect("there is a way");
+            match point(from, to).expect("a point").as_slice() {
+                [id] => found.push((at + from, at + to, *id)),
+                _ => {
+                    let name: String = chars[from..to].iter().collect();
+                    return Err(format!("more than one object is called {name}"));
+                }
+            }
+            (from, left) = (to, left - 1);
+        }
+        self.references.extend(&found);
+        Ok(found.into_iter().map(|(.., id)| id).collect())
+    }
+
+    fn add(&mut self, kind: ObjectKind) -> ObjectId {
+        let id = ObjectId(self.asked.next_id);
+        self.asked.next_id += 1;
+        self.asked.objects.push(GeometryObject {
+            id,
+            kind,
+            label: None,
+            hidden: false,
+            layer: 0,
+            style: None,
+        });
+        id
+    }
+
+    /// Keeps a question and gives the name its answer will have in the formula.
+    fn ask(&mut self, ask: Ask) -> String {
+        self.asks.push(ask);
+        format!(" {} ", answer(self.asks.len() - 1))
+    }
+
+    fn measure(&mut self, quantity: Quantity, targets: Vec<ObjectId>) -> Result<String, String> {
+        self.asked
+            .check_measure(quantity, &targets)
+            .map_err(|e| match e {
+                GeometryError::InvalidProject(message) => message,
+                e => e.to_string(),
+            })?;
+        let id = self.add(ObjectKind::Measure { quantity, targets });
+        Ok(self.ask(Ask::Measured(id)))
+    }
+
+    fn angle(&mut self, points: &[ObjectId]) -> Result<String, String> {
+        let [a, vertex, b] = *points else {
+            return Err("an angle needs three points, the vertex in the middle: ∠BAC".into());
+        };
+        if a == vertex || b == vertex {
+            return Err("an angle needs three different points".into());
+        }
+        let id = self.add(ObjectKind::Angle { a, vertex, b });
+        Ok(self.ask(Ask::Angle(id, true)))
+    }
+
+    /// The value of a single object: the length of a segment, a measurement, an angle.
+    fn value(&mut self, id: ObjectId, name: &str) -> Result<String, String> {
+        match self.kind(id) {
+            ObjectKind::Segment { .. } => self.measure(Quantity::Length, vec![id]),
+            ObjectKind::Measure { .. } => Ok(self.ask(Ask::Measured(id))),
+            ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
+                Ok(self.ask(Ask::Angle(id, false)))
+            }
+            // The formula language knows the functions.
+            ObjectKind::Function { .. } => Ok(name.into()),
+            kind if kind.is_point() => Err(format!(
+                "{name} is a point: write x({name}), y({name}) or a distance"
+            )),
+            kind if kind.is_circle() || matches!(kind, ObjectKind::Polygon { .. }) => {
+                Err(format!("write area({name}) or perimeter({name})"))
+            }
+            _ => Err(format!("{name} has no value")),
+        }
+    }
+
+    /// `word(arguments)`, when `word` measures something. Each argument is a word and where it starts.
+    fn call(
+        &mut self,
+        word: &str,
+        arguments: &[(String, usize)],
+    ) -> Option<Result<String, String>> {
+        let quantity = match word {
+            "x" | "y" | "angle" => None,
+            "distance" | "length" | "perimeter" | "area" | "radius" | "slope" | "dot" => {
+                Some(Quantity::parse(word)?)
+            }
+            _ => return None,
+        };
+        // Each argument names an object, or a single one names several points.
+        let exact: Result<Vec<Option<ObjectId>>, String> =
+            arguments.iter().map(|(name, _)| self.exact(name)).collect();
+        let targets = match (exact, arguments) {
+            (Err(error), _) => return Some(Err(error)),
+            (Ok(ids), _) if ids.iter().all(Option::is_some) => {
+                for (id, (name, at)) in ids.iter().flatten().zip(arguments) {
+                    let to = at + name.chars().count();
+                    self.references.push((*at, to, *id));
+                }
+                ids.into_iter().flatten().collect()
+            }
+            (Ok(_), [(name, at)]) => {
+                let points = match word {
+                    "angle" => self.points(name, *at, |n| n == 3),
+                    "distance" | "length" => self.points(name, *at, |n| n == 2),
+                    _ => self.points(name, *at, |n| n > 2),
+                };
+                match points {
+                    Ok(points) => points,
+                    Err(error) => return Some(Err(error)),
+                }
+            }
+            (Ok(ids), _) => {
+                let at = ids.iter().position(Option::is_none).expect("one is none");
+                return Some(Err(format!("there is nothing called {}", arguments[at].0)));
+            }
+        };
+        let points = targets.iter().all(|id| self.kind(*id).is_point());
+        Some(match (quantity, targets.as_slice()) {
+            (None, [id]) if word != "angle" && points => Ok(self.ask(if word == "x" {
+                Ask::X(*id)
+            } else {
+                Ask::Y(*id)
+            })),
+            (None, _) if word != "angle" => Err(format!("write {word}(A) for a point A")),
+            (None, [id]) if !points => self.value(*id, &arguments[0].0),
+            (None, ids) if points => self.angle(ids),
+            (None, _) => self.angle(&[]),
+            (Some(Quantity::Length), [_, _]) if points => self.measure(Quantity::Distance, targets),
+            (Some(Quantity::Area | Quantity::Perimeter), ids) if points && ids.len() > 2 => {
+                let different: BTreeSet<_> = ids.iter().collect();
+                if different.len() < ids.len() {
+                    return Some(Err("a polygon needs different points".into()));
+                }
+                let polygon = self.add(ObjectKind::Polygon { vertices: targets });
+                self.measure(quantity.expect("a quantity"), vec![polygon])
+            }
+            (Some(quantity), _) => self.measure(quantity, targets),
+        })
+    }
+
+    /// The formula `chars`, which starts at `at` in the text, in the words of the formula language.
+    fn translate(&mut self, chars: &[char], at: usize) -> Result<String, String> {
+        let mut out = String::new();
+        let mut i = 0;
+        while i < chars.len() {
+            let end = word_at(chars, i);
+            if chars[i] == '∠' {
+                let from = i + 1;
+                let to = word_at(chars, from);
+                let word: String = chars[from..to].iter().collect();
+                let points = self.points(&word, at + from, |n| n == 3).map_err(|e| {
+                    format!("{e}; an angle needs three points, the vertex in the middle: ∠BAC")
+                })?;
+                out += &self.angle(&points)?;
+                i = to;
+                continue;
+            }
+            if end == i {
+                // A number takes its exponent with it: 1e5 is not a name.
+                out.push(chars[i]);
+                i += 1;
+                if chars[i - 1].is_ascii_digit() && matches!(chars.get(i), Some('e' | 'E')) {
+                    let digit = i + 1 + usize::from(matches!(chars.get(i + 1), Some('+' | '-')));
+                    if chars.get(digit).is_some_and(char::is_ascii_digit) {
+                        out.extend(&chars[i..=digit]);
+                        i = digit + 1;
+                    }
+                }
+                continue;
+            }
+            let word: String = chars[i..end].iter().collect();
+            if chars.get(end) == Some(&'(') {
+                let close = chars[end..].iter().position(|c| *c == ')');
+                let close = end + close.ok_or("missing ')'")?;
+                let inside = &chars[end + 1..close];
+                let mut arguments = Vec::new();
+                let mut from = 0;
+                for part in inside.split(|c| *c == ',') {
+                    let lead = part.iter().take_while(|c| c.is_whitespace()).count();
+                    let name: String = part.iter().collect();
+                    arguments.push((name.trim().to_string(), at + end + 1 + from + lead));
+                    from += part.len() + 1;
+                }
+                if let Some(answer) = self.call(&word, &arguments) {
+                    out += &answer?;
+                    i = close + 1;
+                    continue;
+                }
+            }
+            out += &match self.exact(&word)? {
+                Some(id) => {
+                    self.references.push((at + i, at + end, id));
+                    self.value(id, &word)?
+                }
+                None if self.figure.parameters.iter().any(|p| p.name == word)
+                    || is_reserved(&word)
+                    || word == "x" =>
+                {
+                    word
+                }
+                None => {
+                    let ends = self.points(&word, at + i, |n| n == 2)?;
+                    self.measure(Quantity::Distance, ends)?
+                }
+            };
+            i = end;
+        }
+        Ok(out)
+    }
+
+    /// The formula `chars` with, after a colon, how many decimals to write.
+    fn read(&mut self, chars: &[char], at: usize) -> Result<Reading, String> {
+        let (chars, decimals) = match chars.iter().rposition(|c| *c == ':') {
+            None => (chars, None),
+            Some(colon) => {
+                let places: String = chars[colon + 1..].iter().collect();
+                match places.trim().parse::<usize>() {
+                    Ok(n) if n <= MOST_DECIMALS => (&chars[..colon], Some(n)),
+                    _ => {
+                        return Err(format!(
+                            "after ':' stands how many decimals to write, 0 to {MOST_DECIMALS}"
+                        ))
+                    }
+                }
+            }
+        };
+        let lead = chars.iter().take_while(|c| c.is_whitespace()).count();
+        let name: String = chars.iter().collect();
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("write a value between { and }".into());
+        }
+        if let Some(id) = self.exact(name).unwrap_or_default() {
+            if self.kind(id).is_point() {
+                let from = at + lead;
+                self.references
+                    .push((from, from + name.chars().count(), id));
+                return Ok(Reading::Place(id, decimals));
+            }
+        }
+        let known = self.asks.len();
+        let source = self.translate(chars, at)?;
+        let (mut scope, _) = self.figure.expr_context(None);
+        scope.params.extend((known..self.asks.len()).map(answer));
+        let formula = Expr::parse_in(source.trim(), &scope).map_err(|e| e.message)?;
+        Ok(Reading::Value(formula, decimals))
+    }
+
+    /// The parts of what is written in a text. `\{` and `\}` are plain braces.
+    fn pieces(&mut self, content: &str) -> Vec<Piece> {
+        let chars: Vec<char> = content.chars().collect();
+        let mut pieces = Vec::new();
+        let (mut words, mut i) = (String::new(), 0);
+        while i < chars.len() {
+            match (chars[i], chars.get(i + 1)) {
+                ('\\', Some(brace @ ('{' | '}'))) => {
+                    words.push(*brace);
+                    i += 2;
+                }
+                ('{', _) => {
+                    let Some(long) = chars[i..].iter().position(|c| *c == '}') else {
+                        // Not closed: it is taken as it stands.
+                        words.extend(&chars[i..]);
+                        break;
+                    };
+                    pieces.push(Piece::Words(std::mem::take(&mut words)));
+                    pieces.push(Piece::Formula(self.read(&chars[i + 1..i + long], i + 1)));
+                    i += long + 1;
+                }
+                (c, _) => {
+                    words.push(c);
+                    i += 1;
+                }
+            }
+        }
+        pieces.push(Piece::Words(words));
+        pieces
+    }
+}
+
+/// The name the answer to a question has in a formula.
+fn answer(k: usize) -> String {
+    format!("_live{k}")
+}
+
+/// Whether `e` is an angle, when the names in `angles` are.
+fn unit(e: &Expr, angles: &BTreeSet<String>) -> Result<Unit, String> {
+    Ok(match e {
+        Expr::Var(name) if angles.contains(name) => Unit::Angle,
+        Expr::Number(v) if [0.0, PI, TAU].contains(v) => Unit::Either,
+        // `30°`.
+        Expr::Binary(Op::Mul, _, by) if **by == Expr::Number(PI / 180.0) => Unit::Angle,
+        Expr::Neg(e) => unit(e, angles)?,
+        Expr::Binary(op @ (Op::Add | Op::Sub | Op::Mul | Op::Div), left, right) => {
+            match (op, unit(left, angles)?, unit(right, angles)?) {
+                (Op::Add | Op::Sub, a, Unit::Either) | (Op::Add | Op::Sub, Unit::Either, a) => a,
+                (Op::Add | Op::Sub, a, b) if a == b => a,
+                (Op::Add | Op::Sub, ..) => {
+                    return Err("an angle and a plain number do not add up: write 180°".into())
+                }
+                (_, a, Unit::Plain) => a,
+                (Op::Mul, Unit::Plain, b) => b,
+                _ => Unit::Plain,
+            }
+        }
+        Expr::Call("abs" | "min" | "max", of) if !of.is_empty() => {
+            let units = of
+                .iter()
+                .map(|e| unit(e, angles))
+                .collect::<Result<Vec<_>, _>>()?;
+            if units.iter().all(|u| *u == units[0]) {
+                units[0]
+            } else {
+                Unit::Plain
+            }
+        }
+        _ => Unit::Plain,
+    })
+}
+
+/// A number as measurements are written, or with so many decimals.
+fn written(value: f64, decimals: Option<usize>) -> String {
+    let Some(n) = decimals else {
+        return number(value);
+    };
+    let text = format!("{value:.n$}");
+    match text.strip_prefix('-') {
+        // What rounds to zero has no sign.
+        Some(size) if size.chars().all(|c| matches!(c, '0' | '.')) => size.into(),
+        Some(size) => format!("−{size}"),
+        None => text,
+    }
+}
+
+/// Whether a text of this content has values or plain braces in it.
+pub(crate) fn is_live(content: &str) -> bool {
+    content.contains(['{', '}'])
+}
+
+impl GeometryObject {
+    /// The name an object goes by: its own, or, for a point, the one it is drawn with.
+    fn written_name(&self) -> Option<String> {
+        self.label
+            .clone()
+            .or_else(|| self.kind.is_point().then(|| format!("P{}", self.id.0)))
+    }
+}
+
+impl Construction {
+    fn live_contents(&self) -> impl Iterator<Item = (ObjectId, &str)> {
+        self.objects.iter().filter_map(|o| match &o.kind {
+            ObjectKind::Text {
+                content,
+                live: true,
+                ..
+            } => Some((o.id, content.as_str())),
+            _ => None,
+        })
+    }
+
+    /// What every text with values in it says now.
+    pub fn live_texts(&self) -> BTreeMap<ObjectId, LiveText> {
+        if self.live_contents().next().is_none() {
+            return BTreeMap::new();
+        }
+        let mut reader = Reader::new(self);
+        let texts: Vec<(ObjectId, Vec<Piece>)> = self
+            .live_contents()
+            .map(|(id, content)| (id, reader.pieces(content)))
+            .collect();
+        let Reader { asked, asks, .. } = reader;
+        let positions = self.positions();
+        let measured: HashMap<ObjectId, f64> = asked
+            .view_measurements(asked.view_map(), PIXELS_PER_UNIT)
+            .into_iter()
+            .filter_map(|m| Some((m.id, m.value?)))
+            .collect();
+        // Spacetime measures an angle as a rapidity, which is a plain number.
+        let plain = asked.is_minkowski() || asked.ck_spacetime();
+        let turned: HashMap<ObjectId, f64> = if asks.iter().any(|a| matches!(a, Ask::Angle(..))) {
+            angles(&asked)
+                .into_iter()
+                .map(|(id, .., size)| (id, size))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let (_, earlier) = self.expr_context(None);
+        let mut env = self.expr_env(&earlier);
+        let names: Vec<String> = (0..asks.len()).map(answer).collect();
+        let mut in_degrees = BTreeSet::new();
+        for (name, ask) in names.iter().zip(&asks) {
+            let value = match ask {
+                Ask::Measured(id) => measured.get(id).copied(),
+                Ask::X(id) => positions.get(id).map(|p| p.x),
+                Ask::Y(id) => positions.get(id).map(|p| p.y),
+                Ask::Angle(id, smaller) => {
+                    if !plain {
+                        in_degrees.insert(name.clone());
+                    }
+                    turned.get(id).map(|a| {
+                        if *smaller && !plain {
+                            a.min(TAU - a)
+                        } else {
+                            *a
+                        }
+                    })
+                }
+            };
+            env.params.insert(name, value.unwrap_or(f64::NAN));
+        }
+        let say = |reading: Result<Reading, String>| -> Result<String, String> {
+            let gone = || "it is not defined now".to_string();
+            match reading? {
+                Reading::Place(id, decimals) => {
+                    let p = positions.get(&id).ok_or_else(gone)?;
+                    let [x, y] = [p.x, p.y].map(|v| written(v, decimals));
+                    Ok(format!("({x}, {y})"))
+                }
+                Reading::Value(formula, decimals) => {
+                    let degrees = unit(&formula, &in_degrees)? == Unit::Angle;
+                    let value = formula.eval_in(f64::NAN, &env);
+                    if !value.is_finite() {
+                        return Err(gone());
+                    }
+                    Ok(if degrees {
+                        format!("{}°", written(value.to_degrees(), decimals))
+                    } else {
+                        written(value, decimals)
+                    })
+                }
+            }
+        };
+        texts
+            .into_iter()
+            .map(|(id, pieces)| {
+                let mut text = LiveText {
+                    shown: String::new(),
+                    problem: None,
+                };
+                for piece in pieces {
+                    match piece {
+                        Piece::Words(words) => text.shown += &words,
+                        Piece::Formula(reading) => match say(reading) {
+                            Ok(value) => text.shown += &value,
+                            Err(problem) => {
+                                text.shown.push('?');
+                                text.problem.get_or_insert(problem);
+                            }
+                        },
+                    }
+                }
+                (id, text)
+            })
+            .collect()
+    }
+
+    /// Whether some text writes a value of the object `id`.
+    pub(crate) fn is_written(&self, id: ObjectId) -> bool {
+        !self.references_to(id).is_empty()
+    }
+
+    /// Where the texts name the object `id`: each text with the stretches of its content, in order.
+    fn references_to(&self, id: ObjectId) -> Vec<(ObjectId, Vec<(usize, usize)>)> {
+        if self.live_contents().next().is_none() {
+            return Vec::new();
+        }
+        let mut reader = Reader::new(self);
+        self.live_contents()
+            .filter_map(|(text, content)| {
+                reader.references.clear();
+                reader.pieces(content);
+                let mut at: Vec<(usize, usize)> = reader
+                    .references
+                    .iter()
+                    .filter(|(.., of)| *of == id)
+                    .map(|(from, to, _)| (*from, *to))
+                    .collect();
+                at.sort_unstable();
+                at.dedup();
+                (!at.is_empty()).then_some((text, at))
+            })
+            .collect()
+    }
+
+    /// Names an object, and changes its name in the texts that write a value of it.
+    pub fn set_label(&mut self, id: ObjectId, label: Option<String>) -> Result<(), GeometryError> {
+        if let Some(text) = &label {
+            crate::check_label(text)?;
+        }
+        let places = self.references_to(id);
+        let object = self
+            .objects
+            .iter_mut()
+            .find(|object| object.id == id)
+            .ok_or(GeometryError::UnknownObject(id))?;
+        object.label = label;
+        // A name such as `my point` cannot stand in a formula; the texts keep the old one then.
+        let name: Vec<char> = object.written_name().unwrap_or_default().chars().collect();
+        if name.is_empty() || word_at(&name, 0) != name.len() {
+            return Ok(());
+        }
+        for (text, at) in places {
+            let object = self.objects.iter_mut().find(|o| o.id == text);
+            if let Some(ObjectKind::Text { content, .. }) = object.map(|o| &mut o.kind) {
+                let mut chars: Vec<char> = content.chars().collect();
+                for (from, to) in at.into_iter().rev() {
+                    chars.splice(from..to, name.iter().copied());
+                }
+                if chars.len() <= drawn::MAX_TEXT_CHARS {
+                    *content = chars.into_iter().collect();
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{History, Parameter, Vec2};
+
+    /// A 3-4-5 triangle: B at the right angle, AB = 3, BC = 4.
+    fn triangle() -> (Construction, [ObjectId; 3]) {
+        let mut c = Construction::new();
+        let ids = [("A", 0.0, 3.0), ("B", 0.0, 0.0), ("C", 4.0, 0.0)].map(|(name, x, y)| {
+            let id = c.add_point(Vec2::new(x, y)).unwrap();
+            c.set_label(id, Some(name.into())).unwrap();
+            id
+        });
+        (c, ids)
+    }
+
+    fn arrow(c: &mut Construction, from: ObjectId, to: ObjectId) -> ObjectId {
+        let id = c.add_segment(from, to).unwrap();
+        let style = crate::Style {
+            arrow: true,
+            ..Default::default()
+        };
+        c.set_style(id, Some(style)).unwrap();
+        id
+    }
+
+    fn slider(c: &mut Construction, name: &str, value: f64) {
+        c.set_parameter(Parameter {
+            name: name.into(),
+            value,
+            min: -100.0,
+            max: 100.0,
+        })
+        .unwrap();
+    }
+
+    fn read(c: &Construction, content: &str) -> LiveText {
+        let mut c = c.clone();
+        let id = c.add_text(content, Vec2::ZERO, None).unwrap();
+        c.live_texts().remove(&id).unwrap_or(LiveText {
+            shown: content.into(),
+            problem: None,
+        })
+    }
+
+    fn says(c: &Construction, content: &str) -> String {
+        let text = read(c, content);
+        assert_eq!(text.problem, None, "{content}");
+        text.shown
+    }
+
+    #[test]
+    fn both_ways_of_writing_give_the_same_values() {
+        let (mut c, [a, b, d]) = triangle();
+        slider(&mut c, "k", 1.5);
+        let side = arrow(&mut c, b, d);
+        c.set_label(side, Some("a".into())).unwrap();
+        let polygon = c.add_polygon(&[a, b, d]).unwrap();
+        c.set_label(polygon, Some("T".into())).unwrap();
+        c.add_function("x^2 + k").unwrap();
+        let f = c.objects().last().unwrap().id;
+        c.set_label(f, Some("f".into())).unwrap();
+        let circle = c.add_circle(b, d).unwrap();
+        c.set_label(circle, Some("c".into())).unwrap();
+        let hypotenuse = c.add_line(a, d).unwrap();
+        c.set_label(hypotenuse, Some("h".into())).unwrap();
+        let other = arrow(&mut c, b, a);
+        c.set_label(other, Some("v".into())).unwrap();
+        for (content, wanted) in [
+            ("{radius(c)}, {area(c)}", "4, 50.27"),
+            ("{slope(h)}, {dot(a, v)}", "−0.75, 0"),
+            ("{BC}", "4"),
+            ("{distance(B, C)}", "4"),
+            ("{distance(BC)}", "4"),
+            ("{length(a)}", "4"),
+            ("{a}", "4"),
+            ("a² = {BC^2}", "a² = 16"),
+            ("{AB² + BC²} = {AC²}", "25 = 25"),
+            ("{∠BAC}", "53.13°"),
+            ("{angle(BAC)}", "53.13°"),
+            ("{angle(B, A, C)}", "53.13°"),
+            ("{∠CAB:0}", "53°"),
+            ("{∠BAC + ∠ABC + ∠ACB}", "180°"),
+            ("{180° - ∠ABC}", "90°"),
+            ("{pi/2 - ∠BAC:2}", "36.87°"),
+            ("{∠ABC/2}", "45°"),
+            ("{cos(∠BAC)}", "0.6"),
+            ("{∠ABC / ∠ABC}", "1"),
+            ("{area(ABC)}", "6"),
+            ("{area(A, B, C)}", "6"),
+            ("{area(T)}", "6"),
+            ("{perimeter(ABC)}", "12"),
+            ("{perimeter(T)}", "12"),
+            ("{A}", "(0, 3)"),
+            ("{C:2}", "(4.00, 0.00)"),
+            ("{x(C)} and {y(A)}", "4 and 3"),
+            ("{k}, {2k + 1}, {f(3)}", "1.5, 4, 10.5"),
+            ("{2BC*k}", "12"),
+            ("{BC/3}", "1.333"),
+            ("{BC/3:5}", "1.33333"),
+            ("{-BC/3:1}", "−1.3"),
+            ("{0 - 1/1000:2}", "0.00"),
+            ("{1e3 + 1}", "1001"),
+            ("\\{BC\\} is {BC}", "{BC} is 4"),
+            ("nothing here", "nothing here"),
+            ("open {BC", "open {BC"),
+        ] {
+            assert_eq!(says(&c, content), wanted, "{content}");
+        }
+    }
+
+    #[test]
+    fn the_law_of_cosines_holds_however_the_triangle_is_dragged() {
+        let (mut c, [a, ..]) = triangle();
+        for (x, y) in [(1.0, 2.0), (-3.0, 1.0), (2.0, -4.0)] {
+            c.move_point(a, Vec2::new(x, y)).unwrap();
+            let left = says(&c, "{BC^2:6}");
+            assert_eq!(left, says(&c, "{AC^2 + AB^2 - 2*AC*AB*cos(∠BAC):6}"));
+        }
+    }
+
+    #[test]
+    fn what_has_no_value_is_a_question_mark_with_a_reason() {
+        let (mut c, [a, b, d]) = triangle();
+        slider(&mut c, "k", 0.0);
+        let line = c.add_line(a, b).unwrap();
+        let other = c.add_line(b, d).unwrap();
+        let meet = c.add_intersection(line, other, 0).unwrap();
+        c.set_label(meet, Some("M".into())).unwrap();
+        assert_eq!(says(&c, "{AM}"), "3");
+        for (content, reason) in [
+            ("{AZ}", "called AZ"),
+            ("{1/k}", "not defined"),
+            ("{A + 1}", "is a point"),
+            ("{∠AB}", "three points"),
+            ("{180 - ∠ABC}", "write 180°"),
+            ("{BC:x}", "decimals"),
+            ("{}", "between"),
+            ("{BC +}", "missing"),
+            ("{area(AB)}", "called AB"),
+            ("{x(2)}", "called 2"),
+            ("{dot(AB, BC)}", "called AB"),
+            ("{distance(B, C}", "missing ')'"),
+        ] {
+            let text = read(&c, content);
+            assert_eq!(text.shown, "?", "{content}");
+            let problem = text.problem.unwrap();
+            assert!(problem.contains(reason), "{content}: {problem}");
+        }
+        // The lines become parallel: the point is not defined, and the rest of the text stays.
+        c.move_point(a, Vec2::new(4.0, 0.0)).unwrap();
+        assert_eq!(read(&c, "AM = {AM}, BC = {BC}").shown, "AM = ?, BC = 4");
+        // Two objects of one name.
+        c.set_label(d, Some("B".into())).unwrap();
+        assert!(read(&c, "{AB}").problem.unwrap().contains("more than one"));
+    }
+
+    #[test]
+    fn names_that_can_be_split_in_two_ways_are_refused() {
+        let mut c = Construction::new();
+        for (name, x) in [("A", 0.0), ("AB", 1.0), ("BC", 3.0), ("C", 6.0)] {
+            let id = c.add_point(Vec2::new(x, 0.0)).unwrap();
+            c.set_label(id, Some(name.into())).unwrap();
+        }
+        let text = read(&c, "{ABC}");
+        assert!(text.problem.unwrap().contains("more than one way"));
+        assert_eq!(says(&c, "{distance(A, BC)}"), "3");
+        // A point without a name goes by the one it is drawn with.
+        let id = c.add_point(Vec2::new(10.0, 0.0)).unwrap();
+        assert_eq!(says(&c, &format!("{{CP{}}}", id.0)), "4");
+        let long = format!("{{{}}}", "A".repeat(1500));
+        assert_eq!(read(&c, &long).shown, "?");
+    }
+
+    #[test]
+    fn a_new_name_is_carried_into_the_texts_and_undone_with_them() {
+        let (mut c, [a, b, _]) = triangle();
+        let mut history = History::new();
+        let id = c
+            .add_text(
+                "AB = {AB}, {∠BAC}, {area(A, B, C)}, {A}",
+                Vec2::ZERO,
+                Some(a),
+            )
+            .unwrap();
+        let content = |c: &Construction| match &c.get(id).unwrap().kind {
+            ObjectKind::Text { content, .. } => content.clone(),
+            _ => panic!("a text"),
+        };
+        let before = c.to_json().unwrap();
+        let said = c.live_texts();
+        history.record_label(&mut c, a, Some("M'".into())).unwrap();
+        assert_eq!(content(&c), "AB = {M'B}, {∠BM'C}, {area(M', B, C)}, {M'}");
+        assert_eq!(c.live_texts(), said);
+        assert!(history.undo(&mut c));
+        assert_eq!(c.to_json().unwrap(), before);
+        c.set_label(b, None).unwrap();
+        assert!(content(&c).starts_with("AB = {AP2}"));
+        // A name no formula can hold, and an object that goes.
+        c.set_label(a, Some("the top".into())).unwrap();
+        assert!(content(&c).starts_with("AB = {AP2}"));
+        assert!(c.live_texts()[&id].shown.starts_with("AB = ?"));
+        assert!(!history.can_undo());
+    }
+
+    #[test]
+    fn an_old_text_with_braces_says_what_it_said() {
+        let (mut c, _) = triangle();
+        c.add_text("{BC}", Vec2::ZERO, None).unwrap();
+        let new = c.to_json().unwrap();
+        assert!(new.contains("\"live\""));
+        let mut file: serde_json::Value = serde_json::from_str(&new).unwrap();
+        for object in file["objects"].as_array_mut().unwrap() {
+            object["kind"]["data"]
+                .as_object_mut()
+                .unwrap()
+                .remove("live");
+        }
+        let old = Construction::from_json(&file.to_string()).unwrap();
+        assert!(old.live_texts().is_empty());
+        assert!(old.to_svg().unwrap().contains(">{BC}</text>"));
+        assert!(!old.to_json().unwrap().contains("\"live\""));
+    }
+
+    #[test]
+    fn the_examples_of_the_guide_say_what_they_should() {
+        let said = |file: &str, set: Option<(&str, f64)>| {
+            let mut c = Construction::from_json(file).unwrap();
+            if let Some((name, value)) = set {
+                slider(&mut c, name, value);
+            }
+            let text = c.live_texts().into_values().next().unwrap();
+            assert_eq!(text.problem, None);
+            text.shown
+        };
+        let tangent = include_str!("../../../examples/tangent.pnm.json");
+        assert_eq!(
+            said(tangent, None),
+            "slope of the tangent: 1.00\nslope of the secant: 2.00"
+        );
+        assert_eq!(
+            said(tangent, Some(("a", -1.0))),
+            "slope of the tangent: −2.00\nslope of the secant: −4.00"
+        );
+        let system = include_str!("../../../examples/inequalities.pnm.json");
+        assert_eq!(
+            said(system, None),
+            "F = 3x + 4y\nF(A) = 15, F(B) = 18, F(C) = 16"
+        );
+        assert_eq!(
+            said(system, Some(("m", 5.0))),
+            "F = 3x + 4y\nF(A) = 15, F(B) = 15, F(C) = 10"
+        );
+    }
+
+    #[test]
+    fn every_picture_has_the_numbers_of_the_screen() {
+        let (mut c, _) = triangle();
+        c.add_text("BC = {BC}, {∠ABC}", Vec2::ZERO, None).unwrap();
+        let options = crate::export::ExportOptions::default();
+        assert!(c.to_svg().unwrap().contains(">BC = 4, 90°</text>"));
+        let tikz = crate::export::to_tikz(&c, &options).unwrap();
+        assert!(tikz.contains("BC = 4, 90$^\\circ$"), "{tikz}");
+        let pdf = crate::export::to_pdf(&c, &options).unwrap();
+        assert!(String::from_utf8_lossy(&pdf).contains("(BC = 4, 90"));
+        // Signs of geometry are not lost to a font that lacks them.
+        c.add_text("∠ABC ≤ {∠ABC}, a² = {BC²}", Vec2::ZERO, None)
+            .unwrap();
+        let tikz = crate::export::to_tikz(&c, &options).unwrap();
+        assert!(tikz.contains("$\\angle$ABC $\\le$ 90$^\\circ$, a$^2$ = 16"));
+        let pdf = crate::export::to_pdf(&c, &options).unwrap();
+        assert!(String::from_utf8_lossy(&pdf).contains("(angle ABC <= 90"));
+    }
+
+    #[test]
+    fn values_are_those_of_the_geometry_that_is_open() {
+        let mut c = Construction::new_hyperbolic();
+        let [a, b, _] = [("A", 0.0, 0.0), ("B", 0.5, 0.0), ("C", 0.0, 0.5)].map(|(name, x, y)| {
+            let id = c.add_point(Vec2::new(x, y)).unwrap();
+            c.set_label(id, Some(name.into())).unwrap();
+            id
+        });
+        let distance = read(&c, "{AB}").shown;
+        c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        let measured = c.measurements(PIXELS_PER_UNIT)[0].value.unwrap();
+        assert_eq!(distance, number(measured));
+        // The angles of a triangle add up to less there.
+        assert_eq!(says(&c, "{∠BAC}"), "90°");
+        assert_ne!(says(&c, "{∠BAC + ∠ABC + ∠ACB}"), "180°");
+    }
+}

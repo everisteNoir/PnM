@@ -787,11 +787,13 @@ impl Construction {
                 m.anchor,
             ));
         }
+        let live = self.live_texts();
         for object in self.objects.iter().filter(|o| !o.hidden) {
             if let (ObjectKind::Text { content, .. }, Some(at)) =
                 (&object.kind, texts.get(&object.id))
             {
-                out.push(words(object, content.clone(), *at));
+                let shown = live.get(&object.id).map_or(content, |text| &text.shown);
+                out.push(words(object, shown.clone(), *at));
             }
         }
         out

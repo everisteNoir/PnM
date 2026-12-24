@@ -117,7 +117,7 @@ export interface MeasureObject { id: number; label?: string; hidden?: boolean; s
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string } }; }
-export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; position: Vec2; anchor?: number } }; }
+export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; position: Vec2; anchor?: number } }; }
 export interface ParametricObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'parametric'; data: { x: string; y: string; parameter: string; from: number; to: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
@@ -318,6 +318,8 @@ export interface PnmEngine {
   implicit_runs(id: number, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;
   /** What some inequalities have in common, as closed outlines in the same form. */
   region(ids: Uint32Array, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;
+  /** The texture of it, with strokes `gap` apart: the middles of the crosses on what is left out, a NaN pair, then the strokes. */
+  region_texture(ids: Uint32Array, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number, gap: number): Float64Array;
   /** Points on the corners of the common region of the shown inequalities, in which the place must lie. */
   add_region_corners(x: number, y: number): Uint32Array;
   function_reference(): string;
@@ -388,6 +390,8 @@ export interface PnmEngine {
   add_text(content: string, x: number, y: number): number;
   set_text(id: number, content: string): void;
   text_positions(): Float64Array;
+  /** What each text with values in it says now: JSON `[[id, shown, problem | null], ...]`. */
+  live_texts(): string;
   set_layer_state(layer: number, hidden: boolean, locked: boolean): void;
   duplicate(ids: Uint32Array, dx: number, dy: number): Uint32Array;
   export_geogebra(): string;
@@ -399,6 +403,9 @@ export interface PnmEngine {
   check_expression(source: string): string;
   parameters_json(): string;
   set_parameter(name: string, value: number, min: number, max: number): void;
+  /** Makes a slider, or sets the one with this name; making one can be undone. */
+  add_slider(name: string, value: number, min: number, max: number): void;
+  /** Removes a slider, which can be undone. One that a formula needs is refused. */
   remove_parameter(name: string): void;
   space_json(): string;
   /** The points of the polylines that the last `space_json` left empty (on the quadric of a Cayley–Klein plane), one polyline

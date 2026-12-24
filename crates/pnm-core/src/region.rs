@@ -16,6 +16,86 @@ const HALVINGS: usize = 8;
 /// there is a jump or a pole, and no curve.
 const JUMP: f64 = 0.25;
 
+/// Crosses stand this many gaps of the hatching apart, and reach a third of a gap to every side.
+const CROSS_STEP: f64 = 3.0;
+pub(crate) const CROSS_REACH: f64 = 1.0 / 3.0;
+/// The most gaps that fit along two sides of the frame together.
+const MOST_GAPS: f64 = 2_000.0;
+
+/// How the solutions of a system are told from the rest: strokes through what the inequalities have in common, and
+/// the middles of small crosses on what is left out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RegionTexture {
+    pub hatching: Vec<[Vec2; 2]>,
+    pub crosses: Vec<Vec2>,
+}
+
+/// Where the line through `origin` along the unit vector `along` crosses the outlines, in order. Between the first and
+/// the second it is inside, as between the third and the fourth.
+fn crossed(rings: &[Vec<Vec2>], origin: Vec2, along: Vec2) -> Vec<f64> {
+    let side = |p: Vec2| along.x * (p.y - origin.y) - along.y * (p.x - origin.x);
+    let mut at = Vec::new();
+    for ring in rings {
+        for (i, q) in ring.iter().enumerate() {
+            let p = ring[(i + ring.len() - 1) % ring.len()];
+            let (s, t) = (side(p), side(*q));
+            if (s > 0.0) != (t > 0.0) {
+                let d = p + (*q - p) * (s / (s - t)) - origin;
+                at.push(d.x * along.x + d.y * along.y);
+            }
+        }
+    }
+    at.sort_by(f64::total_cmp);
+    at
+}
+
+/// The strokes and crosses for what `rings` enclose within a frame. Both hang on the origin, so they stay where they
+/// are when the frame moves.
+fn texture(rings: &[Vec<Vec2>], (min, max): (Vec2, Vec2), gap: f64) -> RegionTexture {
+    let mut texture = RegionTexture::default();
+    let along = Vec2::new(1.0, 1.0) * std::f64::consts::FRAC_1_SQRT_2;
+    let apart = gap * std::f64::consts::SQRT_2;
+    let least = (max - min).length() * RELATIVE_TOLERANCE;
+    let steps = move |from: f64, to: f64, step: f64| {
+        ((from / step).ceil() as i64..=(to / step).floor() as i64)
+            .map(move |k| (k, k as f64 * step))
+    };
+    for (_, x) in steps(min.x - max.y, max.x - min.y, apart) {
+        let origin = Vec2::new(x, 0.0);
+        texture.hatching.extend(
+            crossed(rings, origin, along)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                // Where the edge of a hole lies on the border, there is nothing between the two.
+                .filter(|ends| ends[1] - ends[0] > least)
+                .map(|ends| [origin + along * ends[0], origin + along * ends[1]]),
+        );
+    }
+    let step = gap * CROSS_STEP;
+    // A cross keeps clear of the border.
+    let clear = gap * CROSS_REACH * 2.0;
+    // The rows, and the places along them, pass by the axes: borders often lie there.
+    let half = step / 2.0;
+    for (row, y) in steps(min.y - half, max.y - half, step) {
+        let y = y + half;
+        let level = |y: f64| crossed(rings, Vec2::new(0.0, y), Vec2::new(1.0, 0.0));
+        let near = [y - clear, y, y + clear].map(level);
+        let shift = half * if row % 2 == 0 { 0.5 } else { 1.5 };
+        for (_, x) in steps(min.x - shift, max.x - shift, step) {
+            let x = x + shift;
+            let out = near.iter().all(|at| {
+                let left = at.partition_point(|t| *t < x - clear);
+                left % 2 == 0 && left == at.partition_point(|t| *t < x + clear)
+            });
+            if out {
+                texture.crosses.push(Vec2::new(x, y));
+            }
+        }
+    }
+    texture
+}
+
 /// `a x + b y + c`, which is 0 on the border of a linear inequality and negative inside.
 pub(crate) type Linear = [f64; 3];
 
@@ -46,11 +126,59 @@ impl Field<'_> {
                 self.formula.eval_in(p.x, &self.env)
             }
         };
+        self.told(value)
+    }
+
+    fn told(&self, value: f64) -> (f64, bool) {
         let value = if value.is_finite() { value } else { f64::NAN };
         (
             value,
             value < 0.0 || value == 0.0 && self.relation == Relation::AtMost,
         )
+    }
+
+    /// The same for a row of places.
+    fn row(&mut self, xs: &[f64], y: f64) -> Vec<(f64, bool)> {
+        match &self.program {
+            Some(program) => program
+                .eval_row(xs, y, &mut self.scratch)
+                .into_iter()
+                .map(|value| self.told(value))
+                .collect(),
+            None => xs.iter().map(|x| self.at(Vec2::new(*x, y))).collect(),
+        }
+    }
+}
+
+/// Formulas that hold together where the greatest of their values is not above 0.
+struct System<'a>(Vec<Field<'a>>);
+
+impl System<'_> {
+    const NOTHING: (f64, bool) = (f64::MIN, true);
+
+    fn join((most, holds): (f64, bool), (value, here): (f64, bool)) -> (f64, bool) {
+        let most = if value.is_nan() || most.is_nan() {
+            f64::NAN
+        } else {
+            most.max(value)
+        };
+        (most, holds && here)
+    }
+
+    fn at(&mut self, p: Vec2) -> (f64, bool) {
+        self.0
+            .iter_mut()
+            .fold(Self::NOTHING, |all, field| Self::join(all, field.at(p)))
+    }
+
+    fn row(&mut self, xs: &[f64], y: f64) -> Vec<(f64, bool)> {
+        let mut all = vec![Self::NOTHING; xs.len()];
+        for field in &mut self.0 {
+            for (all, one) in all.iter_mut().zip(field.row(xs, y)) {
+                *all = Self::join(*all, one);
+            }
+        }
+        all
     }
 }
 
@@ -58,9 +186,9 @@ impl Field<'_> {
 /// frame, nor where the formula jumps or stops being defined.
 type Crossing = (Vec2, bool);
 
-/// The closed outlines of where `at` holds within the frame, each with that on its left.
+/// The closed outlines of where `system` holds within the frame, each with that on its left.
 fn outlines(
-    at: &mut dyn FnMut(Vec2) -> (f64, bool),
+    system: &mut System,
     (min, max): (Vec2, Vec2),
     (cols, rows): (usize, usize),
 ) -> Vec<Vec<Crossing>> {
@@ -76,10 +204,9 @@ fn outlines(
         )
     };
     let mut nodes = vec![(f64::NAN, false); nx * ny];
+    let xs: Vec<f64> = (1..nx - 1).map(|i| place(i).x).collect();
     for j in 1..ny - 1 {
-        for i in 1..nx - 1 {
-            nodes[j * nx + i] = at(place(j * nx + i));
-        }
+        nodes[j * nx + 1..(j + 1) * nx - 1].copy_from_slice(&system.row(&xs, place(j * nx).y));
     }
     // Edge `2n` runs from node `n` to the right and edge `2n + 1` upwards; the outline goes from each to the next.
     const NONE: usize = usize::MAX;
@@ -98,7 +225,7 @@ fn outlines(
                 .collect();
             let n = crossed.len();
             // With two opposite corners inside, the middle says whether they hang together.
-            let joined = n == 4 && at((place(low) + place(low + nx + 1)) * 0.5).1;
+            let joined = n == 4 && system.at((place(low) + place(low + nx + 1)) * 0.5).1;
             for k in (0..n).filter(|k| inside[crossed[*k]]) {
                 let to = if joined { k + 1 } else { k + n - 1 } % n;
                 next[edges[crossed[k]]] = edges[crossed[to]];
@@ -121,7 +248,7 @@ fn outlines(
         let before = (u - v).abs();
         for _ in 0..HALVINGS {
             let middle = (a + b) * 0.5;
-            let (value, holds) = at(middle);
+            let (value, holds) = system.at(middle);
             if holds {
                 (a, u) = (middle, value);
             } else {
@@ -243,7 +370,7 @@ pub(crate) fn border([a, b, c]: Linear) -> Option<(Vec2, Vec2)> {
 }
 
 fn refused(message: String) -> GeometryError {
-    GeometryError::InvalidProject(message)
+    GeometryError::Refused(message)
 }
 
 impl Construction {
@@ -323,8 +450,7 @@ impl Construction {
             });
             return Ok(ends.into_iter().collect());
         }
-        let mut field = self.field_of(&side);
-        let rings = outlines(&mut |p| field.at(p), frame, cells);
+        let rings = outlines(&mut System(vec![self.field_of(&side)]), frame, cells);
         Ok(rings.iter().flat_map(|ring| drawn(ring)).collect())
     }
 
@@ -360,21 +486,7 @@ impl Construction {
                 Vec2::new(min.x, max.y),
             ]]
         } else {
-            // All of them hold where the greatest of the values is not above 0.
-            let mut all = |p: Vec2| {
-                fields
-                    .iter_mut()
-                    .fold((f64::MIN, true), |(most, holds), f| {
-                        let (value, here) = f.at(p);
-                        let most = if value.is_nan() || most.is_nan() {
-                            f64::NAN
-                        } else {
-                            most.max(value)
-                        };
-                        (most, holds && here)
-                    })
-            };
-            outlines(&mut all, frame, cells)
+            outlines(&mut System(fields), frame, cells)
                 .into_iter()
                 .map(|ring| ring.into_iter().map(|c| c.0).collect())
                 .collect()
@@ -388,6 +500,22 @@ impl Construction {
             .map(|ring| tidy(ring))
             .filter(|ring| ring.len() > 2)
             .collect())
+    }
+
+    /// The texture of the region the inequalities `ids` have in common within a frame, with strokes `gap` apart.
+    pub fn region_texture(
+        &self,
+        ids: &[ObjectId],
+        frame: (Vec2, Vec2),
+        cells: (usize, usize),
+        gap: f64,
+    ) -> Result<RegionTexture, GeometryError> {
+        let rings = self.region(ids, frame, cells)?;
+        let size = frame.1 - frame.0;
+        if !(gap > 0.0 && (size.x + size.y) / gap <= MOST_GAPS) {
+            return Err(GeometryError::InvalidCoordinate);
+        }
+        Ok(texture(&rings, frame, gap))
     }
 
     /// The inequalities that are shown: together they are one system.
@@ -701,19 +829,70 @@ mod tests {
     }
 
     #[test]
+    fn strokes_fill_the_common_region_and_crosses_the_rest() {
+        let mut c = Construction::new();
+        c.add_formula("x >= 0, y >= 0, x + y <= 2, x^2 + y^2 >= 1")
+            .unwrap();
+        let ids = c.shown_inequalities();
+        let frame = (Vec2::new(-3.0, -2.0), Vec2::new(3.0, 3.0));
+        let holds = |p: Vec2, by: f64| {
+            p.x >= -by && p.y >= -by && p.x + p.y <= 2.0 + by && p.length() >= 1.0 - by
+        };
+        let gap = 0.05;
+        let made = c.region_texture(&ids, frame, (200, 200), gap).unwrap();
+        // Strokes one gap apart cover the region evenly: together they are as long as its area over the gap.
+        let length: f64 = made.hatching.iter().map(|[p, q]| (*q - *p).length()).sum();
+        let area = 2.0 - std::f64::consts::FRAC_PI_4;
+        assert!((length * gap - area).abs() < 0.03, "{}", length * gap);
+        for [p, q] in &made.hatching {
+            assert!([0.0, 0.5, 1.0]
+                .iter()
+                .all(|t| holds(*p + (*q - *p) * *t, 0.01)));
+        }
+        assert!(made.crosses.len() > 1000);
+        let reach = gap * CROSS_REACH;
+        for m in &made.crosses {
+            for (x, y) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                assert!(!holds(*m + Vec2::new(x, y) * reach, 0.0), "{m:?}");
+            }
+        }
+        // They stay where they are when the frame moves.
+        let moved = (frame.0 + Vec2::new(0.013, 0.0), frame.1);
+        let after = c.region_texture(&ids, moved, (200, 200), gap).unwrap();
+        let shared = |a: &Vec2| made.crosses.iter().any(|b| (*a - *b).length() < 1e-9);
+        assert!(after.crosses.iter().filter(|a| shared(a)).count() * 20 > after.crosses.len() * 19);
+        // A system without solutions is crossed out as a whole; a frame of too many strokes is refused.
+        c.add_formula("x + y > 5").unwrap();
+        let none = c
+            .region_texture(&c.shown_inequalities(), frame, (200, 200), gap)
+            .unwrap();
+        assert!(none.hatching.is_empty() && none.crosses.len() > made.crosses.len());
+        for bad in [0.0, -1.0, f64::NAN, 1e-6] {
+            assert!(c.region_texture(&ids, frame, (200, 200), bad).is_err());
+        }
+    }
+
+    #[test]
     fn pictures_show_the_regions() {
         let mut c = Construction::new();
         c.add_formula("x >= 0, y > 0, x + y <= 2").unwrap();
         let svg = c.to_svg().unwrap();
-        // Each of the three, and what they have in common.
-        assert_eq!(svg.matches("fill-rule=\"evenodd\"").count(), 4, "{svg}");
+        // Each of the three, the strokes on what they have in common and the crosses on the rest.
+        assert_eq!(svg.matches("fill-rule=\"evenodd\"").count(), 3, "{svg}");
+        assert_eq!(svg.matches("class=\"texture\"").count(), 2, "{svg}");
+        assert!(svg.contains(crate::export::LEFT_OUT));
         assert_eq!(svg.matches("stroke-dasharray").count(), 1, "{svg}");
         let options = crate::export::ExportOptions::default();
         let tikz = crate::export::to_tikz(&c, &options).unwrap();
-        assert_eq!(tikz.matches("even odd rule").count(), 4, "{tikz}");
+        assert_eq!(tikz.matches("even odd rule").count(), 3, "{tikz}");
+        assert_eq!(
+            tikz.matches("\\draw[line width=0.48pt").count(),
+            2,
+            "{tikz}"
+        );
         let pdf = crate::export::to_pdf(&c, &options).unwrap();
         let text = String::from_utf8_lossy(&pdf);
-        assert_eq!(text.matches("\nf*").count(), 4);
+        assert_eq!(text.matches("\nf*").count(), 3);
         assert!(text.contains("/ExtGState"));
     }
 }

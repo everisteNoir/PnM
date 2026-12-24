@@ -40,7 +40,17 @@ const FIGURES = {
   'broken.json': () => '{ "schema_version": 2, "objects": [',
   'huge.json': () => Buffer.alloc(16 * 1024 * 1024 + 1, ' '),
   'closed.json': () => file(TRIANGLE),
+  'lesson.json': () => file(LESSON, { parameters: [{ name: 'k', value: 1, min: 0, max: 3 }] }),
 };
+/** All that hangs on one slider: a graph with a point and a tangent, a multiple of a vector, a region and a text. */
+const arrow = (id, start, end) => ({ id, style: { arrow: true }, kind: { type: 'segment', data: { start, end } } });
+const inequality = (id, expression) => ({ id, kind: { type: 'implicit', data: { expression } } });
+const LESSON = [
+  { id: 1, kind: { type: 'function', data: { expression: 'k*x^2/2' } } }, { id: 2, label: 'P', kind: { type: 'point_on', data: { curve: 1, parameter: 1 } } },
+  { id: 3, kind: { type: 'tangent_at', data: { point: 2 } } },
+  spot(4, -3, -1), spot(5, -3, 0), arrow(6, 4, 5), { id: 7, label: 'Q', kind: { type: 'dilate', data: { point: 5, center: 4, factor: 1, by: 'k' } } }, arrow(8, 4, 7),
+  inequality(9, 'y <= k - 3'), { id: 10, kind: { type: 'text', data: { content: 'k = {k}, y = {y(P)}', position: { x: -1, y: -3 }, live: true } } },
+];
 
 function serve() {
   const server = createServer((request, response) => {
@@ -264,6 +274,45 @@ const opened = async (page, frame = 'window') => {
   await page.until(`!!${frame}.eng && !${frame}.document.querySelector('.canvas-overlay') && ${frame}.eng.snapshot().objects.length > 0`, 'the figure of the link');
   await page.until(`(async () => { const c = ${frame}.document.querySelector('canvas[aria-label="Geometry construction canvas"]'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 500)); return before === c.toDataURL(); })()`, 'the figure to come to rest', 20000);
 };
+/** Picks a tool in the command palette. */
+const pick = async (page, name) => {
+  await page.evaluate('document.activeElement?.blur()');
+  await page.key('k', 'ctrl');
+  await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+  await page.type(name);
+  await page.key('Enter');
+  await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+};
+/** Opens a document of `list` with the sliders `parameters` as the draft from last time. */
+const lesson = async (page, list, parameters = []) => {
+  await page.load('/empty');
+  await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file(list, { parameters }))})`);
+  await page.load('/');
+  await page.press('button.origin');
+  await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+  await still(page);
+};
+/** Where the point `id` is, `null` when it is not defined. */
+const at = (page, id) => page.evaluate(`(() => { const p = eng.point_positions(); for (let i = 0; i < p.length; i += 3) if (p[i] === ${id}) return [p[i + 1], p[i + 2]]; return null; })()`);
+/** The slope of the line `id`, as JavaScript in the page; NaN when it is not defined. */
+const SLOPE = (id) => `(() => { const s = eng.straight_geometries(); for (let i = 0; i < s.length; i += 7) if (s[i] === ${id}) return s[i + 4] / s[i + 3]; return NaN; })()`;
+/** How many pixels round each place of the page are lit by strokes, and how many are the red of a cross. */
+const textured = async (page, places) => {
+  const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+  return page.evaluate(`(async () => {
+    const image = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob()), canvas = new OffscreenCanvas(image.width, image.height), context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return ${JSON.stringify(places)}.map(([x, y]) => {
+      const p = context.getImageData(Math.round(x) - 18, Math.round(y) - 18, 36, 36).data, found = { strokes: 0, red: 0 };
+      for (let i = 0; i < p.length; i += 4) if (p[i] > 70) { if (p[i] > 1.7 * p[i + 1] && p[i] > 1.7 * p[i + 2]) found.red++; else found.strokes++; }
+      return found;
+    });
+  })()`);
+};
+/** Has the page write down in `written` what its canvas says, from the next frame on. */
+const WRITTEN = `(() => { window.written = new Set(); const plain = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (text, ...more) { window.written.add(text); return plain.call(this, text, ...more); }; })()`;
+/** Moves the slider `name` to a part of its way. */
+const slide = async (page, name, part) => page.click(...await page.evaluate(`(() => { const b = document.querySelector('input[type="range"][aria-label="Parameter ${name}"]').getBoundingClientRect(), r = 8; return [b.x + r + (b.width - 2 * r) * ${part}, b.y + b.height / 2]; })()`));
 /** Where a place of the triangle is on the screen, framed as the app frames it on opening (its middle is the origin). */
 const framed = (page, x, y, frame = 'window') => page.evaluate(`(() => {
   const { width, height: whole } = ${frame}.document.querySelector('canvas[aria-label="Geometry construction canvas"]').getBoundingClientRect();
@@ -2369,7 +2418,8 @@ const TESTS = [
       if (view) await page.until(`!!frames[0].document.querySelector('.app-shell.mode-3d')`, 'the 3D view');
       // A click stops the slow turn of a new 3D view.
       await page.click(700, 80);
-      const picture = `(async () => { const c = ${canvas}; for (let was = ''; ; ) { const now = c.toDataURL(); if (now === was) return now; was = now; await new Promise((done) => setTimeout(done, 300)); } })()`;
+      // On a slow machine the glows go while things move and come back within 1.4 s of the last motion.
+      const picture = `(async () => { const c = ${canvas}; for (let was = ''; ; ) { const now = c.toDataURL(); if (now === was) return now; was = now; await new Promise((done) => setTimeout(() => frames[0].requestAnimationFrame(done), 1600)); } })()`;
       await page.evaluate(`${picture}.then((p) => { window.was = p; })`);
       await wheel(400, 100);
       await page.until('scrollY > 0', `the page to scroll${view}`);
@@ -2443,6 +2493,204 @@ const TESTS = [
     await opened(page, 'frames[0]');
     await page.drag(await framed(page, -2, -1, 'frames[0]'), await framed(page, -1, 0, 'frames[0]'));
     await page.until(`frames[0].eng.snapshot().objects[0].kind.data.position.x > -1.5`, 'the figure to be framed as it is shown');
+  })],
+  ['runs a point along a graph with its tangent, and turns a secant into the tangent', (page) => watched(page, async () => {
+    await lesson(page, [{ id: 1, kind: { type: 'function', data: { expression: 'a*x^2/2' } } }], [{ name: 'a', value: 1, min: -1, max: 3 }]);
+    await page.key('p');
+    await page.click(...await onScreen(page, 2, 2));
+    await page.until(`eng.snapshot().objects.at(-1).kind.type === 'point_on'`, 'the point on the graph');
+    const near = ([x, y], [u, v]) => Math.hypot(x - u, y - v) < .06;
+    expect(near(await at(page, 2), [2, 2]), `the point is at ${await at(page, 2)}`);
+    await page.key('z');
+    await page.click(...await onScreen(page, 2, 2));
+    await page.until(`eng.snapshot().objects.at(-1).kind.type === 'tangent_at'`, 'the tangent');
+    expect(Math.abs(await page.evaluate(SLOPE(3)) - 2) < .06, `the tangent has the slope ${await page.evaluate(SLOPE(3))}`);
+    await page.key('p');
+    await page.click(...await onScreen(page, -1, .5));
+    await page.key('l');
+    await page.click(...await onScreen(page, 2, 2));
+    await page.click(...await onScreen(page, -1, .5));
+    await page.until(`eng.snapshot().objects.at(-1).kind.type === 'line'`, 'the secant');
+    await page.key('v');
+    // The pointer strays from the graph; the point does not.
+    await page.drag(await onScreen(page, -1, .5), await onScreen(page, 1.7, 1.3));
+    const second = await at(page, 4);
+    expect(second[0] > 1.2 && second[0] < 2 && Math.abs(second[1] - second[0] ** 2 / 2) < 1e-9, `the second point is at ${second}`);
+    const slopes = [await page.evaluate(SLOPE(5)), await page.evaluate(SLOPE(3))];
+    expect(Math.abs(slopes[0] - slopes[1]) < .45, `the secant does not come near the tangent: ${slopes}`);
+    await slide(page, 'a', .75);
+    await page.until(`Math.abs(JSON.parse(eng.parameters_json())[0].value - 2) < .1`, 'the slider');
+    const a = await page.evaluate(`JSON.parse(eng.parameters_json())[0].value`), first = await at(page, 2);
+    expect(Math.abs(first[1] - a * first[0] ** 2 / 2) < 1e-9 && Math.abs(await page.evaluate(SLOPE(3)) - a * first[0]) < 1e-9, `with a = ${a} the point is at ${first}`);
+  })],
+  ['adds, scales, projects and multiplies vectors, which follow what they were made from', (page) => watched(page, async () => {
+    await lesson(page, [spot(1, -3, 0), spot(2, -1, 1), arrow(3, 1, 2), spot(4, 1, -1), spot(5, 3, -1), arrow(6, 4, 5)], [{ name: 'k', value: 2, min: -2, max: 2 }]);
+    const u = [-2, .5], v = [2, -1];
+    const make = async (tool, first, second) => {
+      const before = await page.evaluate('eng.snapshot().objects.length');
+      await pick(page, tool);
+      await page.click(...await onScreen(page, ...first));
+      await page.click(...await onScreen(page, ...second));
+      await page.until(`eng.snapshot().objects.length > ${before}`, tool);
+      await page.key('Escape');
+      return before;
+    };
+    /** The vector drawn last, from its tail to its tip. */
+    const last = async () => {
+      const { start, end } = await page.evaluate(`eng.snapshot().objects.filter((o) => o.kind.type === 'segment' && o.style?.arrow).at(-1).kind.data`);
+      return [await at(page, start), await at(page, end)].map((p) => p.map((c) => +c.toFixed(3) + 0)).join(' ');
+    };
+    const undo = async (count) => { await page.key('z', 'ctrl'); await page.until(`eng.snapshot().objects.length === ${count}`, 'one step back to take all of it'); };
+    let count = await make('parallelogram', u, v);
+    expect(await last() === '-3,0 1,1', `the sum is ${await last()}`);
+    await page.key('v');
+    await page.drag(await onScreen(page, 3, -1), await onScreen(page, 3, 0));
+    expect(await last() === '-3,0 1,2', `after a drag the sum is ${await last()}`);
+    await page.key('z', 'ctrl');
+    await undo(count);
+    count = await make('tip to tail', u, v);
+    expect(await last() === '-3,0 1,1', `tip to tail the sum is ${await last()}`);
+    await undo(count);
+    count = await make('Projection of a vector', u, v);
+    expect(await last() === '-3,-1 -1,-1', `the projection is ${await last()}`);
+    await undo(count);
+    await pick(page, 'Vector times');
+    await page.until(`!!document.querySelector('input.formula')`, 'the factor');
+    await page.evaluate(`(() => { const box = document.querySelector('input.formula'); box.value = 'k/2'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    count = await page.evaluate('eng.snapshot().objects.length');
+    await page.click(...await onScreen(page, ...u));
+    await page.click(...await onScreen(page, 0, 1));
+    await page.until(`eng.snapshot().objects.length > ${count}`, 'the multiple');
+    await page.key('Escape');
+    expect(await last() === '0,1 2,2', `once the vector is ${await last()}`);
+    await slide(page, 'k', 0);
+    await page.until(`JSON.parse(eng.parameters_json())[0].value === -2`, 'the slider');
+    expect(await last() === '0,1 -2,0', `turned round it is ${await last()}`);
+    // Nothing is left of it at zero but a point, which is what the zero vector is.
+    await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Value of k"]'); box.value = '0'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    expect(await last() === '0,1 0,1', `at zero it is ${await last()}`);
+    await page.evaluate(WRITTEN);
+    await make('Dot product', u, v);
+    await page.until(`[...written].some((t) => t.endsWith('= 4'))`, 'the dot product');
+  })],
+  ['shades what inequalities have in common, and puts points on its corners', (page) => watched(page, async () => {
+    await lesson(page, []);
+    const plot = async (text) => {
+      await pick(page, 'Function graph');
+      await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+      await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Function formula"]'); box.focus(); box.select(); })()`);
+      await page.type(text);
+      await page.key('Enter');
+    };
+    await plot('x >= 0, y >= 0, x + 2y < 4, x + y <= 3');
+    await page.until(`eng.snapshot().objects.length === 4`, 'the inequalities');
+    const dashes = await page.evaluate(`eng.snapshot().objects.map((o) => o.style?.dash ?? 'solid').join()`);
+    expect(dashes === 'solid,solid,dashed,solid', `the borders are ${dashes}`);
+    await page.key('Escape');
+    /** Hatched where all of them hold, with red crosses where one does not. */
+    const lit = async (when) => {
+      await still(page);
+      const places = await Promise.all([[.8, .5], [3.6, 1.6], [3.6, -1.6], [-3, 1]].map((p) => onScreen(page, ...p)));
+      const [inside, ...outside] = await textured(page, places);
+      expect(inside.strokes > 50 && inside.red < 5, `${when} the common region is not hatched: ${JSON.stringify(inside)}`);
+      expect(outside.every((o) => o.red > 10 && o.red > o.strokes), `${when} the rest is not crossed out: ${JSON.stringify(outside)}`);
+    };
+    await lit('at first');
+    const before = await page.evaluate(`document.body.innerText.match(/(\\d+)%/)[1]`);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 640, y: 400, deltaX: 0, deltaY: -240 });
+    await page.until(`document.body.innerText.match(/(\\d+)%/)[1] !== ${JSON.stringify(before)}`, 'the zoom');
+    const place = await page.evaluate(`document.body.innerText.match(/(\\d+)%/)[1]`);
+    expect(Number(place) > Number(before), `zoomed from ${before} to ${place}`);
+    await lit('zoomed in');
+    await pick(page, 'Corners of a region');
+    await page.click(...await onScreen(page, .8, .4));
+    await page.until(`eng.snapshot().objects.length === 8`, 'the corners');
+    const corners = (await Promise.all([5, 6, 7, 8].map((id) => at(page, id)))).map((p) => p.map((c) => +c.toFixed(9) + 0).join()).sort().join(' ');
+    expect(corners === '0,0 0,2 2,1 3,0', `the corners are ${corners}`);
+    const svg = await page.evaluate(`eng.export_text('svg', 'dark', false, false, false)`);
+    expect(svg.split('class="texture"').length === 3 && svg.includes('stroke-dasharray'), 'the picture has no texture or no dashes');
+    // A slider is made where formulas are typed, and a border can hang on it.
+    await plot('m = 2, 0..3');
+    await page.until(`!!document.querySelector('input[aria-label="Parameter m"]')`, 'the slider');
+    const slider = await page.evaluate('eng.parameters_json()');
+    expect(slider === '[{"name":"m","value":2.0,"min":0.0,"max":3.0}]' || JSON.stringify(JSON.parse(slider)) === '[{"name":"m","value":2,"min":0,"max":3}]', `the slider is ${slider}`);
+    await plot('x <= m');
+    await page.until(`eng.snapshot().objects.length === 9`, 'the inequality with the slider');
+    await page.key('Escape');
+    const crossed = async () => { await still(page); return (await textured(page, [await onScreen(page, 1.5, .45)]))[0].red > 10; };
+    expect(!await crossed(), 'the place is left out before the slider moves');
+    await slide(page, 'm', 1 / 3);
+    await page.until(`JSON.parse(eng.parameters_json())[0].value < 1.1`, 'the slider to move');
+    expect(await crossed(), 'the region did not follow the slider');
+    // While a formula needs it, it stays; once that is gone it goes, and undo brings both back.
+    await page.press('button[aria-label="Remove the slider m"]');
+    await page.until(`document.body.innerText.includes('the slider m is used by #')`, 'the reason why the slider stays');
+    expect(await page.evaluate(`!!document.querySelector('input[aria-label="Parameter m"]')`), 'a slider in use was removed');
+    await page.evaluate('document.activeElement?.blur()');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.snapshot().objects.length === 8`, 'the inequality to go');
+    await page.press('button[aria-label="Remove the slider m"]');
+    await page.until(`!document.querySelector('.params')`, 'the slider to go');
+    await page.evaluate('document.activeElement?.blur()');
+    await page.key('z', 'ctrl');
+    await page.until(`!!document.querySelector('input[aria-label="Parameter m"]')`, 'undo to bring the slider back');
+  })],
+  ['writes values of the figure in a text, and says why one is missing', (page) => watched(page, async () => {
+    const named = (id, label, x, y) => ({ ...spot(id, x, y), label });
+    await lesson(page, [named(1, 'A', -2, 1.5), named(2, 'B', -2, -1.5), named(3, 'C', 2, -1.5)]);
+    await page.evaluate(WRITTEN);
+    await pick(page, 'Text');
+    await page.click(...await onScreen(page, 0, 1));
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Words of the text'`, 'the text box');
+    const words = async (text) => {
+      await page.evaluate(`(() => { const box = document.querySelector('textarea[aria-label="Words of the text"]'); box.focus(); box.select(); })()`);
+      await page.type(text);
+      await page.key('Tab');
+    };
+    await words('a² = {BC^2}, B = {∠ABC}, S = {area(ABC):2}');
+    await page.until(`written.has('a² = 16, B = 90°, S = 6.00')`, 'the values');
+    const svg = () => page.evaluate(`eng.export_text('svg', 'dark', false, false, false)`);
+    expect((await svg()).includes('a² = 16, B = 90°, S = 6.00'), 'the picture has other numbers');
+    await page.evaluate('document.activeElement?.blur()');
+    await page.key('v');
+    // While the point is dragged, not only once it is let go.
+    const [from, to] = [await onScreen(page, 2, -1.5), await onScreen(page, 3, -1.5)];
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from[0], y: from[1] });
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from[0], y: from[1], button: 'left', clickCount: 1 });
+    for (const part of [.3, .6, 1]) await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from[0] + (to[0] - from[0]) * part, y: from[1], button: 'left', buttons: 1 });
+    await page.until(`written.has('a² = 25, B = 90°, S = 7.50')`, 'the values during the drag');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to[0], y: to[1], button: 'left', clickCount: 1 });
+    await page.click(...await onScreen(page, .3, 1.1));
+    await page.until(`!!document.querySelector('textarea[aria-label="Words of the text"]')`, 'the text to be selected by its words');
+    await words('BZ = {BZ}');
+    await page.until(`written.has('BZ = ?') && document.querySelector('.text-problem')?.textContent.includes('BZ')`, 'the reason for the question mark');
+    await words('{BC}');
+    await page.until(`!document.querySelector('.text-problem')`, 'the reason to go');
+    // A new name is carried into the text.
+    await page.click(...await onScreen(page, -2, -1.5));
+    await page.until(`document.querySelector('input[aria-label="Object name"]')?.value === 'B'`, 'the point to be selected');
+    await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Object name"]'); box.focus(); box.select(); })()`);
+    await page.type('D');
+    await page.key('Tab');
+    await page.until(`eng.snapshot().objects.at(-1).kind.data.content === '{DC}'`, 'the new name in the text');
+  })],
+  ['moves everything of an embedded lesson with one slider', (page) => watched(page, async () => {
+    await page.load(link(page, 'lesson.json', '&embed=1'));
+    await opened(page);
+    await page.evaluate(WRITTEN);
+    const said = async () => page.evaluate(`JSON.parse(eng.live_texts())[0][1]`);
+    expect(await said() === 'k = 1, y = 0.5', `at first it says ${await said()}`);
+    await page.evaluate('window.frame = document.querySelector("canvas[aria-label=\\"Geometry construction canvas\\"]").toDataURL()');
+    await slide(page, 'k', 2 / 3);
+    await page.until(`Math.abs(JSON.parse(eng.parameters_json())[0].value - 2) < .1`, 'the slider');
+    const k = await page.evaluate(`JSON.parse(eng.parameters_json())[0].value`);
+    await page.until(`written.has(JSON.parse(eng.live_texts())[0][1])`, 'the text on the canvas');
+    expect((await said()).startsWith(`k = ${+k.toFixed(3)}, y = `), `then it says ${await said()}`);
+    const [p, q] = [await at(page, 2), await at(page, 7)];
+    expect(Math.abs(p[1] - k / 2) < 1e-9 && Math.abs(q[1] - (k - 1)) < 1e-9, `the point is at ${p}, the vector ends at ${q}`);
+    expect(Math.abs(await page.evaluate(SLOPE(3)) - k) < 1e-9, 'the tangent');
+    await opened(page);
+    expect(await page.evaluate('window.frame !== document.querySelector("canvas[aria-label=\\"Geometry construction canvas\\"]").toDataURL()'), 'the canvas stayed as it was');
   })],
 ];
 

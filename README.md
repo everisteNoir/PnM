@@ -26,12 +26,15 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 
 - Independent Rust `pnm-core` geometry engine, `pnm-import` file adapters and `pnm-wasm` browser bridge.
 - Svelte 5 + TypeScript + Vite web application drawn on Canvas 2D and WebGL 2, over a calm starry background.
-- **2D constructions:** points, lines, segments, rays, vectors, circles (centre and point, three points, compass, radius), arcs, sectors, semicircles, polygons, midpoints, intersections, perpendicular and parallel lines, bisectors, tangents, angles, reflections, rotations, translations, dilations and inversion in a circle, triangle centres, pole and polar, plus measurements (distance, length, perimeter, area, radius, slope).
+- **2D constructions:** points, lines, segments, rays, vectors, circles (centre and point, three points, compass, radius), arcs, sectors, semicircles, polygons, midpoints, intersections, perpendicular and parallel lines, bisectors, tangents, angles, reflections, rotations, translations, dilations and inversion in a circle, triangle centres, pole and polar, plus measurements (distance, length, perimeter, area, radius, slope, dot product).
 - **One plane of any curvature, and more**: the geometry button opens the panel at the bottom, which chooses the plane (or a **Riemannian** plane, curved differently in every place: the space round **black holes**, where lines are rays of light, a **wormhole**, or a rectangle whose sides are glued into a **torus** (flat, or round as in space), a **Möbius strip** or a **Klein bottle**; all but the first and the last also in 3D; see `docs/RIEMANNIAN.md`; the **Inversive** plane of circles, lines and Möbius maps, with a flow between two poles and the Riemann sphere in 3D; see `docs/INVERSIVE.md`; **Projective** geometry; and under *More* the **normed planes** ℓp, hexagonal or drawn and **Hilbert / Funk** geometry, with circles at equal steps that show the shape of their distance; see `docs/NORMED.md`). In the plane a slider sets K from −1 to +1 and the figure follows: **hyperbolic** below zero (Poincaré disk, Klein disk or upper half-plane, with limiting parallels, horocycles, hypercycles, the angle of parallelism, conics, constraints, triangle centres, segments of given length, text, and in 3D on the hemisphere, the hyperboloid or the pseudosphere), Euclidean at zero, **spherical** above it (drawn on the plane stereographically or gnomonically, and on a globe in 3D) or, by a switch, **elliptic** (the sphere with opposite points counted as one: a disk with its rim glued to itself or the gnomonic view, and a hemisphere in 3D). A **Geometry** table chooses one of the nine **Cayley–Klein** planes, and a **Time** slider moves between them: angles that are turns, Galilean shears or Lorentz boosts, so the plane can also be **Galilean**, **Minkowski** spacetime (with intervals, rapidities, boosts and light lines), **de Sitter**, **anti-de Sitter** or one of the two Newton–Hooke spacetimes. **Projective** geometry (the real projective plane as an affine chart, a disk, or a half sphere in 3D, with harmonic conjugates, projectivities, perspectivities and involutions) stands apart, having no metric. They share the same tools, animations and effects wherever a tool has a meaning there; the dock only offers what the geometry supports. A book button at the bottom right opens a *Geometry guide* on what each model is built from.
 - **Symmetry:** a switch that repeats the figure in a kaleidoscope on the sphere, the Euclidean or the hyperbolic plane, by the pattern {p, q} of your choice, in 2D, 3D and exports; any copy can be dragged. See `docs/SYMMETRY.md`.
 - **Conics:** ellipse, hyperbola (both branches), parabola, conic through five points or from its equation, tangent at a point, conic–conic and conic–circle intersections.
 - **Loci and envelopes** that follow the construction live as you drag.
-- **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (parameters).
+- **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (type `k = 2`), and points, tangents and secants on them.
+- **Inequalities** in x and y and systems of them, with the common region hatched, the rest crossed out, and points on its corners.
+- **Vectors:** sums (parallelogram and tip to tail), multiples, projections and dot products that follow the vectors they were made from.
+- **Values in a text:** `a² = {BC^2}` always says what the figure measures. See [docs/LIVE_TEXT.md](docs/LIVE_TEXT.md).
 - **Objects tab** grouped by type, creation order, dependency tree, layer or visibility; with the Function tool the plotted functions are listed under the formula bar.
 - **Equations of curves** such as `x^2 + y^2 = 1` or `x*y = 1`, drawn live; *Functions & equations* in the menu lists every function the formula language understands.
 - **Constraints** solved live while dragging, with explanations for under- and over-constrained constructions; smart snapping to objects and the grid.
@@ -48,16 +51,28 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - A keyboard-shortcut list (`?`) and a search box in the Objects tab.
 - Colours by kind of object, after celestial bodies (a pinned point is a red giant, a circle Saturn, a conic a violet nebula); your own colour always wins.
 - Local autosave and restoration without accounts or a server; open `.pnm.json` and `.ggb` by file picker or drag-and-drop.
-- **Links and embedding:** open a figure from its web address (`?src=`), or show only the figure in an `<iframe>` of another page (`?embed=1&src=`). See [docs/EMBEDDING.md](docs/EMBEDDING.md).
+- **Links and embedding:** open a figure from its web address (`?src=`), or show only the figure on another page.
 - Initial Tauri 2 desktop shell using the same web/WASM frontend.
 - GitHub Actions workflows for checks and GitHub Pages deployment.
 
+## Figures on your own web page
+
+Save a figure from the menu, put the file on a server that lets other sites read it, and frame it:
+
+```html
+<iframe src="https://everistenoir.github.io/PnM/?embed=1&amp;src=https%3A%2F%2Fexample.org%2Ffigure.pnm.json"
+        title="A figure" width="100%" height="420" style="border: 0" loading="lazy"></iframe>
+```
+
+The reader drags the points and the sliders; nothing is installed and nothing is kept on the device. The whole way, with the
+server's settings, the parameters and a script for many figures, is in [docs/EMBEDDING.md](docs/EMBEDDING.md).
+
 ## Deliberately not included yet
 
-- Outside the Euclidean plane: `.ggb` export and function graphs. Spacetime documents have no constraints, loci, arcs or 3D objects; glued surfaces have no conics, slope or 3D objects.
+- Outside the Euclidean plane: `.ggb` export, function graphs, inequalities and vector operations. Spacetime documents have no constraints, loci, arcs or 3D objects; glued surfaces have no conics, slope or 3D objects.
 - Elliptic documents have no rays, semicircles, translations or 3D objects beyond the half sphere. Spherical documents have no 3D objects beyond the globe. Projective documents have no constraints and no conic sections other than those through five points or touching five lines. Arcs of a Cayley–Klein plane carry no points, and in 3D a hyperbolic document shows its plane on a surface only. Tools that have no meaning in a geometry are not offered in its dock.
 - Cloud accounts, synchronization, collaboration, uploading a drawing to get a link to it, or server-side storage.
-- Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer leaves out conics given by an equation, constraints, the copies of a kaleidoscope and what GeoGebra has no command for, and lists them.
+- Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer leaves out conics given by an equation, inequalities, sliders, constraints, the copies of a kaleidoscope and what GeoGebra has no command for, and lists them.
 - Lists, statistics, spreadsheet, CAS and scripting from GeoGebra files.
 - Moving a selection as one outside the Euclidean plane.
 - WebGPU rendering.

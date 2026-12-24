@@ -1,0 +1,17 @@
+{
+  "schema_version": 2,
+  "next_id": 10,
+  "metadata": {},
+  "objects": [
+    { "id": 1, "kind": { "type": "implicit", "data": { "expression": "x >= 0" } } },
+    { "id": 2, "kind": { "type": "implicit", "data": { "expression": "y >= 0" } } },
+    { "id": 3, "kind": { "type": "implicit", "data": { "expression": "x + 2y <= m" } } },
+    { "id": 4, "kind": { "type": "implicit", "data": { "expression": "x + y <= 5" } } },
+    { "id": 5, "label": "O", "kind": { "type": "intersection", "data": { "first": 1, "second": 2, "index": 0 } } },
+    { "id": 6, "label": "A", "kind": { "type": "intersection", "data": { "first": 2, "second": 4, "index": 0 } } },
+    { "id": 7, "label": "B", "kind": { "type": "intersection", "data": { "first": 3, "second": 4, "index": 0 } } },
+    { "id": 8, "label": "C", "kind": { "type": "intersection", "data": { "first": 1, "second": 3, "index": 0 } } },
+    { "id": 9, "kind": { "type": "text", "data": { "content": "F = 3x + 4y\nF(A) = {3*x(A) + 4*y(A)}, F(B) = {3*x(B) + 4*y(B)}, F(C) = {3*x(C) + 4*y(C)}", "position": { "x": 1.0, "y": 5.0 }, "live": true } } }
+  ],
+  "parameters": [{ "name": "m", "value": 8.0, "min": 5.0, "max": 10.0 }]
+}

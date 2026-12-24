@@ -1281,6 +1281,18 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// What each text with values in it says now, as JSON `[[id, shown, problem], ...]`; `problem` says why there is a
+    /// `?` in it, or is null.
+    pub fn live_texts(&self) -> Result<String, JsValue> {
+        let texts: Vec<_> = self
+            .construction
+            .live_texts()
+            .into_iter()
+            .map(|(id, text)| (id.0, text.shown, text.problem))
+            .collect();
+        serde_json::to_string(&texts).map_err(js_error)
+    }
+
     /// The lower left corner of each text, as flat `[id, x, y, ...]`.
     pub fn text_positions(&self) -> Vec<f64> {
         self.construction
@@ -1519,17 +1531,6 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// The objects that are inequalities.
-    pub fn inequalities(&self) -> Vec<u32> {
-        self.construction
-            .objects()
-            .iter()
-            .map(|o| o.id)
-            .filter(|id| self.construction.is_inequality(*id))
-            .map(|id| id.0)
-            .collect()
-    }
-
     /// What the inequalities `ids` have in common inside the box, as closed outlines in the form of `implicit_runs`.
     #[allow(clippy::too_many_arguments)]
     pub fn region(
@@ -1548,6 +1549,34 @@ impl PnmEngine {
             .region(&ids, frame, (cols as usize, rows as usize))
             .map(flat_runs)
             .map_err(js_error)
+    }
+
+    /// The texture of what the inequalities `ids` have in common, with strokes `gap` apart: the middles of the crosses
+    /// on what is left out, a NaN pair, then the strokes of the hatching in the form of `implicit_runs`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn region_texture(
+        &self,
+        ids: Vec<u32>,
+        x_min: f64,
+        y_min: f64,
+        x_max: f64,
+        y_max: f64,
+        cols: u32,
+        rows: u32,
+        gap: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        let ids: Vec<_> = ids.into_iter().map(oid).collect();
+        let frame = (Vec2::new(x_min, y_min), Vec2::new(x_max, y_max));
+        let texture = self
+            .construction
+            .region_texture(&ids, frame, (cols as usize, rows as usize), gap)
+            .map_err(js_error)?;
+        let mut flat = flat_runs(vec![texture.crosses]);
+        flat.extend([f64::NAN, f64::NAN]);
+        flat.extend(flat_runs(
+            texture.hatching.into_iter().map(Vec::from).collect(),
+        ));
+        Ok(flat)
     }
 
     /// Puts a point on every corner of the common region of the shown inequalities, in which `(x, y)` must lie.
@@ -1628,8 +1657,30 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    pub fn remove_parameter(&mut self, name: &str) {
-        self.construction.remove_parameter(name);
+    /// Makes a slider, or sets the one with this name; making one can be undone.
+    pub fn add_slider(
+        &mut self,
+        name: &str,
+        value: f64,
+        min: f64,
+        max: f64,
+    ) -> Result<(), JsValue> {
+        let slider = pnm_core::Parameter {
+            name: name.to_string(),
+            value,
+            min,
+            max,
+        };
+        self.history
+            .record_slider(&mut self.construction, slider)
+            .map_err(js_error)
+    }
+
+    /// Removes a slider, which can be undone. One that a formula needs is refused.
+    pub fn remove_parameter(&mut self, name: &str) -> Result<(), JsValue> {
+        self.history
+            .record_slider_removal(&mut self.construction, name)
+            .map_err(js_error)
     }
 
     /// The 3D items of the document as JSON: imported static geometry plus the live objects
@@ -2335,9 +2386,7 @@ impl PnmEngine {
     pub fn set_label(&mut self, id: u32, label: Option<String>) -> Result<(), JsValue> {
         let label = label.filter(|text| !text.is_empty());
         self.history
-            .record_edit(&mut self.construction, oid(id), |c| {
-                c.set_label(oid(id), label)
-            })
+            .record_label(&mut self.construction, oid(id), label)
             .map_err(js_error)
     }
 

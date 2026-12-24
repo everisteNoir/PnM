@@ -5,7 +5,7 @@
 //! user-provided markup is ever embedded verbatim.
 
 use crate::geometry::GeometryFamily;
-use crate::{Construction, Dash, GeometryError, ObjectId, ObjectKind, Style, Vec2};
+use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
 
 /// Look of an export. `Print` is dark ink on white; `Universe` mirrors the on-screen black theme; `Manim` is white
 /// paper like `Print`, with each kind of object in darker shades of the Manim theme's colours, which read on white.
@@ -96,12 +96,18 @@ pub struct ScenePolygon {
     pub style: Style,
 }
 
-/// The region of an inequality, or what those shown have in common: closed outlines, filled by the even-odd rule and
-/// `strength` strong.
+/// The region of an inequality: closed outlines, filled by the even-odd rule and `strength` strong.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneRegion {
     pub rings: Vec<Vec<Vec2>>,
     pub strength: f64,
+    pub style: Style,
+}
+
+/// Short strokes that cover a region: the hatching of what the inequalities have in common, the crosses on the rest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneTexture {
+    pub strokes: Vec<[Vec2; 2]>,
     pub style: Style,
 }
 
@@ -123,6 +129,7 @@ pub struct Scene {
     pub min: Vec2,
     pub max: Vec2,
     pub regions: Vec<SceneRegion>,
+    pub textures: Vec<SceneTexture>,
     pub points: Vec<ScenePoint>,
     pub lines: Vec<SceneLine>,
     pub circles: Vec<SceneCircle>,
@@ -214,6 +221,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         min,
         max,
         regions: regions(construction, min, max),
+        textures: textures(construction, min, max),
         points: Vec::new(),
         lines: Vec::new(),
         circles: Vec::new(),
@@ -400,42 +408,65 @@ pub(crate) fn implicit_runs(
     (!runs.is_empty()).then_some(runs)
 }
 
-/// Every inequality faintly, and what they have in common strongly.
+/// Every inequality faintly.
 fn regions(construction: &Construction, min: Vec2, max: Vec2) -> Vec<SceneRegion> {
-    let ids = construction.shown_inequalities();
-    let style = |id: &ObjectId| {
-        let style = construction.get(*id).and_then(|o| o.style.clone());
-        Style {
-            dash: Dash::Solid,
-            ..style.unwrap_or_default()
-        }
-    };
-    let filled = |ids: &[ObjectId], strength: f64, style: Style| {
-        let rings = construction.region(ids, (min, max), CELLS).ok()?;
+    let filled = |id: ObjectId| {
+        let rings = construction.region(&[id], (min, max), CELLS).ok()?;
+        let style = construction.get(id)?.style.clone().unwrap_or_default();
         (!rings.is_empty()).then_some(SceneRegion {
             rings,
-            strength: strength * style.opacity.unwrap_or(1.0),
+            strength: 0.05 * style.opacity.unwrap_or(1.0),
             style,
         })
     };
-    let mut all: Vec<SceneRegion> = ids
-        .iter()
-        .filter_map(|id| filled(&[*id], 0.05, style(id)))
-        .collect();
-    // It has the colour they share, if they do.
-    let color = ids.first().and_then(|id| style(id).color);
-    let shared = ids.iter().all(|id| style(id).color == color);
-    if !ids.is_empty() {
-        all.extend(filled(
-            &ids,
-            0.2,
-            Style {
-                color: color.filter(|_| shared),
-                ..Style::default()
-            },
-        ));
-    }
-    all
+    let ids = construction.shown_inequalities();
+    ids.into_iter().filter_map(filled).collect()
+}
+
+/// The colour of the crosses on what a system of inequalities leaves out.
+pub const LEFT_OUT: &str = "#fc6255";
+/// How many strokes of the hatching are as wide apart as the picture.
+const HATCHES: f64 = 90.0;
+
+/// What the inequalities have in common is hatched, and the rest crossed out.
+fn textures(construction: &Construction, min: Vec2, max: Vec2) -> Vec<SceneTexture> {
+    let ids = construction.shown_inequalities();
+    let gap = (max.x - min.x) / HATCHES;
+    let made = if ids.is_empty() {
+        None
+    } else {
+        construction
+            .region_texture(&ids, (min, max), CELLS, gap)
+            .ok()
+    };
+    let Some(made) = made else {
+        return Vec::new();
+    };
+    // The hatching has the colour the inequalities share, if they do.
+    let color = |id: &ObjectId| construction.get(*id)?.style.as_ref()?.color.clone();
+    let shared = color(&ids[0]).filter(|c| ids.iter().all(|id| color(id).as_ref() == Some(c)));
+    let thin = |color, opacity| Style {
+        color,
+        width: Some(1.2),
+        opacity: Some(opacity),
+        ..Style::default()
+    };
+    let reach = gap * crate::region::CROSS_REACH;
+    let (up, down) = (Vec2::new(reach, reach), Vec2::new(reach, -reach));
+    let crosses = made.crosses.iter();
+    [
+        (made.hatching, thin(shared, 0.45)),
+        (
+            crosses
+                .flat_map(|m| [[*m - up, *m + up], [*m - down, *m + down]])
+                .collect(),
+            thin(Some(LEFT_OUT.into()), 0.6),
+        ),
+    ]
+    .into_iter()
+    .filter(|(strokes, _)| !strokes.is_empty())
+    .map(|(strokes, style)| SceneTexture { strokes, style })
+    .collect()
 }
 
 /// An arc as a polyline; a sector's also runs from and back to the centre.
@@ -798,6 +829,25 @@ pub fn to_svg(
             num(region.strength)
         ));
     }
+    for texture in &scene.textures {
+        let path: String = texture
+            .strokes
+            .iter()
+            .map(|[a, b]| {
+                format!(
+                    "M{} {}L{} {}",
+                    num(x(a.x)),
+                    num(y(a.y)),
+                    num(x(b.x)),
+                    num(y(b.y))
+                )
+            })
+            .collect();
+        svg.push_str(&format!(
+            "<path class=\"texture\" d=\"{path}\" fill=\"none\"{}/>\n",
+            svg_stroke(&texture.style, colors.ink, 1.2)
+        ));
+    }
     for polygon in &scene.polygons {
         let points: Vec<String> = polygon
             .corners
@@ -935,6 +985,19 @@ fn escape_latex(text: &str) -> String {
             'ℓ' => out.push_str("$\\ell$"),
             'λ' => out.push_str("$\\lambda$"),
             '·' => out.push_str("$\\cdot$"),
+            '²' => out.push_str("$^2$"),
+            '³' => out.push_str("$^3$"),
+            '∠' => out.push_str("$\\angle$"),
+            '⊥' => out.push_str("$\\perp$"),
+            '≤' => out.push_str("$\\le$"),
+            '≥' => out.push_str("$\\ge$"),
+            '≠' => out.push_str("$\\ne$"),
+            '≈' => out.push_str("$\\approx$"),
+            'α' => out.push_str("$\\alpha$"),
+            'β' => out.push_str("$\\beta$"),
+            'γ' => out.push_str("$\\gamma$"),
+            'π' => out.push_str("$\\pi$"),
+            'Δ' => out.push_str("$\\Delta$"),
             c => out.push(c),
         }
     }
@@ -1000,7 +1063,7 @@ pub fn to_tikz(
         let color = region
             .style
             .rgb()
-            .map_or("currentColor".to_string(), |c| tikz_color(c));
+            .map_or("currentColor".to_string(), tikz_color);
         let rings: Vec<String> = region
             .rings
             .iter()
@@ -1013,6 +1076,18 @@ pub fn to_tikz(
             "  \\fill[fill={color},fill opacity={},even odd rule] {};\n",
             num(region.strength),
             rings.join(" ")
+        ));
+    }
+    for texture in &scene.textures {
+        let strokes: Vec<String> = texture
+            .strokes
+            .iter()
+            .map(|[a, b]| format!("{} -- {}", pair(*a), pair(*b)))
+            .collect();
+        out.push_str(&format!(
+            "  \\draw[{}] {};\n",
+            tikz_style(&texture.style),
+            strokes.join(" ")
         ));
     }
     for polygon in &scene.polygons {
@@ -1152,6 +1227,18 @@ fn pdf_writable(text: &str, font: Option<&crate::pdf_font::TrueType>) -> String 
             '∞' => "inf".into(),
             'ℓ' => "l".into(),
             'λ' => "cr".into(),
+            // A question mark in a text means that a value is missing, so these are spelt out.
+            '∠' => "angle ".into(),
+            '⊥' => " perp. ".into(),
+            '≤' => "<=".into(),
+            '≥' => ">=".into(),
+            '≠' => "!=".into(),
+            '≈' => "~".into(),
+            'α' => "alpha".into(),
+            'β' => "beta".into(),
+            'γ' => "gamma".into(),
+            'π' => "pi".into(),
+            'Δ' => "Delta ".into(),
             c => c.to_string(),
         })
         .collect()
@@ -1306,6 +1393,19 @@ fn build_pdf(
             c.push_str("h\n");
         }
         c.push_str("f*\nQ\n");
+    }
+    for texture in &scene.textures {
+        stroke_state(&mut c, &texture.style);
+        for [a, b] in &texture.strokes {
+            c.push_str(&format!(
+                "{} {} m {} {} l\n",
+                num(x(a.x)),
+                num(y(a.y)),
+                num(x(b.x)),
+                num(y(b.y))
+            ));
+        }
+        c.push_str("S\n");
     }
     for polygon in &scene.polygons {
         stroke_state(&mut c, &polygon.style);

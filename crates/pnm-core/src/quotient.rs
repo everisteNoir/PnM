@@ -1450,6 +1450,7 @@ impl Construction {
             min: Vec2::new(-w, -h) - margin,
             max: Vec2::new(w, h) + margin,
             regions: Vec::new(),
+            textures: Vec::new(),
             points: Vec::new(),
             lines: Vec::new(),
             circles: Vec::new(),

@@ -223,6 +223,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
         min,
         max,
         regions: Vec::new(),
+        textures: Vec::new(),
         points: Vec::new(),
         lines: Vec::new(),
         circles: rim.into_iter().collect(),

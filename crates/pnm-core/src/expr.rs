@@ -1242,7 +1242,85 @@ impl Expr {
     }
 }
 
+/// The value of `l op r`; a comparison gives 1 or 0.
+fn apply_op(op: Op, l: f64, r: f64) -> f64 {
+    let b = |v: bool| if v { 1.0 } else { 0.0 };
+    let close = |l: f64, r: f64| (l - r).abs() <= 1e-12 * l.abs().max(r.abs()).max(1.0);
+    match op {
+        Op::Add => l + r,
+        Op::Sub => l - r,
+        Op::Mul => l * r,
+        Op::Div => l / r,
+        Op::Pow => pow(l, r),
+        Op::Lt => b(l < r),
+        Op::Gt => b(l > r),
+        Op::Le => b(l <= r),
+        Op::Ge => b(l >= r),
+        Op::Eq => b(close(l, r)),
+        Op::Ne => b(!close(l, r)),
+        Op::And => b(l != 0.0 && r != 0.0),
+        Op::Or => b(l != 0.0 || r != 0.0),
+    }
+}
+
 impl Program {
+    /// The values at all of `xs` with one `y`: those of [`Program::eval`], but each instruction is done for the whole
+    /// row before the next, which is many times faster.
+    pub fn eval_row(&self, xs: &[f64], y: f64, scratch: &mut Scratch) -> Vec<f64> {
+        let branches = |i: &Instr| matches!(i, Instr::Cond { .. } | Instr::Jump(_));
+        if self.code.iter().any(branches) {
+            return xs.iter().map(|x| self.eval(*x, y, scratch)).collect();
+        }
+        fn each(row: &mut [f64], f: impl Fn(f64) -> f64) {
+            row.iter_mut().for_each(|v| *v = f(*v));
+        }
+        fn both(l: &mut [f64], r: &[f64], f: impl Fn(f64, f64) -> f64) {
+            l.iter_mut().zip(r).for_each(|(l, r)| *l = f(*l, *r));
+        }
+        let mut slots = vec![Vec::new(); self.slots];
+        slots[0] = xs.to_vec();
+        let mut stack: Vec<Vec<f64>> = Vec::new();
+        for instr in &self.code {
+            match *instr {
+                Instr::Const(v) => stack.push(vec![v; xs.len()]),
+                Instr::Load(i) => stack.push(slots[i].clone()),
+                Instr::LoadY => stack.push(vec![y; xs.len()]),
+                Instr::Store(i) => slots[i] = stack.pop().unwrap_or_default(),
+                Instr::Bin(op) => {
+                    let r = stack.pop().unwrap_or_default();
+                    if let Some(l) = stack.last_mut() {
+                        match op {
+                            Op::Add => both(l, &r, |l, r| l + r),
+                            Op::Sub => both(l, &r, |l, r| l - r),
+                            Op::Mul => both(l, &r, |l, r| l * r),
+                            _ => both(l, &r, |l, r| apply_op(op, l, r)),
+                        }
+                    }
+                }
+                Instr::Call(apply, n) => {
+                    let args = stack.split_off(stack.len().saturating_sub(n));
+                    let mut values = vec![f64::NAN; n];
+                    let row = (0..xs.len()).map(|k| {
+                        values.iter_mut().zip(&args).for_each(|(v, a)| *v = a[k]);
+                        apply(&values)
+                    });
+                    stack.push(row.collect());
+                }
+                Instr::Neg => stack.last_mut().into_iter().for_each(|v| each(v, |v| -v)),
+                Instr::Not => {
+                    let not = |v| if v == 0.0 { 1.0 } else { 0.0 };
+                    stack.last_mut().into_iter().for_each(|v| each(v, not));
+                }
+                Instr::PowInt(n) => {
+                    let row = stack.last_mut().into_iter();
+                    row.for_each(|v| each(v, |v| v.powi(n)));
+                }
+                Instr::Cond { .. } | Instr::Jump(_) => unreachable!("handled above"),
+            }
+        }
+        stack.pop().unwrap_or_default()
+    }
+
     /// Value at `x` (and `y` for equations); NaN where undefined.
     pub fn eval(&self, x: f64, y: f64, scratch: &mut Scratch) -> f64 {
         let Scratch { stack, slots } = scratch;
@@ -1271,23 +1349,7 @@ impl Program {
                 Instr::Bin(op) => {
                     let r = stack.pop().unwrap_or(f64::NAN);
                     let l = stack.pop().unwrap_or(f64::NAN);
-                    let close =
-                        |l: f64, r: f64| (l - r).abs() <= 1e-12 * l.abs().max(r.abs()).max(1.0);
-                    stack.push(match op {
-                        Op::Add => l + r,
-                        Op::Sub => l - r,
-                        Op::Mul => l * r,
-                        Op::Div => l / r,
-                        Op::Pow => pow(l, r),
-                        Op::Lt => b(l < r),
-                        Op::Gt => b(l > r),
-                        Op::Le => b(l <= r),
-                        Op::Ge => b(l >= r),
-                        Op::Eq => b(close(l, r)),
-                        Op::Ne => b(!close(l, r)),
-                        Op::And => b(l != 0.0 && r != 0.0),
-                        Op::Or => b(l != 0.0 || r != 0.0),
-                    });
+                    stack.push(apply_op(op, l, r));
                 }
                 Instr::PowInt(n) => {
                     if let Some(v) = stack.last_mut() {
@@ -2385,6 +2447,8 @@ mod program_tests {
             "x != 1 && x >= -2 || !(x > 3)",
             "x^2 - x^3 + x^-1 + 2^x + x^0 + (x - 1)^8",
             "tan(x) + 1/(x - 1)",
+            "x * y - f(y) + max(x, y, 1)",
+            "!(x < y) + (x >= y && x != 0) + (x == y || y > 1)",
             "unknown_free + 1",
         ];
         let mut scratch = Scratch::default();
@@ -2401,6 +2465,17 @@ mod program_tests {
                     || (a.is_nan() && b.is_nan())
                     || (a - b).abs() <= 1e-12 * a.abs().max(1.0);
                 assert!(same, "{source} at {x}: tree {a} vs compiled {b}");
+            }
+            // A whole row at once has the very same values.
+            let xs: Vec<f64> = (-60..=60).map(|i| i as f64 * 0.37).collect();
+            for y in [0.0, 0.37, -1.9] {
+                let row = program.eval_row(&xs, y, &mut scratch);
+                assert_eq!(row.len(), xs.len());
+                for (x, value) in xs.iter().zip(row) {
+                    let one = program.eval(*x, y, &mut scratch);
+                    let same = one == value || one.is_nan() && value.is_nan();
+                    assert!(same, "{source} at {x}, {y}: {one} alone, {value} in a row");
+                }
             }
         }
     }

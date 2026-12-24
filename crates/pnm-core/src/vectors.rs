@@ -9,7 +9,7 @@ use crate::{expr, Construction, Dash, GeometryError, ObjectId, ObjectKind, Style
 use crate::{MAX_TRANSFORM_PARAMETER, RELATIVE_TOLERANCE};
 
 fn refused(message: &str) -> GeometryError {
-    GeometryError::InvalidProject(message.into())
+    GeometryError::Refused(message.into())
 }
 
 /// An arrow, a helping line: how the parts of a result are drawn.
@@ -341,7 +341,8 @@ mod tests {
         slider(&mut back, 0.0);
         close(&back, id, (-1.0, 0.0), (2.0, 1.0));
         // Without the slider there is no factor, and the file is still a file.
-        back.remove_parameter("k");
+        assert!(back.remove_parameter("k").is_err());
+        back.parameters.clear();
         assert_eq!(back.vector_value(id), None);
         assert!(Construction::from_json(&back.to_json().unwrap()).is_ok());
     }

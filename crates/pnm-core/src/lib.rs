@@ -30,6 +30,7 @@ mod hsurface;
 pub mod hyperbolic;
 pub mod inversive;
 mod kappa;
+mod live;
 pub mod measure;
 pub mod metadata;
 mod minkowski;
@@ -582,6 +583,9 @@ pub enum ObjectKind {
         position: Vec2,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         anchor: Option<ObjectId>,
+        /// What stands between braces is a value (see [`live`]). Older texts say their braces.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        live: bool,
     },
     /// Euclidean only: the curve `(x, y)` as `parameter` runs from `from` to `to`.
     Parametric {
@@ -1148,6 +1152,8 @@ pub enum GeometryError {
     /// No rotation of the plane about the centre takes the one direction to the other.
     NoTurn,
     InvalidProject(String),
+    /// Something asked for that cannot be done, in words for the person who asked.
+    Refused(String),
     Serialization(String),
 }
 
@@ -1186,6 +1192,7 @@ impl fmt::Display for GeometryError {
                 "no turn about the centre takes the start to that side of it"
             ),
             Self::InvalidProject(message) => write!(f, "invalid project: {message}"),
+            Self::Refused(message) => f.write_str(message),
             Self::Serialization(message) => write!(f, "project serialization failed: {message}"),
         }
     }
@@ -2223,11 +2230,57 @@ impl Construction {
         Ok(())
     }
 
-    pub fn remove_parameter(&mut self, name: &str) {
+    /// Removes a slider. One that a formula needs stays, since the formula could not be read without it; a text that names
+    /// it shows a `?` from then on.
+    pub fn remove_parameter(&mut self, name: &str) -> Result<(), GeometryError> {
+        if let Some(user) = self.formula_with(name) {
+            return Err(GeometryError::Refused(format!(
+                "the slider {name} is used by {user}"
+            )));
+        }
         self.parameters.retain(|p| p.name != name);
         // A step that animated this slider has nothing left to drive.
         self.timeline
             .retain(|step| step.param.as_deref() != Some(name));
+        Ok(())
+    }
+
+    /// The name of the first object whose formula has the slider `name` in it.
+    fn formula_with(&self, name: &str) -> Option<String> {
+        let (scope, _) = self.expr_context(None);
+        let named = |label: &Option<String>, id: u32| label.clone().unwrap_or(format!("#{id}"));
+        let has = |formula: Result<expr::Expr, expr::ExprError>| {
+            formula.is_ok_and(|f| f.mentions(&|e| matches!(e, expr::Expr::Var(v) if v == name)))
+        };
+        let needs = |kind: &ObjectKind| match kind {
+            ObjectKind::Function { expression } => has(expr::Expr::parse_in(expression, &scope)),
+            ObjectKind::Implicit { expression } => {
+                has(expr::Expr::parse_relation(expression, &scope).map(|(formula, _)| formula))
+            }
+            ObjectKind::Dilate { by: Some(by), .. } => has(expr::Expr::parse_in(by, &scope)),
+            ObjectKind::Parametric {
+                x, y, parameter, ..
+            } if parameter != name => {
+                let mut scope = scope.clone();
+                scope.params.push(parameter.clone());
+                [x, y]
+                    .into_iter()
+                    .any(|part| has(expr::Expr::parse_in(part, &scope)))
+            }
+            _ => false,
+        };
+        let object = self.objects.iter().find(|o| needs(&o.kind));
+        object.map(|o| named(&o.label, o.id.0)).or_else(|| {
+            let solid = self.solids.iter().find(|s| match &s.kind {
+                solid::SolidKind::ExprPoint { expr, refs } => {
+                    !refs.iter().any(|(point, _)| point == name)
+                        && vecexpr::Expression::parse(expr)
+                            .is_ok_and(|e| e.names().iter().any(|n| n == name))
+                }
+                _ => false,
+            });
+            solid.map(|s| named(&s.label, s.id))
+        })
     }
 
     /// The document as it looks at `time_ms` of the presentation: objects the timeline has not yet
@@ -2599,18 +2652,6 @@ impl Construction {
     }
 
     /// Sets or clears an object's display name.
-    pub fn set_label(&mut self, id: ObjectId, label: Option<String>) -> Result<(), GeometryError> {
-        if let Some(text) = &label {
-            check_label(text)?;
-        }
-        self.objects
-            .iter_mut()
-            .find(|object| object.id == id)
-            .ok_or(GeometryError::UnknownObject(id))?
-            .label = label;
-        Ok(())
-    }
-
     fn push_object(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
         let id = self.allocate_id()?;
         self.objects.push(GeometryObject {
@@ -2891,7 +2932,10 @@ impl Construction {
             ObjectKind::Point { .. } => ObjectKind::Point { position },
             // A text on a point keeps following it, from where it was put.
             ObjectKind::Text {
-                content, anchor, ..
+                content,
+                anchor,
+                live,
+                ..
             } => {
                 let base = match anchor {
                     Some(point) => self
@@ -2903,6 +2947,7 @@ impl Construction {
                     content,
                     position: position - base,
                     anchor,
+                    live,
                 }
             }
             ObjectKind::PointOn { curve, .. } => {
@@ -6363,7 +6408,7 @@ y"
         assert_eq!(c, Construction::from_json(&c.to_json().unwrap()).unwrap());
         c.remove_object(a).unwrap();
         assert_eq!(c.timeline.len(), 1, "a parameter step needs no targets");
-        c.remove_parameter("k");
+        c.remove_parameter("k").unwrap();
         assert!(
             c.timeline.is_empty(),
             "removing the slider removes its steps"

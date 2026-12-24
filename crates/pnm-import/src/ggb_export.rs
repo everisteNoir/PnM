@@ -390,6 +390,13 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             content, anchor, ..
         } = &object.kind
         {
+            let live = construction.live_texts().remove(&id);
+            if live.is_some() {
+                skipped.push(format!(
+                    "{tag}: written with the values it shows now, which no longer change"
+                ));
+            }
+            let content = live.map_or(content.clone(), |text| text.shown);
             // GeoGebra's strings cannot hold a straight quote, and a line break must survive XML.
             let words = escape(&content.replace('"', "”")).replace('\n', "&#10;");
             let on_point = anchor
@@ -705,5 +712,37 @@ mod tests {
             }
         ));
         assert!(matches!(kinds[3], ObjectKind::Parametric { parameter, .. } if parameter == "u"));
+    }
+
+    #[test]
+    fn points_and_tangents_on_a_graph_come_back_and_what_cannot_is_named() {
+        let mut c = Construction::new();
+        let f = c.add_function("x^2/2").unwrap();
+        let p = c.add_point_on(f, Vec2::new(2.0, 2.0)).unwrap();
+        let t = c.add_tangent_at(p).unwrap();
+        let exported = export_geogebra(&c);
+        assert!(exported.skipped.is_empty(), "{:?}", exported.skipped);
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
+        let at = back.construction.positions();
+        assert!(at
+            .values()
+            .any(|q| (*q - Vec2::new(2.0, 2.0)).length() < 1e-9));
+        let slope = |c: &Construction, id| {
+            let line = c.straight_geometries()[&id];
+            line.direction.y / line.direction.x
+        };
+        let tangent = back.construction.objects().last().unwrap().id;
+        assert!((slope(&back.construction, tangent) - slope(&c, t)).abs() < 1e-9);
+
+        // A value in a text is written as it is now; a region is not written at all.
+        c.set_label(p, Some("P".into())).unwrap();
+        c.add_text("y = {y(P)}", Vec2::new(0.0, 0.0), None).unwrap();
+        c.add_formula("x + y <= 4").unwrap();
+        let exported = export_geogebra(&c);
+        assert!(exported.xml.contains("y = 2"));
+        assert_eq!(exported.skipped.len(), 2, "{:?}", exported.skipped);
+        assert!(exported.skipped[0].contains("values it shows now"));
+        assert!(exported.skipped[1].contains("inequalities"));
     }
 }

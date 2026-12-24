@@ -1432,13 +1432,15 @@ impl Construction {
         }
         self.quadric_angle_items(plane, unit, &mut out);
         self.quadric_measure_items(plane, unit, &solved, &mut out);
+        let live = self.live_texts();
         for (id, at) in self.text_positions() {
             let Some(object) = self.get(id).filter(|o| !o.hidden) else {
                 continue;
             };
             if let ObjectKind::Text { content, .. } = &object.kind {
                 let place = lifted(plane, [unit, at.x, at.y]);
-                push_words(object, content.clone(), place, &mut out);
+                let shown = live.get(&id).map_or(content, |text| &text.shown);
+                push_words(object, shown.clone(), place, &mut out);
             }
         }
         out
