@@ -95,7 +95,7 @@ export interface BeamObject { id: number; label?: string; hidden?: boolean; styl
 /** What only inversive geometry has. */
 export interface InversiveObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'infinity'; data?: undefined } | { type: 'orthogonal'; data: { to: number[] } } | { type: 'apollonius'; data: { to: number[]; index: number } } | { type: 'curve_inversion'; data: { curve: number; circle: number } } | { type: 'mobius_image'; data: { point: number; from: number[]; to: number[] } } | { type: 'mobius_curve'; data: { curve: number; from: number[]; to: number[] } } | { type: 'steiner_chain'; data: { circle: number; point: number; count: number; turn: number } } | { type: 'gasket'; data: { a: number; b: number; c: number; depth: number } } | { type: 'flow'; data: { from: number; to: number } }; }
 export interface TranslateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'translate'; data: { point: number; from: number; to: number } }; }
-export interface DilateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'dilate'; data: { point: number; center: number; factor: number } }; }
+export interface DilateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'dilate'; data: { point: number; center: number; factor: number; /** A formula of sliders the factor follows. */ by?: string } }; }
 
 export interface CircleRadiusObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_radius'; data: { center: number; radius: number } }; }
 export interface CommonPerpendicularObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'common_perpendicular'; data: { first: number; second: number } }; }
@@ -113,7 +113,7 @@ export interface SemicircleObject { id: number; label?: string; hidden?: boolean
 export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_tangents'; data: { lines: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
 export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number } }; }
 export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
-export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle'; targets: number[] } }; }
+export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string } }; }
@@ -165,6 +165,9 @@ export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
 }
 
+/** A vector is a segment with an arrowhead. */
+export const isVector = (object: GeometryObject): boolean => object.kind.type === 'segment' && !!object.style?.arrow;
+
 export interface CircleGeometry { center: Vec2; radius: number; }
 export type CircleGeometries = Map<number, CircleGeometry>;
 
@@ -199,6 +202,7 @@ export type Tool =
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
   | 'boost' | 'light_cone' | 'hole' | 'beam'
+  | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
@@ -256,6 +260,8 @@ export interface PnmEngine {
   add_rotation(point: number, center: number, degrees: number): number;
   add_translation(point: number, from: number, to: number): number;
   add_dilation(point: number, center: number, factor: number): number;
+  /** The factor as a formula of numbers and sliders, such as `2k`. */
+  add_dilation_by(point: number, center: number, by: string): number;
   circle_geometries(): Float64Array;
   arc_geometries(): Float64Array;
   function_samples(id: number, xMin: number, xMax: number, count: number): Float64Array;
@@ -270,10 +276,17 @@ export interface PnmEngine {
   add_conic_tangents(ids: number[] | Uint32Array): number;
   add_tangent_at(point: number): number;
   add_vector(start: number, end: number): number;
+  /** The sum of two vectors, by the parallelogram rule or tip to tail. */
+  add_vector_sum(u: number, v: number, parallelogram: boolean): number;
+  /** A vector times a formula of numbers and sliders, drawn from a point. */
+  add_vector_multiple(u: number, from: number, by: string): number;
+  add_vector_projection(u: number, v: number): number;
   add_line_angle(first: number, second: number): number;
   add_measure(quantity: string, targets: number[] | Uint32Array): number;
   /** Flat list, see `readMeasurements` in measure.ts; the value is NaN while undefined. */
   measurements(pixelsPerUnit: number): Float64Array;
+  /** What is written before the number of a measurement. */
+  measure_name(id: number): string;
   add_angle(a: number, vertex: number, b: number): number;
   add_locus(tracer: number, mover: number): number;
   add_envelope(path: number, mover: number): number;

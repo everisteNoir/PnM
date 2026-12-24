@@ -184,7 +184,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'gasket': return `Touching at P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c} · ${object.kind.data.depth} deep`;
     case 'flow': return `From P${object.kind.data.from} to P${object.kind.data.to}`;
     case 'translate': return `P${object.kind.data.point} moved by P${object.kind.data.from}→P${object.kind.data.to}`;
-    case 'dilate': return `P${object.kind.data.point} scaled ×${object.kind.data.factor} from P${object.kind.data.center}`;
+    case 'dilate': return `P${object.kind.data.point} scaled ×${object.kind.data.by ?? object.kind.data.factor} from P${object.kind.data.center}`;
     default: return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;
   }
 }

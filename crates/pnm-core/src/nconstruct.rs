@@ -333,8 +333,11 @@ impl Solution {
                     point,
                     center,
                     factor,
+                    by,
                 } if !hilbert => match (at(point), at(center)) {
-                    (Some(p), Some(c)) => Some(c + (p - c) * *factor),
+                    (Some(p), Some(c)) => construction
+                        .scale_factor(*factor, by.as_deref())
+                        .map(|k| c + (p - c) * k),
                     _ => None,
                 },
                 _ => None,

@@ -6,7 +6,7 @@ import { fadeEdges } from './edgeFade';
 import { glow } from './quality';
 import { isManim, smooth } from './theme';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
-import { isPointObject, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
+import { isPointObject, isVector, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
 /** Grid lines closer on screen than this are not drawn; they are at full strength twice as far apart. */
@@ -365,7 +365,14 @@ export function hitTestCurve(
     if (object.hidden) continue;
     let distance = Infinity;
     const straight = straights.get(object.id);
-    if (straight) {
+    if (!straight && isVector(object)) {
+      const ends = object.kind.data as { start: number; end: number };
+      const p = positions.get(ends.start), q = positions.get(ends.end);
+      if (!p || !q || hyperbolicShapes) continue;
+      const at = screenPoint(p, width, height, view);
+      if (!isZeroVector(at, screenPoint(q, width, height, view))) continue;
+      distance = Math.abs(Math.hypot(x - at.x, y - at.y) - ZERO_RING);
+    } else if (straight) {
       const pa = screenPoint(straight.origin, width, height, view);
       const pb = screenPoint(
         { x: straight.origin.x + straight.direction.x, y: straight.origin.y + straight.direction.y },
@@ -1301,6 +1308,17 @@ function drawCurve(pen: Pen, maps: SceneMaps, object: GeometryObject, width: num
   if (light > .01) for (let i = 0; i < tips.length; i += 2) pen.glow(tips[i], tips[i + 1], 16, light * faded, WHITE);
 }
 
+/** A vector whose ends stand in one place has no direction: a small ring shows that it is there. */
+const ZERO_RING = 7;
+const isZeroVector = (p: Vec2, q: Vec2) => Math.hypot(q.x - p.x, q.y - p.y) < .01;
+function drawZeroVector(context: CanvasRenderingContext2D, object: GeometryObject, at: Vec2, progress: number): void {
+  context.beginPath();
+  context.arc(at.x, at.y, ZERO_RING * easeOut(Math.min(1, progress)), 0, Math.PI * 2);
+  context.lineWidth = object.style?.width ?? 1.5;
+  context.strokeStyle = `rgb(${rgbOf(toned(object))})`;
+  context.stroke();
+}
+
 /** The head of a vector: a filled triangle at the segment's end. While the vector is drawn in, the head rides the growing tip and swells to full size. */
 function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress = 1): void {
   const data = object.kind.data as { start: number; end: number };
@@ -1308,6 +1326,7 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
   if (!a || !b) return;
   const p = screenPoint(a, width, height, view);
   let q = screenPoint(b, width, height, view);
+  if (isZeroVector(p, q)) { drawZeroVector(context, object, p, progress); return; }
   let angle = Math.atan2(q.y - p.y, q.x - p.x);
   if (progress < 1) q = { x: p.x + (q.x - p.x) * progress, y: p.y + (q.y - p.y) * progress };
   // In the disk the segment is a curve: the head points along it where it ends, so it is read off the last stretch of the outline.
@@ -1616,7 +1635,7 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
       if (Math.abs(u) <= half && v >= 3 && v <= size + 9) return object.id;
       continue;
     }
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary);
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
     const half = (textWidths?.measureText(text).width ?? text.length * 7) / 2 + 7;
     if (Math.abs(x - at.x) <= half && Math.abs(y - at.y) <= (size + 8) / 2) return object.id;
   }
@@ -1643,7 +1662,7 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
       continue;
     }
     context.font = uiFont(size);
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary);
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
     const half = context.measureText(text).width / 2 + 7;
     const tall = size + 8;
     context.beginPath();

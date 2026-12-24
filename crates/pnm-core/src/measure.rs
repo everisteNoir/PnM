@@ -35,6 +35,8 @@ pub enum Quantity {
     CrossRatio,
     /// Hyperbolic only: the angle of parallelism of a point and a line, in degrees.
     ParallelAngle,
+    /// Euclidean only: the dot product of two vectors.
+    Dot,
 }
 
 impl Quantity {
@@ -49,6 +51,7 @@ impl Quantity {
             Self::Slope => "m",
             Self::CrossRatio => "λ",
             Self::ParallelAngle => "Π",
+            Self::Dot => "·",
         }
     }
 
@@ -62,12 +65,16 @@ impl Quantity {
             "slope" => Self::Slope,
             "cross_ratio" => Self::CrossRatio,
             "parallel_angle" => Self::ParallelAngle,
+            "dot" => Self::Dot,
             _ => return None,
         })
     }
 
     /// Whether this quantity means something in a geometry family.
     pub fn supported_in(self, family: GeometryFamily) -> bool {
+        if self == Self::Dot {
+            return family == GeometryFamily::Euclidean;
+        }
         match family {
             GeometryFamily::Euclidean => !matches!(self, Self::CrossRatio | Self::ParallelAngle),
             // Intervals and areas; a perimeter would add times to distances.
@@ -355,6 +362,22 @@ impl Construction {
         Ok(id)
     }
 
+    /// What is written before the number of the measurement `id`: `d`, or `u·v` for a dot product.
+    pub fn measure_name(&self, id: ObjectId) -> String {
+        match self.get(id).map(|o| &o.kind) {
+            Some(ObjectKind::Measure {
+                quantity: Quantity::Dot,
+                targets,
+            }) => targets
+                .iter()
+                .map(|v| self.vector_name(*v))
+                .collect::<Vec<_>>()
+                .join("·"),
+            Some(ObjectKind::Measure { quantity, .. }) => quantity.symbol().into(),
+            _ => String::new(),
+        }
+    }
+
     /// Whether `targets` suit `quantity` in this document's geometry (used on creation and on load).
     pub(crate) fn check_measure(
         &self,
@@ -372,7 +395,7 @@ impl Construction {
                 .ok_or(GeometryError::UnknownObject(id))
         };
         let wanted = match quantity {
-            Quantity::Distance | Quantity::ParallelAngle => 2,
+            Quantity::Distance | Quantity::ParallelAngle | Quantity::Dot => 2,
             Quantity::CrossRatio => 4,
             _ => 1,
         };
@@ -421,6 +444,12 @@ impl Construction {
             Quantity::Radius => first.is_circle(),
             Quantity::Slope => first.is_straight(),
             Quantity::ParallelAngle => first.is_point() && kind_of(targets[1])?.is_straight(),
+            Quantity::Dot => {
+                for id in targets {
+                    self.vector_ends(*id)?;
+                }
+                true
+            }
         };
         // A hyperbola has neither a length nor an area.
         let endless = self.is_minkowski()
@@ -482,7 +511,7 @@ impl Construction {
                         | Quantity::Length
                         | Quantity::Perimeter
                         | Quantity::Radius => l,
-                        Quantity::Area => l * l,
+                        Quantity::Area | Quantity::Dot => l * l,
                         Quantity::Slope | Quantity::CrossRatio | Quantity::ParallelAngle => 1.0,
                     },
                     _ => 1.0,
@@ -702,6 +731,14 @@ impl Construction {
                         Some(s.origin + s.direction * 0.5),
                     )
                 }),
+                // Between the middles of the two vectors.
+                Quantity::Dot => match (self.vector_value(target), self.vector_value(targets[1])) {
+                    (Some((p, u)), Some((q, v))) => (
+                        Some(u.x * v.x + u.y * v.y),
+                        Some((p + u * 0.5 + q + v * 0.5) * 0.5),
+                    ),
+                    _ => (None, None),
+                },
                 // Only a projective document has cross-ratios, and it measures them itself.
                 Quantity::CrossRatio => (None, None),
             };

@@ -49,6 +49,7 @@ mod surfaces;
 pub mod symmetry;
 pub mod timeline;
 pub mod vecexpr;
+mod vectors;
 mod view;
 pub use bend::{Blockers, MIN_CURVATURE};
 pub use elliptic::{PEN_DOWN, PEN_UP, RING};
@@ -507,11 +508,13 @@ pub enum ObjectKind {
         from: ObjectId,
         to: ObjectId,
     },
-    /// `point` scaled by `factor` about `center`.
+    /// `point` scaled about `center` by the formula `by` of the sliders, or by `factor` when there is none.
     Dilate {
         point: ObjectId,
         center: ObjectId,
         factor: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
     },
     /// Among black holes only: one of the given mass at the free point `center`, which bends the plane.
     Hole {
@@ -1551,6 +1554,7 @@ impl Construction {
             point,
             center,
             factor,
+            by: None,
         })
     }
 
@@ -3364,8 +3368,11 @@ impl Construction {
                     point,
                     center,
                     factor,
+                    by,
                 } => match (positions.get(point), positions.get(center)) {
-                    (Some(p), Some(c)) => Some(*c + (*p - *c) * *factor),
+                    (Some(p), Some(c)) => self
+                        .scale_factor(*factor, by.as_deref())
+                        .map(|k| *c + (*p - *c) * k),
                     _ => None,
                 },
                 _ => None,
@@ -3877,6 +3884,14 @@ impl Construction {
                     }
                     if !value.is_finite() || value.abs() > MAX_TRANSFORM_PARAMETER {
                         return Err(GeometryError::InvalidCoordinate);
+                    }
+                    // A formula whose slider is gone has no value; it is no reason to refuse the file.
+                    if let ObjectKind::Dilate { by: Some(by), .. } = &object.kind {
+                        if by.chars().count() > expr::MAX_EXPRESSION_CHARS {
+                            return Err(GeometryError::InvalidProject(
+                                "a factor is too long".into(),
+                            ));
+                        }
                     }
                 }
                 ObjectKind::Intersection {

@@ -35,7 +35,7 @@
   import { asked, embedded, fetchFigure, forgetLink, linked, scrollsPage, source } from './lib/embed';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
-  import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
+  import { isPointObject, isVector, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 2, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
@@ -120,6 +120,11 @@
     { id: 'conic_tangents', label: 'Conic touching 5 lines', shortcut: '' },
     { id: 'tangent_at', label: 'Tangent at a point on a curve', shortcut: 'Z' },
     { id: 'vector', label: 'Vector (two points)', shortcut: '' },
+    { id: 'vector_sum', label: 'Sum of two vectors (parallelogram)', shortcut: '' },
+    { id: 'vector_chain', label: 'Sum of two vectors (tip to tail)', shortcut: '' },
+    { id: 'vector_multiple', label: 'Vector times a number', shortcut: '' },
+    { id: 'vector_projection', label: 'Projection of a vector onto another', shortcut: '' },
+    { id: 'measure_dot', label: 'Dot product of two vectors', shortcut: '' },
     { id: 'boost', label: 'Boost about a point', shortcut: '' },
     { id: 'light_cone', label: 'Light cone of a point', shortcut: '' },
     { id: 'angle', label: 'Angle (point, vertex, point)', shortcut: '' },
@@ -178,7 +183,8 @@
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'infinity', 'conic_pole', 'harmonic', 'centroid', 'circumcentre', 'incentre', 'orthocentre'] },
-    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'vector', 'light_cone'] },
+    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'light_cone'] },
+    { id: 'vectors', label: 'Vectors', tools: ['vector', 'vector_sum', 'vector_chain', 'vector_multiple', 'vector_projection', 'measure_dot'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_line', 'angle_size'] },
     { id: 'light', label: 'Black holes', tools: ['hole', 'beam'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'orthogonal', 'apollonius', 'steiner', 'gasket'] },
@@ -190,7 +196,7 @@
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
   ];
-  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
   let menuOpen = false;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
@@ -754,7 +760,7 @@
 
   // Tools that take two clicks. `picks` says whether each click targets a point or a curve.
   /** `any`: a point, or a whole figure (segment, line, ray, polygon, circle) that a transformation carries over. */
-  type Pick = 'point' | 'curve' | 'any';
+  type Pick = 'point' | 'curve' | 'vector' | 'any';
   const TWO_STEP_TOOLS: Record<string, { picks: [Pick, Pick]; first: string; second: string; noun: string }> = {
     line: { picks: ['point', 'point'], first: 'Choose two points to create a line', second: 'choose the second point', noun: 'line' },
     circle: { picks: ['point', 'point'], first: 'Choose a centre and a point on the circle', second: 'choose a point on the circle', noun: 'circle' },
@@ -850,6 +856,11 @@
     } },
     flow: { picks: ['point', 'point'], prompts: ['Choose the point the plane flows from', 'choose the point it flows to'], noun: 'flow', done: () => 'Created the flow · slide Flow below to carry the plane along it', build: (e, i) => addInversive(e, { type: 'flow', data: { from: i[0], to: i[1] } }) },
     vector: { picks: ['point', 'point'], prompts: ['Choose the start of the vector', 'choose its end'], noun: 'vector', build: (e, i) => e.add_vector(i[0], i[1]) },
+    vector_sum: { picks: ['vector', 'vector'], prompts: ['Choose the first vector', 'choose the second vector'], noun: 'sum', build: (e, i) => e.add_vector_sum(i[0], i[1], true) },
+    vector_chain: { picks: ['vector', 'vector'], prompts: ['Choose the first vector', 'choose the vector to put at its tip'], noun: 'sum', build: (e, i) => e.add_vector_sum(i[0], i[1], false) },
+    vector_multiple: { picks: ['vector', 'point'], prompts: ['Choose the vector', 'choose where the result starts'], noun: 'vector', param: 'factor', build: (e, i) => e.add_vector_multiple(i[0], i[1], dilationFactor) },
+    vector_projection: { picks: ['vector', 'vector'], prompts: ['Choose the vector to project', 'choose the vector to project it onto'], noun: 'projection', build: (e, i) => e.add_vector_projection(i[0], i[1]) },
+    measure_dot: { picks: ['vector', 'vector'], prompts: ['Choose the first vector', 'choose the second vector'], noun: 'measurement', build: (e, i) => e.add_measure('dot', i) },
     angle_lines: { picks: ['curve', 'curve'], prompts: ['Choose the first line, ray or segment', 'choose the second one (measured anticlockwise from the first)'], noun: 'angle', build: (e, i) => e.add_line_angle(i[0], i[1]) },
     angle: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side (measured anticlockwise)'], noun: 'angle', build: (e, i) => e.add_angle(i[0], i[1], i[2]) },
     locus: { picks: ['point', 'point'], prompts: ['Choose the point that leaves the trace', 'choose the point that moves along a curve'], noun: 'locus', build: (e, i) => e.add_locus(i[0], i[1]) },
@@ -865,7 +876,7 @@
     constrain_on_ellipse: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the ellipse', 'first focus', 'second focus', 'a point the ellipse passes through'], noun: 'constraint', constraint: 'on_ellipse', build: () => -1 },
     constrain_on_hyperbola: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the hyperbola', 'first focus', 'second focus', 'a point the hyperbola passes through'], noun: 'constraint', constraint: 'on_hyperbola', build: () => -1 },
     constrain_on_parabola: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the parabola', 'the focus', 'directrix: first point', 'directrix: second point'], noun: 'constraint', constraint: 'on_parabola', build: () => -1 },
-    dilate: { picks: ['any', 'point'], prompts: ['Choose the point or figure to scale', 'choose the centre of the dilation'], noun: 'dilation', param: 'factor', build: (e, i, p) => carryOver(e, i[0], (q) => e.add_dilation(q, i[1], p), p) },
+    dilate: { picks: ['any', 'point'], prompts: ['Choose the point or figure to scale', 'choose the centre of the dilation'], noun: 'dilation', param: 'factor', build: (e, i) => carryOver(e, i[0], (q) => e.add_dilation_by(q, i[1], dilationFactor), dilationFactor) },
     regular_polygon_center: { picks: ['point', 'point'], prompts: ['Choose the centre of the polygon', 'choose one corner'], noun: 'regular polygon', param: 'sides', build: (e, i, p) => { const n = Math.round(p); if (!(n >= 3 && n <= 64)) throw new Error('A polygon has 3 to 64 sides'); const corners = [i[1]]; for (let k = 1; k < n; k++) { const corner = e.add_rotation(i[1], i[0], (360 * k) / n); createdByTool.push(corner); corners.push(corner); } return e.add_polygon(corners); } },
   };
   // --- 3D view ---
@@ -1860,7 +1871,8 @@
   let createdByTool: number[] = [];
   let angleDegrees = 90;
   let rapidityValue = 0.5;
-  let dilationFactor = 2;
+  /** A number or a formula of sliders, such as 2k. */
+  let dilationFactor = '2';
   let radiusValue = 2;
   let sidesValue = 5;
   let distanceValue = 3;
@@ -1878,11 +1890,11 @@
     if (tool === 'tangent_at') { tangentAtClick(position, pointId); return; }
     const expected = spec.picks[picked.length] ?? 'point';
     const hitCurve = () => curveAt(position);
-    let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : hitCurve();
+    let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : expected === 'vector' ? curveAt(position, 8, isVector) : hitCurve();
     try {
       // A polygon is closed by clicking its first vertex again.
       if (tool === 'polygon' && target !== null && target === picked[0] && picked.length >= 3) { finishMulti(); return; }
-      if (target === null && expected !== 'curve') {
+      if (target === null && expected !== 'curve' && expected !== 'vector') {
         if (outsideDisk(position.world)) { status = DISK_HINT; return; }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
         target = engine.add_point(x, y);
@@ -1890,6 +1902,7 @@
         refresh();
         pulseAt({ x, y });
       }
+      if (target === null && expected === 'vector') { status = 'Click a vector: draw one with the Vector tool'; return; }
       if (target === null) { status = spec.noun === 'measurement' ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'Click a line, segment or ray'; return; }
       if (picked.includes(target)) { status = 'Choose a different object'; return; }
       picked = [...picked, target];
@@ -1909,7 +1922,7 @@
    * and the figure is rebuilt on the images, so it follows when the original is dragged.
    * `scale` is the factor of a dilation (a circle given by its radius scales with it).
    */
-  function carryOver(e: PnmEngine, id: number, move: (point: number) => number, scale?: number): number {
+  function carryOver(e: PnmEngine, id: number, move: (point: number) => number, scale?: string): number {
     const object = snapshot.objects.find((o) => o.id === id);
     if (!object || isPointObject(object)) return move(id);
     const images = new Map<number, number>();
@@ -1925,7 +1938,11 @@
       case 'ray': return e.add_ray(image(k.data.start), image(k.data.through));
       case 'polygon': return e.add_polygon(k.data.vertices.map(image));
       case 'circle': return e.add_circle(image(k.data.center), image(k.data.through));
-      case 'circle_radius': return e.add_circle_radius(image(k.data.center), k.data.radius * (scale ?? 1));
+      case 'circle_radius': {
+        const by = Number(scale ?? 1);
+        if (!Number.isFinite(by)) throw new Error('A circle given by its radius is scaled by a plain number only');
+        return e.add_circle_radius(image(k.data.center), k.data.radius * by);
+      }
       default: throw new Error('Only points, segments, lines, rays, polygons and circles can be transformed as a whole');
     }
   }
@@ -1991,7 +2008,7 @@
     if (!engine) return;
     const spec = MULTI_TOOLS[tool];
     try {
-      const param = spec.param === 'angle' ? angleDegrees : spec.param === 'factor' ? dilationFactor : spec.param === 'radius' ? radiusValue : spec.param === 'distance' ? distanceValue : spec.param === 'sides' ? sidesValue : spec.param === 'rapidity' ? rapidityValue : 0;
+      const param = spec.param === 'angle' ? angleDegrees : spec.param === 'radius' ? radiusValue : spec.param === 'distance' ? distanceValue : spec.param === 'sides' ? sidesValue : spec.param === 'rapidity' ? rapidityValue : 0;
       if (spec.constraint) {
         const report = JSON.parse(engine.add_constraint(spec.constraint, picked, param)) as SolveReport;
         solveReport = report;
@@ -2000,14 +2017,16 @@
         refresh();
         return;
       }
-      const used = [...picked];
+      const used = [...picked], before = new Set(snapshot.objects.map((o) => o.id));
       selectedId = spec.build(engine, picked, param);
       status = spec.done ? spec.done(used) : `Created ${spec.noun} #${selectedId}`;
       resetPicks();
       cursorWorld = null;
       refresh();
       const created = snapshot.objects.find((object) => object.id === selectedId);
-      if (created && !isPointObject(created)) startReveal(selectedId);
+      // The copies and dashed sides that explain a sum or a projection draw themselves in with it.
+      if (tool.startsWith('vector_')) arrive(snapshot.objects.filter((o) => !o.hidden && !before.has(o.id)));
+      else if (created && !isPointObject(created)) startReveal(selectedId);
       else pulseAt(selectedId === null ? undefined : positions.get(selectedId));
       if (isTransform(created)) startMorph(selectedId);
     } catch (error) {
@@ -2241,6 +2260,7 @@
       // Values change only with the construction; panning, zooming and hovering reuse them.
       mcCache = { snapshot, positions, zoom: view.zoom };
       const measured = snapshot.objects.some((o) => o.kind.type === 'measure') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map<number, MeasureValue>();
+      for (const o of snapshot.objects) if (o.kind.type === 'measure' && o.kind.data.quantity === 'dot' && measured.has(o.id)) measured.get(o.id)!.name = engine.measure_name(o.id);
       if (inversive) for (const [id, [, imaginary]] of readRim(engine.cross_ratios())) { const value = measured.get(id); if (value) value.imaginary = imaginary; }
       setMeasurements(measured);
     }
@@ -2422,8 +2442,8 @@
     const c = positions.get(d.center);
     if (!c) return null;
     if (kind.type === 'dilate') {
-      const k = 1 + (d.factor - 1) * e;
-      return { x: c.x + (src.x - c.x) * k, y: c.y + (src.y - c.y) * k };
+      const to = positions.get(object.id);
+      return to ? { x: src.x + (to.x - src.x) * e, y: src.y + (to.y - src.y) * e } : null;
     }
     if (kind.type === 'boost') {
       const phi = d.rapidity * e, dx = src.x - c.x, dy = src.y - c.y;
@@ -2732,11 +2752,11 @@
 
   /** On the globe the curve under the pointer comes from the 3D view; in the plane it is hit-tested on the canvas. */
   let globeHit: GlobeHit | null = null;
-  function curveAt(position: { x: number; y: number }, tolerance = 8): number | null {
+  function curveAt(position: { x: number; y: number }, tolerance = 8, among?: (object: GeometryObject) => boolean): number | null {
     // A flow is the ground the figure stands on, and no tool takes its ways for curves.
     const flow = snapshot.objects.find((o) => o.kind.type === 'flow')?.id;
     if (globeHit) return globeHit.curve === flow ? null : globeHit.curve;
-    return hitTestCurve(flow === undefined ? snapshot : { ...snapshot, objects: snapshot.objects.filter((o) => o.id !== flow) }, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, tolerance, view);
+    return hitTestCurve(flow === undefined && !among ? snapshot : { ...snapshot, objects: snapshot.objects.filter((o) => o.id !== flow && (!among || among(o))) }, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, tolerance, view);
   }
 
   /**
@@ -4001,7 +4021,7 @@
       ontransitionend={(event) => { if (event.propertyName === 'transform' && mode === '3d') flatAsleep = true; }}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -4297,7 +4317,7 @@
       {:else if multi?.param === 'sides'}
         <label class="param" transition:glide={{ y: 0, duration: 180 }}>sides <input type="number" min="3" max="64" step="1" bind:value={sidesValue} aria-label="Number of sides" /></label>
       {:else if multi?.param === 'factor'}
-        <label class="param" transition:glide={{ y: 0, duration: 180 }}>factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>factor <input type="text" class="formula" bind:value={dilationFactor} aria-label="Factor: a number or a formula of sliders" spellcheck="false" autocapitalize="off" /></label>
       {/if}
     </div>
 

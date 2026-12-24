@@ -194,9 +194,16 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 point,
                 center,
                 factor,
+                by,
             } => {
                 let mut inputs = ins(&[*point]);
-                inputs.push(factor.to_string());
+                let now = construction.scale_factor(*factor, by.as_deref());
+                inputs.push(now.unwrap_or(*factor).to_string());
+                if let Some(by) = by {
+                    skipped.push(format!(
+                        "{tag}: written with the factor it has now, not with {by}: sliders are not written"
+                    ));
+                }
                 inputs.push(label_of(center));
                 Some(cmd("Dilate", inputs, "point"))
             }
@@ -284,6 +291,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                     Quantity::Radius => "Radius",
                     Quantity::Slope => "Slope",
                     Quantity::CrossRatio => "CrossRatio",
+                    Quantity::Dot => "Dot",
                     Quantity::ParallelAngle => {
                         skipped.push(format!("{tag}: GeoGebra has no angle of parallelism"));
                         continue;

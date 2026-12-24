@@ -158,6 +158,25 @@ impl History {
         Ok(id)
     }
 
+    /// Runs a creation that may add several objects and records them as one undoable step. If it fails, nothing is
+    /// changed.
+    pub fn record_many<T>(
+        &mut self,
+        construction: &mut Construction,
+        create: impl FnOnce(&mut Construction) -> Result<T, GeometryError>,
+    ) -> Result<T, GeometryError> {
+        let mut after = construction.clone();
+        let made = create(&mut after)?;
+        self.push(Operation::AddMany {
+            added: after.objects[construction.objects.len()..].to_vec(),
+            next_id_before: construction.next_id,
+            constraints_before: construction.constraints.clone(),
+            constraints_after: construction.constraints.clone(),
+        });
+        *construction = after;
+        Ok(made)
+    }
+
     /// Adds objects of inversive geometry as one undoable step. A flow takes the place of the one there is.
     pub fn add_inversive(
         &mut self,

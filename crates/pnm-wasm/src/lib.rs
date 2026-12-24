@@ -129,6 +129,21 @@ impl PnmEngine {
         })
     }
 
+    /// The sum of two vectors, by the parallelogram rule or tip to tail; one undo step, as are the two below.
+    pub fn add_vector_sum(&mut self, u: u32, v: u32, parallelogram: bool) -> Result<u32, JsValue> {
+        self.create_many(|c| c.add_vector_sum(oid(u), oid(v), parallelogram))
+    }
+
+    /// The vector `u` times the formula `by` of numbers and sliders, drawn from the point `from`.
+    pub fn add_vector_multiple(&mut self, u: u32, from: u32, by: &str) -> Result<u32, JsValue> {
+        self.create_many(|c| c.add_vector_multiple(oid(u), oid(from), by))
+    }
+
+    /// The projection of the vector `u` onto the line of the vector `v`.
+    pub fn add_vector_projection(&mut self, u: u32, v: u32) -> Result<u32, JsValue> {
+        self.create_many(|c| c.add_vector_projection(oid(u), oid(v)))
+    }
+
     /// The angle between two lines, from the first one's direction to the second's.
     pub fn add_line_angle(&mut self, first: u32, second: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_line_angle(pnm_core::ObjectId(first), pnm_core::ObjectId(second)))
@@ -1156,6 +1171,11 @@ impl PnmEngine {
             .ok_or_else(|| JsValue::from_str("unknown measurement"))?;
         let ids = targets.iter().copied().map(pnm_core::ObjectId).collect();
         self.create(|c| c.add_measure(quantity, ids))
+    }
+
+    /// What is written before the number of a measurement: `d`, or `u·v` for a dot product.
+    pub fn measure_name(&self, id: u32) -> String {
+        self.construction.measure_name(oid(id))
     }
 
     /// Every measurement as a flat list, per measurement: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1`.
@@ -2404,6 +2424,11 @@ impl PnmEngine {
     pub fn add_dilation(&mut self, point: u32, center: u32, factor: f64) -> Result<u32, JsValue> {
         self.create(|c| c.add_dilation(oid(point), oid(center), factor))
     }
+
+    /// Point scaled about `center` by a formula of numbers and sliders, such as `2k`.
+    pub fn add_dilation_by(&mut self, point: u32, center: u32, by: &str) -> Result<u32, JsValue> {
+        self.create(|c| c.add_dilation_by(oid(point), oid(center), by))
+    }
 }
 
 fn report_json(report: &pnm_core::SolveReport, applied: bool) -> Result<String, JsValue> {
@@ -2632,6 +2657,17 @@ impl PnmEngine {
         self.solid_undo.push(before);
         self.solid_redo.clear();
         Ok(id)
+    }
+
+    /// Several objects made together: one undo step, and nothing at all when it fails.
+    fn create_many(
+        &mut self,
+        build: impl FnOnce(&mut Construction) -> Result<pnm_core::ObjectId, GeometryError>,
+    ) -> Result<u32, JsValue> {
+        self.history
+            .record_many(&mut self.construction, build)
+            .map(|id| id.0)
+            .map_err(js_error)
     }
 
     fn create(

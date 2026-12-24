@@ -116,6 +116,21 @@ fn thin(style: &Option<Style>, opacity: f64) -> Style {
     }
 }
 
+/// The zero vector: a small ring where it stands.
+pub(crate) fn zero_ring(at: Vec2, size: f64, style: Style) -> ScenePath {
+    let steps = 32;
+    ScenePath {
+        runs: vec![(0..=steps)
+            .map(|i| {
+                let angle = TAU * f64::from(i) / f64::from(steps);
+                at + Vec2::new(angle.cos(), angle.sin()) * size
+            })
+            .collect()],
+        filled: false,
+        style,
+    }
+}
+
 /// A filled arrowhead at `tip`, pointing away from `from`.
 fn arrowhead(tip: Vec2, from: Vec2, size: f64, style: Style) -> Option<ScenePath> {
     let along = tip - from;
@@ -217,11 +232,11 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                 text: if spacetime {
                     interval_text(value)
                 } else if let Some(ratio) = construction.cross_ratio(measured.id) {
-                    format!("{} = {}", symbol(quantity), complex(ratio))
+                    format!("{} = {}", quantity.symbol(), complex(ratio))
                 } else {
                     format!(
                         "{} = {}{}",
-                        symbol(quantity),
+                        construction.measure_name(measured.id),
                         number(value),
                         if quantity == Quantity::ParallelAngle {
                             "°"
@@ -324,10 +339,6 @@ fn complex(value: Vec2) -> String {
     }
     let sign = if value.y < 0.0 { "−" } else { "+" };
     format!("{} {sign} {}i", number(value.x), number(value.y.abs()))
-}
-
-fn symbol(quantity: Quantity) -> &'static str {
-    quantity.symbol()
 }
 
 #[cfg(test)]

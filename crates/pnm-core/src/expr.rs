@@ -948,6 +948,23 @@ impl Expr {
         self.go(x, env, depth)
     }
 
+    /// Whether some part of the formula passes the test.
+    pub(crate) fn mentions(&self, test: &dyn Fn(&Expr) -> bool) -> bool {
+        test(self)
+            || match self {
+                Self::Number(_) | Self::X | Self::Y | Self::Var(_) => false,
+                Self::Neg(e) | Self::Not(e) | Self::User(_, e) => e.mentions(test),
+                Self::Binary(_, l, r) => l.mentions(test) || r.mentions(test),
+                Self::Call(_, args) => args.iter().any(|a| a.mentions(test)),
+                Self::If(branches, fallback) => {
+                    branches
+                        .iter()
+                        .any(|(c, v)| c.mentions(test) || v.mentions(test))
+                        || fallback.as_ref().is_some_and(|f| f.mentions(test))
+                }
+            }
+    }
+
     /// The value of a built-in function.
     pub(crate) fn call(name: &str, values: &[f64]) -> f64 {
         lookup_func(name).map_or(f64::NAN, |f| (f.apply)(values))

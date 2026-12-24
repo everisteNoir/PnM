@@ -226,7 +226,14 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                 }
             }
             kind if kind.is_straight() => {
-                if let Some(g) = straights.get(&object.id) {
+                if construction.is_zero_vector(object.id) {
+                    if let Some((at, _)) = construction.vector_value(object.id) {
+                        let size = (max.x - min.x).max(max.y - min.y) * 0.008;
+                        scene
+                            .paths
+                            .push(crate::export_marks::zero_ring(at, size, style()));
+                    }
+                } else if let Some(g) = straights.get(&object.id) {
                     if let Some((t0, t1)) =
                         clip_parameters(g.origin, g.direction, g.min, g.max, min, max)
                     {
@@ -861,6 +868,7 @@ fn escape_latex(text: &str) -> String {
             '∞' => out.push_str("$\\infty$"),
             'ℓ' => out.push_str("$\\ell$"),
             'λ' => out.push_str("$\\lambda$"),
+            '·' => out.push_str("$\\cdot$"),
             c => out.push(c),
         }
     }
