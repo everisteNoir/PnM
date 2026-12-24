@@ -595,8 +595,16 @@ impl Construction {
                 source.space = Default::default();
             }
         }
-        let blockers = source.switch_blockers(target);
+        let mut blockers = source.switch_blockers(target);
         if !blockers.is_empty() {
+            // A constraint that goes with them, or cannot be kept there either, is named too.
+            if !remove && !source.constraints.is_empty() {
+                if let Ok(after) = source.switched(target, true)? {
+                    blockers.constraints = (0..source.constraints.len())
+                        .filter(|i| !after.constraints.contains(&source.constraints[*i]))
+                        .collect();
+                }
+            }
             return Ok(Err(blockers));
         }
         let mut out = source.clone();
@@ -619,6 +627,23 @@ impl Construction {
             }
         }
         out.rematch(&source, carried);
+        // Round a glued surface points can be nearer to one another than they were, so what constrains them is solved
+        // again. What cannot be kept there stands in the way like anything else without a meaning.
+        while !out.constraints.is_empty() {
+            let report = crate::constraints::solve(&mut out);
+            if report.status != SolveStatus::Inconsistent || report.failing.is_empty() {
+                break;
+            }
+            if !remove {
+                return Ok(Err(Blockers {
+                    constraints: report.failing,
+                    ..Blockers::default()
+                }));
+            }
+            for i in report.failing.into_iter().rev() {
+                out.constraints.remove(i);
+            }
+        }
         out.validate()?;
         Ok(Ok(out))
     }

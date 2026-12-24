@@ -61,8 +61,8 @@ let idealPoints: ReadonlySet<number> = new Set();
 let viewNote = '';
 export function setModelView(next: 'circle' | 'axis' | ArrayLike<number>, ideal: ReadonlySet<number>, note: string): void { boundary = next; idealPoints = ideal; viewNote = note; }
 let hyperbolicShapes: Map<number, Float64Array> | null = null;
-/** A glued surface: its rectangle and how its sides are joined. */
-export interface GluedView { width: number; height: number; twisted: boolean; strip: boolean }
+/** A glued surface: its rectangle, how its sides are joined, and the place halfway along the short way between two others. */
+export interface GluedView { width: number; height: number; twisted: boolean; strip: boolean; middle(a: Vec2, b: Vec2): Vec2 }
 let glued: GluedView | null = null;
 export function setGlued(view: GluedView | null): void { glued = view; }
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
@@ -2359,7 +2359,8 @@ function drawConstraintMarks(context: CanvasRenderingContext2D, construction: Co
   };
   const mid = (a: number, b: number): Vec2 | null => {
     const pa = positions.get(a), pb = positions.get(b);
-    return pa && pb ? { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 } : null;
+    if (!pa || !pb) return null;
+    return glued ? glued.middle(pa, pb) : { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
   };
   for (const constraint of list) {
     const d = constraint.data as Record<string, number>;

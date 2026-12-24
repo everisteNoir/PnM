@@ -497,6 +497,7 @@ export interface PnmEngine {
   glued_domain(): Float64Array;
   glued_wrap(x: number, y: number): Float64Array;
   glued_nearest(ax: number, ay: number, bx: number, by: number): Float64Array;
+  glued_middle(ax: number, ay: number, bx: number, by: number): Float64Array;
   glued_preview(kind: string, ax: number, ay: number, bx: number, by: number): Float64Array;
   add_null_line(through: number, index: number): number;
   add_boost(point: number, center: number, rapidity: number): number;

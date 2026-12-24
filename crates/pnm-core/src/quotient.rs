@@ -14,14 +14,14 @@
 //! * two curves can meet many times, and each meeting has an index of its own;
 //! * a circle is the image of a circle of the plane, and a polygon must close up without going round the surface.
 
-use crate::export::{Scene, ScenePath, ScenePoint};
+use crate::export::{arc_run, Scene, ScenePath, ScenePoint};
 use crate::geometry::{GeometryConfig, GeometryFamily};
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::space::{Item, ItemKind, Vec3};
 use crate::style::Style;
 use crate::{
-    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE,
-    RELATIVE_TOLERANCE,
+    ArcGeometry, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2,
+    PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
 };
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
@@ -96,7 +96,7 @@ impl Glue {
     }
 
     /// What the copy `deck` makes of a direction.
-    fn turn(self, deck: Deck, v: Vec2) -> Vec2 {
+    pub fn turn(self, deck: Deck, v: Vec2) -> Vec2 {
         Vec2::new(v.x, if self.flips(deck.m) { -v.y } else { v.y })
     }
 
@@ -781,6 +781,33 @@ fn heading(glue: Glue, index: &Index, id: ObjectId, positions: &Positions) -> Op
                 let (a, b) = (glue.lift(at(a)?, v), glue.lift(at(b)?, v));
                 break (v, crate::angle_bisector_direction(a, v, b)?);
             }
+            ObjectKind::Tangent {
+                point,
+                circle,
+                index: which,
+            } => {
+                let p = at(point)?;
+                let Shape::Circle { center, radius } = shape(glue, index, *circle, positions)?
+                else {
+                    return None;
+                };
+                // To the copy of the circle nearest the point.
+                let direction = crate::tangent_direction(p, glue.lift(center, p), radius, *which)?;
+                break (p, direction);
+            }
+            ObjectKind::TangentAt { point } => {
+                let ObjectKind::PointOn { curve, parameter } = &index.get(point)?.kind else {
+                    return None;
+                };
+                let ring = shape(glue, index, *curve, positions)?;
+                let Shape::Circle { center, .. } = ring else {
+                    return None;
+                };
+                let touch = ring.point(*parameter);
+                let (p, deck) = glue.wrap(touch)?;
+                let v = touch - center;
+                break (p, glue.turn(deck, Vec2::new(-v.y, v.x)));
+            }
             ObjectKind::Perpendicular { through, reference } => {
                 turns.push((*through, true));
                 current = *reference;
@@ -838,7 +865,9 @@ fn shape(glue: Glue, index: &Index, id: ObjectId, positions: &Positions) -> Opti
         | ObjectKind::Perpendicular { .. }
         | ObjectKind::Parallel { .. }
         | ObjectKind::PerpendicularBisector { .. }
-        | ObjectKind::AngleBisector { .. } => straight(None, None),
+        | ObjectKind::AngleBisector { .. }
+        | ObjectKind::Tangent { .. }
+        | ObjectKind::TangentAt { .. } => straight(None, None),
         ObjectKind::Segment { .. } => straight(Some(0.0), Some(1.0)),
         ObjectKind::Ray { .. } => straight(Some(0.0), None),
         ObjectKind::Circle { center, through } => {
@@ -870,6 +899,38 @@ fn polygon(glue: Glue, positions: &Positions, vertices: &[ObjectId]) -> Option<V
     }
     let (first, last) = (*corners.first()?, *corners.last()?);
     (glue.lift(first, last).distance(first) <= SAME).then_some(corners)
+}
+
+/// The arc of an `Arc`, `Sector` or `Semicircle` in the plane, its points taken where they are nearest its centre (or the
+/// first end of the diameter). It runs anticlockwise as that point sees it in the rectangle: on a surface with one side
+/// there is no other way to say which part of the circle is meant.
+fn arc(glue: Glue, kind: &ObjectKind, positions: &Positions) -> Option<ArcGeometry> {
+    let (ObjectKind::Arc { center: from, .. }
+    | ObjectKind::Sector { center: from, .. }
+    | ObjectKind::Semicircle { a: from, .. }) = kind
+    else {
+        return None;
+    };
+    let near = *positions.get(from)?;
+    let seen = kind
+        .dependencies()
+        .into_iter()
+        .filter_map(|id| Some((id, glue.lift(*positions.get(&id)?, near))))
+        .collect();
+    crate::arc_of(kind, &seen).filter(|(_, radius, ..)| *radius > SAME)
+}
+
+/// The outline of a polygon or a sector in the plane.
+fn outline(glue: Glue, positions: &Positions, kind: &ObjectKind) -> Option<Vec<Vec2>> {
+    match kind {
+        ObjectKind::Polygon { vertices } => polygon(glue, positions, vertices),
+        ObjectKind::Sector { .. } => {
+            let mut corners = arc_run(arc(glue, kind, positions)?, true);
+            corners.pop();
+            Some(corners)
+        }
+        _ => None,
+    }
 }
 
 /// The vertex and the two arms of an angle, in the rectangle.
@@ -939,6 +1000,11 @@ impl Construction {
                 | ObjectKind::CircleRadius { .. }
                 | ObjectKind::CircleCompass { .. }
                 | ObjectKind::CircleThroughThree { .. }
+                | ObjectKind::Arc { .. }
+                | ObjectKind::Sector { .. }
+                | ObjectKind::Semicircle { .. }
+                | ObjectKind::Tangent { .. }
+                | ObjectKind::TangentAt { .. }
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::Angle { .. }
                 | ObjectKind::LineAngle { .. }
@@ -947,6 +1013,7 @@ impl Construction {
                 | ObjectKind::Translate { .. }
                 | ObjectKind::Dilate { .. }
                 | ObjectKind::PointOn { .. }
+                | ObjectKind::Locus { .. }
                 | ObjectKind::Measure { .. }
         )
     }
@@ -957,8 +1024,12 @@ impl Construction {
                 "{what} are not supported on a glued surface"
             )))
         };
-        if !self.constraints.is_empty() {
-            return unsupported("constraints");
+        if !self
+            .constraints
+            .iter()
+            .all(|c| c.applies_in(self.geometry.family))
+        {
+            return unsupported("some of these constraints");
         }
         if !self.space.is_empty() || !self.solids.is_empty() {
             return unsupported("3D objects");
@@ -1117,10 +1188,11 @@ impl Construction {
         match &object.kind {
             kind if kind.is_point() => positions.contains_key(&id),
             ObjectKind::Polygon { vertices } => polygon(glue, &positions, vertices).is_some(),
+            kind if kind.is_arc() => arc(glue, kind, &positions).is_some(),
             ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
                 arms(glue, &index, object, &positions).is_some()
             }
-            ObjectKind::Measure { .. } => true,
+            ObjectKind::Measure { .. } | ObjectKind::Locus { .. } => true,
             _ => shape(glue, &index, id, &positions).is_some(),
         }
     }
@@ -1139,27 +1211,37 @@ impl Construction {
             .map(|(t, _)| t)
     }
 
+    /// The parameters that lead along all of the curve once.
     pub(crate) fn glued_parameter_range(&self, id: ObjectId) -> Option<(f64, f64)> {
         let (glue, positions, index) = self.glued_parts();
-        Some(match shape(glue, &index, id, &positions)? {
+        Some(match shape(glue, &index, id, &positions)?.once(glue) {
             Shape::Straight { lo, hi, .. } => (lo, hi),
             Shape::Circle { .. } => (0.0, TAU),
         })
     }
 
-    /// Every line, circle and polygon as it lies in the rectangle: runs one after another with marks between
+    /// Every line, circle, arc and polygon as it lies in the rectangle: runs one after another with marks between
     /// them (a NaN `x`, the kind of break in `y`).
     pub(crate) fn glued_curves(&self) -> Vec<(ObjectId, Vec<f64>)> {
         let (glue, positions, index) = self.glued_parts();
+        let traces = self.trace_geometries();
         self.objects
             .iter()
             .filter_map(|object| {
                 let mut out: Vec<f64> = Vec::new();
-                if let ObjectKind::Polygon { vertices } = &object.kind {
-                    out = glue.region(&polygon(glue, &positions, vertices)?);
+                if let Some(trace) = traces.get(&object.id) {
+                    let flat: Vec<f64> = trace.iter().flat_map(|p| [p.x, p.y]).collect();
+                    out = glue.brought_back(&flat);
+                } else if let Some(corners) = outline(glue, &positions, &object.kind) {
+                    out = glue.region(&corners);
                 } else {
-                    let curve = shape(glue, &index, object.id, &positions)?.once(glue);
-                    for run in glue.reduce(&curve.samples()) {
+                    let samples = match arc(glue, &object.kind, &positions) {
+                        Some(arc) => arc_run(arc, false),
+                        None => shape(glue, &index, object.id, &positions)?
+                            .once(glue)
+                            .samples(),
+                    };
+                    for run in glue.reduce(&samples) {
                         if !out.is_empty() {
                             out.extend([f64::NAN, NEXT_RUN]);
                         }
@@ -1211,11 +1293,23 @@ impl Construction {
                 Some(ObjectKind::Polygon { vertices }) => polygon(glue, &positions, vertices),
                 _ => None,
             };
+            // An arc, how long it is, and the place `share` of the way out to its middle.
+            let bend = kind.and_then(|kind| arc(glue, kind, &positions));
+            let middle = |(c, r, from, sweep): ArcGeometry, share: f64| {
+                let half = from + sweep / 2.0;
+                c + Vec2::new(half.cos(), half.sin()) * (r * share)
+            };
             let centre_of = |corners: &[Vec2]| {
                 corners.iter().fold(Vec2::ZERO, |sum, c| sum + *c) * (1.0 / corners.len() as f64)
             };
             let mut dimension = None;
             let (value, anchor) = match quantity {
+                Quantity::Length if bend.is_some() => {
+                    bend.map_or((None, None), |a| (Some(a.1 * a.3), Some(middle(a, 1.0))))
+                }
+                Quantity::Area if bend.is_some() => bend.map_or((None, None), |a| {
+                    (Some(a.1 * a.1 * a.3 / 2.0), Some(middle(a, 0.5)))
+                }),
                 Quantity::Distance | Quantity::Length => match (ends, ring) {
                     (Some((a, b)), _) => {
                         let b = glue.lift(b, a);
@@ -1276,6 +1370,12 @@ impl Construction {
     /// The copy of `b` nearest `a`, for a rubber band or an animation that goes the short way.
     pub fn glued_nearest(&self, a: Vec2, b: Vec2) -> Option<Vec2> {
         self.sheet().map(|glue| glue.lift(b, a))
+    }
+
+    /// The place in the rectangle halfway along the short way from `a` to `b`.
+    pub fn glued_middle(&self, a: Vec2, b: Vec2) -> Option<Vec2> {
+        let glue = self.sheet()?;
+        glue.wrap((a + glue.lift(b, a)) * 0.5).map(|(at, _)| at)
     }
 
     /// The rectangle of a glued surface or of a ring as `[width, height, twisted, strip]`; empty for other documents.
@@ -1391,19 +1491,17 @@ impl Construction {
         let curves: HashMap<ObjectId, Vec<f64>> = self.glued_curves().into_iter().collect();
         for object in self.objects.iter().filter(|o| !o.hidden) {
             let style = object.style.clone().unwrap_or_default();
-            if let ObjectKind::Polygon { vertices } = &object.kind {
-                if let Some(corners) = polygon(glue, &positions, vertices) {
-                    for mut ring in glue.pieces(&corners) {
-                        ring.push(ring[0]);
-                        scene.paths.push(ScenePath {
-                            runs: vec![ring],
-                            filled: true,
-                            style: Style {
-                                opacity: Some(style.opacity.unwrap_or(1.0) * 0.12),
-                                ..style.clone()
-                            },
-                        });
-                    }
+            if let Some(corners) = outline(glue, &positions, &object.kind) {
+                for mut ring in glue.pieces(&corners) {
+                    ring.push(ring[0]);
+                    scene.paths.push(ScenePath {
+                        runs: vec![ring],
+                        filled: true,
+                        style: Style {
+                            opacity: Some(style.opacity.unwrap_or(1.0) * 0.12),
+                            ..style.clone()
+                        },
+                    });
                 }
             }
             if let Some(flat) = curves.get(&object.id) {
@@ -1527,23 +1625,36 @@ impl Construction {
                 item.opacity = opacity;
             }
             out.push(item);
-            if let ObjectKind::Polygon { vertices } = &object.kind {
-                let Some(corners) = polygon(glue, &positions, vertices) else {
-                    continue;
-                };
-                for ring in fill(&corners) {
-                    out.push(Item {
-                        id: Some(object.id.0),
-                        label: None,
-                        hidden: false,
-                        color: color.clone(),
-                        opacity: opacity.map_or(0.16, |o| o * 0.5),
-                        detail: 0,
-                        kind: ItemKind::Polygon {
-                            ring: ring.iter().map(|p| glue.embed(*p)).collect(),
-                        },
-                    });
+            let inside = match &object.kind {
+                ObjectKind::Polygon { vertices } => polygon(glue, &positions, vertices)
+                    .map_or_else(Vec::new, |mut rim| {
+                        let sum = rim.iter().fold(Vec2::ZERO, |sum, c| sum + *c);
+                        let centre = sum * (1.0 / rim.len() as f64);
+                        rim.push(rim[0]);
+                        fill(centre, &rim)
+                    }),
+                ObjectKind::Sector { .. } => {
+                    arc(glue, &object.kind, &positions).map_or_else(Vec::new, |a| {
+                        let run = arc_run(a, false);
+                        // A few of the places along the arc are enough: the light in it is faint.
+                        let rim: Vec<Vec2> = run.iter().step_by(4).copied().collect();
+                        fill(a.0, &rim)
+                    })
                 }
+                _ => Vec::new(),
+            };
+            for ring in inside {
+                out.push(Item {
+                    id: Some(object.id.0),
+                    label: None,
+                    hidden: false,
+                    color: color.clone(),
+                    opacity: opacity.map_or(0.16, |o| o * 0.5),
+                    detail: 0,
+                    kind: ItemKind::Polygon {
+                        ring: ring.iter().map(|p| glue.embed(*p)).collect(),
+                    },
+                });
             }
         }
         for m in self.glued_measurements(100.0) {
@@ -1590,18 +1701,17 @@ impl Construction {
     }
 }
 
-/// The inside of a polygon of the plane as small triangles, fine enough to lie on a curved surface.
-fn fill(corners: &[Vec2]) -> Vec<[Vec2; 3]> {
+/// What `centre` sees up to the polyline `rim` of the plane as small triangles, fine enough to lie on a curved surface.
+fn fill(centre: Vec2, rim: &[Vec2]) -> Vec<[Vec2; 3]> {
     const ROWS: usize = 6;
-    let centre = corners.iter().fold(Vec2::ZERO, |sum, c| sum + *c) * (1.0 / corners.len() as f64);
     let mut out = Vec::new();
-    for (i, a) in corners.iter().enumerate() {
-        let b = corners[(i + 1) % corners.len()];
+    for side in rim.windows(2) {
+        let (a, b) = (side[0], side[1]);
         let at = |r: usize, k: usize| {
             if r == 0 {
                 return centre;
             }
-            let side = *a + (b - *a) * (k as f64 / r as f64);
+            let side = a + (b - a) * (k as f64 / r as f64);
             centre + (side - centre) * (r as f64 / ROWS as f64)
         };
         for r in 0..ROWS {
@@ -1889,6 +1999,266 @@ mod tests {
         assert!(history
             .switch_plane(&mut c, GeometryFamily::Hyperbolic, false)
             .is_err());
+    }
+
+    #[test]
+    fn arcs_and_sectors_go_over_the_sides() {
+        for family in ALL {
+            let mut c = Construction::new_glued(family).unwrap();
+            let g = glue(family);
+            let centre = point(&mut c, 5.0, 0.5);
+            let (start, end) = (point(&mut c, -5.5, 0.5), point(&mut c, 5.0, 3.0));
+            let arc = c.add_arc(centre, start, end).unwrap();
+            let sector = c.add_sector(centre, start, end).unwrap();
+            let half = c.add_semicircle(centre, start).unwrap();
+            let (at, near) = (Vec2::new(5.0, 0.5), Vec2::new(-5.5, 0.5));
+            let r = g.distance(at, near);
+            let first = g.lift(near, at) - at;
+            let sweep = PI / 2.0 - first.y.atan2(first.x);
+            let measures = [
+                (Quantity::Length, arc, r * sweep),
+                (Quantity::Length, half, PI * r / 2.0),
+                (Quantity::Area, sector, r * r * sweep / 2.0),
+            ];
+            for (quantity, of, _) in measures {
+                c.add_measure(quantity, vec![of]).unwrap();
+            }
+            let curves: HashMap<ObjectId, Vec<f64>> = c.glued_curves().into_iter().collect();
+            let runs = |id| -> Vec<Vec<Vec2>> {
+                let points: Vec<Vec2> = curves[&id]
+                    .chunks(2)
+                    .map(|p| Vec2::new(p[0], p[1]))
+                    .collect();
+                let run = |r: &[Vec2]| r.to_vec();
+                points.split(|p| p.x.is_nan()).map(run).collect()
+            };
+            for (i, (_, of, value)) in measures.into_iter().enumerate() {
+                let found = c.measurements(50.0)[i].value.unwrap();
+                assert!(
+                    (found - value).abs() < 1e-9,
+                    "{family:?} {i}: {found} {value}"
+                );
+                assert!(runs(of).len() > 1, "{family:?} {i} does not go over a side");
+                assert!(runs(of).iter().flatten().all(|p| {
+                    p.x.abs() <= g.width / 2.0 + SAME && p.y.abs() <= g.height / 2.0 + SAME
+                }));
+            }
+            let drawn: f64 = runs(arc)
+                .iter()
+                .flat_map(|run| run.windows(2))
+                .map(|p| p[0].distance(p[1]))
+                .sum();
+            assert!((drawn - r * sweep).abs() < 1e-3);
+            let (glue, positions, index) = c.glued_parts();
+            let corners = outline(glue, &positions, &index[&sector].kind).unwrap();
+            let inside: f64 = glue
+                .pieces(&corners)
+                .iter()
+                .map(|p| signed_area(p).abs())
+                .sum();
+            assert!((inside - r * r * sweep / 2.0).abs() < 1e-3);
+            assert!(c.glued_surface_items().iter().all(|item| match &item.kind {
+                ItemKind::Polyline { runs } => runs.iter().flatten().all(|p| p.x.is_finite()),
+                ItemKind::Polygon { ring } => ring.iter().all(|p| p.x.is_finite()),
+                _ => true,
+            }));
+            assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
+        }
+    }
+
+    #[test]
+    fn an_arc_is_the_same_when_all_of_it_is_carried_round_the_torus() {
+        let lengths = |shift: f64| {
+            let mut c = Construction::new_glued(GeometryFamily::Torus).unwrap();
+            let g = glue(GeometryFamily::Torus);
+            let at = [(1.0, 1.0), (3.0, 1.5), (0.0, 2.0)].map(|(x, y)| {
+                let p = g.wrap(Vec2::new(x + shift, y + shift)).unwrap().0;
+                point(&mut c, p.x, p.y)
+            });
+            let arc = c.add_arc(at[0], at[1], at[2]).unwrap();
+            c.add_measure(Quantity::Length, vec![arc]).unwrap();
+            c.measurements(50.0)[0].value.unwrap()
+        };
+        for shift in [1.0, 2.7, 4.9, 6.0, 9.5] {
+            assert!((lengths(shift) - lengths(0.0)).abs() < 1e-9, "{shift}");
+        }
+    }
+
+    #[test]
+    fn tangents_touch_the_circle_over_a_side() {
+        for family in ALL {
+            let mut c = Construction::new_glued(family).unwrap();
+            let centre = point(&mut c, 5.5, 0.5);
+            let circle = c.add_circle_radius(centre, 1.0).unwrap();
+            let (away, inside) = (point(&mut c, -4.0, 1.0), point(&mut c, 5.2, 0.4));
+            let both = [0, 1].map(|which| c.add_tangent(away, circle, which).unwrap());
+            assert!(c.add_tangent(inside, circle, 0).is_err());
+            let place = c.add_point_on(circle, Vec2::new(-5.6, 0.2)).unwrap();
+            let at = c.add_tangent_at(place).unwrap();
+            let (g, positions, index) = c.glued_parts();
+            assert!(positions[&place].x < 0.0, "it lies beyond the side");
+            for line in [both[0], both[1], at] {
+                let (base, d) = heading(g, &index, line, &positions).unwrap();
+                let v = g.lift(positions[&centre], base) - base;
+                let off = cross(v, d).abs() / d.length();
+                assert!((off - 1.0).abs() < 1e-9, "{family:?}: {off}");
+                assert!(c.glued_object_defined(line));
+            }
+            // They are lines like the others: something can be built on them.
+            c.add_perpendicular(away, at).unwrap();
+            c.add_intersection(both[0], both[1], 0).unwrap();
+            c.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn constraints_take_the_short_way_round() {
+        use crate::constraints::{plane_distance, SolveStatus};
+        use crate::Constraint;
+        for family in ALL {
+            let mut c = Construction::new_glued(family).unwrap();
+            let (a, b) = (point(&mut c, 5.0, 1.0), point(&mut c, -5.0, 1.4));
+            let (p, q) = (point(&mut c, 4.0, -1.0), point(&mut c, 5.5, -2.5));
+            let step = |c: &Construction, from: ObjectId, to: ObjectId| {
+                let (g, at) = (c.glue().unwrap(), c.positions());
+                g.lift(at[&to], at[&from]) - at[&from]
+            };
+            for constraint in [
+                Constraint::Distance { a, b, value: 2.5 },
+                Constraint::Horizontal { a, b },
+                Constraint::Perpendicular { a, b, c: p, d: q },
+                Constraint::EqualLength { a, b, c: p, d: q },
+                Constraint::Fixed {
+                    point: a,
+                    x: 5.0,
+                    y: 1.0,
+                },
+            ] {
+                let report = c.add_constraint(constraint).unwrap();
+                assert_ne!(report.status, SolveStatus::Inconsistent, "{family:?}");
+            }
+            c.validate().unwrap();
+            let at = c.positions();
+            assert!((plane_distance(&c, at[&a], at[&b]).unwrap() - 2.5).abs() < 1e-6);
+            assert!((plane_distance(&c, at[&p], at[&q]).unwrap() - 2.5).abs() < 1e-6);
+            // Over the side, not back through the rectangle.
+            assert!(at[&b].x < 0.0 && step(&c, a, b).x > 2.4, "{family:?}");
+            assert!(step(&c, a, b).y.abs() < 1e-6);
+            let middle = c.glued_middle(at[&a], at[&b]).unwrap();
+            for end in [a, b] {
+                assert!((plane_distance(&c, at[&end], middle).unwrap() - 1.25).abs() < 1e-6);
+            }
+            assert!(step(&c, p, q).x.abs() < 1e-6);
+            // Farther than any two points are from one another.
+            let before = c.clone();
+            let report = c
+                .add_constraint(Constraint::Distance {
+                    a,
+                    b: q,
+                    value: 9.0,
+                })
+                .unwrap();
+            assert_eq!(report.status, SolveStatus::Inconsistent);
+            assert_eq!(c, before);
+            assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
+        }
+    }
+
+    #[test]
+    fn a_constraint_stays_inside_the_strip_and_comes_along_from_the_plane() {
+        use crate::constraints::{plane_distance, SolveStatus};
+        use crate::Constraint;
+        let mut c = Construction::new_glued(GeometryFamily::Mobius).unwrap();
+        let (a, b) = (point(&mut c, 0.0, 3.5), point(&mut c, 0.1, 3.9));
+        let report = c
+            .add_constraint(Constraint::Distance { a, b, value: 3.0 })
+            .unwrap();
+        assert_ne!(report.status, SolveStatus::Inconsistent);
+        let at = c.positions();
+        assert!((at[&a].distance(at[&b]) - 3.0).abs() < 1e-6);
+
+        // Nine apart in the plane is three apart on the torus: they are moved until five is the shortest way.
+        let mut history = crate::history::History::default();
+        let mut c = Construction::new();
+        let (a, b) = (point(&mut c, -5.0, 0.0), point(&mut c, 4.0, 0.3));
+        c.add_constraint(Constraint::Distance { a, b, value: 5.0 })
+            .unwrap();
+        c.move_point(a, Vec2::new(-5.0, 0.0)).unwrap();
+        c.move_point(b, Vec2::new(4.0, 0.3)).unwrap();
+        history
+            .switch_plane(&mut c, GeometryFamily::Torus, false)
+            .unwrap();
+        assert_eq!(c.geometry.family, GeometryFamily::Torus);
+        let at = c.positions();
+        assert!((plane_distance(&c, at[&a], at[&b]).unwrap() - 5.0).abs() < 1e-6);
+
+        // No two points of the torus are nine apart.
+        let mut c = Construction::new();
+        let (a, b) = (point(&mut c, -5.0, 0.0), point(&mut c, 4.0, 0.0));
+        c.add_constraint(Constraint::Distance { a, b, value: 9.0 })
+            .unwrap();
+        let blockers = c.switched(GeometryFamily::Torus, false).unwrap();
+        assert_eq!(blockers.unwrap_err().constraints, vec![0]);
+        let gone = c.switched(GeometryFamily::Torus, true).unwrap().unwrap();
+        assert!(gone.constraints.is_empty() && gone.objects.len() == 2);
+        // It is named together with whatever else is in the way.
+        let far = point(&mut c, 9.0, 0.0);
+        let blockers = c.switched(GeometryFamily::Torus, false).unwrap();
+        let blockers = blockers.unwrap_err();
+        assert_eq!(
+            (blockers.objects, blockers.constraints),
+            (vec![far], vec![0])
+        );
+    }
+
+    #[test]
+    fn a_locus_goes_on_over_a_side() {
+        for family in ALL {
+            let mut c = Construction::new_glued(family).unwrap();
+            let g = glue(family);
+            let fixed = point(&mut c, 5.5, 0.5);
+            let beyond = g.wrap(Vec2::new(6.4, 0.5)).unwrap().0;
+            let centre = point(&mut c, beyond.x, beyond.y);
+            let circle = c.add_circle_radius(centre, 1.0).unwrap();
+            let mover = c.add_point_on(circle, Vec2::new(-5.0, 0.0)).unwrap();
+            let middle = c.add_midpoint(fixed, mover).unwrap();
+            // Half as large a circle, about a place near the side.
+            let locus = c.add_locus(middle, mover).unwrap();
+            let curves: HashMap<ObjectId, Vec<f64>> = c.glued_curves().into_iter().collect();
+            let points: Vec<Vec2> = curves[&locus]
+                .chunks(2)
+                .map(|p| Vec2::new(p[0], p[1]))
+                .collect();
+            let runs: Vec<&[Vec2]> = points.split(|p| p.x.is_nan()).collect();
+            assert!(runs.len() > 1, "{family:?}: it does not go over the side");
+            let long: f64 = runs
+                .iter()
+                .flat_map(|run| run.windows(2))
+                .map(|p| p[0].distance(p[1]))
+                .sum();
+            assert!((long - PI).abs() < 1e-3, "{family:?}: {long}");
+            for p in points.iter().filter(|p| p.x.is_finite()) {
+                assert!((g.distance(*p, Vec2::new(5.95, 0.5)) - 0.5).abs() < 1e-3);
+            }
+            assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
+        }
+    }
+
+    #[test]
+    fn arcs_and_tangents_come_along_from_the_plane() {
+        let mut c = Construction::new();
+        let mut history = crate::history::History::default();
+        let at = [(0.0, 0.0), (1.0, 0.0), (0.0, 2.0), (3.0, 0.5)].map(|(x, y)| point(&mut c, x, y));
+        c.add_sector(at[0], at[1], at[2]).unwrap();
+        c.add_semicircle(at[1], at[2]).unwrap();
+        let circle = c.add_circle(at[0], at[1]).unwrap();
+        c.add_tangent(at[3], circle, 1).unwrap();
+        for family in ALL {
+            history.switch_plane(&mut c, family, false).unwrap();
+            assert_eq!(c.geometry.family, family);
+            assert_eq!(c.objects.len(), 8);
+            assert!(c.objects.iter().all(|o| c.glued_object_defined(o.id)));
+        }
     }
 
     #[test]

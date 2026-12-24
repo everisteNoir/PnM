@@ -48,6 +48,8 @@ This is how long light takes for that step among the black holes of Majumdar and
 
 All three are flat, `K = 0` everywhere, and have the tools of the plane that make sense there, parallels and reflections among them. A point stays where it is in the rectangle when one of them is turned into another.
 
+Arcs, sectors, half circles, tangent lines and loci go over the sides like everything else, and constraints count the shortest way round: two points held at a distance may keep it through a side. A distance longer than any two points can be apart is refused. On the Möbius strip and the Klein bottle anticlockwise is what it is where the centre stands, so an arc shows its other part once its centre has been carried over the side that is turned over. Conics are not offered on the three.
+
 The torus has a switch between **Flat** and **Round**: the same rectangle measured in two ways, only a little higher or lower. The flat one has no true picture in space, so its 3D view keeps which point is where but not lengths. The round one has, which is why its curvature cannot be 0 everywhere. The Klein bottle cannot sit in space without crossing itself and is shown flat only.
 
 ## The curved surfaces in 3D

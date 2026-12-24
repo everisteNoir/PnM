@@ -995,6 +995,8 @@
     const chosen = next === 'spherical' && elliptic ? 'elliptic' : next;
     crossfade();
     engine.new_document(chosen);
+    order = [];
+    redoOrder = [];
     selectedId = null;
     anchorId = null;
     draggingId = null;
@@ -1999,7 +2001,8 @@
   /** The rectangle of a glued surface and the copies of it that reach the screen. */
   function gluedView(): GluedView {
     const [width, height, twisted, strip] = engine!.glued_domain();
-    return { width, height, twisted: !!twisted, strip: !!strip };
+    const middle = (a: { x: number; y: number }, b: { x: number; y: number }) => { const [x, y] = engine!.glued_middle(a.x, a.y, b.x, b.y); return { x, y }; };
+    return { width, height, twisted: !!twisted, strip: !!strip, middle };
   }
 
   let mcCache: { snapshot: Construction; positions: PointPositions; zoom: number } | null = null;
@@ -3576,6 +3579,7 @@
   function settleGrid(): void { polarP = documentK > 0 ? 1 : 0; }
 
   function finishOpen(): void {
+    redoOrder = [];
     selectedId = null;
     resetPicks();
     refresh();

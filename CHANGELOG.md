@@ -31,6 +31,9 @@ All notable changes to PnM are documented here.
 - **The shape of distance in the normed planes and in Hilbert geometry.** With the grid on, circles at equal steps spread out
   from the middle, or from the point that is selected, and follow it as it is dragged: diamonds, squares, hexagons, or the
   polygons of a domain. A Hilbert domain has a grid of its own, whose lines crowd towards the edge without end.
+- **Arcs, sectors, half circles, tangent lines, loci and constraints on the torus, the Möbius strip and the Klein bottle.**
+  They go over the sides like everything else, in 2D and in 3D, and a constrained distance is the shortest way round.
+  What a figure of the plane is held to comes along when its plane is glued, and what cannot be kept there is named first.
 - A polygon on the torus, the Möbius strip or the Klein bottle whose sides go round the surface, and so enclose nothing, is no longer
   drawn as if it lay on the plane.
 - **Minkowski spacetime has a 3D view**, like the other planes of the table: two flat sheets, on which each event is a
@@ -72,6 +75,8 @@ All notable changes to PnM are documented here.
   of the window.
 - A Hilbert domain stands between the tools and the panel at the bottom instead of partly behind them, in windows of any
   height.
+- Redo is no longer lit when a new canvas is begun by choosing another geometry, or a file or an example is opened, after
+  something was undone: there was nothing it could bring back.
 - Entering the Galilean and the hexagonal plane for the first time no longer stops the picture for a moment, and a norm or a
   domain on its way to another shape is drawn once a frame instead of three times.
 - Zooming in on a Hilbert domain made it smaller at first.

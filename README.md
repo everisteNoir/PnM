@@ -53,7 +53,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 
 ## Deliberately not included yet
 
-- Outside the Euclidean plane: `.ggb` export and function graphs. Spacetime and glued-surface documents have no constraints, loci, arcs or 3D objects; glued surfaces have no slope or tangent lines.
+- Outside the Euclidean plane: `.ggb` export and function graphs. Spacetime documents have no constraints, loci, arcs or 3D objects; glued surfaces have no conics, slope or 3D objects.
 - Elliptic documents have no rays, semicircles, translations or 3D objects beyond the half sphere. Spherical documents have no 3D objects beyond the globe. Projective documents have no constraints and no conic sections other than those through five points or touching five lines. Arcs of a Cayley–Klein plane carry no points, and in 3D a hyperbolic document shows its plane on a surface only. Tools that have no meaning in a geometry are not offered in its dock.
 - Cloud accounts, synchronization, collaboration, sharing links, or server-side storage.
 - Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer leaves out conics given by an equation, constraints, the copies of a kaleidoscope and what GeoGebra has no command for, and lists them.
