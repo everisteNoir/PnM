@@ -1649,6 +1649,16 @@ function textBox(content: string, at: Vec2): { x: number; y: number; w: number; 
   return { x: at.x, y: at.y - h, w, h, lines };
 }
 
+/** The texts that show: where each begins in the world, and the size of it on the screen, above and to the right of there. */
+export function textFrames(construction: Construction): { at: Vec2; w: number; h: number }[] {
+  return construction.objects.flatMap((object) => {
+    const at = textPositions.get(object.id);
+    if (object.hidden || object.kind.type !== 'text' || !at) return [];
+    const { w, h } = textBox(wordsOf(object.id, object.kind.data.content), at);
+    return [{ at, w, h }];
+  });
+}
+
 /** The topmost text under the screen point `(x, y)`. */
 export function hitTestText(construction: Construction, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
   for (let i = construction.objects.length - 1; i >= 0; i--) {

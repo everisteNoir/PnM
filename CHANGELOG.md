@@ -94,6 +94,7 @@ All notable changes to PnM are documented here.
 - **A project in which two points stand on one spot opens again** when a line, a segment or a vector runs between them. It was
   saved, but refused when it was opened.
 - A point on a line, a circle or another curve can be dragged along it.
+- A drawing is framed with its texts when it opens and by **Fit to view**; those beside the points used to be cut off.
 - Moving a slider moves everything that hangs on it, not only the graphs, and undoing a change of curvature or of plane no longer
   puts the sliders back.
 - On the Möbius strip and the Klein bottle, the header of the panel at the bottom no longer runs out of it on both sides,

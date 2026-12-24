@@ -2673,6 +2673,10 @@ const TESTS = [
     await page.type('D');
     await page.key('Tab');
     await page.until(`eng.snapshot().objects.at(-1).kind.data.content === '{DC}'`, 'the new name in the text');
+    // A drawing is framed with its texts: with the points alone this one would open at 250%.
+    const far = { id: 3, kind: { type: 'text', data: { content: 'far to the left', position: { x: -9, y: 0 } } } };
+    await lesson(page, [spot(1, -1, 0), spot(2, 1, 0), far]);
+    await page.until(`(() => { const zoom = +document.body.innerText.match(/(\\d+)%/)[1]; return zoom > 100 && zoom < 200; })()`, 'the text to be framed');
   })],
   ['moves everything of an embedded lesson with one slider', (page) => watched(page, async () => {
     await page.load(link(page, 'lesson.json', '&embed=1'));

@@ -25,7 +25,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -3353,7 +3353,7 @@
     return tops.length ? canvas.clientHeight - Math.min(...tops) : 0;
   }
 
-  /** Frames every defined point; an empty construction returns to the origin. */
+  /** Frames every defined point and the texts; an empty construction returns to the origin. */
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
@@ -3374,14 +3374,28 @@
         points.push(low, high);
       }
     }
+    const written = textFrames(snapshot);
+    points.push(...written.map((text) => text.at));
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
     const minY = Math.min(...points.map((p) => p.y)); const maxY = Math.max(...points.map((p) => p.y));
     const spanX = Math.max(maxX - minX, 2); const spanY = Math.max(maxY - minY, 2);
     const below = takenBelow();
-    const zoom = Math.min(2.5, Math.max(0.25, Math.min(rect.width / (spanX * WORLD_SCALE * 1.5), (rect.height - below) / (spanY * WORLD_SCALE * 1.5))));
-    const scale = WORLD_SCALE * zoom;
-    glideTo({ x: -((minX + maxX) / 2) * scale, y: ((minY + maxY) / 2) * scale - below / 2, zoom });
+    const height = rect.height - below;
+    let zoom = Math.min(2.5, Math.max(0.25, Math.min(rect.width / (spanX * WORLD_SCALE * 1.5), height / (spanY * WORLD_SCALE * 1.5))));
+    // The words are as large at any zoom, so they are measured on the screen. Those wider than most of it cannot be helped.
+    const clear = 48;
+    const reach = (scale: number) => {
+      const xs = [minX * scale, maxX * scale], ys = [minY * scale, maxY * scale];
+      for (const { at, w, h } of written) { xs.push(at.x * scale + Math.min(w, rect.width * .6)); ys.push(at.y * scale + Math.min(h, height * .6)); }
+      return { left: Math.min(...xs), right: Math.max(...xs), low: Math.min(...ys), high: Math.max(...ys) };
+    };
+    let box = reach(WORLD_SCALE * zoom);
+    while (written.length && zoom > .25 && (box.right - box.left > rect.width - 2 * clear || box.high - box.low > height - 2 * clear)) {
+      zoom = Math.max(.25, zoom * .96);
+      box = reach(WORLD_SCALE * zoom);
+    }
+    glideTo({ x: -(box.left + box.right) / 2, y: (box.low + box.high) / 2 - below / 2, zoom });
     status = 'Fitted to construction';
   }
 
