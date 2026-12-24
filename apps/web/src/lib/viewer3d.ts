@@ -19,8 +19,9 @@ export type SpaceItem = {
   hidden?: boolean;
   color?: string;
   /** What body this piece belongs to, for the Manim stage's plain grey solids: a ball, a solid with flat faces, an
-   *  image of a solid (a ball if it has many facets), or nothing (a figure, or anything on the globe). */
-  body?: 'round' | 'flat' | 'image';
+   *  image of a solid (a ball if it has many facets), or nothing (a figure, or anything on the globe). A cone is
+   *  seen through on both stages, with what is inside it. */
+  body?: 'round' | 'flat' | 'image' | 'cone';
   opacity: number;
   /** 0 is always drawn; a finer layer (1, 2) only when the object is large on screen. */
   detail?: number;
@@ -41,7 +42,7 @@ export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
 
 /** A skin less solid than this is glass: seen through, it hides only its own grid, and it is lit like glass. */
 const GLASS = 0.7;
@@ -54,6 +55,34 @@ function newell(ring: Vec3[]): Vec3 {
     x += (a.y - b.y) * (a.z + b.z); y += (a.z - b.z) * (a.x + b.x); z += (a.x - b.x) * (a.y + b.y);
   }
   return { x, y, z };
+}
+
+/** Whether a convex outline on the screen covers a place. */
+function covers(pts: Screen[], x: number, y: number): boolean {
+  let side = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+    if (cross && side && Math.sign(cross) !== side) return false;
+    side ||= Math.sign(cross);
+  }
+  return true;
+}
+
+/** The outline of a cone on the screen besides its two rims: from the apex, which is midway between them, the lines that
+ *  touch each rim. None where the eye looks into the cone. */
+function outlineOfCone(rims: Vec3[][], place: (v: Vec3) => Screen | null): Screen[][] {
+  const all = rims.flatMap((rim) => rim.slice(1)), n = all.length;
+  const apex = place(all.reduce((sum, v) => ({ x: sum.x + v.x / n, y: sum.y + v.y / n, z: sum.z + v.z / n }), { x: 0, y: 0, z: 0 }));
+  if (!apex) return [];
+  return rims.flatMap((rim) => {
+    const pts = rim.map(place);
+    if (pts.some((p) => !p)) return [];
+    const cross = (a: Screen, b: Screen) => (a.x - apex.x) * (b.y - apex.y) - (a.y - apex.y) * (b.x - apex.x);
+    return [1, -1].flatMap((side) => {
+      const last = (pts as Screen[]).reduce((best, p) => (side * cross(best, p) > 0 ? p : best));
+      return (pts as Screen[]).every((p) => side * cross(last, p) <= 1e-6) ? [[apex, last]] : [];
+    });
+  });
 }
 
 /**
@@ -305,10 +334,15 @@ export class Viewer3D {
     );
   }
 
-  /** `animate` false (a freshly opened document) shows everything at once; otherwise new objects draw themselves in. */
-  setData(data: SpaceData, animate = true): void {
+  /** Whether a cone is shown: a large thing that is looked into. */
+  private cone = false;
+
+  /** `animate` false (a freshly opened document) shows everything at once; otherwise new objects draw themselves in.
+   *  `still` keeps the size of the scene, whatever is shown now. */
+  setData(data: SpaceData, animate = true, still = false): void {
     const before = this.data;
     this.data = data;
+    this.cone = data.items.some((item) => item.body === 'cone');
     const now = performance.now();
     this.takeCopies(data, now);
     const live = new Set<number>();
@@ -341,6 +375,7 @@ export class Viewer3D {
     this.known = live;
     if (live.size) this.spin = false; // never orbit by itself while someone is building
     if (this.held !== null) this.extent = this.held;
+    else if (still) { /* as it was */ }
     else if (this.sheet && veil) this.extent = Math.max(far, this.minExtent);
     else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     this.kick();
@@ -396,7 +431,7 @@ export class Viewer3D {
   }
 
   /** Tells it several things at once, without assigning to the viewer itself. */
-  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint'>>): void { Object.assign(this, what); }
+  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces'>>): void { Object.assign(this, what); }
 
   /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
   horizon: { from: number; to: number } | null = null;
@@ -793,18 +828,23 @@ export class Viewer3D {
   }
 
   /** The live object nearest the screen position: points win over curves and faces. */
+  /** Whether a cone is also taken by its surface, not only by the lines on it: for a tool that is asking for one. */
+  pickFaces = false;
+
   pick(px: number, py: number, tolerance = 10): number | null {
     let best: { id: number; d: number; rank: number } | null = null;
     this.forEachDrawable((d) => {
       if (d.id === undefined || d.fade < 1 || (d.dim ?? 1) < 0.2) return;
       let dist = Infinity;
-      if (d.kind === 'point') dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
+      if (d.clear) { if (this.pickFaces && covers(d.pts, px, py)) dist = 0; }
+      else if (d.kind === 'point') dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
       else {
         const pts = d.kind === 'polygon' ? [...d.pts, d.pts[0]] : d.pts;
         for (let i = 1; i < pts.length; i++) dist = Math.min(dist, segDistance(px, py, pts[i - 1], pts[i]));
       }
       if (dist > tolerance) return;
-      const rank = d.kind === 'point' ? 0 : d.kind === 'line' ? 1 : 2;
+      // Beside a cone, the curves and lines on it come before the faint lines that only show its shape or a sphere's.
+      const rank = d.kind === 'point' ? 0 : d.clear ? 3 : d.kind === 'line' && !(d.thin && this.cone) ? 1 : 2;
       if (!best || rank < best.rank || (rank === best.rank && dist < best.d)) best = { id: d.id, d: dist, rank };
     });
     return (best as { id: number } | null)?.id ?? null;
@@ -883,7 +923,7 @@ export class Viewer3D {
     this.forEachDrawable((d) => {
       if (d.ball) return; // the Manim stage's shaded ball: the paper keeps the sphere's own facets
       const color = ink(d.color);
-      if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${color}" stroke-opacity=".5"/>`);
+      if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${d.clear ? 'none' : color}" stroke-opacity=".5"/>`);
       else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity) * (d.dim ?? 1)}"/>`);
       else if (d.textOnly) (d.label ?? '').split('\n').forEach((line, row, all) => body.push(`<text x="${d.pts[0].x.toFixed(1)}" y="${(d.pts[0].y + (row - (all.length - 1) / 2) * 15).toFixed(1)}" font-size="12" text-anchor="middle" fill="${color}" fill-opacity="${(d.dim ?? 1).toFixed(2)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`));
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
@@ -984,9 +1024,9 @@ export class Viewer3D {
   }
 
   /** Manim: the grey of a face lit from the upper left of the screen, by how it faces that light (#1e1e1e to #787878). */
-  private shade(ring: Vec3[]): string {
+  private shade(ring: Vec3[], glass = false): string {
     const n = newell(ring);
-    return greyHex(Math.round(30 + 90 * this.lit(n, this.facing(n))));
+    return greyHex(Math.round((glass ? 60 : 30) + (glass ? 180 : 90) * this.lit(n, this.facing(n), glass)));
   }
 
   /** +1 when the side of a surface with normal `n` (in space) faces the camera, else -1. */
@@ -1266,7 +1306,7 @@ export class Viewer3D {
           if (this.mesh) t = Math.min(t, meshT);
           fade *= this.mesh ? meshT : 1 - meshT;
         }
-        const lineColor = manim && solid(item.id) ? EDGE : scenery ? (thin ? '#0c0c0c' : RIM) : item.color;
+        const lineColor = manim && (solid(item.id) || item.body === 'cone') ? EDGE : scenery ? (thin ? '#0c0c0c' : RIM) : item.color;
         const lineOpacity = scenery && thin ? Math.min(.6, item.opacity * 2.5) : item.opacity;
         let showing = 1;
         if (item.id !== undefined) {
@@ -1285,6 +1325,9 @@ export class Viewer3D {
         const shown = (sw ? sw.shown : fade) * showing;
         const place = (v: Vec3): Screen | null => this.project(sw ? sw.map(v) : v);
         const { size } = item;
+        if (item.body === 'cone' && !thin) {
+          for (const pts of outlineOfCone(k.data.runs.map((run) => run.map((v) => (sw ? sw.map(v) : v))), (v) => this.project(v))) list.push({ kind: 'line', pts, depth: (pts[0].depth + pts[1].depth) / 2, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity });
+        }
         for (const run of k.data.runs) {
           if (run.length === 1) {
             const p = this.project(run[0]), dim = this.seen(run[0]) * (p ? this.through(p) : 1);
@@ -1317,9 +1360,9 @@ export class Viewer3D {
         const dim = this.seen(k.data.ring.reduce((a, v) => ({ x: a.x + v.x / n, y: a.y + v.y / n, z: a.z + v.z / n }), { x: 0, y: 0, z: 0 }));
         if (!ok || dim <= 0) continue;
         const skin = item.label === 'skin';
-        const grey = manim && (skin || solid(item.id));
+        const grey = manim && (skin || solid(item.id)), clear = item.body === 'cone';
         // Manim: a solid's faces are near opaque, so what is behind them is hidden (and dashed, see `hiddenDashed`).
-        const opacity = skin ? item.opacity : grey ? .94 : manim ? Math.max(.55, item.opacity) : item.opacity;
+        const opacity = skin || clear ? item.opacity : grey ? .94 : manim ? Math.max(.55, item.opacity) : item.opacity;
         const ball = item.id !== undefined ? balls.get(item.id) : undefined;
         if (ball && !ball.done) {
           // The shaded disc, once per sphere, a little behind its nearest facets so they stay in front of what they cover.
@@ -1334,7 +1377,7 @@ export class Viewer3D {
         const shades = normals && ok.length === normals.length ? normals.map((n) => this.lit(n, side, item.opacity < GLASS)) : undefined;
         // How much of a surface that fades out toward its top is there at each corner, so it fades smoothly too.
         const fades = shades ? k.data.ring.map((p) => this.seen(p)) : undefined;
-        list.push({ kind: 'polygon', dim, shades, fades, pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: grey ? this.shade(k.data.ring) : item.color, opacity: opacity * (sw ? 1 : t), bare: grey || undefined, unseen: ball ? true : undefined, skin: skin || undefined });
+        list.push({ kind: 'polygon', dim, shades, fades, pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: grey || (manim && clear) ? this.shade(k.data.ring, clear) : item.color, opacity: opacity * (sw ? 1 : t), bare: grey || clear || undefined, clear: clear || undefined, unseen: ball ? true : undefined, skin: skin || undefined });
       }
     }
     if (stage) list = this.farSideDashed(list);
@@ -1456,8 +1499,10 @@ export class Viewer3D {
       faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
     }
     // Too much to compare is left unoccluded. A surface's skin is many small faces spread over the screen, which the
-    // grid below keeps cheap, so it is judged by the faces over each cell instead of by all of them.
-    if (!faces.length || (!skinned && faces.length * items > 1_500_000)) return list;
+    // grid below keeps cheap, so it is judged by the faces over each cell instead of by all of them. So is a figure with
+    // a cone, whose spheres come and go: its lines do not turn from dashed to solid with them.
+    const spread = skinned || this.cone;
+    if (!faces.length || (!spread && faces.length * items > 1_500_000)) return list;
 
     // Faces are bucketed on a coarse screen grid, so a vertex is only tested against the few faces over its cell.
     // A skin's faces are small, so a finer grid keeps few of them over each cell.
@@ -1469,7 +1514,7 @@ export class Viewer3D {
       const y0 = Math.max(0, Math.floor(face.minY / CELL)), y1 = Math.min(rows - 1, Math.floor(face.maxY / CELL));
       for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) grid[gy * cols + gx].push(face);
     }
-    if (skinned) {
+    if (spread) {
       let filled = 0, load = 0;
       for (const cell of grid) if (cell.length) { filled++; load += cell.length; }
       if (items * (load / Math.max(1, filled)) > 400_000) return list;

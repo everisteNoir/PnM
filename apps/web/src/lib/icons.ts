@@ -149,4 +149,7 @@ export const ICONS3D: Record<string, string> = {
   cube: '<path d="M4 8l8-4 8 4v9l-8 4-8-4z" stroke-linejoin="round"/><path d="M4 8l8 4 8-4M12 12v9" stroke-linejoin="round" opacity=".6"/>',
   pyramid: '<path d="M3 17l9 4 9-4-9-3z M12 3L3 17M12 3l9 14M12 3v18" stroke-linejoin="round"/>',
   prism: '<path d="M4 9l8-4 8 4M4 9v8l8 4 8-4V9M12 13v8M4 9l8 4 8-4" stroke-linejoin="round"/>',
+  cone: `<ellipse cx="12" cy="4.5" rx="7" ry="2"/><path d="M5 19.5a7 2 0 0 0 14 0M5 4.5l14 15M19 4.5l-14 15"/><path d="M5 19.5a7 2 0 0 1 14 0" opacity=".5"/>${dot(12, 12, 1.5)}`,
+  tilted_plane: '<path d="M3 17l5-10 13 3-5 10z" stroke-linejoin="round"/><path d="M12 13.5V2.5" stroke-dasharray="2.2 1.6"/><path d="M12 6.5a7 7 0 0 1 4.2 1.4" opacity=".7"/>',
+  dandelin: `<path d="M3.5 3L12 21 20.5 3" stroke-linejoin="round"/><circle cx="12" cy="13.6" r="3.1"/><circle cx="12" cy="5.8" r="4"/><path d="M5.5 10.6l13-1.4"/>`,
 };

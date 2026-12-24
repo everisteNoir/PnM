@@ -7,7 +7,7 @@
 
 use pnm_core::euclid::CentreKind;
 use pnm_core::measure::Quantity;
-use pnm_core::{Construction, GeometryObject, ObjectId, ObjectKind};
+use pnm_core::{Construction, GeometryObject, Meeting, ObjectId, ObjectKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -119,10 +119,39 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 first,
                 second,
                 index,
+                ..
             } => {
+                let kinds = [first, second].map(|id| construction.get(*id).map(|o| &o.kind));
+                let graph =
+                    |k: &Option<&ObjectKind>| matches!(k, Some(ObjectKind::Function { .. }));
+                let equation =
+                    |k: &Option<&ObjectKind>| matches!(k, Some(ObjectKind::Implicit { .. }));
+                let which = match construction.graph_meeting(id) {
+                    Some(Meeting::Numbered(k)) => k.to_string(),
+                    // Found from the point where it is now, which a line has in GeoGebra but an equation has not.
+                    Some(Meeting::Near(at)) if !kinds.iter().any(equation) => {
+                        format!("({}, {})", at.x, at.y)
+                    }
+                    None if !kinds.iter().any(graph) => (u32::from(*index) + 1).to_string(),
+                    near => {
+                        skipped.push(format!(
+                            "{tag}: {}",
+                            if near.is_some() {
+                                "GeoGebra does not find where this graph meets an equation"
+                            } else {
+                                "the graph meets nothing there now, so there is no place to write"
+                            }
+                        ));
+                        continue;
+                    }
+                };
                 let mut inputs = ins(&[*first, *second]);
-                inputs.push((u32::from(*index) + 1).to_string());
-                Some(cmd("Intersect", inputs, "point"))
+                inputs.push(which);
+                let mut step = cmd("Intersect", inputs, "point");
+                if let Some(at) = here.filter(|_| kinds.iter().any(graph)) {
+                    step.body = format!("<coords x=\"{}\" y=\"{}\" z=\"1\"/>", at.x, at.y);
+                }
+                Some(step)
             }
             ObjectKind::PerpendicularBisector { a, b } => {
                 Some(cmd("PerpendicularBisector", ins(&[*a, *b]), "line"))
@@ -210,6 +239,18 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             ObjectKind::Implicit { .. } if construction.is_inequality(id) => {
                 skipped.push(format!("{tag}: inequalities are not written"));
                 continue;
+            }
+            ObjectKind::Implicit { refs, .. } if !refs.is_empty() => {
+                if construction.equation_with_values(id).is_none() {
+                    skipped.push(format!(
+                        "{tag}: something its equation names is not defined now, so it has no numbers to write"
+                    ));
+                    continue;
+                }
+                skipped.push(format!(
+                    "{tag}: written with the values its equation has now; it does not follow the points it names"
+                ));
+                None
             }
             ObjectKind::Function { .. } | ObjectKind::Implicit { .. } => None,
             // A reflection in a circle is the inversion.
@@ -419,7 +460,12 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             );
             continue;
         }
-        if let ObjectKind::Implicit { expression } = &object.kind {
+        if let ObjectKind::Implicit { expression, refs } = &object.kind {
+            let values = (!refs.is_empty()).then(|| construction.equation_with_values(id));
+            let expression = values
+                .as_ref()
+                .and_then(Option::as_ref)
+                .unwrap_or(expression);
             let _ = write!(
                 body,
                 "<expression label=\"{n}\" exp=\"{e}\"/>
@@ -744,5 +790,74 @@ mod tests {
         assert_eq!(exported.skipped.len(), 2, "{:?}", exported.skipped);
         assert!(exported.skipped[0].contains("values it shows now"));
         assert!(exported.skipped[1].contains("inequalities"));
+    }
+
+    #[test]
+    fn meetings_of_graphs_come_back_where_they_were() {
+        let mut c = Construction::new();
+        let f = c.add_function("x^2").unwrap();
+        let wave = c.add_function("sin(x)").unwrap();
+        let g = c.add_function("x + 2").unwrap();
+        let (a, b) = (c.add_point(Vec2::new(1.0, 0.5)), c.add_point(Vec2::ZERO));
+        let line = c.add_line(a.unwrap(), b.unwrap()).unwrap();
+        let mut points = c.add_graph_intersections(f, g, Vec2::ZERO).unwrap();
+        points.extend(c.add_graph_intersections(line, f, Vec2::ZERO).unwrap());
+        points.extend(
+            c.add_graph_intersections(line, wave, Vec2::new(2.0, 1.0))
+                .unwrap(),
+        );
+        assert_eq!(points.len(), 5);
+        let exported = export_geogebra(&c);
+        assert!(exported.skipped.is_empty(), "{:?}", exported.skipped);
+        // The line runs to the left, and GeoGebra counts from the left.
+        assert!(exported.xml.contains("a2=\"2\"") && exported.xml.contains("a2=\"(1.895"));
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
+        let places = |c: &Construction| -> Vec<Vec2> {
+            let met = |o: &&GeometryObject| matches!(o.kind, ObjectKind::Intersection { .. });
+            let of = |o: &GeometryObject| c.point_position(o.id).unwrap();
+            c.objects().iter().filter(met).map(of).collect()
+        };
+        let (was, is) = (places(&c), places(&back.construction));
+        assert_eq!(was.len(), is.len());
+        assert!(
+            was.iter().zip(&is).all(|(a, b)| a.distance(*b) < 1e-9),
+            "{is:?}"
+        );
+
+        // What cannot be written is named.
+        let level = c.add_formula("y - 0.5 = 0").unwrap();
+        c.add_graph_intersections(wave, level, Vec2::ZERO).unwrap();
+        let exported = export_geogebra(&c);
+        assert_eq!(exported.skipped.len(), 1, "{:?}", exported.skipped);
+        assert!(exported.skipped[0].contains("meets an equation"));
+    }
+
+    #[test]
+    fn an_equation_is_written_with_the_numbers_its_points_give_it() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(3.0, 4.0)).unwrap();
+        c.set_label(a, Some("A".into())).unwrap();
+        c.set_label(b, Some("B".into())).unwrap();
+        let curve = c.add_formula("x^2 + y^2 = AB^2").unwrap();
+        let on = c.add_point_on(curve, Vec2::new(0.0, 9.0)).unwrap();
+        let exported = export_geogebra(&c);
+        assert_eq!(exported.skipped.len(), 1, "{:?}", exported.skipped);
+        assert!(exported.skipped[0].contains("does not follow"));
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
+        assert_eq!(back.construction.objects().len(), 4);
+        let last = back.construction.objects().last().unwrap().id;
+        let at = |c: &Construction, id| c.point_position(id).unwrap();
+        assert!((at(&back.construction, last) - at(&c, on)).length() < 1e-9);
+
+        // Without a value there is nothing to write, for it and for the point on it.
+        let gone = c.add_formula("x = 1/(x(A) - x(A))").unwrap();
+        c.add_point_on(curve, Vec2::new(1.0, 9.0)).unwrap();
+        let exported = export_geogebra(&c);
+        assert_eq!(exported.skipped.len(), 2, "{:?}", exported.skipped);
+        assert!(exported.skipped[1].contains(&format!("object {}", gone.0)));
+        assert!(exported.skipped[1].contains("not defined now"));
     }
 }

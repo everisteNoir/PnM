@@ -43,6 +43,17 @@ A value shows as `?` when it is not defined now (a point where two lines meet, w
 deleted or never was there, and when the formula cannot be read. The rest of the text stays, and Properties says why
 while the text is selected.
 
+## In equations
+
+The same names and values can stand in an equation or an inequality, without braces: `x^2 + y^2 = (MF/MH)^2*(x + 2)^2`. `x` and `y` by themselves are
+the coordinates of the plane, and a word the formula language already knew keeps its meaning. The curve is not drawn while one of the values is not
+defined. Deleting an object an equation uses deletes the equation too, as with everything built on it.
+
+## In space
+
+The texts of a figure with a cone stand in the top left corner of the 3D view. They know sliders and formulas, not the points of space: the
+tool **Distance** writes a length there.
+
 ## Braces and older drawings
 
 `\{` and `\}` write plain braces. A text from a project made before texts had values says exactly what it said, braces

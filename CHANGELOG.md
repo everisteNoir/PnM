@@ -16,6 +16,25 @@ All notable changes to PnM are documented here.
 - **Angles and texts on the sphere in 3D.** The 3D view of spherical geometry shows the arcs and sizes of angles on the sphere, and
   the texts in its top left corner, where their numbers follow what is dragged. Its SVG and PNG have both.
 - **A larger flat sphere in embedded figures:** as large as the frame allows with all points and texts in view, clear of the sliders and buttons.
+- **Cones in 3D, and what a plane cuts from them.** Three tools of space: a cone of two nappes from its apex, a point on its axis and
+  the angle between them and a generator; a plane through a point, tilted from standing across the axis; and the **Dandelin
+  spheres**, which touch the cone along a circle and the plane at a focus. Both angles take a number or a formula of sliders.
+  Intersect gives the section of a plane and a cone (circle, ellipse, parabola, hyperbola, or the lines and the point of a plane
+  through the apex), on which a point can run, and where a generator meets a circle. A sphere goes when the circle it touches
+  leaves the cone that is drawn. While a slider moves such a figure the view keeps its size, and its texts stand in the top left
+  corner. Euclidean space only. See `examples/dandelin.pnm.json`.
+- **Equations that follow the points of the figure.** An equation or an inequality can use what a text with values can: `MF`,
+  `∠BAC`, `area(ABC)`, `x(M)`, as in `x^2 + y^2 = (MF/MH)^2*(x + 2)^2`. Its curve follows them as they are dragged, renaming a
+  point renames it there, and deleting it deletes the equation. What the formula bar understood before means what it did. Where
+  something in the equation is not defined, the curve fades out until it is again. A function knows no points, so
+  `y = MF*x^2` is kept as an equation. GeoGebra files get the numbers of the moment, and say so. See
+  `examples/conic.pnm.json`.
+- **Points on the curve of any equation.** The Point tool puts a point on it, which stays at the place of the curve nearest to where
+  it was dropped, also while an ellipse turns into a parabola and a hyperbola. It has no tangent and no locus yet.
+- **Where graphs meet.** Intersect takes the graph of a function, with another graph or with a line, a ray or a segment, vertical
+  ones too. Of two polynomials all the points are made at once, from left to right. Of other functions, such as `sin(x)`, each
+  click makes the point nearest to it, which stays the nearest one as sliders move the graph. Where the graphs no longer meet
+  the points fade out, and they come back. GeoGebra files keep them, both ways.
 - **Values in a text.** What stands between braces is worked out from the figure and changes as it is dragged: `a² = {BC^2}`,
   `{∠BAC}`, `{area(ABC):2}`, `{x(A)}`, sliders, functions, and formulas of all these. What has no value shows as `?`, and
   Properties says why. Renaming an object renames it in the texts, and SVG, PDF, TikZ and PNG have the numbers of the
@@ -72,6 +91,7 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **A shorter menu.** The examples are one row, which unfolds into the list when it is clicked.
 - **The torus, the Möbius strip and the Klein bottle are chosen under Riemann**, in one row with the black holes and the
   wormhole, in 2D and in 3D. The **Shape** list is gone. There is one torus, with a switch between **Flat** and **Round**
   that leaves every point in its place in the rectangle, and one page in the guide for all of these spaces.
@@ -102,6 +122,10 @@ All notable changes to PnM are documented here.
 - A drawing is framed with its texts when it opens and by **Fit to view**; those beside the points used to be cut off.
 - Moving a slider moves everything that hangs on it, not only the graphs, and undoing a change of curvature or of plane no longer
   puts the sliders back.
+- **In an embedded figure, pressing on the name of a point drags the point.** It used to move the name and leave the point where it
+  was. Names stay in their places there; in the app they are still moved by dragging them.
+- A dragged point no longer sticks to lines and circles that are hidden, by themselves or with their layer. In 3D the same goes for
+  planes and points.
 - On the Möbius strip and the Klein bottle, the header of the panel at the bottom no longer runs out of it on both sides,
   and the rectangle and the words under it stand between the tools and the panel instead of behind them.
 - The names of the geometries at the top of the guide no longer run out of their buttons, nor the tip of its own button out

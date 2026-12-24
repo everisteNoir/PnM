@@ -325,8 +325,11 @@ impl Solution {
                     first,
                     second,
                     index,
+                    ..
                 } => solved.meet(*first, *second, *index),
-                ObjectKind::PointOn { curve, parameter } => {
+                ObjectKind::PointOn {
+                    curve, parameter, ..
+                } => {
                     if let Some(l) = solved.lines.get(curve) {
                         Some(l.at(parameter.clamp(l.min, l.max)))
                     } else {

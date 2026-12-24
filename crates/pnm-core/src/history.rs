@@ -516,6 +516,10 @@ impl History {
                 .text_positions()
                 .get(&id)
                 .ok_or(GeometryError::UndefinedPoint(id))?,
+            // The curve may have moved away from the place it is held near.
+            Some(ObjectKind::PointOn {
+                near: Some(near), ..
+            }) => *near,
             // A point on an object or at a given distance is restored by position: moving it there again
             // gives its parameter or its direction.
             Some(ObjectKind::PointOn { .. } | ObjectKind::Offset { .. }) => construction
@@ -525,6 +529,12 @@ impl History {
             None => return Err(GeometryError::UnknownObject(id)),
         };
         construction.move_point(id, position)?;
+        let position = match construction.get(id).map(|object| &object.kind) {
+            Some(ObjectKind::PointOn {
+                near: Some(near), ..
+            }) => *near,
+            _ => position,
+        };
         if self.gesture_open {
             if let Some(Operation::Move { id: last, to, .. }) = self.undo.last_mut() {
                 if *last == id {
@@ -1098,6 +1108,14 @@ fn shift_all(
 }
 
 fn set_position(construction: &mut Construction, id: ObjectId, position: Vec2) {
+    let object = construction.objects.iter_mut().find(|o| o.id == id);
+    if let Some(ObjectKind::PointOn {
+        near: Some(near), ..
+    }) = object.map(|o| &mut o.kind)
+    {
+        *near = position;
+        return;
+    }
     let _ = construction.move_point(id, position);
 }
 

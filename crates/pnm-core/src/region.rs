@@ -4,10 +4,13 @@
 //! and what they have in common is its region. A linear inequality cuts the frame exactly; any other is followed on a
 //! grid of cells, which gives closed outlines to fill as well as the curve itself.
 
+use std::collections::HashMap;
+
 use crate::export::clip_parameters;
 use crate::expr::{self, Env, Expr, Op, Program, Relation, Scratch};
 use crate::{
-    Construction, GeometryError, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE, RELATIVE_TOLERANCE,
+    dot, unit, Construction, GeometryError, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE,
+    RELATIVE_TOLERANCE,
 };
 
 /// How often the stretch between two nodes of the grid is halved to find where a curve crosses it.
@@ -15,6 +18,14 @@ const HALVINGS: usize = 8;
 /// Across a true crossing the values come together as the stretch shrinks. If this much of their difference is left,
 /// there is a jump or a pole, and no curve.
 const JUMP: f64 = 0.25;
+
+/// How far beside a place the slope of an equation is measured (times the size of the place).
+const BESIDE: f64 = 1e-6;
+/// The most steps onto a curve, or along it, before the walk is given up.
+const STEPS: usize = 60;
+/// Places looked at to each side of a point for a curve that passes near it, and how many crossings are followed.
+const PLACES: i32 = 14;
+const FOLLOWED: usize = 8;
 
 /// Crosses stand this many gaps of the hatching apart, and reach a third of a gap to every side.
 const CROSS_STEP: f64 = 3.0;
@@ -104,6 +115,15 @@ struct Side {
     formula: Expr,
     relation: Relation,
     earlier: Vec<(String, Expr)>,
+    /// What the objects the equation names measure now, each under the name it has in the formula.
+    values: Vec<(String, f64)>,
+}
+
+impl Side {
+    /// Whether something in the formula is not defined now.
+    fn says_nothing(&self) -> bool {
+        matches!(self.formula, Expr::Number(v) if v.is_nan())
+    }
 }
 
 /// A formula that is asked for many values.
@@ -137,7 +157,123 @@ impl Field<'_> {
         )
     }
 
-    /// The same for a row of places.
+    fn value(&mut self, p: Vec2) -> f64 {
+        self.at(p).0
+    }
+
+    /// Which way the value grows at `p`, and how fast.
+    fn slope(&mut self, p: Vec2) -> Vec2 {
+        let h = BESIDE * p.length().max(1.0);
+        let (x, y) = (Vec2::new(h, 0.0), Vec2::new(0.0, h));
+        let across = self.value(p + x) - self.value(p - x);
+        let up = self.value(p + y) - self.value(p - y);
+        Vec2::new(across, up) * (0.5 / h)
+    }
+
+    /// The point of the curve reached from `p` down the slope. A place on the curve stays as it is.
+    fn onto(&mut self, mut p: Vec2) -> Option<Vec2> {
+        for _ in 0..STEPS {
+            let value = self.value(p);
+            if value == 0.0 {
+                return Some(p);
+            }
+            let slope = self.slope(p);
+            let step = slope * (value / dot(slope, slope));
+            if !step.is_finite() {
+                return None;
+            }
+            if step.length() <= RELATIVE_TOLERANCE * p.length().max(1.0) {
+                return Some(p);
+            }
+            p = p - step;
+            if !p.is_valid() {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// From the place `p` of the curve along it to where it comes nearest to `near`.
+    fn along(&mut self, near: Vec2, mut p: Vec2) -> Vec2 {
+        let mut last: Option<(f64, f64)> = None;
+        for _ in 0..STEPS {
+            let Some(across) = unit(self.slope(p)) else {
+                break;
+            };
+            let along = Vec2::new(-across.y, across.x);
+            let gap = dot(near - p, along);
+            // The last step says how fast the gap closes; the first one takes the curve for straight.
+            let closing = last.map_or(1.0, |(before, step)| (before - gap) / step);
+            let mut step = if closing > 0.0 { gap / closing } else { gap };
+            let mut moved = None;
+            for _ in 0..HALVINGS {
+                if step.abs() <= RELATIVE_TOLERANCE * p.length().max(1.0) {
+                    break;
+                }
+                let to = self.onto(p + along * step);
+                moved = to.filter(|to| to.distance(near) < p.distance(near));
+                if moved.is_some() {
+                    break;
+                }
+                step /= 2.0;
+            }
+            let Some(to) = moved else {
+                break;
+            };
+            last = Some((gap, step));
+            p = to;
+        }
+        p
+    }
+
+    /// The point of the curve nearest to `near`.
+    ///
+    /// A point of the curve at distance `d` bounds the search, as for the graph of a function: every round looks at a
+    /// grid that far to all sides, closest together around `near`, and shrinks it to the best place found.
+    fn nearest(&mut self, near: Vec2) -> Option<Vec2> {
+        let mut best = self.onto(near).map(|p| self.along(near, p));
+        let mut reach = best.map_or(1.0, |p| p.distance(near));
+        while reach > 0.0 && reach <= MAX_ABS_COORDINATE {
+            let offset = |i: i32| reach * (f64::from(i) / f64::from(PLACES)).powi(3);
+            let xs: Vec<f64> = (-PLACES..=PLACES).map(|i| near.x + offset(i)).collect();
+            let ys: Vec<f64> = (-PLACES..=PLACES).map(|i| near.y + offset(i)).collect();
+            let rows: Vec<Vec<(f64, bool)>> = ys.iter().map(|y| self.row(&xs, *y)).collect();
+            let mut crossed = Vec::new();
+            for j in 1..ys.len() {
+                for i in 1..xs.len() {
+                    let corners = [
+                        rows[j - 1][i - 1],
+                        rows[j - 1][i],
+                        rows[j][i],
+                        rows[j][i - 1],
+                    ];
+                    let known = corners.iter().all(|c| !c.0.is_nan());
+                    if known && corners.iter().any(|c| c.1 != corners[0].1) {
+                        let middle = Vec2::new(xs[i - 1] + xs[i], ys[j - 1] + ys[j]) * 0.5;
+                        crossed.push((middle.distance(near), middle));
+                    }
+                }
+            }
+            crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let before = best;
+            for (_, middle) in crossed.into_iter().take(FOLLOWED) {
+                if let Some(p) = self.onto(middle).map(|p| self.along(near, p)) {
+                    if best.is_none_or(|b| p.distance(near) < b.distance(near)) {
+                        best = Some(p);
+                    }
+                }
+            }
+            match (before, best) {
+                // Nothing yet: further away.
+                (_, None) => reach *= 4.0,
+                (Some(_), Some(p)) if p.distance(near) > reach / 2.0 => break,
+                (_, Some(p)) => reach = p.distance(near),
+            }
+        }
+        best
+    }
+
+    /// The same as [`Field::at`] for a row of places.
     fn row(&mut self, xs: &[f64], y: f64) -> Vec<(f64, bool)> {
         match &self.program {
             Some(program) => program
@@ -330,6 +466,22 @@ fn tidy(ring: &[Vec2]) -> Vec<Vec2> {
     out
 }
 
+/// Whether `e` is of the form `a x + b y + c` whatever its sliders and values are.
+fn always_linear(e: &Expr) -> bool {
+    let constant = |e: &Expr| !e.mentions(&|e| matches!(e, Expr::X | Expr::Y));
+    constant(e)
+        || match e {
+            Expr::X | Expr::Y => true,
+            Expr::Neg(e) => always_linear(e),
+            Expr::Binary(Op::Add | Op::Sub, l, r) => always_linear(l) && always_linear(r),
+            Expr::Binary(Op::Mul, l, r) => {
+                constant(l) && always_linear(r) || constant(r) && always_linear(l)
+            }
+            Expr::Binary(Op::Div, l, r) => constant(r) && always_linear(l),
+            _ => false,
+        }
+}
+
 /// `e` as `a x + b y + c`, for the values the sliders have now; `None` when it is not of that form.
 fn linear(e: &Expr, env: &Env) -> Option<Linear> {
     if !e.mentions(&|e| matches!(e, Expr::X | Expr::Y)) {
@@ -376,23 +528,79 @@ fn refused(message: String) -> GeometryError {
 impl Construction {
     fn formula_of(&self, id: ObjectId) -> Result<&str, GeometryError> {
         match &self.get(id).ok_or(GeometryError::UnknownObject(id))?.kind {
-            ObjectKind::Implicit { expression } => Ok(expression),
+            ObjectKind::Implicit { expression, .. } => Ok(expression),
             _ => Err(GeometryError::ExpectedCurve(id)),
         }
     }
 
-    fn side(&self, id: ObjectId) -> Result<Side, GeometryError> {
+    /// Whether some of the equations `ids` name objects, whose places they need then.
+    fn places_for(&self, ids: &[ObjectId]) -> HashMap<ObjectId, Vec2> {
+        let named = |id: &ObjectId| {
+            self.get(*id)
+                .is_some_and(|o| !o.kind.dependencies().is_empty())
+        };
+        if ids.iter().any(named) {
+            self.positions()
+        } else {
+            HashMap::new()
+        }
+    }
+
+    /// The formula of an equation as it is written, with what the objects it names measure at `positions`.
+    fn written_side(
+        &self,
+        id: ObjectId,
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> Result<Side, GeometryError> {
         let (scope, earlier) = self.expr_context(Some(id));
-        let (formula, relation) = Expr::parse_relation(self.formula_of(id)?, &scope)?;
+        let expression = self.formula_of(id)?;
+        if self
+            .get(id)
+            .is_some_and(|o| !o.kind.dependencies().is_empty())
+        {
+            let named = self.valued_equation(id, &scope, positions)?;
+            return Ok(Side {
+                formula: named.formula,
+                relation: named.relation,
+                earlier,
+                values: named.values,
+            });
+        }
+        let (formula, relation) = Expr::parse_relation(expression, &scope)?;
         Ok(Side {
             formula,
             relation,
             earlier,
+            values: Vec::new(),
         })
     }
 
+    /// [`Construction::written_side`], with a formula that has no value anywhere when something in it is not defined.
+    fn side(
+        &self,
+        id: ObjectId,
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> Result<Side, GeometryError> {
+        let mut side = self.written_side(id, positions)?;
+        let missing = side.values.iter().any(|(_, value)| value.is_nan());
+        if !side.values.is_empty() && (missing || side.formula.is_lost(&self.env_of(&side))) {
+            side.formula = Expr::Number(f64::NAN);
+        }
+        Ok(side)
+    }
+
+    fn env_of<'a>(&'a self, side: &'a Side) -> Env<'a> {
+        let mut env = self.expr_env(&side.earlier);
+        let values = side
+            .values
+            .iter()
+            .map(|(name, value)| (name.as_str(), *value));
+        env.params.extend(values);
+        env
+    }
+
     fn field_of<'a>(&'a self, side: &'a Side) -> Field<'a> {
-        let env = self.expr_env(&side.earlier);
+        let env = self.env_of(side);
         Field {
             formula: &side.formula,
             relation: side.relation,
@@ -403,9 +611,35 @@ impl Construction {
     }
 
     /// The line an equation or the border of an inequality is now, if it is one.
-    pub(crate) fn linear_of(&self, id: ObjectId) -> Option<Linear> {
-        let side = self.side(id).ok()?;
-        linear(&side.formula, &self.expr_env(&side.earlier))
+    pub(crate) fn linear_of(
+        &self,
+        id: ObjectId,
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> Option<Linear> {
+        let side = self.side(id, positions).ok()?;
+        linear(&side.formula, &self.env_of(&side))
+    }
+
+    /// Whether `id` is an equation or an inequality whose curve is no line, or only now and then.
+    pub(crate) fn is_bent_equation(&self, id: ObjectId) -> bool {
+        self.formula_of(id).is_ok()
+            && self
+                .written_side(id, &HashMap::new())
+                .is_ok_and(|side| !always_linear(&side.formula))
+    }
+
+    /// The point of the curve of an equation nearest to `near`.
+    pub(crate) fn nearest_on_equation(
+        &self,
+        id: ObjectId,
+        near: Vec2,
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> Option<Vec2> {
+        let side = self.side(id, positions).ok()?;
+        if side.says_nothing() {
+            return None;
+        }
+        self.field_of(&side).nearest(near)
     }
 
     /// Whether `id` is an inequality in x and y.
@@ -441,8 +675,8 @@ impl Construction {
         cells: (usize, usize),
     ) -> Result<Vec<Vec<Vec2>>, GeometryError> {
         Self::check_frame(frame, cells)?;
-        let side = self.side(id)?;
-        if let Some(line) = linear(&side.formula, &self.expr_env(&side.earlier)) {
+        let side = self.side(id, &self.places_for(&[id]))?;
+        if let Some(line) = linear(&side.formula, &self.env_of(&side)) {
             let ends = border(line).and_then(|(origin, along)| {
                 let far = 4.0 * MAX_ABS_COORDINATE;
                 let (s, t) = clip_parameters(origin, along, -far, far, frame.0, frame.1)?;
@@ -462,9 +696,10 @@ impl Construction {
         cells: (usize, usize),
     ) -> Result<Vec<Vec<Vec2>>, GeometryError> {
         Self::check_frame(frame, cells)?;
+        let positions = self.places_for(ids);
         let sides = ids
             .iter()
-            .map(|id| match self.side(*id)? {
+            .map(|id| match self.side(*id, &positions)? {
                 side if side.relation == Relation::Equal => Err(GeometryError::ExpectedCurve(*id)),
                 side => Ok(side),
             })
@@ -472,7 +707,7 @@ impl Construction {
         let mut lines = Vec::new();
         let mut fields = Vec::new();
         for side in &sides {
-            match linear(&side.formula, &self.expr_env(&side.earlier)) {
+            match linear(&side.formula, &self.env_of(side)) {
                 Some(line) => lines.push(line),
                 None => fields.push(self.field_of(side)),
             }
@@ -518,12 +753,30 @@ impl Construction {
         Ok(texture(&rings, frame, gap))
     }
 
+    /// The equations and inequalities that say nothing now, since something they name is not defined or a value they
+    /// make of it is not finite.
+    pub fn undefined_equations(&self) -> Vec<ObjectId> {
+        let named: Vec<ObjectId> = self
+            .objects
+            .iter()
+            .filter(|o| matches!(&o.kind, ObjectKind::Implicit { refs, .. } if !refs.is_empty()))
+            .map(|o| o.id)
+            .collect();
+        let positions = self.places_for(&named);
+        let silent = |id: &ObjectId| {
+            let side = self.side(*id, &positions);
+            side.map_or(true, |side| side.says_nothing())
+        };
+        named.into_iter().filter(silent).collect()
+    }
+
     /// The inequalities that are shown: together they are one system.
     pub fn shown_inequalities(&self) -> Vec<ObjectId> {
+        let silent = self.undefined_equations();
         self.shown()
             .objects
             .iter()
-            .filter(|o| !o.hidden && self.is_inequality(o.id))
+            .filter(|o| !o.hidden && self.is_inequality(o.id) && !silent.contains(&o.id))
             .map(|o| o.id)
             .collect()
     }
@@ -538,9 +791,10 @@ impl Construction {
                 "there is no region yet: write an inequality such as x + 2y <= 4".into(),
             ));
         }
+        let positions = self.places_for(&ids);
         let mut lines = Vec::new();
         for id in ids {
-            let line = self.linear_of(id).ok_or_else(|| {
+            let line = self.linear_of(id, &positions).ok_or_else(|| {
                 refused(format!(
                     "{} has no straight border, so this region is not a polygon",
                     self.formula_of(id).unwrap_or_default()
@@ -573,10 +827,11 @@ impl Construction {
 
     /// Where the corners of the common region are, as far as its borders are straight: a picture shows them all.
     pub(crate) fn region_corners(&self) -> Vec<Vec2> {
-        let lines: Vec<_> = self
-            .shown_inequalities()
+        let ids = self.shown_inequalities();
+        let positions = self.places_for(&ids);
+        let lines: Vec<_> = ids
             .into_iter()
-            .filter_map(|id| Some((id, self.linear_of(id)?)))
+            .filter_map(|id| Some((id, self.linear_of(id, &positions)?)))
             .collect();
         corners(&lines).into_iter().map(|(.., p)| p).collect()
     }
@@ -646,6 +901,85 @@ mod tests {
     }
 
     #[test]
+    fn a_point_is_held_where_the_curve_comes_nearest() {
+        for (text, near, wanted) in [
+            ("x^2 + y^2 = 4", (3.0, 4.0), Some((1.2, 1.6))),
+            // From its middle the whole circle is as near.
+            ("x^2/9 + y^2 = 1", (0.0, 0.0), None),
+            ("x^2/9 + y^2 = 1", (7.0, 0.0), Some((3.0, 0.0))),
+            ("x y = 1", (-1.5, -1.5), Some((-1.0, -1.0))),
+            ("x^2 - y^2 = 1", (-0.2, 0.0), Some((-1.0, 0.0))),
+            // A small circle beside a large one that is further away.
+            (
+                "(x^2 + y^2 - 100)*((x - 3)^2 + y^2 - 0.01) = 0",
+                (3.5, 0.0),
+                Some((3.1, 0.0)),
+            ),
+            ("x^2 + y^2 < 9", (0.0, 5.0), Some((0.0, 3.0))),
+        ] {
+            let mut c = Construction::new();
+            let curve = c.add_formula(text).unwrap();
+            let near = Vec2::new(near.0, near.1);
+            let p = c.add_point_on(curve, near).unwrap();
+            let at = c.point_position(p).unwrap();
+            if let Some((x, y)) = wanted {
+                assert!(at.distance(Vec2::new(x, y)) < 1e-7, "{text}: {at:?}");
+            }
+            // No other place of the curve, followed on a fine grid, is nearer.
+            let frame = (near - Vec2::new(8.0, 8.0), near + Vec2::new(8.0, 8.0));
+            let runs = c.implicit_runs(curve, frame, (800, 800)).unwrap();
+            let least = runs.iter().flatten().map(|q| q.distance(near));
+            let least = least.fold(f64::INFINITY, f64::min);
+            assert!(at.distance(near) < least + 1e-9, "{text}: {at:?}");
+            // It stays there exactly when the figure is saved and opened, and when it is dragged to its own place.
+            let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+            assert_eq!(again.point_position(p), Some(at));
+            c.move_point(p, at).unwrap();
+            assert_eq!(c.point_position(p), Some(at));
+        }
+        // There is no such curve, or none within reach.
+        let mut c = Construction::new();
+        let none = c.add_formula("x^2 + y^2 = -1").unwrap();
+        assert!(c.add_point_on(none, Vec2::ZERO).is_err());
+    }
+
+    #[test]
+    fn a_point_on_an_equation_follows_its_slider_without_a_jump() {
+        let mut c = Construction::new();
+        slider(&mut c, 0.5);
+        // The conic with its focus at the origin and k for its eccentricity: ellipse, parabola, hyperbola.
+        let curve = c.add_formula("x^2 + y^2 = k^2 (x + 2)^2").unwrap();
+        let p = c.add_point_on(curve, Vec2::new(0.0, 5.0)).unwrap();
+        let mut last = c.point_position(p).unwrap();
+        for step in 50..=300 {
+            let k = f64::from(step) / 100.0;
+            slider(&mut c, k);
+            let now = c.point_position(p).unwrap();
+            assert!(now.distance(last) < 0.1, "at {k}: {last:?} to {now:?}");
+            assert!((now.length() - k * (now.x + 2.0).abs()).abs() < 1e-9);
+            last = now;
+        }
+        // Where there is no curve the point is gone, and back in its place after.
+        slider(&mut c, 0.5);
+        let before = c.point_position(p).unwrap();
+        let gone = c.add_formula("x^2 + y^2 = k - 1").unwrap();
+        assert!(c.add_point_on(gone, Vec2::new(1.0, 1.0)).is_err());
+        slider(&mut c, 2.0);
+        let q = c.add_point_on(gone, Vec2::new(1.0, 1.0)).unwrap();
+        let there = c.point_position(q);
+        slider(&mut c, 0.5);
+        assert_eq!(c.point_position(q), None);
+        assert_eq!(c.point_position(p), Some(before));
+        slider(&mut c, 2.0);
+        assert_eq!(c.point_position(q), there);
+        // It has no way of its own round the curve, and no tangent.
+        assert!(c.add_tangent_at(p).is_err());
+        let a = c.add_point(Vec2::new(5.0, 5.0)).unwrap();
+        let m = c.add_midpoint(a, p).unwrap();
+        assert!(c.add_locus(m, p).is_err());
+    }
+
+    #[test]
     fn a_system_is_split_into_its_inequalities() {
         let mut c = Construction::new();
         c.add_formula("0 ≤ x < 4, y > if(x < 1, 0, 1) && |x| + y <= 3")
@@ -654,7 +988,7 @@ mod tests {
             .objects()
             .iter()
             .map(|o| match &o.kind {
-                ObjectKind::Implicit { expression } => (
+                ObjectKind::Implicit { expression, .. } => (
                     expression.as_str(),
                     o.style.as_ref().is_some_and(|s| s.dash == Dash::Dashed),
                 ),

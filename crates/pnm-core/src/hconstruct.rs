@@ -143,7 +143,10 @@ fn hcurve(index: &Index, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> O
             ends: None,
         }),
         ObjectKind::TangentAt { point: p } => {
-            let ObjectKind::PointOn { curve, parameter } = &index.get(p)?.kind else {
+            let ObjectKind::PointOn {
+                curve, parameter, ..
+            } = &index.get(p)?.kind
+            else {
                 return None;
             };
             if let Some(conic) = hconic_of(index, *curve, positions) {
@@ -936,6 +939,7 @@ impl Construction {
                     first,
                     second,
                     index: which,
+                    ..
                 } => match (
                     shape(&index, *first, &positions),
                     shape(&index, *second, &positions),
@@ -944,9 +948,9 @@ impl Construction {
                     _ => conic_meeting(&index, *first, *second, &positions, *which)
                         .map(DiskPoint::position),
                 },
-                ObjectKind::PointOn { curve, parameter } => {
-                    on_curve(&index, *curve, &positions, *parameter)
-                }
+                ObjectKind::PointOn {
+                    curve, parameter, ..
+                } => on_curve(&index, *curve, &positions, *parameter),
                 ObjectKind::Reflect { point: p, mirror } => {
                     match (positions.get(p), hcurve(&index, *mirror, &positions)) {
                         (Some(p), Some(mirror)) => Some(mirror.geodesic.reflect(*p)),

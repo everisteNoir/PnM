@@ -77,7 +77,7 @@ export interface IntersectionObject {
   id: number;
   label?: string;
   hidden?: boolean; style?: ObjectStyle;
-  kind: { type: 'intersection'; data: { first: number; second: number; index: number } };
+  kind: { type: 'intersection'; data: { first: number; second: number; index: number; /** Of a graph that is no polynomial: the x of the place it stays closest to. */ near?: number } };
 }
 
 export interface PerpendicularBisectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'perpendicular_bisector'; data: { a: number; b: number } }; }
@@ -106,7 +106,7 @@ export interface HypercycleObject { id: number; label?: string; hidden?: boolean
 export interface LimitingParallelObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'limiting_parallel'; data: { through: number; reference: number; index: number } }; }
 export interface TangentObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent'; data: { point: number; circle: number; index: number } }; }
 
-export interface PointOnObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'point_on'; data: { curve: number; parameter: number } }; }
+export interface PointOnObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'point_on'; data: { curve: number; parameter: number; /** On the curve of an equation: the place it was put, and stays closest to. */ near?: Vec2 } }; }
 export interface ArcObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'arc'; data: { center: number; start: number; end: number } }; }
 export interface SectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'sector'; data: { center: number; start: number; end: number } }; }
 export interface SemicircleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'semicircle'; data: { a: number; b: number } }; }
@@ -116,7 +116,7 @@ export interface LineAngleObject { id: number; label?: string; hidden?: boolean;
 export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
-export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string } }; }
+export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string; /** The objects its names mean. */ refs?: [string, number][] } }; }
 export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; position: Vec2; anchor?: number } }; }
 export interface ParametricObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'parametric'; data: { x: string; y: string; parameter: string; from: number; to: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
@@ -207,7 +207,7 @@ export type Tool =
   | 'boost' | 'light_cone' | 'hole' | 'beam'
   | 'region_corners' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
-  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
+  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin';
 
 /** What an import produced and what it could not represent. */
 export interface ImportReport {
@@ -297,6 +297,7 @@ export interface PnmEngine {
   solids_json(): string;
   solid_checkpoint(): void;
   add_solid(kindJson: string): number;
+  add_dandelin(plane: number, cone: number): number;
   add_solid_point(x: number, y: number, z: number): number;
   move_solid_point(id: number, x: number, y: number, z: number): void;
   add_solid_point_on(object: number, ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): number;
@@ -319,6 +320,8 @@ export interface PnmEngine {
   /** What some inequalities have in common, as closed outlines in the same form. */
   region(ids: Uint32Array, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;
   /** The texture of it, with strokes `gap` apart: the middles of the crosses on what is left out, a NaN pair, then the strokes. */
+  /** The equations and inequalities that name something which is not defined now. */
+  undefined_equations(): Uint32Array;
   region_texture(ids: Uint32Array, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number, gap: number): Float64Array;
   /** Points on the corners of the common region of the shown inequalities, in which the place must lie. */
   add_region_corners(x: number, y: number): Uint32Array;
@@ -521,6 +524,7 @@ export interface PnmEngine {
   cross_ratios(): Float64Array;
   riemann_preview(ax: number, ay: number, bx: number, by: number, kind: string, pixelsPerUnit: number): Float64Array;
   /** Glued surfaces: the meeting of two curves nearest a place; the rectangle and its copies; places taken into it. */
+  add_graph_intersections(first: number, second: number, x: number, y: number): Uint32Array;
   add_intersection_near(first: number, second: number, x: number, y: number): number;
   glued_domain(): Float64Array;
   glued_wrap(x: number, y: number): Float64Array;

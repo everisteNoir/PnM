@@ -150,11 +150,15 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Inversion in a circle, triangle centres (centroid, circumcentre, incentre, orthocentre) as tools (2026-12-16).
 - [x] Pole and polar of a circle or conic in the Euclidean plane (2026-12-16).
 - [x] `.ggb` export of `Offset`, `Translate`, `TangentAt`, `CircleCompass` and measurements (2026-12-16).
+- [x] Equations and inequalities that use the points of the figure, and points on the curve of any equation (2026-12-24).
+- [x] The points where a graph meets another graph, a line, a ray or a segment (2026-12-24).
+- [ ] Still open: tangents and loci of points on the curve of an equation, and where a graph meets a circle or a conic.
 
 **3D**
 - [x] Tangent lines from a point to a sphere; a point on the sphere (for the tangent plane) is made with the Point tool (2026-12-16).
 - [x] Point on a line, plane, sphere or circle, picked by the viewing ray (2026-12-16).
 - [x] Arc, sector and semicircle in space (2026-12-16).
+- [x] A cone of two nappes, tilted planes, the section of a plane and a cone, and the Dandelin spheres, in Euclidean space (2026-12-24).
 - [x] Measurements as selectable objects in the Objects tab with their own style: picked by their number on the canvas, with a colour and a text size that are saved and exported (2026-12-19).
 
 **Workspace items from `PLAN.md` (§10, §20)**

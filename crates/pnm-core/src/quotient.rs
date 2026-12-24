@@ -796,7 +796,10 @@ fn heading(glue: Glue, index: &Index, id: ObjectId, positions: &Positions) -> Op
                 break (p, direction);
             }
             ObjectKind::TangentAt { point } => {
-                let ObjectKind::PointOn { curve, parameter } = &index.get(point)?.kind else {
+                let ObjectKind::PointOn {
+                    curve, parameter, ..
+                } = &index.get(point)?.kind
+                else {
                     return None;
                 };
                 let ring = shape(glue, index, *curve, positions)?;
@@ -1080,15 +1083,17 @@ impl Construction {
                     first,
                     second,
                     index: which,
+                    ..
                 } => shape(glue, &index, *first, &positions)
                     .zip(shape(glue, &index, *second, &positions))
                     .and_then(|(f, g)| meetings(glue, f, g).get(usize::from(*which)).copied())
                     .map(|m| m.at),
-                ObjectKind::PointOn { curve, parameter } => shape(glue, &index, *curve, &positions)
-                    .map(|s| match s {
-                        Shape::Straight { lo, hi, .. } => s.point(parameter.clamp(lo, hi)),
-                        Shape::Circle { .. } => s.point(*parameter),
-                    }),
+                ObjectKind::PointOn {
+                    curve, parameter, ..
+                } => shape(glue, &index, *curve, &positions).map(|s| match s {
+                    Shape::Straight { lo, hi, .. } => s.point(parameter.clamp(lo, hi)),
+                    Shape::Circle { .. } => s.point(*parameter),
+                }),
                 ObjectKind::Reflect { point, mirror } => at(point)
                     .zip(heading(glue, &index, *mirror, &positions))
                     .map(|(p, (base, direction))| {

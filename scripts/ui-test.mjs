@@ -43,10 +43,14 @@ const FIGURES = {
   'lesson.json': () => file(LESSON, { parameters: [{ name: 'k', value: 1, min: 0, max: 3 }] }),
   'ground.json': () => file([...TRIANGLE.map((o) => ({ ...o, label: { 1: 'A', 2: 'B', 3: 'C' }[o.id] })), { id: 5, kind: { type: 'measure', data: { quantity: 'distance', targets: [1, 2] } } },
     { id: 6, kind: { type: 'angle', data: { a: 2, vertex: 1, b: 3 } } }, { id: 7, style: { color: '#fff2a8' }, kind: { type: 'text', data: { content: 'pale', position: { x: 1, y: 1 } } } }], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'named.json': () => file([...TRIANGLE.slice(0, 2).map((o, i) => ({ ...o, label: 'AB'[i] })), { id: 3, label: 'M', kind: { type: 'midpoint', data: { a: 1, b: 2 } } }, { ...spot(4, 0, 1), label: 'C' }]),
+  'conic.json': () => file([...FOCUS, { id: 9, kind: { type: 'implicit', data: { expression: CONIC, refs: [['F', 1], ['M', 5], ['H', 7]] } } }, { id: 10, label: 'N', kind: { type: 'point_on', data: { curve: 9, parameter: 0, near: { x: 0, y: -1.4 } } } }]),
+  'veiled.json': () => file([spot(1, -2, -1), spot(2, 2, -1), spot(3, -2, -.97), spot(4, 2, -.97), { id: 5, hidden: true, kind: { type: 'segment', data: { start: 1, end: 2 } } }, { id: 6, kind: { type: 'segment', data: { start: 3, end: 4 } } }, spot(7, 0, 1)]),
   'octant.json': () => globe([0, 0], [1, 0], [0, 1]),
   'slid.json': () => globe([0, 0], [1, 0], [0, 1], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
   'south.json': () => globe([0, 0], [2.6, -.4], [-.3, -.7]),
   'pole.json': () => globe([0, 0], [40, 0], [0, 1]),
+  'dandelin.json': () => readFileSync(new URL('../examples/dandelin.pnm.json', import.meta.url)),
 };
 /** A triangle on the sphere with its angles, and a text that adds them up. */
 const globe = (a, b, c, more) => file([...[a, b, c].map(([x, y], i) => ({ ...spot(i + 1, x, y), label: 'ABC'[i] })), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } },
@@ -54,6 +58,12 @@ const globe = (a, b, c, more) => file([...[a, b, c].map(([x, y], i) => ({ ...spo
   { id: 8, kind: { type: 'text', data: { content: 'A + B + C = {∠BAC + ∠ABC + ∠ACB}', live: true, position: { x: -1.6, y: 1.2 } } } }], { geometry: { family: 'spherical', model: 'sphere' }, ...more });
 /** All that hangs on one slider: a graph with a point and a tangent, a multiple of a vector, a region and a text. */
 const arrow = (id, start, end) => ({ id, style: { arrow: true }, kind: { type: 'segment', data: { start, end } } });
+/** The focus F, the directrix x = -2 and a point M with its foot H, for the conic with the eccentricity MF : MH. */
+const FOCUS = [{ ...spot(1, 0, 0), label: 'F' }, { ...spot(2, -2, -1.5), hidden: true }, { ...spot(3, -2, 1.5), hidden: true }, { id: 4, kind: { type: 'line', data: { start: 2, end: 3 } } }, { ...spot(5, 1, 1.5), label: 'M' },
+  { id: 6, hidden: true, kind: { type: 'perpendicular', data: { through: 5, reference: 4 } } }, { id: 7, label: 'H', kind: { type: 'intersection', data: { first: 4, second: 6, index: 0 } } },
+  // With this corner the middle of the points is the origin.
+  { ...spot(8, 2, -1.5), hidden: true }];
+const CONIC = 'x^2 + y^2 = (MF/MH)^2*(x + 2)^2';
 const inequality = (id, expression) => ({ id, kind: { type: 'implicit', data: { expression } } });
 const LESSON = [
   { id: 1, kind: { type: 'function', data: { expression: 'k*x^2/2' } } }, { id: 2, label: 'P', kind: { type: 'point_on', data: { curve: 1, parameter: 1 } } },
@@ -243,6 +253,11 @@ const bent = async (page) => {
   await page.until(`!document.querySelector('.bend-panel.moving')`, 'the plane to finish bending');
   await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
 };
+/** Waits until nothing in the 3D view moves any more: what is new there cannot be picked before. */
+const still3d = async (page) => {
+  await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the page to come to rest');
+  await page.until(`(async () => { const c = document.querySelector('canvas.space3d'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 400)); return before === c.toDataURL(); })()`, 'the 3D view to come to rest');
+};
 /** Waits until nothing on the canvas moves any more. */
 const still = (page) => page.until(`(async () => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 700)); return before === c.toDataURL(); })()`, 'the drawing to come to rest', 20000);
 /** Where a place of the flat plane is on the screen. */
@@ -304,6 +319,11 @@ const lesson = async (page, list, parameters = []) => {
 };
 /** Where the point `id` is, `null` when it is not defined. */
 const at = (page, id) => page.evaluate(`(() => { const p = eng.point_positions(); for (let i = 0; i < p.length; i += 3) if (p[i] === ${id}) return [p[i + 1], p[i + 2]]; return null; })()`);
+/** Whether the point `id` is on the conic of `CONIC`. */
+const follows = async (page, id) => {
+  const [m, h, p] = await Promise.all([5, 7, id].map((of) => at(page, of)));
+  return !!p && Math.abs(Math.hypot(...p) - Math.hypot(...m) / Math.abs(m[0] - h[0]) * Math.abs(p[0] + 2)) < 1e-9;
+};
 /** The slope of the line `id`, as JavaScript in the page; NaN when it is not defined. */
 const SLOPE = (id) => `(() => { const s = eng.straight_geometries(); for (let i = 0; i < s.length; i += 7) if (s[i] === ${id}) return s[i + 4] / s[i + 3]; return NaN; })()`;
 /** How many pixels round each place of the page are lit by strokes, and how many are the red of a cross. */
@@ -2084,6 +2104,12 @@ const TESTS = [
     for (const [title, family, count] of open) {
       await start(page);
       await page.press('button[aria-label="Menu"]');
+      // They are folded away until they are asked for, and unfold gradually.
+      expect(await page.evaluate(`!document.querySelector('#menu-examples') && document.querySelector('.menu').textContent.includes('Examples')`), 'the examples are not folded away');
+      await page.evaluate(`(() => { window.heights = []; const see = () => { heights.push(document.querySelector('#menu-examples')?.getBoundingClientRect().height ?? 0); if (heights.length < 400) requestAnimationFrame(see); }; see(); })()`);
+      await page.press('[role="menuitem"]', 'Examples');
+      await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
+      expect(await page.evaluate(`heights.some((h) => h > 0 && h < heights.at(-1) * .9)`), 'the examples were there at once');
       // The menu is taller than the screen: the example is brought into view first.
       await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)}))?.scrollIntoView({ block: 'center' })`);
       await page.press('[role="menuitem"]', title);
@@ -2325,6 +2351,71 @@ const TESTS = [
     const used = await page.evaluate('stored.join()');
     expect(used === '', `localStorage was used: ${used}`);
     expect(await draftLeft(page) === LAST, 'the draft changed');
+  })],
+  ['drags an embedded point by its name, and leaves the names where they are', (page) => watched(page, async () => {
+    await page.load(link(page, 'named.json', '&embed=1'));
+    await opened(page);
+    const before = await page.evaluate('eng.to_json()');
+    // A name stands up and to the right of its point. That of a midpoint, which nobody can drag, is not there for the pointer.
+    const [x, y] = await framed(page, -2, -1), scale = (await framed(page, -1, -1))[0] - x, middle = await framed(page, 0, -1);
+    await page.drag([middle[0] + 15, middle[1] - 14], [middle[0] + 60, middle[1] - 60]);
+    expect(await page.evaluate('eng.to_json()') === before, 'the name of a midpoint moved something');
+    await page.press('button[aria-label="Reset"]');
+    await opened(page);
+    await page.drag([x + 15, y - 14], [x + 15 + scale, y - 14 - scale / 2]);
+    await page.until(`eng.snapshot().objects[0].kind.data.position.x > -1.5`, 'the point to move with its name');
+    const [a] = await page.evaluate('eng.snapshot().objects'), { x: px, y: py } = a.kind.data.position;
+    expect(Math.abs(px + 1) < .02 && Math.abs(py + .5) < .02, `the point is at ${px}, ${py}: it did not keep its place from the pointer`);
+    expect(!a.style?.name_offset, 'the name was moved');
+    // By finger, in a page that scrolls.
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    try {
+      const frame = 'frames[0]', top = () => page.evaluate('Math.round(scrollY)');
+      const swipe = async (x, y, by) => {
+        await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        for (let i = 1; i <= 12; i++) { await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + (by * i) / 12 }] }); await sleep(16); }
+        await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await page.load(`/around?frame=${encodeURIComponent(link(page, 'named.json', '&embed=1'))}`);
+      await opened(page, frame);
+      const c = await framed(page, 0, 1, frame);
+      await swipe(c[0] + 15, c[1] - 14, 130);
+      await page.until(`${frame}.eng.snapshot().objects[3].kind.data.position.y < .5`, 'the point to follow the finger on its name');
+      expect(await top() === 0, 'the page scrolled while a point was held by its name');
+      const m = await framed(page, 0, -1, frame);
+      await swipe(m[0] + 15, m[1] - 14, -200);
+      await page.until('scrollY > 50', 'the page to follow the finger on the name of a midpoint');
+    } finally {
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    }
+  })],
+  ['catches a dragged point only on lines that are shown', (page) => watched(page, async () => {
+    await page.load(link(page, 'veiled.json', '&embed=1'));
+    await opened(page);
+    // The hidden line runs along y = -1, right under the pointer; the one that is seen, four pixels above it.
+    await page.drag(await framed(page, 0, 1), await framed(page, .5, -1));
+    await page.until(`eng.snapshot().objects[6].kind.data.position.y < -.5`, 'the point to move');
+    expect(await place(page, 7) === '0.500,-0.970', `the point is at ${await place(page, 7)}`);
+  })],
+  ['drags an embedded point in an equation, and a point on its curve', (page) => watched(page, async () => {
+    await page.load(link(page, 'conic.json', '&embed=1'));
+    await opened(page);
+    expect(await follows(page, 10), 'the point is not on the curve at first');
+    // M goes over to a hyperbola, with the curve and the point on it at its heels.
+    const before = await at(page, 10);
+    await page.drag(await framed(page, 1, 1.5), await framed(page, -1, 1));
+    await page.until(`eng.snapshot().objects[4].kind.data.position.x < -.9`, 'M to move');
+    expect(await follows(page, 10), 'the point left the curve');
+    expect((await at(page, 10)).join() !== before.join(), 'the point stood still');
+    await opened(page);
+    const m = await at(page, 5), mirrored = await framed(page, m[0], -m[1]);
+    expect((await textured(page, [mirrored]))[0].strokes > 20, 'the curve does not pass below M');
+    // The point goes where the curve comes closest to the pointer.
+    const n = await at(page, 10);
+    await page.drag(await framed(page, ...n), await framed(page, m[0] - .2, -m[1]));
+    await page.until(`(() => { const p = eng.point_positions(); for (let i = 0; i < p.length; i += 3) if (p[i] === 10) return Math.hypot(p[i + 1] - ${m[0]}, p[i + 2] + ${m[1]}) < .25; })()`, 'the point to follow the pointer');
+    expect(await follows(page, 10), 'the dragged point left the curve');
+    expect((await at(page, 5)).join() === m.join(), 'M moved with it');
   })],
   ['resets an embedded figure, and takes no keys there', (page) => watched(page, async () => {
     await withDraft(page);
@@ -2576,6 +2667,97 @@ const TESTS = [
     await pick(page, 'Export SVG');
     await page.until(`saved.some((text) => text.includes('A + B + C = ') && text.split('°</text>').length === 5)`, 'the SVG with the text and three angles');
   })],
+  ['builds a cone, a tilted plane, their section and the spheres that touch both', (page) => inked(page, async () => {
+    // The apex, a point on the axis, a point of the plane and one that keeps the view as large as it is; then a place on the section, one of
+    // the plane beside the cone and one of the cone alone.
+    const places = [[0, 0, 0, 'S'], [0, 0, 2.4, 'O'], [0, 0, 1.2, 'I'], [3, 3, 0, 'E'], [1.2 * Math.tan(Math.PI / 6), 0, 1.2, 'R'], [1.5, 0, 1.2, 'P'], [0, -.8, -1.8, 'C']];
+    const open = async (count) => {
+      const solids = places.slice(0, count).map(([x, y, z, label], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+      await page.load('/empty');
+      await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([], { solids, next_solid_id: count + 1, parameters: [{ name: 't', value: 40, min: 0, max: 80 }] }))})`);
+      await page.load('/');
+      await page.press('button.origin');
+      await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+      if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+      await page.until(`${JSON.stringify(places.slice(0, count).map((p) => p[3]))}.every((name) => words[name])`, 'the points in space');
+      await still3d(page);
+      return page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(); return Object.fromEntries(Object.entries(words).map(([name, { x, y }]) => [name, [b.x + x - 9, b.y + y + 9]])); })()`);
+    };
+    const spots = await open(7), { O } = await open(4);
+    expect(Math.hypot(O[0] - spots.O[0], O[1] - spots.O[1]) < 1, `the view is another one without the marks: ${O} and ${spots.O}`);
+    const solids = () => page.evaluate('JSON.parse(eng.solids_json())');
+    const built = async (count, what) => { await page.until(`JSON.parse(eng.solids_json()).length === ${count}`, what); await still3d(page); return (await solids()).at(-1); };
+    const formula = (label, text) => page.evaluate(`(() => { const input = document.querySelector('input[aria-label^="${label}"]'); input.value = '${text}'; input.dispatchEvent(new Event('input', { bubbles: true })); input.blur(); })()`);
+    await pick(page, 'Cone of two nappes');
+    await page.until(`!!document.querySelector('input[aria-label^="Half-angle"]')`, 'the box for the angle');
+    await page.click(...spots.S);
+    await page.click(...spots.O);
+    const cone = await built(5, 'the cone');
+    expect(cone.kind.type === 'cone' && cone.kind.data.degrees === 30 && !cone.kind.data.by, JSON.stringify(cone));
+    await pick(page, 'Plane tilted on a cone');
+    await page.until(`!!document.querySelector('input[aria-label^="Tilt"]')`, 'the box for the tilt');
+    await formula('Tilt', 't');
+    await page.click(...spots.C);
+    await page.click(...spots.I);
+    const plane = await built(6, 'the tilted plane');
+    expect(plane.kind.type === 'tilted_plane' && plane.kind.data.by === 't' && plane.kind.data.cone === cone.id, JSON.stringify(plane));
+    await pick(page, 'Intersect (line, plane, sphere, cone)');
+    await page.click(...spots.C);
+    await page.click(...spots.P);
+    const section = await built(7, 'the section');
+    expect(section.kind.type === 'plane_cone', JSON.stringify(section));
+    // A point put on the section runs on it.
+    await page.key('Escape');
+    await page.key('p');
+    await page.click(...spots.R);
+    const point = await built(8, 'the point on the section');
+    expect(point.kind.type === 'point_on' && point.kind.data.object === section.id, JSON.stringify(point));
+    // Both spheres come together, each with its circle and its focus, and go with one undo.
+    await pick(page, 'Dandelin spheres (cone, plane)');
+    await page.click(...spots.C);
+    await page.click(...spots.P);
+    await built(14, 'the two spheres');
+    const parts = (await solids()).slice(8).map((s) => s.kind.type).sort().join();
+    expect(parts === 'cone_touch,cone_touch,dandelin,dandelin,plane_touch,plane_touch', parts);
+    await page.key('z', 'ctrl');
+    await built(8, 'the spheres to be undone');
+    // The angle of the plane is a slider now.
+    const tilt = `JSON.parse(eng.solids_json()).find((s) => s.id === ${plane.id}).kind.data`;
+    await slide(page, 't', .75);
+    await page.until(`eng.snapshot().parameters.find((p) => p.name === 't').value === 60`, 'the slider at 60');
+    expect((await page.evaluate(tilt)).by === 't', 'the plane does not follow the slider any more');
+  })],
+  ['turns the plane of an embedded cone with a slider, and runs a point on the section', (page) => inked(page, async () => {
+    await page.load(link(page, 'dandelin.json', '&embed=1&view=3d'));
+    const says = (e) => `document.querySelector('.globe-words')?.textContent.includes('= ${e}')`;
+    const names = (...list) => list.map((name) => `!!words['${name}']`).join(' && ');
+    // The two distances of M are one number, written twice.
+    const lengths = `[...new Set(Object.keys(words).filter((w) => /^\\d+(\\.\\d+)?$/.test(w)))].length === 1`;
+    await page.until(`!!window.eng && ${says('0.74')} && ${names('S', 'M', 'F₁', 'F₂', 'Q₁', 'Q₂')} && ${lengths}`, 'the cone with both spheres');
+    await still3d(page);
+    const M = await page.evaluate('words.M');
+    // The mouse over a point has the view drawn once more.
+    const over = (x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    // At the angle of a generator the section is a parabola with one sphere. M is as high as before, so it shows whether the view stands still.
+    for (const [part, e, there, gone] of [[.75, '1.00', ['F₁', 'Q₁'], ['F₂', 'Q₂']], [.9375, '1.12', ['F₁', 'F₂', 'Q₁', 'Q₂'], []], [0, '0.00', ['F₁', 'F₂', 'Q₁', 'Q₂'], []]]) {
+      await slide(page, 'θ', part);
+      await page.until(says(e), `the text with e = ${e}`);
+      await still3d(page);
+      await page.evaluate('words = {}');
+      await over(M.x - 9, M.y + 9);
+      await page.until(`${names('S', 'M', ...there)} && ${lengths}`, `the figure with e = ${e}`);
+      const now = await page.evaluate('words');
+      expect(gone.every((name) => !now[name]), `e = ${e}: ${gone} are still there`);
+      expect(Math.hypot(now.M.x - M.x, now.M.y - M.y) < 1, `e = ${e}: M went from ${M.x}, ${M.y} to ${now.M.x}, ${now.M.y}`);
+      await over(40, 300);
+    }
+    // On the circle M runs round, and both distances stay equal.
+    const held = `JSON.stringify(JSON.parse(eng.solids_json()).find((s) => s.label === 'M').kind.data.at)`;
+    const before = await page.evaluate(held);
+    await page.evaluate('words = {}');
+    await page.drag([M.x - 9, M.y + 9], [M.x - 60, M.y + 25]);
+    await page.until(`${held} !== ${JSON.stringify(before)} && words.M?.x < ${M.x - 20} && ${names('F₁', 'Q₁')}`, 'M to run on the section');
+  })],
   ['shows an embedded flat sphere as large as there is room, with all its points and texts', (page) => inked(page, async () => {
     try {
       for (const [figure, width, height, least] of [['octant.json', 760, 420, .7], ['slid.json', 760, 420, .5], ['slid.json', 1000, 600, .7], ['octant.json', 375, 300, .4], ['south.json', 760, 420, .4]]) {
@@ -2678,6 +2860,98 @@ const TESTS = [
     await page.evaluate(WRITTEN);
     await make('Dot product', u, v);
     await page.until(`[...written].some((t) => t.endsWith('= 4'))`, 'the dot product');
+  })],
+  ['puts points where graphs meet lines and each other', (page) => watched(page, async () => {
+    await lesson(page, [{ id: 1, kind: { type: 'function', data: { expression: 'x^2/2 - k' } } }, spot(2, -3, 0), spot(3, 3, 0), { id: 4, kind: { type: 'line', data: { start: 2, end: 3 } } }, { id: 5, kind: { type: 'function', data: { expression: 'sin(2*x)' } } }], [{ name: 'k', value: 2, min: -3, max: 3 }]);
+    const near = (p, x, y) => !!p && Math.hypot(p[0] - x, p[1] - y) < 1e-9, says = (text) => page.until(`document.body.innerText.includes(${JSON.stringify(text)})`, text);
+    // A parabola and a line: both points at once, the left one first, in one step to undo.
+    await page.key('x');
+    await page.click(...await onScreen(page, 1, -1.5));
+    await page.click(...await onScreen(page, 2.6, 0));
+    await says('Created 2 intersections');
+    expect(near(await at(page, 6), -2, 0) && near(await at(page, 7), 2, 0), `the points are at ${await at(page, 6)} and ${await at(page, 7)}`);
+    await page.key('z', 'ctrl');
+    await page.until('eng.snapshot().objects.length === 5', 'both points to go');
+    await page.key('y', 'ctrl');
+    await page.until('eng.snapshot().objects.length === 7', 'both points to come back');
+    // A wave meets it again and again: the one by the click is made.
+    await page.key('x');
+    await page.click(...await onScreen(page, Math.PI / 4, 1));
+    await page.click(...await onScreen(page, 1.35, 0));
+    await says('where they meet again, click near it');
+    expect(near(await at(page, 8), Math.PI / 2, 0), `the point is at ${await at(page, 8)}`);
+    await still(page);
+    // The parabola leaves the line: its points fade out, and are back where it returns.
+    const fades = `(() => { window.fading = new Set(); let left = 60; const see = () => { if (!eng.point_positions().some((v, i) => i % 3 === 0 && v === 6)) { fading.add(document.querySelector('canvas[aria-label="Geometry construction canvas"]').toDataURL().length); left--; } if (left) requestAnimationFrame(see); else window.faded = true; }; see(); })()`;
+    await page.evaluate(fades);
+    await slide(page, 'k', 0);
+    await page.until('window.faded', 'the points to go');
+    expect(await page.evaluate('fading.size') > 4, 'the points went at once');
+    expect(await at(page, 7) === null && near(await at(page, 8), Math.PI / 2, 0), 'the wrong points went');
+    await slide(page, 'k', .9);
+    await page.until(`eng.point_positions().some((v, i) => i % 3 === 0 && v === 6)`, 'the points to come back');
+    const k = await page.evaluate(`JSON.parse(eng.parameters_json())[0].value`);
+    expect(k > 1 && near(await at(page, 6), -Math.sqrt(2 * k), 0) && near(await at(page, 7), Math.sqrt(2 * k), 0), `the points are at ${await at(page, 6)} and ${await at(page, 7)} for k = ${k}`);
+  })],
+  ['writes an equation with the points of the figure, whose curve and point follow them', (page) => watched(page, async () => {
+    await lesson(page, FOCUS);
+    await pick(page, 'Function graph');
+    await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+    const write = async (text) => {
+      await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Function formula"]'); box.focus(); box.select(); })()`);
+      await page.type(text);
+    };
+    await write('x^2 + y^2 = MQ^2');
+    await page.until(`document.querySelector('.formula-error')?.textContent.includes('MQ')`, 'the word that means nothing');
+    // The last word is a value of the figure, so Enter plots it and completes nothing.
+    await write('x = MF');
+    await page.until(`document.querySelector('.suggest')?.textContent.includes('its value in the figure') && !document.querySelector('.formula-error')`, 'the distance among the suggestions');
+    await page.key('Enter');
+    await page.until(`eng.snapshot().objects.length === 9`, 'the line x = MF');
+    await page.key('Escape');
+    await page.evaluate('document.activeElement?.blur()');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.snapshot().objects.length === 8`, 'the line to go');
+    await pick(page, 'Function graph');
+    await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+    await write(CONIC);
+    await page.until(`!document.querySelector('.formula-error')`, 'the equation to be understood');
+    await page.key('Enter');
+    await page.until(`eng.snapshot().objects.at(-1).kind.type === 'implicit'`, 'the curve');
+    await page.key('Escape');
+    await page.evaluate('document.activeElement?.blur()');
+    await still(page);
+    const strokes = async (x, y) => (await textured(page, [await onScreen(page, x, y)]))[0].strokes;
+    expect(await strokes(1, -1.5) > 20, 'the curve does not pass below M');
+    await page.key('p');
+    await page.click(...await onScreen(page, 1, -1.5));
+    await page.until(`eng.snapshot().objects.at(-1).kind.type === 'point_on'`, 'the point on the curve');
+    expect(await follows(page, 10), 'the point is not on the curve');
+    await page.key('v');
+    await page.drag(await onScreen(page, 1, 1.5), await onScreen(page, -1, 1));
+    await page.until(`eng.snapshot().objects[4].kind.data.position.x < 0`, 'M to move');
+    expect(await follows(page, 10), 'the point left the curve');
+    await still(page);
+    expect(await strokes(-1, -1) > 20 && await strokes(1, -1.5) < 5, 'the curve did not follow M');
+    // On the directrix MH is 0. The curve and its point fade out over some frames, and both come back where they were.
+    const kept = await at(page, 10);
+    await page.evaluate(`(() => { window.fading = []; const seen = () => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); if (eng.undefined_equations().length) fading.push(c.toDataURL().length); if (fading.length < 40) requestAnimationFrame(seen); }; seen(); })()`);
+    await page.drag(await onScreen(page, -1, 1), await onScreen(page, -2, 1));
+    await page.until(`eng.undefined_equations().length === 1`, 'MH to be 0');
+    expect(await at(page, 10) === null, 'the point is still there');
+    await page.until(`fading.length === 40`, 'the fade');
+    expect(await page.evaluate(`new Set(fading).size`) > 4, 'the curve went at once');
+    await still(page);
+    expect(await strokes(-1, -1) < 5, 'the curve is still there');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.undefined_equations().length === 0`, 'the curve to come back');
+    expect((await at(page, 10)).join() === kept.join(), `the point came back at ${await at(page, 10)}`);
+    // Without M there is no such equation.
+    await page.click(...await onScreen(page, -1, 1));
+    await page.key('Delete');
+    await page.until(`eng.snapshot().objects.every((o) => !['implicit', 'point_on'].includes(o.kind.type))`, 'the equation to go with M');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.snapshot().objects.length === 10`, 'the figure to come back');
   })],
   ['shades what inequalities have in common, and puts points on its corners', (page) => watched(page, async () => {
     await lesson(page, []);

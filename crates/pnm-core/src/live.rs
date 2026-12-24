@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::{PI, TAU};
 
 use crate::export_marks::{angles, number};
-use crate::expr::{is_reserved, Expr, Op};
+use crate::expr::{is_reserved, Expr, Op, Scope};
 use crate::measure::Quantity;
-use crate::{drawn, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind};
+use crate::{drawn, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 
 /// What a text says now.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,15 +26,25 @@ const MOST_DECIMALS: usize = 10;
 const PIXELS_PER_UNIT: f64 = 50.0;
 
 /// A stretch of the content of a text, in characters, that names an object.
-type Reference = (usize, usize, ObjectId);
+pub(crate) type Reference = (usize, usize, ObjectId);
 
 /// Something a formula asks the figure for.
-enum Ask {
+#[derive(Clone, PartialEq)]
+pub(crate) enum Ask {
     Measured(ObjectId),
     /// An angle; one between three points is the smaller of the two they make.
     Angle(ObjectId, bool),
     X(ObjectId),
     Y(ObjectId),
+}
+
+impl Ask {
+    /// What is asked about.
+    pub(crate) fn of(&self) -> ObjectId {
+        match self {
+            Self::Measured(id) | Self::Angle(id, _) | Self::X(id) | Self::Y(id) => *id,
+        }
+    }
 }
 
 enum Piece {
@@ -69,9 +79,30 @@ fn word_at(chars: &[char], from: usize) -> usize {
     }
 }
 
-struct Reader<'a> {
+/// The objects that go by each name.
+pub(crate) fn written_names(figure: &Construction) -> HashMap<String, Vec<ObjectId>> {
+    let mut names: HashMap<String, Vec<ObjectId>> = HashMap::new();
+    for object in &figure.objects {
+        if let Some(name) = object.written_name() {
+            names.entry(name).or_default().push(object.id);
+        }
+    }
+    names
+}
+
+/// The name of an object, if it can stand in a formula: `my point` cannot.
+pub(crate) fn word_for(object: &GeometryObject) -> Option<String> {
+    object.written_name().filter(|name| {
+        let name: Vec<char> = name.chars().collect();
+        !name.is_empty() && word_at(&name, 0) == name.len()
+    })
+}
+
+pub(crate) struct Reader<'a> {
     figure: &'a Construction,
     names: HashMap<String, Vec<ObjectId>>,
+    /// In an equation, the functions it may call. The words of the formula language, `y` with them, come first there.
+    equation: Option<Vec<String>>,
     /// The figure with everything that is asked for added to it.
     asked: Construction,
     asks: Vec<Ask>,
@@ -80,19 +111,55 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn new(figure: &'a Construction) -> Self {
-        let mut names: HashMap<String, Vec<ObjectId>> = HashMap::new();
-        for object in &figure.objects {
-            if let Some(name) = object.written_name() {
-                names.entry(name).or_default().push(object.id);
-            }
-        }
         Self {
             figure,
-            names,
+            names: written_names(figure),
+            equation: None,
             asked: figure.clone(),
             asks: Vec::new(),
             references: Vec::new(),
         }
+    }
+
+    /// A reader of equations, in which objects go by `names`.
+    pub(crate) fn for_equation(
+        figure: &'a Construction,
+        names: HashMap<String, Vec<ObjectId>>,
+        scope: &Scope,
+    ) -> Self {
+        Self {
+            names,
+            equation: Some(scope.functions.clone()),
+            ..Self::new(figure)
+        }
+    }
+
+    /// The figure with everything that was asked for, the questions, and where objects were named.
+    pub(crate) fn finish(self) -> (Construction, Vec<Ask>, Vec<Reference>) {
+        (self.asked, self.asks, self.references)
+    }
+
+    /// Whether `word` calls a function in an equation, or `x` or `y` is multiplied by a bracket. `distance(x, y)` is a
+    /// function of the language and `distance(A, B)` a measurement; `x(a + 1)` is a product and `x(A)` a coordinate.
+    fn calls(&self, word: &str, arguments: &[(String, usize)]) -> bool {
+        let names = |(name, _): &(String, usize)| {
+            let chars: Vec<char> = name.chars().collect();
+            !chars.is_empty() && word_at(&chars, 0) == chars.len() && !self.known(name)
+        };
+        self.equation.as_ref().is_some_and(|functions| {
+            functions.iter().any(|f| f == word)
+                || (matches!(word, "x" | "y") || is_reserved(word)) && !arguments.iter().all(names)
+        })
+    }
+
+    /// Whether `word` means something in an equation without the figure.
+    fn known(&self, word: &str) -> bool {
+        self.equation.as_ref().is_some_and(|functions| {
+            matches!(word, "x" | "y" | "if" | "If")
+                || is_reserved(word)
+                || functions.iter().any(|f| f == word)
+                || self.figure.parameters.iter().any(|p| p.name == word)
+        })
     }
 
     fn kind(&self, id: ObjectId) -> &'a ObjectKind {
@@ -182,7 +249,7 @@ impl<'a> Reader<'a> {
     /// Keeps a question and gives the name its answer will have in the formula.
     fn ask(&mut self, ask: Ask) -> String {
         self.asks.push(ask);
-        format!(" {} ", answer(self.asks.len() - 1))
+        format!(" {} ", answer_name(self.asks.len() - 1))
     }
 
     fn measure(&mut self, quantity: Quantity, targets: Vec<ObjectId>) -> Result<String, String> {
@@ -293,7 +360,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The formula `chars`, which starts at `at` in the text, in the words of the formula language.
-    fn translate(&mut self, chars: &[char], at: usize) -> Result<String, String> {
+    pub(crate) fn translate(&mut self, chars: &[char], at: usize) -> Result<String, String> {
         let mut out = String::new();
         let mut i = 0;
         while i < chars.len() {
@@ -335,11 +402,18 @@ impl<'a> Reader<'a> {
                     arguments.push((name.trim().to_string(), at + end + 1 + from + lead));
                     from += part.len() + 1;
                 }
-                if let Some(answer) = self.call(&word, &arguments) {
-                    out += &answer?;
-                    i = close + 1;
-                    continue;
+                if !self.calls(&word, &arguments) {
+                    if let Some(answer) = self.call(&word, &arguments) {
+                        out += &answer?;
+                        i = close + 1;
+                        continue;
+                    }
                 }
+            }
+            if self.known(&word) {
+                out += &word;
+                i = end;
+                continue;
             }
             out += &match self.exact(&word)? {
                 Some(id) => {
@@ -395,7 +469,9 @@ impl<'a> Reader<'a> {
         let known = self.asks.len();
         let source = self.translate(chars, at)?;
         let (mut scope, _) = self.figure.expr_context(None);
-        scope.params.extend((known..self.asks.len()).map(answer));
+        scope
+            .params
+            .extend((known..self.asks.len()).map(answer_name));
         let formula = Expr::parse_in(source.trim(), &scope).map_err(|e| e.message)?;
         Ok(Reading::Value(formula, decimals))
     }
@@ -433,8 +509,54 @@ impl<'a> Reader<'a> {
 }
 
 /// The name the answer to a question has in a formula.
-fn answer(k: usize) -> String {
+pub(crate) fn answer_name(k: usize) -> String {
     format!("_live{k}")
+}
+
+/// What the figure `asked` answers to each question, NaN where it has no answer, and whether that is an angle, which
+/// is written in degrees.
+pub(crate) fn answers(
+    asked: &Construction,
+    asks: &[Ask],
+    positions: &HashMap<ObjectId, Vec2>,
+) -> Vec<(f64, bool)> {
+    let measured: HashMap<ObjectId, f64> = if asks.iter().any(|a| matches!(a, Ask::Measured(_))) {
+        asked
+            .view_measurements(asked.view_map(), PIXELS_PER_UNIT)
+            .into_iter()
+            .filter_map(|m| Some((m.id, m.value?)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    // Spacetime measures an angle as a rapidity, which is a plain number.
+    let plain = asked.is_minkowski() || asked.ck_spacetime();
+    let turned: HashMap<ObjectId, f64> = if asks.iter().any(|a| matches!(a, Ask::Angle(..))) {
+        angles(asked)
+            .into_iter()
+            .map(|(id, .., size)| (id, size))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    asks.iter()
+        .map(|ask| {
+            let value = match ask {
+                Ask::Measured(id) => measured.get(id).copied(),
+                Ask::X(id) => positions.get(id).map(|p| p.x),
+                Ask::Y(id) => positions.get(id).map(|p| p.y),
+                Ask::Angle(id, smaller) => turned.get(id).map(|a| {
+                    if *smaller && !plain {
+                        a.min(TAU - a)
+                    } else {
+                        *a
+                    }
+                }),
+            };
+            let angle = matches!(ask, Ask::Angle(..)) && !plain;
+            (value.unwrap_or(f64::NAN), angle)
+        })
+        .collect()
 }
 
 /// Whether `e` is an angle, when the names in `angles` are.
@@ -524,44 +646,15 @@ impl Construction {
             .collect();
         let Reader { asked, asks, .. } = reader;
         let positions = self.positions();
-        let measured: HashMap<ObjectId, f64> = asked
-            .view_measurements(asked.view_map(), PIXELS_PER_UNIT)
-            .into_iter()
-            .filter_map(|m| Some((m.id, m.value?)))
-            .collect();
-        // Spacetime measures an angle as a rapidity, which is a plain number.
-        let plain = asked.is_minkowski() || asked.ck_spacetime();
-        let turned: HashMap<ObjectId, f64> = if asks.iter().any(|a| matches!(a, Ask::Angle(..))) {
-            angles(&asked)
-                .into_iter()
-                .map(|(id, .., size)| (id, size))
-                .collect()
-        } else {
-            HashMap::new()
-        };
         let (_, earlier) = self.expr_context(None);
         let mut env = self.expr_env(&earlier);
-        let names: Vec<String> = (0..asks.len()).map(answer).collect();
+        let names: Vec<String> = (0..asks.len()).map(answer_name).collect();
         let mut in_degrees = BTreeSet::new();
-        for (name, ask) in names.iter().zip(&asks) {
-            let value = match ask {
-                Ask::Measured(id) => measured.get(id).copied(),
-                Ask::X(id) => positions.get(id).map(|p| p.x),
-                Ask::Y(id) => positions.get(id).map(|p| p.y),
-                Ask::Angle(id, smaller) => {
-                    if !plain {
-                        in_degrees.insert(name.clone());
-                    }
-                    turned.get(id).map(|a| {
-                        if *smaller && !plain {
-                            a.min(TAU - a)
-                        } else {
-                            *a
-                        }
-                    })
-                }
-            };
-            env.params.insert(name, value.unwrap_or(f64::NAN));
+        for (name, (value, angle)) in names.iter().zip(answers(&asked, &asks, &positions)) {
+            if angle {
+                in_degrees.insert(name.clone());
+            }
+            env.params.insert(name, value);
         }
         let say = |reading: Result<Reading, String>| -> Result<String, String> {
             let gone = || "it is not defined now".to_string();
@@ -609,9 +702,20 @@ impl Construction {
             .collect()
     }
 
-    /// Whether some text writes a value of the object `id`.
+    /// Whether some text writes a value of the object `id`, or some equation names it.
     pub(crate) fn is_written(&self, id: ObjectId) -> bool {
-        !self.references_to(id).is_empty()
+        !self.equations_with(id).is_empty() || !self.references_to(id).is_empty()
+    }
+
+    /// The equations that name the object `id`.
+    fn equations_with(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.objects
+            .iter()
+            .filter(|o| {
+                matches!(o.kind, ObjectKind::Implicit { .. }) && o.kind.dependencies().contains(&id)
+            })
+            .map(|o| o.id)
+            .collect()
     }
 
     /// Where the texts name the object `id`: each text with the stretches of its content, in order.
@@ -637,11 +741,22 @@ impl Construction {
             .collect()
     }
 
-    /// Names an object, and changes its name in the texts that write a value of it.
+    /// Names an object, and changes its name in the texts that write a value of it and in the equations that use it.
     pub fn set_label(&mut self, id: ObjectId, label: Option<String>) -> Result<(), GeometryError> {
         if let Some(text) = &label {
             crate::check_label(text)?;
         }
+        let name = label.clone().unwrap_or_default();
+        self.keeping_equations(&name, |c| {
+            c.rename(id, label)?;
+            for equation in c.equations_with(id) {
+                c.rename_in_equation(equation);
+            }
+            Ok(())
+        })
+    }
+
+    fn rename(&mut self, id: ObjectId, label: Option<String>) -> Result<(), GeometryError> {
         let places = self.references_to(id);
         let object = self
             .objects
@@ -650,10 +765,10 @@ impl Construction {
             .ok_or(GeometryError::UnknownObject(id))?;
         object.label = label;
         // A name such as `my point` cannot stand in a formula; the texts keep the old one then.
-        let name: Vec<char> = object.written_name().unwrap_or_default().chars().collect();
-        if name.is_empty() || word_at(&name, 0) != name.len() {
+        let Some(name) = word_for(object) else {
             return Ok(());
-        }
+        };
+        let name: Vec<char> = name.chars().collect();
         for (text, at) in places {
             let object = self.objects.iter_mut().find(|o| o.id == text);
             if let Some(ObjectKind::Text { content, .. }) = object.map(|o| &mut o.kind) {
@@ -923,6 +1038,20 @@ mod tests {
             said(system, Some(("m", 5.0))),
             "F = 3x + 4y\nF(A) = 15, F(B) = 15, F(C) = 10"
         );
+        // An ellipse, a parabola and a hyperbola, by where M is. N stays on it, and F where the equation has it.
+        let conic = include_str!("../../../examples/conic.pnm.json");
+        assert_eq!(said(conic, None), "e = MF/MH = 0.60\nNF/NK = 0.60");
+        let mut c = Construction::from_json(conic).unwrap();
+        for (x, y, e) in [
+            (1.5, 6f64.sqrt() + 0.1, "0.85"),
+            (0.0, 2.0, "1.00"),
+            (-1.0, 1.0, "1.41"),
+        ] {
+            c.move_point(ObjectId(5), Vec2::new(x, y)).unwrap();
+            let shown = c.live_texts().into_values().next().unwrap().shown;
+            assert_eq!(shown, format!("e = MF/MH = {e}\nNF/NK = {e}"));
+        }
+        assert!(c.move_point(ObjectId(1), Vec2::new(1.0, 0.0)).is_err());
     }
 
     #[test]

@@ -107,10 +107,12 @@ address.searchParams.set('bg', dark ? '101820' : 'ffffff');
 A page that changes its look while it is open sets `frame.src` again with the other colour. The figure is loaded anew then, and
 what the reader had dragged goes back to where it was.
 
-Two figures to try, both from the `examples` folder of the repository:
+Four figures to try, all from the `examples` folder of the repository:
 
 - [a tangent and a secant](https://everistenoir.github.io/PnM/?embed=1&src=https%3A%2F%2Fraw.githubusercontent.com%2FeveristeNoir%2FPnM%2Fmain%2Fexamples%2Ftangent.pnm.json)
 - [a system of inequalities](https://everistenoir.github.io/PnM/?embed=1&src=https%3A%2F%2Fraw.githubusercontent.com%2FeveristeNoir%2FPnM%2Fmain%2Fexamples%2Finequalities.pnm.json)
+- [a conic, by its focus and its directrix](https://everistenoir.github.io/PnM/?embed=1&src=https%3A%2F%2Fraw.githubusercontent.com%2FeveristeNoir%2FPnM%2Fmain%2Fexamples%2Fconic.pnm.json)
+- [a cone, a plane and the Dandelin spheres](https://everistenoir.github.io/PnM/?embed=1&view=3d&src=https%3A%2F%2Fraw.githubusercontent.com%2FeveristeNoir%2FPnM%2Fmain%2Fexamples%2Fdandelin.pnm.json)
 
 ## Parameters
 
@@ -118,7 +120,7 @@ Two figures to try, both from the `examples` folder of the repository:
 | --- | --- | --- |
 | `src` | an address | The figure to open |
 | `embed` | `1` | Show only the figure |
-| `view` | `3d` | Open in the 3D view, also when the figure has objects in the plane. A geometry without a 3D view stays in 2D |
+| `view` | `3d` | Open in the 3D view, also when the figure has texts or other objects of the plane. A geometry without a 3D view stays in 2D |
 | `grid` | `0`, `1` | Hide or show the grid |
 | `axes` | `0`, `1` | Hide or show the axes |
 | `theme` | `space`, `manim` | The look |
@@ -135,8 +137,8 @@ yellow on white, and a colour that can be read already stays as it is.
 
 ## What moves in an embedded figure
 
-The reader can drag the free points and move the sliders, and everything built on them follows. These four tools are made for
-lessons, and work in a frame as they do in the app.
+The reader can drag the free points and move the sliders, and everything built on them follows. A point can be taken by its name as
+well. These tools are made for lessons, and work in a frame as they do in the app.
 
 **Values in a text.** Take the **Text** tool, click where the words begin and write them in Properties. What stands between braces is worked out
 from the figure and changes as it is dragged:
@@ -162,6 +164,21 @@ points of the graph; as one is dragged to the other, it turns into the tangent.
 projection of one onto another, and the dot product. The number may be a formula of sliders, such as `k` or `2k`. The results hang on the
 vectors they were made from.
 
+**Equations with points.** An equation or an inequality can use the same values as a text: `x^2 + y^2 = (MF/MH)^2*(x + 2)^2` is the conic
+through M with its focus at the origin and the directrix `x = -2`, and it goes from an ellipse to a hyperbola as M is dragged. Click the curve
+with the **Point** tool for a point that runs on it. The numbers in such an equation know nothing of the points: here F has to stay at the
+origin, so it is on a locked layer.
+
+**Where graphs meet.** With **Intersect**, click a graph, and then a line or another graph. Of polynomials all the points are made at once;
+of a function such as `sin(x)` the one nearest to the click is, so click near the one that is wanted.
+
+**A cone and the plane that cuts it.** In the 3D view, **Cone** takes the apex, a point on the axis and the angle between the axis and a
+generator, and **Tilted plane** the cone, a point and the tilt, which is 0° across the axis. Give the angles as formulas of sliders, such as `α` and
+`θ`, and the reader can turn the plane. **Intersect** gives the section, on which a point can run, and **Dandelin spheres** the spheres inside the
+cone that touch the plane at the foci. The section is a circle at θ = 0°, a parabola at θ = 90° − α, an ellipse in between and a hyperbola
+beyond. Texts can say what follows from the sliders, such as the eccentricity `{sind(θ)/cosd(α):2}`; lengths in space are written by the
+tool **Distance**.
+
 ## In a frame
 
 Besides dragging points and moving sliders, the reader can zoom, and press **Reset** to go back to the figure as it was opened. The
@@ -171,7 +188,7 @@ toolbar, the menus, the panels, the keyboard shortcuts and dropping files are of
   On a touch screen a finger moved up or down scrolls the page, unless it started on a point; two fingers zoom and move
   the figure.
 - **The sphere.** Seen flat, it is as large as the frame allows with all points and texts in view. In the 3D view the texts of the figure
-  stand still in the top left corner.
+  stand still in the top left corner, and so do those of a figure with a cone.
 - **Nothing is kept.** An embedded figure reads and writes no draft and no settings on the device.
 - **Not shown.** What a `.ggb` file has that could not be imported is listed only in the whole app, and a presentation
   timeline is not played.

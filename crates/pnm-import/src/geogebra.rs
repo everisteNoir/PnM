@@ -696,6 +696,62 @@ impl<'x> Run<'x> {
         }
     }
 
+    fn is_function(&self, id: ObjectId) -> bool {
+        self.construction
+            .get(id)
+            .is_some_and(|o| matches!(o.kind, ObjectKind::Function { .. }))
+    }
+
+    /// Makes the points where a graph meets a line or another graph, each where the file has it.
+    fn meetings_of_graph(
+        &mut self,
+        [first, second]: [ObjectId; 2],
+        outputs: &[String],
+        elements: &HashMap<&str, Node>,
+    ) -> Result<(), String> {
+        for (slot, label) in outputs.iter().enumerate() {
+            let place = self.stored_position(outputs, elements, slot);
+            let made = place.map(|near| {
+                self.construction
+                    .add_graph_intersections(first, second, near)
+                    .map_err(|e| e.to_string())
+            });
+            let made = made.unwrap_or(Err("it has no place in the file".into()));
+            let there = |c: &Construction, id: ObjectId| {
+                place
+                    .zip(c.point_position(id))
+                    .is_some_and(|(e, a)| e.distance(a) <= POSITION_TOLERANCE * e.length().max(1.0))
+            };
+            // Polynomials come with all their meetings; the others have an output of their own, or are not wanted.
+            let ids = made.as_ref().map_or(&[][..], Vec::as_slice);
+            let chosen = ids
+                .iter()
+                .copied()
+                .find(|id| there(&self.construction, *id));
+            for id in ids.iter().filter(|id| Some(**id) != chosen) {
+                let _ = self.construction.remove_object(*id);
+            }
+            let why = match (chosen, made) {
+                (Some(id), _) => {
+                    self.accept(label, id, elements.get(label.as_str()).copied());
+                    continue;
+                }
+                (None, Err(why)) => why,
+                (None, Ok(_)) => {
+                    "the intersection does not exist with the imported geometry".into()
+                }
+            };
+            if slot == 0 {
+                return Err(why);
+            }
+            self.total += 1;
+            self.failed
+                .insert(label.clone(), "intersection does not exist".into());
+            self.note(Severity::Unsupported, Some(label), &why);
+        }
+        Ok(())
+    }
+
     fn stored_position(
         &self,
         outputs: &[String],
@@ -1090,6 +1146,9 @@ impl<'x> Run<'x> {
             }
             "Intersect" | "Intersection" | "IntersectPath" if inputs.len() >= 2 => {
                 let ids = [self.id_of(&inputs[0])?, self.id_of(&inputs[1])?];
+                if ids.iter().any(|id| self.is_function(*id)) {
+                    return self.meetings_of_graph(ids, outputs, elements);
+                }
                 // A circle can meet a line twice; GeoGebra then lists both points as outputs.
                 let numbered = inputs
                     .get(2)

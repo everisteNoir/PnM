@@ -246,6 +246,23 @@ impl PnmEngine {
         })
     }
 
+    /// The points where the graph of a function meets another graph or something straight: of two polynomials all of
+    /// them, otherwise the one nearest to `(x, y)`. One undo step.
+    pub fn add_graph_intersections(
+        &mut self,
+        first: u32,
+        second: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Vec<u32>, JsValue> {
+        self.history
+            .record_many(&mut self.construction, |c| {
+                c.add_graph_intersections(oid(first), oid(second), Vec2::new(x, y))
+            })
+            .map(|made| made.into_iter().map(|id| id.0).collect())
+            .map_err(js_error)
+    }
+
     /// On a glued surface: the meeting of two curves nearest to `(x, y)`.
     pub fn add_intersection_near(
         &mut self,
@@ -1531,6 +1548,12 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// The equations and inequalities that name something which is not defined now: they have no curve.
+    pub fn undefined_equations(&self) -> Vec<u32> {
+        let ids = self.construction.undefined_equations();
+        ids.into_iter().map(|id| id.0).collect()
+    }
+
     /// What the inequalities `ids` have in common inside the box, as closed outlines in the form of `implicit_runs`.
     #[allow(clippy::too_many_arguments)]
     pub fn region(
@@ -1626,7 +1649,7 @@ impl PnmEngine {
 
     /// `{"ok":true}` or `{"ok":false,"message":..,"position":..,"suggestion":..}` for a formula.
     pub fn check_expression(&self, source: &str) -> Result<String, JsValue> {
-        match self.construction.check_expression(source) {
+        match self.construction.check_formula(source) {
             Ok(()) => Ok("{\"ok\":true}".into()),
             Err(error) => {
                 let mut value = serde_json::to_value(&error).map_err(js_error)?;
@@ -1965,6 +1988,12 @@ impl PnmEngine {
     pub fn add_solid(&mut self, kind_json: &str) -> Result<u32, JsValue> {
         let kind: pnm_core::solid::SolidKind = serde_json::from_str(kind_json).map_err(js_error)?;
         self.solid_edit(|c| c.add_solid(kind))
+    }
+
+    /// The spheres that touch a plane and a cone, with the circles and the points at which they do, as one undo step.
+    /// Returns the first sphere.
+    pub fn add_dandelin(&mut self, plane: u32, cone: u32) -> Result<u32, JsValue> {
+        self.solid_edit(|c| Ok(c.add_dandelin(plane, cone)?[0]))
     }
 
     pub fn add_solid_point(&mut self, x: f64, y: f64, z: f64) -> Result<u32, JsValue> {

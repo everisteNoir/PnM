@@ -504,7 +504,7 @@ impl Construction {
             }
             return self
                 .bent(0.0, false)
-                .map_or_else(|_| out, |flat| flat.switch_blockers(target));
+                .map_or(out, |flat| flat.switch_blockers(target));
         }
         let mut out = Blockers::default();
         if target == self.geometry.family {
@@ -1108,19 +1108,21 @@ impl Construction {
             };
             match self.objects[at].kind.clone() {
                 ObjectKind::PointOn { curve, .. } => {
-                    if let Ok(parameter) = self.project_on(curve, target) {
-                        self.objects[at].kind = ObjectKind::PointOn { curve, parameter };
+                    if let Ok(held) = self.held_on(curve, target) {
+                        self.objects[at].kind = held;
                     }
                 }
                 ObjectKind::Intersection {
                     first,
                     second,
                     index,
+                    near: None,
                 } => {
                     let choose = |index| ObjectKind::Intersection {
                         first,
                         second,
                         index,
+                        near: None,
                     };
                     let nearest = [index, 1 - index.min(1)]
                         .into_iter()

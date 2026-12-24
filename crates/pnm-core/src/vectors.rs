@@ -240,6 +240,7 @@ impl Construction {
                 first: line,
                 second: drop,
                 index: 0,
+                near: None,
             })?;
             self.push_part(from, *foot, helping(Dash::Dashed))?;
         }

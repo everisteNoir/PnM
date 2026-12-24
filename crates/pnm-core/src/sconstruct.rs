@@ -1071,6 +1071,7 @@ impl Construction {
                     first,
                     second,
                     index: which,
+                    ..
                 } => match (
                     reach(&index, *first, &positions),
                     reach(&index, *second, &positions),
@@ -1078,9 +1079,9 @@ impl Construction {
                     (Some(a), Some(b)) => meeting(a, b, *which),
                     _ => conic_meeting(&index, *first, *second, &positions, *which),
                 },
-                ObjectKind::PointOn { curve, parameter } => {
-                    on_curve(&index, *curve, &positions, *parameter)
-                }
+                ObjectKind::PointOn {
+                    curve, parameter, ..
+                } => on_curve(&index, *curve, &positions, *parameter),
                 ObjectKind::Reflect { point, mirror } => {
                     match (at(point), scurve(&index, *mirror, &positions)) {
                         (Some(p), Some(m)) => Some(p.sub(m.n.scale(2.0 * p.dot(m.n)))),
