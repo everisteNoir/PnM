@@ -12,10 +12,10 @@ All notable changes to PnM are documented here.
   up to 8, and **Light fan** sends rays past them. With points, lines, circles, polygons, angles and measures, a grid of
   light, a bright photon ring and, in the Space theme, stars that are seen beside where they stand. Two examples are in the
   menu; see `docs/RIEMANNIAN.md`.
-- **Riemann: three curved surfaces**, beside the black holes: a **wormhole** (two planes joined by a neck), a **saddle** and
-  a **ring** (the torus of space, curved like a ball outside and like a saddle inside). Each grows out of the flat plane
-  with the figure on it, has a slider for its size, and can be coloured by its curvature. In 3D the surface is glass, with
-  the figure, its measures, angles and texts on it; points are placed and dragged there. **Twist** turns the wormhole into
+- **Riemann: a wormhole and a round torus**, beside the black holes: two planes joined by a neck, and the torus of space,
+  curved like a ball outside and like a saddle inside. The figure stays on the plane as it turns into them; each has a
+  slider for its size, and can be coloured by its curvature. In 3D the surface is glass, with the figure, its measures,
+  angles and texts on it; points are placed and dragged there. **Twist** turns the wormhole into
   a helicoid without changing any length on it. Two examples are in the menu.
 - **Symmetry: a kaleidoscope for the sphere, the plane and the hyperbolic plane.** The switch beside the curvature slider
   puts the figure between mirrors and repeats it without end. Two sliders choose the pattern (polygons of p sides, q at
@@ -42,6 +42,11 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **The torus, the Möbius strip and the Klein bottle are chosen under Riemann**, in one row with the black holes and the
+  wormhole, in 2D and in 3D. The **Shape** list is gone. There is one torus, with a switch between **Flat** and **Round**
+  that leaves every point in its place in the rectangle, and one page in the guide for all of these spaces.
+- **Hilbert geometry no longer offers the disk**, in which it is the hyperbolic plane. A drawing made in the disk still opens
+  in it, Funk's distance included.
 - The cells of the Geometry table have their picture and name in the middle, and the whole table shows without scrolling in
   a window 700 px high. The normed planes and Hilbert geometry are in a list of their own, under **More**.
 - Choosing another domain, another unit circle, or Funk's distance instead of Hilbert's changes the shape smoothly from the
@@ -61,6 +66,14 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- On the Möbius strip and the Klein bottle, the header of the panel at the bottom no longer runs out of it on both sides,
+  and the rectangle and the words under it stand between the tools and the panel instead of behind them.
+- The names of the geometries at the top of the guide no longer run out of their buttons, nor the tip of its own button out
+  of the window.
+- A Hilbert domain stands between the tools and the panel at the bottom instead of partly behind them, in windows of any
+  height.
+- Entering the Galilean and the hexagonal plane for the first time no longer stops the picture for a moment, and a norm or a
+  domain on its way to another shape is drawn once a frame instead of three times.
 - Zooming in on a Hilbert domain made it smaller at first.
 - Circles in a polygonal Hilbert domain have their exact corners, which were slightly cut off.
 - Circles, conics and arcs on those surfaces are smooth, and have no gap where the flat chart is infinitely far away.

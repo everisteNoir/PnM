@@ -526,7 +526,7 @@ impl SurfaceConfig {
 
 impl Construction {
     /// The same construction on a surface of the Riemannian plane, or on the plane of the black holes, every point where
-    /// it was in the chart. Refused when something has no meaning or no place there; with `remove`, that is deleted
+    /// it was in the chart, or in the rectangle when both are glued. Refused when something has no meaning or no place there; with `remove`, that is deleted
     /// instead, with what is built on it.
     pub(crate) fn on_surface(
         &self,
@@ -542,28 +542,17 @@ impl Construction {
             }
         };
         if surface.is_some() {
-            // Holes are another metric. A centre goes with its hole unless something else is built on it.
-            let centers: Vec<ObjectId> = out
-                .objects
-                .iter()
-                .filter_map(|o| match o.kind {
-                    ObjectKind::Hole { center, .. } => Some(center),
-                    _ => None,
-                })
-                .collect();
-            out.objects
-                .retain(|o| !matches!(o.kind, ObjectKind::Hole { .. }));
-            for center in centers {
-                let used = |o: &GeometryObject| o.kind.dependencies().contains(&center);
-                if out.get(center).is_some() && !out.objects.iter().any(used) {
-                    out.remove_object(center)?;
-                }
-            }
+            out.leave_holes()?;
         }
         if let Some(glue) = surface.and_then(|s| s.glue()) {
             let mut outside = Vec::new();
+            let (carried, glued) = (self.carried_to(Some(glue)), self.sheet().is_some());
             for object in &mut out.objects {
                 match &mut object.kind {
+                    ObjectKind::Point { position } | ObjectKind::Text { position, .. } if glued => {
+                        let at = carried(*position);
+                        *position = glue.wrap(at).map_or(at, |(p, _)| p);
+                    }
                     ObjectKind::Point { position }
                         if glue.wrap(*position).map(|(p, _)| p) != Some(*position) =>
                     {
@@ -590,6 +579,28 @@ impl Construction {
         out.geometry.surface = surface;
         out.validate()?;
         Ok(Ok(out))
+    }
+
+    /// Leaves the black holes behind, which are another metric. A centre goes with its hole unless something else is built
+    /// on it.
+    pub(crate) fn leave_holes(&mut self) -> Result<(), GeometryError> {
+        let centers: Vec<ObjectId> = self
+            .objects
+            .iter()
+            .filter_map(|o| match o.kind {
+                ObjectKind::Hole { center, .. } => Some(center),
+                _ => None,
+            })
+            .collect();
+        self.objects
+            .retain(|o| !matches!(o.kind, ObjectKind::Hole { .. }));
+        for center in centers {
+            let used = |o: &GeometryObject| o.kind.dependencies().contains(&center);
+            if self.get(center).is_some() && !self.objects.iter().any(used) {
+                self.remove_object(center)?;
+            }
+        }
+        Ok(())
     }
 
     /// Gives the surface another size. On a ring the points keep their place round the tube.
@@ -1131,6 +1142,51 @@ mod tests {
         assert_eq!(Construction::from_json(&file).unwrap(), c);
         file = file.replace("\"ring\"", "\"pretzel\"");
         assert!(Construction::from_json(&file).is_err());
+    }
+
+    #[test]
+    fn the_flat_and_the_round_torus_keep_every_place_in_the_rectangle() {
+        for from in [
+            GeometryFamily::Torus,
+            GeometryFamily::Mobius,
+            GeometryFamily::KleinBottle,
+        ] {
+            let mut c = Construction::new_glued(from).unwrap();
+            // The last one is on the edge of the strip, which the torus glues to the other one.
+            let ids = [(-2.0, 0.5), (3.0, -3.5), (1.0, 4.0)].map(|(x, y)| point(&mut c, x, y));
+            c.add_segment(ids[0], ids[1]).unwrap();
+            let flat = c.clone();
+            let mut history = History::default();
+            for size in [0.2, 0.8] {
+                let ring = Some(surface(SurfaceKind::Ring, size));
+                let report = history.enter_surface(&mut c, ring, false).unwrap();
+                assert!(report.blockers.is_empty(), "{from:?} {size}");
+                let high = c.glued_domain()[1];
+                for id in &ids[..2] {
+                    let (was, now) = (flat.positions()[id], c.positions()[id]);
+                    assert_eq!(now.x, was.x);
+                    assert!((now.y / high - was.y / 8.0).abs() < 1e-12);
+                }
+                // The other way, a rectangle twice as high has room for every point too.
+                let back = history
+                    .switch_plane(&mut c, GeometryFamily::Torus, false)
+                    .unwrap();
+                assert!(back.blockers.is_empty(), "{from:?} {size}");
+                for id in &ids[..2] {
+                    assert!((c.positions()[id] - flat.positions()[id]).length() < 1e-12);
+                }
+                assert!(c.geometry.surface.is_none());
+                assert!(history.undo(&mut c) && history.undo(&mut c));
+                assert_eq!(c, flat);
+            }
+            // Coming from the black holes, a hole takes its centre along, as on the way to the other surfaces.
+            history.enter_surface(&mut c, None, false).unwrap();
+            let before = c.objects.len();
+            history.place_hole(&mut c, None, Vec2::ZERO).unwrap();
+            assert_eq!(c.objects.len(), before + 2);
+            history.switch_plane(&mut c, from, false).unwrap();
+            assert_eq!(c.objects.len(), before);
+        }
     }
 
     #[test]

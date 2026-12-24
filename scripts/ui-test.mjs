@@ -303,6 +303,16 @@ const openMore = async (page) => {
   await page.press('.ck-more');
   await page.until(`(async () => { const list = document.querySelector('#ck-more'), at = () => list?.getBoundingClientRect().height ?? 0, was = at(); await new Promise((done) => setTimeout(done, 120)); return was > 40 && at() === was; })()`, 'the list under More');
 };
+const isFamily = (family) => `JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === '${family}'`;
+/** Chooses one of the spaces under Riemann, which is entered by its black holes. */
+const space = async (page, name) => {
+  if (!(await page.evaluate(`!!document.querySelector('.domain-row[aria-label="Space"]')`))) {
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Riemann');
+    await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole');
+  }
+  await page.press('.domain-row[aria-label="Space"] button', name);
+};
 const press = (page, type, x, y) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
 
 const A = [420, 430];
@@ -1278,37 +1288,58 @@ const TESTS = [
   }],
   ['carries a point over the side of a torus and back with undo', async (page) => {
     await start(page);
-    await page.press('button[aria-label="Shape"]');
-    await page.press('.plane-menu button', 'Torus');
+    await space(page, 'Torus');
     await bent(page);
     // The rectangle is 12 by 8 about the middle of the window.
     await page.key('s');
-    await page.click(400, 400);
-    await page.click(880, 400);
+    await page.click(400, 360);
+    await page.click(880, 440);
     await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment on the torus');
     let draft = await page.draft();
     expect(draft.geometry.family === 'torus', 'the document is not a torus');
-    const x = (d, id) => d.objects.find((o) => o.id === id).kind.data.position.x;
-    const before = x(draft, 2);
+    const x = (d) => d.objects[1].kind.data.position.x;
+    const before = x(draft);
     await page.key('v');
     // Past the right side of the rectangle, where the point comes in on the left.
-    await page.drag([880, 400], [1060, 400]);
-    await page.untilDraft((list) => x({ objects: list }, 2) < 0, 'the point to come in on the other side');
+    await page.drag([880, 440], [1060, 440]);
+    await page.untilDraft((list) => x({ objects: list }) < 0, 'the point to come in on the other side');
     await page.key('z', 'ctrl');
-    await page.untilDraft((list) => Math.abs(x({ objects: list }, 2) - before) < 1e-9, 'the drag to be undone');
+    await page.untilDraft((list) => Math.abs(x({ objects: list }) - before) < 1e-9, 'the drag to be undone');
   }],
   ['turns the torus into a Möbius strip and back, keeping what is built', async (page) => {
-    const family = async () => (await page.draft()).geometry.family;
     const built = async () => JSON.stringify((await page.draft()).objects);
     const before = await built();
-    await page.press('button[aria-label="Shape"]');
-    await page.press('.plane-menu button', 'Möbius strip');
-    await sleep(900);
-    expect((await family()) === 'mobius', 'the document did not become a Möbius strip');
-    expect((await built()) === before, 'switching the surface changed the construction');
-    await page.key('z', 'ctrl');
-    await sleep(900);
-    expect((await family()) === 'torus', 'undo did not bring the torus back');
+    const fits = `(() => { const box = document.querySelector('.bend-panel').getBoundingClientRect(); return [...document.querySelectorAll('.bend-head > *, .domain-row > *')].map((n) => n.getBoundingClientRect()).every((r) => r.left >= box.left + 8 && r.right <= box.right - 8); })()`;
+    for (const [name, family] of [['Möbius strip', 'mobius'], ['Klein bottle', 'klein_bottle']]) {
+      await space(page, name);
+      await page.until(isFamily(family), name);
+      expect((await built()) === before, `the ${name} changed the construction`);
+      await page.until(fits, `everything in the panel of the ${name} inside it`, 3000);
+      await page.key('z', 'ctrl');
+      await page.until(isFamily('torus'), 'undo to bring the torus back');
+    }
+  }],
+  ['measures the torus flat or round, each point staying in its place', async (page) => {
+    const heights = async () => (await page.objects()).filter((o) => o.kind.type === 'point').map((o) => o.kind.data.position.y);
+    const flat = await heights();
+    // Off the middle line, so that another height of the rectangle would show.
+    expect(flat.every((y) => Math.abs(y) > .1), `the points are at the heights ${flat}`);
+    const ring = (size) => `(() => { const s = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.surface; return s?.kind === 'ring' && Math.abs(s.size - ${size}) < 1e-9; })()`;
+    await page.press('button[aria-label="Round torus"]');
+    await page.until(ring(.55), 'the round torus');
+    const high = 12 * .55 / Math.sqrt(1 - .55 ** 2);
+    expect((await heights()).every((y, i) => Math.abs(y / high - flat[i] / 8) < 1e-9), 'a point left its place in the rectangle');
+    await page.press('.bend-marks button', 'fat');
+    await page.until(ring(.8), 'the fat torus');
+    // In space there is the same choice.
+    await page.press('button.mode-toggle');
+    await page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D')`, 'the 3D view');
+    await page.press('button[aria-label="Round torus"]');
+    await page.until(isFamily('torus'), 'the flat torus');
+    expect((await heights()).every((y, i) => Math.abs(y - flat[i]) < 1e-9), 'the way back moved a point');
+    // The Klein bottle has no picture there.
+    await space(page, 'Klein bottle');
+    await page.until(`document.querySelector('button.mode-toggle') === null`, 'the flat view of the Klein bottle');
   }],
   ['keeps the length of a segment while p goes from taxicab to Euclid', async (page) => {
     await start(page);
@@ -1377,12 +1408,12 @@ const TESTS = [
     await openMore(page);
     await page.press('#ck-more button', 'Hilbert');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'hilbert' || !!document.querySelector('.domain-row')`, 'the Hilbert geometry');
-    await page.press('.domain-row button', 'Disk');
+    await page.press('.domain-row button', 'Square');
     await page.key('c');
     await page.click(640, 400);
     await page.click(690, 400);
     await page.untilDraft((list) => kinds(list) === 'point,point,circle', 'a circle inside the domain');
-    expect((await page.draft()).geometry.domain.kind === 'disk', 'the domain is not the disk');
+    expect((await page.draft()).geometry.domain.kind === 'square', 'the domain is not the square');
     await page.press('.domain-row .bend-switch');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.domain?.funk === true`, "Funk's distance");
     expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Funk')`), 'the geometry button does not say Funk');
@@ -1393,22 +1424,24 @@ const TESTS = [
     await openMore(page);
     await page.press('#ck-more button', 'Hilbert');
     const domain = (kind) => page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.domain?.kind === '${kind}'`, `the domain ${kind}`);
-    await page.press('.domain-row button', 'Disk');
-    await domain('disk');
-    // The places of the lines on a row left of the middle: rings and net, nearer one another towards the edge.
-    const lines = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), s = c.width / c.clientWidth; const d = c.getContext('2d').getImageData(Math.round(324 * s), Math.round(409 * s), Math.round(312 * s), 1).data; const v = [...Array(d.length / 4).keys()].map((i) => d[4 * i] + d[4 * i + 1] + d[4 * i + 2] + d[4 * i + 3]); return v.flatMap((x, i) => (i > 2 && i < v.length - 3 && x > v[i - 1] && x >= v[i + 1] && x > 6 + Math.min(v[i - 3], v[i - 2], v[i + 2], v[i + 3]) ? [i / s] : [])); })()`;
-    await page.until(`(() => { const at = ${lines}; return at.filter((x) => x < 104).length > at.filter((x) => x > 208).length + 3; })()`, 'lines that crowd towards the edge');
+    await page.press('.domain-row button', 'Hexagon');
+    await domain('hexagon');
+    // It stands between the tools and the panel: both ends of it on the column just beside the middle.
+    await page.until(`(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), s = c.width / c.clientWidth; const d = c.getContext('2d').getImageData(Math.round(643 * s), 0, 1, c.height).data; const v = [...Array(c.height).keys()].filter((i) => d[4 * i + 3] > 60 && d[4 * i] + d[4 * i + 1] + d[4 * i + 2] > 150).map((i) => i / s); return v[0] > document.querySelector('.dock').getBoundingClientRect().bottom + 20 && v.at(-1) < document.getElementById('bend-panel').getBoundingClientRect().top - 20 && v.at(-1) - v[0] > 500; })()`, 'the whole hexagon between the tools and the panel');
+    // The places of the lines on a row from just inside the edge, at 400, to the middle: rings and net, nearer one another towards the edge.
+    const lines = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), s = c.width / c.clientWidth; const d = c.getContext('2d').getImageData(Math.round(405 * s), Math.round(409 * s), Math.round(231 * s), 1).data; const v = [...Array(d.length / 4).keys()].map((i) => d[4 * i] + d[4 * i + 1] + d[4 * i + 2] + d[4 * i + 3]); return v.flatMap((x, i) => (i > 2 && i < v.length - 3 && x > v[i - 1] && x >= v[i + 1] && x > 6 + Math.min(v[i - 3], v[i - 2], v[i + 2], v[i + 3]) ? [i / s] : [])); })()`;
+    await page.until(`(() => { const at = ${lines}; return at.filter((x) => x < 77).length > at.filter((x) => x > 154).length + 3; })()`, 'lines that crowd towards the edge');
     await page.press('button[aria-label="Toggle grid"]');
     await page.until(`${lines}.length === 0`, 'the domain without lines');
     await page.press('button[aria-label="Toggle grid"]');
     // Another shape chosen on the way waits for the first; each is a step of its own.
     await page.press('.domain-row button', 'Square');
-    await page.press('.domain-row button', 'Hexagon');
-    await domain('hexagon');
+    await page.press('.domain-row button', 'Triangle');
+    await domain('triangle');
     await page.key('z', 'ctrl');
     await domain('square');
     await page.key('z', 'ctrl');
-    await domain('disk');
+    await domain('hexagon');
     // A point set on the way finds the shape it is going to be.
     await page.press('.domain-row button', 'Square');
     await page.key('p');
@@ -1418,7 +1451,7 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => !list.length, 'no point');
     await page.key('z', 'ctrl');
-    await domain('disk');
+    await domain('hexagon');
     // The edge can be looked at from nearby.
     const zoom = `parseFloat([...document.querySelectorAll('span')].find((b) => /^\\d+%$/.test(b.textContent.trim())).textContent)`;
     const before = await page.evaluate(zoom);
@@ -1476,7 +1509,7 @@ const TESTS = [
     expect(!(await page.draft()).objects.some((o) => ['hole', 'beam'].includes(o.kind.type)), 'a hole or its light is left on the flat plane');
     expect((await page.draft()).objects.some((o) => o.kind.type === 'segment'), 'the segment is gone');
   }],
-  ['curves the plane into a wormhole, a saddle and a ring, each in one undo step', async (page) => {
+  ['curves the plane into a wormhole and a torus, each in one undo step', async (page) => {
     await start(page);
     await page.key('s');
     await page.click(440, 330);
@@ -1492,23 +1525,39 @@ const TESTS = [
     await page.press('.domain-row button', 'Wormhole');
     await surface('wormhole', 1.5);
     expect(kinds(await page.objects()) === 'point,point,segment,point', `on the wormhole there are ${kinds(await page.objects())}`);
-    await page.press('.domain-row button', 'Saddle');
-    await surface('saddle', .25);
-    await page.press('.bend-marks button', 'deep');
-    await surface('saddle', .5);
-    // The rectangle of the ring has no room for the point far out.
-    await page.press('.domain-row button', 'Ring');
+    await page.press('.bend-marks button', 'wide');
+    await surface('wormhole', 3);
+    // The rectangle of the torus has no room for the point far out.
+    await space(page, 'Torus');
     await page.until(`document.querySelector('.bend-blocked')`, 'the far point to be named');
     await page.press('.bend-blocked button', 'Delete and switch');
-    await surface('ring', .6);
+    await page.until(isFamily('torus'), 'the flat torus');
     expect(kinds(await page.objects()) === 'point,point,segment', 'the far point is still there');
-    for (const [kind, size] of [['saddle', .5], ['saddle', .25], ['wormhole', 1.5]]) {
+    await page.press('button[aria-label="Round torus"]');
+    await surface('ring', .55);
+    await page.key('z', 'ctrl');
+    await page.until(isFamily('torus'), 'the flat torus again');
+    for (const size of [3, 1.5]) {
       await page.key('z', 'ctrl');
-      await surface(kind, size);
+      await surface('wormhole', size);
     }
     expect(kinds(await page.objects()) === 'point,point,segment,point', 'undo did not bring the far point back');
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole again');
+  }],
+  ['opens drawings on the saddle and in the disk, which are no longer offered to others', async (page) => {
+    const chips = `[...document.querySelectorAll('.domain-row[aria-label="Space"] button')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
+    await openDraft(page, { family: 'riemannian', model: 'conformal_plane', surface: { kind: 'saddle', size: .25 } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 2 } } } }]);
+    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
+    expect(kinds(await page.objects()) === 'point', 'the point on the saddle is gone');
+    await space(page, 'Wormhole');
+    await page.until(`${chips} === 'Black holes,Wormhole*,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
+    const domains = chips.replace('"Space"', '"Domain"').replace('button', 'button[role="radio"]');
+    await openDraft(page, { family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'disk', funk: true } }, [{ id: 1, kind: { type: 'point', data: { position: { x: .2, y: .3 } } } }]);
+    await page.until(`${domains} === 'Triangle,Square,Hexagon,Disk*,Selected polygon'`, 'the disk with its place in the row');
+    expect(kinds(await page.objects()) === 'point', 'the point in the disk is gone');
+    await page.press('.domain-row button', 'Square');
+    await page.until(`${domains} === 'Triangle,Square*,Hexagon,Selected polygon'`, 'the row without the disk');
   }],
   ['twists a wormhole open in 3D, and builds and drags on it', async (page) => {
     await start(page);
@@ -1824,7 +1873,7 @@ const TESTS = [
     await page.untilDraft((l) => l.length === 2, 'an event placed on a sheet');
   }],
   ['opens the examples of other geometries', async (page) => {
-    const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Light at a wormhole', 'riemannian', 7], ['Two triangles on a ring', 'riemannian', 14], ['A chain that always closes', 'inversive', 8], ['Circles all the way down', 'inversive', 8], ['Circles of a normed plane', 'normed', 8]];
+    const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Light at a wormhole', 'riemannian', 7], ['Two triangles on a torus', 'riemannian', 14], ['A chain that always closes', 'inversive', 8], ['Circles all the way down', 'inversive', 8], ['Circles of a normed plane', 'normed', 8]];
     for (const [title, family, count] of open) {
       await start(page);
       await page.press('button[aria-label="Menu"]');
@@ -1843,18 +1892,18 @@ const TESTS = [
     await page.click(640, 400);
     await page.click(1200, 400);
     await page.untilDraft((list) => kinds(list) === 'point,point', 'two points');
-    await page.press('button[aria-label="Shape"]');
-    await page.press('.plane-menu button', 'Torus');
+    await space(page, 'Torus');
     await page.until(`document.querySelector('.bend-blocked')`, 'the far point to be named');
     await sleep(600);
-    expect(((await page.draft()).geometry ?? null) === null, 'the plane changed with a point outside the rectangle');
+    const among = await page.draft();
+    expect(among.geometry.family === 'riemannian' && kinds(among.objects).startsWith('point,point'), 'the plane changed with a point outside the rectangle');
     await page.press('.bend-blocked button', 'Delete and switch');
     await bent(page);
-    await sleep(500);
-    expect((await page.draft()).geometry.family === 'torus' && (await page.objects()).length === 1, 'the far point was not deleted');
+    await page.until(isFamily('torus'), 'the torus');
+    expect((await page.objects()).length === 1, 'the far point was not deleted');
     await page.key('z', 'ctrl');
-    await sleep(900);
-    expect((await page.objects()).length === 2 && ((await page.draft()).geometry ?? null) === null, 'undo did not bring the plane and the point back');
+    await page.until(isFamily('riemannian'), 'undo to bring the plane back');
+    expect(JSON.stringify((await page.draft()).objects) === JSON.stringify(among.objects), 'undo did not bring the point back');
   }],
   ['drags the end of a segment of given length about its start, keeping the length', async (page) => {
     await start(page);

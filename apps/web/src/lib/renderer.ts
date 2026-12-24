@@ -771,13 +771,22 @@ export function drawConstruction(
       context.strokeStyle = `rgba(255,209,128,${.34 * Math.min(1, axesP * 1.6)})`;
       context.stroke();
       context.setLineDash([]);
-      context.font = uiFont(13, 'italic');
+      // The system's italic face is used nowhere else, and loading it would stop the picture for a sixth of a second.
+      // The upright one is there already: it is slanted here.
+      context.font = isManim() ? uiFont(13, 'italic') : uiFont(13);
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       context.fillStyle = `rgba(${inkRgb()},${.55 * Math.min(1, axesP * 1.6)})`;
-      context.fillText('x', width - 18, Math.max(14, Math.min(height - 14, cy - 12)));
+      const name = (letter: string, x: number, y: number) => {
+        context.save();
+        context.translate(x, y);
+        if (!isManim()) context.transform(1, 0, -.2, 1, 0, 0);
+        context.fillText(letter, 0, 0);
+        context.restore();
+      };
+      name('x', width - 18, Math.max(14, Math.min(height - 14, cy - 12)));
       // At the foot of the axis: the top belongs to the dock and the status line.
-      context.fillText('t', Math.max(14, Math.min(width - 14, cx + 12)), height - 20);
+      name('t', Math.max(14, Math.min(width - 14, cx + 12)), height - 20);
     }
   }
 
@@ -1030,7 +1039,8 @@ function drawTint(context: CanvasRenderingContext2D, { values, columns, rows, st
     tintPicture.manim = isManim();
     canvas.width = columns;
     canvas.height = rows;
-    const ink = canvas.getContext('2d')!, image = ink.createImageData(columns, rows);
+    // Kept in main memory: on the graphics card every new picture would first be read back from there.
+    const ink = canvas.getContext('2d', { willReadFrequently: true })!, image = ink.createImageData(columns, rows);
     const tones = [curvatureInk(-1), curvatureInk(1)];
     for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
       const k = values[row * columns + column], at = 4 * ((rows - 1 - row) * columns + column);
@@ -1489,7 +1499,7 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
     // off the line on its lower side.
     let nx = -Math.sin(along), ny = Math.cos(along);
     if (ny < -1e-6 || (Math.abs(ny) <= 1e-6 && nx < 0)) { nx = -nx; ny = -ny; }
-    context.font = uiFont(22, '300');
+    context.font = uiFont(22);
     context.textBaseline = 'middle';
     context.strokeText('∞', at.x + nx * 14, at.y + ny * 14);
     context.fillStyle = `rgba(${inkRgb()},${on ? 1 : .9})`;

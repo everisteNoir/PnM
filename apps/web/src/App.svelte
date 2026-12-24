@@ -20,7 +20,7 @@
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { DOMAINS, NEW_MASS, type SurfaceKind, surfaceNamed, gaugeName, isChart, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { DOMAINS, NEW_MASS, type SurfaceKind, surfaceNamed, SPACES, spaceOf, gaugeName, isChart, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
@@ -234,11 +234,12 @@
   $: documentT = timeOf(family, snapshot.geometry?.signature?.k2);
   $: curvatureText = curvatureLabel(geometry, documentK);
   /** The name on the geometry button: the cell of a Cayley–Klein plane rather than the family's name. */
-  $: geometryName = chart ? nowName : geometry.name;
+  $: space = spaceOf(family, surfaceKind);
+  $: geometryName = chart ? nowName : SPACES.find((s) => s.id === space)?.name ?? geometry.name;
 
   /** Whether the panel at the bottom is on screen. */
-  /** The sliders of a curved surface change it in space too; the other planes are bent in the flat view. */
-  $: bendHere = mode === '2d' || !!surfaceKind || inversive;
+  /** The surfaces of Riemann's entry are chosen and changed in space too; the other planes are bent in the flat view. */
+  $: bendHere = mode === '2d' || !!surfaceKind || !!traits.glued || inversive;
   $: bendShown = (bendable || proj || hilbert) && !landing && bendHere && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
@@ -1020,7 +1021,7 @@
   /** What stopped the last change short, and what was asked for: a curvature, or another flat plane. */
   let blocked: Blocked | null = null;
   /** Which of the two lists of flat planes is open. */
-  let planeOpen: 'geometry' | 'shape' | null = null;
+  let planeOpen: 'geometry' | null = null;
   /** The camera of the flat plane, and the one it was moved to so that a bent one could be seen whole. */
   let flatView: { was: CanvasView; framed: CanvasView } | null = null;
   let afterimage: HTMLCanvasElement | null = null;
@@ -1116,6 +1117,7 @@
     if (!engine || !bendable) return;
     settleBend();
     settleModel();
+    settleGrowing();
     planeOpen = null;
     const before = family, objects = snapshot.objects, shown = positions;
     anchorId = null;
@@ -1125,6 +1127,7 @@
     try {
       const { blockers } = engine.switch_plane(target, remove);
       refresh();
+      leaveSpaceless();
       clearBlocked();
       animatePresence(objects, shown);
       if (!reportBlockers(blockers, { k: 0, elliptic, plane: target }) && family !== before) status = traits.welcome;
@@ -1173,7 +1176,7 @@
   function sizeSurface(size: number): void {
     const framed = mode === '2d' && !!traits.glued && (viewTarget ?? view).zoom <= frameOf(model).zoom * 1.02;
     engine!.set_surface_size(size);
-    if (framed) glideTo(frameOf(model));
+    if (framed) glideToFrame();
   }
   /** How far the wormhole of the 3D view is twisted open. */
   let twist = 0;
@@ -1392,6 +1395,7 @@
     if (of === 'cayley_klein') return cellOf(k, t).name;
     if (of === 'normed') return gaugeName(kept?.gauge);
     if (of === 'hilbert') return `${kept?.domain?.funk ? 'Funk' : 'Hilbert'} · ${(DOMAINS.find((d) => d.kind === kept?.domain?.kind)?.name ?? 'Triangle').replace('Selected polygon', 'polygon').toLowerCase()}`;
+    if (spaceOf(of)) return 'Riemann';
     if (of === 'elliptic') return 'Elliptic';
     if (of === 'spherical') return 'Spherical';
     if (bends(of) || of === 'minkowski') return currentCell(of, k, t)!.name;
@@ -1502,13 +1506,16 @@
   /** The view that shows the whole of a model, or the middle of one that has no end. */
   function frameOf(name: string): CanvasView {
     const rect = canvas.getBoundingClientRect();
-    if (surfaceKind === 'ring') {
-      const [wide, high] = engine!.glued_domain();
-      // It stands between the tools and the panel with its slider.
-      const top = 90, bottom = (document.getElementById('bend-panel')?.offsetTop ?? rect.height - 125) - 34;
-      return { x: 0, y: (top + bottom - rect.height) / 2, zoom: Math.min(.88 * rect.width / wide, (bottom - top) / high) / WORLD_SCALE };
-    }
     const frame = modelFrame(name);
+    if (traits.glued || family === 'hilbert') {
+      // The three domains lie in the unit circle.
+      const [wide, high] = traits.glued ? engine!.glued_domain() : [2, 2];
+      // It stands between the tools and the panel, with room for a line of words above and under it.
+      const tools = document.querySelector<HTMLElement>('.dock'), ring = surfaceKind === 'ring';
+      const top = (tools ? tools.offsetTop + tools.offsetHeight : 72) + 34, bottom = (document.getElementById('bend-panel')?.offsetTop ?? rect.height - 125) - 34;
+      const scale = Math.min(ring ? .88 * rect.width / wide : frame.share * Math.min(rect.width, rect.height), (bottom - top) / high);
+      return { x: 0, y: ring ? (top + bottom - rect.height) / 2 : Math.min(0, bottom - (rect.height + high * scale) / 2), zoom: scale / WORLD_SCALE };
+    }
     // A bent plane is drawn as large as the unit and the curvature make it.
     const larger = engine?.curvature_rim() ?? 1;
     const zoom = (frame.share * Math.min(rect.width, rect.height)) / (WORLD_SCALE * larger);
@@ -1517,7 +1524,7 @@
 
   /** Brings the model into view whenever the document's geometry changes. */
   function followGeometry(): void {
-    // A ring is a rectangle, like the flat torus, and not a plane.
+    // The round torus is a rectangle, like the flat one, and not a plane.
     const now = surfaceKind === 'ring' ? 'ring' : family;
     if (now === lastFamily) return;
     const previous = lastFamily;
@@ -1527,8 +1534,19 @@
     // Another metric is the same plane: the figure stays where it is.
     const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed' || of === 'riemannian' || of === 'inversive';
     if (snapshot.objects.length && open(previous) && open(now)) return;
-    glideTo(curved && !open(now) ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
+    if (curved && !open(now)) glideToFrame(); else resetView();
   }
+
+  /** The frame the camera was last sent to. */
+  let frameShown: CanvasView | null = null;
+  function glideToFrame(): void { glideTo(frameShown = frameOf(model)); }
+  /** A glued surface or a domain stands between the tools and the panel. Until the camera is moved, it goes along as they
+   * take more room or less. */
+  function followPanel(): void {
+    const at = viewTarget ?? view;
+    if (engine && canvas && mode === '2d' && (traits.glued || hilbert) && frameShown && at.x === frameShown.x && at.y === frameShown.y && at.zoom === frameShown.zoom) glideToFrame();
+  }
+  $: if (bendHeight) followPanel();
 
   // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
   let turning: { frame: number } | null = null;
@@ -3219,7 +3237,7 @@
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
-    if (curved && family !== 'cayley_klein' && !normed && !inversive && (!riemann || traits.glued)) { glideTo(frameOf(model)); status = traits.framed(model); return; }
+    if (curved && family !== 'cayley_klein' && !normed && !inversive && (!riemann || traits.glued)) { glideToFrame(); status = traits.framed(model); return; }
     const points = [...positions].filter(([id, p]) => !isAtInfinity(p) && !rim.has(id)).map(([, p]) => p);
     if (inversive) {
       // The circles of a chain or a packing go far beyond its points. One that hardly bends any more is left out.
@@ -3326,7 +3344,7 @@
     canRedo = redoOrder.length > 0;
   }
 
-  /** After a step of history in the 3D view: the Klein bottle it may have come back to has none. */
+  /** After the plane has changed in the 3D view: the Klein bottle it may be now has none. */
   function leaveSpaceless(): void {
     if (mode !== '3d') return;
     if (traits.space === false) setMode('2d');
@@ -3921,7 +3939,7 @@
   </main>
 
   <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
-    {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+    {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
     {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
   <div class="hud hud-left">
@@ -3986,7 +4004,7 @@
     <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
     <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
     <button class:active={bendOpen && bendHere} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={bendHere && bendOpen} aria-controls="bend-panel" disabled={!bendHere} data-tip={!bendHere ? 'Back to 2D to change the geometry' : `${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometry.icon}</svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html (space === 'torus' ? geometryOf('torus') : geometry).icon}</svg>
       {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}><MathText text={geometryName} /></span>{/key}
     </button>
     {#if hyper && mode === '3d'}
@@ -4210,7 +4228,7 @@
     </aside>
   {/if}
 
-  <nav class="dock glass" aria-label="Construction tools">
+  <nav class="dock glass" aria-label="Construction tools" ontransitionend={(event) => { if (event.target === event.currentTarget && event.propertyName === 'top') followPanel(); }}>
     {#each groups as group (group.id)}
       {@const current = toolMeta(shownTool(group, groupTool))}
       <div class="tool-group" class:open={openGroup === group.id} class:multi={group.tools.length > 1} transition:unfold={{ gap: 4 }}>

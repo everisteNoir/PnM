@@ -197,8 +197,8 @@ export const EXAMPLES: readonly Example[] = [
   },
   {
     id: 'ring',
-    title: 'Two triangles on a ring',
-    blurb: 'On the outside of the ring the angles add up to more than 180°, on the inside to less. Press 3D to see why.',
+    title: 'Two triangles on a torus',
+    blurb: 'On the outside of a round torus the angles add up to more than 180°, on the inside to less. Press 3D to see why.',
     kind: '2D',
     build: (engine) => {
       engine.new_document('riemannian');
@@ -210,7 +210,7 @@ export const EXAMPLES: readonly Example[] = [
       const [outer, wide] = triangle(-3, 0, 1.2);
       const [inner, narrow] = triangle(3, 3.1, 1.2);
       steps(engine, [
-        { action: 'draw', targets: [outer], duration_ms: 1600, caption: 'On the outside the ring is curved like a ball' },
+        { action: 'draw', targets: [outer], duration_ms: 1600, caption: 'On the outside the torus is curved like a ball' },
         { action: 'indicate', targets: wide, duration_ms: 1300, caption: 'The angles add up to 257°' },
         { action: 'draw', targets: [inner], duration_ms: 1600, caption: 'On the inside it is curved like a saddle' },
         { action: 'indicate', targets: narrow, duration_ms: 1300, caption: 'Here they stay under 180°' },

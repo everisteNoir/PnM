@@ -9,7 +9,7 @@
   import { slide } from 'svelte/transition';
   import { eased, glide, grow, unfold } from './lib/motion';
   import MathText from './lib/MathText.svelte';
-  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SHAPES, bends, type GeometryId, SLIDER_MASS, snapMass, snapSize, CURVED_SURFACES, surfaceNamed, formatK, snapK, snapT, traitsOf } from './lib/geometries';
+  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, type GeometryId, SLIDER_MASS, snapMass, snapSize, surfaceNamed, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, FlowKind, PnmEngine } from './lib/types';
 
@@ -40,7 +40,6 @@
   export let growSurface: (goal: number, ms?: number) => void;
   export let sizeSurface: (size: number) => void;
   export let setTwist: (next: number) => void;
-  export let traits: ReturnType<typeof traitsOf>;
   export let documentK: number;
   export let documentT: number;
   export let bendShown: boolean;
@@ -261,9 +260,8 @@
     if (!engine || family !== 'normed') return false;
     try {
       const loosened = engine.set_gauge(kind, q, polygon, share);
-      refresh();
+      refresh(share < 1);
       status = loosened ? `${loosened} length${loosened === 1 ? '' : 's'} could not be kept with this norm` : `${gaugeName(snapshot.geometry?.gauge)} — a circle is a copy of its unit circle`;
-      redraw();
       return true;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -330,10 +328,18 @@
 
   async function chooseRiemann(): Promise<void> {
     planeOpen = null;
-    if (riemann) return;
+    if (space) return;
     if (!bendable) { chooseGeometry('riemannian'); if (!riemann && family !== 'riemannian') return; }
     else if (!(await flatten())) return;
     enterRiemann();
+  }
+
+  $: space = spaceOf(family, surfaceKind);
+  function chooseSpace(next: SpaceId): void {
+    if (next === space) return;
+    if (next === 'holes') enterSurface(null);
+    else if (next === 'wormhole' || next === 'saddle') enterSurface(next);
+    else switchPlane(next);
   }
 
   /** What the sliders of this plane are being asked for, while the plane is on its way there. */
@@ -360,7 +366,7 @@
     const step = (now: number): void => {
       chases[what] = 0;
       const goal = goals[what];
-      if (goal === null || !engine || !(riemann || inversive)) return;
+      if (goal === null || !engine || !(riemann || inversive)) { goals[what] = null; return; }
       at += (goal - at) * (1 - Math.exp(-Math.max(0, Math.min(48, now - last)) / ms));
       last = now;
       if (Math.abs(goal - at) < .004) at = goal;
@@ -507,9 +513,8 @@
       if (!engine || family !== 'hilbert') return false;
       try {
         engine.set_domain(kind, funk, polygon, share);
-        refresh();
+        refresh(share < 1);
         status = `${planeName(family, 0, 1)} — the edge is infinitely far away`;
-        redraw();
         return true;
       } catch (error) {
         status = error instanceof Error ? error.message : String(error);
@@ -691,7 +696,7 @@
 <svelte:window onpointerdowncapture={settleShape} onkeydowncapture={settleShape} />
 
 {#if bendShown}
-  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family)} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
+  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
     {#if blocked}
       <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
         <p>No meaning there: {blocked.names}</p>
@@ -736,7 +741,7 @@
               <button class="bend-switch ck-absolute" role="switch" aria-checked={showAbsolute} disabled={family !== 'cayley_klein'} data-tip={family !== 'cayley_klein' ? 'Drawn in the five new cells, where it is not the edge of the picture' : undefined} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>
               <p class="curv-group">Other geometries</p>
               {#each MENU as info (info.id)}
-                <button role="radio" aria-checked={info.id === family} class:current={info.id === family} onclick={() => { if (info.id === 'riemannian') { void chooseRiemann(); return; } if (info.id === 'inversive') { void chooseInversive(); return; } planeOpen = null; chooseGeometry(info.id); }}><span class="ck-name"><svg viewBox="0 0 24 24" aria-hidden="true">{@html info.icon}</svg>{info.name}</span><em>{info.model}</em></button>
+                <button role="radio" aria-checked={info.id === (space ? 'riemannian' : family)} class:current={info.id === (space ? 'riemannian' : family)} onclick={() => { if (info.id === 'riemannian') { void chooseRiemann(); return; } if (info.id === 'inversive') { void chooseInversive(); return; } planeOpen = null; chooseGeometry(info.id); }}><span class="ck-name"><svg viewBox="0 0 24 24" aria-hidden="true">{@html info.icon}</svg>{info.name}</span><em>{info.model}</em></button>
               {/each}
               <button class="ck-more" aria-expanded={moreOpen} aria-controls="ck-more" onclick={() => (moreOpen = !moreOpen)}>More<i class:up={moreOpen}></i></button>
               {#if moreOpen}
@@ -751,20 +756,6 @@
                 </div>
               {/if}
               </div>
-            </div>
-          {/if}
-        </div>
-      {/if}
-      {#if documentK === 0 && family !== 'cayley_klein' && !proj && !normed && !hilbert && !riemann && !inversive && !symmetry}
-        <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
-          <button class="plane-pick" aria-haspopup="menu" aria-expanded={planeOpen === 'shape'} aria-label="Shape" onclick={() => (planeOpen = planeOpen === 'shape' ? null : 'shape')}><small>Shape</small>{#key family}<span>{SHAPES.find((entry) => entry.id === (traits.glued ? family : 'euclidean'))?.name}</span>{/key}<i class:up={planeOpen === 'shape'}></i></button>
-          {#if planeOpen === 'shape'}
-            <div class="menu plane-menu" role="menu" aria-label="Shape" transition:glide={{ y: 8, duration: 200 }}>
-              <p class="curv-group">Shape</p>
-              {#each SHAPES as entry (entry.name)}
-                {@const now = traits.glued ? family : 'euclidean'}
-                <button role="menuitemradio" aria-checked={entry.id === now} class:current={entry.id === now} onclick={() => { planeOpen = null; if (entry.id !== now) switchPlane(entry.id); }}>{entry.name}</button>
-              {/each}
             </div>
           {/if}
         </div>
@@ -788,9 +779,9 @@
       {/if}
     {:else if hilbert}
       <div class="domain-row" role="radiogroup" aria-label="Domain">
-        {#each DOMAINS as entry (entry.kind)}
+        {#each DOMAINS.filter((entry) => entry.kind !== 'disk' || snapshot.geometry?.domain?.kind === 'disk') as entry (entry.kind)}
           {@const on = (snapshot.geometry?.domain?.kind ?? 'triangle') === entry.kind}
-          <button role="radio" aria-checked={on} class:current={on} onclick={() => setDomain(entry.kind, !!snapshot.geometry?.domain?.funk)}>{entry.name}</button>
+          <button transition:unfold={{ gap: 4 }} role="radio" aria-checked={on} class:current={on} onclick={() => setDomain(entry.kind, !!snapshot.geometry?.domain?.funk)}>{entry.name}</button>
         {/each}
         <button class="bend-switch" role="switch" aria-checked={!!snapshot.geometry?.domain?.funk} aria-label="Funk distance" data-tip="Funk's distance is not symmetric: Hilbert's is the mean of the two ways" onclick={() => setDomain(snapshot.geometry?.domain?.kind ?? 'triangle', !snapshot.geometry?.domain?.funk)}><span class:on={!snapshot.geometry?.domain?.funk}>Hilbert</span><i class:on={!!snapshot.geometry?.domain?.funk}></i><span class:on={!!snapshot.geometry?.domain?.funk}>Funk</span></button>
       </div>
@@ -818,42 +809,50 @@
           </div>
         </div>
       {/if}
-    {:else if riemann}
-      <div class="domain-row" role="radiogroup" aria-label="Surface">
-        <button role="radio" aria-checked={!surfaceKind} class:current={!surfaceKind} onclick={() => enterSurface(null)}>Black holes</button>
-        {#each CURVED_SURFACES as entry (entry.id)}
-          <button role="radio" aria-checked={surfaceKind === entry.id} class:current={surfaceKind === entry.id} onclick={() => enterSurface(entry.id)}>{entry.name}</button>
+    {:else if space}
+      <div class="domain-row" role="radiogroup" aria-label="Space">
+        {#each SPACES.filter((entry) => entry.id !== 'saddle' || space === 'saddle') as entry (entry.id)}
+          <button transition:unfold={{ gap: 4 }} role="radio" aria-checked={space === entry.id} class:current={space === entry.id} onclick={() => chooseSpace(entry.id)}>{entry.name}</button>
         {/each}
       </div>
-      {#if curvedSurface}
-        {@const surface = curvedSurface}
-        <input type="range" min={surface.min} max={surface.max} step={(surface.max - surface.min) / 200} value={surfaceSize} aria-label={surface.of} onpointerdown={() => begin('size')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('size')} oninput={(e) => easeSize(Number(e.currentTarget.value))} />
-        <div class="bend-marks">
-          {#each surface.marks as [size, name] (surface.id + size)}
-            <button onclick={() => sizeTo(size)}>{size} <span in:glide={{ y: 0, duration: 220 }}>{name}</span></button>
-          {/each}
+      {#if space === 'torus'}
+        <div class="domain-row" transition:slide={{ duration: 260 }}>
+          <button class="bend-switch" role="switch" aria-checked={riemann} aria-label="Round torus" data-tip="Flat: K = 0 everywhere. Round: as it stands in space, curved like a ball outside and like a saddle inside" onclick={() => (riemann ? switchPlane('torus') : enterSurface('ring'))}><span class:on={!riemann}>Flat</span><i class:on={riemann}></i><span class:on={riemann}>Round</span></button>
         </div>
-        {#if surface.id === 'wormhole' && mode === '3d'}
-          <div class="time-row" transition:slide={{ duration: 320 }}>
-            <div class="time-slider">
-              <span class="time-name">Twist <b>{(goals.twist ?? twist).toFixed(2)}</b></span>
-              <input type="range" min="0" max="1" step="0.005" value={goals.twist ?? twist} aria-label="Twist: from the catenoid (0) to the helicoid (1), keeping every length" onpointerup={(e) => e.currentTarget.blur()} oninput={(e) => twistTo(Number(e.currentTarget.value))} />
-              <div class="bend-marks">
-                <button onclick={() => twistTo(0, 420)}>0 catenoid</button>
-                <button onclick={() => twistTo(1, 420)}>1 helicoid</button>
-              </div>
+      {/if}
+      {#if riemann}
+        <div transition:slide={{ duration: 260 }}>
+          {#if curvedSurface}
+            {@const surface = curvedSurface}
+            <input type="range" min={surface.min} max={surface.max} step={(surface.max - surface.min) / 200} value={surfaceSize} aria-label={surface.of} onpointerdown={() => begin('size')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('size')} oninput={(e) => easeSize(Number(e.currentTarget.value))} />
+            <div class="bend-marks">
+              {#each surface.marks as [size, name] (surface.id + size)}
+                <button onclick={() => sizeTo(size)}>{size} <span in:glide={{ y: 0, duration: 220 }}>{name}</span></button>
+              {/each}
             </div>
-          </div>
-        {/if}
-      {:else if massHoles.length}
-        <input type="range" min="0" max={SLIDER_MASS} step="0.01" value={goals.mass ?? massHoles[0].mass} aria-label={oneHole ? 'Mass of the selected black hole' : 'Mass of the black holes'} onpointerdown={() => begin('mass')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('mass')} oninput={(e) => easeMass(snapMass(Number(e.currentTarget.value)))} />
-        <div class="bend-marks">
-          <button onclick={() => massTo(0)}>0 flat</button>
-          {#key !!oneHole || allHoles.length < 2}<button onclick={() => massTo(1)}>1 <span in:glide={{ y: 0, duration: 220 }}>{oneHole && allHoles.length > 1 ? 'this hole' : allHoles.length > 1 ? 'all holes' : 'mass'}</span></button>{/key}
-          <button onclick={() => massTo(SLIDER_MASS)}>{SLIDER_MASS} heavy</button>
+            {#if surface.id === 'wormhole' && mode === '3d'}
+              <div class="time-row" transition:slide={{ duration: 320 }}>
+                <div class="time-slider">
+                  <span class="time-name">Twist <b>{(goals.twist ?? twist).toFixed(2)}</b></span>
+                  <input type="range" min="0" max="1" step="0.005" value={goals.twist ?? twist} aria-label="Twist: from the catenoid (0) to the helicoid (1), keeping every length" onpointerup={(e) => e.currentTarget.blur()} oninput={(e) => twistTo(Number(e.currentTarget.value))} />
+                  <div class="bend-marks">
+                    <button onclick={() => twistTo(0, 420)}>0 catenoid</button>
+                    <button onclick={() => twistTo(1, 420)}>1 helicoid</button>
+                  </div>
+                </div>
+              </div>
+            {/if}
+          {:else if massHoles.length}
+            <input type="range" min="0" max={SLIDER_MASS} step="0.01" value={goals.mass ?? massHoles[0].mass} aria-label={oneHole ? 'Mass of the selected black hole' : 'Mass of the black holes'} onpointerdown={() => begin('mass')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('mass')} oninput={(e) => easeMass(snapMass(Number(e.currentTarget.value)))} />
+            <div class="bend-marks">
+              <button onclick={() => massTo(0)}>0 flat</button>
+              {#key !!oneHole || allHoles.length < 2}<button onclick={() => massTo(1)}>1 <span in:glide={{ y: 0, duration: 220 }}>{oneHole && allHoles.length > 1 ? 'this hole' : allHoles.length > 1 ? 'all holes' : 'mass'}</span></button>{/key}
+              <button onclick={() => massTo(SLIDER_MASS)}>{SLIDER_MASS} heavy</button>
+            </div>
+          {:else}
+            <p class="bend-note">Without a hole this is the flat plane. <button class="link" onclick={() => enterRiemann()}>Put a black hole in it</button></p>
+          {/if}
         </div>
-      {:else}
-        <p class="bend-note">Without a hole this is the flat plane. <button class="link" onclick={() => enterRiemann()}>Put a black hole in it</button></p>
       {/if}
     {:else if !proj}
     {@const repeats = bends(family) && family !== 'elliptic'}
