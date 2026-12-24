@@ -129,6 +129,21 @@ impl PnmEngine {
         })
     }
 
+    /// The sum of two vectors, by the parallelogram rule or tip to tail; one undo step, as are the two below.
+    pub fn add_vector_sum(&mut self, u: u32, v: u32, parallelogram: bool) -> Result<u32, JsValue> {
+        self.create_many(|c| c.add_vector_sum(oid(u), oid(v), parallelogram))
+    }
+
+    /// The vector `u` times the formula `by` of numbers and sliders, drawn from the point `from`.
+    pub fn add_vector_multiple(&mut self, u: u32, from: u32, by: &str) -> Result<u32, JsValue> {
+        self.create_many(|c| c.add_vector_multiple(oid(u), oid(from), by))
+    }
+
+    /// The projection of the vector `u` onto the line of the vector `v`.
+    pub fn add_vector_projection(&mut self, u: u32, v: u32) -> Result<u32, JsValue> {
+        self.create_many(|c| c.add_vector_projection(oid(u), oid(v)))
+    }
+
     /// The angle between two lines, from the first one's direction to the second's.
     pub fn add_line_angle(&mut self, first: u32, second: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_line_angle(pnm_core::ObjectId(first), pnm_core::ObjectId(second)))
@@ -1158,6 +1173,11 @@ impl PnmEngine {
         self.create(|c| c.add_measure(quantity, ids))
     }
 
+    /// What is written before the number of a measurement: `d`, or `u·v` for a dot product.
+    pub fn measure_name(&self, id: u32) -> String {
+        self.construction.measure_name(oid(id))
+    }
+
     /// Every measurement as a flat list, per measurement: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1`.
     /// The value is NaN when currently undefined and `(x, y)` is where its label belongs. `n` is the
     /// number of points of its dimension line (0 when it has none), followed by the two gauge lines
@@ -1259,6 +1279,18 @@ impl PnmEngine {
                 c.set_text(oid(id), content)
             })
             .map_err(js_error)
+    }
+
+    /// What each text with values in it says now, as JSON `[[id, shown, problem], ...]`; `problem` says why there is a
+    /// `?` in it, or is null.
+    pub fn live_texts(&self) -> Result<String, JsValue> {
+        let texts: Vec<_> = self
+            .construction
+            .live_texts()
+            .into_iter()
+            .map(|(id, text)| (id.0, text.shown, text.problem))
+            .collect();
+        serde_json::to_string(&texts).map_err(js_error)
     }
 
     /// The lower left corner of each text, as flat `[id, x, y, ...]`.
@@ -1473,14 +1505,16 @@ impl PnmEngine {
         self.create(|c| c.add_function(expression))
     }
 
-    /// A function `y = f(x)` or an equation of a curve such as `x^2 + y^2 = 1`.
+    /// A function `y = f(x)`, an equation of a curve such as `x^2 + y^2 = 1`, or a system of inequalities such as
+    /// `x >= 0, x + 2y < 4`: one object for each, in one undo step. Returns the last.
     pub fn add_formula(&mut self, text: &str) -> Result<u32, JsValue> {
-        self.create(|c| c.add_formula(text))
+        self.create_many(|c| c.add_formula(text))
     }
 
-    /// Flat `[x0, y0, x1, y1, ...]` segments of an equation's curve inside the box.
+    /// The curve of an equation, or the border of an inequality, inside the box: flat `[x, y, ...]`, with a NaN pair
+    /// between two pieces.
     #[allow(clippy::too_many_arguments)]
-    pub fn implicit_segments(
+    pub fn implicit_runs(
         &self,
         id: u32,
         x_min: f64,
@@ -1490,14 +1524,69 @@ impl PnmEngine {
         cols: u32,
         rows: u32,
     ) -> Result<Vec<f64>, JsValue> {
+        let frame = (Vec2::new(x_min, y_min), Vec2::new(x_max, y_max));
         self.construction
-            .implicit_segments(
-                oid(id),
-                (x_min, y_min),
-                (x_max, y_max),
-                cols as usize,
-                rows as usize,
-            )
+            .implicit_runs(oid(id), frame, (cols as usize, rows as usize))
+            .map(flat_runs)
+            .map_err(js_error)
+    }
+
+    /// What the inequalities `ids` have in common inside the box, as closed outlines in the form of `implicit_runs`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn region(
+        &self,
+        ids: Vec<u32>,
+        x_min: f64,
+        y_min: f64,
+        x_max: f64,
+        y_max: f64,
+        cols: u32,
+        rows: u32,
+    ) -> Result<Vec<f64>, JsValue> {
+        let ids: Vec<_> = ids.into_iter().map(oid).collect();
+        let frame = (Vec2::new(x_min, y_min), Vec2::new(x_max, y_max));
+        self.construction
+            .region(&ids, frame, (cols as usize, rows as usize))
+            .map(flat_runs)
+            .map_err(js_error)
+    }
+
+    /// The texture of what the inequalities `ids` have in common, with strokes `gap` apart: the middles of the crosses
+    /// on what is left out, a NaN pair, then the strokes of the hatching in the form of `implicit_runs`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn region_texture(
+        &self,
+        ids: Vec<u32>,
+        x_min: f64,
+        y_min: f64,
+        x_max: f64,
+        y_max: f64,
+        cols: u32,
+        rows: u32,
+        gap: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        let ids: Vec<_> = ids.into_iter().map(oid).collect();
+        let frame = (Vec2::new(x_min, y_min), Vec2::new(x_max, y_max));
+        let texture = self
+            .construction
+            .region_texture(&ids, frame, (cols as usize, rows as usize), gap)
+            .map_err(js_error)?;
+        let mut flat = flat_runs(vec![texture.crosses]);
+        flat.extend([f64::NAN, f64::NAN]);
+        flat.extend(flat_runs(
+            texture.hatching.into_iter().map(Vec::from).collect(),
+        ));
+        Ok(flat)
+    }
+
+    /// Puts a point on every corner of the common region of the shown inequalities, in which `(x, y)` must lie.
+    /// Returns the new points.
+    pub fn add_region_corners(&mut self, x: f64, y: f64) -> Result<Vec<u32>, JsValue> {
+        self.history
+            .record_many(&mut self.construction, |c| {
+                c.add_region_corners(Vec2::new(x, y))
+            })
+            .map(|ids| ids.into_iter().map(|id| id.0).collect())
             .map_err(js_error)
     }
 
@@ -1568,8 +1657,30 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    pub fn remove_parameter(&mut self, name: &str) {
-        self.construction.remove_parameter(name);
+    /// Makes a slider, or sets the one with this name; making one can be undone.
+    pub fn add_slider(
+        &mut self,
+        name: &str,
+        value: f64,
+        min: f64,
+        max: f64,
+    ) -> Result<(), JsValue> {
+        let slider = pnm_core::Parameter {
+            name: name.to_string(),
+            value,
+            min,
+            max,
+        };
+        self.history
+            .record_slider(&mut self.construction, slider)
+            .map_err(js_error)
+    }
+
+    /// Removes a slider, which can be undone. One that a formula needs is refused.
+    pub fn remove_parameter(&mut self, name: &str) -> Result<(), JsValue> {
+        self.history
+            .record_slider_removal(&mut self.construction, name)
+            .map_err(js_error)
     }
 
     /// The 3D items of the document as JSON: imported static geometry plus the live objects
@@ -2275,9 +2386,7 @@ impl PnmEngine {
     pub fn set_label(&mut self, id: u32, label: Option<String>) -> Result<(), JsValue> {
         let label = label.filter(|text| !text.is_empty());
         self.history
-            .record_edit(&mut self.construction, oid(id), |c| {
-                c.set_label(oid(id), label)
-            })
+            .record_label(&mut self.construction, oid(id), label)
             .map_err(js_error)
     }
 
@@ -2403,6 +2512,11 @@ impl PnmEngine {
 
     pub fn add_dilation(&mut self, point: u32, center: u32, factor: f64) -> Result<u32, JsValue> {
         self.create(|c| c.add_dilation(oid(point), oid(center), factor))
+    }
+
+    /// Point scaled about `center` by a formula of numbers and sliders, such as `2k`.
+    pub fn add_dilation_by(&mut self, point: u32, center: u32, by: &str) -> Result<u32, JsValue> {
+        self.create(|c| c.add_dilation_by(oid(point), oid(center), by))
     }
 }
 
@@ -2562,6 +2676,18 @@ fn ruling(view: &[f64], step: f64, finer: f64, pixels: f64) -> Result<Ruling, Js
     })
 }
 
+/// Runs of points as one flat list, with a NaN pair between two of them.
+fn flat_runs(runs: Vec<Vec<Vec2>>) -> Vec<f64> {
+    let mut flat = Vec::new();
+    for run in runs {
+        if !flat.is_empty() {
+            flat.extend([f64::NAN, f64::NAN]);
+        }
+        flat.extend(run.iter().flat_map(|p| [p.x, p.y]));
+    }
+    flat
+}
+
 fn oid(id: u32) -> pnm_core::ObjectId {
     pnm_core::ObjectId(id)
 }
@@ -2632,6 +2758,17 @@ impl PnmEngine {
         self.solid_undo.push(before);
         self.solid_redo.clear();
         Ok(id)
+    }
+
+    /// Several objects made together: one undo step, and nothing at all when it fails.
+    fn create_many(
+        &mut self,
+        build: impl FnOnce(&mut Construction) -> Result<pnm_core::ObjectId, GeometryError>,
+    ) -> Result<u32, JsValue> {
+        self.history
+            .record_many(&mut self.construction, build)
+            .map(|id| id.0)
+            .map_err(js_error)
     }
 
     fn create(

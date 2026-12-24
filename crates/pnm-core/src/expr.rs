@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 pub const MAX_EXPRESSION_CHARS: usize = 512;
 const MAX_DEPTH: usize = 48;
-const MAX_CALL_DEPTH: usize = 16;
+pub(crate) const MAX_CALL_DEPTH: usize = 16;
 
 type Apply = fn(&[f64]) -> f64;
 
@@ -887,8 +887,6 @@ impl Expr {
     /// Parses `left = right` as the function `left - right`, whose zero set is the curve. `y`
     /// is a variable here.
     pub fn parse_equation(source: &str, scope: &Scope) -> Result<Self, ExprError> {
-        let mut scope = scope.clone();
-        scope.allow_y = true;
         let Some((left, right)) = split_equation(source) else {
             return Err(ExprError {
                 message: "an equation needs one '=' sign, for example x^2 + y^2 = 1".into(),
@@ -897,11 +895,61 @@ impl Expr {
             });
         };
         let cut = left.chars().count() + 1;
-        // Each side is parsed alone, so a side such as `y` is not taken for a function definition.
-        let side = |text: &str, offset: usize| -> Result<Expr, ExprError> {
+        Self::difference((&left, 0), (&right, cut), true, source, scope)
+    }
+
+    /// Parses an equation or one inequality as a function of `x` and `y`, and says which of its values belong to it.
+    pub fn parse_relation(source: &str, scope: &Scope) -> Result<(Self, Relation), ExprError> {
+        let Some(parts) = comparisons(source) else {
+            return Ok((Self::parse_equation(source, scope)?, Relation::Equal));
+        };
+        let [(_, _, signs)] = parts.as_slice() else {
+            return Err(NO_SIGN.with(0));
+        };
+        let [(at, wide)] = signs.as_slice() else {
+            return Err(NO_SIGN.with(0));
+        };
+        let chars: Vec<char> = source.chars().collect();
+        let left: String = chars[..*at].iter().collect();
+        let right: String = chars[at + wide..].iter().collect();
+        let (mut low, mut high) = ((left.as_str(), 0), (right.as_str(), at + wide));
+        if matches!(chars[*at], '>' | '≥') {
+            (low, high) = (high, low);
+        }
+        let relation = if *wide == 2 || matches!(chars[*at], '≤' | '≥') {
+            Relation::AtMost
+        } else {
+            Relation::Below
+        };
+        Ok((Self::difference(low, high, false, source, scope)?, relation))
+    }
+
+    /// `left - right`, each with where it stands in `source`. Each side is parsed alone, so a side such as `y` is not
+    /// taken for a function definition.
+    fn difference(
+        left: (&str, usize),
+        right: (&str, usize),
+        conditions: bool,
+        source: &str,
+        scope: &Scope,
+    ) -> Result<Self, ExprError> {
+        if source.chars().count() > MAX_EXPRESSION_CHARS {
+            return Err(ExprError {
+                message: "too long".into(),
+                position: 0,
+                suggestion: None,
+            });
+        }
+        let mut scope = scope.clone();
+        scope.allow_y = true;
+        let side = |(text, offset): (&str, usize)| -> Result<Expr, ExprError> {
             if text.chars().all(char::is_whitespace) {
                 return Err(ExprError {
-                    message: "write something on both sides of '='".into(),
+                    message: if conditions {
+                        "write something on both sides of '='".into()
+                    } else {
+                        "write something on both sides of the sign".into()
+                    },
                     position: offset,
                     suggestion: None,
                 });
@@ -913,34 +961,62 @@ impl Expr {
                 scope: &scope,
                 offset,
             };
-            let expr = parser.or()?;
+            let expr = if conditions {
+                parser.or()?
+            } else {
+                parser.sum()?
+            };
             parser.skip_space();
             if parser.at != parser.chars.len() {
                 return Err(parser.error(&format!("unexpected '{}'", parser.chars[parser.at])));
             }
             Ok(expr)
         };
-        if source.chars().count() > MAX_EXPRESSION_CHARS {
-            return Err(ExprError {
-                message: "too long".into(),
-                position: 0,
-                suggestion: None,
-            });
-        }
         Ok(Expr::Binary(
             Op::Sub,
-            Box::new(side(&left, 0)?),
-            Box::new(side(&right, cut)?),
+            Box::new(side(left)?),
+            Box::new(side(right)?),
         ))
     }
 
-    /// Value at `x` with no parameters or other functions; NaN where undefined.
     pub fn eval(&self, x: f64) -> f64 {
         self.eval_in(x, &Env::default())
     }
 
     pub fn eval_in(&self, x: f64, env: &Env) -> f64 {
         self.go(x, env, 0)
+    }
+
+    /// [`Expr::eval_in`] inside `depth` calls of other functions.
+    pub(crate) fn eval_at(&self, x: f64, env: &Env, depth: usize) -> f64 {
+        self.go(x, env, depth)
+    }
+
+    /// Whether some part of the formula passes the test.
+    pub(crate) fn mentions(&self, test: &dyn Fn(&Expr) -> bool) -> bool {
+        test(self)
+            || match self {
+                Self::Number(_) | Self::X | Self::Y | Self::Var(_) => false,
+                Self::Neg(e) | Self::Not(e) | Self::User(_, e) => e.mentions(test),
+                Self::Binary(_, l, r) => l.mentions(test) || r.mentions(test),
+                Self::Call(_, args) => args.iter().any(|a| a.mentions(test)),
+                Self::If(branches, fallback) => {
+                    branches
+                        .iter()
+                        .any(|(c, v)| c.mentions(test) || v.mentions(test))
+                        || fallback.as_ref().is_some_and(|f| f.mentions(test))
+                }
+            }
+    }
+
+    /// The value of a built-in function.
+    pub(crate) fn call(name: &str, values: &[f64]) -> f64 {
+        lookup_func(name).map_or(f64::NAN, |f| (f.apply)(values))
+    }
+
+    /// The value of `base ^ exponent`.
+    pub(crate) fn power(base: f64, exponent: f64) -> f64 {
+        pow(base, exponent)
     }
 
     fn go(&self, x: f64, env: &Env, depth: usize) -> f64 {
@@ -1166,7 +1242,85 @@ impl Expr {
     }
 }
 
+/// The value of `l op r`; a comparison gives 1 or 0.
+fn apply_op(op: Op, l: f64, r: f64) -> f64 {
+    let b = |v: bool| if v { 1.0 } else { 0.0 };
+    let close = |l: f64, r: f64| (l - r).abs() <= 1e-12 * l.abs().max(r.abs()).max(1.0);
+    match op {
+        Op::Add => l + r,
+        Op::Sub => l - r,
+        Op::Mul => l * r,
+        Op::Div => l / r,
+        Op::Pow => pow(l, r),
+        Op::Lt => b(l < r),
+        Op::Gt => b(l > r),
+        Op::Le => b(l <= r),
+        Op::Ge => b(l >= r),
+        Op::Eq => b(close(l, r)),
+        Op::Ne => b(!close(l, r)),
+        Op::And => b(l != 0.0 && r != 0.0),
+        Op::Or => b(l != 0.0 || r != 0.0),
+    }
+}
+
 impl Program {
+    /// The values at all of `xs` with one `y`: those of [`Program::eval`], but each instruction is done for the whole
+    /// row before the next, which is many times faster.
+    pub fn eval_row(&self, xs: &[f64], y: f64, scratch: &mut Scratch) -> Vec<f64> {
+        let branches = |i: &Instr| matches!(i, Instr::Cond { .. } | Instr::Jump(_));
+        if self.code.iter().any(branches) {
+            return xs.iter().map(|x| self.eval(*x, y, scratch)).collect();
+        }
+        fn each(row: &mut [f64], f: impl Fn(f64) -> f64) {
+            row.iter_mut().for_each(|v| *v = f(*v));
+        }
+        fn both(l: &mut [f64], r: &[f64], f: impl Fn(f64, f64) -> f64) {
+            l.iter_mut().zip(r).for_each(|(l, r)| *l = f(*l, *r));
+        }
+        let mut slots = vec![Vec::new(); self.slots];
+        slots[0] = xs.to_vec();
+        let mut stack: Vec<Vec<f64>> = Vec::new();
+        for instr in &self.code {
+            match *instr {
+                Instr::Const(v) => stack.push(vec![v; xs.len()]),
+                Instr::Load(i) => stack.push(slots[i].clone()),
+                Instr::LoadY => stack.push(vec![y; xs.len()]),
+                Instr::Store(i) => slots[i] = stack.pop().unwrap_or_default(),
+                Instr::Bin(op) => {
+                    let r = stack.pop().unwrap_or_default();
+                    if let Some(l) = stack.last_mut() {
+                        match op {
+                            Op::Add => both(l, &r, |l, r| l + r),
+                            Op::Sub => both(l, &r, |l, r| l - r),
+                            Op::Mul => both(l, &r, |l, r| l * r),
+                            _ => both(l, &r, |l, r| apply_op(op, l, r)),
+                        }
+                    }
+                }
+                Instr::Call(apply, n) => {
+                    let args = stack.split_off(stack.len().saturating_sub(n));
+                    let mut values = vec![f64::NAN; n];
+                    let row = (0..xs.len()).map(|k| {
+                        values.iter_mut().zip(&args).for_each(|(v, a)| *v = a[k]);
+                        apply(&values)
+                    });
+                    stack.push(row.collect());
+                }
+                Instr::Neg => stack.last_mut().into_iter().for_each(|v| each(v, |v| -v)),
+                Instr::Not => {
+                    let not = |v| if v == 0.0 { 1.0 } else { 0.0 };
+                    stack.last_mut().into_iter().for_each(|v| each(v, not));
+                }
+                Instr::PowInt(n) => {
+                    let row = stack.last_mut().into_iter();
+                    row.for_each(|v| each(v, |v| v.powi(n)));
+                }
+                Instr::Cond { .. } | Instr::Jump(_) => unreachable!("handled above"),
+            }
+        }
+        stack.pop().unwrap_or_default()
+    }
+
     /// Value at `x` (and `y` for equations); NaN where undefined.
     pub fn eval(&self, x: f64, y: f64, scratch: &mut Scratch) -> f64 {
         let Scratch { stack, slots } = scratch;
@@ -1195,23 +1349,7 @@ impl Program {
                 Instr::Bin(op) => {
                     let r = stack.pop().unwrap_or(f64::NAN);
                     let l = stack.pop().unwrap_or(f64::NAN);
-                    let close =
-                        |l: f64, r: f64| (l - r).abs() <= 1e-12 * l.abs().max(r.abs()).max(1.0);
-                    stack.push(match op {
-                        Op::Add => l + r,
-                        Op::Sub => l - r,
-                        Op::Mul => l * r,
-                        Op::Div => l / r,
-                        Op::Pow => pow(l, r),
-                        Op::Lt => b(l < r),
-                        Op::Gt => b(l > r),
-                        Op::Le => b(l <= r),
-                        Op::Ge => b(l >= r),
-                        Op::Eq => b(close(l, r)),
-                        Op::Ne => b(!close(l, r)),
-                        Op::And => b(l != 0.0 && r != 0.0),
-                        Op::Or => b(l != 0.0 || r != 0.0),
-                    });
+                    stack.push(apply_op(op, l, r));
                 }
                 Instr::PowInt(n) => {
                     if let Some(v) = stack.last_mut() {
@@ -1261,6 +1399,93 @@ pub fn split_equation(source: &str) -> Option<(String, String)> {
     }
     let i = found?;
     Some((chars[..i].iter().collect(), chars[i + 1..].iter().collect()))
+}
+
+/// Which values of `left - right` belong to an equation or an inequality; the sides of `>` and `>=` change places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relation {
+    /// 0: `=`.
+    Equal,
+    /// 0 and less: `<=` and `>=`.
+    AtMost,
+    /// Less than 0: `<` and `>`.
+    Below,
+}
+
+struct Mistake(&'static str);
+impl Mistake {
+    fn with(&self, position: usize) -> ExprError {
+        ExprError {
+            message: self.0.into(),
+            position,
+            suggestion: None,
+        }
+    }
+}
+const NO_SIGN: Mistake = Mistake(
+    "each part between commas needs one of < <= > >= (a decimal number is written with a point: 0.5)",
+);
+
+/// A part of a system of inequalities: where it starts and ends, and where its signs are and how long.
+type Part = (usize, usize, Vec<(usize, usize)>);
+
+/// The parts of `source` between commas or `&&`, with their `<`, `<=`, `>` and `>=` outside brackets. `None` when it is
+/// no inequality: there is no such sign, or there is an `=`.
+fn comparisons(source: &str) -> Option<Vec<Part>> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut parts: Vec<Part> = vec![(0, chars.len(), Vec::new())];
+    let (mut depth, mut i) = (0_i32, 0);
+    while i < chars.len() {
+        let next = chars.get(i + 1).copied();
+        let mut wide = 1;
+        match chars[i] {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ if depth > 0 => {}
+            '<' | '>' | '≤' | '≥' => {
+                if matches!(chars[i], '<' | '>') && next == Some('=') {
+                    wide = 2;
+                }
+                parts.last_mut()?.2.push((i, wide));
+            }
+            '=' | '≠' => return None,
+            sign => {
+                if sign == '&' && next == Some('&') {
+                    wide = 2;
+                } else if !matches!(sign, ',' | '∧') {
+                    i += 1;
+                    continue;
+                }
+                parts.last_mut()?.1 = i;
+                parts.push((i + wide, chars.len(), Vec::new()));
+            }
+        }
+        i += wide;
+    }
+    parts
+        .iter()
+        .any(|(_, _, signs)| !signs.is_empty())
+        .then_some(parts)
+}
+
+/// The single inequalities of a system such as `0 <= x <= 4, y > x`, each with where it starts; `None` when `source` is
+/// an equation or a function.
+pub fn inequalities(source: &str) -> Option<Vec<(usize, String)>> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut all = Vec::new();
+    for (start, end, signs) in comparisons(source)? {
+        // `a < b < c` is `a < b` and `b < c`.
+        let mut from = start;
+        for (k, (at, wide)) in signs.iter().enumerate() {
+            let to = signs.get(k + 1).map_or(end, |next| next.0);
+            all.push((from, chars[from..to].iter().collect()));
+            from = at + wide;
+        }
+        if signs.is_empty() {
+            all.push((start, chars[start..end].iter().collect()));
+        }
+    }
+    Some(all)
 }
 
 /// True when `source` is an equation of a curve rather than a function: it has an `=` and the
@@ -1920,6 +2145,16 @@ pub fn reference() -> Reference {
 
 /// Checks a formula without keeping the result; the error carries a position and a suggestion.
 pub fn check(source: &str, scope: &Scope) -> Result<(), ExprError> {
+    if let Some(parts) = inequalities(source) {
+        return parts.iter().try_for_each(|(start, part)| {
+            Expr::parse_relation(part, scope)
+                .map(|_| ())
+                .map_err(|e| ExprError {
+                    position: e.position + start,
+                    ..e
+                })
+        });
+    }
     if is_curve_equation(source) {
         return Expr::parse_equation(source, scope).map(|_| ());
     }
@@ -2212,6 +2447,8 @@ mod program_tests {
             "x != 1 && x >= -2 || !(x > 3)",
             "x^2 - x^3 + x^-1 + 2^x + x^0 + (x - 1)^8",
             "tan(x) + 1/(x - 1)",
+            "x * y - f(y) + max(x, y, 1)",
+            "!(x < y) + (x >= y && x != 0) + (x == y || y > 1)",
             "unknown_free + 1",
         ];
         let mut scratch = Scratch::default();
@@ -2228,6 +2465,17 @@ mod program_tests {
                     || (a.is_nan() && b.is_nan())
                     || (a - b).abs() <= 1e-12 * a.abs().max(1.0);
                 assert!(same, "{source} at {x}: tree {a} vs compiled {b}");
+            }
+            // A whole row at once has the very same values.
+            let xs: Vec<f64> = (-60..=60).map(|i| i as f64 * 0.37).collect();
+            for y in [0.0, 0.37, -1.9] {
+                let row = program.eval_row(&xs, y, &mut scratch);
+                assert_eq!(row.len(), xs.len());
+                for (x, value) in xs.iter().zip(row) {
+                    let one = program.eval(*x, y, &mut scratch);
+                    let same = one == value || one.is_nan() && value.is_nan();
+                    assert!(same, "{source} at {x}, {y}: {one} alone, {value} in a row");
+                }
             }
         }
     }

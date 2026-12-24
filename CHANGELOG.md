@@ -10,7 +10,24 @@ All notable changes to PnM are documented here.
   the app; with `embed=1` as well, only the figure is shown, with its sliders, zoom and a **Reset** button, for an
   `<iframe>`. `view`, `grid`, `axes` and `theme` choose how it is first shown. A figure that is only looked at leaves the
   draft alone, and an embedded one keeps nothing on the device and lets the page around it scroll, by wheel and by finger.
-  See `docs/EMBEDDING.md`.
+  `docs/EMBEDDING.md` says how to put a figure on any web page.
+- **Values in a text.** What stands between braces is worked out from the figure and changes as it is dragged: `a² = {BC^2}`,
+  `{∠BAC}`, `{area(ABC):2}`, `{x(A)}`, sliders, functions, and formulas of all these. What has no value shows as `?`, and
+  Properties says why. Renaming an object renames it in the texts, and SVG, PDF, TikZ and PNG have the numbers of the
+  screen. Texts of older projects say what they said. See `docs/LIVE_TEXT.md`.
+- **Inequalities in x and y**, typed where functions are: `x + 2y <= 4`, `y > x^2`, or a system such as
+  `x >= 0, y >= 0, x + y < 5`. What they have in common is hatched and what is left out has red crosses; the border is solid
+  where it belongs to the region and dashed where it does not. Sliders may stand in them. The new tool **Corners of a
+  region** puts points on the corners of a polygon. Exports have the same region and texture.
+- **Points, tangents and secants on the graph of a function.** The Point tool puts a point on a graph, along which it can be
+  dragged, and Tangent takes it. Where the function has no value the point is undefined, and where it has no derivative
+  (`abs(x)` at 0) there is no tangent. A line through two points of the graph turns into the tangent as they meet.
+- **Vector operations**, in a group of their own: the sum as a parallelogram or tip to tail, a vector times a number, the projection of
+  one onto another, and the dot product. The results follow the vectors. The zero vector is drawn as a small ring.
+- **The factor of a dilation or a multiple may be a formula of sliders**, such as `k` or `2k`.
+- **Sliders are made by typing** `k = 2`, or `k = 2, 0..3` with their ends, in the formula bar of the Function graph tool; the × beside one
+  removes it, unless a formula needs it. Both can be undone.
+- In the command palette, names that begin with what is typed come first.
 - **Riemann: the plane round black holes**, in the Geometry table. Lines are rays of light, bent by each hole or swallowed
   by it, and distances are the time light takes, after an exact solution of general relativity. Choosing it keeps the
   figure, puts a hole in the view and lets the plane bend round it. A slider sets the masses, the **Black hole** tool adds
@@ -74,6 +91,12 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- **A project in which two points stand on one spot opens again** when a line, a segment or a vector runs between them. It was
+  saved, but refused when it was opened.
+- A point on a line, a circle or another curve can be dragged along it.
+- A drawing is framed with its texts when it opens and by **Fit to view**; those beside the points used to be cut off.
+- Moving a slider moves everything that hangs on it, not only the graphs, and undoing a change of curvature or of plane no longer
+  puts the sliders back.
 - On the Möbius strip and the Klein bottle, the header of the panel at the bottom no longer runs out of it on both sides,
   and the rectangle and the words under it stand between the tools and the panel instead of behind them.
 - The names of the geometries at the top of the guide no longer run out of their buttons, nor the tip of its own button out

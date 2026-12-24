@@ -57,7 +57,7 @@ pub(crate) fn number(value: f64) -> String {
 
 /// Every angle of the document as `(id, vertex, first arm in radians, anticlockwise sweep, size)`: the last
 /// is what the angle measures, which a model that bends angles does not draw.
-fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
+pub(crate) fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
     match construction.geometry.family {
         GeometryFamily::Hyperbolic
         | GeometryFamily::Spherical
@@ -113,6 +113,21 @@ fn thin(style: &Option<Style>, opacity: f64) -> Style {
         width: Some(1.2),
         opacity: Some(style.opacity.unwrap_or(1.0) * opacity),
         ..style
+    }
+}
+
+/// The zero vector: a small ring where it stands.
+pub(crate) fn zero_ring(at: Vec2, size: f64, style: Style) -> ScenePath {
+    let steps = 32;
+    ScenePath {
+        runs: vec![(0..=steps)
+            .map(|i| {
+                let angle = TAU * f64::from(i) / f64::from(steps);
+                at + Vec2::new(angle.cos(), angle.sin()) * size
+            })
+            .collect()],
+        filled: false,
+        style,
     }
 }
 
@@ -172,12 +187,14 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
     }
 
     // Texts, line by line, standing above and to the right of where they are.
+    let live = construction.live_texts();
     for (id, corner) in construction.text_positions() {
         let Some(object) = shown(id) else { continue };
         let corner = construction.view_map().text_place(corner);
         let ObjectKind::Text { content, .. } = &object.kind else {
             continue;
         };
+        let content = live.get(&id).map_or(content, |text| &text.shown);
         let lines: Vec<&str> = content.lines().collect();
         for (row, line) in lines.iter().enumerate() {
             let up = (lines.len() - row) as f64 - 0.5;
@@ -217,11 +234,11 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                 text: if spacetime {
                     interval_text(value)
                 } else if let Some(ratio) = construction.cross_ratio(measured.id) {
-                    format!("{} = {}", symbol(quantity), complex(ratio))
+                    format!("{} = {}", quantity.symbol(), complex(ratio))
                 } else {
                     format!(
                         "{} = {}{}",
-                        symbol(quantity),
+                        construction.measure_name(measured.id),
                         number(value),
                         if quantity == Quantity::ParallelAngle {
                             "°"
@@ -324,10 +341,6 @@ fn complex(value: Vec2) -> String {
     }
     let sign = if value.y < 0.0 { "−" } else { "+" };
     format!("{} {sign} {}i", number(value.x), number(value.y.abs()))
-}
-
-fn symbol(quantity: Quantity) -> &'static str {
-    quantity.symbol()
 }
 
 #[cfg(test)]

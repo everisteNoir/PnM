@@ -19,7 +19,7 @@ use crate::measure::Quantity;
 use crate::quotient::Glue;
 use crate::solid::{SolidId, SolidKind};
 use crate::{
-    project_parameter, Constraint, Construction, GeometryError, ObjectId, ObjectKind, Vec2,
+    project_parameter, Constraint, Construction, Figure, GeometryError, ObjectId, ObjectKind, Vec2,
 };
 
 /// Curvatures closer to zero than this are zero, and the nearest to zero a curved plane comes.
@@ -193,8 +193,13 @@ impl Construction {
         if self.is_curved() {
             self.curved_project(curve, near)
         } else {
-            let positions = self.positions();
-            project_parameter(self.curve(curve, &positions)?, near)
+            let figure = Figure::of(self);
+            if figure.is_graph(curve) {
+                figure.nearest_on_graph(curve, near)
+            } else {
+                let positions = self.positions();
+                project_parameter(self.curve(curve, &positions)?, near)
+            }
         }
         .ok_or(GeometryError::DegenerateDefinition)
     }

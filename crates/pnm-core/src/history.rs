@@ -8,7 +8,9 @@
 
 use crate::bend::{is_flat_variant, settle_curvature, Blockers, LengthPlan, MIN_CURVATURE};
 use crate::geometry::{GeometryFamily, Passing};
-use crate::{Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
+use crate::{
+    Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Parameter, Vec2,
+};
 use std::collections::{BTreeSet, HashMap};
 
 /// Most operations kept for undo.
@@ -40,6 +42,14 @@ enum Operation {
         before: Box<GeometryObject>,
         after: Box<GeometryObject>,
     },
+    /// Several objects that changed together, each before and after.
+    ReplaceMany(Vec<(GeometryObject, GeometryObject)>),
+    /// A slider that was made, or removed from its place in the list. Its value is no part of what is undone.
+    Slider {
+        slider: Parameter,
+        at: usize,
+        made: bool,
+    },
     /// A constraint edit or solve, with the free points it moved (id, from, to).
     Constraints {
         before: Vec<Constraint>,
@@ -70,6 +80,7 @@ impl Operation {
             Self::Remove { removed, .. } => removed.len(),
             Self::AddMany { added, .. } => added.len(),
             Self::MoveMany { from, .. } => from.len(),
+            Self::ReplaceMany(changed) => 2 * changed.len(),
             Self::Bend { before, after } => before.objects.len() + after.objects.len(),
             _ => 1,
         }
@@ -95,11 +106,28 @@ pub struct History {
     lengths: Option<LengthPlan>,
 }
 
+/// Puts a slider back in its place, unless there is one with its name again, or takes it away.
+fn put_slider(construction: &mut Construction, slider: &Parameter, at: usize, there: bool) {
+    if !there {
+        // What needed it was made after it, and is gone.
+        let _ = construction.remove_parameter(&slider.name);
+    } else if !construction
+        .parameters
+        .iter()
+        .any(|p| p.name == slider.name)
+    {
+        let at = at.min(construction.parameters.len());
+        construction.parameters.insert(at, slider.clone());
+    }
+}
+
 /// Puts another document in the place of one. How the picture of an inversive plane is moved is no part of what is undone,
-/// and a shape that was still changing has arrived.
+/// nor are the sliders, and a shape that was still changing has arrived.
 fn replace_document(construction: &mut Construction, by: &Construction) {
     let motion = construction.geometry.motion;
+    let sliders = std::mem::take(&mut construction.parameters);
     *construction = by.clone();
+    construction.parameters = sliders;
     if construction.is_inversive() {
         construction.geometry.motion = motion;
     }
@@ -156,6 +184,62 @@ impl History {
             next_id_before,
         });
         Ok(id)
+    }
+
+    /// Runs a creation that may add several objects and records them as one undoable step. If it fails, nothing is
+    /// changed.
+    pub fn record_many<T>(
+        &mut self,
+        construction: &mut Construction,
+        create: impl FnOnce(&mut Construction) -> Result<T, GeometryError>,
+    ) -> Result<T, GeometryError> {
+        let mut after = construction.clone();
+        let made = create(&mut after)?;
+        self.push(Operation::AddMany {
+            added: after.objects[construction.objects.len()..].to_vec(),
+            next_id_before: construction.next_id,
+            constraints_before: construction.constraints.clone(),
+            constraints_after: construction.constraints.clone(),
+        });
+        *construction = after;
+        Ok(made)
+    }
+
+    /// Makes a slider as one undoable step. For one there is already, only its value and its ends change.
+    pub fn record_slider(
+        &mut self,
+        construction: &mut Construction,
+        slider: Parameter,
+    ) -> Result<(), GeometryError> {
+        let at = construction.parameters.len();
+        construction.set_parameter(slider.clone())?;
+        if construction.parameters.len() > at {
+            self.push(Operation::Slider {
+                slider,
+                at,
+                made: true,
+            });
+        }
+        Ok(())
+    }
+
+    /// Removes a slider as one undoable step (see [`Construction::remove_parameter`]).
+    pub fn record_slider_removal(
+        &mut self,
+        construction: &mut Construction,
+        name: &str,
+    ) -> Result<(), GeometryError> {
+        let Some(at) = construction.parameters.iter().position(|p| p.name == name) else {
+            return Ok(());
+        };
+        let slider = construction.parameters[at].clone();
+        construction.remove_parameter(name)?;
+        self.push(Operation::Slider {
+            slider,
+            at,
+            made: false,
+        });
+        Ok(())
     }
 
     /// Adds objects of inversive geometry as one undoable step. A flow takes the place of the one there is.
@@ -351,6 +435,32 @@ impl History {
         Ok(())
     }
 
+    /// Names an object as one undoable step, together with the texts that write a value of it.
+    pub fn record_label(
+        &mut self,
+        construction: &mut Construction,
+        id: ObjectId,
+        label: Option<String>,
+    ) -> Result<(), GeometryError> {
+        if !construction.is_written(id) {
+            return self.record_edit(construction, id, |c| c.set_label(id, label));
+        }
+        let mut after = construction.clone();
+        after.set_label(id, label)?;
+        let changed: Vec<_> = construction
+            .objects
+            .iter()
+            .zip(&after.objects)
+            .filter(|(before, after)| before != after)
+            .map(|(before, after)| (before.clone(), after.clone()))
+            .collect();
+        if !changed.is_empty() {
+            self.push(Operation::ReplaceMany(changed));
+            *construction = after;
+        }
+        Ok(())
+    }
+
     /// Runs a constraint edit or solve and records the constraints and every free point it moved
     /// as one undoable step. Nothing is recorded if nothing changed.
     pub fn record_constraints<R>(
@@ -508,6 +618,11 @@ impl History {
                 }
             }
             Operation::Replace { before, .. } => replace_object(construction, before),
+            Operation::ReplaceMany(changed) => {
+                for (before, _) in changed {
+                    replace_object(construction, before);
+                }
+            }
             Operation::Constraints { before, moves, .. } => {
                 construction.constraints = before.clone();
                 for (id, from, _) in moves {
@@ -519,6 +634,9 @@ impl History {
                 let _ = shift_all(construction, from, Vec2::ZERO);
             }
             Operation::Bend { before, .. } => replace_document(construction, before),
+            Operation::Slider { slider, at, made } => {
+                put_slider(construction, slider, *at, !*made);
+            }
         }
         self.redo.push(operation);
         true
@@ -557,6 +675,11 @@ impl History {
                     .retain(|c| c.points().iter().all(|id| !doomed.contains(id)));
             }
             Operation::Replace { after, .. } => replace_object(construction, after),
+            Operation::ReplaceMany(changed) => {
+                for (_, after) in changed {
+                    replace_object(construction, after);
+                }
+            }
             Operation::Constraints { after, moves, .. } => {
                 construction.constraints = after.clone();
                 for (id, _, to) in moves {
@@ -568,6 +691,7 @@ impl History {
                 let _ = shift_all(construction, from, *by);
             }
             Operation::Bend { after, .. } => replace_document(construction, after),
+            Operation::Slider { slider, at, made } => put_slider(construction, slider, *at, *made),
         }
         self.undo.push(operation);
         true
@@ -1183,6 +1307,75 @@ mod tests {
             Err(GeometryError::InvalidCoordinate)
         );
         assert_eq!(h.undo_len(), steps);
+    }
+
+    #[test]
+    fn sliders_stay_when_a_change_of_curvature_is_undone() {
+        let mut c = Construction::new();
+        let mut history = History::new();
+        c.add_point(Vec2::new(0.5, 0.5)).unwrap();
+        history.bend(&mut c, -0.5, false, false).unwrap();
+        let slider = crate::Parameter {
+            name: "k".into(),
+            value: 2.0,
+            min: 0.0,
+            max: 3.0,
+        };
+        c.set_parameter(slider.clone()).unwrap();
+        assert!(history.undo(&mut c));
+        assert_eq!(c.parameters, vec![slider.clone()]);
+        assert!(history.redo(&mut c));
+        assert_eq!(c.parameters, vec![slider]);
+    }
+
+    #[test]
+    fn a_slider_in_use_stays_and_no_undo_leaves_a_formula_without_one() {
+        let slider = |value| Parameter {
+            name: "k".into(),
+            value,
+            min: 0.0,
+            max: 9.0,
+        };
+        let opens = |c: &Construction| Construction::from_json(&c.to_json().unwrap()).unwrap();
+        let mut c = Construction::new();
+        let mut h = History::new();
+        h.record_slider(&mut c, slider(2.0)).unwrap();
+        // Its value is no step.
+        h.record_slider(&mut c, slider(3.0)).unwrap();
+        assert_eq!(h.undo_len(), 1);
+        for formula in ["k x", "x + k y <= 4", "x^2 + y^2 = k"] {
+            let id = h.record_add(&mut c, |c| c.add_formula(formula)).unwrap();
+            assert_eq!(
+                h.record_slider_removal(&mut c, "k")
+                    .unwrap_err()
+                    .to_string(),
+                format!("the slider k is used by #{}", id.0)
+            );
+            h.record_remove(&mut c, id).unwrap();
+        }
+        let curve = |c: &mut Construction, name: &str| {
+            c.add_parametric("k cos(t)", "sin(t)", name, 0.0, 1.0)
+        };
+        let id = h.record_add(&mut c, |c| curve(c, "t")).unwrap();
+        assert!(h.record_slider_removal(&mut c, "k").is_err());
+        h.record_remove(&mut c, id).unwrap();
+        h.record_slider_removal(&mut c, "k").unwrap();
+        assert!(c.parameters.is_empty());
+        // Made anew and used, then all of it undone and done again: every state on the way is a file that opens.
+        h.record_slider(&mut c, slider(5.0)).unwrap();
+        h.record_add(&mut c, |c| c.add_formula("k x")).unwrap();
+        let last = opens(&c);
+        let mut steps = 0;
+        while h.undo(&mut c) {
+            opens(&c);
+            steps += 1;
+        }
+        assert!(c.parameters.is_empty() && c.objects.is_empty());
+        for _ in 0..steps {
+            assert!(h.redo(&mut c));
+            opens(&c);
+        }
+        assert_eq!(c, last);
     }
 
     #[test]

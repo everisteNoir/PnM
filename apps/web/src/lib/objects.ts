@@ -1,4 +1,4 @@
-import type { GeometryObject, PointPositions } from './types';
+import { isInequality, type GeometryObject, type PointPositions } from './types';
 
 // What an object is called and how it is described, wherever the interface lists or names one.
 
@@ -151,7 +151,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'arc': case 'sector': return `Centre P${object.kind.data.center} from P${object.kind.data.start} to P${object.kind.data.end}`;
     case 'semicircle': return `Diameter P${object.kind.data.a}–P${object.kind.data.b}`;
     case 'function': return `f(x) = ${object.kind.data.expression}`;
-    case 'implicit': return `Curve ${object.kind.data.expression}`;
+    case 'implicit': return `${isInequality(object) ? 'Region' : 'Curve'} ${object.kind.data.expression}`;
     case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
     case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
     case 'tangent_at': return `At P${object.kind.data.point}`;
@@ -184,7 +184,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'gasket': return `Touching at P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c} · ${object.kind.data.depth} deep`;
     case 'flow': return `From P${object.kind.data.from} to P${object.kind.data.to}`;
     case 'translate': return `P${object.kind.data.point} moved by P${object.kind.data.from}→P${object.kind.data.to}`;
-    case 'dilate': return `P${object.kind.data.point} scaled ×${object.kind.data.factor} from P${object.kind.data.center}`;
+    case 'dilate': return `P${object.kind.data.point} scaled ×${object.kind.data.by ?? object.kind.data.factor} from P${object.kind.data.center}`;
     default: return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;
   }
 }

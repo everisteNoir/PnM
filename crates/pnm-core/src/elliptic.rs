@@ -1105,7 +1105,10 @@ impl Construction {
                     Some(c) => (Some(c.rho), Some(place(middle(c.center, c.point_at(0.0))))),
                     None => (None, None),
                 },
-                Quantity::Slope | Quantity::CrossRatio | Quantity::ParallelAngle => (None, None),
+                Quantity::Slope
+                | Quantity::CrossRatio
+                | Quantity::ParallelAngle
+                | Quantity::Dot => (None, None),
             };
             let anchor = dimension
                 .as_ref()

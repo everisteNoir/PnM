@@ -1469,7 +1469,10 @@ impl Construction {
                     Some(c) => (Some(c.rho), place(midway(c.center, c.point_at(0.0)))),
                     None => (None, None),
                 },
-                Quantity::Slope | Quantity::CrossRatio | Quantity::ParallelAngle => (None, None),
+                Quantity::Slope
+                | Quantity::CrossRatio
+                | Quantity::ParallelAngle
+                | Quantity::Dot => (None, None),
             };
             // The number is written on its dimension line when it has one.
             let anchor = dimension

@@ -1,7 +1,9 @@
 //! Objects drawn from what they hold rather than constructed: texts and parametric curves.
 //! Both belong to the Euclidean plane.
 
-use crate::{expr, Construction, GeometryError, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE};
+use crate::{
+    expr, live, Construction, GeometryError, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE,
+};
 use std::collections::BTreeMap;
 
 /// Longest text object, in characters.
@@ -32,6 +34,7 @@ impl Construction {
             content: content.into(),
             position,
             anchor,
+            live: live::is_live(content),
         })
     }
 
@@ -45,6 +48,7 @@ impl Construction {
         let ObjectKind::Text {
             content: slot,
             position,
+            live: slot_live,
             ..
         } = &mut object.kind
         else {
@@ -52,6 +56,7 @@ impl Construction {
         };
         check_text(content, *position)?;
         *slot = content.into();
+        *slot_live = live::is_live(content);
         Ok(())
     }
 

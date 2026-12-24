@@ -1596,6 +1596,7 @@ mod tests {
                 point: a,
                 center: b,
                 factor: 2.0,
+                by: None,
             },
         ] {
             assert!(!c.kind_supported(&kind));

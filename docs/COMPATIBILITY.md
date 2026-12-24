@@ -42,6 +42,16 @@ This matrix is a roadmap and audit record. An empty status does not mean a forma
 
 `geometry` may also carry `curvature` (−1 to 1) and `unit`, on a hyperbolic, spherical or elliptic document bent to another curvature or length scale; one with K = −1 or +1 and unit 1 is written without them, as before, and older builds reject the others. Coordinates are then those of the model at K = ∓1 and the length scale is unit / √|K|. `family: "curvature"` (model `curvature_plane`) is read and opened as the Euclidean, hyperbolic or spherical plane of its curvature. `family: "minkowski"` (model `minkowski_plane`) and `family: "torus"`, `"mobius"` and `"klein_bottle"` (models `flat_torus`, `mobius_strip`, `flat_klein_bottle`) are also supported; each accepts only the kinds its dock offers, and everything else is rejected on load. A Euclidean, hyperbolic or spherical document may carry `symmetry` (`p` and `q` from 3 to 12, and `turns` and `plain`), when its curvature is the one those numbers need. On the glued surfaces coordinates are those of a rectangle 12 wide and 8 tall about the origin, a position outside it is read as the place it is glued to, and an intersection may have an index up to 63. `null_line` and `boost` exist only in Minkowski documents. The kinds and limits of `family: "riemannian"` (model `conformal_plane`) and `family: "inversive"` (model `inversive_plane`) are listed in `docs/RIEMANNIAN.md` and `docs/INVERSIVE.md`. Older builds reject all these files, and `.ggb` export refuses them.
 
+## Native `.pnm.json`: texts with values, inequalities, factors from sliders
+
+These are new kinds of content in fields and objects there already were, so the schema version stays 2. A project without them is written as before; an older build refuses one that has them, or cannot read its formula.
+
+- A `text` with `"live": true` writes the values between its braces. Without the field it says its `content` as it is, braces included.
+- An `implicit` object whose `expression` has one of `<`, `<=`, `>`, `>=` is an inequality. A `function` such as `x >= 0` from an older project is still the graph of 0 and 1 it was.
+- A `dilate` with `"by": "2k"` takes its factor from that formula of sliders; `factor` is what it was when it was made.
+- `point_on` and `tangent_at` may name a `function`; the `parameter` of the point is its x.
+- Two points of a line, a segment or a vector may stand on one spot.
+
 ## GeoGebra `.ggb` — what is supported (Phase 3)
 
 `.ggb` is a ZIP archive; the browser unpacks `geogebra.xml` (bounded to 16 MiB, zip-bomb safe) and `pnm-import` converts it. DTDs are refused.
@@ -63,7 +73,7 @@ This matrix is a roadmap and audit record. An empty status does not mean a forma
 | Distance, Length, Perimeter, Area, Radius, Slope | Measurement | |
 | point written as `A + (dx, dy)` | Fixed offset from `A` | |
 | Tangent(point, circle) | Both tangents | |
-| Point(path) | Point on object | Slides along a line, segment, ray or circle; start position from the stored coordinates |
+| Point(path) | Point on object | Slides along a line, segment, ray, circle or the graph of a function; start position from the stored coordinates |
 | Semicircle, CircleSector, CircleArc | Semicircle, sector, arc | |
 | Circle(centre, segment) | Compass circle | Radius stays equal to the segment length |
 | text with fixed words | Text | At a place or on a point; a text built from values, or pinned to the screen, is reported |

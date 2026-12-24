@@ -2,16 +2,16 @@
  * Measurements are computed by the engine; this file only decodes them and decides how a value reads.
  * Nothing here knows any geometry: a distance is a distance in whatever space the document lives in.
  */
-export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle';
+export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot';
 
 /** A dimension line as in technical drawing: world-space polylines `[x0, y0, x1, y1, ...]`, curved when the space is. */
 export interface Dimension { line: Float64Array; feet: [Float64Array, Float64Array]; }
 
-export interface MeasureValue { value: number; x: number; y: number; dimension: Dimension | null; /** The rest of a complex cross-ratio, whose real part is the value. */ imaginary?: number; }
+export interface MeasureValue { value: number; x: number; y: number; dimension: Dimension | null; /** The rest of a complex cross-ratio, whose real part is the value. */ imaginary?: number; /** What the engine writes before the number, when that is more than a symbol. */ name?: string; }
 
 /** The short name written before the number on the canvas. */
 export const QUANTITY_SYMBOL: Record<Quantity, string> = {
-  distance: 'd', length: 'ℓ', perimeter: 'P', area: 'A', radius: 'r', slope: 'm', cross_ratio: 'λ', parallel_angle: 'Π',
+  distance: 'd', length: 'ℓ', perimeter: 'P', area: 'A', radius: 'r', slope: 'm', cross_ratio: 'λ', parallel_angle: 'Π', dot: '·',
 };
 
 /** Decodes the engine's flat list: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1` per measurement. */
@@ -45,12 +45,12 @@ export function measureNumber(value: number): string {
 
 /** `d = 5`, `A = 12.57`, `m = undefined`. In spacetime a length is written by its kind: the engine gives the
  * proper distance of a space-like interval as it is and the proper time of a time-like one negated. */
-export function measureText(quantity: Quantity, value: number, spacetime = false, imaginary = 0): string {
+export function measureText(quantity: Quantity, value: number, spacetime = false, imaginary = 0, name = QUANTITY_SYMBOL[quantity]): string {
   if (imaginary) return `${QUANTITY_SYMBOL[quantity]} = ${measureNumber(value)} ${imaginary < 0 ? '−' : '+'} ${measureNumber(Math.abs(imaginary))}i`;
   if (spacetime && quantity !== 'area') {
     if (value > 0) return `σ = ${measureNumber(value)}`;
     if (value < 0) return `τ = ${measureNumber(-value)}`;
     return value === 0 ? 's = 0' : 'undefined';
   }
-  return `${QUANTITY_SYMBOL[quantity]} = ${measureNumber(value)}${quantity === 'parallel_angle' && Number.isFinite(value) ? '°' : ''}`;
+  return `${name} = ${measureNumber(value)}${quantity === 'parallel_angle' && Number.isFinite(value) ? '°' : ''}`;
 }

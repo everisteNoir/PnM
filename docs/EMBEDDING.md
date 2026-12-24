@@ -1,23 +1,104 @@
-# Opening and embedding figures from a web address
+# Putting figures on a web page
 
-PnM can open a figure from its address, either in the whole app or as a bare picture inside another page.
+PnM can open a figure from its web address, either in the whole app or as a bare, live picture inside another page. There
+is nothing to install and no key to ask for: a page needs a figure file on a server and an `<iframe>`.
 
 | Address | What it shows |
 | --- | --- |
-| `https://everistenoir.github.io/PnM/?src=<figure>` | The whole app with that figure open |
 | `https://everistenoir.github.io/PnM/?embed=1&src=<figure>` | Only the figure, for an `<iframe>` |
+| `https://everistenoir.github.io/PnM/?src=<figure>` | The whole app with that figure open |
 
-`<figure>` is the full address of a `.pnm.json` or `.ggb` file, passed through `encodeURIComponent`:
+`<figure>` is the full address of a `.pnm.json` or `.ggb` file, passed through `encodeURIComponent`.
+
+## In three steps
+
+### 1. Make the figure and save it
+
+Draw it in [the app](https://everistenoir.github.io/PnM/) and choose **Save** in the menu, or press `Ctrl S`. The browser downloads
+a `.pnm.json` file. A `.ggb` file from GeoGebra works too, as far as it can be imported (see [COMPATIBILITY.md](COMPATIBILITY.md));
+open it in the app first, which lists what it leaves out.
+
+Before saving:
+
+- Leave out what the reader does not need. The view fits itself to the figure when it opens.
+- **Points that must stay:** right click on them, choose **Bring forward** to put them on another layer, then **Lock layer**. Points of 3D
+  space have no layers and can always be dragged.
+- **Sliders** come along with their ends and values. Type `k = 2` or `k = 2, 0..3` in the bar of the **Function graph** tool to make one.
+
+### 2. Put the file on a server
+
+Any server will do that sends files over `https` and lets other sites read them. The second is called CORS: the answer has to carry the
+header `Access-Control-Allow-Origin`. GitHub Pages and `raw.githubusercontent.com` send it already. Elsewhere it is
+set once, for the folder of the figures:
+
+```nginx
+# nginx
+location /figures/ {
+    add_header Access-Control-Allow-Origin "*";
+}
+```
+
+```apache
+# Apache, in the .htaccess file of the folder (needs mod_headers)
+Header set Access-Control-Allow-Origin "*"
+```
+
+```text
+# Netlify and Cloudflare Pages, in the file _headers
+/figures/*
+  Access-Control-Allow-Origin: *
+```
 
 ```js
-const figure = 'https://example.org/figures/circle.pnm.json';
-const address = `https://everistenoir.github.io/PnM/?embed=1&src=${encodeURIComponent(figure)}`;
+// Express
+app.use('/figures', (request, response, next) => {
+  response.set('Access-Control-Allow-Origin', '*');
+  next();
+}, express.static('figures'));
 ```
 
+`*` lets every site read the files. To let PnM alone read them, write `https://everistenoir.github.io` instead.
+
+- The address starts with `https:`. `http:` is accepted for `localhost` and `127.0.0.1` only, to try things out.
+- Cookies are never sent with the request, so a file behind a sign-in cannot be opened.
+- The file is at most 16 MiB. It is read as GeoGebra when its path ends in `.ggb`, and as a PnM project otherwise.
+
+### 3. Frame it
+
 ```html
-<iframe src="https://everistenoir.github.io/PnM/?embed=1&amp;src=https%3A%2F%2Fexample.org%2Ffigures%2Fcircle.pnm.json"
-        title="A circle through three points" width="100%" height="420" style="border: 0" loading="lazy"></iframe>
+<iframe src="https://everistenoir.github.io/PnM/?embed=1&amp;src=https%3A%2F%2Fexample.org%2Ffigures%2Ftangent.pnm.json"
+        title="A tangent to a parabola" width="100%" height="420" style="border: 0" loading="lazy"></iframe>
 ```
+
+With many figures, let a script write the addresses, so that none is encoded by hand:
+
+```html
+<div class="figure" data-src="/figures/tangent.pnm.json" data-title="A tangent to a parabola"></div>
+
+<script>
+  for (const place of document.querySelectorAll('.figure')) {
+    const address = new URL('https://everistenoir.github.io/PnM/');
+    // The address of the figure has to be a full one; searchParams encodes it.
+    address.searchParams.set('embed', '1');
+    address.searchParams.set('src', new URL(place.dataset.src, location.href).href);
+    const frame = document.createElement('iframe');
+    frame.src = address.href;
+    frame.title = place.dataset.title;
+    frame.loading = 'lazy';
+    frame.style.cssText = 'width: 100%; height: 420px; border: 0';
+    place.append(frame);
+  }
+</script>
+```
+
+- Give each frame a `title`: a screen reader says it.
+- `loading="lazy"` lets a page with many figures load each one as the reader comes to it.
+- If the page has a `Content-Security-Policy`, allow the frame: `frame-src https://everistenoir.github.io`.
+
+Two figures to try, both from the `examples` folder of the repository:
+
+- [a tangent and a secant](https://everistenoir.github.io/PnM/?embed=1&src=https%3A%2F%2Fraw.githubusercontent.com%2FeveristeNoir%2FPnM%2Fmain%2Fexamples%2Ftangent.pnm.json)
+- [a system of inequalities](https://everistenoir.github.io/PnM/?embed=1&src=https%3A%2F%2Fraw.githubusercontent.com%2FeveristeNoir%2FPnM%2Fmain%2Fexamples%2Finequalities.pnm.json)
 
 ## Parameters
 
@@ -34,25 +115,43 @@ const address = `https://everistenoir.github.io/PnM/?embed=1&src=${encodeURIComp
 embedded figure has the Space theme with its grid and axes (the Manim theme has neither unless asked), and the whole app
 uses what the reader has set. A figure made only of 3D objects opens in 3D by itself.
 
-## The server of the figure
+## What moves in an embedded figure
 
-- The address starts with `https:`. `http:` is accepted for `localhost` and `127.0.0.1` only, for development.
-- The server must let other sites read the file (CORS), for example with the header `Access-Control-Allow-Origin: *`.
-  GitHub Pages sends it. Cookies are never sent with the request, so a file behind a sign-in cannot be opened.
-- The file is at most 16 MiB. It is read as GeoGebra when its path ends in `.ggb`, and as a PnM project otherwise.
+The reader can drag the free points and move the sliders, and everything built on them follows. These four tools are made for
+lessons, and work in a frame as they do in the app.
 
-When the figure cannot be opened, the reason is shown in its place.
+**Values in a text.** Take the **Text** tool, click where the words begin and write them in Properties. What stands between braces is worked out
+from the figure and changes as it is dragged:
+
+```text
+a² = {BC^2}
+b² + c² − 2bc·cos A = {AC^2 + AB^2 - 2*AC*AB*cos(∠BAC)}
+S = {area(ABC):2}
+```
+
+`:2` asks for two decimals, and what has no value shows as `?`. All that can be written is in [LIVE_TEXT.md](LIVE_TEXT.md).
+
+**Systems of inequalities.** Type them in the bar of the **Function graph** tool, one at a time or together: `x >= 0, y >= 0, x + 2y < 8`. What
+they have in common is hatched, and what is left out has red crosses. The border is solid for `<=` and `>=` and dashed
+for `<` and `>`. A slider may stand in them, `x + 2y <= m`, and the region follows it. **Corners of a region of inequalities**, beside the
+Function graph tool, puts a point on each corner of a polygon, which a text can then name.
+
+**Points and tangents on a graph.** Click a graph with the **Point** tool: the point runs along it when it is dragged. **Tangent at a point on a
+curve** gives the tangent there, which is gone where there is none, as at the corner of `abs(x)`. For a secant, draw a **Line** through two
+points of the graph; as one is dragged to the other, it turns into the tangent.
+
+**Vectors.** The **Vectors** group has the sum of two vectors as a parallelogram or tip to tail, a vector times a number, the
+projection of one onto another, and the dot product. The number may be a formula of sliders, such as `k` or `2k`. The results hang on the
+vectors they were made from.
 
 ## In a frame
 
-The reader can drag points, move the sliders, zoom, and press **Reset** to go back to the figure as it was opened. The
+Besides dragging points and moving sliders, the reader can zoom, and press **Reset** to go back to the figure as it was opened. The
 toolbar, the menus, the panels, the keyboard shortcuts and dropping files are off, and so are the stars behind the figure.
 
 - **Scrolling.** The mouse wheel scrolls the page around the frame. It zooms the figure while Ctrl or Cmd is held.
   On a touch screen a finger moved up or down scrolls the page, unless it started on a point; two fingers zoom and move
   the figure.
-- **Points that must stay.** Before saving the figure, right click on them, choose **Bring forward** to put them on another
-  layer, then **Lock layer**. Points of 3D space have no layers and can always be dragged.
 - **Nothing is kept.** An embedded figure reads and writes no draft and no settings on the device.
 - **Not shown.** What a `.ggb` file has that could not be imported is listed only in the whole app, and a presentation
   timeline is not played.
@@ -63,3 +162,15 @@ A figure that is only looked at leaves the reader's own draft alone. The first c
 is opened: `src` and the options above then leave the address, and reloading the page brings back the changed figure. If the
 page is reloaded within about a third of a second of the first change, the address may still name the original; the
 change is in the draft then, and opening PnM without parameters shows it.
+
+## When a figure does not open
+
+The reason is shown in its place.
+
+| It says | What to do |
+| --- | --- |
+| cannot be reached, or does not let other sites read this file (CORS) | Open the address of the file by itself. If that works, the server does not send the header of step 2 |
+| answered with error 404 | The address is wrong, or the file is not there |
+| Only https addresses can be opened | Serve the file over `https` |
+| Its address is not a full web address | Give the whole address, `https://…`, not a path such as `/figures/a.pnm.json` |
+| The file is too large | Keep the file under 16 MiB |

@@ -3,10 +3,10 @@ import { curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, t
 import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
-import { glow } from './quality';
+import { glow, lowQuality } from './quality';
 import { isManim, smooth } from './theme';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
-import { isPointObject, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
+import { isInequality, isPointObject, isVector, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
 /** Grid lines closer on screen than this are not drawn; they are at full strength twice as far apart. */
@@ -203,11 +203,18 @@ type FunctionSampler = (id: number, xMin: number, xMax: number, count: number) =
 let functionSampler: FunctionSampler | null = null;
 export function setFunctionSampler(sampler: FunctionSampler | null): void { functionSampler = sampler; }
 
-/** Segments `[x0, y0, x1, y1, ...]` of an equation's curve inside a world box. Set by the app. */
+/** The curve of an equation or the border of an inequality inside a world box: `[x, y, ...]`, with a NaN pair between two pieces. Set by the app. */
 type ImplicitSampler = (id: number, xMin: number, yMin: number, xMax: number, yMax: number, cols: number, rows: number) => Float64Array | null;
+/** The same for what some inequalities have in common: closed outlines. */
+type RegionSampler = (ids: number[], xMin: number, yMin: number, xMax: number, yMax: number, cols: number, rows: number) => Float64Array | null;
+/** The texture of it: the middles of the crosses on what is left out, then the strokes of the hatching, `gap` apart. */
+type TextureSampler = (...at: [...Parameters<RegionSampler>, gap: number]) => Float64Array | null;
 let implicitSampler: ImplicitSampler | null = null;
+let textureSampler: TextureSampler | null = null;
+let regionSampler: RegionSampler | null = null;
 let implicitRevision = 0;
 export function setImplicitSampler(sampler: ImplicitSampler | null): void { implicitSampler = sampler; }
+export function setRegionSampler(region: RegionSampler | null, texture: TextureSampler | null): void { regionSampler = region; textureSampler = texture; }
 /** Call when anything an equation depends on may have changed (the construction or a slider). */
 export function invalidateImplicit(): void { implicitRevision++; }
 
@@ -218,6 +225,8 @@ export function invalidateImplicit(): void { implicitRevision++; }
 const OVERSCAN = .25;
 interface WorldCache { key: string; lo: Vec2; hi: Vec2; flat: Float64Array; screenKey: string; screen: Vec2[][]; }
 const implicitCache = new Map<number, WorldCache>();
+/** By the ids of the inequalities, joined with commas. */
+const regionCache = new Map<string, WorldCache>(), textureCache = new Map<string, WorldCache>();
 const functionCache = new Map<number, WorldCache>();
 
 function viewBox(width: number, height: number, view: CanvasView) {
@@ -226,36 +235,51 @@ function viewBox(width: number, height: number, view: CanvasView) {
 }
 const inside = (cache: WorldCache, box: ReturnType<typeof viewBox>) => box.xMin >= cache.lo.x && box.xMax <= cache.hi.x && box.yMin >= cache.lo.y && box.yMax <= cache.hi.y;
 
-/** Screen segments of an equation's curve, resampled only when the view leaves the sampled box. */
-function implicitRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
+/** Screen runs of what `sample` finds in a world box, sampled again only when the view leaves that box. */
+function sampledRuns<Key>(caches: Map<Key, WorldCache>, of: Key, width: number, height: number, view: CanvasView, sample: (lo: Vec2, hi: Vec2, cols: number, rows: number) => Float64Array | null | undefined): Vec2[][] {
   const box = viewBox(width, height, view);
-  const key = `${width}|${height}|${view.zoom}|${implicitRevision}`;
-  let cache = implicitCache.get(id);
+  // While the machine lags the cells are twice as wide. Where a curve crosses them stays exact, so it hardly shows.
+  const cell = lowQuality() ? 9 : 4.5;
+  const key = `${width}|${height}|${view.zoom}|${implicitRevision}|${cell}`;
+  let cache = caches.get(of);
   if (!cache || cache.key !== key || !inside(cache, box)) {
     // Zooming or editing resamples every frame, so sample tightly then; extra margin only once the view is just panning.
     const over = cache && cache.key === key ? OVERSCAN : 0;
     const mx = (box.xMax - box.xMin) * over, my = (box.yMax - box.yMin) * over;
     const lo = { x: box.xMin - mx, y: box.yMin - my }, hi = { x: box.xMax + mx, y: box.yMax + my };
-    const cols = Math.min(500, Math.max(8, Math.ceil(width * (1 + 2 * over) / 4.5))), rows = Math.min(500, Math.max(8, Math.ceil(height * (1 + 2 * over) / 4.5)));
+    const cols = Math.min(500, Math.max(8, Math.ceil(width * (1 + 2 * over) / cell))), rows = Math.min(500, Math.max(8, Math.ceil(height * (1 + 2 * over) / cell)));
     let flat: Float64Array | null = null;
-    try { flat = implicitSampler?.(id, lo.x, lo.y, hi.x, hi.y, cols, rows) ?? null; } catch { flat = null; }
+    try { flat = sample(lo, hi, cols, rows) ?? null; } catch { flat = null; }
     // A deleted curve is gone from the engine; keep drawing its last shape while it fades out.
     if (!flat && cache) return cache.screen;
     cache = { key, lo, hi, flat: flat ?? new Float64Array(0), screenKey: '', screen: [] };
-    implicitCache.set(id, cache);
+    caches.set(of, cache);
   }
   const screenKey = `${view.x}|${view.y}`;
   if (cache.screenKey !== screenKey) {
-    const segments: Vec2[][] = [];
+    const runs: Vec2[][] = [];
     const flat = cache.flat;
-    for (let i = 0; i + 3 < flat.length; i += 4) {
-      segments.push([screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view), screenPoint({ x: flat[i + 2], y: flat[i + 3] }, width, height, view)]);
+    let run: Vec2[] = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) {
+      if (Number.isFinite(flat[i])) run.push(screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view));
+      else { runs.push(run); run = []; }
     }
-    cache.screen = segments;
+    if (run.length) runs.push(run);
+    cache.screen = runs;
     cache.screenKey = screenKey;
   }
   return cache.screen;
 }
+
+/** Screen runs of an equation's curve or an inequality's border. */
+const implicitRuns = (id: number, width: number, height: number, view: CanvasView) =>
+  sampledRuns(implicitCache, id, width, height, view, (lo, hi, cols, rows) => implicitSampler?.(id, lo.x, lo.y, hi.x, hi.y, cols, rows));
+/** Screen outlines of the region of the inequality `id`. */
+const regionRings = (id: number, width: number, height: number, view: CanvasView) =>
+  sampledRuns(regionCache, String(id), width, height, view, (lo, hi, cols, rows) => regionSampler?.([id], lo.x, lo.y, hi.x, hi.y, cols, rows));
+/** The middles of the crosses on what the inequalities `ids` leave out, then the strokes on what they have in common. */
+const regionTexture = (ids: number[], width: number, height: number, view: CanvasView) =>
+  sampledRuns(textureCache, ids.join(), width, height, view, (lo, hi, cols, rows) => textureSampler?.(ids, lo.x, lo.y, hi.x, hi.y, cols, rows, HATCH_GAP / (WORLD_SCALE * view.zoom)));
 
 /** Screen runs of a function graph, broken at undefined values and poles. */
 function functionRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
@@ -365,7 +389,14 @@ export function hitTestCurve(
     if (object.hidden) continue;
     let distance = Infinity;
     const straight = straights.get(object.id);
-    if (straight) {
+    if (!straight && isVector(object)) {
+      const ends = object.kind.data as { start: number; end: number };
+      const p = positions.get(ends.start), q = positions.get(ends.end);
+      if (!p || !q || hyperbolicShapes) continue;
+      const at = screenPoint(p, width, height, view);
+      if (!isZeroVector(at, screenPoint(q, width, height, view))) continue;
+      distance = Math.abs(Math.hypot(x - at.x, y - at.y) - ZERO_RING);
+    } else if (straight) {
       const pa = screenPoint(straight.origin, width, height, view);
       const pb = screenPoint(
         { x: straight.origin.x + straight.direction.x, y: straight.origin.y + straight.direction.y },
@@ -419,10 +450,13 @@ export function hitTestCurve(
         distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
       }
     } else if (object.kind.type === 'implicit') {
-      for (const [a, b] of implicitRuns(object.id, width, height, view)) {
-        const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
-        const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
-        distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
+      for (const run of implicitRuns(object.id, width, height, view)) {
+        for (let i = 1; i < run.length; i++) {
+          const a = run[i - 1], b = run[i];
+          const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+          const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2));
+          distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
+        }
       }
     } else if (object.kind.type === 'function') {
       for (const run of functionRuns(object.id, width, height, view)) {
@@ -946,6 +980,7 @@ export function drawConstruction(
     }
   }
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
+  if (!hyperbolicShapes) drawRegions(context, construction, extras, width, height, view);
   for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
   if (neck > 0) drawNeck(context, cx, cy, neck * scale);
   for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(context, hole, width, height, view);
@@ -1256,6 +1291,66 @@ const fillAlpha = (emphasised: boolean) => (isManim() ? (emphasised ? .62 : .52)
 /** The radius of a point without one of its own. Manim's Dot is a plain filled disc, larger than a star. */
 const pointSize = (object: GeometryObject) => (isManim() ? (object.kind.type !== 'point' ? 5 : 5.5) : object.kind.type !== 'point' ? 2.8 : 3.6);
 
+/** How far apart the strokes on a common region are, in pixels, and how far a cross reaches. */
+const HATCH_GAP = 10, CROSS_REACH = HATCH_GAP / 3;
+/** The colour of the crosses on what is left out. */
+const LEFT_OUT = '252,98,85';
+/** How strongly the region of one inequality, the hatching and the crosses show. */
+const REGION = { own: .05, hatch: .42, cross: .5 }, REGION_MANIM = { own: .08, hatch: .55, cross: .6 };
+
+/**
+ * The regions of the inequalities that show: each is faintly filled, what they have in common is hatched and the rest is
+ * crossed out. While some come or go, the texture with them crosses over into the one without them.
+ */
+function drawRegions(context: CanvasRenderingContext2D, construction: Construction, extras: Extras, width: number, height: number, view: CanvasView): void {
+  const present = [...construction.objects.map((object) => ({ object, level: 1 })), ...(extras.ghosts ?? []).flatMap((ghost) => ghost.objects.map((object) => ({ object, level: 1 - smoothStep(Math.min(1, (extras.now - ghost.t0) / GHOST_MS)) })))]
+    .filter(({ object }) => isInequality(object))
+    .map(({ object, level }) => ({ object, level: level * Math.min(1, revealProgress(extras, object.id)) * visibility({ ...object, style: undefined }, extras, false) }))
+    .filter(({ level }) => level > .003);
+  const used = new Set<string>();
+  const strength = isManim() ? REGION_MANIM : REGION;
+  for (const { object, level } of present) {
+    used.add(String(object.id));
+    context.beginPath();
+    for (const ring of regionRings(object.id, width, height, view)) {
+      ring.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
+      context.closePath();
+    }
+    context.fillStyle = `rgba(${rgbOf(toned(object))},${strength.own * level * (object.style?.opacity ?? 1)})`;
+    context.fill('evenodd');
+  }
+  const colors = new Set(present.map(({ object }) => rgbOf(toned(object))));
+  const ink = colors.size === 1 ? [...colors][0] : inkRgb();
+  const texture = (list: typeof present, level: number) => {
+    if (!list.length) return;
+    const ids = list.map(({ object }) => object.id).sort((a, b) => a - b);
+    used.add(ids.join());
+    if (level <= .003) return;
+    const [crosses = [], ...hatching] = regionTexture(ids, width, height, view);
+    context.lineWidth = 1.2;
+    context.lineCap = 'round';
+    context.beginPath();
+    for (const [a, b] of hatching) { context.moveTo(a.x, a.y); context.lineTo(b.x, b.y); }
+    context.strokeStyle = `rgba(${ink},${strength.hatch * level})`;
+    context.stroke();
+    context.beginPath();
+    for (const { x, y } of crosses) {
+      if (x < -CROSS_REACH || y < -CROSS_REACH || x > width + CROSS_REACH || y > height + CROSS_REACH) continue;
+      context.moveTo(x - CROSS_REACH, y - CROSS_REACH); context.lineTo(x + CROSS_REACH, y + CROSS_REACH);
+      context.moveTo(x - CROSS_REACH, y + CROSS_REACH); context.lineTo(x + CROSS_REACH, y - CROSS_REACH);
+    }
+    context.strokeStyle = `rgba(${LEFT_OUT},${strength.cross * level})`;
+    context.stroke();
+  };
+  context.save();
+  const changing = present.filter(({ level }) => level < .999);
+  const level = changing.length ? Math.min(...changing.map((o) => o.level)) : 1;
+  texture(present, level);
+  if (changing.length) texture(present.filter((o) => !changing.includes(o)), 1 - level);
+  context.restore();
+  for (const cache of [regionCache, textureCache]) for (const key of cache.keys()) if (!used.has(key)) cache.delete(key);
+}
+
 function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
   const bloom = progress >= 1 ? 1 : Math.max(0, (progress - .55) / .45);
   if (alpha <= .003 || bloom <= 0 || (object.kind.type !== 'polygon' && object.kind.type !== 'sector')) return;
@@ -1301,6 +1396,17 @@ function drawCurve(pen: Pen, maps: SceneMaps, object: GeometryObject, width: num
   if (light > .01) for (let i = 0; i < tips.length; i += 2) pen.glow(tips[i], tips[i + 1], 16, light * faded, WHITE);
 }
 
+/** A vector whose ends stand in one place has no direction: a small ring shows that it is there. */
+const ZERO_RING = 7;
+const isZeroVector = (p: Vec2, q: Vec2) => Math.hypot(q.x - p.x, q.y - p.y) < .01;
+function drawZeroVector(context: CanvasRenderingContext2D, object: GeometryObject, at: Vec2, progress: number): void {
+  context.beginPath();
+  context.arc(at.x, at.y, ZERO_RING * easeOut(Math.min(1, progress)), 0, Math.PI * 2);
+  context.lineWidth = object.style?.width ?? 1.5;
+  context.strokeStyle = `rgb(${rgbOf(toned(object))})`;
+  context.stroke();
+}
+
 /** The head of a vector: a filled triangle at the segment's end. While the vector is drawn in, the head rides the growing tip and swells to full size. */
 function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress = 1): void {
   const data = object.kind.data as { start: number; end: number };
@@ -1308,6 +1414,7 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
   if (!a || !b) return;
   const p = screenPoint(a, width, height, view);
   let q = screenPoint(b, width, height, view);
+  if (isZeroVector(p, q)) { drawZeroVector(context, object, p, progress); return; }
   let angle = Math.atan2(q.y - p.y, q.x - p.x);
   if (progress < 1) q = { x: p.x + (q.x - p.x) * progress, y: p.y + (q.y - p.y) * progress };
   // In the disk the segment is a curve: the head points along it where it ends, so it is read off the last stretch of the outline.
@@ -1523,6 +1630,10 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
 /** The lower left corner of each text object, in world units. Set by the app. */
 let textPositions = new Map<number, Vec2>();
 export function setTextPositions(at: Map<number, Vec2>): void { textPositions = at; }
+/** What the texts with values in them say now. Those that are gone stay, for the time they take to fade out. */
+const liveTexts = new Map<number, string>();
+export function setLiveText(id: number, shown: string | null): void { if (shown === null) liveTexts.delete(id); else liveTexts.set(id, shown); }
+const wordsOf = (id: number, content: string) => liveTexts.get(id) ?? content;
 export function textPosition(id: number): Vec2 | undefined { return textPositions.get(id); }
 const TEXT_LINE = 18;
 const textFont = () => uiFont(14);
@@ -1538,6 +1649,16 @@ function textBox(content: string, at: Vec2): { x: number; y: number; w: number; 
   return { x: at.x, y: at.y - h, w, h, lines };
 }
 
+/** The texts that show: where each begins in the world, and the size of it on the screen, above and to the right of there. */
+export function textFrames(construction: Construction): { at: Vec2; w: number; h: number }[] {
+  return construction.objects.flatMap((object) => {
+    const at = textPositions.get(object.id);
+    if (object.hidden || object.kind.type !== 'text' || !at) return [];
+    const { w, h } = textBox(wordsOf(object.id, object.kind.data.content), at);
+    return [{ at, w, h }];
+  });
+}
+
 /** The topmost text under the screen point `(x, y)`. */
 export function hitTestText(construction: Construction, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
   for (let i = construction.objects.length - 1; i >= 0; i--) {
@@ -1545,7 +1666,7 @@ export function hitTestText(construction: Construction, x: number, y: number, wi
     if (object.hidden || object.kind.type !== 'text') continue;
     const world = textPositions.get(object.id);
     if (!world) continue;
-    const box = textBox(object.kind.data.content, screenPoint(world, width, height, view));
+    const box = textBox(wordsOf(object.id, object.kind.data.content), screenPoint(world, width, height, view));
     if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) return object.id;
   }
   return null;
@@ -1555,7 +1676,7 @@ export function hitTestText(construction: Construction, x: number, y: number, wi
  *  fill follows half a step behind. */
 function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at: Vec2, on: boolean, alpha: number, write = 1): void {
   if (object.kind.type !== 'text' || alpha <= .003) return;
-  const box = textBox(object.kind.data.content, at);
+  const box = textBox(wordsOf(object.id, object.kind.data.content), at);
   context.save();
   context.globalAlpha = alpha;
   context.font = textFont();
@@ -1616,7 +1737,7 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
       if (Math.abs(u) <= half && v >= 3 && v <= size + 9) return object.id;
       continue;
     }
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary);
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
     const half = (textWidths?.measureText(text).width ?? text.length * 7) / 2 + 7;
     if (Math.abs(x - at.x) <= half && Math.abs(y - at.y) <= (size + 8) / 2) return object.id;
   }
@@ -1643,7 +1764,7 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
       continue;
     }
     context.font = uiFont(size);
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary);
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
     const half = context.measureText(text).width / 2 + 7;
     const tall = size + 8;
     context.beginPath();
@@ -2138,14 +2259,23 @@ function traceCurve(
     if (animating && tips) tips.push(c.x + Math.cos(arc.start + sweep) * radius, c.y - Math.sin(arc.start + sweep) * radius);
   } else if (object.kind.type === 'implicit') {
     // A new curve spreads outward from the origin of the plane.
-    const parts = implicitRuns(object.id, width, height, view);
-    const away = (a: Vec2, b: Vec2) => Math.hypot((a.x + b.x) / 2 - cx, (a.y + b.y) / 2 - cy);
+    const runs = implicitRuns(object.id, width, height, view);
+    const away = (p: Vec2) => Math.hypot(p.x - cx, p.y - cy);
+    // A straight border has only two ends: while it spreads it is cut into short steps.
+    const steps = (a: Vec2, b: Vec2) => (animating ? Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 4)) : 1);
     let farthest = 0;
-    if (animating) for (const [a, b] of parts) farthest = Math.max(farthest, away(a, b));
+    if (animating) for (const run of runs) for (const p of run) farthest = Math.max(farthest, away(p));
     const reach = animating ? progress * farthest : Infinity;
-    for (const [a, b] of parts) {
-      if (animating && away(a, b) > reach) continue;
-      context.moveTo(a.x, a.y); context.lineTo(b.x, b.y);
+    for (const run of runs) {
+      let drawing = false;
+      for (let i = 0; i < run.length; i++) {
+        const a = run[Math.max(0, i - 1)], n = steps(a, run[i]);
+        for (let k = 1; k <= n; k++) {
+          const p = n === 1 ? run[i] : { x: a.x + (run[i].x - a.x) * k / n, y: a.y + (run[i].y - a.y) * k / n };
+          if (animating && away(p) > reach) { drawing = false; continue; }
+          if (drawing) context.lineTo(p.x, p.y); else { context.moveTo(p.x, p.y); drawing = true; }
+        }
+      }
     }
   } else if (object.kind.type === 'function') {
     // A new graph grows out of the origin (x = 0) towards both sides.

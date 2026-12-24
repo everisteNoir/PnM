@@ -13,10 +13,13 @@
   let input: HTMLInputElement | undefined = $state();
   let list: HTMLDivElement | undefined = $state();
 
-  // Every word of the query must be somewhere in the command's name or group.
+  // Every word of the query must be somewhere in the command's name or group. Names that begin with the query come first.
   let found = $derived.by(() => {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return commands.filter((c) => { const text = `${c.label} ${c.group}`.toLowerCase(); return words.every((w) => text.includes(w)); });
+    const begins = (c: Command) => Number(c.label.toLowerCase().startsWith(query.trim().toLowerCase()));
+    return commands
+      .filter((c) => { const text = `${c.label} ${c.group}`.toLowerCase(); return words.every((w) => text.includes(w)); })
+      .sort((a, b) => begins(b) - begins(a));
   });
 
   function choose(command: Command | undefined): void {

@@ -96,6 +96,21 @@ pub struct ScenePolygon {
     pub style: Style,
 }
 
+/// The region of an inequality: closed outlines, filled by the even-odd rule and `strength` strong.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneRegion {
+    pub rings: Vec<Vec<Vec2>>,
+    pub strength: f64,
+    pub style: Style,
+}
+
+/// Short strokes that cover a region: the hatching of what the inequalities have in common, the crosses on the rest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneTexture {
+    pub strokes: Vec<[Vec2; 2]>,
+    pub style: Style,
+}
+
 /// A piece of writing centred on `position` (or starting there, `from_left`), turned `rotation` radians
 /// anticlockwise.
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +128,8 @@ pub struct SceneText {
 pub struct Scene {
     pub min: Vec2,
     pub max: Vec2,
+    pub regions: Vec<SceneRegion>,
+    pub textures: Vec<SceneTexture>,
     pub points: Vec<ScenePoint>,
     pub lines: Vec<SceneLine>,
     pub circles: Vec<SceneCircle>,
@@ -163,6 +180,10 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     for p in positions.values() {
         grow(*p);
     }
+    construction
+        .region_corners()
+        .into_iter()
+        .for_each(&mut grow);
     for (center, radius) in circles.values() {
         grow(*center + Vec2::new(*radius, *radius));
         grow(*center - Vec2::new(*radius, *radius));
@@ -199,6 +220,8 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     let mut scene = Scene {
         min,
         max,
+        regions: regions(construction, min, max),
+        textures: textures(construction, min, max),
         points: Vec::new(),
         lines: Vec::new(),
         circles: Vec::new(),
@@ -226,7 +249,14 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                 }
             }
             kind if kind.is_straight() => {
-                if let Some(g) = straights.get(&object.id) {
+                if construction.is_zero_vector(object.id) {
+                    if let Some((at, _)) = construction.vector_value(object.id) {
+                        let size = (max.x - min.x).max(max.y - min.y) * 0.008;
+                        scene
+                            .paths
+                            .push(crate::export_marks::zero_ring(at, size, style()));
+                    }
+                } else if let Some(g) = straights.get(&object.id) {
                     if let Some((t0, t1)) =
                         clip_parameters(g.origin, g.direction, g.min, g.max, min, max)
                     {
@@ -364,6 +394,9 @@ pub(crate) fn function_runs(
     Some(runs)
 }
 
+/// How many cells a picture is cut into, each way, to follow an equation or an inequality.
+const CELLS: (usize, usize) = (160, 160);
+
 /// The curve of an equation within a frame, piece by piece.
 pub(crate) fn implicit_runs(
     construction: &Construction,
@@ -371,16 +404,69 @@ pub(crate) fn implicit_runs(
     min: Vec2,
     max: Vec2,
 ) -> Option<Vec<Vec<Vec2>>> {
-    let flat = construction
-        .implicit_segments(id, (min.x, min.y), (max.x, max.y), 160, 160)
-        .ok()?;
-    let runs: Vec<Vec<Vec2>> = flat
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|s| vec![Vec2::new(s[0], s[1]), Vec2::new(s[2], s[3])])
-        .collect();
+    let runs = construction.implicit_runs(id, (min, max), CELLS).ok()?;
     (!runs.is_empty()).then_some(runs)
+}
+
+/// Every inequality faintly.
+fn regions(construction: &Construction, min: Vec2, max: Vec2) -> Vec<SceneRegion> {
+    let filled = |id: ObjectId| {
+        let rings = construction.region(&[id], (min, max), CELLS).ok()?;
+        let style = construction.get(id)?.style.clone().unwrap_or_default();
+        (!rings.is_empty()).then_some(SceneRegion {
+            rings,
+            strength: 0.05 * style.opacity.unwrap_or(1.0),
+            style,
+        })
+    };
+    let ids = construction.shown_inequalities();
+    ids.into_iter().filter_map(filled).collect()
+}
+
+/// The colour of the crosses on what a system of inequalities leaves out.
+pub const LEFT_OUT: &str = "#fc6255";
+/// How many strokes of the hatching are as wide apart as the picture.
+const HATCHES: f64 = 90.0;
+
+/// What the inequalities have in common is hatched, and the rest crossed out.
+fn textures(construction: &Construction, min: Vec2, max: Vec2) -> Vec<SceneTexture> {
+    let ids = construction.shown_inequalities();
+    let gap = (max.x - min.x) / HATCHES;
+    let made = if ids.is_empty() {
+        None
+    } else {
+        construction
+            .region_texture(&ids, (min, max), CELLS, gap)
+            .ok()
+    };
+    let Some(made) = made else {
+        return Vec::new();
+    };
+    // The hatching has the colour the inequalities share, if they do.
+    let color = |id: &ObjectId| construction.get(*id)?.style.as_ref()?.color.clone();
+    let shared = color(&ids[0]).filter(|c| ids.iter().all(|id| color(id).as_ref() == Some(c)));
+    let thin = |color, opacity| Style {
+        color,
+        width: Some(1.2),
+        opacity: Some(opacity),
+        ..Style::default()
+    };
+    let reach = gap * crate::region::CROSS_REACH;
+    let (up, down) = (Vec2::new(reach, reach), Vec2::new(reach, -reach));
+    let crosses = made.crosses.iter();
+    [
+        (made.hatching, thin(shared, 0.45)),
+        (
+            crosses
+                .flat_map(|m| [[*m - up, *m + up], [*m - down, *m + down]])
+                .collect(),
+            thin(Some(LEFT_OUT.into()), 0.6),
+        ),
+    ]
+    .into_iter()
+    .filter(|(strokes, _)| !strokes.is_empty())
+    .map(|(strokes, style)| SceneTexture { strokes, style })
+    .collect()
 }
 
 /// An arc as a polyline; a sector's also runs from and back to the centre.
@@ -725,6 +811,43 @@ pub fn to_svg(
         svg.push_str("</g>\n");
     }
     svg.push_str("<g>\n");
+    for region in &scene.regions {
+        let path: String = region
+            .rings
+            .iter()
+            .map(|ring| {
+                let points: Vec<String> = ring
+                    .iter()
+                    .map(|p| format!("{} {}", num(x(p.x)), num(y(p.y))))
+                    .collect();
+                format!("M{}Z", points.join("L"))
+            })
+            .collect();
+        svg.push_str(&format!(
+            "<path d=\"{path}\" fill=\"{}\" fill-opacity=\"{}\" fill-rule=\"evenodd\"/>\n",
+            region.style.color.as_deref().unwrap_or(colors.ink),
+            num(region.strength)
+        ));
+    }
+    for texture in &scene.textures {
+        let path: String = texture
+            .strokes
+            .iter()
+            .map(|[a, b]| {
+                format!(
+                    "M{} {}L{} {}",
+                    num(x(a.x)),
+                    num(y(a.y)),
+                    num(x(b.x)),
+                    num(y(b.y))
+                )
+            })
+            .collect();
+        svg.push_str(&format!(
+            "<path class=\"texture\" d=\"{path}\" fill=\"none\"{}/>\n",
+            svg_stroke(&texture.style, colors.ink, 1.2)
+        ));
+    }
     for polygon in &scene.polygons {
         let points: Vec<String> = polygon
             .corners
@@ -861,6 +984,20 @@ fn escape_latex(text: &str) -> String {
             '∞' => out.push_str("$\\infty$"),
             'ℓ' => out.push_str("$\\ell$"),
             'λ' => out.push_str("$\\lambda$"),
+            '·' => out.push_str("$\\cdot$"),
+            '²' => out.push_str("$^2$"),
+            '³' => out.push_str("$^3$"),
+            '∠' => out.push_str("$\\angle$"),
+            '⊥' => out.push_str("$\\perp$"),
+            '≤' => out.push_str("$\\le$"),
+            '≥' => out.push_str("$\\ge$"),
+            '≠' => out.push_str("$\\ne$"),
+            '≈' => out.push_str("$\\approx$"),
+            'α' => out.push_str("$\\alpha$"),
+            'β' => out.push_str("$\\beta$"),
+            'γ' => out.push_str("$\\gamma$"),
+            'π' => out.push_str("$\\pi$"),
+            'Δ' => out.push_str("$\\Delta$"),
             c => out.push(c),
         }
     }
@@ -920,6 +1057,37 @@ pub fn to_tikz(
             num(scene.max.x),
             num(scene.min.y),
             num(scene.max.y)
+        ));
+    }
+    for region in &scene.regions {
+        let color = region
+            .style
+            .rgb()
+            .map_or("currentColor".to_string(), tikz_color);
+        let rings: Vec<String> = region
+            .rings
+            .iter()
+            .map(|ring| {
+                let points: Vec<String> = ring.iter().map(|p| pair(*p)).collect();
+                format!("{} -- cycle", points.join(" -- "))
+            })
+            .collect();
+        out.push_str(&format!(
+            "  \\fill[fill={color},fill opacity={},even odd rule] {};\n",
+            num(region.strength),
+            rings.join(" ")
+        ));
+    }
+    for texture in &scene.textures {
+        let strokes: Vec<String> = texture
+            .strokes
+            .iter()
+            .map(|[a, b]| format!("{} -- {}", pair(*a), pair(*b)))
+            .collect();
+        out.push_str(&format!(
+            "  \\draw[{}] {};\n",
+            tikz_style(&texture.style),
+            strokes.join(" ")
         ));
     }
     for polygon in &scene.polygons {
@@ -1010,19 +1178,19 @@ pub fn to_tikz(
     Ok(out)
 }
 
+fn tikz_color(color: [f64; 3]) -> String {
+    let [r, g, b] = color.map(|v| (v * 255.0).round());
+    format!("{{rgb,255:red,{r};green,{g};blue,{b}}}")
+}
+
 /// TikZ options for a style; the default is the `thick` look.
 fn tikz_style(style: &Style) -> String {
     let mut options = vec![match style.width {
         Some(width) => format!("line width={}pt", num(width * 0.4)),
         None => "thick".to_string(),
     }];
-    if let Some([r, g, b]) = style.rgb() {
-        options.push(format!(
-            "draw={{rgb,255:red,{};green,{};blue,{}}}",
-            (r * 255.0).round(),
-            (g * 255.0).round(),
-            (b * 255.0).round()
-        ));
+    if let Some(color) = style.rgb() {
+        options.push(format!("draw={}", tikz_color(color)));
     }
     let pattern = style.dash.pattern();
     if !pattern.is_empty() {
@@ -1059,6 +1227,18 @@ fn pdf_writable(text: &str, font: Option<&crate::pdf_font::TrueType>) -> String 
             '∞' => "inf".into(),
             'ℓ' => "l".into(),
             'λ' => "cr".into(),
+            // A question mark in a text means that a value is missing, so these are spelt out.
+            '∠' => "angle ".into(),
+            '⊥' => " perp. ".into(),
+            '≤' => "<=".into(),
+            '≥' => ">=".into(),
+            '≠' => "!=".into(),
+            '≈' => "~".into(),
+            'α' => "alpha".into(),
+            'β' => "beta".into(),
+            'γ' => "gamma".into(),
+            'π' => "pi".into(),
+            'Δ' => "Delta ".into(),
             c => c.to_string(),
         })
         .collect()
@@ -1199,6 +1379,34 @@ fn build_pdf(
             c.push_str(&format!("[{}] 0 d\n", list.join(" ")));
         }
     };
+    // A PDF keeps each degree of transparency under a name of the page.
+    let mut states = String::new();
+    for (k, region) in scene.regions.iter().enumerate() {
+        states.push_str(&format!("/R{k} << /ca {} >> ", num(region.strength)));
+        let ink = region.style.color.as_deref().unwrap_or(colors.ink);
+        c.push_str(&format!("q /R{k} gs {} rg\n", rgb(ink)));
+        for ring in &region.rings {
+            for (i, p) in ring.iter().enumerate() {
+                let to = if i == 0 { "m" } else { "l" };
+                c.push_str(&format!("{} {} {to}\n", num(x(p.x)), num(y(p.y))));
+            }
+            c.push_str("h\n");
+        }
+        c.push_str("f*\nQ\n");
+    }
+    for texture in &scene.textures {
+        stroke_state(&mut c, &texture.style);
+        for [a, b] in &texture.strokes {
+            c.push_str(&format!(
+                "{} {} m {} {} l\n",
+                num(x(a.x)),
+                num(y(a.y)),
+                num(x(b.x)),
+                num(y(b.y))
+            ));
+        }
+        c.push_str("S\n");
+    }
     for polygon in &scene.polygons {
         stroke_state(&mut c, &polygon.style);
         for (i, p) in polygon.corners.iter().enumerate() {
@@ -1340,7 +1548,7 @@ fn build_pdf(
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 5 0 R >> /ExtGState << {states}>> >> /Contents 4 0 R >>",
             num(w + 2.0 * margin),
             num(h + 2.0 * margin)
         )

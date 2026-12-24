@@ -1119,9 +1119,11 @@ impl Construction {
                     point,
                     center,
                     factor,
+                    by,
                 } => at(point)
                     .zip(at(center))
-                    .map(|(p, c)| c + (glue.lift(p, c) - c) * *factor),
+                    .zip(self.scale_factor(*factor, by.as_deref()))
+                    .map(|((p, c), k)| c + (glue.lift(p, c) - c) * k),
                 _ => None,
             };
             if let Some((p, _)) = found.and_then(|p| glue.wrap(p)) {
@@ -1447,6 +1449,8 @@ impl Construction {
         let mut scene = Scene {
             min: Vec2::new(-w, -h) - margin,
             max: Vec2::new(w, h) + margin,
+            regions: Vec::new(),
+            textures: Vec::new(),
             points: Vec::new(),
             lines: Vec::new(),
             circles: Vec::new(),
