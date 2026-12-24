@@ -41,7 +41,17 @@ const FIGURES = {
   'huge.json': () => Buffer.alloc(16 * 1024 * 1024 + 1, ' '),
   'closed.json': () => file(TRIANGLE),
   'lesson.json': () => file(LESSON, { parameters: [{ name: 'k', value: 1, min: 0, max: 3 }] }),
+  'ground.json': () => file([...TRIANGLE.map((o) => ({ ...o, label: { 1: 'A', 2: 'B', 3: 'C' }[o.id] })), { id: 5, kind: { type: 'measure', data: { quantity: 'distance', targets: [1, 2] } } },
+    { id: 6, kind: { type: 'angle', data: { a: 2, vertex: 1, b: 3 } } }, { id: 7, style: { color: '#fff2a8' }, kind: { type: 'text', data: { content: 'pale', position: { x: 1, y: 1 } } } }], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'octant.json': () => globe([0, 0], [1, 0], [0, 1]),
+  'slid.json': () => globe([0, 0], [1, 0], [0, 1], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'south.json': () => globe([0, 0], [2.6, -.4], [-.3, -.7]),
+  'pole.json': () => globe([0, 0], [40, 0], [0, 1]),
 };
+/** A triangle on the sphere with its angles, and a text that adds them up. */
+const globe = (a, b, c, more) => file([...[a, b, c].map(([x, y], i) => ({ ...spot(i + 1, x, y), label: 'ABC'[i] })), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } },
+  ...[[2, 1, 3], [3, 2, 1], [1, 3, 2]].map(([a, vertex, b], i) => ({ id: 5 + i, kind: { type: 'angle', data: { a, vertex, b } } })),
+  { id: 8, kind: { type: 'text', data: { content: 'A + B + C = {∠BAC + ∠ABC + ∠ACB}', live: true, position: { x: -1.6, y: 1.2 } } } }], { geometry: { family: 'spherical', model: 'sphere' }, ...more });
 /** All that hangs on one slider: a graph with a point and a tangent, a multiple of a vector, a region and a text. */
 const arrow = (id, start, end) => ({ id, style: { arrow: true }, kind: { type: 'segment', data: { start, end } } });
 const inequality = (id, expression) => ({ id, kind: { type: 'implicit', data: { expression } } });
@@ -311,6 +321,28 @@ const textured = async (page, places) => {
 };
 /** Has the page write down in `written` what its canvas says, from the next frame on. */
 const WRITTEN = `(() => { window.written = new Set(); const plain = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (text, ...more) { window.written.add(text); return plain.call(this, text, ...more); }; })()`;
+/** Runs `act` with what every page draws written down: in `words`, where each word was last drawn, how wide it is and in which ink,
+ *  and in `equator` the middle and the radius of the dashed circle of the flat sphere. */
+const inked = async (page, act) => {
+  const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!['/empty', '/around'].includes(location.pathname)) {
+    window.words = {};
+    const { fillText, arc, setLineDash } = CanvasRenderingContext2D.prototype;
+    let last = null;
+    Object.assign(CanvasRenderingContext2D.prototype, {
+      fillText(text, x, y, ...more) { window.words[text] = { x, y, width: this.measureText(text).width, ink: this.fillStyle }; return fillText.call(this, text, x, y, ...more); },
+      arc(...a) { last = a; return arc.apply(this, a); },
+      setLineDash(dash) { if (dash.join() === '5,6' && last) window.equator = { x: last[0], y: last[1], r: last[2] }; return setLineDash.call(this, dash); },
+    });
+  }` });
+  try { await watched(page, act); } finally { await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
+};
+/** The contrast of an ink (as CSS writes it) on a ground `[r, g, b]`, as WCAG has it. */
+const contrast = (ink, ground) => {
+  const [r, g, b, a = 1] = ink.startsWith('#') ? [1, 3, 5].map((at) => parseInt(ink.slice(at, at + 2), 16)) : ink.match(/[\d.]+/g).map(Number);
+  const light = (rgb) => rgb.map((v) => (v / 255 <= .04045 ? v / 255 / 12.92 : ((v / 255 + .055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+  const [one, other] = [light([r, g, b].map((v, i) => v * a + ground[i] * (1 - a))), light(ground)];
+  return (Math.max(one, other) + .05) / (Math.min(one, other) + .05);
+};
 /** Moves the slider `name` to a part of its way. */
 const slide = async (page, name, part) => page.click(...await page.evaluate(`(() => { const b = document.querySelector('input[type="range"][aria-label="Parameter ${name}"]').getBoundingClientRect(), r = 8; return [b.x + r + (b.width - 2 * r) * ${part}, b.y + b.height / 2]; })()`));
 /** Where a place of the triangle is on the screen, framed as the app frames it on opening (its middle is the origin). */
@@ -2493,6 +2525,80 @@ const TESTS = [
     await opened(page, 'frames[0]');
     await page.drag(await framed(page, -2, -1, 'frames[0]'), await framed(page, -1, 0, 'frames[0]'));
     await page.until(`frames[0].eng.snapshot().objects[0].kind.data.position.x > -1.5`, 'the figure to be framed as it is shown');
+  })],
+  ['puts an embedded figure on the colour of its page, where all of it can be read', (page) => inked(page, async () => {
+    const ground = () => page.evaluate(`[getComputedStyle(document.querySelector('.app-shell')).backgroundColor, document.documentElement.dataset.ground ?? ''].join(' ')`);
+    // What is no colour is passed over, and so is one for the whole app.
+    for (const more of ['&embed=1', '&embed=1&bg=fff', '&embed=1&bg=xyzxyz', '&embed=1&bg=%23fcfdff', '&embed=1&bg=fcfdff00', '&bg=fcfdff']) {
+      await page.load(link(page, 'closed.json', more));
+      await page.until(`!!document.querySelector('.canvas-overlay strong')`, 'the refusal');
+      expect(await ground() === 'rgb(0, 0, 0) ', `${more}: ${await ground()}`);
+    }
+    for (const theme of ['', '&theme=manim']) for (const [bg, rgb, kind] of [['FCFDFF', [252, 253, 255], 'light'], ['0e2723', [14, 39, 35], 'dark']]) {
+      const where = `${bg}${theme}`;
+      await page.load(link(page, 'ground.json', `&embed=1&grid=1&axes=1&bg=${bg}${theme}`));
+      await opened(page);
+      expect(await ground() === `rgb(${rgb.join(', ')}) ${kind}`, `${where}: the ground is ${await ground()}`);
+      // Names, the size of the angle and the length, and a text in a pale yellow of its own.
+      const words = await page.evaluate('words'), manim = theme !== '';
+      for (const word of ['pale', '4', ...(manim ? [] : ['A', 'B', 'C', '45.0°'])]) expect(words[word] && contrast(words[word].ink, rgb) >= 4.5, `${where}: “${word}” is written in ${words[word]?.ink}`);
+      const [letters, glass, field] = await page.evaluate(`[getComputedStyle(document.querySelector('.params b')).color, getComputedStyle(document.querySelector('.params')).backgroundColor, getComputedStyle(document.querySelector('.params .num')).color]`);
+      const panel = glass.match(/[\d.]+/g).map(Number), behind = rgb.map((v, i) => panel[i] * panel[3] + v * (1 - panel[3]));
+      for (const ink of [letters, field]) expect(contrast(ink, behind) >= 4.5, `${where}: the slider is written in ${ink} on ${behind}`);
+      // The corners of the frame are the colour itself; the grid and an axis stand out from it, on the side that can be seen.
+      const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+      const [corners, beside] = await page.evaluate(`(async () => {
+        const image = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob()), canvas = new OffscreenCanvas(image.width, image.height), context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        const at = (x, y, w, h) => [...context.getImageData(x, y, w, h).data], [w, h] = [image.width, image.height], strip = at(Math.round(w * .3), Math.round(h * .2), Math.round(w * .4), 1);
+        const greens = strip.filter((_, i) => i % 4 === 1);
+        return [[[1, 1], [w - 2, 1], [1, h - 2], [w - 2, h - 2]].map(([x, y]) => at(x, y, 1, 1).slice(0, 3).join()), [Math.min(...greens), Math.max(...greens)]];
+      })()`);
+      expect(corners.every((c) => c === rgb.join()), `${where}: the corners are ${corners}`);
+      expect(kind === 'light' ? beside[1] === rgb[1] && beside[0] < rgb[1] - 40 : beside[0] === rgb[1] && beside[1] > rgb[1] + 40, `${where}: beside the figure the green goes from ${beside}`);
+    }
+  })],
+  ['shows the angles and the texts of a spherical triangle in the 3D view', (page) => inked(page, async () => {
+    for (const embed of ['&embed=1', '']) {
+      await page.load(link(page, 'octant.json', `&view=3d${embed}`));
+      await page.until(`!!window.eng && document.querySelector('.globe-words')?.textContent.trim() === 'A + B + C = 270°' && !!words['90.0°'] && !!words.A`, 'three right angles and their sum');
+      // Dragging a corner changes both.
+      await page.until(`(async () => { const before = JSON.stringify(words); await new Promise((done) => setTimeout(done, 300)); return JSON.stringify(words) === before && document.getAnimations().every((a) => a.playState !== 'running'); })()`, 'the globe to come to rest');
+      const { x, y } = await page.evaluate(`({ x: words.A.x - 9, y: words.A.y + 9 })`);
+      await page.evaluate('words = {}');
+      await page.drag([x, y], [x + 20, y + 40]);
+      await page.until(`document.querySelector('.globe-words').textContent.trim() !== 'A + B + C = 270°' && Object.keys(words).filter((w) => /^\\d+\\.\\d°$/.test(w)).length >= 3`, 'the angles and the text to follow');
+      const [text, sizes] = await page.evaluate(`(() => { const list = eng.snapshot().objects; return [document.querySelector('.globe-words').textContent, JSON.parse(eng.space_json()).items.filter((i) => i.label?.endsWith('°')).map((i) => Number.parseFloat(i.label))]; })()`);
+      expect(sizes.length === 3 && Math.abs(sizes.reduce((a, b) => a + b) - Number(text.match(/= ([\d.]+)/)[1])) < .16, `“${text}” for ${sizes}`);
+    }
+    // The picture that is saved has them too.
+    await page.evaluate(`window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { blob.text().then((text) => window.saved.push(text)); return make(blob); }`);
+    await pick(page, 'Export SVG');
+    await page.until(`saved.some((text) => text.includes('A + B + C = ') && text.split('°</text>').length === 5)`, 'the SVG with the text and three angles');
+  })],
+  ['shows an embedded flat sphere as large as there is room, with all its points and texts', (page) => inked(page, async () => {
+    try {
+      for (const [figure, width, height, least] of [['octant.json', 760, 420, .7], ['slid.json', 760, 420, .5], ['slid.json', 1000, 600, .7], ['octant.json', 375, 300, .4], ['south.json', 760, 420, .4]]) {
+        const where = `${figure} in ${width}x${height}`;
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await page.load(link(page, figure, '&embed=1'));
+        await opened(page);
+        const look = `(() => { const p = eng.point_positions(), { x, y, r } = equator, at = []; for (let i = 0; i < p.length; i += 3) at.push([x + p[i + 1] * r / eng.curvature_rim(), y - p[i + 2] * r / eng.curvature_rim()]);
+          const [name, text] = Object.entries(words).find(([word]) => word.startsWith('A + B')); return { at, text, r, bottom: Math.min(...[...document.querySelectorAll('.params, .zoom-pill')].map((e) => e.offsetTop)) }; })()`;
+        const { at, text, r, bottom } = await page.evaluate(look);
+        expect(2 * r / height >= least, `${where}: the equator takes ${(200 * r / height).toFixed(0)}% of the height`);
+        for (const [x, y] of [...at, [text.x, text.y], [text.x + text.width, text.y]]) expect(x > 20 && y > 20 && x < width - 20 && y < bottom - 20, `${where}: something is at ${x}, ${y} above ${bottom}`);
+        await page.press('.zoom-pill button[aria-label="Zoom in"]');
+        await page.until(`equator.r > ${r * 1.1}`, 'the sphere to grow');
+        await page.press('.zoom-pill button[aria-label="Reset"]');
+        await page.until(`Math.abs(equator.r - ${r}) < .5`, 'the sphere to be framed again');
+      }
+      // A point next to the south pole is out of reach: the sphere stands in the middle, as large as in the app.
+      await page.load(link(page, 'pole.json', '&embed=1'));
+      await opened(page);
+      const { x, y, r } = await page.evaluate('equator');
+      expect(Math.abs(x - 380) < 1 && Math.abs(y - 210) < 1 && Math.abs(r - 84) < 1, `the equator is at ${x}, ${y} with radius ${r}`);
+    } finally { await page.send('Emulation.clearDeviceMetricsOverride'); }
   })],
   ['runs a point along a graph with its tangent, and turns a secant into the tangent', (page) => watched(page, async () => {
     await lesson(page, [{ id: 1, kind: { type: 'function', data: { expression: 'a*x^2/2' } } }], [{ name: 'a', value: 1, min: -1, max: 3 }]);

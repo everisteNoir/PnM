@@ -95,6 +95,18 @@ With many figures, let a script write the addresses, so that none is encoded by 
 - `loading="lazy"` lets a page with many figures load each one as the reader comes to it.
 - If the page has a `Content-Security-Policy`, allow the frame: `frame-src https://everistenoir.github.io`.
 
+A figure stands on black unless it is told the colour of the page around it, with `bg`. A page with a light and a dark look
+gives the colour of the one in use. In the script above:
+
+```js
+// The background of the page, as six hex digits without the #.
+const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+address.searchParams.set('bg', dark ? '101820' : 'ffffff');
+```
+
+A page that changes its look while it is open sets `frame.src` again with the other colour. The figure is loaded anew then, and
+what the reader had dragged goes back to where it was.
+
 Two figures to try, both from the `examples` folder of the repository:
 
 - [a tangent and a secant](https://everistenoir.github.io/PnM/?embed=1&src=https%3A%2F%2Fraw.githubusercontent.com%2FeveristeNoir%2FPnM%2Fmain%2Fexamples%2Ftangent.pnm.json)
@@ -110,10 +122,16 @@ Two figures to try, both from the `examples` folder of the repository:
 | `grid` | `0`, `1` | Hide or show the grid |
 | `axes` | `0`, `1` | Hide or show the axes |
 | `theme` | `space`, `manim` | The look |
+| `bg` | six hex digits, `fcfdff` | The colour behind the figure, with `embed=1` only |
 
 `view`, `grid`, `axes` and `theme` work with `src`, with or without `embed=1`, and only say how the figure is first shown. Left out, an
 embedded figure has the Space theme with its grid and axes (the Manim theme has neither unless asked), and the whole app
 uses what the reader has set. A figure made only of 3D objects opens in 3D by itself.
+
+`bg` is written without `#`, in small or capital letters; anything else is passed over. It takes the place of the black of the Space theme and
+the grey of the Manim theme, and fills the frame to its edges. Lines, letters, the grid, the axes and the sliders become as dark
+or as light as it takes to read them on it. That goes for colours chosen in the figure too: a pale yellow vector is a dark
+yellow on white, and a colour that can be read already stays as it is.
 
 ## What moves in an embedded figure
 
@@ -152,6 +170,8 @@ toolbar, the menus, the panels, the keyboard shortcuts and dropping files are of
 - **Scrolling.** The mouse wheel scrolls the page around the frame. It zooms the figure while Ctrl or Cmd is held.
   On a touch screen a finger moved up or down scrolls the page, unless it started on a point; two fingers zoom and move
   the figure.
+- **The sphere.** Seen flat, it is as large as the frame allows with all points and texts in view. In the 3D view the texts of the figure
+  stand still in the top left corner.
 - **Nothing is kept.** An embedded figure reads and writes no draft and no settings on the device.
 - **Not shown.** What a `.ggb` file has that could not be imported is listed only in the whole app, and a presentation
   timeline is not played.

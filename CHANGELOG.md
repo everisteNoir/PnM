@@ -11,6 +11,11 @@ All notable changes to PnM are documented here.
   `<iframe>`. `view`, `grid`, `axes` and `theme` choose how it is first shown. A figure that is only looked at leaves the
   draft alone, and an embedded one keeps nothing on the device and lets the page around it scroll, by wheel and by finger.
   `docs/EMBEDDING.md` says how to put a figure on any web page.
+- **An embedded figure on the colour of its page.** `bg=fcfdff` puts it on that colour instead of black. Lines, letters, the grid,
+  the axes and the sliders turn as dark or as light as it takes to read them there, and keep their hue.
+- **Angles and texts on the sphere in 3D.** The 3D view of spherical geometry shows the arcs and sizes of angles on the sphere, and
+  the texts in its top left corner, where their numbers follow what is dragged. Its SVG and PNG have both.
+- **A larger flat sphere in embedded figures:** as large as the frame allows with all points and texts in view, clear of the sliders and buttons.
 - **Values in a text.** What stands between braces is worked out from the figure and changes as it is dragged: `a² = {BC^2}`,
   `{∠BAC}`, `{area(ABC):2}`, `{x(A)}`, sliders, functions, and formulas of all these. What has no value shows as `?`, and
   Properties says why. Renaming an object renames it in the texts, and SVG, PDF, TikZ and PNG have the numbers of the
