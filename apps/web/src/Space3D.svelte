@@ -3,7 +3,8 @@
   import { glide } from './lib/motion';
   import { onDestroy, onMount, tick } from 'svelte';
   import { isManim, onTheme } from './lib/theme';
-  import { Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
+  import { readCopies } from './lib/spaceCopies';
+  import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
 
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
@@ -40,12 +41,12 @@
   /** Manim: whether the grid on the model (the globe, a hyperbolic surface) is drawn. */
   export let mesh = false;
   export let axes = true;
+  /** Whether a curved surface is coloured by its curvature. */
+  export let tint = true;
   /** Items of the 2D construction, drawn flat on the Oxy plane. */
   export let plane: SpaceItem[] = [];
   export let onplanemove: (id: number, x: number, y: number, first: boolean) => void = () => {};
   export let onplanedone: (id: number) => void = () => {};
-  /** As `FADING_SOLIDS` in the engine. */
-  const FADING_SOLIDS = 2 ** 30;
   /** Solid kinds and what body they make; a transform makes the body of what it carries. */
   const BODIES: Record<string, 'round' | 'flat' | 'image'> = { sphere: 'round', sphere_radius: 'round', cube: 'flat', pyramid: 'flat', prism: 'flat', reflect: 'image', rotate: 'image', translate: 'image', dilate: 'image' };
   export let onzoom: (zoom: number) => void = () => {};
@@ -166,10 +167,14 @@
   export function sync(animate = true, moving = false): void {
     if (!engine || !viewer) return;
     engine.set_skin(isManim());
-    // The grid of a quadric depends on the plane alone, so it is not made again while a point is dragged.
-    const signature = `${engine.surface_reach()}|${engine.signature()}`;
-    if (signature !== netOf) { netOf = signature; engine.fit_surface(); viewer.setNet(engine.surface_grid(), engine.surface_reach()); }
+    // The grid of a quadric or a curved surface depends on the plane alone, so it is not made again while a point is dragged.
+    const signature = `${engine.surface_reach()}|${engine.signature()}|${engine.surface_state()}`;
+    if (signature !== netOf) { netOf = signature; engine.fit_surface(); viewer.setNet(engine.surface_grid(), engine.surface_reach()); viewer.setSheet(engine.surface_mesh()); }
+    // Twisted open, the wormhole becomes a staircase that needs more room.
+    const twisted = engine.surface_state()[2];
+    if (twisted !== undefined) viewer.set({ minExtent: roomFor(surface) + 1.6 * twisted });
     const data = JSON.parse(engine.space_json()) as SpaceData;
+    data.copies = readCopies(engine.space_copies());
     const lines = engine.space_lines();
     if (lines.length) {
       let i = 0;
@@ -209,7 +214,7 @@
     for (const item of data.items) {
       if (item.color || item.id === undefined) continue;
       // The objects of the space fading into or out of a surface come with ids set apart.
-      item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
+      item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') ?? tones.get(item.id - FADING_SOLIDS) : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
     // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.
     if (!globe && !ball && !surface) for (const item of data.items) {
@@ -230,14 +235,25 @@
   }
 
   export function fitted(): number { return viewer?.fitted ?? 3; }
-  /** The least scene size fitted round a surface: the pseudosphere flares out below and needs more room. */
-  const roomFor = (name: string) => (name === 'pseudosphere' ? 1.75 : 1.3);
+  /** The least scene size fitted round a surface: the pseudosphere flares out below and needs more room, and so does the ring. */
+  const roomFor = (name: string) => (name === 'pseudosphere' ? 1.75 : name === 'ring' ? 1.9 : name === 'wormhole' ? 3.4 : 1.3);
   /** The scene size the view would settle on for what the engine shows now, on the surface named. */
   export function fitFor(name: string): number {
     if (!viewer) return 3;
     viewer.set({ held: null, minExtent: roomFor(name) });
     sync(false);
     return viewer.fitted;
+  }
+  /** What was shown fades out over what is shown next. */
+  export function crossfade(): void {
+    const was = canvas.cloneNode() as HTMLCanvasElement;
+    was.getContext('2d')?.drawImage(canvas, 0, 0);
+    was.style.pointerEvents = 'none';
+    was.setAttribute('aria-hidden', 'true');
+    canvas.after(was);
+    const timing = { duration: 420, easing: 'ease' };
+    was.animate([{ opacity: 1 }, { opacity: 0 }], timing).onfinish = () => was.remove();
+    canvas.animate([{ opacity: 0 }, { opacity: 1 }], timing);
   }
   export function holdFit(size: number | null): void { viewer?.set({ held: size }); }
 
@@ -444,7 +460,7 @@
 
   function globeProbe(x: number, y: number, full: boolean): GlobeHit {
     const near = full && viewer ? viewer.pickGlobe(x, y) : { point: null, curve: null };
-    let spot: ArrayLike<number> = [];
+    let spot: ArrayLike<number> = [], at: number[] | null = null;
     if (surface) {
       // A press on a point starts from where that point is; a move goes on from the place before.
       if (full) { const at = near.point === null ? undefined : onspot(near.point); lastSpot = at ? [at.x, at.y] : []; }
@@ -452,9 +468,10 @@
       if (spot.length === 2 && !full) lastSpot = [spot[0], spot[1]];
     } else {
       const direction = viewer?.globeAt(x, y);
-      if (direction && engine) spot = engine.globe_to_plane(direction.x, direction.y, direction.z);
+      if (direction) at = [direction.x, direction.y, direction.z];
+      if (at && engine) spot = engine.globe_to_plane(at[0], at[1], at[2]);
     }
-    return { x, y, ...near, world: spot.length === 2 ? { x: spot[0], y: spot[1] } : null };
+    return { x, y, at, ...near, world: spot.length === 2 ? { x: spot[0], y: spot[1] } : null };
   }
 
   function onDown(e: PointerEvent, x: number, y: number): boolean {
@@ -529,7 +546,7 @@
 
   function onUp(): void {
     if (globe) {
-      if (globeHeld) { globeHeld = false; globeSpent = true; onglobe('up', { x: 0, y: 0, point: null, curve: null, world: null }); }
+      if (globeHeld) { globeHeld = false; globeSpent = true; onglobe('up', { x: 0, y: 0, at: null, point: null, curve: null, world: null }); }
       return;
     }
     if (planeDrag) { const d = planeDrag; planeDrag = null; viewer?.setGuide(null); if (d.moved) onplanedone(d.id); return; }
@@ -666,7 +683,7 @@
   $: if (!visible) wasVisible = false;
   $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3, globe, surface: !!surface, nearOnly: !surface });
   $: if (viewer && visible) { follow(globe, ball, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } }
-  $: { viewer?.set({ mesh }); viewer?.kick(); }
+  $: { viewer?.set({ mesh, tint }); viewer?.kick(); }
   /** Reads the scene again when what it is told from outside changes (the arguments are only there to be watched).
    *  The viewer is never assigned to: that would count as a change of it, and read every scene twice. */
   function follow(..._watched: unknown[]): void { sync(wasVisible); }

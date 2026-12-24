@@ -788,6 +788,7 @@ impl Construction {
     /// Whether an object of this kind means something in this document's geometry.
     pub fn kind_supported(&self, kind: &ObjectKind) -> bool {
         match self.geometry.family {
+            GeometryFamily::Euclidean if Self::only_inversive(kind) => false,
             GeometryFamily::Euclidean => !matches!(
                 kind,
                 ObjectKind::Antipode { .. }
@@ -805,6 +806,8 @@ impl Construction {
                     | ObjectKind::ProjectiveImage { .. }
                     | ObjectKind::NullLine { .. }
                     | ObjectKind::Boost { .. }
+                    | ObjectKind::Hole { .. }
+                    | ObjectKind::Beam { .. }
             ),
             GeometryFamily::Hyperbolic => matches!(
                 kind,
@@ -855,6 +858,8 @@ impl Construction {
             GeometryFamily::Minkowski => Self::minkowski_kind_supported(kind),
             GeometryFamily::CayleyKlein => Self::ck_kind_supported(kind),
             GeometryFamily::Normed | GeometryFamily::Hilbert => self.metric_kind_supported(kind),
+            GeometryFamily::Riemannian => Self::riemann_kind_supported(kind),
+            GeometryFamily::Inversive => Self::inversive_kind_supported(kind),
             GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
                 Self::glued_kind_supported(kind)
             }

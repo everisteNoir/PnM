@@ -5,6 +5,8 @@ Beside the nine Cayley–Klein planes, the **Geometry** table lists, under *More
 - **normed planes**, where the distance from `a` to `b` is `‖b − a‖` for a norm other than the Euclidean one;
 - **Hilbert geometry**, the inside of a convex domain measured by cross-ratios, and its one-way cousin, **Funk geometry**.
 
+With the grid on, both show the **shape of their distance**: circles at equal steps about the point that is selected, or about the middle when none is. They spread out from it, follow it while it is dragged, and leave when another point is chosen. Every other circle is a fainter one half a step on, which comes and goes as you zoom.
+
 Neither has curvature in the sense of the K slider, and neither has angles. Their circles, distances and perpendiculars are what change.
 
 ## Normed planes
@@ -23,6 +25,8 @@ A norm is fixed by its **unit circle**, the points at distance 1 from the origin
 In an ℓp plane the bottom panel has a **p** slider. Its marks are **1 taxicab**, **2 Euclid** and **∞ Chebyshev**. The slider is linear in 1/p, so ∞ sits at its right end. Circles change shape as it moves. As with the K and Time sliders, the lengths drawn keep their measures where the new norm allows it, and the points move as little as they must. One drag is one undo step.
 
 To draw your own unit circle, draw a polygon in the flat plane, select it by one of its sides, and choose **Drawn**. A triangle becomes a hexagon, since a unit circle must be symmetric. The result has at most 16 corners.
+
+Between two unit circles that are not both of the ℓp kind, the plane goes through shapes that are a mean of the two (Minkowski's sum of the convex shapes, each scaled by its share), so every one on the way is a norm too. The lengths drawn are kept on the way as well.
 
 ### What works
 
@@ -51,15 +55,19 @@ Hilbert's distance is the mean of the two Funk distances `F(a, b)` and `F(b, a)`
 
 - In the **disk** the Hilbert distance is that of the **Klein model** of the hyperbolic plane with curvature −1. The engine's tests check it against the hyperbolic plane.
 - In a **triangle** the geometry is a normed plane in disguise: its circles are hexagons.
-- In a **polygon** its circles are polygons, and it is flat in places.
+- In a **polygon** its circles are polygons, with corners on the lines through the centre and the corners of the domain. It is flat in places.
+
+The **grid** of a domain is made of the horizontal and vertical chords that follow one another at equal distances: the least distance between two that are neighbours is always the same, so they crowd towards the edge without end. The step is chosen for the part in view, so there are always more of them when you come nearer; a domain can be looked at up to 16 times larger than it is when it fills the window.
+
+Another domain, or the other distance, is reached smoothly: the domains on the way are means of the two, convex like both, and the distances between Hilbert's and Funk's are weighted means. This is a matter of the picture alone. The document holds the new shape from the start, and the whole change is one undo step.
 
 Lines are the chords of the domain. A segment or ray must stay inside it. Points, lines, segments, rays, midpoints (the point halfway along the chord, by distance), intersections, circles, compass circles, centres, polygons and the measures of distance, length, perimeter and radius all work. A point outside the domain is drawn hollow and has no distance, and the status line says so.
 
 ## In the engine
 
-- `crates/pnm-core/src/norm.rs`: the norms, their unit circles, Birkhoff normals and bisectors.
-- `crates/pnm-core/src/hilbert.rs`: domains and their distances.
-- `crates/pnm-core/src/nconstruct.rs`: constructions and measures in both.
+- `crates/pnm-core/src/norm.rs`: the norms, their unit circles, Birkhoff normals and bisectors, and the shapes between two of them.
+- `crates/pnm-core/src/hilbert.rs`: domains, their distances and their grid.
+- `crates/pnm-core/src/nconstruct.rs`: constructions and measures in both, and the circles at equal steps.
 
 In a `.pnm.json` document the geometry is stored as follows:
 

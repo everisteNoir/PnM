@@ -6,8 +6,8 @@
 //! bisector of a normed plane. An angle has no meaning in either, and is refused.
 
 use crate::bend::LengthPlan;
-use crate::geometry::{DomainConfig, GaugeConfig, GeometryConfig, GeometryFamily};
-use crate::hilbert::Domain;
+use crate::geometry::{DomainConfig, GaugeConfig, GeometryConfig, GeometryFamily, Passing};
+use crate::hilbert::{reach, ring, Domain, FUNK, HILBERT};
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::norm::{polygon_area, Gauge};
 use crate::{
@@ -28,7 +28,55 @@ const ROUND: usize = 360;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Metric {
     Norm(Gauge),
-    Hilbert { domain: Domain, funk: bool },
+    /// A domain, and which distance: Hilbert's, Funk's, or one between them while it changes.
+    Hilbert {
+        domain: Domain,
+        forward: f64,
+    },
+}
+
+/// Most rings, those between included, and how near one another in pixels two of them may come.
+const MOST_RINGS: u32 = 400;
+/// Places of a ring of a Hilbert geometry where it is curved, and rays along which the gaps between rings are measured.
+const RING_RAYS: usize = 180;
+const PROBES: u32 = 24;
+
+/// The part of the plane between `low` and `high` that is ruled with rings and lines: `step` apart in the metric, those half
+/// a step on as strong as `finer`, for a picture `pixels` to the unit.
+#[derive(Debug, Clone, Copy)]
+pub struct Ruling {
+    pub low: Vec2,
+    pub high: Vec2,
+    pub step: f64,
+    pub finer: f64,
+    pub pixels: f64,
+}
+
+impl Ruling {
+    fn holds(&self, p: Vec2) -> bool {
+        (self.low.x..=self.high.x).contains(&p.x) && (self.low.y..=self.high.y).contains(&p.y)
+    }
+
+    /// Places round its border, the corners among them.
+    fn border(&self) -> impl Iterator<Item = Vec2> {
+        let (a, c) = (self.low, self.high);
+        let corners = [a, Vec2::new(c.x, a.y), c, Vec2::new(a.x, c.y), a];
+        (0..64).map(move |i| {
+            let (from, to) = (corners[i / 16], corners[i / 16 + 1]);
+            from + (to - from) * ((i % 16) as f64 / 16.0)
+        })
+    }
+}
+const LEAST_GAP_PX: f64 = 3.0;
+
+/// How strongly lines `gap` pixels apart are drawn, so that they fade where they crowd.
+fn crowded(gap: f64) -> f64 {
+    ((gap - LEAST_GAP_PX) / 18.0).clamp(0.0, 1.0)
+}
+
+fn push_run(out: &mut Vec<f64>, strength: f64, run: &[Vec2]) {
+    out.extend([run.len() as f64, strength]);
+    out.extend(run.iter().flat_map(|p| [p.x, p.y]));
 }
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
@@ -39,13 +87,21 @@ impl Metric {
     pub(crate) fn distance(&self, a: Vec2, b: Vec2) -> Option<f64> {
         match self {
             Self::Norm(g) => Some(g.distance(a, b)).filter(|d| d.is_finite()),
-            Self::Hilbert { domain, funk } => {
+            Self::Hilbert { domain, forward } => {
                 if domain.inside(a) {
-                    domain.distance(a, b, *funk)
+                    domain.distance(a, b, *forward)
                 } else {
                     None
                 }
             }
+        }
+    }
+
+    /// Where the plane is looked at from when no point is chosen.
+    fn middle(&self) -> Vec2 {
+        match self {
+            Self::Norm(_) => Vec2::ZERO,
+            Self::Hilbert { domain, .. } => domain.middle(),
         }
     }
 
@@ -61,16 +117,34 @@ impl Metric {
     fn around(&self, c: Vec2, r: f64, t: f64) -> Option<Vec2> {
         match self {
             Self::Norm(g) => Some(c + g.ray(t) * r),
-            Self::Hilbert { domain, funk } => {
-                domain.along(c, Vec2::new(t.cos(), t.sin()), r, *funk)
+            Self::Hilbert { domain, forward } => {
+                domain.along(c, Vec2::new(t.cos(), t.sin()), r, *forward)
             }
+        }
+    }
+
+    /// The metric a share of the way from this one to another of its kind.
+    fn towards(&self, other: &Self, share: f64) -> Self {
+        match (self, other) {
+            (Self::Norm(a), Self::Norm(b)) => Self::Norm(a.towards(b, share)),
+            (
+                Self::Hilbert { domain, forward },
+                Self::Hilbert {
+                    domain: to,
+                    forward: last,
+                },
+            ) => Self::Hilbert {
+                domain: domain.towards(to, share),
+                forward: forward + (last - forward) * share,
+            },
+            _ => other.clone(),
         }
     }
 
     fn midpoint(&self, a: Vec2, b: Vec2) -> Option<Vec2> {
         match self {
             Self::Norm(_) => Some((a + b) * 0.5),
-            Self::Hilbert { domain, funk } => domain.midpoint(a, b, *funk),
+            Self::Hilbert { domain, forward } => domain.midpoint(a, b, *forward),
         }
     }
 
@@ -83,11 +157,11 @@ impl Metric {
                     .map(|p| c + p * r)
                     .collect(),
             ),
-            Self::Hilbert { domain, funk } => {
+            Self::Hilbert { domain, forward } => {
                 let count = ((TAU * (r.min(4.0) * pixels / tolerance_px.max(0.05)).sqrt()).ceil()
                     as usize)
                     .clamp(48, 360);
-                domain.circle_funk(c, r, count, *funk)
+                domain.circle(c, r, count, *forward)
             }
         }
     }
@@ -423,13 +497,25 @@ impl Construction {
 
     /// The metric of a normed plane or Hilbert geometry.
     pub(crate) fn metric(&self) -> Option<Metric> {
+        let there = self.metric_of(self.geometry.gauge, self.geometry.domain)?;
+        match self.geometry.passing {
+            Some(p) => Some(self.metric_of(p.gauge, p.domain)?.towards(&there, p.share)),
+            None => Some(there),
+        }
+    }
+
+    fn metric_of(
+        &self,
+        gauge: Option<GaugeConfig>,
+        domain: Option<DomainConfig>,
+    ) -> Option<Metric> {
         match self.geometry.family {
-            GeometryFamily::Normed => self.geometry.gauge?.gauge().map(Metric::Norm),
+            GeometryFamily::Normed => gauge?.gauge().map(Metric::Norm),
             GeometryFamily::Hilbert => {
-                let d = self.geometry.domain?;
+                let d = domain?;
                 Some(Metric::Hilbert {
                     domain: d.domain()?,
-                    funk: d.funk,
+                    forward: if d.funk { FUNK } else { HILBERT },
                 })
             }
             _ => None,
@@ -473,18 +559,23 @@ impl Construction {
         Ok(())
     }
 
-    /// `self` with another norm, its lengths drawn moving as little as they must to measure as they did (see
-    /// `keep_lengths`), as a change of K does in the curved planes. Returns how many could not be kept.
+    /// `self` with another norm, or that `share` of the way to it, its lengths drawn moving as little as they must to
+    /// measure as they did (see `keep_lengths`), as a change of K does in the curved planes. Returns how many could not be
+    /// kept.
     pub fn regauged_planned(
         &self,
         gauge: GaugeConfig,
+        share: f64,
         plan: &mut Option<LengthPlan>,
     ) -> Result<(Self, usize), GeometryError> {
         let mut out = self.clone();
         out.set_gauge(gauge)?;
         if out.geometry == self.geometry {
+            // It is the one there is, or was on its way to.
+            out.geometry.passing = None;
             return Ok((out, 0));
         }
+        out.geometry.passing = Passing::from(&self.geometry, share);
         let loosened = out.keep_lengths(self, plan);
         out.validate()?;
         Ok((out, loosened))
@@ -702,6 +793,142 @@ impl Construction {
             .collect()
     }
 
+    /// How many units of distance one unit of the picture is worth between `low` and `high`, where that is least: 1 in a
+    /// normed plane, and without bound towards the edge of a domain. It sets the step of the rings and the net.
+    pub fn metric_density(&self, low: Vec2, high: Vec2) -> f64 {
+        let Some(Metric::Hilbert { domain, forward }) = self.metric() else {
+            return 1.0;
+        };
+        let middle = domain.middle();
+        let nearest = Vec2::new(
+            middle.x.max(low.x).min(high.x),
+            middle.y.max(low.y).min(high.y),
+        );
+        let place = if domain.inside(nearest) {
+            nearest
+        } else {
+            middle
+        };
+        let ways = (0..8).filter_map(|i| domain.ray(place, TAU * f64::from(i) / 8.0));
+        ways.map(|(_, behind, ahead)| forward / ahead + (1.0 - forward) / behind)
+            .sum::<f64>()
+            / 8.0
+    }
+
+    /// The circles at equal steps about a point, or about the middle: the shape of distance. As polylines
+    /// `[count, strength, x, y, ...]`, those that come into the part of the plane that is ruled; every other one is half a step
+    /// on. `share` of the way out from the centre while they spread. Where they crowd they fade.
+    pub fn metric_rings(&self, about: Option<ObjectId>, ruling: &Ruling, share: f64) -> Vec<f64> {
+        let Some(metric) = self.metric() else {
+            return Vec::new();
+        };
+        let center = about
+            .and_then(|id| self.metric_positions().get(&id).copied())
+            .filter(|p| metric.inside(*p))
+            .unwrap_or_else(|| metric.middle());
+        let half = 0.5 * ruling.step * share;
+        // How near and how far the part ruled is.
+        let around: Vec<Option<f64>> = ruling
+            .border()
+            .map(|p| metric.distance(center, p))
+            .collect();
+        let near = if ruling.holds(center) {
+            0.0
+        } else {
+            let least = around.iter().flatten().copied().fold(f64::MAX, f64::min);
+            // Between two places on the border it may be a little nearer.
+            (least - 2.0 * ruling.step).max(0.0)
+        };
+        let far = around
+            .iter()
+            .map(|d| d.unwrap_or(f64::INFINITY))
+            .fold(0.0, f64::max);
+        let mut out = Vec::new();
+        if half <= 0.0 || near == f64::MAX {
+            return out;
+        }
+        let first = (near / half).floor().max(1.0);
+        let rings = (0..MOST_RINGS)
+            .map(|i| first + f64::from(i))
+            .take_while(|k| k * half <= far);
+        let own = |k: f64| if k % 2.0 == 0.0 { 1.0 } else { ruling.finer };
+        match &metric {
+            Metric::Norm(_) => {
+                let strength = crowded(2.0 * half * ruling.pixels);
+                for k in rings.filter(|k| own(*k) * strength > 0.0) {
+                    if let Some(ring) = metric.outline(center, k * half, ruling.pixels, 0.5) {
+                        push_run(&mut out, own(k) * strength, &ring);
+                    }
+                }
+            }
+            Metric::Hilbert { domain, forward } => {
+                // They share their rays. A few more show how near one another they are in the part ruled.
+                let Some(rays) = domain.rays(center, RING_RAYS, *forward) else {
+                    return out;
+                };
+                let probes: Vec<_> = (0..PROBES)
+                    .filter_map(|i| domain.ray(center, TAU * f64::from(i) / f64::from(PROBES)))
+                    .collect();
+                let reached = |k: f64| -> Vec<f64> {
+                    probes
+                        .iter()
+                        .map(|(_, behind, ahead)| reach(*behind, *ahead, k * half, *forward))
+                        .collect()
+                };
+                let mut before = reached(first - 1.0);
+                for k in rings {
+                    let now = reached(k);
+                    let gaps = |all: bool| {
+                        let seen = probes.iter().zip(before.iter().zip(&now));
+                        seen.filter(|((u, ..), (_, t))| all || ruling.holds(center + *u * **t))
+                            .map(|(_, (last, t))| t - last)
+                            .fold((0.0, 0.0), |(sum, n), gap| (sum + gap, n + 1.0))
+                    };
+                    let (sum, count) = match gaps(false) {
+                        (_, 0.0) => gaps(true),
+                        some => some,
+                    };
+                    before = now;
+                    let strength = crowded(2.0 * sum / count * ruling.pixels);
+                    if strength == 0.0 && !out.is_empty() {
+                        break;
+                    }
+                    if own(k) * strength > 0.0 {
+                        let Some(ring) = ring(center, &rays, k * half, *forward) else {
+                            break;
+                        };
+                        push_run(&mut out, own(k) * strength, &ring);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The net of a Hilbert geometry: the lines across its domain that follow one another at equal distances, in the form
+    /// of [`Self::metric_rings`]. They crowd towards the edge, which is infinitely far away. Empty in a normed plane.
+    pub fn metric_grid(&self, ruling: &Ruling) -> Vec<f64> {
+        let Some(Metric::Hilbert { domain, forward }) = self.metric() else {
+            return Vec::new();
+        };
+        let least = 0.5 * LEAST_GAP_PX / ruling.pixels;
+        let (low, high) = (ruling.low, ruling.high);
+        let mut out = Vec::new();
+        for (n, part) in [
+            (Vec2::new(1.0, 0.0), (low.x, high.x)),
+            (Vec2::new(0.0, 1.0), (low.y, high.y)),
+        ] {
+            for (k, gap, a, b) in domain.net(n, part, 0.5 * ruling.step, least, forward) {
+                let own = if k % 2 == 0 { 1.0 } else { ruling.finer };
+                let strength = own * crowded(2.0 * gap * ruling.pixels);
+                if strength > 0.0 {
+                    push_run(&mut out, strength, &[a, b]);
+                }
+            }
+        }
+        out
+    }
+
     /// The circle about `center` through `through`, as a closed polyline; empty where there is none.
     pub fn metric_circle_preview(
         &self,
@@ -839,6 +1066,7 @@ impl Construction {
 mod tests {
     use super::*;
     use crate::geometry::{Corners, DomainKind, GaugeKind};
+    use crate::history::History;
 
     fn distance_of(c: &Construction, measure: ObjectId) -> f64 {
         c.metric_measurements(50.0)
@@ -956,7 +1184,9 @@ mod tests {
         c.add_segment(a, b).unwrap();
         let before =
             Gauge::Lp(1.0).distance(c.point_position(a).unwrap(), c.point_position(b).unwrap());
-        let (after, loosened) = c.regauged_planned(GaugeConfig::lp(0.5), &mut None).unwrap();
+        let (after, loosened) = c
+            .regauged_planned(GaugeConfig::lp(0.5), 1.0, &mut None)
+            .unwrap();
         assert_eq!(loosened, 0);
         let now = Gauge::Lp(0.5).distance(
             after.point_position(a).unwrap(),
@@ -965,5 +1195,168 @@ mod tests {
         assert!((now - before).abs() < 1e-6, "{before} {now}");
         let text = after.to_json().unwrap();
         assert_eq!(Construction::from_json(&text).unwrap(), after);
+    }
+
+    /// The runs of `metric_rings` and `metric_grid`, each with its strength.
+    fn runs(flat: &[f64]) -> Vec<(f64, Vec<Vec2>)> {
+        let (mut out, mut i) = (Vec::new(), 0);
+        while i < flat.len() {
+            let end = i + 2 + 2 * flat[i] as usize;
+            let places = flat[i + 2..end].as_chunks::<2>().0.iter();
+            out.push((flat[i + 1], places.map(|p| Vec2::new(p[0], p[1])).collect()));
+            i = end;
+        }
+        out
+    }
+
+    #[test]
+    fn the_rings_are_circles_at_equal_steps() {
+        let whole = Ruling {
+            low: Vec2::new(-6.0, -4.0),
+            high: Vec2::new(6.0, 4.0),
+            step: 0.5,
+            finer: 1.0,
+            pixels: 300.0,
+        };
+        for mut c in [
+            Construction::new_normed(GaugeConfig {
+                kind: GaugeKind::Hexagon,
+                ..GaugeConfig::lp(0.0)
+            })
+            .unwrap(),
+            Construction::new_hilbert(DomainConfig::of(DomainKind::Square)).unwrap(),
+        ] {
+            let at = Vec2::new(0.2, -0.1);
+            let p = c.add_point(at).unwrap();
+            let metric = c.metric().unwrap();
+            for (about, center) in [(Some(p), at), (None, Vec2::ZERO)] {
+                let rings = runs(&c.metric_rings(about, &whole, 1.0));
+                assert!(rings.len() > 5);
+                for (k, (strength, ring)) in rings.iter().enumerate() {
+                    assert!((0.0..=1.0).contains(strength));
+                    let r = 0.25 * (k + 1) as f64;
+                    for q in ring {
+                        assert!((metric.distance(center, *q).unwrap() - r).abs() < 1e-7);
+                    }
+                }
+                // Halfway out they are half as wide.
+                let half = runs(&c.metric_rings(about, &whole, 0.5));
+                assert!((metric.distance(center, half[1].1[0]).unwrap() - 0.25).abs() < 1e-9);
+            }
+        }
+        assert!(Construction::new()
+            .metric_rings(None, &whole, 1.0)
+            .is_empty());
+    }
+
+    #[test]
+    fn far_from_the_middle_the_plane_is_ruled_too() {
+        // Far out in a normed plane, and a small part near the edge of a domain.
+        let normed = Construction::new_normed(GaugeConfig::lp(1.0)).unwrap();
+        let hilbert = Construction::new_hilbert(DomainConfig::of(DomainKind::Square)).unwrap();
+        for (c, low, size, pixels) in [
+            (normed, Vec2::new(5000.0, -300.0), 24.0, 50.0),
+            (hilbert, Vec2::new(0.6, 0.35), 0.012, 1e5),
+        ] {
+            let high = low + Vec2::new(size, size * 0.6);
+            let ruling = Ruling {
+                low,
+                high,
+                step: 60.0 / pixels * c.metric_density(low, high),
+                finer: 1.0,
+                pixels,
+            };
+            let rings = runs(&c.metric_rings(None, &ruling, 1.0));
+            let metric = c.metric().unwrap();
+            // Some place of the part ruled lies between any two rings that follow one another.
+            let radius = |ring: &Vec<Vec2>| metric.distance(metric.middle(), ring[0]).unwrap();
+            let (first, last) = (radius(&rings[0].1), radius(&rings[rings.len() - 1].1));
+            let there: Vec<f64> = ruling
+                .border()
+                .filter_map(|p| metric.distance(metric.middle(), p))
+                .collect();
+            let least = there.iter().copied().fold(f64::MAX, f64::min);
+            let most = there.iter().copied().fold(0.0, f64::max);
+            assert!(first < least + 0.5 * ruling.step && last > most - 0.5 * ruling.step);
+            assert!(rings.len() < 200, "{}", rings.len());
+            if c.is_hilbert() {
+                let lines = runs(&c.metric_grid(&ruling));
+                assert!((4..200).contains(&lines.len()), "{}", lines.len());
+            }
+        }
+    }
+
+    #[test]
+    fn a_domain_changes_shape_on_the_way_in_one_step_and_in_no_file() {
+        let mut c = Construction::new_hilbert(DomainConfig::of(DomainKind::Triangle)).unwrap();
+        let mut h = History::new();
+        let (a, b) = (Vec2::new(0.1, 0.2), Vec2::new(-0.2, -0.3));
+        let from = c.metric().unwrap().distance(a, b).unwrap();
+        let start = c.clone();
+        let square = DomainConfig {
+            funk: true,
+            ..DomainConfig::of(DomainKind::Square)
+        };
+        let mut seen = vec![from];
+        for share in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            h.set_domain(&mut c, square, share).unwrap();
+            seen.push(c.metric().unwrap().distance(a, b).unwrap());
+            let file = c.to_json().unwrap();
+            assert!(!file.contains("passing"));
+            assert_eq!(
+                Construction::from_json(&file).unwrap().geometry.domain,
+                Some(square)
+            );
+        }
+        assert!((seen[1] - from).abs() < 1e-12);
+        let mut there = start.clone();
+        there.set_domain(square).unwrap();
+        assert_eq!(c, there);
+        assert_eq!(h.undo_len(), 1);
+        // Something else was done on the way: chosen again, it has arrived, and that is no step.
+        h.begin_gesture();
+        let disk = DomainConfig::of(DomainKind::Disk);
+        h.set_domain(&mut c, disk, 0.4).unwrap();
+        h.begin_gesture();
+        h.set_domain(&mut c, disk, 0.5).unwrap();
+        assert!(c.geometry.passing.is_none());
+        assert_eq!(h.undo_len(), 2);
+        h.undo(&mut c);
+        // Undone on the way, the shape has arrived where it came from.
+        h.begin_gesture();
+        h.set_domain(&mut c, DomainConfig::of(DomainKind::Disk), 0.4)
+            .unwrap();
+        assert!(c.geometry.passing.is_some());
+        h.undo(&mut c);
+        assert_eq!(c, there);
+        h.redo(&mut c);
+        assert!(c.geometry.passing.is_none());
+        h.undo(&mut c);
+        h.undo(&mut c);
+        assert_eq!(c, start);
+    }
+
+    #[test]
+    fn a_norm_on_its_way_to_another_keeps_the_lengths_drawn() {
+        let mut c = Construction::new_normed(GaugeConfig::lp(1.0)).unwrap();
+        let a = c.add_point(Vec2::ZERO).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 2.0)).unwrap();
+        c.add_segment(a, b).unwrap();
+        let length = |c: &Construction| {
+            let at = |id| c.point_position(id).unwrap();
+            c.metric().unwrap().distance(at(a), at(b)).unwrap()
+        };
+        let was = length(&c);
+        let hexagon = GaugeConfig {
+            kind: GaugeKind::Hexagon,
+            ..GaugeConfig::lp(0.0)
+        };
+        let mut h = History::new();
+        for share in [0.0, 0.5, 1.0] {
+            h.set_gauge(&mut c, hexagon, share).unwrap();
+            assert!((length(&c) - was).abs() < 1e-6, "{share}");
+        }
+        assert_eq!(h.undo_len(), 1);
+        assert!(c.geometry.passing.is_none());
     }
 }

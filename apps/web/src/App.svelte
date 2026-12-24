@@ -20,12 +20,13 @@
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { DOMAINS, gaugeName, isChart, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
-  import { readMeasurements } from './lib/measure';
+  import { DOMAINS, NEW_MASS, type SurfaceKind, surfaceNamed, gaugeName, isChart, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
-  import { startCosmos } from './lib/cosmos';
+  import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
+  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
   import { ICONS, ICONS3D } from './lib/icons';
@@ -33,7 +34,7 @@
   import { noteFrame, glowMoving, onLag } from './lib/quality';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
-  import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
+  import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 2, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
@@ -142,6 +143,17 @@
     { id: 'constrain_parallel', label: 'Parallel segments', shortcut: '5' },
     { id: 'constrain_perpendicular', label: 'Perpendicular segments', shortcut: '6' },
     { id: 'constrain_equal', label: 'Equal length', shortcut: '7' },
+    { id: 'hole', label: 'Black hole', shortcut: '' },
+    { id: 'beam', label: 'Light fan (source, towards)', shortcut: '' },
+    { id: 'infinity', label: 'Point at infinity', shortcut: '' },
+    { id: 'orthogonal', label: 'Circle at right angles to three circles or points', shortcut: '' },
+    { id: 'apollonius', label: 'Circles touching three circles or points', shortcut: '' },
+    { id: 'steiner', label: 'Chain of circles between two', shortcut: '' },
+    { id: 'gasket', label: 'Circles packed between three', shortcut: '' },
+    { id: 'cross_ratio', label: 'Cross-ratio of four points', shortcut: '' },
+    { id: 'invert', label: 'Invert a point or figure in a circle', shortcut: '' },
+    { id: 'mobius_map', label: 'Möbius map from three pairs of points', shortcut: '' },
+    { id: 'flow', label: 'Flow from one point to another', shortcut: '' },
     // 3D only
     { id: 'plane', label: 'Plane through 3 points', shortcut: '=' },
     { id: 'perp_plane', label: 'Plane perpendicular to a direction', shortcut: ',' },
@@ -164,19 +176,20 @@
   // GeoGebra-style families: one dock button per family, the others live in its flyout.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
-    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'conic_pole', 'harmonic', 'centroid', 'circumcentre', 'incentre', 'orthocentre'] },
+    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'infinity', 'conic_pole', 'harmonic', 'centroid', 'circumcentre', 'incentre', 'orthocentre'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'vector', 'light_cone'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_line', 'angle_size'] },
-    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
+    { id: 'light', label: 'Black holes', tools: ['hole', 'beam'] },
+    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'orthogonal', 'apollonius', 'steiner', 'gasket'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle'] },
-    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'measure_parallel_angle', 'text'] },
-    { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
+    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'text'] },
+    { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'invert', 'mobius_map', 'flow', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
   ];
-  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
   let menuOpen = false;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
@@ -188,8 +201,12 @@
   $: chart = isChart(family);
   $: normed = family === 'normed';
   $: hilbert = family === 'hilbert';
+  $: riemann = family === 'riemannian';
+  $: inversive = family === 'inversive';
+  /** Which curved surface the Riemannian plane is; `null` for the plane of the black holes. */
+  $: surfaceKind = snapshot.geometry?.surface?.kind ?? null;
   /** What is particular to the geometry: see the table in `geometries.ts`. */
-  $: traits = traitsOf(family);
+  $: traits = traitsOf(family, surfaceKind);
   /** Which model of its geometry the document is drawn in. */
   $: model = snapshot.geometry?.model ?? 'cartesian';
   /** Whether this is a bent plane drawn in its own disk or sphere. */
@@ -220,11 +237,13 @@
   $: geometryName = chart ? nowName : geometry.name;
 
   /** Whether the panel at the bottom is on screen. */
-  $: bendShown = (bendable || proj || hilbert) && !landing && mode === '2d' && bendOpen;
+  /** The sliders of a curved surface change it in space too; the other planes are bent in the flat view. */
+  $: bendHere = mode === '2d' || !!surfaceKind || inversive;
+  $: bendShown = (bendable || proj || hilbert) && !landing && bendHere && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: offered = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' && !round ? HYPERBOLIC_3D.has(id) : !toolAvailable(family, id) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' && !round ? HYPERBOLIC_3D.has(id) : !toolAvailable(family, id, surfaceKind) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   /** The toolbar as the user arranged it (Customize toolbar): hidden tools left out, the rest in their order. */
   let toolbarPrefs: ToolbarPrefs = loadToolbar();
@@ -299,7 +318,7 @@
   let group: { ids: number[]; grip: Vec2; onPoint: boolean; by: Vec2; note: string } | null = null;
   /** The name of a point being put somewhere else: where the press was, and where the name stood. */
   let nameGrab: { id: number; x: number; y: number; from: [number, number]; moved: boolean } | null = null;
-  let pendingDrag: { id: number; x: number; y: number; world: Vec2 } | null = null;
+  let pendingDrag: { id: number; x: number; y: number; world: Vec2; /** Where the pointer went down. */ from: { x: number; y: number } } | null = null;
   let panStart: { x: number; y: number; viewX: number; viewY: number } | null = null;
   let view: CanvasView = { x: 0, y: 0, zoom: 1 };
   let showInspector = false;
@@ -316,7 +335,7 @@
   onMount(() => {
     let observer: ResizeObserver | undefined;
     let active = true;
-    const stopCosmos = cosmosCanvas ? startCosmos(cosmosCanvas, () => view) : () => {};
+    const stopCosmos = cosmosCanvas ? startCosmos(cosmosCanvas, () => view, lenses) : () => {};
     // While the machine lags the sky behind the drawing fades away; it fades back once that is over.
     const stopLag = onLag((now) => { lagging = now; if (!now) skyStopped = false; kick(); });
     onLayerLost(kick);
@@ -342,6 +361,7 @@
           objectSnap = window.localStorage.getItem('pnm-object-snap') !== 'false';
           bendOpen = window.localStorage.getItem('pnm-bend-open') !== 'false';
           showAbsolute = window.localStorage.getItem('pnm-show-absolute') === 'true';
+          tinted = window.localStorage.getItem('pnm-curvature-colour') !== 'false';
           const draft = await readDraft();
           if (!active) return;
           if (draft) { engine.load_json(draft); status = 'Restored your latest local draft'; }
@@ -438,6 +458,7 @@
       if (planeOpen && !el?.closest('.plane-wrap')) planeOpen = null;
     };
     const handleKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') spacePressed = false; };
+    for (const kind of ['pointerdown', 'keydown']) window.addEventListener(kind, settleGrowing, true);
     window.addEventListener('keydown', handleKey);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('pointerdown', handleDocumentPointer);
@@ -476,6 +497,8 @@
       cancelAnimationFrame(raf);
       draft.cancel();
       window.removeEventListener('pagehide', draft.flush);
+      cancelAnimationFrame(growing?.frame ?? 0);
+      for (const kind of ['pointerdown', 'keydown']) window.removeEventListener(kind, settleGrowing, true);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('pointerdown', handleDocumentPointer);
@@ -522,7 +545,10 @@
       if (!bending) clearBlocked();
       hyper = family === 'hyperbolic';
       proj = family === 'projective';
-      traits = traitsOf(family);
+      riemann = family === 'riemannian';
+      inversive = family === 'inversive';
+      surfaceKind = snapshot.geometry?.surface?.kind ?? null;
+      traits = traitsOf(family, surfaceKind);
       model = snapshot.geometry?.model ?? 'cartesian';
       projDisk = proj && model === 'projective_disk';
       curved = traits.curved(model);
@@ -531,6 +557,12 @@
       round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
       followGeometry();
       if (!sliding) redraw();
+      if (onGlobe && wheel.of !== wheelOf()) {
+        // In 3D the copies fade away while others spread.
+        wheel.spread = 0;
+        engine.set_symmetry_front(0);
+        kick();
+      }
       if (onGlobe) space3d?.sync();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -698,6 +730,8 @@
 
   // Tools with more steps or a numeric parameter. `picks` lists what each click chooses, in order.
   interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance' | 'sides' | 'rapidity'; constraint?: string; /** What the status says when the tool changes the figure without making an object. */ done?: (ids: number[]) => string; build: (e: PnmEngine, ids: number[], param: number) => number; }
+  /** How many circles the tool found last. */
+  let touching = 0;
   const MULTI_TOOLS: Record<string, MultiTool> = {
     perpendicular_bisector: { picks: ['point', 'point'], prompts: ['Choose two points', 'choose the second point'], noun: 'perpendicular bisector', build: (e, i) => e.add_perpendicular_bisector(i[0], i[1]) },
     angle_bisector: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex', 'choose a point on the second side'], noun: 'angle bisector', build: (e, i) => e.add_angle_bisector(i[0], i[1], i[2]) },
@@ -759,6 +793,24 @@
     parabola: { picks: ['point', 'curve'], prompts: ['Choose the focus', 'choose the directrix (a line)'], noun: 'parabola', build: (e, i) => e.add_parabola(i[0], i[1]) },
     conic_five: { picks: ['point', 'point', 'point', 'point', 'point'], prompts: ['Choose the first point', 'second point', 'third point', 'fourth point', 'fifth point'], noun: 'conic', build: (e, i) => e.add_conic_five(i) },
     conic_tangents: { picks: ['curve', 'curve', 'curve', 'curve', 'curve'], prompts: ['Choose the first line it touches', 'second line', 'third line', 'fourth line', 'fifth line'], noun: 'conic', build: (e, i) => e.add_conic_tangents(i) },
+    hole: { picks: ['point'], prompts: ['Click where the black hole is to stand, or choose a free point'], noun: 'black hole', build: (e, i) => { const id = e.place_hole(i[0], 0, 0); growHole(id); return id; } },
+    beam: { picks: ['point', 'point'], prompts: ['Choose where the light comes from', 'choose where the middle ray goes'], noun: 'light fan', build: (e, i) => e.add_beam(i[0], i[1]) },
+    orthogonal: { picks: ['any', 'any', 'any'], prompts: ['Choose three circles, lines or points', 'choose the second', 'choose the third'], noun: 'orthogonal circle', build: (e, i) => addInversive(e, { type: 'orthogonal', data: { to: i } }) },
+    apollonius: { picks: ['any', 'any', 'any'], prompts: ['Choose three circles, lines or points to touch', 'choose the second', 'choose the third'], noun: 'touching circle', done: () => (touching === 1 ? 'One circle touches all three' : `${touching} circles touch all three`), build: (e, i) => {
+      const found = [...e.touching_circles(i)];
+      if (!found.length) throw new Error('No circle touches all three');
+      touching = found.length;
+      return addInversive(e, ...found.map((index) => ({ type: 'apollonius' as const, data: { to: i, index } })));
+    } },
+    steiner: { picks: ['curve', 'point'], prompts: ['Choose the circle round the chain', 'choose the point its inner circle is about'], noun: 'chain', done: () => 'Created a chain of circles · the sliders below set how many and where it starts', build: (e, i) => addInversive(e, { type: 'steiner_chain', data: { circle: i[0], point: i[1], count: 6, turn: 0 } }) },
+    gasket: { picks: ['point', 'point', 'point'], prompts: ['Choose three points where circles are to touch one another', 'choose the second point', 'choose the third point'], noun: 'packing', done: () => 'Created a packing of circles · the slider below sets how deep it goes', build: (e, i) => addInversive(e, { type: 'gasket', data: { a: i[0], b: i[1], c: i[2], depth: 5 } }) },
+    cross_ratio: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose four points: the number is real when they lie on one circle', 'second', 'third', 'fourth'], noun: 'cross-ratio', build: (e, i) => e.add_measure('cross_ratio', i) },
+    invert: { picks: ['any', 'curve'], prompts: ['Choose the point or figure to invert', 'choose the circle or line'], noun: 'inverse', build: (e, i) => (positions.has(i[0]) ? e.add_inversion(i[0], i[1]) : addInversive(e, { type: 'curve_inversion', data: { curve: i[0], circle: i[1] } })) },
+    mobius_map: { picks: ['any', 'point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the point or figure to map', 'first of three points', 'second', 'third', 'where the first goes', 'where the second goes', 'where the third goes'], noun: 'image', build: (e, i) => {
+      const [from, to] = [i.slice(1, 4), i.slice(4, 7)];
+      return addInversive(e, positions.has(i[0]) ? { type: 'mobius_image', data: { point: i[0], from, to } } : { type: 'mobius_curve', data: { curve: i[0], from, to } });
+    } },
+    flow: { picks: ['point', 'point'], prompts: ['Choose the point the plane flows from', 'choose the point it flows to'], noun: 'flow', done: () => 'Created the flow · slide Flow below to carry the plane along it', build: (e, i) => addInversive(e, { type: 'flow', data: { from: i[0], to: i[1] } }) },
     vector: { picks: ['point', 'point'], prompts: ['Choose the start of the vector', 'choose its end'], noun: 'vector', build: (e, i) => e.add_vector(i[0], i[1]) },
     angle_lines: { picks: ['curve', 'curve'], prompts: ['Choose the first line, ray or segment', 'choose the second one (measured anticlockwise from the first)'], noun: 'angle', build: (e, i) => e.add_line_angle(i[0], i[1]) },
     angle: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side (measured anticlockwise)'], noun: 'angle', build: (e, i) => e.add_angle(i[0], i[1], i[2]) },
@@ -997,6 +1049,7 @@
 
   /** Lets what is about to change at once be seen to fade into what comes. */
   function crossfade(): void {
+    if (mode === '3d' && surfaceKind) { space3d?.crossfade(); return; }
     if (!canvas || !afterimage || flatAsleep) return;
     afterimage.width = canvas.width;
     afterimage.height = canvas.height;
@@ -1033,7 +1086,7 @@
         if (loosened) status = `${loosened} length${loosened === 1 ? '' : 's'} could not be kept: this plane has no room for all of them`;
         else if (family !== before) status = traits.welcome;
       }
-      if (!toolAvailable(family, tool)) setTool('select');
+      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
       kick();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -1043,7 +1096,7 @@
   }
 
   /** Names what stands in the way, lights it up and offers to delete it; false when nothing does. */
-  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null }): boolean {
+  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null; surface?: SurfaceKind | null }): boolean {
     const names = [
       ...snapshot.objects.filter((object) => blockers.objects.includes(object.id)).map(objectTitle),
       ...(blockers.constraints.length ? [`${blockers.constraints.length} constraint${blockers.constraints.length === 1 ? '' : 's'}`] : []),
@@ -1075,11 +1128,242 @@
       clearBlocked();
       animatePresence(objects, shown);
       if (!reportBlockers(blockers, { k: 0, elliptic, plane: target }) && family !== before) status = traits.welcome;
-      if (!toolAvailable(family, tool)) setTool('select');
+      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
       redraw();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
+  }
+
+  // --- Black holes and curved surfaces ---
+  /** The plane on its way to another shape: how to show it any part of the way there, from 0 to 1. */
+  let growing: { frame: number; to: (part: number) => void } | null = null;
+  /** Bends the plane smoothly; what is set belongs to the undo step that is open. */
+  function growTo(to: (part: number) => void, ms: number): void {
+    if (growing) cancelAnimationFrame(growing.frame);
+    const started = performance.now();
+    const step = (now: number): void => {
+      growing = null;
+      if (!engine || !(riemann || inversive)) return;
+      const t = Math.max(0, Math.min(1, (now - started) / ms));
+      try { to(t * t * (3 - 2 * t)); } catch { return; } // what grew was deleted meanwhile
+      refresh(t < 1);
+      if (t < 1) growing = { frame: requestAnimationFrame(step), to };
+    };
+    growing = { frame: requestAnimationFrame(step), to };
+  }
+  /** Whatever is done next finds the plane as it is going to be. */
+  function settleGrowing(): void {
+    if (!growing) return;
+    cancelAnimationFrame(growing.frame);
+    const { to } = growing;
+    growing = null;
+    try { to(1); refresh(); } catch { /* It was deleted meanwhile. */ }
+  }
+  /** Gives holes a mass smoothly from the ones they have. */
+  function growMasses(goals: Map<number, number>, ms = 900): void {
+    const from = new Map(snapshot.objects.flatMap((o) => (o.kind.type === 'hole' ? [[o.id, o.kind.data.mass] as const] : [])));
+    growTo((part) => { for (const [id, goal] of goals) engine!.set_masses([id], (from.get(id) ?? 0) + (goal - (from.get(id) ?? 0)) * part); }, ms);
+  }
+  function growSurface(goal: number, ms = 900): void {
+    const from = snapshot.geometry?.surface?.size ?? goal;
+    growTo((part) => sizeSurface(from + (goal - from) * part), ms);
+  }
+  /** Gives the surface another size. The rectangle of a ring grows taller, and stays in view if it was. */
+  function sizeSurface(size: number): void {
+    const framed = mode === '2d' && !!traits.glued && (viewTarget ?? view).zoom <= frameOf(model).zoom * 1.02;
+    engine!.set_surface_size(size);
+    if (framed) glideTo(frameOf(model));
+  }
+  /** How far the wormhole of the 3D view is twisted open. */
+  let twist = 0;
+  function setTwist(next: number): void {
+    twist = next;
+    engine?.set_twist(next);
+    space3d?.sync(false);
+  }
+  const growHole = (id: number) => growMasses(new Map([[id, NEW_MASS]]));
+
+  /** Takes the flat plane among black holes. Without one it is still flat, so one is put in the middle of the view and grows. */
+  function enterRiemann(remove = false): void {
+    switchPlane('riemannian', remove);
+    firstHole();
+  }
+  function firstHole(): void {
+    if (!engine || !riemann || snapshot.objects.some((o) => o.kind.type === 'hole')) return;
+    const id = engine.place_hole(undefined, -view.x / (WORLD_SCALE * view.zoom), view.y / (WORLD_SCALE * view.zoom));
+    refresh();
+    growHole(id);
+  }
+
+  // --- Inversive geometry ---
+  /** Adds infinity to the plane, with something to see at once: a flow across the middle of the view. */
+  function enterInversive(remove = false): void {
+    switchPlane('inversive', remove);
+    if (!engine || !inversive || snapshot.objects.some((o) => o.kind.type === 'flow')) return;
+    const scale = WORLD_SCALE * view.zoom, x = -view.x / scale, y = view.y / scale;
+    const reach = Math.round(Math.min(5, .3 * canvas.clientWidth / scale));
+    engine.place_flow(x - reach, y, x + reach, y);
+    refresh();
+  }
+  /** Shows the picture as the document has it again, from wherever the flow and the ball have carried it. */
+  function settleMotion(ms = 900): void {
+    growTo((part) => engine!.settle_motion(part), ms);
+  }
+  let motionCache: { key: string; grid: Float64Array } | null = null;
+  /** The grid of the plane, moved as the picture is. */
+  function inversiveGridNow(): Float64Array {
+    const scale = WORLD_SCALE * view.zoom, shown = visibleWorld();
+    const poles = snapshot.objects.flatMap((o) => (o.kind.type === 'flow' ? [positions.get(o.kind.data.from), positions.get(o.kind.data.to)] : []));
+    const key = JSON.stringify([shown, snapshot.geometry?.motion, poles]);
+    if (motionCache?.key !== key) motionCache = { key, grid: engine!.inversive_grid(shown, gridStep(scale).step, scale) };
+    return motionCache.grid;
+  }
+  /** The points at infinity as they are marked on the edge of the picture, with where they are if that is somewhere. */
+  let rim = new Map<number, Vec2 | undefined>();
+  let rimOf: { positions: PointPositions; key: string } | null = null;
+  function markInfinity(): void {
+    const scale = WORLD_SCALE * view.zoom;
+    const [x0, y0, x1, y1] = visibleWorld();
+    // Clear of the tools above and of the panel below.
+    const top = 128, bottom = bendShown ? bendHeight + 64 : 64, side = 34;
+    const key = [x0, y0, x1, y1, bottom, inversive, mode].join();
+    if (rimOf?.positions === positions && rimOf.key === key) return;
+    if (rimOf?.positions === positions) for (const [id, was] of rim) if (was) positions.set(id, was); else positions.delete(id);
+    rim = new Map();
+    rimOf = { positions, key };
+    if (!engine || !inversive || mode === '3d') return;
+    for (const [id, [x, y]] of readRim(engine.rim_points([x0 + side / scale, y0 + bottom / scale, x1 - side / scale, y1 - top / scale]))) {
+      rim.set(id, positions.get(id));
+      positions.set(id, { x, y });
+    }
+  }
+  const readRim = (flat: Float64Array): [number, [number, number]][] => Array.from({ length: flat.length / 3 }, (_, i) => [flat[3 * i], [flat[3 * i + 1], flat[3 * i + 2]]]);
+  /** There is one point at infinity: the tool puts it on the picture, or chooses it when it is there. */
+  function addInfinity(): void {
+    if (!engine) return;
+    try {
+      const there = snapshot.objects.find((o) => o.kind.type === 'infinity');
+      const id = there?.id ?? addInversive(engine, { type: 'infinity' });
+      if (there?.hidden) setVisible([id], true);
+      refresh();
+      setTool('select');
+      selectedId = id;
+      status = 'The point at infinity, marked at the edge of the picture · choose it wherever a tool asks for a point';
+    } catch (error) { status = error instanceof Error ? error.message : String(error); }
+  }
+
+  /** Takes the plane to a curved surface, which grows from the flat plane where it can, or back to the black holes. */
+  function enterSurface(next: SurfaceKind | null, remove = false): void {
+    if (!engine || !bendable || (riemann && next === surfaceKind)) return;
+    settleBend();
+    settleModel();
+    settleGrowing();
+    const objects = snapshot.objects, shown = positions;
+    anchorId = null;
+    draggingId = null;
+    resetPicks();
+    // There is no picture of black holes in space.
+    if (!next && mode === '3d') setMode('2d');
+    crossfade();
+    try {
+      const surface = next && surfaceNamed(next);
+      const { blockers } = engine.enter_surface(next ?? 'holes', surface ? surface.min && surface.start : 0, remove);
+      refresh();
+      clearBlocked();
+      animatePresence(objects, shown);
+      if (reportBlockers(blockers, { k: 0, elliptic, plane: 'riemannian', surface: next })) return;
+      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
+      if (surface && surface.min === 0) growSurface(surface.start, 1100);
+      if (!next) firstHole();
+      if (mode === '3d') space3d?.fit();
+      status = mode === '3d' ? traits.inSpace : traits.welcome;
+      redraw();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  /** Whether the plane is coloured by its curvature, and how far the colours have come. */
+  let tinted = true;
+  let tintP = 0;
+  let tintCache: { key: string; tint: Tint } | null = null;
+  function tintNow(): Tint {
+    // One value for every few pixels: it changes slowly, and the picture of it is stretched smoothly.
+    const columns = Math.ceil(canvas.clientWidth / 9), rows = Math.ceil(canvas.clientHeight / 9);
+    const scale = WORLD_SCALE * view.zoom, size = snapshot.geometry?.surface?.size ?? 0;
+    const x = (canvas.clientWidth / 2 + view.x) / scale, y = (canvas.clientHeight / 2 + view.y) / scale;
+    const key = `${surfaceKind}|${size}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${x}|${y}|${scale}|${columns}|${rows}`;
+    if (tintCache?.key !== key) tintCache = { key, tint: { values: engine!.riemann_tint([-x, y - canvas.clientHeight / scale, canvas.clientWidth / scale - x, y], columns, rows), columns, rows, strength: 1 } };
+    // A saddle that has only begun to bend has only begun to have colours.
+    return { ...tintCache.tint, strength: tintP * (surfaceKind === 'saddle' ? Math.min(1, size / .15) : 1) };
+  }
+
+  let holes: HoleShape[] = [];
+  /** The holes as the sky behind the plane sees them; the 3D view and the other planes have none. */
+  function lenses(): Lens[] {
+    if (!riemann || !canvas || mode === '3d') return [];
+    const scale = WORLD_SCALE * view.zoom;
+    return holes.map((h) => ({ x: canvas.clientWidth / 2 + view.x + h.x * scale, y: canvas.clientHeight / 2 + view.y - h.y * scale, mass: h.mass * scale }));
+  }
+
+  /** Milliseconds the circles of `distanceNow` take to spread, and those before them to go. */
+  const RINGS_MS = 1100, LEAVE_MS = 320;
+  /** The point those circles are about (none: the middle), since when, and what is drawn of them. */
+  let spread: { about: number | undefined; t0: number; key: string; rings: Float64Array; net: Float64Array } | null = null;
+  let leaving: { rings: Float64Array; t0: number } | null = null;
+  /** The circles at equal steps about the chosen point, or the middle, that show what distance looks like here. They spread out
+   *  from it, and again from the next one that is chosen. */
+  function distanceNow(now: number): DistanceShape | null {
+    if (!(normed || hilbert) || !gridP) { spread = leaving = null; return null; }
+    const chosen = snapshot.objects.find((o) => o.id === selectedId), about = chosen && isPointObject(chosen) && positions.has(chosen.id) ? chosen.id : undefined;
+    if (!spread || spread.about !== about) {
+      if (spread) leaving = { rings: spread.rings, t0: now };
+      spread = { about, t0: now, key: '', rings: new Float64Array(), net: new Float64Array() };
+    }
+    const t = Math.min(1, (now - spread.t0) / RINGS_MS), share = 1 - (1 - t) ** 3;
+    const key = `${share}|${view.x}|${view.y}|${view.zoom}|${canvas.clientWidth}|${canvas.clientHeight}`;
+    if (spread.key !== key || shapeOf !== snapshot || shapeAt !== positions) {
+      shapeOf = snapshot;
+      shapeAt = positions;
+      const seen = visibleWorld(), scale = WORLD_SCALE * view.zoom, { step, finer } = gridStep(scale / engine!.metric_density(seen), hilbert ? 0 : 1);
+      Object.assign(spread, { key, rings: engine!.metric_rings(about, seen, step, finer, scale, share), net: engine!.metric_grid(seen, step, finer, scale) });
+    }
+    if (leaving && now - leaving.t0 >= LEAVE_MS) leaving = null;
+    return { net: spread.net, rings: spread.rings, leaving: leaving?.rings ?? new Float64Array(), left: leaving ? 1 - (now - leaving.t0) / LEAVE_MS : 0 };
+  }
+  /** What the circles were last made from. */
+  let shapeOf: Construction | null = null, shapeAt: PointPositions | null = null;
+
+  let lightCache: { key: string; grid: Float64Array } | null = null;
+  /** The rays of light of the grid, made again when a hole changes or the view leaves the part they cover. */
+  function lightGridNow(): Float64Array {
+    const scale = WORLD_SCALE * view.zoom, { step } = gridStep(scale);
+    // The rays run on past the view, so a little panning needs no new ones: the part covered goes by eighths of the screen.
+    const wide = canvas.clientWidth / scale, high = canvas.clientHeight / scale;
+    const cell = [wide / 8, high / 8];
+    const left = Math.floor((-wide / 2 - view.x / scale) / cell[0]) * cell[0], low = Math.floor((-high / 2 + view.y / scale) / cell[1]) * cell[1];
+    const key = `${surfaceKind}|${snapshot.geometry?.surface?.size}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${left}|${low}|${view.zoom}|${wide}`;
+    if (lightCache?.key !== key) lightCache = { key, grid: engine!.riemann_grid([left, low, left + wide + cell[0], low + high + cell[1]], step, scale) };
+    return lightCache.grid;
+  }
+
+  /** How far each line went round each hole when it was last drawn. */
+  let sides: Map<number, Float64Array> | null = null;
+  /** When the quickest way goes over to the other side of a hole the line jumps: the old one fades out as the new one comes. */
+  function followSides(): void {
+    const now = readPacked(engine!.riemann_sides()), was = sides;
+    sides = now;
+    if (!was || !hcCache) return;
+    const jumped = snapshot.objects.filter((o) => {
+      const [a, b] = [was.get(o.id), now.get(o.id)];
+      return a && b && a.length === b.length && a.some((turn, i) => Math.abs(turn - b[i]) > Math.PI);
+    });
+    if (!jumped.length) return;
+    const at = performance.now();
+    ghosts = [...ghosts, { t0: at, objects: jumped, positions, straights, circles, texts, shapes: { ...curveShapes(), curves: hcCache.runs } }];
+    for (const object of jumped) if (!object.hidden) fades.set(object.id, { t0: at, show: true });
+    kick();
   }
 
   // --- The Cayley–Klein table, the time slider and the folded panel ---
@@ -1164,7 +1448,7 @@
       const now = cellOf(documentK, documentT);
       if (loosened) status = `${loosened} length${loosened === 1 ? '' : 's'} could not be kept: this plane has no room for all of them`;
       else if (now !== was) status = `${now.name} (${now.tag}) — ${now.says}`;
-      if (!toolAvailable(family, tool)) setTool('select');
+      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
       kick();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -1209,7 +1493,7 @@
   /** Shows how an undo or a redo changed the document. */
   function animateHistory(before: GeometryObject[], k: number, was: string): void {
     // A Cayley–Klein plane keeps its points where they are: what its signature changed fades across.
-    if (isChart(family) || isChart(was)) { crossfade(); animateDiff(before); return; }
+    if (isChart(family) || isChart(was) || family === 'riemannian') { crossfade(); animateDiff(before); return; }
     if (bendable && documentK !== k) { playBend(k); return; }
     if (family !== was) crossfade();
     animateDiff(before);
@@ -1218,6 +1502,12 @@
   /** The view that shows the whole of a model, or the middle of one that has no end. */
   function frameOf(name: string): CanvasView {
     const rect = canvas.getBoundingClientRect();
+    if (surfaceKind === 'ring') {
+      const [wide, high] = engine!.glued_domain();
+      // It stands between the tools and the panel with its slider.
+      const top = 90, bottom = (document.getElementById('bend-panel')?.offsetTop ?? rect.height - 125) - 34;
+      return { x: 0, y: (top + bottom - rect.height) / 2, zoom: Math.min(.88 * rect.width / wide, (bottom - top) / high) / WORLD_SCALE };
+    }
     const frame = modelFrame(name);
     // A bent plane is drawn as large as the unit and the curvature make it.
     const larger = engine?.curvature_rim() ?? 1;
@@ -1227,15 +1517,17 @@
 
   /** Brings the model into view whenever the document's geometry changes. */
   function followGeometry(): void {
-    if (family === lastFamily) return;
+    // A ring is a rectangle, like the flat torus, and not a plane.
+    const now = surfaceKind === 'ring' ? 'ring' : family;
+    if (now === lastFamily) return;
     const previous = lastFamily;
-    lastFamily = family;
+    lastFamily = now;
     // While the plane bends, the camera is moved by the bend or not at all.
     if (!canvas || bending) return;
     // Another metric is the same plane: the figure stays where it is.
-    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed';
-    if (snapshot.objects.length && open(previous) && open(family)) return;
-    glideTo(curved && !open(family) ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
+    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed' || of === 'riemannian' || of === 'inversive';
+    if (snapshot.objects.length && open(previous) && open(now)) return;
+    glideTo(curved && !open(now) ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
   }
 
   // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
@@ -1371,7 +1663,7 @@
   }
 
   function setMode(next: '2d' | '3d'): void {
-    if (next === '3d' && traitsOf(family).space === false) { status = 'This plane has no 3D view'; return; }
+    if (next === '3d' && traitsOf(family, surfaceKind).space === false) { status = 'This plane has no 3D view'; return; }
     settleSurface();
     if (next === '3d') {
       mode = '3d';
@@ -1580,6 +1872,13 @@
     }
   }
 
+  /** Adds what only inversive geometry has, in one undo step, and returns the last. */
+  function addInversive(e: PnmEngine, ...kinds: InversiveObject['kind'][]): number {
+    const made = e.add_inversive(JSON.stringify(kinds));
+    createdByTool.push(...made);
+    return made[made.length - 1];
+  }
+
   /** Tangent at a point of a curve: click a point that is attached to a circle or conic, or click the curve itself and a point is put there. */
   function tangentAtClick(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
     if (!engine) return;
@@ -1689,6 +1988,64 @@
   let hcCache: { snapshot: Construction; positions: PointPositions; zoom: number; runs: Map<number, Float64Array> } | null = null;
   /** The curves of a Cayley–Klein chart cut to the view, cut again only when the view moves. */
   let clipCache: { runs: Map<number, Float64Array>; key: string; clipped: Map<number, Float64Array> } | null = null;
+  /** What the copies of a kaleidoscope are drawn from: the figure, anew when it changes, and the copies, when the view does. */
+  let figureCache: { snapshot: Construction; positions: PointPositions; fine: number; runs: Map<number, Float64Array>; fills: [Map<number, Float64Array>, Map<number, Float64Array>] } | null = null;
+  let copyCache: { snapshot: Construction; key: string; copies: Float32Array } | null = null;
+  /** The kaleidoscope that is seen: its copies spread out from the figure, and draw back to it before another takes its place. */
+  let wheel: { of: string; spread: number; tiles: number; seen: Kaleidoscope | null; plane: string } = { of: '', spread: 0, tiles: 0, seen: null, plane: '' };
+  const SPREAD_MS = 1500, GATHER_MS = 420;
+  /** As far as copies are seen on a hyperbolic surface in 3D. */
+  const SPACE_FAR = 5;
+  const wheelOf = () => { const s = snapshot.geometry?.symmetry; return s ? `${s.p}|${s.q}|${!!s.turns}` : ''; };
+  /** Moves the copies on their way; true while they are moving. */
+  function turnWheel(dt: number): boolean {
+    const goal = wheelOf(), plane = family;
+    // Another plane has no room for them.
+    if (wheel.of !== goal && (wheel.spread <= 0 || wheel.plane !== plane)) wheel = { ...wheel, of: goal, spread: 0, seen: null, plane };
+    const to = goal && wheel.of === goal ? 1 : 0, tiles = goal ? (snapshot.geometry!.symmetry!.plain ? 0 : 1) : wheel.tiles;
+    if (!goal && !wheel.of) { wheel.tiles = 0; return false; }
+    if (wheel.spread === to && wheel.tiles === tiles) return wheel.of !== goal;
+    if (wheel.spread === 0 && to) wheel.tiles = tiles;
+    wheel.spread = to > wheel.spread ? Math.min(1, wheel.spread + dt / SPREAD_MS) : Math.max(to, wheel.spread - dt / GATHER_MS);
+    wheel.tiles = tiles > wheel.tiles ? Math.min(1, wheel.tiles + dt / 420) : Math.max(tiles, wheel.tiles - dt / 260);
+    if (to) {
+      engine?.set_symmetry_front(frontOf(family === 'spherical' ? Math.PI : SPACE_FAR));
+      if (onGlobe) space3d?.sync(false);
+    }
+    return true;
+  }
+  /** The part of the drawing on the screen: `[x0, y0, x1, y1]`. */
+  const visibleWorld = (): number[] => {
+    const scale = WORLD_SCALE * view.zoom, left = -(canvas.clientWidth / 2 + view.x) / scale, top = (canvas.clientHeight / 2 + view.y) / scale;
+    return [left, top - canvas.clientHeight / scale, left + canvas.clientWidth / scale, top];
+  };
+  /** How far from the figure they have come, out of the distance `far` of the farthest that is seen. */
+  const frontOf = (far: number) => (wheel.spread >= 1 ? 1e9 : (far + 2 * FRONT_BAND) * wheel.spread ** 2 * (3 - 2 * wheel.spread));
+  /** The kaleidoscope as it is drawn now, or null when there is none to be seen. */
+  function kaleidoscopeNow(): Kaleidoscope | null {
+    const symmetry = snapshot.geometry?.symmetry;
+    if (!engine || wheel.plane !== family) return null;
+    if (!symmetry || wheel.of !== wheelOf()) return wheel.seen && wheel.spread > 0 ? { ...wheel.seen, front: frontOf(farthest(wheel.seen.copies)), tiles: wheel.tiles } : null;
+    const width = canvas.clientWidth, height = canvas.clientHeight, scale = WORLD_SCALE * view.zoom, weights = engine.view_weights();
+    const key = [view.x, view.y, view.zoom, width, height, ...weights].join();
+    if (copyCache?.snapshot !== snapshot || copyCache.key !== key) {
+      copyCache = { snapshot, key, copies: engine.symmetry_copies(visibleWorld(), scale, LEAST_COPY, MOST_COPIES) };
+    }
+    const front = frontOf(wheel.spread < 1 ? farthest(copyCache.copies) : 0);
+    // The largest copy decides how finely the figure is cut.
+    const fine = Math.min(3, Math.max(0, Math.ceil(Math.log((copyCache.copies[10] ?? 1) / FINEST) / Math.log(4)))), step = .15 / 2 ** fine;
+    if (figureCache?.snapshot !== snapshot || figureCache.positions !== positions || figureCache.fine !== fine) {
+      figureCache = { snapshot, positions, fine, runs: readPacked(engine.symmetry_runs(step)), fills: [readPacked(engine.symmetry_fills(step, 8)), readPacked(engine.symmetry_fills(.6, 3))] };
+    }
+    wheel.seen = { k: engine.symmetry_curvature(symmetry.p, symmetry.q), tile: engine.symmetry_tile(), copies: copyCache.copies, runs: figureCache.runs, fills: figureCache.fills, fine, weights, front, tiles: wheel.tiles,
+      plainly: (most) => readPacked(engine!.symmetry_lines(visibleWorld(), scale, most, front)) };
+    return wheel.seen;
+  }
+  function farthest(copies: Float32Array): number {
+    let far = 0;
+    for (let i = 11; i < copies.length; i += COPY_NUMBERS) far = Math.max(far, copies[i]);
+    return far;
+  }
   // What the model shown needs said about it: its boundary, which points are at infinity, what it leaves out.
   let modelBoundary: 'circle' | 'axis' | Float64Array = 'circle';
   let idealPoints = new Set<number>();
@@ -1702,6 +2059,7 @@
     // Behind the landing page the canvas is invisible: drawing a large draft there only kept the display busy
     // for seconds, and the click on the origin waited for it. Entering the canvas draws it.
     if (!canvas || !engine || landing || (flatAsleep && mode === '3d')) return;
+    markInfinity();
     let preview: Preview | null = null;
     const anchor = anchorId === null ? null : positions.get(anchorId);
     if (anchor && cursorWorld && (tool === 'line' || tool === 'segment' || tool === 'ray' || tool === 'circle')) {
@@ -1711,8 +2069,16 @@
         const [wide, high] = engine.glued_domain();
         const within = (value: number, size: number) => Math.max(-size / 2, Math.min(size / 2, value));
         const [tx, ty] = snapWorld(within(preview.to.x, wide), within(preview.to.y, high), null);
-        const run = engine.glued_preview(tool, anchor.x, anchor.y, tx, ty);
+        const run = riemann ? engine.riemann_preview(anchor.x, anchor.y, tx, ty, tool, WORLD_SCALE * view.zoom) : engine.glued_preview(tool, anchor.x, anchor.y, tx, ty);
         preview = run.length ? { ...preview, to: { x: tx, y: ty }, geodesic: run } : null;
+      } else if (riemann) {
+        const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
+        const run = engine.riemann_preview(anchor.x, anchor.y, tx, ty, tool, WORLD_SCALE * view.zoom);
+        preview = run.length ? { ...preview, to: { x: tx, y: ty }, geodesic: run } : null;
+      } else if (inversive) {
+        const place = (id: number | null, at: Vec2) => (id !== null && rim.has(id) ? [NaN, NaN] : [at.x, at.y]);
+        const run = engine.inversive_preview([...place(anchorId, anchor), ...place(hoverId, preview.to)], tool, WORLD_SCALE * view.zoom);
+        preview = run.length ? { ...preview, geodesic: run } : null;
       } else if (curved && !chart && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
         // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; near the edge the cursor
         // lands on the boundary circle, where the line would end at infinity.
@@ -1730,7 +2096,7 @@
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const run = engine.metric_circle_preview(anchor.x, anchor.y, tx, ty, WORLD_SCALE * view.zoom);
         preview = run.length ? { ...preview, geodesic: run } : null;
-      } else if (preview && curved && !traits.glued && tool === 'circle') {
+      } else if (preview && curved && !traits.glued && !riemann && !inversive && tool === 'circle') {
         // The circle about the first point through the cursor is a smaller Euclidean circle in the disk; it exists only when it fits.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const ring = engine.hyperbolic_circle_preview([anchor.x, anchor.y, tx, ty], WORLD_SCALE * view.zoom);
@@ -1761,8 +2127,9 @@
     if (!curved) { setHyperbolicCurves(null); hcCache = null; clipCache = null; modelBoundary = 'circle'; idealPoints = new Set(); modelNote = ''; }
     else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
+      if (riemann) followSides(); else sides = null;
       hcCache = { snapshot, positions, zoom: view.zoom, runs: readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)) };
-      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || chart ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || chart || riemann || inversive ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
       if (family === 'cayley_klein') {
@@ -1770,6 +2137,13 @@
         const outside = engine.ck_outside();
         idealPoints = new Set(outside);
         modelNote = outside.length ? `${outside.length} ${outside.length === 1 ? 'point is' : 'points are'} outside the absolute: no distance or angle there` : '';
+      } else if (riemann) {
+        holes = [...readPacked(engine.riemann_holes())].map(([id, h]) => ({ id, x: h[0], y: h[1], mass: h[2], ring: h.subarray(3) }));
+        idealPoints = new Set();
+        modelNote = '';
+      } else if (inversive) {
+        idealPoints = new Set(rim.keys());
+        modelNote = '';
       } else if (normed || hilbert) {
         // Outside the domain of a Hilbert geometry there is nothing: such a point is drawn hollow, and said.
         const outside = hilbert ? engine.metric_outside() : [];
@@ -1785,8 +2159,10 @@
     }
     if (hcCache) {
       // A Cayley–Klein chart sends its circles of simultaneous events as lines far longer than any screen: they
-      // are cut to the view, again whenever the view moves.
-      if (!chart) setHyperbolicCurves(hcCache.runs);
+      // are cut to the view, again whenever the view moves. So are the rays of light among black holes, and the lines of
+      // an inversive plane.
+      if (inversive) idealPoints = new Set(rim.keys());
+      if (!chart && !riemann && !inversive) setHyperbolicCurves(hcCache.runs);
       else {
         const width = canvas.clientWidth, height = canvas.clientHeight, key = `${view.x}|${view.y}|${view.zoom}|${width}|${height}`;
         if (clipCache?.runs !== hcCache.runs || clipCache.key !== key) clipCache = { runs: hcCache.runs, key, clipped: clipRunsToView(hcCache.runs, view, width, height) };
@@ -1794,12 +2170,20 @@
       }
     }
     setModelView(modelBoundary, idealPoints, modelNote);
+    setHoles(riemann ? holes : []);
+    setKaleidoscope(kaleidoscopeNow());
+    setNeck(surfaceKind === 'wormhole' ? snapshot.geometry!.surface!.size : 0);
+    setTint(riemann && tintP > 0 ? tintNow() : null);
+    setLightGrid(gridP > 0 ? (riemann ? lightGridNow() : inversive ? inversiveGridNow() : null) : null);
+    setDistanceShape(distanceNow(performance.now()));
     setAbsolute(absoluteRun(), absoluteP);
     followCone();
     if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
       // Values change only with the construction; panning, zooming and hovering reuse them.
       mcCache = { snapshot, positions, zoom: view.zoom };
-      setMeasurements(snapshot.objects.some((o) => o.kind.type === 'measure') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map());
+      const measured = snapshot.objects.some((o) => o.kind.type === 'measure') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map<number, MeasureValue>();
+      if (inversive) for (const [id, [, imaginary]] of readRim(engine.cross_ratios())) { const value = measured.get(id); if (value) value.imaginary = imaginary; }
+      setMeasurements(measured);
     }
     setCircleGeometries(circles);
     setArcGeometries(arcs);
@@ -1830,13 +2214,19 @@
       view = settled ? viewTarget : next;
       if (settled) viewTarget = null; else busy = true;
     }
-    const gridTarget = showGrid && !landing && !noGrid ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
+    const tiled = snapshot.geometry?.symmetry && !snapshot.geometry.symmetry.plain;
+    // The tiles of a kaleidoscope take the place of the grid.
+    const gridTarget = showGrid && !landing && !noGrid && !tiled ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
     const polarTarget = documentK > 0 ? 1 : 0;
     if (polarP !== polarTarget) { polarP = polarTarget > polarP ? Math.min(1, polarP + dt / 900) : Math.max(0, polarP - dt / 900); busy = true; }
     const absoluteTarget = showAbsolute && family === 'cayley_klein' && mode === '2d' ? 1 : 0;
     if (absoluteP !== absoluteTarget) { absoluteP = absoluteTarget > absoluteP ? Math.min(1, absoluteP + dt / 260) : Math.max(0, absoluteP - dt / 170); busy = true; }
+    const tintTarget = tinted && riemann ? 1 : 0;
+    if (tintP !== tintTarget) { tintP = tintTarget > tintP ? Math.min(1, tintP + dt / 600) : Math.max(0, tintP - dt / 300); busy = true; }
     if (coneMoving(now)) busy = true;
+    if (leaving || (spread && now - spread.t0 < RINGS_MS)) busy = true;
+    if (turnWheel(dt)) busy = true;
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step * .7); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
     if (pulses.length) busy = true;
@@ -1872,7 +2262,7 @@
     const wanted = new Set(ids);
     const objects = snapshot.objects.filter((object) => wanted.has(object.id));
     if (!objects.length) return;
-    ghosts = [...ghosts, { t0: performance.now(), objects, positions, straights, circles, texts, shapes: curveShapes() }];
+    ghosts = [...ghosts, { t0: performance.now(), objects, positions, straights, circles, texts, shapes: curveShapes(), figure: wheel.seen ?? undefined }];
     kick();
   }
 
@@ -1896,7 +2286,7 @@
 
   function captureGhostFrom(objects: GeometryObject[]): void {
     if (!objects.length) return;
-    ghosts = [...ghosts, { t0: performance.now(), objects, positions: oldMaps.positions, straights: oldMaps.straights, circles: oldMaps.circles, texts: oldMaps.texts, shapes: oldMaps.shapes }];
+    ghosts = [...ghosts, { t0: performance.now(), objects, positions: oldMaps.positions, straights: oldMaps.straights, circles: oldMaps.circles, texts: oldMaps.texts, shapes: oldMaps.shapes, figure: wheel.seen ?? undefined }];
     kick();
   }
   let oldMaps = { positions: positions, straights: straights, circles: circles, texts: new Map<number, Vec2>(), shapes: curveShapes() };
@@ -2092,6 +2482,7 @@
   }
 
   function setTool(next: Tool): void {
+    if (next === 'infinity') { addInfinity(); return; }
     if (mode === '3d' && !round) {
       tool = next;
       groupTool = { ...groupTool, [groupOf(next).id]: next };
@@ -2114,7 +2505,35 @@
           : next === 'text' ? 'Click to place a text' : MULTI_TOOLS[next]?.prompts[0] ?? TWO_STEP_TOOLS[next].first;
   }
 
-  function pointerPosition(event: PointerEvent): { x: number; y: number; world: Vec2 } | null {
+  interface Place { x: number; y: number; world: Vec2 }
+  const screenAt = (world: Vec2): Place => ({ x: canvas.clientWidth / 2 + view.x + world.x * WORLD_SCALE * view.zoom, y: canvas.clientHeight / 2 + view.y - world.y * WORLD_SCALE * view.zoom, world });
+  /** The copy of a kaleidoscope that is held: the matrix that leads from it to the figure, until the pointer lets go. */
+  let heldCopy: Float64Array | null = null;
+  /** Where the pointer is; on a copy that is held, the place of the figure it stands for. */
+  function pointerPosition(event: PointerEvent): Place | null {
+    const at = pointerPlace(event);
+    if (!at || !heldCopy || !engine) return at;
+    const [x, y] = engine.symmetry_moved(heldCopy, at.world.x, at.world.y);
+    return screenAt({ x, y });
+  }
+  /** What of the figure a copy at this place shows, and the way from there to it; null where the figure itself is, or nothing. */
+  function copyAt(at: Place, finger = false): { place: Place; deck: Float64Array } | null {
+    if (!engine || !snapshot.geometry?.symmetry || !wheel.seen || wheel.spread < 1) return null;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const point = (p: Place, share: number) => hitTestPoint(snapshot, positions, p.x, p.y, w, h, (finger ? 22 : 12) * share, view);
+    const curve = (p: Place, share: number) => hitTestCurve(snapshot, positions, straights, p.x, p.y, w, h, (finger ? 16 : 8) * share, view);
+    if (point(at, 1) !== null || hitTestText(snapshot, at.x, at.y, w, h, view) !== null || hitTestMeasure(snapshot, at.x, at.y, w, h, view) !== null || curve(at, 1) !== null) return null;
+    const found = engine.symmetry_sources(at.world.x, at.world.y);
+    const places = Array.from({ length: found.length / 12 }, (_, i) => ({ place: screenAt({ x: found[12 * i], y: found[12 * i + 1] }), size: found[12 * i + 2], deck: found.subarray(12 * i + 3, 12 * i + 12) }));
+    // The nearest first; a small copy is not caught from as far away as the figure is.
+    for (const hits of [point, curve]) for (const share of [.35, .7, 1]) {
+      const hit = places.find(({ place, size }) => hits(place, share * (size > 1 ? Math.sqrt(size) : size)) !== null);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function pointerPlace(event: PointerEvent): Place | null {
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
@@ -2132,10 +2551,11 @@
 
   /** Light follows the cursor; objects under it brighten; two-click tools show a rubber band. */
   function trackCursor(event: PointerEvent): void {
-    const position = pointerPosition(event);
+    let position = pointerPlace(event);
     if (!position) return;
     if (aura) aura.style.transform = `translate3d(${position.x}px, ${position.y}px, 0)`;
     if (panStart || marquee || draggingId !== null || pendingDrag || groupPress || group || nameGrab || !engine) return;
+    position = copyAt(position)?.place ?? position;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? (tool === 'select' ? hitTestName(snapshot, positions, position.x, position.y, w, h, view) : null) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
@@ -2151,7 +2571,8 @@
     settleBend();
     if (!engine || !ready) return;
     if (event.button === 2) return; // the context menu's
-    const position = pointerPosition(event);
+    heldCopy = null;
+    let position = pointerPosition(event);
     if (!position) return;
     if (event.pointerType === 'touch') {
       touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -2176,6 +2597,8 @@
       return;
     }
     const finger = event.pointerType === 'touch';
+    const copy = copyAt(position, finger);
+    if (copy) { heldCopy = copy.deck; position = copy.place; }
     const pointId = hitTestPoint(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 22 : 12, view);
 
     if (tool === 'select') {
@@ -2239,7 +2662,7 @@
     // Pressing a free point with a construction tool: wait to see whether it is a drag or a click.
     const pressed = pointId === null ? null : snapshot.objects.find((object) => object.id === pointId);
     if (pressed && draggable(pressed) && !layerBit(lockedLayers, pressed.layer)) {
-      pendingDrag = { id: pressed.id, x: position.x, y: position.y, world: position.world };
+      pendingDrag = { id: pressed.id, x: position.x, y: position.y, world: position.world, from: { x: event.clientX, y: event.clientY } };
       canvas.setPointerCapture(event.pointerId);
       return;
     }
@@ -2251,8 +2674,10 @@
   /** On the globe the curve under the pointer comes from the 3D view; in the plane it is hit-tested on the canvas. */
   let globeHit: GlobeHit | null = null;
   function curveAt(position: { x: number; y: number }, tolerance = 8): number | null {
-    if (globeHit) return globeHit.curve;
-    return hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, tolerance, view);
+    // A flow is the ground the figure stands on, and no tool takes its ways for curves.
+    const flow = snapshot.objects.find((o) => o.kind.type === 'flow')?.id;
+    if (globeHit) return globeHit.curve === flow ? null : globeHit.curve;
+    return hitTestCurve(flow === undefined ? snapshot : { ...snapshot, objects: snapshot.objects.filter((o) => o.id !== flow) }, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, tolerance, view);
   }
 
   /**
@@ -2260,11 +2685,24 @@
    * by the engine, and a point or curve under it is the one the 3D view found. Returns true when it took the press.
    */
   let globePress: { id: number; x: number; y: number; world: Vec2 | null } | null = null;
+  /** The Riemann sphere while it is held: the direction that is under the pointer, and what the press was on. */
+  let ballGrab: { at: number[]; press: GlobeHit; moved: boolean } | null = null;
   function globeEvent(phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit): boolean {
     if (!engine || !ready) return false;
     if (phase === 'down' || phase === 'click') settleSurface();
+    if (phase !== 'move') heldCopy = null;
+    if ((phase === 'down' || phase === 'click') && hit.world && hit.point === null && snapshot.geometry?.symmetry) {
+      // A point of a copy stands for that of the figure.
+      const found = engine.symmetry_point(hit.world.x, hit.world.y, .06);
+      if (found.length) { heldCopy = found.subarray(1); hit = { ...hit, point: found[0], curve: null }; }
+    }
+    if (heldCopy && hit.world) {
+      const [x, y] = engine.symmetry_moved(heldCopy, hit.world.x, hit.world.y);
+      hit = { ...hit, world: { x, y } };
+    }
     if (phase === 'down') {
       const object = hit.point === null ? null : snapshot.objects.find((o) => o.id === hit.point) ?? null;
+      if (inversive && tool === 'select' && hit.at && object?.kind.type !== 'point') { settleGrowing(); ballGrab = { at: hit.at, press: hit, moved: false }; return true; }
       if (!object || object.kind.type !== 'point') return false;
       if (tool === 'select') {
         selectedId = object.id;
@@ -2279,6 +2717,15 @@
       return true;
     }
     if (phase === 'move') {
+      if (ballGrab) {
+        ballGrab.moved ||= Math.hypot(hit.x - ballGrab.press.x, hit.y - ballGrab.press.y) >= 4;
+        if (!ballGrab.moved || !hit.at) return true;
+        engine.drag_ball(ballGrab.at, hit.at);
+        ballGrab.at = hit.at;
+        status = 'Turning the ball: the picture in the plane follows';
+        refreshGeometry();
+        return true;
+      }
       if (globePress && Math.hypot(hit.x - globePress.x, hit.y - globePress.y) >= 5) {
         engine.begin_action();
         draggingId = selectedId = globePress.id;
@@ -2298,6 +2745,9 @@
       return true;
     }
     if (phase === 'up') {
+      const grab = ballGrab;
+      ballGrab = null;
+      if (grab) { if (grab.moved) refresh(); else globeEvent('click', grab.press); return true; }
       const press = globePress;
       globePress = null;
       if (press) { runOnGlobe({ x: press.x, y: press.y, point: press.id, curve: null, world: press.world }); return true; }
@@ -2333,7 +2783,7 @@
         const onCurve = pointId === null ? curveAt(position) : null;
         const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
         // The sphere and the elliptic plane also put points on arcs and the arcs of sectors.
-        const unheld = ['polygon', 'function', 'parametric', 'text', ...(family === 'spherical' || family === 'elliptic' ? [] : ['sector', 'arc', 'semicircle'])];
+        const unheld = ['polygon', 'function', 'parametric', 'text', 'beam', 'steiner_chain', 'gasket', ...(family === 'spherical' || family === 'elliptic' ? [] : ['sector', 'arc', 'semicircle'])];
         if (host && proj && !projDisk && conics.get(host.id)?.every(isAtInfinity)) { status = 'A point of the line at infinity is the direction of a line: use Point at infinity of a line'; return; }
         if (host && !unheld.includes(host.kind.type)) {
           selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
@@ -2475,7 +2925,7 @@
     const mx = (a.x + b.x) / 2;
     const my = (a.y + b.y) / 2;
     const rect = canvas.getBoundingClientRect();
-    const zoom = Math.min(4, Math.max(0.25, view.zoom * (dist / gesture.dist)));
+    const zoom = Math.min(mostZoom(), Math.max(0.25, view.zoom * (dist / gesture.dist)));
     const f = zoom / view.zoom;
     const px = mx - rect.left - rect.width / 2;
     const py = my - rect.top - rect.height / 2;
@@ -2551,7 +3001,7 @@
       return;
     }
     if (pendingDrag && engine) {
-      if (Math.hypot(event.clientX - canvas.getBoundingClientRect().left - pendingDrag.x, event.clientY - canvas.getBoundingClientRect().top - pendingDrag.y) < 5) return;
+      if (Math.hypot(event.clientX - pendingDrag.from.x, event.clientY - pendingDrag.from.y) < 5) return;
       engine.begin_action();
       draggingId = pendingDrag.id;
       selectedId = pendingDrag.id;
@@ -2726,6 +3176,7 @@
     const wasDragging = draggingId !== null;
     const draggedBefore = draggingId;
     draggingId = null;
+    heldCopy = null;
     panStart = null;
     canvas?.classList.remove('is-panning');
     if (wasDragging && engine && lastDrag && draggedBefore !== null) engine.end_live_solve(draggedBefore, lastDrag.x, lastDrag.y);
@@ -2741,11 +3192,14 @@
     zoomAt(event.clientX - rect.left, event.clientY - rect.top, Math.exp(-event.deltaY * 0.0014));
   }
 
+  /** The nearest the plane is looked at. A domain is small, and its edge is worth coming close to. */
+  const mostZoom = (): number => (hilbert ? 16 * frameOf(model).zoom : 4);
+
   /** Zooms about a screen point, gliding there; repeated wheel ticks accumulate on the pending target. */
   function zoomAt(px: number, py: number, factor: number): void {
     const rect = canvas.getBoundingClientRect();
     const base = viewTarget ?? view;
-    const zoom = Math.min(4, Math.max(0.25, base.zoom * factor));
+    const zoom = Math.min(mostZoom(), Math.max(0.25, base.zoom * factor));
     const f = zoom / base.zoom;
     viewTarget = { x: px - rect.width / 2 - (px - rect.width / 2 - base.x) * f, y: py - rect.height / 2 - (py - rect.height / 2 - base.y) * f, zoom };
     kick();
@@ -2765,8 +3219,23 @@
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
-    if (curved && family !== 'cayley_klein' && !normed) { glideTo(frameOf(model)); status = traits.framed(model); return; }
-    const points = [...positions.values()].filter((p) => !isAtInfinity(p));
+    if (curved && family !== 'cayley_klein' && !normed && !inversive && (!riemann || traits.glued)) { glideTo(frameOf(model)); status = traits.framed(model); return; }
+    const points = [...positions].filter(([id, p]) => !isAtInfinity(p) && !rim.has(id)).map(([, p]) => p);
+    if (inversive) {
+      // The circles of a chain or a packing go far beyond its points. One that hardly bends any more is left out.
+      const reach = rect.width / (WORLD_SCALE * .5);
+      for (const { id, hidden, kind } of snapshot.objects) {
+        const run = !hidden && (kind.type === 'gasket' || kind.type === 'steiner_chain') ? hcCache?.runs.get(id) : undefined;
+        if (!run?.length || run.some((v) => Math.abs(v) > reach)) continue;
+        const low = { x: Infinity, y: Infinity }, high = { x: -Infinity, y: -Infinity };
+        for (let i = 0; i < run.length; i += 2) {
+          if (Number.isNaN(run[i])) continue;
+          low.x = Math.min(low.x, run[i]); high.x = Math.max(high.x, run[i]);
+          low.y = Math.min(low.y, run[i + 1]); high.y = Math.max(high.y, run[i + 1]);
+        }
+        points.push(low, high);
+      }
+    }
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
     const minY = Math.min(...points.map((p) => p.y)); const maxY = Math.max(...points.map((p) => p.y));
@@ -2804,7 +3273,7 @@
       if (strip) y = Math.max(-high / 2, Math.min(high / 2, y));
     }
     // On a sphere every position is one, and the engine brings what is past the elliptic rim in from the other side.
-    if (traits.globe) return [x, y];
+    if (traits.globe && (!inversive || snapshot.geometry?.motion?.flow || Math.abs(snapshot.geometry?.motion?.ball?.[0] ?? 1) < 1)) return [x, y];
     if (hyper) {
       // The disk has no grid. A point near the boundary circle snaps onto it (a point at infinity); one dragged
       // beyond it stays on it.
@@ -3053,7 +3522,7 @@
       // While presenting, exports are still frames of the current timeline position.
       engine.set_export_time(presenting ? presentTime : -1);
       await saveFigure(engine, format, filename, exportPreset, pdfFace, customFont);
-      status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}${presenting ? ` · frame at ${(presentTime / 1000).toFixed(1)} s` : ''}`;
+      status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}${presenting ? ` · frame at ${(presentTime / 1000).toFixed(1)} s` : ''}${engine.export_leaves_copies_out() ? ' · without the smallest copies' : ''}`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -3347,8 +3816,9 @@
     if (!engine || !ready || landing || mode === '3d') return;
     // A long press with a construction tool has already used the press.
     if ((event as PointerEvent).pointerType === 'touch' && tool !== 'select') return;
-    const at = pointerPosition(event as PointerEvent);
-    if (!at) return;
+    const pointed = pointerPosition(event as PointerEvent);
+    if (!pointed) return;
+    const at = copyAt(pointed)?.place ?? pointed;
     const hit = hitTestPoint(snapshot, positions, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 12, view)
       ?? hitTestText(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
       ?? hitTestMeasure(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
@@ -3414,7 +3884,7 @@
 
 <div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
-  <main class="stage" class:drag-over={dragOver} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
+  <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && mode === '3d' ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
     <canvas bind:this={afterimage} class="afterimage" aria-hidden="true"></canvas>
     <canvas
@@ -3432,7 +3902,7 @@
       ontransitionend={(event) => { if (event.propertyName === 'transform' && mode === '3d') flatAsleep = true; }}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? 'sheet' : ''} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={dilationFactor} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -3450,9 +3920,9 @@
     {/if}
   </main>
 
-  <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:status
-    {engine} {canvas} {snapshot} {positions} {selectedId} {family} {proj} {normed} {hilbert} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
-    {refresh} {redraw} {kick} {glideTo} {crossfade} {animatePresence} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
+  <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
+    {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+    {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
   <div class="hud hud-left">
     <div class="menu-wrap">
@@ -3515,7 +3985,7 @@
   <div class="hud hud-right">
     <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
     <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
-    <button class:active={bendOpen && mode === '2d'} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={mode === '2d' && bendOpen} aria-controls="bend-panel" disabled={mode === '3d'} data-tip={mode === '3d' ? 'Back to 2D to change the geometry' : `${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
+    <button class:active={bendOpen && bendHere} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={bendHere && bendOpen} aria-controls="bend-panel" disabled={!bendHere} data-tip={!bendHere ? 'Back to 2D to change the geometry' : `${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html geometry.icon}</svg>
       {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}><MathText text={geometryName} /></span>{/key}
     </button>
@@ -3681,7 +4151,7 @@
     </div>
   {/if}
 
-  <KnowledgeGuide {family} hidden={landing || family === 'euclidean'} />
+  <KnowledgeGuide family={snapshot.geometry?.symmetry ? 'symmetry' : family} hidden={landing || (family === 'euclidean' && !snapshot.geometry?.symmetry)} />
 
   <div class="hint" aria-live="polite">
     {#key statusKey}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}

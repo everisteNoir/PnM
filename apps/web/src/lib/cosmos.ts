@@ -1,6 +1,8 @@
 /** The living black sky behind the construction: parallax stars that twinkle, plus the odd shooting star.
  *  Built to be cheap: few steady stars (one pulses now and then), quarter resolution (the browser smooths it up), 24 fps, no shadows, stars batched into a few alpha levels. */
 export interface SkyView { x: number; y: number; zoom: number; }
+/** A black hole in front of the sky: where it stands on the canvas and its mass, in pixels. */
+export interface Lens { x: number; y: number; mass: number; }
 
 const STAR_COUNT = 30;
 /** The sky is drawn at a fraction of screen resolution and scaled up by CSS: soft stars need no more. */
@@ -9,7 +11,7 @@ const LEVELS = 6;
 const FRAME_MS = 1000 / 24;
 const IDLE_FRAME_MS = 1000 / 10;
 
-export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): () => void {
+export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView, getLenses: () => readonly Lens[] = () => []): () => void {
   const context = canvas.getContext('2d', { alpha: true });
   if (!context) return () => {};
   const ctx = context;
@@ -100,10 +102,18 @@ export function startCosmos(canvas: HTMLCanvasElement, getView: () => SkyView): 
       ctx.globalAlpha = 1;
     }
     for (const bucket of buckets) bucket.length = 0;
+    // Light from a star is bent round a hole, so it is seen farther from the hole than it stands: the lens equation.
+    const lenses = getLenses();
     for (const star of stars) {
       const parallax = star.depth * .22;
-      const x = (((star.x * width + lag.x * parallax) % width) + width) % width;
-      const y = (((star.y * height + lag.y * parallax) % height) + height) % height;
+      let x = (((star.x * width + lag.x * parallax) % width) + width) % width;
+      let y = (((star.y * height + lag.y * parallax) % height) + height) % height;
+      for (const lens of lenses) {
+        const dx = x - lens.x * RESOLUTION, dy = y - lens.y * RESOLUTION, away = Math.hypot(dx, dy) || 1e-3, edge = 2 * lens.mass * RESOLUTION;
+        const seen = (away + Math.sqrt(away * away + 4 * edge * edge)) / 2 / away;
+        x = lens.x * RESOLUTION + dx * seen;
+        y = lens.y * RESOLUTION + dy * seen;
+      }
       // Stars shine steadily; now and then one of them gives a single soft pulse.
       const pulse = now - star.twinkleAt;
       if (pulse > 1800) star.twinkleAt = now + 9000 + random() * 24000;

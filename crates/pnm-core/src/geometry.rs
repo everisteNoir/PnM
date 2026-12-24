@@ -41,6 +41,10 @@ pub enum GeometryFamily {
     Normed,
     /// The inside of a convex domain with the Hilbert or Funk distance, chosen by its `domain` (see `hilbert`).
     Hilbert,
+    /// A plane whose lengths are stretched from place to place by the black holes in it (see `gconstruct`).
+    Riemannian,
+    /// The plane with a point at infinity, where lines are circles (see `inversive`).
+    Inversive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -77,6 +81,10 @@ pub enum GeometryModel {
     NormedPlane,
     /// A Hilbert or Funk geometry, drawn as its domain.
     HilbertDomain,
+    /// A plane of stretched lengths, in coordinates that show its angles as they are.
+    ConformalPlane,
+    /// The plane of inversive geometry.
+    InversivePlane,
 }
 
 /// The corners of a polygon kept in a document: at most [`crate::norm::MAX_CORNERS`], written as a list.
@@ -264,6 +272,26 @@ pub struct SignatureConfig {
     pub k2: f64,
 }
 
+/// A curved surface of the Riemannian family (see `surfaces`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceKind {
+    /// A catenoid, two planes joined through a neck.
+    Wormhole,
+    /// Enneper's surface.
+    Saddle,
+    /// The torus of revolution.
+    Ring,
+}
+
+/// Which surface it is, and how much it is curved.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SurfaceConfig {
+    pub kind: SurfaceKind,
+    pub size: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryConfig {
@@ -287,6 +315,37 @@ pub struct GeometryConfig {
     /// The domain of a Hilbert geometry; only that family has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domain: Option<DomainConfig>,
+    /// The surface of a Riemannian plane; without one it is flat, with the black holes put into it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<SurfaceConfig>,
+    /// The kaleidoscope the figure is repeated in (see `symmetry`), on the sphere, the flat or the hyperbolic plane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symmetry: Option<crate::symmetry::SymmetryConfig>,
+    /// How the picture of an inversive plane is moved; none while it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<crate::inversive::MotionConfig>,
+    /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
+    #[serde(skip)]
+    pub passing: Option<Passing>,
+}
+
+/// Where a normed plane or a Hilbert geometry comes from while its shape changes, and how far it has come, from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Passing {
+    pub gauge: Option<GaugeConfig>,
+    pub domain: Option<DomainConfig>,
+    pub share: f64,
+}
+
+impl Passing {
+    /// `share` of the way from what `before` is; `None` when it has arrived.
+    pub fn from(before: &GeometryConfig, share: f64) -> Option<Self> {
+        (share < 1.0).then_some(Self {
+            gauge: before.gauge,
+            domain: before.domain,
+            share: share.max(0.0),
+        })
+    }
 }
 
 impl GeometryFamily {
@@ -302,13 +361,15 @@ impl GeometryFamily {
             | Self::Curvature
             | Self::CayleyKlein
             | Self::Normed
-            | Self::Hilbert => None,
+            | Self::Hilbert
+            | Self::Riemannian
+            | Self::Inversive => None,
         }
     }
 
     /// Whether lengths and angles mean something in this family.
     pub fn has_metric(self) -> bool {
-        self != Self::Projective
+        !matches!(self, Self::Projective | Self::Inversive)
     }
 
     /// The model a family uses unless the document says otherwise.
@@ -327,6 +388,8 @@ impl GeometryFamily {
             Self::CayleyKlein => GeometryModel::CayleyKleinChart,
             Self::Normed => GeometryModel::NormedPlane,
             Self::Hilbert => GeometryModel::HilbertDomain,
+            Self::Riemannian => GeometryModel::ConformalPlane,
+            Self::Inversive => GeometryModel::InversivePlane,
         }
     }
 }
@@ -343,6 +406,10 @@ impl GeometryConfig {
             gauge: (family == GeometryFamily::Normed).then(|| GaugeConfig::lp(1.0)),
             domain: (family == GeometryFamily::Hilbert)
                 .then(|| DomainConfig::of(DomainKind::Triangle)),
+            surface: None,
+            symmetry: None,
+            motion: None,
+            passing: None,
         }
     }
 
@@ -394,14 +461,33 @@ impl GeometryConfig {
             (GeometryFamily::Hilbert, None) => false,
             (_, domain) => domain.is_none(),
         };
+        let surface = self
+            .surface
+            .is_none_or(|s| self.family == GeometryFamily::Riemannian && s.is_valid());
+        let symmetry = self.symmetry.is_none_or(|s| s.is_valid(self.family));
+        let motion = self
+            .motion
+            .is_none_or(|m| self.family == GeometryFamily::Inversive && m.is_valid());
         let measured =
             !matches!(
                 self.family,
-                GeometryFamily::Normed | GeometryFamily::Hilbert
+                GeometryFamily::Normed
+                    | GeometryFamily::Hilbert
+                    | GeometryFamily::Riemannian
+                    | GeometryFamily::Inversive
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
-        if !curvature || !unit || !signature || !gauge || !domain || !measured {
+        if !curvature
+            || !unit
+            || !signature
+            || !gauge
+            || !domain
+            || !surface
+            || !symmetry
+            || !motion
+            || !measured
+        {
             return Err(GeometryError::InvalidProject(
-                "this geometry cannot have this curvature".into(),
+                "this geometry cannot have this curvature or symmetry".into(),
             ));
         }
         // A bent plane is also drawn as it is built flat.
@@ -447,6 +533,7 @@ mod tests {
             GeometryFamily::CayleyKlein,
             GeometryFamily::Normed,
             GeometryFamily::Hilbert,
+            GeometryFamily::Inversive,
         ] {
             assert!(GeometryConfig::new(family).validate().is_ok());
         }

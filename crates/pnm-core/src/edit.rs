@@ -22,6 +22,7 @@ impl ObjectKind {
                 }
             }
             Self::Point { .. }
+            | Self::Infinity
             | Self::Parametric { .. }
             | Self::Function { .. }
             | Self::Implicit { .. }
@@ -36,6 +37,20 @@ impl ObjectKind {
                 start: a,
                 through: b,
             }
+            | Self::Beam {
+                source: a,
+                toward: b,
+            }
+            | Self::CurveInversion {
+                curve: a,
+                circle: b,
+            }
+            | Self::SteinerChain {
+                circle: a,
+                point: b,
+                ..
+            }
+            | Self::Flow { from: a, to: b }
             | Self::Midpoint { a, b }
             | Self::PerpendicularBisector { a, b }
             | Self::Semicircle { a, b }
@@ -120,10 +135,12 @@ impl ObjectKind {
             | Self::PointOn { curve: a, .. }
             | Self::TangentAt { point: a }
             | Self::CircleRadius { center: a, .. }
+            | Self::Hole { center: a, .. }
             | Self::NullLine { through: a, .. }
             | Self::Offset { from: a, .. } => set(&mut [a]),
             Self::HarmonicConjugate { a, b, c }
             | Self::TriangleCentre { a, b, c, .. }
+            | Self::Gasket { a, b, c, .. }
             | Self::CircleThroughThree { a, b, c }
             | Self::CircleCompass {
                 center: a,
@@ -173,7 +190,24 @@ impl ObjectKind {
                     *id = new(*id);
                 }
             }
-            Self::Polygon { vertices: all }
+            Self::MobiusImage {
+                point: image,
+                from,
+                to,
+            }
+            | Self::MobiusCurve {
+                curve: image,
+                from,
+                to,
+            } => {
+                *image = new(*image);
+                for id in from.iter_mut().chain(to) {
+                    *id = new(*id);
+                }
+            }
+            Self::Orthogonal { to: all }
+            | Self::Apollonius { to: all, .. }
+            | Self::Polygon { vertices: all }
             | Self::ConicFive { points: all }
             | Self::ConicTangents { lines: all }
             | Self::Measure { targets: all, .. } => {
@@ -281,6 +315,15 @@ impl Construction {
             .filter(|o| wanted.contains(&o.id))
             .cloned()
             .collect();
+        let holes = |objects: &[GeometryObject]| {
+            let hole = |o: &&GeometryObject| matches!(o.kind, ObjectKind::Hole { .. });
+            objects.iter().filter(hole).count()
+        };
+        if holes(&self.objects) + holes(&originals) > crate::gconstruct::MAX_HOLES {
+            return Err(GeometryError::InvalidProject(
+                "a plane can have at most 8 black holes".into(),
+            ));
+        }
         let offset = self.usable_offset(&originals, offset);
         let mut renamed: HashMap<ObjectId, ObjectId> = HashMap::new();
         let mut objects = Vec::with_capacity(originals.len());

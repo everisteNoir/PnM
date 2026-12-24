@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'elliptic' | 'torus' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'torus' | 'projective';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -79,6 +79,21 @@ export const KNOWLEDGE: Knowledge[] = [
     code: 'crates/pnm-core: bend.rs, over hconstruct.rs, sconstruct.rs and elliptic.rs.',
   },
   {
+    id: 'symmetry',
+    name: 'Symmetry: the kaleidoscope',
+    model: 'Mirrors of the triangle $\\left(\\tfrac{\\pi}{2}, \\tfrac{\\pi}{p}, \\tfrac{\\pi}{q}\\right)$ on the sphere, the plane and the hyperbolic plane',
+    summary: 'The Symmetry switch beside the slider puts the figure between three mirrors and draws every image of it. Two whole numbers say how the mirrors stand: the plane is covered by polygons with $p$ sides, $q$ of them at each corner. The figure stays what it was, and everything built from it is repeated too.',
+    ideas: [
+      { title: 'Which plane they need', body: 'The angles of the triangle between the mirrors add up to $\\pi\\left(\\tfrac12 + \\tfrac1p + \\tfrac1q\\right)$. That is more than $\\pi$ on the sphere, exactly $\\pi$ in the flat plane and less in the hyperbolic one. So $\\tfrac1p + \\tfrac1q$ against $\\tfrac12$ decides, and the plane bends along when the numbers change.' },
+      { title: 'How many copies', body: 'On the sphere there is an end of them: 24 for $\\{3, 3\\}$, 48 for $\\{3, 4\\}$ and 120 for $\\{3, 5\\}$, the mirrors of the tetrahedron, the cube and the icosahedron. In the other two planes they never end, and those too small to see are left out.' },
+      { title: 'Any copy will do', body: 'A copy can be dragged like the figure itself: the pointer is taken back through the mirrors to the point it belongs to, and all the images follow. Names and measurements are written at the figure only.' },
+      { title: 'Turns only', body: 'Two reflections one after the other are a turn. With the turns alone every second copy is left out, and none is a mirror image.' },
+      { title: 'All of the same size', body: 'Towards the rim of the hyperbolic disk the copies look smaller and smaller, but each move of the plane keeps every distance, so all are equally large. That is how the Circle Limit pictures of M. C. Escher are made.' },
+    ],
+    missing: 'Not on the elliptic plane, the glued surfaces or the other geometries of the table. The numbers go from 3 to 12. Copies cannot be selected one by one, and points built on a copy belong to the figure. GeoGebra files get the figure without its copies.',
+    code: 'crates/pnm-core: symmetry.rs. The copies are drawn by the graphics card: lib/copies.ts and lib/spaceCopies.ts.',
+  },
+  {
     id: 'minkowski',
     name: 'Minkowski spacetime',
     model: 'One space and one time dimension · $s^2 = \\Delta x^2 - \\Delta t^2$',
@@ -113,6 +128,7 @@ export const KNOWLEDGE: Knowledge[] = [
     model: 'The flat plane with another unit circle · $d(a, b) = \\lVert b - a \\rVert$',
     summary: 'Lines are straight and translations keep every distance, but the circle of radius one is another convex shape symmetric about its centre: a diamond for taxicab distance ($\\ell_1$), a square for Chebyshev distance ($\\ell_\\infty$), a rounded square for $\\ell_p$ in between, a regular hexagon, or a polygon you draw. Every circle is a copy of it. The p slider moves from taxicab through Euclid to Chebyshev, keeping the lengths drawn where it can.',
     ideas: [
+      { title: 'The shape of distance', body: 'With the grid on, circles at equal steps spread out from the point you select, or from the middle. They are what distance looks like in this plane: a step in any direction takes you from one to the next.' },
       { title: 'Perpendicular means nearest', body: 'With no angles, a line is perpendicular to another in the sense of Birkhoff when its foot is the nearest point of the other line. Its direction is where the unit circle touches a line parallel to the other one. Only for the Euclidean norm, and in Radon planes such as the hexagonal one, does this go both ways.' },
       { title: 'Bisectors bend', body: 'The points as far from a as from b form a curve that is straight only for the Euclidean norm. Where the unit circle has a straight edge, a whole region can be equally far, and the curve drawn runs through its middle.' },
       { title: '$\\pi$ is not $\\pi$', body: 'Measured with its own norm, the circumference of a unit circle is between 6 (the hexagon) and 8 (the square and the diamond): $2\\pi$ only for the Euclidean circle.' },
@@ -126,11 +142,51 @@ export const KNOWLEDGE: Knowledge[] = [
     model: 'Inside a convex domain · $d = \\tfrac12 \\ln$ of a cross-ratio along the chord',
     summary: 'Only the inside of the domain is there, and its edge is infinitely far away. The distance of two points is half the logarithm of the cross-ratio of the two points and the two places where their line leaves the domain. In the disk this is the Klein model of the hyperbolic plane; in a triangle its circles are hexagons; in a polygon, polygons. Funk\'s distance uses one end of the chord only and is not symmetric: Hilbert\'s is the mean of the two ways.',
     ideas: [
+      { title: 'The edge is infinitely far', body: 'With the grid on, circles at equal steps spread out from the point you select, or from the middle, and the lines of the grid follow one another at equal distances. Both crowd towards the edge without end: zoom in on it, and there are always more.' },
       { title: 'Lines are chords', body: 'A line is the chord of the domain through two points, and a segment or ray must stay inside it. The midpoint lies halfway along the chord by distance, so it slides towards the nearer edge.' },
       { title: 'The disk', body: 'Choose Disk to see the Klein model: the same distances as the hyperbolic plane, measured with straight lines. The engine\'s tests check one against the other.' },
     ],
     missing: 'No angles, perpendiculars, transformations, arcs, constraints or 3D view. A point outside the domain has no distance and is drawn hollow. GeoGebra export is not offered.',
     code: 'crates/pnm-core: hilbert.rs (domains, distances), nconstruct.rs (constructions).',
+  },
+  {
+    id: 'riemannian',
+    name: 'Riemann: black holes and curved surfaces',
+    model: 'Curved from place to place · $ds = \\lambda(x)\\,|dx|$',
+    summary: 'Lengths are stretched by a factor that changes from place to place, and equally in every direction, so angles are true. The row at the bottom chooses what the plane is: the space round black holes, or one of three surfaces, a wormhole, a saddle and a ring, which can also be seen and built on in 3D. Among black holes $\\lambda = \\left(1 + \\sum_i m_i / r_i\\right)^2$: every hole of mass $m$ stretches the plane round it, and what is measured is the time light takes. A line is a ray of light, a segment the quickest way between two points. This is space as light sees it, not the whole spacetime. The holes are those of Majumdar and Papapetrou, an exact solution of general relativity in which several black holes with electric charge stand still: their repulsion balances their gravity.',
+    ideas: [
+      { title: 'The photon ring', body: 'Round one hole of mass $m$ light can circle for ever at the distance $r = m$ on the picture, the photon ring drawn round each hole. A ray that comes any closer is swallowed; one that passes a little farther out goes round once or more and leaves again. Send a Light fan past a hole to see both.' },
+      { title: 'One line for every way round', body: 'Among black holes the curvature is negative everywhere, so for each way of passing them there is exactly one line between two points. A segment takes the quickest of them. Drag a point behind a hole and the segment goes over to the other side.' },
+      { title: 'Triangles', body: 'The angles of a triangle add up to less than $\\pi$, by the curvature inside it. A triangle drawn round a hole or a neck has no area: its inside is infinitely large.' },
+      { title: 'Circles', body: 'The points that light reaches at the same time. Behind a hole the two parts of the wave run into one another, so the circle has a corner there, and the hole itself is never reached.' },
+      { title: 'The wormhole', body: 'Two planes joined by a neck, the catenoid: $\\lambda = 1 + a^2/r^2$. The bright circle $r = a$ is the neck, and what is drawn inside it lies on the other plane. A line can go through, turn back, or circle the neck. In 3D, Twist opens it into a helicoid, a spiral staircase, without changing one length or angle on it.' },
+      { title: 'The saddle', body: 'The surface of Enneper: $\\lambda = 1 + s^2 r^2$. It is curved most in the middle and gets flatter outwards. In space it would pass through itself far out, so the 3D view dissolves before that; the plane drawn in 2D goes on.' },
+      { title: 'The ring', body: 'The torus of space, with a true size at every place, unlike the flat torus. Its outside is curved like a ball ($K > 0$) and its inside like a saddle ($K < 0$), and the two balance exactly: the curvature of the whole ring adds up to $0$. The rectangle is the ring cut open; the middle line is the outer rim.' },
+      { title: 'Colour', body: 'Blue where the curvature is negative, orange where it is positive. The sum of the angles of a triangle differs from $\\pi$ by exactly the curvature inside it.' },
+      { title: 'The mass', body: 'With all masses at $0$ this is the Euclidean plane, distances and angles too. The slider makes the chosen hole heavier, or all of them when none is chosen.' },
+    ],
+    missing: 'No parallels, reflections, rotations, arcs, conics or constraints: a plane that is curved differently in every place has no motions that keep distances. Black holes have no 3D view, and there are at most 8, of mass up to 4. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: conformal.rs (rays, shortest ways, areas), gconstruct.rs (constructions), surfaces.rs (the surfaces in space).',
+  },
+  {
+    id: 'inversive',
+    name: 'Inversive',
+    model: 'The plane and one point at infinity · $a|z|^2 + 2\\operatorname{Re}(\\bar b z) + d = 0$',
+    summary: 'Circles and lines are one kind of thing here: a line is a circle through the point at infinity. Its maps are the Möbius maps, $z \\mapsto (az + b)/(cz + d)$, and mirror images in circles. They keep angles, circles and what touches what, but no distance and no centre. The Flow slider carries the whole plane along such a map, and the 3D button shows it as the Riemann sphere.',
+    ideas: [
+      { title: 'Infinity is a point', body: 'Every line passes through it, and two lines meet there. The tool Point at infinity marks it at the edge of the picture; choose it wherever a tool asks for a point. Slide Flow and it comes into the picture, where all lines of the grid meet.' },
+      { title: 'Inversion', body: 'The mirror image in the circle with centre $c$ and radius $r$ is $c + r^2/(\\bar z - \\bar c)$. The centre goes to infinity, a circle to a circle or a line, and doing it twice gives the figure back. In a line it is the ordinary reflection.' },
+      { title: 'Right angles', body: 'Two circles of size 1 have a product, the cosine of the angle they cross at. A point is a circle of size 0, so going through a point and crossing a circle at a right angle are the same condition: three circles or points always give one circle.' },
+      { title: 'Three circles to touch', body: 'The problem of Apollonius has up to 8 solutions, two for each choice of sides. Points and lines count as circles.' },
+      { title: 'Three points decide a map', body: 'There is exactly one Möbius map that takes three points to three others. Choose a figure, then the three points, then where they go, and drag any of them.' },
+      { title: 'The cross-ratio', body: '$\\lambda = \\dfrac{(z_1 - z_3)(z_2 - z_4)}{(z_1 - z_4)(z_2 - z_3)}$ is a complex number that every Möbius map keeps. It is real exactly when the four points lie on one circle or line.' },
+      { title: 'Steiner chains', body: 'Between two circles a ring of circles, each touching the next, closes for one start or for every start. The reason is a Möbius map that makes the two circles concentric, where the ring can simply be turned.' },
+      { title: 'Packings', body: 'Three circles that touch leave two gaps, and each circle put into a gap leaves three smaller ones. All packings of this kind are the same up to a Möbius map, so three points are enough to choose one.' },
+      { title: 'The flow', body: 'A Möbius map has two fixed points, or one. Between two poles it turns, stretches, or does both on spirals. Turn moves along one family of circles and Stretch along the other; the two families cross at right angles.' },
+      { title: 'The Riemann sphere', body: 'Light from the top of the ball throws it onto the plane through its middle, and the top itself is infinity. Every circle on the ball is a circle or a line in the plane. Drag the ball and the picture in the plane moves by a Möbius map.' },
+    ],
+    missing: 'No distances, midpoints, perpendiculars, parallels, areas, conics, arcs or constraints: a Möbius map keeps none of them. A chain has 3 to 36 circles, and a packing is filled to a depth of 9 at most. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: inversive.rs.',
   },
   {
     id: 'elliptic',

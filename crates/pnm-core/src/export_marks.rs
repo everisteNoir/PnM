@@ -65,7 +65,9 @@ fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
         | GeometryFamily::Curvature
         | GeometryFamily::Torus
         | GeometryFamily::Mobius
-        | GeometryFamily::KleinBottle => construction.view_angles(construction.view_map()),
+        | GeometryFamily::KleinBottle
+        | GeometryFamily::Riemannian
+        | GeometryFamily::Inversive => construction.view_angles(construction.view_map()),
         GeometryFamily::Projective | GeometryFamily::Normed | GeometryFamily::Hilbert => Vec::new(),
         GeometryFamily::Minkowski => construction.minkowski_angles(),
         GeometryFamily::CayleyKlein => construction.ck_angles(),
@@ -172,6 +174,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
     // Texts, line by line, standing above and to the right of where they are.
     for (id, corner) in construction.text_positions() {
         let Some(object) = shown(id) else { continue };
+        let corner = construction.view_map().text_place(corner);
         let ObjectKind::Text { content, .. } = &object.kind else {
             continue;
         };
@@ -213,6 +216,8 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                 rotation: 0.0,
                 text: if spacetime {
                     interval_text(value)
+                } else if let Some(ratio) = construction.cross_ratio(measured.id) {
+                    format!("{} = {}", symbol(quantity), complex(ratio))
                 } else {
                     format!(
                         "{} = {}{}",
@@ -310,6 +315,15 @@ pub(crate) fn interval_text(value: f64) -> String {
     } else {
         "undefined".into()
     }
+}
+
+/// A complex number, and a real one as such.
+fn complex(value: Vec2) -> String {
+    if value.y == 0.0 {
+        return number(value.x);
+    }
+    let sign = if value.y < 0.0 { "−" } else { "+" };
+    format!("{} {sign} {}i", number(value.x), number(value.y.abs()))
 }
 
 fn symbol(quantity: Quantity) -> &'static str {

@@ -377,7 +377,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .view3d-bar .zfield { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: rgba(255,255,255,.7); }
 .view3d-bar .zfield input { width: 56px; padding: 3px 6px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 8px; font: inherit; }
 .view3d-bar .pbtn:disabled { opacity: .4; cursor: default; }
-.hint3d { position: absolute; left: 50%; transform: translateX(-50%); max-width: calc(100% - 420px); bottom: 28px; z-index: 6; margin: 0; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; color: rgba(255,255,255,.8); }
+.hint3d { position: absolute; left: 50%; transform: translateX(-50%); max-width: calc(100% - 420px); bottom: var(--above-bend, 28px); transition: bottom .32s var(--ease); z-index: 6; margin: 0; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; color: rgba(255,255,255,.8); }
 
 .tag3d { opacity: .55; }
 .zchip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--subtle); }
@@ -408,7 +408,7 @@ html, body { touch-action: manipulation; }
   .zoom-pill { bottom: max(12px, env(safe-area-inset-bottom)); left: max(10px, env(safe-area-inset-left)); }
   .finish-chip { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px); }
   .hint { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); max-width: calc(100vw - 24px); }
-  .hint3d { max-width: calc(100% - 24px); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); }
+  .hint3d { max-width: calc(100% - 24px); bottom: var(--above-bend, calc(max(12px, env(safe-area-inset-bottom)) + 60px)); }
   /* The 3D hint can wrap to two lines, so the sliders sit above it. */
   .mode-3d .params { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px); }
   /* The object list is a sheet over the lower half so the canvas stays in view. */
@@ -580,6 +580,19 @@ button:focus-visible { outline-color: var(--accent); }
 .bend-panel strong { align-self: center; font: 600 13px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; }
 .bend-panel input { width: 100%; }
 .bend-head { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 20px; }
+/* Beside the slider: the switch of the kaleidoscope, whose two numbers take the slider's place. */
+.bend-panel.roomy { width: min(400px, calc(100vw - 32px)); }
+.k-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
+.k-row.repeats { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.k-slider { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.order-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.order-row label { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
+.order-row input { min-width: 0; flex: 1; }
+.symmetry-switch { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 6px; border-radius: 10px; font-size: 10px; color: var(--muted); transition: color .18s, background .18s; }
+.symmetry-switch:hover { background: rgba(255, 255, 255, .06); color: #fff; }
+.symmetry-switch svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; transition: rotate .5s cubic-bezier(.2, .8, .2, 1), color .18s; }
+.symmetry-switch[aria-checked="true"] { color: #fff; }
+.symmetry-switch[aria-checked="true"] svg { rotate: 60deg; color: var(--accent); }
 .bend-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--muted); padding: 2px 4px; }
 .bend-switch span.on { color: #fff; }
 /* Not italic, though it is an <i>: even empty, it had the italic font loaded, in the middle of a drag. */
@@ -609,6 +622,7 @@ button:focus-visible { outline-color: var(--accent); }
 .bend-marks button:hover { color: #fff; }
 /* A normed plane with a fixed unit circle, and the domains of a Hilbert geometry. */
 .bend-note { margin: 2px 0 0; font-size: 11px; line-height: 1.4; color: var(--muted); text-align: center; }
+.bend-note .link { color: #fff; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255, 255, 255, .35); }
 .domain-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; }
 .domain-row > button[role="radio"] { font-size: 11px; color: var(--muted); padding: 3px 7px; border-radius: 6px; transition: color .18s, background .18s; }
 .domain-row > button[role="radio"]:hover { color: #fff; }

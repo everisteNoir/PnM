@@ -180,6 +180,8 @@ impl Constraint {
             | GeometryFamily::CayleyKlein
             | GeometryFamily::Normed
             | GeometryFamily::Hilbert
+            | GeometryFamily::Riemannian
+            | GeometryFamily::Inversive
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle => false,
@@ -448,6 +450,7 @@ pub(crate) fn plane_distance(construction: &Construction, a: Vec2, b: Vec2) -> O
     match construction.signature() {
         Some(plane) if construction.is_ck() => plane.interval(a, b),
         _ if construction.is_metric_plane() => construction.metric()?.distance(a, b),
+        _ if construction.is_riemannian() => construction.riemann_distance(a, b),
         _ => engine_distance(construction.geometry.family, a, b),
     }
 }

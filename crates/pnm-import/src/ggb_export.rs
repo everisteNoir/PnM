@@ -339,6 +339,17 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::ConicTangents { .. }
             | ObjectKind::Boost { .. }
             | ObjectKind::NullLine { .. }
+            | ObjectKind::Hole { .. }
+            | ObjectKind::Beam { .. }
+            | ObjectKind::Infinity
+            | ObjectKind::Orthogonal { .. }
+            | ObjectKind::Apollonius { .. }
+            | ObjectKind::CurveInversion { .. }
+            | ObjectKind::MobiusImage { .. }
+            | ObjectKind::MobiusCurve { .. }
+            | ObjectKind::SteinerChain { .. }
+            | ObjectKind::Gasket { .. }
+            | ObjectKind::Flow { .. }
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }
@@ -459,6 +470,10 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             "{} constraint(s): GeoGebra has no equivalent",
             construction.constraints.len()
         ));
+    }
+
+    if construction.geometry.symmetry.is_some() {
+        skipped.push("the kaleidoscope: only the figure itself, without its copies".into());
     }
 
     let mut xml = String::from(
@@ -596,6 +611,21 @@ mod tests {
             .unwrap();
         let exported = export_geogebra(&c);
         assert_eq!(exported.skipped.len(), 1);
+    }
+
+    #[test]
+    fn a_kaleidoscope_is_written_without_its_copies_and_says_so() {
+        let mut c = Construction::new();
+        c.add_point(Vec2::new(0.4, 0.1)).unwrap();
+        c.geometry.symmetry = Some(pnm_core::symmetry::SymmetryConfig {
+            p: 4,
+            q: 4,
+            turns: false,
+            plain: false,
+        });
+        let exported = export_geogebra(&c);
+        assert_eq!(exported.skipped.len(), 1, "{:?}", exported.skipped);
+        assert!(exported.skipped[0].contains("kaleidoscope"));
     }
 
     #[test]

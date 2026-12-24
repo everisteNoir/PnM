@@ -1,4 +1,4 @@
-import type { PnmEngine } from './types';
+import type { InversiveObject, PnmEngine } from './types';
 
 /** A ready-made construction, built with the same engine calls the tools make, so it is always a valid document. */
 export interface Example {
@@ -11,6 +11,7 @@ export interface Example {
 }
 
 const steps = (engine: PnmEngine, list: object[]): void => engine.set_timeline(JSON.stringify(list));
+const inversive = (engine: PnmEngine, ...kinds: InversiveObject['kind'][]): number[] => [...engine.add_inversive(JSON.stringify(kinds))];
 
 export const EXAMPLES: readonly Example[] = [
   {
@@ -141,6 +142,146 @@ export const EXAMPLES: readonly Example[] = [
       steps(engine, [
         { action: 'draw', targets: circles, duration_ms: 2200, caption: 'Circles of radius 1, 2 and 3 in taxicab distance' },
         { action: 'indicate', targets: [radius], duration_ms: 1300, caption: 'Its circumference is 8, not 2π: now move p' },
+      ]);
+    },
+  },
+  {
+    id: 'lensing',
+    title: 'Light past a black hole',
+    blurb: 'A fan of light meets a hole: some rays are swallowed, some go round it, the rest are bent. Drag the hole, or make it heavier with the mass slider.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      const hole = engine.add_hole(engine.add_point(0, 0), .6);
+      const fan = engine.add_beam(engine.add_point(-6.5, 1), engine.add_point(-3.5, .8));
+      steps(engine, [
+        { action: 'draw', targets: [hole], duration_ms: 1400, caption: 'On this ring light goes round for ever' },
+        { action: 'draw', targets: [fan], duration_ms: 3600, caption: 'Closer than that it falls in; farther out it is bent and leaves' },
+      ]);
+    },
+  },
+  {
+    id: 'round-a-hole',
+    title: 'A triangle round a black hole',
+    blurb: 'Its sides are rays of light and its angles add up to far less than 180°. Drag a corner past the hole and a side goes over to the other way round.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      const hole = engine.add_hole(engine.add_point(0, 0), .5);
+      const [a, b, c] = [engine.add_point(-3.4, -2), engine.add_point(3.4, -2), engine.add_point(0, 3.2)];
+      const triangle = engine.add_polygon([a, b, c]);
+      const angles = [engine.add_angle(b, a, c), engine.add_angle(c, b, a), engine.add_angle(a, c, b)];
+      steps(engine, [
+        { action: 'draw', targets: [hole], duration_ms: 1200, caption: 'A black hole' },
+        { action: 'draw', targets: [triangle], duration_ms: 2600, caption: 'The quickest ways between three points round it' },
+        { action: 'indicate', targets: angles, duration_ms: 1500, caption: 'The curvature inside takes most of the 180° away' },
+      ]);
+    },
+  },
+  {
+    id: 'wormhole',
+    title: 'Light at a wormhole',
+    blurb: 'Two planes are joined at the bright ring. Some of the light goes through to the other plane, the rest swings round and comes back. Press 3D and twist it open.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('wormhole', 1.2, false);
+      const fan = engine.add_beam(engine.add_point(-6.5, 2.4), engine.add_point(-3.5, 2.2));
+      const [a, b, c] = [engine.add_point(-3, -2.6), engine.add_point(3.2, -2.4), engine.add_point(3.4, 2.4)];
+      const loop = engine.add_polygon([a, b, c]);
+      steps(engine, [
+        { action: 'draw', targets: [fan], duration_ms: 3600, caption: 'Inside the ring lies the other plane' },
+        { action: 'draw', targets: [loop], duration_ms: 2200, caption: 'A loop round the neck cannot be drawn together' },
+      ]);
+    },
+  },
+  {
+    id: 'ring',
+    title: 'Two triangles on a ring',
+    blurb: 'On the outside of the ring the angles add up to more than 180°, on the inside to less. Press 3D to see why.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('ring', .6, false);
+      const triangle = (x: number, y: number, s: number): [number, number[]] => {
+        const [a, b, c] = [engine.add_point(x - s, y - .8 * s), engine.add_point(x + s, y - .8 * s), engine.add_point(x, y + .9 * s)];
+        return [engine.add_polygon([a, b, c]), [engine.add_angle(b, a, c), engine.add_angle(c, b, a), engine.add_angle(a, c, b)]];
+      };
+      const [outer, wide] = triangle(-3, 0, 1.2);
+      const [inner, narrow] = triangle(3, 3.1, 1.2);
+      steps(engine, [
+        { action: 'draw', targets: [outer], duration_ms: 1600, caption: 'On the outside the ring is curved like a ball' },
+        { action: 'indicate', targets: wide, duration_ms: 1300, caption: 'The angles add up to 257°' },
+        { action: 'draw', targets: [inner], duration_ms: 1600, caption: 'On the inside it is curved like a saddle' },
+        { action: 'indicate', targets: narrow, duration_ms: 1300, caption: 'Here they stay under 180°' },
+      ]);
+    },
+  },
+  {
+    id: 'steiner',
+    title: 'A chain that always closes',
+    blurb: 'Eight circles between two others, each touching the next. Drag the point inside, choose the chain and move its Start: it stays closed. Slide Flow, or press 3D and turn the ball, and it still does.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('inversive');
+      const outer = engine.add_circle(engine.add_point(0, 0), engine.add_point(4, 0));
+      const inside = engine.add_point(1.1, .7);
+      const [chain] = inversive(engine, { type: 'steiner_chain', data: { circle: outer, point: inside, count: 8, turn: 0 } });
+      inversive(engine, { type: 'flow', data: { from: engine.add_point(-6, 0), to: engine.add_point(6, 0) } });
+      steps(engine, [
+        { action: 'draw', targets: [outer], duration_ms: 1200, caption: 'A circle, and a point inside it' },
+        { action: 'draw', targets: [chain], duration_ms: 3200, caption: 'A ring of circles that fits exactly, wherever it starts' },
+      ]);
+    },
+  },
+  {
+    id: 'gasket',
+    title: 'Circles all the way down',
+    blurb: 'Three circles that touch, and in every gap one more that touches its neighbours, again and again. The circle through the three points where they touch crosses them at right angles. Slide Flow to turn it inside out.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('inversive');
+      const [a, b, c] = [engine.add_point(-1.8, -1), engine.add_point(1.8, -1), engine.add_point(0, 2.1)];
+      const [packing] = inversive(engine, { type: 'gasket', data: { a, b, c, depth: 6 } });
+      const through = engine.add_circle_three(a, b, c);
+      inversive(engine, { type: 'flow', data: { from: engine.add_point(-6, -.5), to: engine.add_point(6, -.5) } });
+      steps(engine, [
+        { action: 'draw', targets: [packing], duration_ms: 3600, caption: 'Every gap between three circles holds one more' },
+        { action: 'draw', targets: [through], duration_ms: 1600, caption: 'The circle through the three points crosses the first circles at right angles' },
+      ]);
+    },
+  },
+  {
+    id: 'circle-limit',
+    title: 'A circle of mirrors',
+    blurb: 'One small figure, repeated without end in the hyperbolic plane. Drag any copy, or change p and q.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('hyperbolic');
+      const [a, b, c, d] = [engine.add_point(.13, .02), engine.add_point(.48, .04), engine.add_point(.5, .22), engine.add_point(.3, .075)];
+      const leaf = engine.add_polygon([a, b, c]);
+      const bud = engine.add_circle(d, a);
+      engine.set_symmetry(7, 3, false, false);
+      steps(engine, [
+        { action: 'draw', targets: [leaf], duration_ms: 1800, caption: 'One triangle, and its image in every mirror' },
+        { action: 'draw', targets: [bud], duration_ms: 2200, caption: 'Every copy has the same size in this plane' },
+      ]);
+    },
+  },
+  {
+    id: 'mirror-ball',
+    title: 'A ball of 120 copies',
+    blurb: 'The mirrors of the dodecahedron repeat a figure 120 times. Press 3D and turn the ball.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('spherical');
+      const [a, b, c] = [engine.add_point(.14, .03), engine.add_point(.52, .09), engine.add_point(.33, .17)];
+      const leaf = engine.add_polygon([a, b, c]);
+      const ring = engine.add_circle(c, b);
+      engine.set_symmetry(5, 3, false, false);
+      steps(engine, [
+        { action: 'draw', targets: [leaf], duration_ms: 1800, caption: 'Twelve pentagons, three at each corner' },
+        { action: 'draw', targets: [ring], duration_ms: 1800, caption: '120 tiles, and a copy in each' },
       ]);
     },
   },

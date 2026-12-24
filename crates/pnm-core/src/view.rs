@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::elliptic::{PEN_DOWN, PEN_UP};
 use crate::geometry::{GeometryFamily, GeometryModel};
 use crate::hyperbolic::{HPoint, IDEAL_TOLERANCE};
+use crate::inversive::Mobius;
 use crate::measure::Measurement;
 use crate::pconstruct::INFINITE_REACH;
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE};
@@ -104,11 +105,11 @@ fn push(model: GeometryModel, p: Vec2, d: Vec2) -> Vec2 {
 }
 
 /// Two plane vectors multiplied, and divided, as complex numbers.
-fn times(a: Vec2, b: Vec2) -> Vec2 {
+pub(crate) fn times(a: Vec2, b: Vec2) -> Vec2 {
     Vec2::new(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x)
 }
 
-fn divide(a: Vec2, b: Vec2) -> Vec2 {
+pub(crate) fn divide(a: Vec2, b: Vec2) -> Vec2 {
     let n = b.x * b.x + b.y * b.y;
     Vec2::new((a.x * b.x + a.y * b.y) / n, (a.y * b.x - a.x * b.y) / n)
 }
@@ -161,6 +162,8 @@ pub struct ViewMap {
     t: f64,
     /// How much a bent plane magnifies the engine's coordinates, in whichever model.
     chart: f64,
+    /// How the picture of an inversive plane is moved (see `inversive`). Nothing else changes it then.
+    moved: Option<Mobius>,
 }
 
 impl ViewMap {
@@ -170,6 +173,7 @@ impl ViewMap {
         to: GeometryModel::PoincareDisk,
         t: 1.0,
         chart: 1.0,
+        moved: None,
     };
 
     /// `fraction` of the way from one model to another of the same geometry.
@@ -179,7 +183,13 @@ impl ViewMap {
             to,
             t: fraction.clamp(0.0, 1.0),
             chart: 1.0,
+            moved: None,
         }
+    }
+
+    /// How the picture of an inversive plane is moved.
+    pub fn motion(self) -> Mobius {
+        self.moved.unwrap_or(Mobius::IDENTITY)
     }
 
     /// The magnification of the whole picture: a bent plane is drawn as large as its curvature makes it.
@@ -187,9 +197,23 @@ impl ViewMap {
         self.chart
     }
 
+    /// The magnification, and the shares of the Klein disk, the half plane and the gnomonic view in the picture, for a
+    /// drawing that maps positions by itself.
+    pub fn weights(self) -> [f64; 4] {
+        [
+            self.factor(),
+            self.weight(GeometryModel::KleinDisk),
+            self.weight(GeometryModel::UpperHalfPlane),
+            self.weight(GeometryModel::Gnomonic),
+        ]
+    }
+
     /// Whether this map leaves every position where it is.
     pub fn is_plain(self) -> bool {
-        !moves(self.to) && (!moves(self.from) || self.t >= 1.0) && self.factor() == 1.0
+        !moves(self.to)
+            && (!moves(self.from) || self.t >= 1.0)
+            && self.factor() == 1.0
+            && self.moved.is_none()
     }
 
     /// The models that count just now: one of them when the map has arrived at an end.
@@ -208,6 +232,9 @@ impl ViewMap {
         if self.is_plain() {
             return p;
         }
+        if let Some(moved) = self.moved {
+            return moved.point(p);
+        }
         let (from, to) = self.ends();
         let at = if from == to {
             chart(to, p)
@@ -215,6 +242,11 @@ impl ViewMap {
             self.turned(p)
         };
         at * self.factor()
+    }
+
+    /// Where a text kept at `p` stands: it goes along with the figure only where that is moved.
+    pub fn text_place(self, p: Vec2) -> Vec2 {
+        self.moved.map_or(p, |moved| moved.point(p))
     }
 
     fn direction(self, p: Vec2, d: Vec2) -> Vec2 {
@@ -321,6 +353,9 @@ impl ViewMap {
                 p
             }
         };
+        if let Some(moved) = self.moved {
+            return moved.inverse_point(v);
+        }
         let v = v * (1.0 / self.chart);
         match self.to {
             GeometryModel::CurvaturePlane => settle(v),
@@ -523,7 +558,10 @@ impl Construction {
         ) {
             self.view_between(self.geometry.model, self.geometry.model, 1.0)
         } else {
-            ViewMap::PLAIN
+            ViewMap {
+                moved: self.inversive_motion(),
+                ..ViewMap::PLAIN
+            }
         }
     }
 
@@ -555,6 +593,9 @@ impl Construction {
 
     /// Where every point is drawn. A point the model does not show is left out.
     pub fn view_positions(&self, map: ViewMap) -> HashMap<ObjectId, Vec2> {
+        if self.is_inversive() {
+            return self.inversive_positions(map.motion());
+        }
         let mut positions = self.positions();
         if !map.is_plain() {
             positions.values_mut().for_each(|p| *p = map.point(*p));
@@ -626,6 +667,12 @@ impl Construction {
         if self.geometry.family == GeometryFamily::CayleyKlein {
             return self.ck_curves(pixels_per_unit, tolerance_px);
         }
+        if self.is_riemannian() {
+            return self.riemann_curves(pixels_per_unit, tolerance_px);
+        }
+        if self.is_inversive() {
+            return self.inversive_curves(map.motion(), pixels_per_unit, tolerance_px);
+        }
         if self.is_metric_plane() {
             return self.metric_curves(pixels_per_unit, tolerance_px);
         }
@@ -666,7 +713,8 @@ impl Construction {
         self.document_outlines(false, pixels_per_unit, tolerance_px)
     }
 
-    fn document_outlines(
+    /// The curves of a hyperbolic or spherical document in its own coordinates.
+    pub(crate) fn document_outlines(
         &self,
         spherical: bool,
         pixels_per_unit: f64,
@@ -759,6 +807,12 @@ impl Construction {
         if self.geometry.family == GeometryFamily::CayleyKlein {
             return self.ck_angles();
         }
+        if self.is_riemannian() {
+            return self.riemann_angles();
+        }
+        if self.is_inversive() {
+            return self.inversive_angles(map.motion());
+        }
         if self.is_metric_plane() {
             return Vec::new();
         }
@@ -794,6 +848,9 @@ impl Construction {
     /// Every measurement laid out for the model shown. A number whose place the model does not show has a
     /// NaN anchor, and a dimension line that is not wholly shown is left off.
     pub fn view_measurements(&self, map: ViewMap, pixels_per_unit: f64) -> Vec<Measurement> {
+        if self.is_inversive() {
+            return self.inversive_measurements(map.motion());
+        }
         if map.is_plain() {
             return self.measurements(pixels_per_unit);
         }

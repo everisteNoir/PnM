@@ -67,6 +67,19 @@ impl Gauge {
         Some(Self::Polygon(hull.into_iter().map(|c| c * scale).collect()))
     }
 
+    /// The norm a share of the way from this one to another.
+    pub fn towards(&self, other: &Self, share: f64) -> Self {
+        if self == other {
+            return self.clone();
+        }
+        let shape = |g: &Self| {
+            let mut out = g.outline(400.0, 0.1);
+            out.pop();
+            out
+        };
+        Self::Polygon(between(&shape(self), &shape(other), share))
+    }
+
     /// The length of `v`.
     pub fn norm(&self, v: Vec2) -> f64 {
         match self {
@@ -270,7 +283,7 @@ pub fn polygon_area(corners: &[Vec2]) -> f64 {
         / 2.0
 }
 
-fn centroid(corners: &[Vec2]) -> Option<Vec2> {
+pub(crate) fn centroid(corners: &[Vec2]) -> Option<Vec2> {
     let n = corners.len();
     if n < 3 {
         return None;
@@ -284,6 +297,34 @@ fn centroid(corners: &[Vec2]) -> Option<Vec2> {
     }
     let c = sum * (1.0 / (3.0 * twice));
     (twice.abs() > 0.0 && c.is_finite()).then_some(c)
+}
+
+/// The convex shape a share of the way from one to another, both given by their corners anticlockwise: every point of it is
+/// that share of the way from a point of the one to a point of the other (Minkowski's sum). Its sides are theirs, in order.
+pub fn between(from: &[Vec2], to: &[Vec2], share: f64) -> Vec<Vec2> {
+    let lowest = |c: &[Vec2]| {
+        c.iter()
+            .copied()
+            .min_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)))
+            .unwrap_or(Vec2::ZERO)
+    };
+    let mut sides: Vec<(f64, Vec2)> = Vec::new();
+    for (corners, part) in [(from, 1.0 - share), (to, share)] {
+        for i in 0..corners.len() {
+            let side = (corners[(i + 1) % corners.len()] - corners[i]) * part;
+            if side.length() > 0.0 {
+                sides.push((side.y.atan2(side.x).rem_euclid(TAU), side));
+            }
+        }
+    }
+    sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut at = lowest(from) * (1.0 - share) + lowest(to) * share;
+    let mut out = Vec::with_capacity(sides.len());
+    for (_, side) in sides {
+        out.push(at);
+        at = at + side;
+    }
+    out
 }
 
 /// The convex hull, anticlockwise, without collinear points.

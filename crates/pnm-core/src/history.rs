@@ -7,7 +7,7 @@
 //! not with the size of the document.
 
 use crate::bend::{is_flat_variant, settle_curvature, Blockers, LengthPlan, MIN_CURVATURE};
-use crate::geometry::GeometryFamily;
+use crate::geometry::{GeometryFamily, Passing};
 use crate::{Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use std::collections::{BTreeSet, HashMap};
 
@@ -95,6 +95,17 @@ pub struct History {
     lengths: Option<LengthPlan>,
 }
 
+/// Puts another document in the place of one. How the picture of an inversive plane is moved is no part of what is undone,
+/// and a shape that was still changing has arrived.
+fn replace_document(construction: &mut Construction, by: &Construction) {
+    let motion = construction.geometry.motion;
+    *construction = by.clone();
+    if construction.is_inversive() {
+        construction.geometry.motion = motion;
+    }
+    construction.geometry.passing = None;
+}
+
 impl History {
     pub fn new() -> Self {
         Self::default()
@@ -145,6 +156,101 @@ impl History {
             next_id_before,
         });
         Ok(id)
+    }
+
+    /// Adds objects of inversive geometry as one undoable step. A flow takes the place of the one there is.
+    pub fn add_inversive(
+        &mut self,
+        construction: &mut Construction,
+        kinds: Vec<ObjectKind>,
+    ) -> Result<Vec<ObjectId>, GeometryError> {
+        let mut after = construction.clone();
+        let made = kinds
+            .into_iter()
+            .map(|kind| after.add_inversive(kind))
+            .collect::<Result<Vec<_>, _>>()?;
+        if after.objects.len() == construction.objects.len() + made.len() {
+            self.push(Operation::AddMany {
+                added: after.objects[construction.objects.len()..].to_vec(),
+                next_id_before: construction.next_id,
+                constraints_before: Vec::new(),
+                constraints_after: Vec::new(),
+            });
+        } else {
+            self.push(Operation::Bend {
+                before: Box::new(construction.clone()),
+                after: Box::new(after.clone()),
+            });
+        }
+        *construction = after;
+        Ok(made)
+    }
+
+    /// Adds a flow between two new points as one undoable step: that of entering the plane, when that was the last one.
+    pub fn place_flow(
+        &mut self,
+        construction: &mut Construction,
+        from: Vec2,
+        to: Vec2,
+    ) -> Result<ObjectId, GeometryError> {
+        let mut after = construction.clone();
+        let (from, to) = (after.add_point(from)?, after.add_point(to)?);
+        let id = after.add_inversive(ObjectKind::Flow { from, to })?;
+        self.furnish(construction, &after, true, Construction::is_inversive);
+        *construction = after;
+        Ok(id)
+    }
+
+    /// Records what a plane is given to begin with: part of the step into it, when that was the last one and it is the
+    /// `first`, and otherwise a step of its own.
+    fn furnish(
+        &mut self,
+        construction: &Construction,
+        after: &Construction,
+        first: bool,
+        there: impl Fn(&Construction) -> bool,
+    ) {
+        match self.undo.last_mut() {
+            Some(Operation::Bend {
+                before,
+                after: last,
+            }) if first && !there(before) && **last == *construction => {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ => self.push(Operation::Bend {
+                before: Box::new(construction.clone()),
+                after: Box::new(after.clone()),
+            }),
+        }
+    }
+
+    /// Sets how many circles a chain has and where it begins, or how deep a packing goes; one drag of the slider (see
+    /// `begin_action`) is one undo step.
+    pub fn set_circle_count(
+        &mut self,
+        construction: &mut Construction,
+        id: ObjectId,
+        number: u8,
+        start: f64,
+    ) -> Result<(), GeometryError> {
+        let dragging = self.gesture_open;
+        match self.undo.last_mut() {
+            Some(Operation::Replace { after, .. }) if dragging && after.id == id => {
+                construction.set_circle_count(id, number, start)?;
+                if let Some(object) = construction.get(id) {
+                    **after = object.clone();
+                }
+                self.redo.clear();
+                Ok(())
+            }
+            _ => {
+                let steps = self.undo.len();
+                self.record_edit(construction, id, |c| c.set_circle_count(id, number, start))?;
+                self.gesture_open = self.undo.len() != steps;
+                Ok(())
+            }
+        }
     }
 
     /// Copies objects (see [`Construction::duplicate`]) as one undoable step; returns the copies.
@@ -412,7 +518,7 @@ impl History {
             Operation::MoveMany { from, .. } => {
                 let _ = shift_all(construction, from, Vec2::ZERO);
             }
-            Operation::Bend { before, .. } => *construction = (**before).clone(),
+            Operation::Bend { before, .. } => replace_document(construction, before),
         }
         self.redo.push(operation);
         true
@@ -461,7 +567,7 @@ impl History {
             Operation::MoveMany { from, by, .. } => {
                 let _ = shift_all(construction, from, *by);
             }
-            Operation::Bend { after, .. } => *construction = (**after).clone(),
+            Operation::Bend { after, .. } => replace_document(construction, after),
         }
         self.undo.push(operation);
         true
@@ -588,12 +694,13 @@ impl History {
         Ok(loosened)
     }
 
-    /// Gives a normed plane another norm, keeping the lengths drawn where it can; one drag of the p slider
-    /// (see `begin_action`) is one undo step. Returns how many lengths could not be kept.
+    /// Gives a normed plane another norm, or that `share` of the way to it, keeping the lengths drawn where it can; one drag
+    /// of the p slider or one such way (see `begin_action`) is one undo step. Returns how many lengths could not be kept.
     pub fn set_gauge(
         &mut self,
         construction: &mut Construction,
         gauge: crate::geometry::GaugeConfig,
+        share: f64,
     ) -> Result<usize, GeometryError> {
         let began = match self.undo.last() {
             Some(Operation::Bend { before, .. }) if self.gesture_open && before.is_normed() => {
@@ -604,7 +711,7 @@ impl History {
         let merged = began.is_some();
         let mut plan = if merged { self.lengths.take() } else { None };
         let began = began.unwrap_or_else(|| construction.clone());
-        let (after, loosened) = began.regauged_planned(gauge, &mut plan)?;
+        let (after, loosened) = began.regauged_planned(gauge, share, &mut plan)?;
         self.lengths = plan;
         if merged {
             if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
@@ -622,21 +729,173 @@ impl History {
         Ok(loosened)
     }
 
-    /// Gives a Hilbert geometry another domain, or switches between Hilbert's and Funk's distance; one step.
+    /// Puts a black hole at a free point or at `at`. The masses given to it next belong to the same step, and so does
+    /// the change to its plane when that has just been made and is still without a hole.
+    pub fn place_hole(
+        &mut self,
+        construction: &mut Construction,
+        center: Option<ObjectId>,
+        at: Vec2,
+    ) -> Result<ObjectId, GeometryError> {
+        let (after, id) = construction.with_new_hole(center, at)?;
+        let hole = |o: &GeometryObject| matches!(o.kind, ObjectKind::Hole { .. });
+        let first = !construction.objects.iter().any(hole);
+        self.furnish(construction, &after, first, |c| {
+            c.is_riemannian() && !c.on_curved_surface()
+        });
+        self.gesture_open = true;
+        *construction = after;
+        Ok(id)
+    }
+
+    /// Takes the plane to a curved surface of the Riemannian family, or with `None` to the plane of the black holes, as one
+    /// step. The size given to the surface next belongs to the same step, so that it can be seen to bend. What has no
+    /// place there is reported as by [`Self::switch_plane`].
+    pub fn enter_surface(
+        &mut self,
+        construction: &mut Construction,
+        surface: Option<crate::geometry::SurfaceConfig>,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.on_surface(surface, remove)? {
+            Ok(after) => {
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    self.gesture_open = true;
+                    *construction = after;
+                }
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: 0.0,
+            blockers,
+            loosened: 0,
+        })
+    }
+
+    /// Repeats the figure in a kaleidoscope, in another one, or no longer. Right after a bend it belongs to the same step.
+    pub fn set_symmetry(
+        &mut self,
+        construction: &mut Construction,
+        symmetry: Option<crate::symmetry::SymmetryConfig>,
+    ) -> Result<(), GeometryError> {
+        let mut after = construction.clone();
+        after.geometry.symmetry = symmetry;
+        after.geometry.validate()?;
+        match self.undo.last_mut() {
+            Some(Operation::Bend { after: last, .. }) if self.gesture_open => {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ if after != *construction => self.push(Operation::Bend {
+                before: Box::new(construction.clone()),
+                after: Box::new(after.clone()),
+            }),
+            _ => {}
+        }
+        *construction = after;
+        Ok(())
+    }
+
+    /// Gives the surface another size; one drag of the slider (see `begin_action`) is one undo step.
+    pub fn set_surface_size(
+        &mut self,
+        construction: &mut Construction,
+        size: f64,
+    ) -> Result<(), GeometryError> {
+        let kind = |c: &Construction| c.geometry.surface.map(|s| s.kind);
+        let after = construction.with_surface_size(size)?;
+        match self.undo.last_mut() {
+            Some(Operation::Bend { after: last, .. })
+                if self.gesture_open && kind(last) == kind(&after) =>
+            {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ if after != *construction => {
+                self.push(Operation::Bend {
+                    before: Box::new(construction.clone()),
+                    after: Box::new(after.clone()),
+                });
+                self.gesture_open = true;
+            }
+            _ => {}
+        }
+        *construction = after;
+        Ok(())
+    }
+
+    /// Gives black holes another mass; one drag of the slider (see `begin_action`) is one undo step.
+    pub fn set_masses(
+        &mut self,
+        construction: &mut Construction,
+        holes: &[ObjectId],
+        mass: f64,
+    ) -> Result<(), GeometryError> {
+        let mut after = construction.clone();
+        after.set_masses(holes, mass)?;
+        match self.undo.last_mut() {
+            Some(Operation::Bend { after: last, .. })
+                if self.gesture_open && last.is_riemannian() =>
+            {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ if after != *construction => {
+                self.push(Operation::Bend {
+                    before: Box::new(construction.clone()),
+                    after: Box::new(after.clone()),
+                });
+                self.gesture_open = true;
+            }
+            _ => {}
+        }
+        *construction = after;
+        Ok(())
+    }
+
+    /// Gives a Hilbert geometry another domain, or switches between Hilbert's and Funk's distance, `share` of the way; one
+    /// such way (see `begin_action`) is one undo step.
     pub fn set_domain(
         &mut self,
         construction: &mut Construction,
         domain: crate::geometry::DomainConfig,
+        share: f64,
     ) -> Result<(), GeometryError> {
-        let mut after = construction.clone();
+        let began = match self.undo.last() {
+            Some(Operation::Bend { before, .. }) if self.gesture_open && before.is_hilbert() => {
+                Some((**before).clone())
+            }
+            _ => None,
+        };
+        let merged = began.is_some();
+        let began = began.unwrap_or_else(|| construction.clone());
+        let mut after = began.clone();
         after.set_domain(domain)?;
-        if after != *construction {
+        if after == began && !merged {
+            // It is the one there is, or was on its way to.
+            construction.geometry.passing = None;
+            return Ok(());
+        }
+        after.geometry.passing = Passing::from(&began.geometry, share);
+        if merged {
+            if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
+                **last = after.clone();
+                self.redo.clear();
+            }
+        } else {
             self.push(Operation::Bend {
-                before: Box::new(construction.clone()),
+                before: Box::new(began),
                 after: Box::new(after.clone()),
             });
-            *construction = after;
+            self.gesture_open = true;
         }
+        *construction = after;
         Ok(())
     }
 

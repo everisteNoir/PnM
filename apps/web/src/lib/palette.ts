@@ -15,6 +15,7 @@ export const TONES = {
   polygon: '#d9a577', // Jupiter: polygons and solids
   curve: '#ff9ecb', // hydrogen pink: functions and equation curves
   trace: '#8fe3e0', // Uranus: loci and envelopes
+  light: '#ffc98a', // starlight: black holes, by the light that circles them, and fans of light
 } as const;
 
 type Tone = keyof typeof TONES;
@@ -31,6 +32,7 @@ export const MANIM_TONES: Record<Tone | 'line' | 'point' | 'vector', string> = {
   polygon: '#2fb88a', // jade
   curve: '#d8b04a', // mustard
   trace: '#a9a3e0', // lavender
+  light: '#f2b25e', // lamplight
   line: '#2fb88a', // jade
   point: '#e8932c', // amber
   vector: '#a9a3e0', // lavender, like the arrows of the videos
@@ -44,13 +46,14 @@ const MANIM_LINES = ['line', 'segment', 'ray', 'line3d', 'segment3d'];
 const KINDS: Record<Tone, string[]> = {
   fixed: [],
   glider: ['point_on', 'offset'],
-  derived: ['midpoint', 'center', 'antipode', 'pole', 'intersection', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'line_plane', 'line_sphere', 'angle', 'line_angle'],
-  built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'null_line', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane'],
-  circle: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle', 'sphere', 'sphere_radius', 'plane_sphere'],
+  derived: ['midpoint', 'center', 'antipode', 'pole', 'intersection', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'infinity', 'mobius_image', 'curve_inversion', 'mobius_curve', 'line_plane', 'line_sphere', 'angle', 'line_angle'],
+  built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'null_line', 'orthogonal', 'apollonius', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane'],
+  circle: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle', 'steiner_chain', 'gasket', 'sphere', 'sphere_radius', 'plane_sphere'],
   conic: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'conic_matrix'],
   polygon: ['polygon', 'cube', 'pyramid', 'prism'],
   curve: ['function', 'implicit'],
-  trace: ['locus', 'envelope'],
+  trace: ['locus', 'envelope', 'flow'],
+  light: ['hole', 'beam'],
 };
 
 const BY_KIND = new Map<string, string>(Object.entries(KINDS).flatMap(([tone, kinds]) => kinds.map((kind) => [kind, TONES[tone as Tone]] as const)));
@@ -72,6 +75,10 @@ export function fixedPoints(constraints: readonly { type: string; data: Record<s
 export function toneOf(object: { id: number; kind: { type: string } }, fixed: ReadonlySet<number>): string | undefined {
   return fixed.has(object.id) ? (isManim() ? MANIM_TONES : TONES).fixed : toneOfKind(object.kind.type);
 }
+
+/** The colours of curvature: cool where the plane is like a saddle, warm where it is like a ball. */
+export const curvatureInk = (k: number): [number, number, number] =>
+  k < 0 ? (isManim() ? [88, 196, 221] : [104, 124, 255]) : isManim() ? [252, 98, 85] : [255, 148, 82];
 
 const THEME = new Set<string>([...Object.values(TONES), ...Object.values(MANIM_TONES)]);
 /** True for a default colour: exports on white paper draw these in black, like white. */

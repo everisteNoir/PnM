@@ -154,6 +154,8 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
             | GeometryFamily::CayleyKlein
             | GeometryFamily::Normed
             | GeometryFamily::Hilbert
+            | GeometryFamily::Riemannian
+            | GeometryFamily::Inversive
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle
@@ -306,6 +308,11 @@ impl Construction {
             signature: None,
             gauge: None,
             domain: None,
+            surface: None,
+            // A kaleidoscope goes on as long as the plane is curved the way its tiles need.
+            symmetry: self.geometry.symmetry.filter(|s| s.is_valid(family)),
+            motion: None,
+            passing: None,
         }
     }
 
@@ -327,7 +334,9 @@ impl Construction {
     /// way such files always were, so that earlier versions still open it.
     pub(crate) fn portable(&self) -> Cow<'_, Self> {
         let as_computed = self.geometry.unit == Some(1.0) && self.bend_curvature().abs() == 1.0;
-        if !as_computed || self.geometry.model == GeometryModel::CurvaturePlane {
+        // No earlier version opens a kaleidoscope.
+        let new = self.geometry.symmetry.is_some();
+        if !as_computed || new || self.geometry.model == GeometryModel::CurvaturePlane {
             return Cow::Borrowed(self);
         }
         let mut out = self.clone();
@@ -558,6 +567,10 @@ impl Construction {
         if source.geometry.family == target {
             return Ok(Ok(source));
         }
+        // Black holes are the metric of their plane, not figures drawn in it: they stay behind, their centres do not.
+        source
+            .objects
+            .retain(|o| !matches!(o.kind, ObjectKind::Hole { .. }));
         if remove {
             let blockers = source.switch_blockers(target);
             for id in &blockers.objects {

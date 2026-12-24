@@ -1,5 +1,6 @@
 import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
-import { fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
+import { curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
+import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
 import { glow } from './quality';
@@ -65,6 +66,38 @@ export interface GluedView { width: number; height: number; twisted: boolean; st
 let glued: GluedView | null = null;
 export function setGlued(view: GluedView | null): void { glued = view; }
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
+/** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together. */
+let lightGrid: ArrayLike<number> | null = null;
+export function setLightGrid(grid: ArrayLike<number> | null): void { lightGrid = grid; }
+/** The shape of distance in a normed plane or a Hilbert geometry: circles at equal steps, those that are leaving with what is
+ *  left of them, and the net of a domain, each as runs `[count, strength, x, y, ...]`. */
+export interface DistanceShape { net: ArrayLike<number>; rings: ArrayLike<number>; leaving: ArrayLike<number>; left: number }
+let distanceShape: DistanceShape | null = null;
+export function setDistanceShape(shape: DistanceShape | null): void { distanceShape = shape; }
+/** A black hole: where it is, and the ring round which light circles it. */
+export interface HoleShape { id: number; x: number; y: number; mass: number; ring: Float64Array }
+/** The neck of a wormhole: the circle of this radius round the origin. */
+let neck = 0;
+export function setNeck(radius: number): void { neck = radius; }
+/** The curvature over the view from -1 to 1, `rows` of `columns` from the lower left, shown `strength` strong. */
+export interface Tint { values: ArrayLike<number>; columns: number; rows: number; strength: number }
+let tint: Tint | null = null;
+export function setTint(next: Tint | null): void { tint = next; }
+let kaleidoscope: Kaleidoscope | null = null;
+export function setKaleidoscope(now: Kaleidoscope | null): void { kaleidoscope = now; }
+let holeShapes: readonly HoleShape[] = [];
+export function setHoles(holes: readonly HoleShape[]): void { holeShapes = holes; }
+/** Decodes the engine's `[id, count, ...]` lists. */
+export function readPacked(flat: Float64Array): Map<number, Float64Array> {
+  const map = new Map<number, Float64Array>();
+  for (let i = 0; i + 1 < flat.length; i += 2 + flat[i + 1]) map.set(flat[i], flat.subarray(i + 2, i + 2 + flat[i + 1]));
+  return map;
+}
+/** The spacing of the square grid in world units, and how much of every other line is left before they go. */
+export function gridStep(scale: number, least = 1): { step: number; finer: number } {
+  const step = Math.max(least, 2 ** Math.ceil(Math.log2(GRID_PX / scale)));
+  return { step, finer: Math.max(0, Math.min(1, (step * scale - GRID_PX) / GRID_PX)) };
+}
 /** Decodes the engine's flat `[id, count, x, y, ...]` list. */
 export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float64Array> {
   const map = new Map<number, Float64Array>();
@@ -361,6 +394,7 @@ export function hitTestCurve(
         distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
       }
     } else if (object.kind.type === 'polygon') {
+      if (hyperbolicShapes) continue; // it has no sides there
       const ring = object.kind.data.vertices.map((id) => positions.get(id));
       if (ring.some((corner) => !corner)) continue;
       const screen = ring.map((corner) => screenPoint(corner!, width, height, view));
@@ -421,7 +455,7 @@ export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Ve
 export interface Pulse { x: number; y: number; t0: number; }
 /** `reveals` maps an object id to the time its draw-in animation began. */
 /** An object that was just deleted, kept for a moment so it can fade out instead of vanishing. */
-export interface Ghost { t0: number; objects: GeometryObject[]; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
+export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
 export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; }
@@ -469,6 +503,10 @@ const inkOf = (style: ObjectStyle | undefined, emphasised: boolean) => (emphasis
 let pinned: ReadonlySet<number> = new Set();
 /** An object's style with the default colour of its kind filled in. An emphasised object keeps none, so it takes the accent. */
 function toned(object: GeometryObject, emphasised = false): ObjectStyle | undefined {
+  // The rays of a fan of light lie close together: thinner strokes keep them apart.
+  if (object.kind.type === 'beam' && object.style?.width === undefined) object = { ...object, style: { ...object.style, width: (isManim() ? 1.6 : 1.1) + (emphasised ? .5 : 0) } };
+  // The ways of a flow are drawn thin.
+  if (object.kind.type === 'flow') object = { ...object, style: { ...object.style, width: object.style?.width ?? 1.1 } };
   if (object.style?.color || emphasised) return object.style;
   const color = toneOf(object, pinned);
   return color ? { ...object.style, color } : object.style;
@@ -476,7 +514,8 @@ function toned(object: GeometryObject, emphasised = false): ObjectStyle | undefi
 
 /** 0..1 opacity of an object right now: its own opacity times any show/hide transition. 0 means "do not draw". */
 function visibility(object: GeometryObject, extras: Extras, lit: boolean): number {
-  let alpha = object.style?.opacity ?? 1;
+  // The ways of a flow are the ground the figure stands on: as strong as in the 3D view.
+  let alpha = object.style?.opacity ?? (object.kind.type === 'flow' ? .4 : 1);
   const fade = extras.fades?.get(object.id);
   if (fade) {
     const raw = Math.min(1, Math.max(0, (extras.now - fade.t0) / FADE_MS));
@@ -584,8 +623,43 @@ export function drawConstruction(
   // Transparent: the cosmos canvas behind provides the black sky and the stars.
   context.clearRect(0, 0, width, height);
 
+  if (tint && tint.strength > .002) drawTint(context, tint, width, height, cx, cy, scale);
   const gridP = display.showGrid ? easeInOut(display.gridProgress ?? 1) : 0;
-  if (gridP > 0.002 && bent) {
+  if (gridP > 0.002 && lightGrid) {
+    // Rays of light that ran side by side far away, revealed outwards like the square grid they are without a hole.
+    context.save();
+    if (glued) clipToDomain(context, glued, cx, cy, scale);
+    context.beginPath();
+    context.arc(cx, cy, Math.hypot(width, height) * gridP, 0, Math.PI * 2);
+    context.clip();
+    const { finer } = gridStep(scale);
+    const paths = [new Path2D(), new Path2D()];
+    let path = paths[0], pen = false;
+    for (let i = 0; i + 1 < lightGrid.length; i += 2) {
+      const x = lightGrid[i], y = lightGrid[i + 1];
+      if (!Number.isFinite(x)) { path = paths[y === 1 ? 1 : 0]; pen = false; continue; }
+      if (pen) path.lineTo(cx + x * scale, cy - y * scale);
+      else path.moveTo(cx + x * scale, cy - y * scale);
+      pen = true;
+    }
+    const [ink, full] = gridInk();
+    context.lineWidth = 1;
+    paths.forEach((lines, other) => {
+      const own = other ? (isManim() ? .3 * Math.max(.4, finer) : finer) : 1;
+      context.strokeStyle = `rgba(${ink},${full * 1.35 * Math.min(1, gridP * 1.6) * own})`;
+      context.stroke(lines);
+    });
+    context.restore();
+  } else if (gridP > 0.002 && distanceShape?.net.length) {
+    // The net of a domain comes in from its middle.
+    context.save();
+    context.beginPath();
+    context.arc(cx, cy, Math.hypot(Math.max(cx, width - cx), Math.max(cy, height - cy)) * gridP, 0, Math.PI * 2);
+    context.clip();
+    const [ink, full] = gridInk();
+    strokeRuns(context, distanceShape.net, cx, cy, scale, ink, full * 1.6 * Math.min(1, gridP * 1.6));
+    context.restore();
+  } else if (gridP > 0.002 && bent) {
     // Revealed outwards from the origin, like the flat grid it becomes at K = 0.
     context.save();
     context.beginPath();
@@ -601,25 +675,8 @@ export function drawConstruction(
     const mix = easeInOut(bent.polarMix);
     const strokeGrid = (grid: ArrayLike<number>, share: number): void => {
       if (share <= 0.002) return;
-      const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
-      for (let i = 0; i < grid.length; ) {
-        const count = grid[i++], strength = grid[i++];
-        const path = levels[Math.max(0, Math.min(GRID_LEVELS - 1, Math.ceil(strength * GRID_LEVELS) - 1))];
-        let pen = false;
-        for (let k = 0; k < count; k++, i += 2) {
-          const x = grid[i], y = grid[i + 1];
-          if (!Number.isFinite(x)) { pen = false; continue; }
-          if (pen) path.lineTo(cx + x * scale, cy - y * scale);
-          else path.moveTo(cx + x * scale, cy - y * scale);
-          pen = true;
-        }
-      }
-      context.lineWidth = 1;
-      levels.forEach((path, level) => {
-        const [ink, strength] = gridInk();
-        context.strokeStyle = `rgba(${ink},${strength * Math.min(1, gridP * 1.6) * share * (level + .5) / GRID_LEVELS})`;
-        context.stroke(path);
-      });
+      const [ink, strength] = gridInk();
+      strokeRuns(context, grid, cx, cy, scale, ink, strength * Math.min(1, gridP * 1.6) * share);
     };
     strokeGrid(bent.grid, 1 - mix);
     strokeGrid(bent.polar, mix);
@@ -645,11 +702,7 @@ export function drawConstruction(
     context.stroke();
   } else if (gridP > 0.002) {
     context.save();
-    if (glued) {
-      context.beginPath();
-      context.rect(cx - glued.width / 2 * scale, cy - glued.height / 2 * scale, glued.width * scale, glued.height * scale);
-      context.clip();
-    }
+    if (glued) clipToDomain(context, glued, cx, cy, scale);
     // Lines appear in rings around the origin; the whole grid also fades with the progress.
     const reach = Math.hypot(width, height) * gridP;
     // The ring's edge is soft: lines fade in over a band instead of snapping on at a hard border.
@@ -657,9 +710,8 @@ export function drawConstruction(
     const [ink, full] = gridInk();
     const strength = full * Math.min(1, gridP * 1.6);
     // Zoomed out, every other line fades away rather than the grid turning into a wash.
-    const step = Math.max(1, 2 ** Math.ceil(Math.log2(GRID_PX / scale)));
+    const { step, finer } = gridStep(scale);
     const spacing = step * scale;
-    const finer = Math.max(0, Math.min(1, (spacing - GRID_PX) / GRID_PX));
     const firstX = ((cx % spacing) + spacing) % spacing;
     const firstY = ((cy % spacing) + spacing) % spacing;
     const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
@@ -678,6 +730,12 @@ export function drawConstruction(
       context.stroke(path);
     });
     context.restore();
+  }
+
+  if (gridP > 0.002 && distanceShape) {
+    const ink = rgbOf({ color: (isManim() ? MANIM_TONES : TONES).circle }), full = (isManim() ? .5 : .3) * Math.min(1, gridP * 1.6);
+    if (distanceShape.left > .002) strokeRuns(context, distanceShape.leaving, cx, cy, scale, ink, full * distanceShape.left);
+    strokeRuns(context, distanceShape.rings, cx, cy, scale, ink, full);
   }
 
   const axesP = display.showAxes ? easeInOut(display.axesProgress ?? 1) : 0;
@@ -871,7 +929,7 @@ export function drawConstruction(
     if (isPointObject(object) || object.kind.type === 'text') continue;
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
-    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || !isDefaultStyle(object.style)) special.push(object);
+    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || object.kind.type === 'beam' || object.kind.type === 'flow' || !isDefaultStyle(object.style)) special.push(object);
     else {
       const tone = toneOf(object, pinned);
       const group = shared.get(tone);
@@ -880,9 +938,12 @@ export function drawConstruction(
   }
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
   for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  if (neck > 0) drawNeck(context, cx, cy, neck * scale);
+  for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(context, hole, width, height, view);
   const layer = curveLayer();
   layer?.begin(width, height, dpr);
   const pen: Pen = layer ?? canvasPen(context);
+  if (kaleidoscope && !(layer && drawCopies(layer, kaleidoscope, construction, extras, lit, cx, cy, scale))) drawCopiesPlainly(context, kaleidoscope, construction, extras, lit, cx, cy, scale);
   for (const [color, group] of shared) {
     pen.beginPath();
     for (const object of group) traceCurve(pen, maps, object, width, height, view, 1, null);
@@ -952,6 +1013,92 @@ export function drawConstruction(
   fadeEdges(context, width, height);
 }
 
+function clipToDomain(context: CanvasRenderingContext2D, surface: GluedView, cx: number, cy: number, scale: number): void {
+  context.beginPath();
+  context.rect(cx - surface.width / 2 * scale, cy - surface.height / 2 * scale, surface.width * scale, surface.height * scale);
+  context.clip();
+}
+
+/** The small picture the curvature is painted in, and what it shows. */
+let tintPicture: { canvas: HTMLCanvasElement; of: ArrayLike<number>; manim: boolean } | null = null;
+/** The plane coloured by its curvature: a small picture, one pixel for each value, stretched smoothly over the view. */
+function drawTint(context: CanvasRenderingContext2D, { values, columns, rows, strength }: Tint, width: number, height: number, cx: number, cy: number, scale: number): void {
+  tintPicture ??= { canvas: document.createElement('canvas'), of: [], manim: false };
+  const { canvas } = tintPicture;
+  if (tintPicture.of !== values || tintPicture.manim !== isManim()) {
+    tintPicture.of = values;
+    tintPicture.manim = isManim();
+    canvas.width = columns;
+    canvas.height = rows;
+    const ink = canvas.getContext('2d')!, image = ink.createImageData(columns, rows);
+    const tones = [curvatureInk(-1), curvatureInk(1)];
+    for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
+      const k = values[row * columns + column], at = 4 * ((rows - 1 - row) * columns + column);
+      image.data.set(tones[k < 0 ? 0 : 1], at);
+      image.data[at + 3] = 105 * Math.abs(k) ** .7;
+    }
+    ink.putImageData(image, 0, 0);
+  }
+  context.save();
+  if (glued) clipToDomain(context, glued, cx, cy, scale);
+  context.globalAlpha = strength;
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(canvas, 0, 0, width, height);
+  context.restore();
+}
+
+/** The neck of a wormhole: the shortest circle round it, and the light it seems to give off. */
+function drawNeck(context: CanvasRenderingContext2D, cx: number, cy: number, radius: number): void {
+  if (radius < 1) return;
+  const light = isManim() ? '242,178,94' : '255,201,138', strength = Math.min(1, radius / 14);
+  const from = radius * .55, to = radius * 1.7, at = (radius - from) / (to - from);
+  const glow = context.createRadialGradient(cx, cy, from, cx, cy, to);
+  glow.addColorStop(0, `rgba(${light},0)`);
+  glow.addColorStop(at * .7, `rgba(${light},${.06 * strength})`);
+  glow.addColorStop(at, `rgba(${light},${.26 * strength})`);
+  glow.addColorStop(at + (1 - at) * .3, `rgba(${light},${.06 * strength})`);
+  glow.addColorStop(1, `rgba(${light},0)`);
+  context.fillStyle = glow;
+  context.beginPath();
+  context.arc(cx, cy, to, 0, Math.PI * 2);
+  context.arc(cx, cy, from, 0, Math.PI * 2, true);
+  context.fill();
+  context.beginPath();
+  context.arc(cx, cy, radius, 0, Math.PI * 2);
+  context.lineWidth = isManim() ? 2.4 : 1.6;
+  context.strokeStyle = `rgba(${light},${.85 * strength})`;
+  context.stroke();
+}
+
+/** A black hole: the dark inside of its ring, and the light it gathers round itself. The ring is drawn as a curve. */
+function drawHole(context: CanvasRenderingContext2D, hole: HoleShape, width: number, height: number, view: CanvasView): void {
+  const at = screenPoint(hole, width, height, view);
+  const ring = Array.from({ length: hole.ring.length / 2 }, (_, i) => screenPoint({ x: hole.ring[2 * i], y: hole.ring[2 * i + 1] }, width, height, view));
+  const reach = Math.max(...ring.map((p) => Math.hypot(p.x - at.x, p.y - at.y)));
+  if (!(reach > .3) || at.x + 3 * reach < 0 || at.y + 3 * reach < 0 || at.x - 3 * reach > width || at.y - 3 * reach > height) return;
+  const light = isManim() ? '242,178,94' : '255,201,138';
+  const glow = context.createRadialGradient(at.x, at.y, reach * .9, at.x, at.y, reach * 3);
+  const strength = Math.min(1, reach / 12);
+  glow.addColorStop(0, `rgba(${light},${.3 * strength})`);
+  glow.addColorStop(.18, `rgba(${light},${.13 * strength})`);
+  glow.addColorStop(.5, `rgba(${light},${.035 * strength})`);
+  glow.addColorStop(1, `rgba(${light},0)`);
+  context.fillStyle = glow;
+  context.beginPath();
+  context.arc(at.x, at.y, reach * 3, 0, Math.PI * 2);
+  context.fill();
+  const dark = context.createRadialGradient(at.x, at.y, 0, at.x, at.y, reach);
+  dark.addColorStop(0, 'rgba(0,0,0,1)');
+  dark.addColorStop(.72, 'rgba(0,0,0,.97)');
+  dark.addColorStop(1, 'rgba(0,0,0,.8)');
+  context.fillStyle = dark;
+  context.beginPath();
+  for (const p of ring) context.lineTo(p.x, p.y);
+  context.closePath();
+  context.fill();
+}
+
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
 
 /**
@@ -1005,8 +1152,100 @@ function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, heigh
   context.restore();
 }
 
+/** Strokes thin lines given as `[count, strength, x, y, ...]`, those of about one strength together. */
+function strokeRuns(context: CanvasRenderingContext2D, runs: ArrayLike<number>, cx: number, cy: number, scale: number, ink: string, alpha: number): void {
+  const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
+  for (let i = 0; i < runs.length; ) {
+    const count = runs[i++], strength = runs[i++];
+    const path = levels[Math.max(0, Math.min(GRID_LEVELS - 1, Math.ceil(strength * GRID_LEVELS) - 1))];
+    let pen = false;
+    for (let k = 0; k < count; k++, i += 2) {
+      const x = runs[i], y = runs[i + 1];
+      if (!Number.isFinite(x)) { pen = false; continue; }
+      if (pen) path.lineTo(cx + x * scale, cy - y * scale);
+      else path.moveTo(cx + x * scale, cy - y * scale);
+      pen = true;
+    }
+  }
+  context.lineWidth = 1;
+  levels.forEach((path, level) => {
+    context.strokeStyle = `rgba(${ink},${alpha * (level + .5) / GRID_LEVELS})`;
+    context.stroke(path);
+  });
+}
+
 /** Draws one curve or polygon with its own style, opacity and (for new objects) draw-in progress. */
 /** The fill of a polygon or sector, drawn before any stroke. It blooms in once the outline has been drawn. */
+/** How strongly the copies of a kaleidoscope are drawn against the figure itself. */
+const COPY_ALPHA = .8;
+/** What of the figure is repeated, and how strongly: its objects, and those that were just deleted and fade away. */
+function repeated(construction: Construction, extras: Extras, lit: (id: number) => boolean): { object: GeometryObject; on: boolean; alpha: number; ghost?: Ghost }[] {
+  const there = construction.objects.map((object) => ({ object, on: lit(object.id), alpha: visibility(object, extras, lit(object.id)) }));
+  const gone = (extras.ghosts ?? []).flatMap((ghost) => (ghost.figure ? ghost.objects.map((object) => ({ object, on: false, alpha: 1 - smoothStep(Math.min(1, (extras.now - ghost.t0) / GHOST_MS)), ghost })) : []));
+  return [...gone, ...there];
+}
+/** The copies a kaleidoscope makes of the figure, under the figure itself. Names and measurements stay with the figure.
+ *  False where the graphics card cannot draw them. */
+function drawCopies(layer: CurveLayer, now: Kaleidoscope, construction: Construction, extras: Extras, lit: (id: number) => boolean, cx: number, cy: number, scale: number): boolean {
+  const ghosts = (extras.ghosts ?? []).flatMap((ghost) => (ghost.figure ? [ghost.figure] : []));
+  if (ghosts.length) {
+    const all = (maps: ReadonlyMap<number, Float64Array>[]) => new Map(maps.flatMap((map) => [...map]));
+    now = { ...now, runs: all([...ghosts.map((g) => g.runs), now.runs]), fills: [all([...ghosts.map((g) => g.fills[0]), now.fills[0]]), all([...ghosts.map((g) => g.fills[1]), now.fills[1]])] };
+  }
+  if (!layer.beginCopies(now, cx, cy, scale)) return false;
+  layer.tileCopies(inkRgb(), accent(), isManim() ? { tint: .1, line: .42, first: .1 } : { tint: .05, line: .2, first: .07 });
+  const strokes = new Map<string, { of: { id: number; part: number }[]; style: CurveStroke; alpha: number }>();
+  const dots = new Map<string, { id: number; radius: number; alpha: number }[]>();
+  for (const { object, on, alpha } of repeated(construction, extras, lit)) {
+    const id = object.id;
+    if (alpha <= .003 || !now.runs.has(id)) continue;
+    const part = revealProgress(extras, id), style = toned(object, on);
+    if (isPointObject(object)) {
+      const ink = inkOf(style, on), of = dots.get(ink) ?? [];
+      of.push({ id, radius: (object.style?.point_size ?? pointSize(object)) * part, alpha: alpha * COPY_ALPHA });
+      dots.set(ink, of);
+      continue;
+    }
+    if (now.fills[0].has(id)) layer.fillCopies(id, inkOf(style, on), fillAlpha(on) * Math.min(1, alpha) * Math.max(0, (part - .55) / .45));
+    const key = JSON.stringify([style, on, alpha]), group = strokes.get(key);
+    if (group) group.of.push({ id, part });
+    else strokes.set(key, { of: [{ id, part }], style: strokeOf(on, style), alpha: Math.min(1, alpha) * COPY_ALPHA });
+  }
+  for (const { of, style, alpha } of strokes.values()) layer.strokeCopies(of, style, alpha);
+  for (const [ink, of] of dots) layer.dotCopies(of, ink, .28 * glow());
+  return true;
+}
+/** The same with Canvas 2D: fewer copies, and only the lines of the tiles. */
+function drawCopiesPlainly(context: CanvasRenderingContext2D, now: Kaleidoscope, construction: Construction, extras: Extras, lit: (id: number) => boolean, cx: number, cy: number, scale: number): void {
+  const curves = now.plainly(150), at = (run: Float64Array, i: number): [number, number] => [cx + run[i] * scale, cy - run[i + 1] * scale];
+  const trace = (run: Float64Array) => {
+    context.beginPath();
+    for (let i = 0, start = true; i < run.length; i += 2) {
+      if (Number.isNaN(run[i])) { start = true; continue; }
+      if (start) context.moveTo(...at(run, i)); else context.lineTo(...at(run, i));
+      start = false;
+    }
+  };
+  const pen = canvasPen(context), mirrors = curves.get(0);
+  if (mirrors) { trace(mirrors); pen.stroke(plainStroke(inkRgb(), 1, .25 * now.tiles)); }
+  for (const { object, on, alpha } of repeated(construction, extras, lit)) {
+    const run = curves.get(object.id), style = toned(object, on);
+    if (!run || alpha <= .003) continue;
+    if (!isPointObject(object)) { trace(run); pen.stroke(strokeOf(on, style), Math.min(1, alpha) * COPY_ALPHA); continue; }
+    const radius = .6 * (object.style?.point_size ?? pointSize(object));
+    context.beginPath();
+    for (let i = 0; i < run.length; i += 4) { const [x, y] = at(run, i); context.moveTo(x + radius, y); context.arc(x, y, radius, 0, Math.PI * 2); }
+    context.fillStyle = `rgba(${inkOf(style, on)},${Math.min(1, alpha) * COPY_ALPHA})`;
+    context.fill();
+  }
+}
+
+// Manim fills its shapes far more strongly than the faint glass of Space.
+// The Manim stage fills its shapes almost solid, in a darker shade of their colour.
+const fillAlpha = (emphasised: boolean) => (isManim() ? (emphasised ? .62 : .52) : (emphasised ? .1 : .07));
+/** The radius of a point without one of its own. Manim's Dot is a plain filled disc, larger than a star. */
+const pointSize = (object: GeometryObject) => (isManim() ? (object.kind.type !== 'point' ? 5 : 5.5) : object.kind.type !== 'point' ? 2.8 : 3.6);
+
 function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
   const bloom = progress >= 1 ? 1 : Math.max(0, (progress - .55) / .45);
   if (alpha <= .003 || bloom <= 0 || (object.kind.type !== 'polygon' && object.kind.type !== 'sector')) return;
@@ -1014,10 +1253,7 @@ function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: Ge
   context.globalAlpha = Math.min(1, alpha);
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, 1, null, true);
-  // Manim fills its shapes far more strongly than the faint glass of Space.
-  // The Manim stage fills its shapes almost solid, in a darker shade of their colour.
-  const fill = isManim() ? (emphasised ? .62 : .52) : (emphasised ? .1 : .07);
-  context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${fill * bloom})`;
+  context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${fillAlpha(emphasised) * bloom})`;
   context.fill();
   context.restore();
 }
@@ -1370,7 +1606,7 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
       if (Math.abs(u) <= half && v >= 3 && v <= size + 9) return object.id;
       continue;
     }
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime);
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary);
     const half = (textWidths?.measureText(text).width ?? text.length * 7) / 2 + 7;
     if (Math.abs(x - at.x) <= half && Math.abs(y - at.y) <= (size + 8) / 2) return object.id;
   }
@@ -1397,7 +1633,7 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
       continue;
     }
     context.font = uiFont(size);
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime);
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary);
     const half = context.measureText(text).width / 2 + 7;
     const tall = size + 8;
     context.beginPath();
@@ -1594,9 +1830,8 @@ function dotAt(position: Vec2, object: GeometryObject, width: number, height: nu
   const manim = isManim();
   const base = inkOf(toned(object, emphasised), emphasised);
   const rgb = manim && pulse > 0 ? rgbOf({ color: mixed(base, accent(), pulse) }) : base;
-  // Manim's Dot: a plain filled disc, larger than a star.
   // Indicated, Manim swells it by a fifth in yellow; Space lets it flare.
-  const size = (object.style?.point_size ?? (manim ? (derived ? 5 : 5.5) : derived ? 2.8 : 3.6)) * (1 + (manim ? .2 : .7) * pulse) * grow;
+  const size = (object.style?.point_size ?? pointSize(object)) * (1 + (manim ? .2 : .7) * pulse) * grow;
   if (size <= .05) return null;
   // A point on the boundary circle of the Poincaré disk, or a projective point at infinity, is not in the plane: drawn hollow.
   const ideal = isAtInfinity(position) || idealPoints.has(object.id);
@@ -1829,12 +2064,14 @@ function traceCurve(
     // Where the model shows only part of the curve, a NaN point stands between two runs: a stroke breaks
     // there and a fill is closed across it. NaN points whose y is 1 and 2 bracket a stretch along the rim of
     // the elliptic disk, which belongs to a region but is not one of its sides, and one whose y is 3 stands
-    // between the two rings of such a region, which a fill does not join.
+    // between the two rings of such a region, which a fill does not join. One whose y is not above 0 stands before a
+    // stretch that is -y strong: an endless line fades out where it is no longer followed.
     let broken = false, rim = false;
     for (let i = 1; i <= whole; i++) {
       if (!Number.isFinite(run[2 * i])) {
         const mark = run[2 * i + 1];
-        if (mark === 1 || mark === 2) rim = !filling && mark === 1;
+        if (mark <= 0) { if ('strength' in context) context.strength = -mark; broken = true; }
+        else if (mark === 1 || mark === 2) rim = !filling && mark === 1;
         else broken = mark === 3 || !filling;
         continue;
       }
@@ -1851,7 +2088,10 @@ function traceCurve(
     }
     if (animating && tips && (!closed || progress < .55)) tips.push(tip.x, tip.y);
     if (!animating && closed && (filling || !run.some(Number.isNaN))) context.closePath();
+    if ('strength' in context) context.strength = 1;
   } else if (object.kind.type === 'polygon') {
+    // On a curved surface it can have no sides: the shortest ways between its corners go round the surface.
+    if (hyperbolicShapes) return;
     const corners = object.kind.data.vertices.map((id) => pointPositions.get(id));
     if (corners.some((corner) => !corner)) return;
     const screen = corners.map((corner) => screenPoint(corner!, width, height, view));
