@@ -8,6 +8,7 @@ mod ckconstruct;
 mod conformal;
 pub mod conic;
 pub mod constraints;
+mod derivative;
 mod drawn;
 mod edit;
 pub mod euclid;
@@ -61,6 +62,7 @@ pub use nconstruct::Ruling;
 pub use style::{Dash, Style, MAX_NAME_OFFSET};
 
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::fmt;
@@ -1552,7 +1554,7 @@ impl Construction {
         })
     }
 
-    /// A point on a line, segment, ray or circle, at the spot nearest to `near`.
+    /// A point on a line, segment, ray, circle, conic or graph, at the spot nearest to `near`.
     pub fn add_point_on(&mut self, curve: ObjectId, near: Vec2) -> Result<ObjectId, GeometryError> {
         if !near.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
@@ -1866,7 +1868,7 @@ impl Construction {
         }
     }
 
-    /// Tangent line at a point that lies on a conic or circle.
+    /// Tangent line at a point that lies on a conic, a circle or the graph of a function.
     pub fn add_tangent_at(&mut self, point: ObjectId) -> Result<ObjectId, GeometryError> {
         let id = self.push_object(ObjectKind::TangentAt { point })?;
         if (self.is_curved() && self.curved_object_defined(id))
@@ -1913,8 +1915,7 @@ impl Construction {
                 continue;
             };
             let base_positions = self.positions();
-            let base_index: HashMap<ObjectId, &GeometryObject> =
-                self.objects.iter().map(|o| (o.id, o)).collect();
+            let base_index = Figure::of(self);
             let (lo, hi) = if self.is_curved() {
                 // Curved geometries trace loci only (an envelope of lines or circles needs the Euclidean plane).
                 if matches!(object.kind, ObjectKind::Envelope { .. }) {
@@ -1924,6 +1925,8 @@ impl Construction {
                     Some(range) => range,
                     None => continue,
                 }
+            } else if base_index.is_graph(curve) {
+                (parameter - 10.0, parameter + 10.0)
             } else {
                 match curve_of(&base_index, curve, &base_positions, false) {
                     Some(Curve::Circle { .. }) => (0.0, std::f64::consts::TAU),
@@ -1951,6 +1954,9 @@ impl Construction {
             // Envelopes compare each family member with the next one.
             let mut previous: Option<Curve> = None;
             let mut branch: [Vec<Vec2>; 2] = [Vec::new(), Vec::new()];
+            // Over a pole the moving point is suddenly somewhere else, and the curve is cut there as the graph is.
+            let graph = base_index.is_graph(curve);
+            let mut height: Option<f64> = None;
             for i in 0..=SAMPLES {
                 let t = lo + (hi - lo) * i as f64 / SAMPLES as f64;
                 work.objects[mover_index].kind = ObjectKind::PointOn {
@@ -1958,11 +1964,20 @@ impl Construction {
                     parameter: t,
                 };
                 let positions = work.positions();
-                let index: HashMap<ObjectId, &GeometryObject> =
-                    work.objects.iter().map(|o| (o.id, o)).collect();
+                let index = Figure::of(&work);
                 match &object.kind {
                     ObjectKind::Locus { .. } => {
                         let mut at = positions.get(&subject).copied().unwrap_or(nan);
+                        if graph {
+                            let now = positions.get(&mover).map(|p| p.y);
+                            if height
+                                .zip(now)
+                                .is_some_and(|(a, b)| (a - b).abs() > 4.0 * (hi - lo))
+                            {
+                                points.push(nan);
+                            }
+                            height = now;
+                        }
                         // On a glued surface the curve goes on over a side, in the copy nearest to where it was,
                         // unless the point is suddenly somewhere else.
                         if let (Some(glue), Some(last)) = (self.glue(), points.last().copied()) {
@@ -2040,11 +2055,7 @@ impl Construction {
             return traces;
         }
         let positions = self.positions();
-        let index: HashMap<ObjectId, &GeometryObject> = self
-            .objects
-            .iter()
-            .map(|object| (object.id, object))
-            .collect();
+        let index = Figure::of(self);
         self.objects
             .iter()
             .filter_map(
@@ -2061,16 +2072,19 @@ impl Construction {
     fn expr_env<'a>(&'a self, earlier: &'a [(String, expr::Expr)]) -> expr::Env<'a> {
         expr::Env {
             y: 0.0,
-            params: self
-                .parameters
-                .iter()
-                .map(|p| (p.name.as_str(), p.value))
-                .collect(),
+            params: self.slider_values(),
             functions: earlier
                 .iter()
                 .map(|(name, body)| (name.as_str(), body))
                 .collect(),
         }
+    }
+
+    fn slider_values(&self) -> HashMap<&str, f64> {
+        self.parameters
+            .iter()
+            .map(|p| (p.name.as_str(), p.value))
+            .collect()
     }
 
     /// Adds what the user typed: a function `y = f(x)` or an equation of a curve such as
@@ -2193,26 +2207,47 @@ impl Construction {
     /// Names a formula may use: parameters and the functions defined before `before` (all of them
     /// for `None`), with those functions' parsed bodies.
     fn expr_context(&self, before: Option<ObjectId>) -> (expr::Scope, Vec<(String, expr::Expr)>) {
+        let mut bodies = Vec::new();
+        let scope = self.each_graph(before, |_, name, body| {
+            if let Some(name) = name {
+                bodies.push((name.to_string(), body));
+            }
+        });
+        (scope, bodies)
+    }
+
+    /// Every function of the document that can be read, in order, with its name and formula.
+    fn graphs(&self) -> Vec<(ObjectId, Option<String>, expr::Expr)> {
+        let mut all = Vec::new();
+        self.each_graph(None, |id, name, body| {
+            all.push((id, name.map(str::to_string), body));
+        });
+        all
+    }
+
+    /// Parses the functions before `before`, each with the names it may use, and returns the names there are then.
+    fn each_graph(
+        &self,
+        before: Option<ObjectId>,
+        mut visit: impl FnMut(ObjectId, Option<&str>, expr::Expr),
+    ) -> expr::Scope {
         let mut scope = expr::Scope {
             params: self.parameters.iter().map(|p| p.name.clone()).collect(),
             functions: Vec::new(),
             allow_y: false,
         };
-        let mut bodies = Vec::new();
         for object in &self.objects {
             if Some(object.id) == before {
                 break;
             }
-            if let (ObjectKind::Function { expression }, Some(label)) =
-                (&object.kind, &object.label)
-            {
+            if let ObjectKind::Function { expression } = &object.kind {
                 if let Ok(body) = expr::Expr::parse_in(expression, &scope) {
-                    scope.functions.push(label.clone());
-                    bodies.push((label.clone(), body));
+                    visit(object.id, object.label.as_deref(), body);
+                    scope.functions.extend(object.label.clone());
                 }
             }
         }
-        (scope, bodies)
+        scope
     }
 
     /// Completions for the word being typed in a formula, using this document's parameters and functions.
@@ -2977,11 +3012,7 @@ impl Construction {
             return None;
         }
         let positions = self.positions();
-        let index: HashMap<ObjectId, &GeometryObject> = self
-            .objects
-            .iter()
-            .map(|object| (object.id, object))
-            .collect();
+        let index = Figure::of(self);
         let skipped = exclude.map_or_else(Vec::new, |id| {
             let mut ids = self.dependency_graph().descendants(id);
             ids.push(id);
@@ -3101,11 +3132,7 @@ impl Construction {
             return BTreeMap::new();
         }
         let positions = self.positions();
-        let index: HashMap<ObjectId, &GeometryObject> = self
-            .objects
-            .iter()
-            .map(|object| (object.id, object))
-            .collect();
+        let index = Figure::of(self);
         self.objects
             .iter()
             .filter_map(
@@ -3151,11 +3178,7 @@ impl Construction {
             return self.hyperbolic_circle_images();
         }
         let positions = self.positions();
-        let index: HashMap<ObjectId, &GeometryObject> = self
-            .objects
-            .iter()
-            .map(|object| (object.id, object))
-            .collect();
+        let index = Figure::of(self);
         self.objects
             .iter()
             .filter_map(
@@ -3205,11 +3228,7 @@ impl Construction {
         let mut ordered: Vec<&GeometryObject> = self.objects.iter().collect();
         ordered.sort_by_key(|object| object.id);
         let mut positions: HashMap<ObjectId, Vec2> = HashMap::new();
-        let index: HashMap<ObjectId, &GeometryObject> = self
-            .objects
-            .iter()
-            .map(|object| (object.id, object))
-            .collect();
+        let index = Figure::of(self);
         for object in ordered {
             let position = match &object.kind {
                 ObjectKind::Point { position } => Some(*position),
@@ -3243,6 +3262,9 @@ impl Construction {
                     (Some(a), Some(b)) => intersect_curves(a, b, *which),
                     _ => None,
                 },
+                ObjectKind::PointOn { curve, parameter } if index.is_graph(*curve) => {
+                    index.graph_point(*curve, *parameter)
+                }
                 ObjectKind::PointOn { curve, parameter } => {
                     match curve_of(&index, *curve, &positions, mink) {
                         Some(Curve::Straight {
@@ -3467,7 +3489,6 @@ impl Construction {
             .iter()
             .map(|object| (object.id, &object.kind))
             .collect();
-        let positions = self.positions();
         for object in &self.objects {
             // Referenced objects must exist, have the right type and be created
             // earlier (smaller ID). The ID order rules out dependency cycles.
@@ -3564,7 +3585,9 @@ impl Construction {
                         return Err(GeometryError::ExpectedPoint(dependency));
                     }
                     (ObjectKind::Locus { .. } | ObjectKind::Envelope { .. }, _) => {}
-                    (ObjectKind::PointOn { .. }, _) if !holds_points => {
+                    (ObjectKind::PointOn { .. }, _)
+                        if !holds_points && !matches!(kind, ObjectKind::Function { .. }) =>
+                    {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (ObjectKind::PointOn { .. }, _) => {}
@@ -3614,14 +3637,6 @@ impl Construction {
                     if dependencies[0] == dependencies[1] {
                         return Err(GeometryError::InvalidProject(
                             "an object must reference two different points".into(),
-                        ));
-                    }
-                    if !matches!(object.kind, ObjectKind::Midpoint { .. })
-                        && positions.contains_key(&dependencies[0])
-                        && positions.get(&dependencies[0]) == positions.get(&dependencies[1])
-                    {
-                        return Err(GeometryError::InvalidProject(
-                            "an object cannot be defined by coincident points".into(),
                         ));
                     }
                 }
@@ -4012,12 +4027,8 @@ impl Construction {
         id: ObjectId,
         positions: &HashMap<ObjectId, Vec2>,
     ) -> Result<Curve, GeometryError> {
-        let index: HashMap<ObjectId, &GeometryObject> = self
-            .objects
-            .iter()
-            .map(|object| (object.id, object))
-            .collect();
-        if !index.contains_key(&id) {
+        let index = Figure::of(self);
+        if index.get(&id).is_none() {
             return Err(GeometryError::UnknownObject(id));
         }
         match curve_of(&index, id, positions, self.is_minkowski()) {
@@ -4336,8 +4347,144 @@ impl Frame {
     }
 }
 
+/// What curves are looked up in: the objects by ID, and the functions and sliders a graph is drawn from. Those are
+/// parsed once, when a graph is first asked for.
+struct Figure<'a> {
+    document: &'a Construction,
+    objects: HashMap<ObjectId, &'a GeometryObject>,
+    graphs: OnceCell<Vec<(ObjectId, Option<String>, expr::Expr)>>,
+}
+
+impl<'a> Figure<'a> {
+    fn of(document: &'a Construction) -> Self {
+        Self {
+            document,
+            objects: document.objects.iter().map(|o| (o.id, o)).collect(),
+            graphs: OnceCell::new(),
+        }
+    }
+
+    fn get(&self, id: &ObjectId) -> Option<&&'a GeometryObject> {
+        self.objects.get(id)
+    }
+
+    fn len(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Whether `id` is the graph of a function.
+    fn is_graph(&self, id: ObjectId) -> bool {
+        self.get(&id)
+            .is_some_and(|o| matches!(o.kind, ObjectKind::Function { .. }))
+    }
+
+    /// Asks the function `id` something: its formula, with the values of the sliders and of the functions before it.
+    /// `None` when `id` is not a function.
+    fn graph<T>(&self, id: ObjectId, ask: impl FnOnce(&expr::Expr, &expr::Env) -> T) -> Option<T> {
+        let graphs = self.graphs.get_or_init(|| self.document.graphs());
+        let at = graphs.iter().position(|(of, ..)| *of == id)?;
+        let earlier: Vec<(&str, &expr::Expr)> = graphs[..at]
+            .iter()
+            .filter_map(|(_, name, body)| Some((name.as_deref()?, body)))
+            .collect();
+        let env = expr::Env {
+            y: 0.0,
+            params: self.document.slider_values(),
+            functions: earlier.into_iter().collect(),
+        };
+        Some(ask(&graphs[at].2, &env))
+    }
+
+    /// The point of the graph of the function `id` over `x`; `None` where it is not defined.
+    fn graph_point(&self, id: ObjectId, x: f64) -> Option<Vec2> {
+        let y = self.graph(id, |f, env| f.eval_in(x, env))?;
+        Some(Vec2::new(x, y)).filter(|p| p.is_valid())
+    }
+
+    /// Where the graph of the function `id` comes nearest to `near`.
+    ///
+    /// A point of the graph at distance `d` bounds the search: anything nearer lies within `d` of `near.x`. So every
+    /// round looks along that stretch, closest together around `near.x`, and shrinks it to the best place found.
+    fn nearest_on_graph(&self, id: ObjectId, near: Vec2) -> Option<f64> {
+        const PLACES: i32 = 200;
+        const ROUNDS: usize = 12;
+        self.graph(id, |f, env| {
+            let program = f.compile(env);
+            let mut scratch = expr::Scratch::default();
+            let mut away = |x: f64| {
+                let y = match &program {
+                    Some(p) => p.eval(x, 0.0, &mut scratch),
+                    None => f.eval_in(x, env),
+                };
+                let d = (x - near.x).hypot(y - near.y);
+                if Vec2::new(x, y).is_valid() {
+                    d
+                } else {
+                    f64::INFINITY
+                }
+            };
+            let mut best = (away(near.x), near.x);
+            // Not defined under the pointer: look further and further away for somewhere that is.
+            let mut reach = 1.0;
+            while best.0.is_infinite() {
+                if reach > MAX_ABS_COORDINATE {
+                    return None;
+                }
+                for i in -PLACES..=PLACES {
+                    let x = near.x + reach * f64::from(i) / f64::from(PLACES);
+                    let d = away(x);
+                    if d < best.0 {
+                        best = (d, x);
+                    }
+                }
+                reach *= 4.0;
+            }
+            let mut step = 0.0;
+            for _ in 0..ROUNDS {
+                let reach = best.0;
+                if reach == 0.0 {
+                    break;
+                }
+                let offset = |i: i32| reach * (f64::from(i) / f64::from(PLACES)).powi(3);
+                for i in -PLACES..=PLACES {
+                    let x = near.x + offset(i);
+                    let d = away(x);
+                    if d < best.0 {
+                        best = (d, x);
+                    }
+                }
+                // The gap between the places looked at, around the best one.
+                step = (1..=PLACES)
+                    .find(|i| offset(*i) >= (best.1 - near.x).abs())
+                    .map_or(reach, |i| offset(i + 1) - offset(i - 1));
+                if best.0 > reach / 2.0 {
+                    break;
+                }
+            }
+            // Closes in on it from both sides; where the graph ends, on its end.
+            for _ in 0..60 {
+                step /= 2.0;
+                for x in [best.1 - step, best.1 + step] {
+                    let d = away(x);
+                    if d < best.0 {
+                        best = (d, x);
+                    }
+                }
+            }
+            // A round number that is as near is meant: the corner of |x| is at 0, not at 1e-17.
+            let round = (best.1 / PARAMETER_TOLERANCE).round() * PARAMETER_TOLERANCE;
+            let slack = PARAMETER_TOLERANCE * best.0.max(1.0);
+            Some(if away(round) <= best.0 + slack {
+                round
+            } else {
+                best.1
+            })
+        })?
+    }
+}
+
 fn curve_of(
-    index: &HashMap<ObjectId, &GeometryObject>,
+    index: &Figure,
     id: ObjectId,
     positions: &HashMap<ObjectId, Vec2>,
     mink: bool,
@@ -4509,7 +4656,7 @@ fn bisector_direction(a: Vec2, b: Vec2) -> Option<Vec2> {
 /// iteratively (a perpendicular turns the direction by 90 degrees), so long
 /// chains cannot overflow the stack.
 fn straight_direction(
-    index: &HashMap<ObjectId, &GeometryObject>,
+    index: &Figure,
     start: ObjectId,
     positions: &HashMap<ObjectId, Vec2>,
     mink: bool,
@@ -4590,9 +4737,9 @@ fn straight_direction(
     None
 }
 
-/// Where a tangent at the point on a curve touches, and its direction.
+/// Where a tangent at the point on a curve or graph touches, and its direction.
 fn tangent_at(
-    index: &HashMap<ObjectId, &GeometryObject>,
+    index: &Figure,
     point: ObjectId,
     positions: &HashMap<ObjectId, Vec2>,
     mink: bool,
@@ -4601,6 +4748,10 @@ fn tangent_at(
         return None;
     };
     let origin = *positions.get(&point)?;
+    if index.is_graph(*curve) {
+        let slope = index.graph(*curve, |f, env| derivative::slope(f, *parameter, env))??;
+        return Some((origin, Vec2::new(1.0, slope)));
+    }
     let direction = match curve_of(index, *curve, positions, mink)? {
         Curve::Conic(c) => c.tangent(*parameter),
         Curve::Circle { .. } => {
@@ -4988,6 +5139,169 @@ mod tests {
             construction.add_circle(a, b),
             Err(GeometryError::IdenticalPoints)
         );
+    }
+
+    #[test]
+    fn a_figure_whose_points_have_come_together_opens_again() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(2.0, 0.0)).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        c.add_segment(a, b).unwrap();
+        c.add_circle(a, b).unwrap();
+        c.add_perpendicular_bisector(a, b).unwrap();
+        c.move_point(b, Vec2::new(0.0, 0.0)).unwrap();
+        assert!(c.straight_geometries().is_empty());
+        let json = c.to_json().unwrap();
+        let mut back = Construction::from_json(&json).unwrap();
+        assert_eq!(back.to_json().unwrap(), json);
+        back.move_point(b, Vec2::new(1.0, 1.0)).unwrap();
+        assert!(back.straight_geometries().contains_key(&line));
+        // One point used twice is still a mistake.
+        let twice = json.replace(&format!("\"end\": {}", b.0), &format!("\"end\": {}", a.0));
+        assert_ne!(twice, json);
+        assert!(Construction::from_json(&twice).is_err());
+    }
+
+    fn slider(name: &str, value: f64) -> Parameter {
+        Parameter {
+            name: name.into(),
+            value,
+            min: -5.0,
+            max: 5.0,
+        }
+    }
+
+    #[test]
+    fn a_point_on_a_graph_runs_along_it_and_follows_the_sliders() {
+        let mut c = Construction::new();
+        c.set_parameter(slider("k", 1.0)).unwrap();
+        let f = c.add_function("k x^2").unwrap();
+        let p = c.add_point_on(f, Vec2::new(2.0, 4.0)).unwrap();
+        let at = |c: &Construction| c.point_position(p);
+        assert_eq!(at(&c), Some(Vec2::new(2.0, 4.0)));
+        // The nearest place, not the one straight above or below.
+        c.move_point(p, Vec2::new(0.0, 2.0)).unwrap();
+        let q = at(&c).unwrap();
+        assert!((q.x.abs() - 1.5f64.sqrt()).abs() < 1e-6, "{q:?}");
+        c.move_point(p, Vec2::new(1.0, 1.0)).unwrap();
+        c.set_parameter(slider("k", 3.0)).unwrap();
+        assert_eq!(at(&c), Some(Vec2::new(1.0, 3.0)));
+        let json = c.to_json().unwrap();
+        assert_eq!(
+            Construction::from_json(&json).unwrap().positions(),
+            c.positions()
+        );
+    }
+
+    #[test]
+    fn a_dragged_point_stays_on_the_graph_however_steep_or_broken_it_is() {
+        for (source, near, x) in [
+            // Far above the graph where the pointer is, close to it a little further on.
+            ("e^x", Vec2::new(10.0, 0.0), None),
+            // Not defined under the pointer: the point stops at the end.
+            ("sqrt(x)", Vec2::new(-3.0, 0.0), Some(0.0)),
+            ("ln(x)", Vec2::new(-2.0, -1.0), None),
+            ("if(x > 100, 1)", Vec2::new(0.0, 0.0), Some(100.0)),
+            // The corner is hit exactly.
+            ("abs(x)", Vec2::new(0.1, -0.5), Some(0.0)),
+            ("abs(x - 1.3)", Vec2::new(1.3, -2.0), Some(1.3)),
+        ] {
+            let mut c = Construction::new();
+            let f = c.add_function(source).unwrap();
+            let p = c.add_point_on(f, near).unwrap();
+            let at = c.point_position(p).unwrap();
+            if let Some(x) = x {
+                assert!((at.x - x).abs() < 1e-6, "{source}: {at:?}");
+            }
+            // Nothing on the graph is nearer.
+            let best = c
+                .function_samples(f, near.x - 20.0, near.x + 20.0, 20_000)
+                .unwrap()
+                .into_iter()
+                .filter(|(_, y)| y.is_finite())
+                .map(|(x, y)| Vec2::new(x, y).distance(near))
+                .fold(f64::INFINITY, f64::min);
+            assert!(at.distance(near) <= best + 1e-9, "{source}: {at:?}");
+        }
+    }
+
+    #[test]
+    fn a_tangent_to_a_graph_follows_its_point_and_is_missing_at_a_corner() {
+        let mut c = Construction::new();
+        c.set_parameter(slider("k", 1.0)).unwrap();
+        let f = c.add_function("k abs(x)").unwrap();
+        let p = c.add_point_on(f, Vec2::new(1.0, 1.0)).unwrap();
+        let tangent = c.add_tangent_at(p).unwrap();
+        let slope = |c: &Construction| {
+            c.straight_geometries()
+                .get(&tangent)
+                .map(|s| s.direction.y / s.direction.x)
+        };
+        assert_eq!(slope(&c), Some(1.0));
+        c.move_point(p, Vec2::new(-2.0, 2.0)).unwrap();
+        assert_eq!(slope(&c), Some(-1.0));
+        c.move_point(p, Vec2::new(0.0, 0.0)).unwrap();
+        assert_eq!(c.point_position(p), Some(Vec2::new(0.0, 0.0)));
+        assert_eq!(slope(&c), None);
+        assert!(c.add_tangent_at(p).is_err());
+        // The file is kept, and with k = 0 the graph is a line and has its tangent again.
+        let mut c = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        c.set_parameter(slider("k", 0.0)).unwrap();
+        assert_eq!(slope(&c), Some(0.0));
+    }
+
+    #[test]
+    fn a_secant_turns_into_the_tangent() {
+        let mut c = Construction::new();
+        let f = c.add_function("x^2").unwrap();
+        let a = c.add_point_on(f, Vec2::new(1.0, 1.0)).unwrap();
+        let b = c.add_point_on(f, Vec2::new(2.0, 4.0)).unwrap();
+        let secant = c.add_line(a, b).unwrap();
+        let tangent = c.add_tangent_at(a).unwrap();
+        let slope = |c: &Construction, id| {
+            c.straight_geometries()
+                .get(&id)
+                .map(|s| s.direction.y / s.direction.x)
+        };
+        for x in [2.0, 1.5, 1.1, 1.001] {
+            c.move_point(b, Vec2::new(x, x * x)).unwrap();
+            assert!((slope(&c, secant).unwrap() - (1.0 + x)).abs() < 1e-6);
+        }
+        // Together they define no line; the tangent is still there.
+        c.move_point(b, Vec2::new(1.0, 1.0)).unwrap();
+        assert_eq!(slope(&c, secant), None);
+        assert_eq!(slope(&c, tangent), Some(2.0));
+    }
+
+    #[test]
+    fn a_point_leaves_and_comes_back_with_the_graph() {
+        let mut c = Construction::new();
+        c.set_parameter(slider("k", 4.0)).unwrap();
+        let f = c.add_function("sqrt(k - x)").unwrap();
+        let p = c.add_point_on(f, Vec2::new(0.0, 2.0)).unwrap();
+        let far = c.add_point(Vec2::new(3.0, 3.0)).unwrap();
+        let s = c.add_segment(p, far).unwrap();
+        c.set_parameter(slider("k", -1.0)).unwrap();
+        assert_eq!(c.point_position(p), None);
+        assert!(!c.straight_geometries().contains_key(&s));
+        c.set_parameter(slider("k", 1.0)).unwrap();
+        assert_eq!(c.point_position(p), Some(Vec2::new(0.0, 1.0)));
+    }
+
+    #[test]
+    fn a_locus_is_traced_along_a_graph() {
+        let mut c = Construction::new();
+        let f = c.add_function("x^2").unwrap();
+        let p = c.add_point_on(f, Vec2::new(0.0, 0.0)).unwrap();
+        let o = c.add_point(Vec2::new(0.0, 2.0)).unwrap();
+        let m = c.add_midpoint(o, p).unwrap();
+        let locus = c.add_locus(m, p).unwrap();
+        let curve = &c.conic_geometries()[&locus];
+        assert!(curve.len() > 100);
+        for q in curve {
+            assert!((q.y - (2.0 * q.x * q.x + 1.0)).abs() < 1e-9);
+        }
     }
 
     #[test]

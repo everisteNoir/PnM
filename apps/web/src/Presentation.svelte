@@ -22,6 +22,7 @@
   export let kick: () => void;
   export let scheduleSave: () => void;
   export let readParameters: () => void;
+  export let readGeometry: () => void;
   export let downloadFile: (data: string | Uint8Array | Blob, type: string, name: string) => void;
   // --- What the canvas draws of the present frame ---
   export let presenting: boolean;
@@ -130,6 +131,7 @@
       }
       readParameters();
       invalidateImplicit();
+      readGeometry();
       if (mode === '3d') space3d?.sync(false);
     }
     if (frameData.orbit && mode === '3d') space3d?.setOrbit(frameData.orbit.yaw, frameData.orbit.pitch, frameData.orbit.zoom);
@@ -194,6 +196,7 @@
       for (const p of baseParameters) { try { engine.set_parameter(p.name, p.value, p.min, p.max); } catch { /* removed meanwhile */ } }
       readParameters();
       invalidateImplicit();
+      readGeometry();
       if (mode === '3d') space3d?.sync(false);
     }
     kick();

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 pub const MAX_EXPRESSION_CHARS: usize = 512;
 const MAX_DEPTH: usize = 48;
-const MAX_CALL_DEPTH: usize = 16;
+pub(crate) const MAX_CALL_DEPTH: usize = 16;
 
 type Apply = fn(&[f64]) -> f64;
 
@@ -941,6 +941,21 @@ impl Expr {
 
     pub fn eval_in(&self, x: f64, env: &Env) -> f64 {
         self.go(x, env, 0)
+    }
+
+    /// [`Expr::eval_in`] inside `depth` calls of other functions.
+    pub(crate) fn eval_at(&self, x: f64, env: &Env, depth: usize) -> f64 {
+        self.go(x, env, depth)
+    }
+
+    /// The value of a built-in function.
+    pub(crate) fn call(name: &str, values: &[f64]) -> f64 {
+        lookup_func(name).map_or(f64::NAN, |f| (f.apply)(values))
+    }
+
+    /// The value of `base ^ exponent`.
+    pub(crate) fn power(base: f64, exponent: f64) -> f64 {
+        pow(base, exponent)
     }
 
     fn go(&self, x: f64, env: &Env, depth: usize) -> f64 {

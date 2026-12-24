@@ -16,7 +16,7 @@ use crate::hyperbolic::MAX_TESSELLATION_SEGMENTS;
 use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{
-    curve_of, Construction, Curve, GeometryError, GeometryObject, ObjectId, ObjectKind,
+    curve_of, Construction, Curve, Figure, GeometryError, GeometryObject, ObjectId, ObjectKind,
     StraightGeometry, Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -1315,7 +1315,7 @@ impl Construction {
             conics: HashMap::new(),
             arcs: HashMap::new(),
         };
-        let index = self.objects.iter().map(|o| (o.id, o)).collect();
+        let index = Figure::of(self);
         for object in &self.objects {
             match curve_of(&index, object.id, &out.points, true) {
                 Some(Curve::Straight {

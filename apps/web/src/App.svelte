@@ -621,14 +621,20 @@
   }
 
   /** Cheap refresh for drags: only positions change, so skip the full snapshot until the gesture ends. */
-  function refreshGeometry(): void {
+  /** Where everything stands now: after a drag, or when a slider has moved something. */
+  function readGeometry(): void {
     if (!engine) return;
     positions = readPositions(engine.point_positions());
     readTexts();
     straights = readStraights(engine.straight_geometries());
     circles = readCircles(engine.circle_geometries());
-      arcs = readArcs(engine.arc_geometries());
-      conics = readConics(engine.conic_geometries());
+    arcs = readArcs(engine.arc_geometries());
+    conics = readConics(engine.conic_geometries());
+  }
+
+  function refreshGeometry(): void {
+    if (!engine) return;
+    readGeometry();
     scheduleSave();
     kick();
     if (onGlobe) space3d?.sync(true, true);
@@ -1747,6 +1753,7 @@
       engine.set_parameter(parameter.name, value, Math.min(parameter.min, value), Math.max(parameter.max, value));
       readParameters();
       invalidateImplicit();
+      readGeometry();
       scheduleSave();
       kick();
       if (mode === '3d') space3d?.sync(false);
@@ -1930,13 +1937,13 @@
     return made[made.length - 1];
   }
 
-  /** Tangent at a point of a curve: click a point that is attached to a circle or conic, or click the curve itself and a point is put there. */
+  /** Tangent at a point of a curve: click a point that is attached to a circle, conic or graph, or click the curve itself and a point is put there. */
   function tangentAtClick(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
     if (!engine) return;
     const attached = pointId !== null && snapshot.objects.some((o) => o.id === pointId && o.kind.type === 'point_on');
     if (attached) { picked = [pointId!]; finishMulti(); return; }
     const host = curveAt(position);
-    if (host === null) { status = 'Click a circle or conic, or a point on one'; return; }
+    if (host === null) { status = 'Click a circle, conic or graph, or a point on one'; return; }
     // A free point that sits on the curve is where the tangent goes; otherwise the click itself.
     const near = (pointId !== null && positions.get(pointId)) || position.world;
     try {
@@ -2835,7 +2842,7 @@
         const onCurve = pointId === null ? curveAt(position) : null;
         const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
         // The sphere and the elliptic plane also put points on arcs and the arcs of sectors.
-        const unheld = ['polygon', 'function', 'parametric', 'text', 'beam', 'steiner_chain', 'gasket', ...(family === 'spherical' || family === 'elliptic' ? [] : ['sector', 'arc', 'semicircle'])];
+        const unheld = ['polygon', 'parametric', 'text', 'beam', 'steiner_chain', 'gasket', ...(family === 'spherical' || family === 'elliptic' ? [] : ['sector', 'arc', 'semicircle'])];
         if (host && proj && !projDisk && conics.get(host.id)?.every(isAtInfinity)) { status = 'A point of the line at infinity is the direction of a line: use Point at infinity of a line'; return; }
         if (host && !unheld.includes(host.kind.type)) {
           selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
@@ -4224,7 +4231,7 @@
 
   <Presentation bind:this={presentation} bind:presenting bind:presentTime bind:timelineAlpha bind:timelineHighlight bind:timelineDraw bind:timelineIndicate bind:baseParameters bind:view bind:viewTarget bind:status
     {engine} {canvas} {cosmosCanvas} {snapshot} {positions} {selectedId} {mode} {space3d} {parameters} {filename}
-    {kick} {scheduleSave} {readParameters} {downloadFile} />
+    {kick} {scheduleSave} {readParameters} {readGeometry} {downloadFile} />
 
   {#if landing}
     <section class="landing" class:entering aria-label="Welcome" out:glide={{ y: 0, duration: 700 }}>
