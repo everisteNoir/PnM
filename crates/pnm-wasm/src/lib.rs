@@ -246,6 +246,23 @@ impl PnmEngine {
         })
     }
 
+    /// The points where the graph of a function meets another graph or something straight: of two polynomials all of
+    /// them, otherwise the one nearest to `(x, y)`. One undo step.
+    pub fn add_graph_intersections(
+        &mut self,
+        first: u32,
+        second: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Vec<u32>, JsValue> {
+        self.history
+            .record_many(&mut self.construction, |c| {
+                c.add_graph_intersections(oid(first), oid(second), Vec2::new(x, y))
+            })
+            .map(|made| made.into_iter().map(|id| id.0).collect())
+            .map_err(js_error)
+    }
+
     /// On a glued surface: the meeting of two curves nearest to `(x, y)`.
     pub fn add_intersection_near(
         &mut self,

@@ -939,6 +939,7 @@ impl Construction {
                     first,
                     second,
                     index: which,
+                    ..
                 } => match (
                     shape(&index, *first, &positions),
                     shape(&index, *second, &positions),

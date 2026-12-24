@@ -763,6 +763,7 @@ impl Construction {
                     first,
                     second,
                     index: which,
+                    ..
                 } => match (
                     reach(&index, *first, &positions),
                     reach(&index, *second, &positions),

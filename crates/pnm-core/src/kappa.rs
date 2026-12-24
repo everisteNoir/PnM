@@ -837,6 +837,7 @@ impl Construction {
                     first,
                     second,
                     index: which,
+                    ..
                 } => match (
                     shape(plane, &index, *first, &positions),
                     shape(plane, &index, *second, &positions),

@@ -32,6 +32,7 @@ pub mod inversive;
 mod kappa;
 mod live;
 pub mod measure;
+mod meet;
 pub mod metadata;
 mod minkowski;
 mod named;
@@ -62,6 +63,7 @@ pub use view::ViewMap;
 
 pub use constraints::{Constraint, SolveReport, SolveStatus};
 pub use history::{BendReport, History};
+pub use meet::Meeting;
 pub use metadata::{ImportSource, Metadata, SkippedItem};
 pub use nconstruct::Ruling;
 pub use style::{Dash, Style, MAX_NAME_OFFSET};
@@ -318,10 +320,16 @@ pub enum ObjectKind {
     /// solutions. Line/segment/ray with circle: 0 is the smaller parameter along
     /// the line direction. Circle with circle: 0 is on the left of `first -> second`
     /// centre direction. Two straight curves have a single solution, index 0.
+    ///
+    /// Where the graph of a function takes part, the solutions of polynomials are numbered from left to right. For any
+    /// other function there is `near` instead: the solution is the one nearest to that x where the graph comes from below
+    /// (index 0) or from above (index 1).
     Intersection {
         first: ObjectId,
         second: ObjectId,
         index: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        near: Option<f64>,
     },
     /// Line through the midpoint of `a`-`b`, perpendicular to it.
     PerpendicularBisector {
@@ -2990,6 +2998,7 @@ impl Construction {
                 first,
                 second,
                 index,
+                near: None,
             },
             label: None,
             hidden: false,
@@ -3336,12 +3345,13 @@ impl Construction {
                     first,
                     second,
                     index: which,
+                    near,
                 } => match (
                     curve_of(&index, *first, &positions, mink),
                     curve_of(&index, *second, &positions, mink),
                 ) {
                     (Some(a), Some(b)) => intersect_curves(a, b, *which),
-                    _ => None,
+                    _ => index.graph_meeting((*first, *second), *which, *near, &positions),
                 },
                 ObjectKind::PointOn {
                     curve,
@@ -3594,7 +3604,11 @@ impl Construction {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::CommonPerpendicular { .. }, _) => {}
-                    (ObjectKind::Intersection { .. }, _) if !holds_points => {
+                    (ObjectKind::Intersection { .. }, _)
+                        if !holds_points
+                            && !(matches!(kind, ObjectKind::Function { .. })
+                                && self.require_plane().is_ok()) =>
+                    {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (
@@ -3997,6 +4011,7 @@ impl Construction {
                     first,
                     second,
                     index,
+                    near,
                 } => {
                     if first == second {
                         return Err(GeometryError::InvalidProject(
@@ -4006,7 +4021,14 @@ impl Construction {
                     let conic_involved = [first, second]
                         .iter()
                         .any(|id| kinds.get(id).is_some_and(|k| k.is_conic()));
+                    let graph = [first, second]
+                        .iter()
+                        .any(|id| matches!(kinds.get(id), Some(ObjectKind::Function { .. })));
+                    if near.is_some_and(|x| !graph || !Vec2::new(x, 0.0).is_valid()) {
+                        return Err(GeometryError::InvalidCoordinate);
+                    }
                     let most = match self.glue() {
+                        _ if graph && near.is_none() => meet::MOST_MEETINGS as u8 - 1,
                         Some(_) => quotient::MOST_MEETINGS as u8 - 1,
                         // As many as `add_intersection` offers.
                         None if conic_involved && (self.is_spherical() || self.is_elliptic()) => {

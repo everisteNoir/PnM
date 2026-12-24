@@ -622,6 +622,7 @@ impl Solution {
                 first,
                 second,
                 index,
+                ..
             } => {
                 return self
                     .meetings(*first, *second)

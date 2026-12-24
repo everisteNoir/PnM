@@ -30,6 +30,10 @@ All notable changes to PnM are documented here.
   `y = MF*x^2` is kept as an equation. GeoGebra files get the numbers of the moment, and say so.
 - **Points on the curve of any equation.** The Point tool puts a point on it, which stays at the place of the curve nearest to where
   it was dropped, also while an ellipse turns into a parabola and a hyperbola. It has no tangent and no locus yet.
+- **Where graphs meet.** Intersect takes the graph of a function, with another graph or with a line, a ray or a segment, vertical
+  ones too. Of two polynomials all the points are made at once, from left to right. Of other functions, such as `sin(x)`, each
+  click makes the point nearest to it, which stays the nearest one as sliders move the graph. Where the graphs no longer meet
+  the points fade out, and they come back. GeoGebra files keep them, both ways.
 - **Values in a text.** What stands between braces is worked out from the figure and changes as it is dragged: `a² = {BC^2}`,
   `{∠BAC}`, `{area(ABC):2}`, `{x(A)}`, sliders, functions, and formulas of all these. What has no value shows as `?`, and
   Properties says why. Renaming an object renames it in the texts, and SVG, PDF, TikZ and PNG have the numbers of the

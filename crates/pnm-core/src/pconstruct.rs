@@ -311,6 +311,7 @@ impl Solution {
                     first,
                     second,
                     index,
+                    ..
                 } => solved.meet(*first, *second, *index),
                 ObjectKind::PointOn {
                     curve, parameter, ..

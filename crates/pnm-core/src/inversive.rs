@@ -865,6 +865,7 @@ impl Solution {
                 first,
                 second,
                 index,
+                ..
             } => return self.meetings(*first, *second)[usize::from(*index).min(1)],
             ObjectKind::Inversion { point, circle }
             | ObjectKind::Reflect {

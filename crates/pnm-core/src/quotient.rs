@@ -1083,6 +1083,7 @@ impl Construction {
                     first,
                     second,
                     index: which,
+                    ..
                 } => shape(glue, &index, *first, &positions)
                     .zip(shape(glue, &index, *second, &positions))
                     .and_then(|(f, g)| meetings(glue, f, g).get(usize::from(*which)).copied())

@@ -647,7 +647,7 @@
   }
 
   let silent = new Set<number>();
-  /** The curves of equations that name points follow them. Such a curve, and a point on the curve of an equation, fades out where it is not defined and comes back when it is. */
+  /** The curves of equations that name points follow them. Such a curve, a point on the curve of an equation and a meeting of graphs fade out where they are not defined, and come back when they are. */
   function followEquations(was: PointPositions, isNew = (_id: number) => false): void {
     if (snapshot.objects.some((o) => o.kind.type === 'implicit' && o.kind.data.refs)) invalidateImplicit();
     const at = performance.now(), before = silent;
@@ -655,10 +655,12 @@
     setSilentCurves(silent);
     const turned = (id: number, show: boolean) => { fades.set(id, { t0: at, show }); kick(); };
     const lost: GeometryObject[] = [];
+    const graphs = new Set(snapshot.objects.filter((o) => o.kind.type === 'function').map((o) => o.id));
+    const comes = ({ kind }: GeometryObject) => (kind.type === 'point_on' && !!kind.data.near) || (kind.type === 'intersection' && (graphs.has(kind.data.first) || graphs.has(kind.data.second)));
     for (const o of snapshot.objects) {
       if (o.hidden || isNew(o.id)) continue;
       if (silent.has(o.id) !== before.has(o.id)) turned(o.id, !silent.has(o.id));
-      if (o.kind.type !== 'point_on' || !o.kind.data.near || was.has(o.id) === positions.has(o.id)) continue;
+      if (!comes(o) || was.has(o.id) === positions.has(o.id)) continue;
       if (positions.has(o.id)) turned(o.id, true); else lost.push(o);
     }
     if (lost.length) ghosts = [...ghosts, { t0: at, objects: lost, positions: was, straights, circles, texts, shapes: curveShapes() }];
@@ -796,7 +798,7 @@
     midpoint: { picks: ['point', 'point'], first: 'Choose two points to find their midpoint', second: 'choose the second point', noun: 'midpoint' },
     perpendicular: { picks: ['point', 'curve'], first: 'Choose a point, then a line, segment or ray to be perpendicular to', second: 'choose the line, segment or ray', noun: 'perpendicular line' },
     parallel: { picks: ['point', 'curve'], first: 'Choose a point, then a line, segment or ray to be parallel to', second: 'choose the line, segment or ray', noun: 'parallel line' },
-    intersection: { picks: ['curve', 'curve'], first: 'Choose two lines, segments, rays or circles', second: 'choose the second curve', noun: 'intersection' },
+    intersection: { picks: ['curve', 'curve'], first: 'Choose two lines, circles or graphs', second: 'choose the second curve', noun: 'intersection' },
   };
 
   // Tools with more steps or a numeric parameter. `picks` lists what each click chooses, in order.
@@ -3063,6 +3065,14 @@
       const id = engine.add_intersection_near(first, second, near.x, near.y);
       status = `Created intersection #${id} · where they cross again, click near it to add it`;
       return id;
+    }
+    if (snapshot.objects.some((o) => (o.id === first || o.id === second) && o.kind.type === 'function')) {
+      const made = [...engine.add_graph_intersections(first, second, near.x, near.y)], last = made[made.length - 1];
+      const nearest = engine.snapshot().objects.find((o) => o.id === last);
+      status = nearest?.kind.type === 'intersection' && nearest.kind.data.near !== undefined
+        ? `Created intersection #${last} · where they meet again, click near it to add it`
+        : `Created ${made.length === 1 ? 'intersection' : `${made.length} intersections:`} ${made.map((id) => `#${id}`).join(', ')}`;
+      return last;
     }
     const created: number[] = [];
     let lastError = 'These objects do not intersect';

@@ -1116,11 +1116,13 @@ impl Construction {
                     first,
                     second,
                     index,
+                    near: None,
                 } => {
                     let choose = |index| ObjectKind::Intersection {
                         first,
                         second,
                         index,
+                        near: None,
                     };
                     let nearest = [index, 1 - index.min(1)]
                         .into_iter()

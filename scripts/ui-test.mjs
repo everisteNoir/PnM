@@ -2861,6 +2861,38 @@ const TESTS = [
     await make('Dot product', u, v);
     await page.until(`[...written].some((t) => t.endsWith('= 4'))`, 'the dot product');
   })],
+  ['puts points where graphs meet lines and each other', (page) => watched(page, async () => {
+    await lesson(page, [{ id: 1, kind: { type: 'function', data: { expression: 'x^2/2 - k' } } }, spot(2, -3, 0), spot(3, 3, 0), { id: 4, kind: { type: 'line', data: { start: 2, end: 3 } } }, { id: 5, kind: { type: 'function', data: { expression: 'sin(2*x)' } } }], [{ name: 'k', value: 2, min: -3, max: 3 }]);
+    const near = (p, x, y) => !!p && Math.hypot(p[0] - x, p[1] - y) < 1e-9, says = (text) => page.until(`document.body.innerText.includes(${JSON.stringify(text)})`, text);
+    // A parabola and a line: both points at once, the left one first, in one step to undo.
+    await page.key('x');
+    await page.click(...await onScreen(page, 1, -1.5));
+    await page.click(...await onScreen(page, 2.6, 0));
+    await says('Created 2 intersections');
+    expect(near(await at(page, 6), -2, 0) && near(await at(page, 7), 2, 0), `the points are at ${await at(page, 6)} and ${await at(page, 7)}`);
+    await page.key('z', 'ctrl');
+    await page.until('eng.snapshot().objects.length === 5', 'both points to go');
+    await page.key('y', 'ctrl');
+    await page.until('eng.snapshot().objects.length === 7', 'both points to come back');
+    // A wave meets it again and again: the one by the click is made.
+    await page.key('x');
+    await page.click(...await onScreen(page, Math.PI / 4, 1));
+    await page.click(...await onScreen(page, 1.35, 0));
+    await says('where they meet again, click near it');
+    expect(near(await at(page, 8), Math.PI / 2, 0), `the point is at ${await at(page, 8)}`);
+    await still(page);
+    // The parabola leaves the line: its points fade out, and are back where it returns.
+    const fades = `(() => { window.fading = new Set(); let left = 60; const see = () => { if (!eng.point_positions().some((v, i) => i % 3 === 0 && v === 6)) { fading.add(document.querySelector('canvas[aria-label="Geometry construction canvas"]').toDataURL().length); left--; } if (left) requestAnimationFrame(see); else window.faded = true; }; see(); })()`;
+    await page.evaluate(fades);
+    await slide(page, 'k', 0);
+    await page.until('window.faded', 'the points to go');
+    expect(await page.evaluate('fading.size') > 4, 'the points went at once');
+    expect(await at(page, 7) === null && near(await at(page, 8), Math.PI / 2, 0), 'the wrong points went');
+    await slide(page, 'k', .9);
+    await page.until(`eng.point_positions().some((v, i) => i % 3 === 0 && v === 6)`, 'the points to come back');
+    const k = await page.evaluate(`JSON.parse(eng.parameters_json())[0].value`);
+    expect(k > 1 && near(await at(page, 6), -Math.sqrt(2 * k), 0) && near(await at(page, 7), Math.sqrt(2 * k), 0), `the points are at ${await at(page, 6)} and ${await at(page, 7)} for k = ${k}`);
+  })],
   ['writes an equation with the points of the figure, whose curve and point follow them', (page) => watched(page, async () => {
     await lesson(page, FOCUS);
     await pick(page, 'Function graph');

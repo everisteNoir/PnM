@@ -77,7 +77,7 @@ export interface IntersectionObject {
   id: number;
   label?: string;
   hidden?: boolean; style?: ObjectStyle;
-  kind: { type: 'intersection'; data: { first: number; second: number; index: number } };
+  kind: { type: 'intersection'; data: { first: number; second: number; index: number; /** Of a graph that is no polynomial: the x of the place it stays closest to. */ near?: number } };
 }
 
 export interface PerpendicularBisectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'perpendicular_bisector'; data: { a: number; b: number } }; }
@@ -524,6 +524,7 @@ export interface PnmEngine {
   cross_ratios(): Float64Array;
   riemann_preview(ax: number, ay: number, bx: number, by: number, kind: string, pixelsPerUnit: number): Float64Array;
   /** Glued surfaces: the meeting of two curves nearest a place; the rectangle and its copies; places taken into it. */
+  add_graph_intersections(first: number, second: number, x: number, y: number): Uint32Array;
   add_intersection_near(first: number, second: number, x: number, y: number): number;
   glued_domain(): Float64Array;
   glued_wrap(x: number, y: number): Float64Array;
