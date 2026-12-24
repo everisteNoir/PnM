@@ -427,7 +427,7 @@
   // --- dragging free points ---
   // One press drags a point in the plane parallel to Oxy (z kept). Clicking an already selected
   // point arms Oz mode: the next drag moves it up and down along the vertical axis.
-  // Snapping: planes and heights a dragged point is drawn to when it comes close.
+  // Snapping: planes and heights a dragged point is drawn to when it comes close. What is hidden draws nothing to it.
   let planes: { id: number; n: { x: number; y: number; z: number }; c: { x: number; y: number; z: number } }[] = [];
   let refs = new Map<number, Set<number>>();
 
@@ -436,14 +436,14 @@
     const tol = (viewer?.unitsPerPixel ?? 0.05) * 9;
     if (verticalOnly) {
       const heights: [number, string][] = [[0, 'the Oxy plane']];
-      for (const pl of planes) if (Math.abs(pl.n.z) > 0.999 && !refs.get(pl.id)?.has(id)) heights.push([pl.c.z, `plane #${pl.id}`]);
-      for (const [other, set] of kinds) if (other !== id && set === 'point') { const q = pointPosition(other); if (q) heights.push([q.z, `the height of P${other}`]); }
+      for (const pl of planes) if (Math.abs(pl.n.z) > 0.999 && !hiddenIds.has(pl.id) && !refs.get(pl.id)?.has(id)) heights.push([pl.c.z, `plane #${pl.id}`]);
+      for (const [other, set] of kinds) if (other !== id && set === 'point' && !hiddenIds.has(other)) { const q = pointPosition(other); if (q) heights.push([q.z, `the height of P${other}`]); }
       const best = heights.filter(([z]) => Math.abs(z - p.z) < tol).sort((a, b) => Math.abs(a[0] - p.z) - Math.abs(b[0] - p.z))[0];
       return best ? { p: { ...p, z: best[0] }, note: `Snapped to ${best[1]}` } : { p, note: '' };
     }
     let best: { p: { x: number; y: number; z: number }; d: number; id: number } | null = null;
     for (const pl of planes) {
-      if (refs.get(pl.id)?.has(id)) continue;
+      if (hiddenIds.has(pl.id) || refs.get(pl.id)?.has(id)) continue;
       const d = (p.x - pl.c.x) * pl.n.x + (p.y - pl.c.y) * pl.n.y + (p.z - pl.c.z) * pl.n.z;
       if (Math.abs(d) < tol && (!best || Math.abs(d) < best.d)) best = { p: { x: p.x - d * pl.n.x, y: p.y - d * pl.n.y, z: p.z - d * pl.n.z }, d: Math.abs(d), id: pl.id };
     }

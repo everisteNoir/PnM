@@ -2636,9 +2636,11 @@
   const screenAt = (world: Vec2): Place => ({ x: canvas.clientWidth / 2 + view.x + world.x * WORLD_SCALE * view.zoom, y: canvas.clientHeight / 2 + view.y - world.y * WORLD_SCALE * view.zoom, world });
   /** The copy of a kaleidoscope that is held: the matrix that leads from it to the figure, until the pointer lets go. */
   let heldCopy: Float64Array | null = null;
+  /** How far, in pixels, a point held by its name is from the pointer (embedded, where names are not moved). */
+  let nameGrip: Vec2 | null = null;
   /** Where the pointer is; on a copy that is held, the place of the figure it stands for. */
   function pointerPosition(event: PointerEvent): Place | null {
-    const at = pointerPlace(event);
+    const at = pointerPlace(event, nameGrip);
     if (!at || !heldCopy || !engine) return at;
     const [x, y] = engine.symmetry_moved(heldCopy, at.world.x, at.world.y);
     return screenAt({ x, y });
@@ -2660,12 +2662,12 @@
     return null;
   }
 
-  function pointerPlace(event: PointerEvent): Place | null {
+  function pointerPlace(event: PointerEvent, shift: Vec2 | null = null): Place | null {
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
+    const x = event.clientX - rect.left + (shift?.x ?? 0);
+    const y = event.clientY - rect.top + (shift?.y ?? 0);
     return {
       x,
       y,
@@ -2674,6 +2676,12 @@
         y: (rect.height / 2 + view.y - y) / (WORLD_SCALE * view.zoom),
       },
     };
+  }
+
+  /** The point whose name is at a place of the screen. Embedded, a name stands for a point that can be dragged; other names are passed over. */
+  function nameAt(at: Vec2): number | null {
+    const among = embedded ? (object: GeometryObject) => draggable(object) && !layerBit(lockedLayers, object.layer) : undefined;
+    return hitTestName(snapshot, positions, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view, among);
   }
 
   /** Light follows the cursor; objects under it brighten; two-click tools show a rubber band. */
@@ -2685,7 +2693,7 @@
     position = copyAt(position)?.place ?? position;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
-    const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? (tool === 'select' ? hitTestName(snapshot, positions, position.x, position.y, w, h, view) : null) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
+    const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? (tool === 'select' ? nameAt(position) : null) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
     const changed = hit !== hoverId;
     hoverId = hit;
     if (changed) startSweep(hit);
@@ -2699,6 +2707,7 @@
     if (!engine || !ready) return;
     if (event.button === 2) return; // the context menu's
     heldCopy = null;
+    nameGrip = null;
     let position = pointerPosition(event);
     if (!position) return;
     if (event.pointerType === 'touch') {
@@ -2730,7 +2739,7 @@
 
     if (tool === 'select') {
       textGrab = null;
-      const named = pointId === null ? hitTestName(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) : null;
+      const named = pointId === null ? nameAt(position) : null;
       const hit = pointId ?? hitTestText(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestMeasure(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? named ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view);
       const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
       if (hitObject && family === 'euclidean' && marqueeIds.includes(hitObject.id)) {
@@ -2738,7 +2747,7 @@
         canvas.setPointerCapture(event.pointerId);
         return;
       }
-      if (hitObject && hit === named && !layerBit(lockedLayers, hitObject.layer)) {
+      if (hitObject && hit === named && !embedded && !layerBit(lockedLayers, hitObject.layer)) {
         selectedId = hit;
         draggingId = null;
         nameGrab = { id: hitObject.id, x: position.x, y: position.y, from: hitObject.style?.name_offset ?? [0, 0], moved: false };
@@ -2752,6 +2761,8 @@
         selectedId = hit;
         engine.begin_action();
         draggingId = hit;
+        const from = hit === named && !heldCopy ? positions.get(hit!) : undefined, scale = WORLD_SCALE * view.zoom;
+        if (from) nameGrip = { x: (from.x - position.world.x) * scale, y: (position.world.y - from.y) * scale };
         canvas.setPointerCapture(event.pointerId);
         status = `Moving point #${hit}`;
       } else if (hitObject && hitObject.kind.type === 'text' && !layerBit(lockedLayers, hitObject.layer)) {
@@ -3311,6 +3322,7 @@
     const draggedBefore = draggingId;
     draggingId = null;
     heldCopy = null;
+    nameGrip = null;
     panStart = null;
     canvas?.classList.remove('is-panning');
     if (wasDragging && engine && lastDrag && draggedBefore !== null) engine.end_live_solve(draggedBefore, lastDrag.x, lastDrag.y);
@@ -4020,7 +4032,7 @@
     const hit = hitTestPoint(snapshot, positions, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 12, view)
       ?? hitTestText(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
       ?? hitTestMeasure(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
-      ?? hitTestName(snapshot, positions, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
+      ?? nameAt(at)
       ?? hitTestCurve(snapshot, positions, straights, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 8, view);
     finishPointer();
     if (hit === null) { openCanvasMenu(event.clientX, event.clientY); return; }

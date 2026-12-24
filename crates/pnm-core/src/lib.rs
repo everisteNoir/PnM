@@ -2988,7 +2988,8 @@ impl Construction {
     /// Nearest point on any line, segment, ray or circle within `tolerance` of
     /// `position` (world units), or `None`. Objects that are `exclude` or depend
     /// on it are skipped, so a point being dragged cannot snap to its own
-    /// constructions.
+    /// constructions. So is what is hidden, itself or with its layer: nobody
+    /// sees what would hold the point there.
     pub fn snap_to_object(
         &self,
         position: Vec2,
@@ -3007,8 +3008,8 @@ impl Construction {
             ids
         });
         let mut best: Option<(f64, Vec2)> = None;
-        for object in &self.objects {
-            if skipped.contains(&object.id) {
+        for object in &self.shown().objects {
+            if object.hidden || skipped.contains(&object.id) {
                 continue;
             }
             let Some(curve) = curve_of(&index, object.id, &positions, mink) else {
@@ -6219,6 +6220,26 @@ y"
         // A segment is clamped to its end points, not extended.
         let end = c.snap_to_object(Vec2::new(4.05, 0.05), 0.2, None).unwrap();
         approx(end, 4.0, 0.0);
+    }
+
+    #[test]
+    fn snapping_passes_over_what_is_hidden() {
+        let mut c = Construction::new();
+        let p = pts(&mut c, &[(0.0, 0.0), (4.0, 0.0), (0.0, 0.1), (4.0, 0.1)]);
+        let near = c.add_segment(p[0], p[1]).unwrap();
+        let far = c.add_segment(p[2], p[3]).unwrap();
+        let snap = |c: &Construction| c.snap_to_object(Vec2::new(2.0, 0.02), 0.2, None);
+        approx(snap(&c).unwrap(), 2.0, 0.0);
+        // The hidden one lies nearer, but the one that is seen takes the point.
+        c.set_hidden(near, true).unwrap();
+        approx(snap(&c).unwrap(), 2.0, 0.1);
+        // A hidden layer hides what is on it.
+        c.set_layer(far, 3).unwrap();
+        c.set_layer_state(3, true, false).unwrap();
+        assert!(snap(&c).is_none());
+        c.set_layer_state(3, false, false).unwrap();
+        c.set_hidden(near, false).unwrap();
+        approx(snap(&c).unwrap(), 2.0, 0.0);
     }
 
     #[test]

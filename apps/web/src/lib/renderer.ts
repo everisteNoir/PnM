@@ -2046,14 +2046,14 @@ export function namesMoving(now: number): boolean {
 /** Where a name stands from its point, and the size of its letters. */
 const nameSpot = () => (isManim() ? { out: 12, px: 18 } : { out: 10, px: 11 });
 
-/** The point whose name is under the screen point `(x, y)`. */
-export function hitTestName(construction: Construction, positions: PointPositions, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
+/** The point whose name is under the screen point `(x, y)`, of those that `among` allows. */
+export function hitTestName(construction: Construction, positions: PointPositions, x: number, y: number, width: number, height: number, view: CanvasView, among: (object: GeometryObject) => boolean = () => true): number | null {
   const { out, px } = nameSpot();
   textWidths ??= document.createElement('canvas').getContext('2d');
   if (textWidths) textWidths.font = isManim() ? `${px}px KaTeX_Main, "Latin Modern Roman", serif` : uiFont(px);
   for (let i = construction.objects.length - 1; i >= 0; i--) {
     const object = construction.objects[i];
-    if (!isPointObject(object) || object.hidden || object.style?.name_hidden) continue;
+    if (!isPointObject(object) || object.hidden || object.style?.name_hidden || !among(object)) continue;
     const position = positions.get(object.id);
     if (!position) continue;
     const p = screenPoint(position, width, height, view), [right, down] = nameRest(object);

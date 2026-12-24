@@ -43,6 +43,8 @@ const FIGURES = {
   'lesson.json': () => file(LESSON, { parameters: [{ name: 'k', value: 1, min: 0, max: 3 }] }),
   'ground.json': () => file([...TRIANGLE.map((o) => ({ ...o, label: { 1: 'A', 2: 'B', 3: 'C' }[o.id] })), { id: 5, kind: { type: 'measure', data: { quantity: 'distance', targets: [1, 2] } } },
     { id: 6, kind: { type: 'angle', data: { a: 2, vertex: 1, b: 3 } } }, { id: 7, style: { color: '#fff2a8' }, kind: { type: 'text', data: { content: 'pale', position: { x: 1, y: 1 } } } }], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'named.json': () => file([...TRIANGLE.slice(0, 2).map((o, i) => ({ ...o, label: 'AB'[i] })), { id: 3, label: 'M', kind: { type: 'midpoint', data: { a: 1, b: 2 } } }, { ...spot(4, 0, 1), label: 'C' }]),
+  'veiled.json': () => file([spot(1, -2, -1), spot(2, 2, -1), spot(3, -2, -.97), spot(4, 2, -.97), { id: 5, hidden: true, kind: { type: 'segment', data: { start: 1, end: 2 } } }, { id: 6, kind: { type: 'segment', data: { start: 3, end: 4 } } }, spot(7, 0, 1)]),
   'octant.json': () => globe([0, 0], [1, 0], [0, 1]),
   'slid.json': () => globe([0, 0], [1, 0], [0, 1], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
   'south.json': () => globe([0, 0], [2.6, -.4], [-.3, -.7]),
@@ -2325,6 +2327,51 @@ const TESTS = [
     const used = await page.evaluate('stored.join()');
     expect(used === '', `localStorage was used: ${used}`);
     expect(await draftLeft(page) === LAST, 'the draft changed');
+  })],
+  ['drags an embedded point by its name, and leaves the names where they are', (page) => watched(page, async () => {
+    await page.load(link(page, 'named.json', '&embed=1'));
+    await opened(page);
+    const before = await page.evaluate('eng.to_json()');
+    // A name stands up and to the right of its point. That of a midpoint, which nobody can drag, is not there for the pointer.
+    const [x, y] = await framed(page, -2, -1), scale = (await framed(page, -1, -1))[0] - x, middle = await framed(page, 0, -1);
+    await page.drag([middle[0] + 15, middle[1] - 14], [middle[0] + 60, middle[1] - 60]);
+    expect(await page.evaluate('eng.to_json()') === before, 'the name of a midpoint moved something');
+    await page.press('button[aria-label="Reset"]');
+    await opened(page);
+    await page.drag([x + 15, y - 14], [x + 15 + scale, y - 14 - scale / 2]);
+    await page.until(`eng.snapshot().objects[0].kind.data.position.x > -1.5`, 'the point to move with its name');
+    const [a] = await page.evaluate('eng.snapshot().objects'), { x: px, y: py } = a.kind.data.position;
+    expect(Math.abs(px + 1) < .02 && Math.abs(py + .5) < .02, `the point is at ${px}, ${py}: it did not keep its place from the pointer`);
+    expect(!a.style?.name_offset, 'the name was moved');
+    // By finger, in a page that scrolls.
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    try {
+      const frame = 'frames[0]', top = () => page.evaluate('Math.round(scrollY)');
+      const swipe = async (x, y, by) => {
+        await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        for (let i = 1; i <= 12; i++) { await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + (by * i) / 12 }] }); await sleep(16); }
+        await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await page.load(`/around?frame=${encodeURIComponent(link(page, 'named.json', '&embed=1'))}`);
+      await opened(page, frame);
+      const c = await framed(page, 0, 1, frame);
+      await swipe(c[0] + 15, c[1] - 14, 130);
+      await page.until(`${frame}.eng.snapshot().objects[3].kind.data.position.y < .5`, 'the point to follow the finger on its name');
+      expect(await top() === 0, 'the page scrolled while a point was held by its name');
+      const m = await framed(page, 0, -1, frame);
+      await swipe(m[0] + 15, m[1] - 14, -200);
+      await page.until('scrollY > 50', 'the page to follow the finger on the name of a midpoint');
+    } finally {
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    }
+  })],
+  ['catches a dragged point only on lines that are shown', (page) => watched(page, async () => {
+    await page.load(link(page, 'veiled.json', '&embed=1'));
+    await opened(page);
+    // The hidden line runs along y = -1, right under the pointer; the one that is seen, four pixels above it.
+    await page.drag(await framed(page, 0, 1), await framed(page, .5, -1));
+    await page.until(`eng.snapshot().objects[6].kind.data.position.y < -.5`, 'the point to move');
+    expect(await place(page, 7) === '0.500,-0.970', `the point is at ${await place(page, 7)}`);
   })],
   ['resets an embedded figure, and takes no keys there', (page) => watched(page, async () => {
     await withDraft(page);

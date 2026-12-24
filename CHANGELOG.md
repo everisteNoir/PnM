@@ -102,6 +102,10 @@ All notable changes to PnM are documented here.
 - A drawing is framed with its texts when it opens and by **Fit to view**; those beside the points used to be cut off.
 - Moving a slider moves everything that hangs on it, not only the graphs, and undoing a change of curvature or of plane no longer
   puts the sliders back.
+- **In an embedded figure, pressing on the name of a point drags the point.** It used to move the name and leave the point where it
+  was. Names stay in their places there; in the app they are still moved by dragging them.
+- A dragged point no longer sticks to lines and circles that are hidden, by themselves or with their layer. In 3D the same goes for
+  planes and points.
 - On the Möbius strip and the Klein bottle, the header of the panel at the bottom no longer runs out of it on both sides,
   and the rectangle and the words under it stand between the tools and the panel instead of behind them.
 - The names of the geometries at the top of the guide no longer run out of their buttons, nor the tip of its own button out
