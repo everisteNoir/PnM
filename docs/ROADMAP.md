@@ -97,11 +97,11 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Elliptic arcs and sectors, tangents (from a point and at a point) and loci (2026-12-19).
 - [x] Elliptic: points on arcs and sectors, and intersections with them, kept to the part of the circle the arc runs over (2026-12-20).
 - [x] Spherical: points on arcs, sectors and semicircles, and intersections with them (2026-12-23).
-- [x] Euclidean, hyperbolic, spherical and elliptic geometry as one plane, with a curvature slider from −1 to +1 and, at 0, the choice of metric and shape (2026-12-17).
+- [x] Euclidean, hyperbolic, spherical and elliptic geometry as one plane, with a curvature slider from −1 to +1 and, at 0, the choice of another metric (2026-12-17).
 - [x] The nine Cayley–Klein planes, with a 3×3 Geometry table, a Time slider and the absolute: Galilean, co-Euclidean, co-Minkowski, de Sitter and anti-de Sitter join the planes already there (2026-12-18).
-- [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon, disk or polygon (2026-12-19).
+- [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon or polygon (2026-12-19).
 - [x] Riemann: a plane whose curvature changes from place to place, that of light among black holes, with rays, circles, areas and photon rings (2026-12-23).
-- [x] Riemann: a wormhole, a saddle and a ring, in the plane and in 3D, coloured by curvature, the wormhole twisted into a helicoid (2026-12-24).
+- [x] Riemann: a wormhole and a round torus, in the plane and in 3D, coloured by curvature, the wormhole twisted into a helicoid; the flat torus, the Möbius strip and the Klein bottle are chosen in the same row (2026-12-24).
 - [x] Symmetry: a kaleidoscope {p, q} on the sphere, the Euclidean and the hyperbolic plane, in 2D and 3D, whose copies can all be dragged (2026-12-24).
 - [x] Inversive geometry: circles and lines as one kind, Möbius maps, touching circles, chains and packings, a flow between two poles, and the Riemann sphere (2026-12-24).
 - [x] Normed planes and Hilbert geometry: circles at equal steps about the chosen point, a grid of the domain that crowds towards its edge, and smooth changes of unit circle and domain (2026-12-24).

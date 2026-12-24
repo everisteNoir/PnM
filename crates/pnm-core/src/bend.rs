@@ -16,6 +16,7 @@ use crate::constraints::{plane_distance, SolveStatus};
 use crate::geometry::{GeometryConfig, GeometryFamily, GeometryModel};
 use crate::hyperbolic::IDEAL_TOLERANCE;
 use crate::measure::Quantity;
+use crate::quotient::Glue;
 use crate::solid::{SolidId, SolidKind};
 use crate::{
     project_parameter, Constraint, Construction, GeometryError, ObjectId, ObjectKind, Vec2,
@@ -510,6 +511,7 @@ impl Construction {
         };
         // Beyond the sides of a glued surface there is nothing: a point there would come back elsewhere.
         let sides = probe.glue().map(|g| (g.width / 2.0, g.height / 2.0));
+        let carried = self.carried_to(probe.glue());
         out.objects = self
             .objects
             .iter()
@@ -518,7 +520,7 @@ impl Construction {
                     || matches!(&object.kind, ObjectKind::Measure { quantity, .. }
                         if !quantity.supported_in(target))
                     || matches!((sides, &object.kind), (Some((x, y)), ObjectKind::Point { position })
-                        if position.x.abs() > x || position.y.abs() > y)
+                        if position.x.abs() > x || carried(*position).y.abs() > y)
             })
             .map(|object| object.id)
             .collect();
@@ -568,9 +570,14 @@ impl Construction {
             return Ok(Ok(source));
         }
         // Black holes are the metric of their plane, not figures drawn in it: they stay behind, their centres do not.
-        source
-            .objects
-            .retain(|o| !matches!(o.kind, ObjectKind::Hole { .. }));
+        // The glued surfaces are chosen beside the curved ones, and are entered like them.
+        if Glue::of(target).is_some() {
+            source.leave_holes()?;
+        } else {
+            source
+                .objects
+                .retain(|o| !matches!(o.kind, ObjectKind::Hole { .. }));
+        }
         if remove {
             let blockers = source.switch_blockers(target);
             for id in &blockers.objects {
@@ -603,7 +610,15 @@ impl Construction {
             };
             out.set_signature(0.0, k2)?;
         }
-        out.rematch(&source, |p| p);
+        let carried = source.carried_to(out.glue());
+        for object in &mut out.objects {
+            if let ObjectKind::Point { position } | ObjectKind::Text { position, .. } =
+                &mut object.kind
+            {
+                *position = carried(*position);
+            }
+        }
+        out.rematch(&source, carried);
         out.validate()?;
         Ok(Ok(out))
     }

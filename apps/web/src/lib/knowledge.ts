@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'torus' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -75,7 +75,7 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Angles of a triangle', body: 'Build a triangle with its three angles and drag the slider: the angle sum minus $180^\\circ$ is $K / u^2$ times the area, in radians. Below zero triangles are thin, above zero they are fat, and only the flat plane gives exactly a half turn.' },
       { title: 'Sphere or elliptic', body: 'Both have $K > 0$. On the sphere two lines cross twice, at opposite points; in the elliptic plane those two are one point. The switch beside the slider goes between them and keeps what is built.' },
     ],
-    missing: 'Each side keeps what only it has. At $K = 0$ the two lists beside the slider also choose another metric (Minkowski) or glued sides (torus, Möbius strip, Klein bottle). Functions, 3D solids of the flat room and GeoGebra export need $K = 0$; in 3D a curved document shows the ball and surfaces of hyperbolic geometry or the sphere.',
+    missing: 'Each side keeps what only it has. At $K = 0$ the Geometry list beside the slider also chooses another plane. Functions, 3D solids of the flat room and GeoGebra export need $K = 0$; in 3D a curved document shows the ball and surfaces of hyperbolic geometry or the sphere.',
     code: 'crates/pnm-core: bend.rs, over hconstruct.rs, sconstruct.rs and elliptic.rs.',
   },
   {
@@ -140,33 +140,34 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'hilbert',
     name: 'Hilbert and Funk',
     model: 'Inside a convex domain · $d = \\tfrac12 \\ln$ of a cross-ratio along the chord',
-    summary: 'Only the inside of the domain is there, and its edge is infinitely far away. The distance of two points is half the logarithm of the cross-ratio of the two points and the two places where their line leaves the domain. In the disk this is the Klein model of the hyperbolic plane; in a triangle its circles are hexagons; in a polygon, polygons. Funk\'s distance uses one end of the chord only and is not symmetric: Hilbert\'s is the mean of the two ways.',
+    summary: 'Only the inside of the domain is there, and its edge is infinitely far away. The distance of two points is half the logarithm of the cross-ratio of the two points and the two places where their line leaves the domain. In a disk this is the Klein model of the hyperbolic plane, which has a place of its own, so the disk is not offered here; in a triangle its circles are hexagons; in a polygon, polygons. Funk\'s distance uses one end of the chord only and is not symmetric: Hilbert\'s is the mean of the two ways.',
     ideas: [
       { title: 'The edge is infinitely far', body: 'With the grid on, circles at equal steps spread out from the point you select, or from the middle, and the lines of the grid follow one another at equal distances. Both crowd towards the edge without end: zoom in on it, and there are always more.' },
       { title: 'Lines are chords', body: 'A line is the chord of the domain through two points, and a segment or ray must stay inside it. The midpoint lies halfway along the chord by distance, so it slides towards the nearer edge.' },
-      { title: 'The disk', body: 'Choose Disk to see the Klein model: the same distances as the hyperbolic plane, measured with straight lines. The engine\'s tests check one against the other.' },
     ],
     missing: 'No angles, perpendiculars, transformations, arcs, constraints or 3D view. A point outside the domain has no distance and is drawn hollow. GeoGebra export is not offered.',
     code: 'crates/pnm-core: hilbert.rs (domains, distances), nconstruct.rs (constructions).',
   },
   {
     id: 'riemannian',
-    name: 'Riemann: black holes and curved surfaces',
+    name: 'Riemann: black holes, curved and glued surfaces',
     model: 'Curved from place to place · $ds = \\lambda(x)\\,|dx|$',
-    summary: 'Lengths are stretched by a factor that changes from place to place, and equally in every direction, so angles are true. The row at the bottom chooses what the plane is: the space round black holes, or one of three surfaces, a wormhole, a saddle and a ring, which can also be seen and built on in 3D. Among black holes $\\lambda = \\left(1 + \\sum_i m_i / r_i\\right)^2$: every hole of mass $m$ stretches the plane round it, and what is measured is the time light takes. A line is a ray of light, a segment the quickest way between two points. This is space as light sees it, not the whole spacetime. The holes are those of Majumdar and Papapetrou, an exact solution of general relativity in which several black holes with electric charge stand still: their repulsion balances their gravity.',
+    summary: 'Lengths are stretched by a factor that changes from place to place, and equally in every direction, so angles are true. The row at the bottom chooses the space: that round black holes, a wormhole, or a rectangle whose sides are glued to make a torus, a Möbius strip or a Klein bottle. The wormhole, the torus and the strip can also be seen and built on in 3D. Among black holes $\\lambda = \\left(1 + \\sum_i m_i / r_i\\right)^2$: every hole of mass $m$ stretches the plane round it, and what is measured is the time light takes. A line is a ray of light, a segment the quickest way between two points. This is space as light sees it, not the whole spacetime. The holes are those of Majumdar and Papapetrou, an exact solution of general relativity in which several black holes with electric charge stand still: their repulsion balances their gravity.',
     ideas: [
       { title: 'The photon ring', body: 'Round one hole of mass $m$ light can circle for ever at the distance $r = m$ on the picture, the photon ring drawn round each hole. A ray that comes any closer is swallowed; one that passes a little farther out goes round once or more and leaves again. Send a Light fan past a hole to see both.' },
       { title: 'One line for every way round', body: 'Among black holes the curvature is negative everywhere, so for each way of passing them there is exactly one line between two points. A segment takes the quickest of them. Drag a point behind a hole and the segment goes over to the other side.' },
       { title: 'Triangles', body: 'The angles of a triangle add up to less than $\\pi$, by the curvature inside it. A triangle drawn round a hole or a neck has no area: its inside is infinitely large.' },
       { title: 'Circles', body: 'The points that light reaches at the same time. Behind a hole the two parts of the wave run into one another, so the circle has a corner there, and the hole itself is never reached.' },
       { title: 'The wormhole', body: 'Two planes joined by a neck, the catenoid: $\\lambda = 1 + a^2/r^2$. The bright circle $r = a$ is the neck, and what is drawn inside it lies on the other plane. A line can go through, turn back, or circle the neck. In 3D, Twist opens it into a helicoid, a spiral staircase, without changing one length or angle on it.' },
-      { title: 'The saddle', body: 'The surface of Enneper: $\\lambda = 1 + s^2 r^2$. It is curved most in the middle and gets flatter outwards. In space it would pass through itself far out, so the 3D view dissolves before that; the plane drawn in 2D goes on.' },
-      { title: 'The ring', body: 'The torus of space, with a true size at every place, unlike the flat torus. Its outside is curved like a ball ($K > 0$) and its inside like a saddle ($K < 0$), and the two balance exactly: the curvature of the whole ring adds up to $0$. The rectangle is the ring cut open; the middle line is the outer rim.' },
+      { title: 'Glued sides', body: 'The canvas shows the rectangle, which is all there is: what leaves one side comes in on the one it is glued to. Torus: $(x, y)$ is the same point as $(x + 12, y)$ and $(x, y + 8)$. Möbius strip: $(x, y)$ is $(x + 12, -y)$, and the other two sides are its edge. Klein bottle: $(x + 12, -y)$ and $(x, y + 8)$. All three are flat, $\\lambda = 1$ and $K = 0$ everywhere, so near any point they are the ordinary plane. Going from one to another leaves every point in its place in the rectangle.' },
+      { title: 'The torus, flat or round', body: 'The same rectangle, measured in two ways. The flat torus cannot sit in space without stretching, so its picture in 3D keeps which point is where but not lengths. The round one is the torus of space, with a true size at every place: its outside is curved like a ball ($K > 0$) and its inside like a saddle ($K < 0$), and the two balance exactly, so that the curvature adds up to $0$, as on the flat one. The middle line of the rectangle is the outer rim.' },
+      { title: 'The shortest way round', body: 'On a glued surface a segment takes the shortest way, which may leave through one side and enter through another. A straight line comes back again and again, so two lines can meet many times; Intersect makes the meeting nearest your click. A line is followed for about 30 units each way, or once round when it closes.' },
+      { title: 'One-sided', body: 'On the strip and the bottle, going once across returns a figure as its mirror image: there is no consistent clockwise. A polygon has to close up without going round the surface, or its outline bounds no region.' },
       { title: 'Colour', body: 'Blue where the curvature is negative, orange where it is positive. The sum of the angles of a triangle differs from $\\pi$ by exactly the curvature inside it.' },
       { title: 'The mass', body: 'With all masses at $0$ this is the Euclidean plane, distances and angles too. The slider makes the chosen hole heavier, or all of them when none is chosen.' },
     ],
-    missing: 'No parallels, reflections, rotations, arcs, conics or constraints: a plane that is curved differently in every place has no motions that keep distances. Black holes have no 3D view, and there are at most 8, of mass up to 4. GeoGebra export is not offered.',
-    code: 'crates/pnm-core: conformal.rs (rays, shortest ways, areas), gconstruct.rs (constructions), surfaces.rs (the surfaces in space).',
+    missing: 'Among black holes, on the wormhole and on the round torus: no parallels, reflections, rotations, arcs, conics or constraints, since a plane that is curved differently in every place has no motions that keep distances. On the flat glued surfaces: no slope, constraints, loci, conics, arcs or tangent lines. Black holes have no 3D view, and there are at most 8, of mass up to 4; the Klein bottle has none either, since it cannot sit in space without crossing itself. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: conformal.rs (rays, shortest ways, areas), gconstruct.rs (constructions), surfaces.rs (the surfaces in space), quotient.rs (flat rectangles with sides glued).',
   },
   {
     id: 'inversive',
@@ -205,22 +206,6 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No ray, semicircle or translation, no parallels and no dilation. A circle needs a radius under $\\pi/2$ (at $\\pi/2$ it is a line). Constraints, 3D objects and GeoGebra export are not offered.',
     code: 'crates/pnm-core: elliptic.rs, on the sphere mathematics of sconstruct.rs; conics in sconic.rs and scone.rs.',
-  },
-  {
-    id: 'torus',
-    name: 'Glued surfaces',
-    model: 'Torus, Möbius strip, Klein bottle · flat, $K = 0$',
-    summary: 'A rectangle whose sides are glued. It is flat everywhere, so near any point it is the ordinary plane, but going far enough brings you back. The canvas shows the rectangle, which is all there is: what leaves one side is seen coming in on the glued one.',
-    ideas: [
-      { title: 'Three gluings', body: 'Torus: $(x, y)$ is the same point as $(x + 12, y)$ and $(x, y + 8)$. Möbius strip: $(x, y)$ is $(x + 12, -y)$, and the other two sides are its edge. Klein bottle: $(x + 12, -y)$ and $(x, y + 8)$. The Shape list beside the curvature slider turns one into another: every point stays put and the rest is read again.' },
-      { title: 'The shortest way', body: 'A segment between two points takes the shortest way, which may leave through one side and enter through the glued one. A distance is the least over all copies of the other point.' },
-      { title: 'Lines wind', body: 'A straight line comes back to the rectangle again and again, so two lines can meet many times. The Intersect tool makes the meeting nearest your click. A line is followed for about 30 units each way, to a side of the rectangle, or once round when it closes.' },
-      { title: 'One-sided', body: 'On the strip and the bottle, going once across returns a figure as its mirror image: there is no consistent clockwise.' },
-      { title: 'Circles and polygons', body: 'A circle is the image of a plane circle and may overlap itself. A polygon has to close up without going round the surface, or its outline bounds no region and is refused.' },
-      { title: 'In space', body: 'The torus and the strip can be shown in 3D. A flat torus cannot sit in space without stretching, so those pictures keep which point is where but not lengths. The Klein bottle cannot sit in space without crossing itself and is shown flat only.' },
-    ],
-    missing: 'No slope, constraints, loci, conics, arcs or tangent lines, and no GeoGebra export.',
-    code: 'crates/pnm-core: quotient.rs.',
   },
   {
     id: 'projective',

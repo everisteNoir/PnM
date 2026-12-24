@@ -1263,6 +1263,16 @@ impl Construction {
             .or_else(|| self.geometry.surface.and_then(|s| s.glue()))
     }
 
+    /// Where a place of this document is on the glued surface `to`: from one such surface to another it stays where it is
+    /// in the rectangle, which is as wide on all of them but not as high.
+    pub(crate) fn carried_to(&self, to: Option<Glue>) -> impl Fn(Vec2) -> Vec2 {
+        let heights = self
+            .sheet()
+            .zip(to)
+            .map(|(was, now)| (was.height, now.height));
+        move |p| heights.map_or(p, |(was, now)| Vec2::new(p.x, p.y / was * now))
+    }
+
     /// The copy of `b` nearest `a`, for a rubber band or an animation that goes the short way.
     pub fn glued_nearest(&self, a: Vec2, b: Vec2) -> Option<Vec2> {
         self.sheet().map(|glue| glue.lift(b, a))

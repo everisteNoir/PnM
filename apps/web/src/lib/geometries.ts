@@ -36,7 +36,7 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'torus', name: 'Torus', model: 'Flat, opposite sides glued', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<ellipse cx="12" cy="12" rx="9" ry="6" /><path d="M8 11.5c2 2 6 2 8 0M9.3 12.4c1.5-1.4 3.9-1.4 5.4 0" />' },
   { id: 'mobius', name: 'Möbius strip', model: 'Flat, one side only', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M3 9c4-4 8 6 12 6s6-2 6-3-2-3-6-3-8 10-12 6c-1.3-1.3-1.3-4.7 0-6Z" />' },
   { id: 'klein_bottle', name: 'Klein bottle', model: 'Flat, no inside', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<rect x="4" y="6" width="16" height="12" /><path d="M10.5 4.5 13 6l-2.5 1.5M10.5 16.5 13 18l-2.5 1.5M2.5 13 4 10.5 5.5 13M18.5 11 20 13.5 21.5 11" />' },
-  { id: 'riemannian', name: 'Riemann', model: 'Curved from place to place', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
+  { id: 'riemannian', name: 'Riemann', model: 'Black holes, glued surfaces', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
   { id: 'inversive', name: 'Inversive', model: 'Circles, lines and Möbius maps', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="9" /><circle cx="7.7" cy="12" r="4.7" /><circle cx="16.7" cy="12" r="4.3" /><circle cx="12.6" cy="5.600" r="2.6" /><circle cx="12.6" cy="18.400" r="2.6" />' },
   { id: 'projective', name: 'Projective', model: 'Incidence geometry', curvature: { kind: 'none' }, available: true, icon: '<path d="M3 20 12 4l9 16M7.5 12h9M3 20h18" />' },
 ];
@@ -75,7 +75,8 @@ export function gaugeName(gauge: GaugeInfo | undefined): string {
   }
   return gauge.kind === 'hexagon' ? 'Hexagonal norm' : 'Drawn norm';
 }
-/** The domains a Hilbert geometry offers. */
+/** The domains of a Hilbert geometry. In the disk it is the hyperbolic plane (its Klein disk), so that one is offered only to a
+ * drawing that is in it already. */
 export const DOMAINS: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; name: string }[] = [
   { kind: 'triangle', name: 'Triangle' },
   { kind: 'square', name: 'Square' },
@@ -117,12 +118,21 @@ export const CK_CELLS: CkCell[] = [
 ];
 /** The cell a signature is in, by the signs of its two numbers. */
 export const cellOf = (k1: number, k2: number): CkCell => CK_CELLS.find((c) => c.k1 === Math.sign(k1) && c.k2 === Math.sign(k2)) ?? CK_CELLS[1];
-export const SHAPES: { id: PlaneId; name: string }[] = [
-  { id: 'euclidean', name: 'Plane' },
+/** The spaces of the Riemann entry. Some are surfaces of the Riemannian plane, some flat rectangles with sides glued, and the
+ * torus is both: flat, or round as it stands in space. */
+export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'torus' | 'mobius' | 'klein_bottle';
+export const SPACES: { id: SpaceId; name: string }[] = [
+  { id: 'holes', name: 'Black holes' },
+  { id: 'wormhole', name: 'Wormhole' },
+  // Its lines and triangles are much like the hyperbolic ones, so it is offered only to a drawing that is on it already.
+  { id: 'saddle', name: 'Saddle' },
   { id: 'torus', name: 'Torus' },
   { id: 'mobius', name: 'Möbius strip' },
   { id: 'klein_bottle', name: 'Klein bottle' },
 ];
+/** Which of them a document is in, if any. */
+export const spaceOf = (family: string, surface?: SurfaceKind | null): SpaceId | null =>
+  family === 'riemannian' ? (surface === 'ring' ? 'torus' : surface ?? 'holes') : family === 'torus' || family === 'mobius' || family === 'klein_bottle' ? family : null;
 
 /** How a geometry is shown, so that the app asks here instead of naming geometries. */
 export interface Traits {
@@ -196,7 +206,7 @@ export const TRAITS: Record<GeometryId, Traits> = {
   },
   hilbert: {
     curved: () => true, grid: 'light', axes: false, globe: false, space: false, edge: () => null, step: 0.05,
-    welcome: 'Hilbert geometry — only the inside of the domain is there, and its edge is infinitely far: a distance is a cross-ratio along the chord; in the disk this is the Klein model of the hyperbolic plane',
+    welcome: 'Hilbert geometry — only the inside of the domain is there, and its edge is infinitely far: a distance is a cross-ratio along the chord',
     framed: () => 'The whole domain',
     inSpace: '',
   },
@@ -270,10 +280,10 @@ export const CURVED_SURFACES: CurvedSurface[] = [
     framed: '', inSpace: 'The saddle · drag to orbit · it dissolves where it would pass through itself · build on it, or drag a point',
   },
   {
-    id: 'ring', name: 'Ring', of: 'Thickness of the tube', sign: '\\rho', min: .2, max: .8, start: .6, marks: [[.2, 'thin'], [.5, 'half'], [.8, 'fat']],
+    id: 'ring', name: 'Torus', of: 'Thickness of the tube', sign: '\\rho', min: .2, max: .8, start: .55, marks: [[.2, 'thin'], [.5, 'half'], [.8, 'fat']],
     says: (part) => `The tube is ${part.toFixed(2)} as wide as the circle it runs along`,
-    welcome: 'On a ring — curved like a ball outside and like a saddle inside: the rectangle is the whole surface, and what leaves one side comes back on the opposite one',
-    framed: 'The rectangle that is the whole ring', inSpace: 'The ring · here every length is true, unlike on the flat torus · drag to orbit · build on it, or drag a point',
+    welcome: 'The round torus — curved like a ball outside and like a saddle inside: the rectangle is the whole surface, and what leaves one side comes back on the opposite one',
+    framed: 'The rectangle that is the whole torus', inSpace: 'The round torus · here every length is true, unlike on the flat one · drag to orbit · build on it, or drag a point',
   },
 ];
 export const surfaceNamed = (id: SurfaceKind): CurvedSurface => CURVED_SURFACES.find((s) => s.id === id)!;

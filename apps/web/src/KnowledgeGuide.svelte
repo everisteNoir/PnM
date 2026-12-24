@@ -1,5 +1,6 @@
 <script lang="ts">
   import { KNOWLEDGE } from './lib/knowledge';
+  import { spaceOf } from './lib/geometries';
   import MathText from './lib/MathText.svelte';
 
   /** The geometry family of the open document: the guide opens on its page. */
@@ -12,8 +13,8 @@
   // a closed guide held up the frame in which the plane changed for a quarter of a second.
   let set = '';
   $: if (open || set !== family) set = open ? family : '';
-  // The three glued surfaces share one page.
-  $: current = KNOWLEDGE.find((entry) => entry.id === (chosen ?? (family === 'mobius' || family === 'klein_bottle' ? 'torus' : family))) ?? KNOWLEDGE[0];
+  // The glued surfaces are on Riemann's page.
+  $: current = KNOWLEDGE.find((entry) => entry.id === (chosen ?? (spaceOf(family) ? 'riemannian' : family))) ?? KNOWLEDGE[0];
 
   function toggle(): void {
     open = !open;
@@ -35,7 +36,7 @@
       <strong>How these geometries are built</strong>
       <div class="guide-tabs" role="tablist" aria-label="Geometry">
         {#each KNOWLEDGE as entry (entry.id)}
-          <button role="tab" class:on={current.id === entry.id} aria-selected={current.id === entry.id} tabindex={open ? 0 : -1} onclick={() => (chosen = entry.id)}>{entry.name}</button>
+          <button role="tab" class:on={current.id === entry.id} aria-selected={current.id === entry.id} tabindex={open ? 0 : -1} onclick={() => (chosen = entry.id)}>{entry.name.split(':')[0]}</button>
         {/each}
       </div>
     </header>
@@ -71,8 +72,8 @@
   .guide.guide-open { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition-delay: 0s; }
   header { padding: 16px 16px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
   header strong { font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-  .guide-tabs { display: flex; gap: 4px; }
-  .guide-tabs button { flex: 1; height: 28px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); font-size: 11.5px; transition: background .2s, color .2s, border-color .2s; }
+  .guide-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+  .guide-tabs button { flex: 1 0 auto; height: 26px; padding: 0 8px; white-space: nowrap; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); font-size: 11.5px; transition: background .2s, color .2s, border-color .2s; }
   .guide-tabs button:hover { color: #fff; background: rgba(255, 255, 255, .06); }
   .guide-tabs button.on { color: #fff; background: rgba(255, 255, 255, .1); border-color: rgba(var(--accent-rgb), .45); }
   .guide-body { padding: 14px 16px 18px; overflow-y: auto; color: var(--muted); font-size: 12px; line-height: 1.6; }

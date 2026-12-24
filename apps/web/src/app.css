@@ -107,6 +107,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .hud [data-tip]:hover::after { transform: translate(-50%, 0); }
 .hud-right [data-tip]:last-child::after { left: auto; right: 0; transform: translate(0, -4px); }
 .hud-right [data-tip]:last-child:hover::after { transform: none; }
+.guide-button[data-tip]::after { left: auto; right: 0; transform: translate(0, 4px); }
+.guide-button[data-tip]:hover::after, .guide-button[data-tip].tip-show::after { transform: none; }
 
 .menu-wrap { position: relative; }
 .menu {
@@ -676,6 +678,8 @@ button:focus-visible { outline-color: var(--accent); }
 /* Where the panel stands; the Cancel chip of a construction stands above it. */
 :root { --bend-bottom: 20px; }
 @media (max-width: 1080px) { :root { --bend-bottom: 72px; } }
+/* On a phone the header of the panel can be wider than the screen. */
+@media (max-width: 440px) { .bend-head { flex-wrap: wrap; gap: 4px 8px; } }
 @media (max-width: 760px) { :root { --bend-bottom: 122px; } .ck-menu.menu { width: min(360px, calc(100vw - 24px)); grid-template-columns: 1fr; } .ck-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
 @media (max-width: 760px) {
   .curv-toggle { width: 44px; padding: 0; justify-content: center; }

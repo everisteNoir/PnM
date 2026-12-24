@@ -42,7 +42,7 @@ Angles, rotations other than a half turn, reflections in a line, arcs, conics an
 
 ## Hilbert and Funk geometry
 
-Choose **Hilbert** under *More*. Only the inside of the **domain** is the geometry, and its edge is infinitely far away. The domains are a triangle, a square, a hexagon, the disk, or a convex polygon of the document (*Selected polygon*).
+Choose **Hilbert** under *More*. Only the inside of the **domain** is the geometry, and its edge is infinitely far away. The domains are a triangle, a square, a hexagon, or a convex polygon of the document (*Selected polygon*).
 
 For two points `a` and `b` inside, let the line through them leave the domain at `a⁻` beyond `a` and at `b⁺` beyond `b`. Then
 
@@ -53,7 +53,7 @@ Funk      F(a, b) = ln( |a b⁺| / |b b⁺| )
 
 Hilbert's distance is the mean of the two Funk distances `F(a, b)` and `F(b, a)`. The **Hilbert · Funk** switch chooses between them. Funk's distance is not symmetric, so a Funk circle is not centred on its centre.
 
-- In the **disk** the Hilbert distance is that of the **Klein model** of the hyperbolic plane with curvature −1. The engine's tests check it against the hyperbolic plane.
+- In a **disk** the Hilbert distance is that of the **Klein model** of the hyperbolic plane with curvature −1, and the engine's tests check it against the hyperbolic plane. That plane is chosen in the table, so the disk is not among the domains offered. A drawing made in it still opens in it.
 - In a **triangle** the geometry is a normed plane in disguise: its circles are hexagons.
 - In a **polygon** its circles are polygons, with corners on the lines through the centre and the corners of the domain. It is flat in places.
 
@@ -73,7 +73,7 @@ In a `.pnm.json` document the geometry is stored as follows:
 
 ```json
 "geometry": { "family": "normed", "model": "normed_plane", "gauge": { "kind": "lp", "q": 0.5 } }
-"geometry": { "family": "hilbert", "model": "hilbert_domain", "domain": { "kind": "disk", "funk": true } }
+"geometry": { "family": "hilbert", "model": "hilbert_domain", "domain": { "kind": "hexagon", "funk": true } }
 ```
 
 `q = 1/p` runs from 1 (taxicab) to 0 (Chebyshev, left out of the file). A drawn norm or domain lists its `corners`.

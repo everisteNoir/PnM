@@ -316,7 +316,7 @@ Geometry **family**, **curvature** and **representation model** are separate con
   | Boost (κ₂ = −1) | de Sitter | Minkowski | anti-de Sitter |
 
   The first row and the Minkowski cell are the existing geometries. The other five are one family, `cayley_klein`, stored with a `signature {k1, k2}` in `[−1, 1]²`. Both numbers have sliders; a change of signature keeps the lengths drawn as they measured (a Cayley–Klein residual in `constraints`, reusing the curvature slider's `LengthPlan`) and is one undo step. The UI picks a cell from a 3×3 table in the curvature panel, which folds into a pill.
-- The flat torus, Möbius strip and Klein bottle (`quotient.rs`), one menu entry, drawn as their rectangle; the torus and the strip also in 3D.
+- The flat torus, Möbius strip and Klein bottle (`quotient.rs`), in the Riemann entry, drawn as their rectangle; the torus and the strip also in 3D.
 - Projective, with no curvature (`projective.rs`, `pconstruct.rs`): every point and line is a homogeneous triple and incidence is what counts. Points (also at infinity), join, meet, point at infinity of a line, harmonic conjugate, cross-ratio, projective map from four pairs of points, conic through five points, pole and polar, line–conic intersection, complete quadrangle. The plane is shown as the affine chart (points at infinity on the rim of the view) or as the disk, which is the closed upper half sphere seen from above with opposite rim points identified; the 3D view shows that half sphere. SVG, PDF, TikZ and PNG export draw the chart or the disk; `.ggb` export is refused.
 - A **Geometry guide** panel (book button, non-Euclidean documents only) explains what each model is built from.
 - Open work for each geometry is listed in the backlog of `docs/ROADMAP.md`.
