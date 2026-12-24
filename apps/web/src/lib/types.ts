@@ -176,7 +176,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring'; size: number } };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring'; size: number }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean } };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -416,6 +416,34 @@ export interface PnmEngine {
   enter_surface(kind: 'holes' | 'wormhole' | 'saddle' | 'ring', size: number, remove: boolean): BendReport;
   /** Gives the surface another size; one drag is one undo step. */
   set_surface_size(size: number): void;
+  /** Repeats the figure in the kaleidoscope of two numbers, with its mirrors or only its turns, and its tiles drawn or not (`plain`); `p = 0` ends it. */
+  set_symmetry(p: number, q: number, turns: boolean, plain: boolean): void;
+  /** The curvature such a kaleidoscope needs: 1, 0 or -1. */
+  symmetry_curvature(p: number, q: number): number;
+  /** The copies on the surface shown in 3D, for the graphics card (see `readCopies` in `lib/spaceCopies.ts`). */
+  space_copies(): Float32Array;
+  /** The largest copies seen in a view as curves in the drawing, for a page without WebGL: packed, the mirrors with the ID 0. */
+  symmetry_lines(view: number[], scale: number, most: number, front: number): Float64Array;
+  /** Whether an exported picture leaves out copies that belong in it. */
+  export_leaves_copies_out(): boolean;
+  /** How far from the figure the 3D view shows copies. */
+  set_symmetry_front(front: number): void;
+  /** The three mirrors of the first tile and a point inside it; empty without a kaleidoscope. */
+  symmetry_tile(): Float64Array;
+  /** The magnification of the drawing, and the shares of the Klein disk, the half plane and the gnomonic view in it. */
+  view_weights(): Float64Array;
+  /** The copies seen in a view: the size below which there are none, then 12 numbers each, the largest first (see `lib/copies.ts`). */
+  symmetry_copies(view: Float64Array | number[], scale: number, least: number, most: number): Float32Array;
+  /** The curves of the figure in the document's coordinates: `[id, count, x0, y0, ...]`, one after another. */
+  symmetry_runs(step: number): Float64Array;
+  /** The insides of its polygons and sectors as triangles, packed the same way. */
+  symmetry_fills(step: number, cells: number): Float64Array;
+  /** The point of the figure of which a copy is seen near a place, no farther than `reach` in the plane: its ID and the matrix that leads there, or nothing. */
+  symmetry_point(x: number, y: number, reach: number): Float64Array;
+  /** The places of the figure of which a copy lies at `(x, y)`: `[x, y, scale, 9 numbers of the matrix]` each. */
+  symmetry_sources(x: number, y: number): Float64Array;
+  /** Where such a matrix takes `(x, y)`. */
+  symmetry_moved(deck: Float64Array | number[], x: number, y: number): Float64Array;
   /** Twists the wormhole of the 3D view, from the catenoid (0) to the helicoid (1); it belongs to the view. */
   set_twist(twist: number): void;
   /** The curvature over the view `[x0, y0, x1, y1]` from -1 to 1, `rows` of `columns` from the lower left. */

@@ -187,6 +187,17 @@ impl ViewMap {
         self.chart
     }
 
+    /// The magnification, and the shares of the Klein disk, the half plane and the gnomonic view in the picture, for a
+    /// drawing that maps positions by itself.
+    pub fn weights(self) -> [f64; 4] {
+        [
+            self.factor(),
+            self.weight(GeometryModel::KleinDisk),
+            self.weight(GeometryModel::UpperHalfPlane),
+            self.weight(GeometryModel::Gnomonic),
+        ]
+    }
+
     /// Whether this map leaves every position where it is.
     pub fn is_plain(self) -> bool {
         !moves(self.to) && (!moves(self.from) || self.t >= 1.0) && self.factor() == 1.0
@@ -669,7 +680,8 @@ impl Construction {
         self.document_outlines(false, pixels_per_unit, tolerance_px)
     }
 
-    fn document_outlines(
+    /// The curves of a hyperbolic or spherical document in its own coordinates.
+    pub(crate) fn document_outlines(
         &self,
         spherical: bool,
         pixels_per_unit: f64,

@@ -3,6 +3,7 @@
   import { glide } from './lib/motion';
   import { onDestroy, onMount, tick } from 'svelte';
   import { isManim, onTheme } from './lib/theme';
+  import { readCopies } from './lib/spaceCopies';
   import { Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
 
@@ -175,6 +176,7 @@
     const twisted = engine.surface_state()[2];
     if (twisted !== undefined) viewer.set({ minExtent: roomFor(surface) + 1.6 * twisted });
     const data = JSON.parse(engine.space_json()) as SpaceData;
+    data.copies = readCopies(engine.space_copies());
     const lines = engine.space_lines();
     if (lines.length) {
       let i = 0;

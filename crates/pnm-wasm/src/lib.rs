@@ -2,6 +2,7 @@ use pnm_core::geometry::{
     Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, SurfaceConfig,
     SurfaceKind,
 };
+use pnm_core::symmetry::{Deck, SymmetryConfig};
 use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Vec2};
 use wasm_bindgen::prelude::*;
 
@@ -27,6 +28,8 @@ pub struct PnmEngine {
     unit: f64,
     /// How far the wormhole of the 3D view is twisted, from the catenoid (0) to the helicoid (1).
     twist: f64,
+    /// How far from the figure the 3D view shows the copies of a kaleidoscope.
+    front: f64,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
@@ -50,6 +53,7 @@ impl PnmEngine {
             lines: Vec::new(),
             unit: 1.0,
             twist: 0.0,
+            front: f64::MAX,
             export_time: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
@@ -549,6 +553,130 @@ impl PnmEngine {
         self.history
             .set_surface_size(&mut self.construction, size)
             .map_err(js_error)
+    }
+
+    /// Repeats the figure in the kaleidoscope of the numbers `p` and `q`, with its mirrors or only its turns, and its tiles
+    /// drawn or not (`plain`); `p = 0` ends it. The plane must have the curvature the numbers ask for
+    /// ([`Self::symmetry_curvature`]).
+    pub fn set_symmetry(&mut self, p: u8, q: u8, turns: bool, plain: bool) -> Result<(), JsValue> {
+        self.end_turn();
+        let symmetry = (p > 0).then_some(SymmetryConfig { p, q, turns, plain });
+        self.history
+            .set_symmetry(&mut self.construction, symmetry)
+            .map_err(js_error)
+    }
+
+    /// How far from the figure the 3D view shows copies: they spread out from it.
+    pub fn set_symmetry_front(&mut self, front: f64) {
+        self.front = front;
+    }
+
+    /// The curvature a kaleidoscope of two numbers needs: 1, 0 or -1.
+    pub fn symmetry_curvature(&self, p: u8, q: u8) -> i8 {
+        let (turns, plain) = (false, false);
+        SymmetryConfig { p, q, turns, plain }.curvature()
+    }
+
+    /// The mirrors round the first tile, for a picture of all of them: three times `(a, b, c)`, positive inside on the
+    /// point `(2x, 2y, 1 - k(x² + y²))` of the document, and then the middle of the tile, written so with its size 1.
+    pub fn symmetry_tile(&self) -> Vec<f64> {
+        self.construction
+            .kaleidoscope()
+            .map_or_else(Vec::new, |g| g.tile().concat())
+    }
+
+    /// How a place of the document is drawn just now: magnified by the first number, and by how much the picture is that of
+    /// the Klein disk, the half plane and the gnomonic view.
+    pub fn view_weights(&self) -> Vec<f64> {
+        self.view().weights().to_vec()
+    }
+
+    /// The copies seen in the view `[x0, y0, x1, y1]`, drawn with `scale` pixels for a unit, that are at least `least`
+    /// pixels for a unit of the plane: first the size below which there are none, and then for each the 9 numbers of its
+    /// matrix, that size, its distance from the figure and whether it is a mirror image. The largest come first, no
+    /// more than `most`.
+    pub fn symmetry_copies(&self, view: &[f64], scale: f64, least: f64, most: usize) -> Vec<f32> {
+        let [x0, y0, x1, y1] = *view else {
+            return Vec::new();
+        };
+        let (low, high) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        let (least, copies) =
+            self.construction
+                .symmetry_copies(self.view(), low, high, scale, least, most);
+        let numbers = copies.iter().flat_map(|c| {
+            let more = [c.size, c.away, f64::from(u8::from(c.mirrored))];
+            c.deck.0.concat().into_iter().chain(more)
+        });
+        std::iter::once(least)
+            .chain(numbers)
+            .map(|v| v as f32)
+            .collect()
+    }
+
+    /// The largest `most` copies seen in the view `[x0, y0, x1, y1]` as far from the figure as `front`, as curves in the
+    /// drawing, for a page without WebGL: packed like [`Self::symmetry_runs`], the mirrors with the ID 0.
+    pub fn symmetry_lines(&self, view: &[f64], scale: f64, most: usize, front: f64) -> Vec<f64> {
+        let [x0, y0, x1, y1] = *view else {
+            return Vec::new();
+        };
+        let frame = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        packed(
+            self.construction
+                .symmetry_lines(self.view(), frame, scale, most, front),
+        )
+    }
+
+    /// Whether an exported picture leaves out copies that belong in it.
+    pub fn export_leaves_copies_out(&self) -> bool {
+        self.construction.export_leaves_copies_out()
+    }
+
+    /// The curves of the figure as they are kept in the document, in pieces no longer than `step` in the plane, for
+    /// the copies: packed like [`Self::hyperbolic_curves`].
+    pub fn symmetry_runs(&self, step: f64) -> Vec<f64> {
+        packed(self.construction.symmetry_runs(step))
+    }
+
+    /// The insides of polygons and sectors as triangles, for the copies: `[id, count, x0, y0, ...]`, one after another.
+    pub fn symmetry_fills(&self, step: f64, cells: usize) -> Vec<f64> {
+        packed(self.construction.symmetry_fills(step, cells))
+    }
+
+    /// The point of the figure of which a copy lies at the view's `(x, y)` or no farther than `reach` from it in the plane:
+    /// its ID and the matrix that leads there, or nothing.
+    pub fn symmetry_point(&self, x: f64, y: f64, reach: f64) -> Vec<f64> {
+        self.construction
+            .symmetry_point(self.pointed(x, y), reach)
+            .map_or_else(Vec::new, |(id, deck)| {
+                std::iter::once(id.0 as f64)
+                    .chain(deck.0.concat())
+                    .collect()
+            })
+    }
+
+    /// Every place of the figure of which a copy lies at the view's `(x, y)`: for each its place in the view, how much
+    /// larger the plane is drawn there, and the 9 numbers of the matrix that leads there.
+    pub fn symmetry_sources(&self, x: f64, y: f64) -> Vec<f64> {
+        let view = self.view();
+        self.construction
+            .symmetry_sources(self.pointed(x, y))
+            .into_iter()
+            .flat_map(|(p, ratio, deck)| {
+                let p = view.point(p);
+                [p.x, p.y, ratio].into_iter().chain(deck.0.concat())
+            })
+            .collect()
+    }
+
+    /// Where the matrix of a copy takes the view's `(x, y)`.
+    pub fn symmetry_moved(&self, deck: &[f64], x: f64, y: f64) -> Vec<f64> {
+        let (Some(group), &[a, b, c, d, e, f, g, h, i]) = (self.construction.kaleidoscope(), deck)
+        else {
+            return Vec::new();
+        };
+        let p = group.moved(Deck([[a, b, c], [d, e, f], [g, h, i]]), self.pointed(x, y));
+        let p = self.view().point(p);
+        vec![p.x, p.y]
     }
 
     /// Twists the wormhole of the 3D view open, from the catenoid (0) to the helicoid (1). Every length on it stays, so
@@ -1312,6 +1440,28 @@ impl PnmEngine {
             space.items.extend(self.construction.projective_items());
         }
         serde_json::to_string(&space).map_err(js_error)
+    }
+
+    /// The copies of a kaleidoscope on the surface shown, for the graphics card: how many groups there are, for each its ID
+    /// (0 for the mirrors), its size beside the figure, its strength, 1 for points or 0 for curves and the number of its
+    /// places, and then the places of them all: `x, y, z`, and 1 where a curve runs on to it from the place before.
+    pub fn space_copies(&self) -> Vec<f32> {
+        let disk = pnm_core::Surface::Disk;
+        let lift = self.lift();
+        let lift = lift.unwrap_or_else(|| pnm_core::Lift::between(disk, disk, 1.0));
+        let groups = self.construction.space_copies(lift, self.front);
+        let places: usize = groups.iter().map(|g| g.places.len()).sum();
+        let mut out = Vec::with_capacity(1 + 5 * groups.len() + 4 * places);
+        out.push(groups.len() as f32);
+        for g in &groups {
+            let points = f32::from(u8::from(g.points));
+            out.extend([g.id as f32, g.size as f32, g.strength as f32, points]);
+            out.push(g.places.len() as f32);
+        }
+        for (p, on) in groups.iter().flat_map(|g| &g.places) {
+            out.extend([p.x as f32, p.y as f32, p.z as f32, f32::from(u8::from(*on))]);
+        }
+        out
     }
 
     /// The polylines left out of the last [`Self::space_json`], one after another: for each run the number of its

@@ -1,5 +1,6 @@
 import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
 import { curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
+import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
 import { glow } from './quality';
@@ -77,6 +78,8 @@ export function setNeck(radius: number): void { neck = radius; }
 export interface Tint { values: ArrayLike<number>; columns: number; rows: number; strength: number }
 let tint: Tint | null = null;
 export function setTint(next: Tint | null): void { tint = next; }
+let kaleidoscope: Kaleidoscope | null = null;
+export function setKaleidoscope(now: Kaleidoscope | null): void { kaleidoscope = now; }
 let holeShapes: readonly HoleShape[] = [];
 export function setHoles(holes: readonly HoleShape[]): void { holeShapes = holes; }
 /** Decodes the engine's `[id, count, ...]` lists. */
@@ -447,7 +450,7 @@ export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Ve
 export interface Pulse { x: number; y: number; t0: number; }
 /** `reveals` maps an object id to the time its draw-in animation began. */
 /** An object that was just deleted, kept for a moment so it can fade out instead of vanishing. */
-export interface Ghost { t0: number; objects: GeometryObject[]; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
+export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
 export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; }
@@ -934,6 +937,7 @@ export function drawConstruction(
   const layer = curveLayer();
   layer?.begin(width, height, dpr);
   const pen: Pen = layer ?? canvasPen(context);
+  if (kaleidoscope && !(layer && drawCopies(layer, kaleidoscope, construction, extras, lit, cx, cy, scale))) drawCopiesPlainly(context, kaleidoscope, construction, extras, lit, cx, cy, scale);
   for (const [color, group] of shared) {
     pen.beginPath();
     for (const object of group) traceCurve(pen, maps, object, width, height, view, 1, null);
@@ -1144,6 +1148,76 @@ function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, heigh
 
 /** Draws one curve or polygon with its own style, opacity and (for new objects) draw-in progress. */
 /** The fill of a polygon or sector, drawn before any stroke. It blooms in once the outline has been drawn. */
+/** How strongly the copies of a kaleidoscope are drawn against the figure itself. */
+const COPY_ALPHA = .8;
+/** What of the figure is repeated, and how strongly: its objects, and those that were just deleted and fade away. */
+function repeated(construction: Construction, extras: Extras, lit: (id: number) => boolean): { object: GeometryObject; on: boolean; alpha: number; ghost?: Ghost }[] {
+  const there = construction.objects.map((object) => ({ object, on: lit(object.id), alpha: visibility(object, extras, lit(object.id)) }));
+  const gone = (extras.ghosts ?? []).flatMap((ghost) => (ghost.figure ? ghost.objects.map((object) => ({ object, on: false, alpha: 1 - smoothStep(Math.min(1, (extras.now - ghost.t0) / GHOST_MS)), ghost })) : []));
+  return [...gone, ...there];
+}
+/** The copies a kaleidoscope makes of the figure, under the figure itself. Names and measurements stay with the figure.
+ *  False where the graphics card cannot draw them. */
+function drawCopies(layer: CurveLayer, now: Kaleidoscope, construction: Construction, extras: Extras, lit: (id: number) => boolean, cx: number, cy: number, scale: number): boolean {
+  const ghosts = (extras.ghosts ?? []).flatMap((ghost) => (ghost.figure ? [ghost.figure] : []));
+  if (ghosts.length) {
+    const all = (maps: ReadonlyMap<number, Float64Array>[]) => new Map(maps.flatMap((map) => [...map]));
+    now = { ...now, runs: all([...ghosts.map((g) => g.runs), now.runs]), fills: [all([...ghosts.map((g) => g.fills[0]), now.fills[0]]), all([...ghosts.map((g) => g.fills[1]), now.fills[1]])] };
+  }
+  if (!layer.beginCopies(now, cx, cy, scale)) return false;
+  layer.tileCopies(inkRgb(), accent(), isManim() ? { tint: .1, line: .42, first: .1 } : { tint: .05, line: .2, first: .07 });
+  const strokes = new Map<string, { of: { id: number; part: number }[]; style: CurveStroke; alpha: number }>();
+  const dots = new Map<string, { id: number; radius: number; alpha: number }[]>();
+  for (const { object, on, alpha } of repeated(construction, extras, lit)) {
+    const id = object.id;
+    if (alpha <= .003 || !now.runs.has(id)) continue;
+    const part = revealProgress(extras, id), style = toned(object, on);
+    if (isPointObject(object)) {
+      const ink = inkOf(style, on), of = dots.get(ink) ?? [];
+      of.push({ id, radius: (object.style?.point_size ?? pointSize(object)) * part, alpha: alpha * COPY_ALPHA });
+      dots.set(ink, of);
+      continue;
+    }
+    if (now.fills[0].has(id)) layer.fillCopies(id, inkOf(style, on), fillAlpha(on) * Math.min(1, alpha) * Math.max(0, (part - .55) / .45));
+    const key = JSON.stringify([style, on, alpha]), group = strokes.get(key);
+    if (group) group.of.push({ id, part });
+    else strokes.set(key, { of: [{ id, part }], style: strokeOf(on, style), alpha: Math.min(1, alpha) * COPY_ALPHA });
+  }
+  for (const { of, style, alpha } of strokes.values()) layer.strokeCopies(of, style, alpha);
+  for (const [ink, of] of dots) layer.dotCopies(of, ink, .28 * glow());
+  return true;
+}
+/** The same with Canvas 2D: fewer copies, and only the lines of the tiles. */
+function drawCopiesPlainly(context: CanvasRenderingContext2D, now: Kaleidoscope, construction: Construction, extras: Extras, lit: (id: number) => boolean, cx: number, cy: number, scale: number): void {
+  const curves = now.plainly(150), at = (run: Float64Array, i: number): [number, number] => [cx + run[i] * scale, cy - run[i + 1] * scale];
+  const trace = (run: Float64Array) => {
+    context.beginPath();
+    for (let i = 0, start = true; i < run.length; i += 2) {
+      if (Number.isNaN(run[i])) { start = true; continue; }
+      if (start) context.moveTo(...at(run, i)); else context.lineTo(...at(run, i));
+      start = false;
+    }
+  };
+  const pen = canvasPen(context), mirrors = curves.get(0);
+  if (mirrors) { trace(mirrors); pen.stroke(plainStroke(inkRgb(), 1, .25 * now.tiles)); }
+  for (const { object, on, alpha } of repeated(construction, extras, lit)) {
+    const run = curves.get(object.id), style = toned(object, on);
+    if (!run || alpha <= .003) continue;
+    if (!isPointObject(object)) { trace(run); pen.stroke(strokeOf(on, style), Math.min(1, alpha) * COPY_ALPHA); continue; }
+    const radius = .6 * (object.style?.point_size ?? pointSize(object));
+    context.beginPath();
+    for (let i = 0; i < run.length; i += 4) { const [x, y] = at(run, i); context.moveTo(x + radius, y); context.arc(x, y, radius, 0, Math.PI * 2); }
+    context.fillStyle = `rgba(${inkOf(style, on)},${Math.min(1, alpha) * COPY_ALPHA})`;
+    context.fill();
+  }
+}
+
+// Manim fills its shapes far more strongly than the faint glass of Space.
+// The Manim stage fills its shapes almost solid, in a darker shade of their colour.
+const fillAlpha = (emphasised: boolean) => (isManim() ? (emphasised ? .62 : .52) : (emphasised ? .1 : .07));
+/** The radius of a point without one of its own. Manim's Dot is a plain filled disc, larger than a star. */
+const pointSize = (object: GeometryObject) => (isManim() ? (object.kind.type !== 'point' ? 5 : 5.5) : object.kind.type !== 'point' ? 2.8 : 3.6);
+
 function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
   const bloom = progress >= 1 ? 1 : Math.max(0, (progress - .55) / .45);
   if (alpha <= .003 || bloom <= 0 || (object.kind.type !== 'polygon' && object.kind.type !== 'sector')) return;
@@ -1151,10 +1225,7 @@ function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: Ge
   context.globalAlpha = Math.min(1, alpha);
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, 1, null, true);
-  // Manim fills its shapes far more strongly than the faint glass of Space.
-  // The Manim stage fills its shapes almost solid, in a darker shade of their colour.
-  const fill = isManim() ? (emphasised ? .62 : .52) : (emphasised ? .1 : .07);
-  context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${fill * bloom})`;
+  context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${fillAlpha(emphasised) * bloom})`;
   context.fill();
   context.restore();
 }
@@ -1731,9 +1802,8 @@ function dotAt(position: Vec2, object: GeometryObject, width: number, height: nu
   const manim = isManim();
   const base = inkOf(toned(object, emphasised), emphasised);
   const rgb = manim && pulse > 0 ? rgbOf({ color: mixed(base, accent(), pulse) }) : base;
-  // Manim's Dot: a plain filled disc, larger than a star.
   // Indicated, Manim swells it by a fifth in yellow; Space lets it flare.
-  const size = (object.style?.point_size ?? (manim ? (derived ? 5 : 5.5) : derived ? 2.8 : 3.6)) * (1 + (manim ? .2 : .7) * pulse) * grow;
+  const size = (object.style?.point_size ?? pointSize(object)) * (1 + (manim ? .2 : .7) * pulse) * grow;
   if (size <= .05) return null;
   // A point on the boundary circle of the Poincaré disk, or a projective point at infinity, is not in the plane: drawn hollow.
   const ideal = isAtInfinity(position) || idealPoints.has(object.id);

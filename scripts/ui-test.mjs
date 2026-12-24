@@ -185,6 +185,21 @@ const bent = async (page) => {
   await page.until(`!document.querySelector('.bend-panel.moving')`, 'the plane to finish bending');
   await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
 };
+/** Waits until nothing on the canvas moves any more. */
+const still = (page) => page.until(`(async () => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 700)); return before === c.toDataURL(); })()`, 'the drawing to come to rest', 20000);
+/** Where a place of the flat plane is on the screen. */
+const onScreen = (page, x, y) => page.evaluate(`(() => {
+  const box = document.querySelector('canvas[aria-label="Geometry construction canvas"]').getBoundingClientRect(), scale = 52 * parseInt(document.body.innerText.match(/(\\d+)%/)[1]) / 100;
+  return [box.x + box.width / 2 + ${x} * scale, box.y + box.height / 2 - ${y} * scale];
+})()`);
+/** Opens a document as the draft from last time. */
+const openDraft = async (page, geometry, objects, next = objects.length + 1) => {
+  await page.load('/empty');
+  await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(JSON.stringify({ schema_version: 2, next_id: next, metadata: {}, objects, geometry }))})`);
+  await page.load('/');
+  await page.press('button.origin');
+  await page.until(`!document.querySelector('.landing')`, 'the canvas');
+};
 const expect = (condition, message) => { if (!condition) throw new Error(message); };
 
 /** A document of about `count` objects (half points, the rest segments and circles) in the given geometry. */
@@ -1479,6 +1494,93 @@ const TESTS = [
     // Colours are a matter of the picture and are remembered.
     await page.press('button[aria-label="Colour by curvature"]');
     await page.until(`localStorage.getItem('pnm-curvature-colour') === 'false' && document.querySelector('button[aria-label="Colour by curvature"]').getAttribute('aria-checked') === 'false'`, 'the colours to be put out');
+  }],
+  ['repeats the figure in a kaleidoscope, where a copy can be dragged and the plane bends to the numbers', async (page) => {
+    await start(page);
+    await page.key('s');
+    await page.click(...await onScreen(page, .5, .2));
+    await page.click(...await onScreen(page, 1.6, .5));
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'the segment');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.symmetry-switch');
+    const geometry = (test, what) => page.until(`(() => { const g = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? {}, s = g.symmetry; return ${test}; })()`, what);
+    await geometry('s?.p === 4 && s.q === 4', 'the kaleidoscope of squares');
+    await page.key('v');
+    await still(page);
+    const end = async () => (await page.objects())[1].kind.data.position;
+    const { x, y } = await end();
+    // Its image in the upright mirror: pulled to the left, the point itself goes to the right.
+    await page.drag(await onScreen(page, -x, y), await onScreen(page, -x - .5, y + .3));
+    await page.until(`Math.abs(JSON.parse(localStorage.getItem('pnm-autosave')).objects[1].kind.data.position.x - ${x + .5}) < .06`, 'the point to follow its copy');
+    expect(Math.abs((await end()).y - y - .3) < .06, 'the point went another way than its copy');
+    const sides = (p) => page.evaluate(`{ const e = document.querySelector('.order-row input'); e.value = ${p}; e.dispatchEvent(new Event('input', { bubbles: true })); }`);
+    await sides(6);
+    await geometry(`g.family === 'hyperbolic' && s?.p === 6 && s.q === 4`, 'the hyperbolic plane for six sides');
+    await bent(page);
+    await sides(3);
+    await geometry(`g.family === 'spherical' && s?.p === 3 && s.q === 4`, 'the sphere for three sides');
+    await bent(page);
+    await page.press('.symmetry-switch');
+    await geometry(`g.family === 'spherical' && !s`, 'the figure alone, on the same sphere');
+    await page.key('z', 'ctrl');
+    await geometry(`g.family === 'spherical' && s?.p === 3`, 'the copies again');
+    await page.key('z', 'ctrl');
+    await geometry(`g.family === 'hyperbolic' && s?.p === 6`, 'six sides again, in one step');
+    expect(kinds(await page.objects()) === 'point,point,segment', 'the figure was changed');
+  }],
+  ['draws the copies with WebGL and with Canvas 2D', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    // The last point keeps the origin in the middle of the view, which goes to the middle of the figure.
+    const figure = [point(1, .6, .2), point(2, 1.7, .9), { id: 3, kind: { type: 'segment', data: { start: 1, end: 2 } }, style: { width: 5 } }, point(4, -1.7, -.9)];
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const real = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, options) {
+        if (kind !== 'webgl2') return real.call(this, kind, options);
+        return localStorage.getItem('refuse') ? null : (window.layer = real.call(this, kind, { ...options, failIfMajorPerformanceCaveat: false }));
+      };
+    }` });
+    try {
+      for (const refuse of [true, false]) for (const symmetry of [undefined, { p: 4, q: 4, plain: true }]) {
+        await openDraft(page, { family: 'euclidean', model: 'cartesian', ...(symmetry ? { symmetry } : {}) }, figure);
+        await page.evaluate(`localStorage.${refuse ? "setItem('refuse', '1')" : "removeItem('refuse')"}`);
+        await page.load('/');
+        await page.press('button.origin');
+        await page.until(`!document.querySelector('.landing')`, 'the canvas');
+        await still(page);
+        if (!refuse) expect(await page.evaluate('!!window.layer'), 'WebGL 2 was not used');
+        // The middle of the segment, and of its images in both mirrors through the origin.
+        const light = async (x, y) => {
+          const [left, top] = await onScreen(page, x, y);
+          return page.evaluate(`(() => {
+            const from = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), box = from.getBoundingClientRect(), copy = document.createElement('canvas'), c = copy.getContext('2d');
+            copy.width = copy.height = 1;
+            c.drawImage(from, -Math.round(${left} - box.x) * from.width / box.width, -Math.round(${top} - box.y) * from.height / box.height);
+            const [r, g, b, a] = c.getImageData(0, 0, 1, 1).data;
+            return Math.max(r, g, b) * a / 255;
+          })()`);
+        };
+        const how = refuse ? 'Canvas 2D' : 'WebGL';
+        expect(await light(1.15, .55) > 120, `${how}: the segment is not there`);
+        for (const [x, y] of [[-1.15, .55], [-.55, -1.15]]) {
+          const seen = await light(x, y);
+          expect(symmetry ? seen > 60 : seen < 40, `${how}, ${symmetry ? 'with' : 'without'} mirrors: the light at ${x}, ${y} is ${seen}`);
+        }
+      }
+    } finally {
+      await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+      await page.evaluate(`localStorage.removeItem('refuse')`);
+    }
+  }],
+  ['drags the figure by a copy on the ball', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    await openDraft(page, { family: 'spherical', model: 'sphere', symmetry: { p: 5, q: 3 } }, [point(1, .03, .008), point(2, .14, .024), point(3, .18, .068), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } }]);
+    await page.key('v');
+    await page.press('button[aria-label="Switch to 3D"]');
+    const before = (await page.objects())[2].kind.data.position;
+    await sleep(1200);
+    // The third point in its copy to the left of the middle.
+    await page.drag([593, 333], [575, 350]);
+    await page.until(`(() => { const p = JSON.parse(localStorage.getItem('pnm-autosave')).objects[2].kind.data.position; return Math.hypot(p.x - ${before.x}, p.y - ${before.y}) > .015; })()`, 'the point to follow its copy');
   }],
   ['draws a conic through five points in the de Sitter plane', async (page) => {
     await start(page);

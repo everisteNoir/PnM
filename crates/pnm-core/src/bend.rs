@@ -308,6 +308,8 @@ impl Construction {
             gauge: None,
             domain: None,
             surface: None,
+            // A kaleidoscope goes on as long as the plane is curved the way its tiles need.
+            symmetry: self.geometry.symmetry.filter(|s| s.is_valid(family)),
         }
     }
 
@@ -329,7 +331,9 @@ impl Construction {
     /// way such files always were, so that earlier versions still open it.
     pub(crate) fn portable(&self) -> Cow<'_, Self> {
         let as_computed = self.geometry.unit == Some(1.0) && self.bend_curvature().abs() == 1.0;
-        if !as_computed || self.geometry.model == GeometryModel::CurvaturePlane {
+        // No earlier version opens a kaleidoscope.
+        let new = self.geometry.symmetry.is_some();
+        if !as_computed || new || self.geometry.model == GeometryModel::CurvaturePlane {
             return Cow::Borrowed(self);
         }
         let mut out = self.clone();

@@ -4,6 +4,7 @@ import { fadeEdgesWithMask } from './edgeFade';
 import { CurveLayer } from './glLayer';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
+import { runsOf, type CopyGroup, type SpaceCopies } from './spaceCopies';
 import { isManim, smooth as manimSmooth } from './theme';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
@@ -21,6 +22,8 @@ export type SpaceItem = {
   opacity: number;
   /** 0 is always drawn; a finer layer (1, 2) only when the object is large on screen. */
   detail?: number;
+  /** How large its strokes and points are beside the usual ones: a small copy in a kaleidoscope has fine ones. */
+  size?: number;
   kind:
     | { type: 'point'; data: { position: Vec3 } }
     | { type: 'label'; data: { position: Vec3 } }
@@ -28,13 +31,13 @@ export type SpaceItem = {
     | { type: 'polyline'; data: { runs: Vec3[][] } }
     | { type: 'polygon'; data: { ring: Vec3[] } };
 };
-export interface SpaceData { items: SpaceItem[]; }
+export interface SpaceData { items: SpaceItem[]; /** What a kaleidoscope makes of them. */ copies?: SpaceCopies; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 /** What is under the pointer on the globe: screen position, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
 
 /** A skin less solid than this is glass: seen through, it hides only its own grid, and it is lit like glass. */
 const GLASS = 0.7;
@@ -292,6 +295,7 @@ export class Viewer3D {
     const before = this.data;
     this.data = data;
     const now = performance.now();
+    this.takeCopies(data, now);
     const live = new Set<number>();
     let far = 1;
     // What has mostly faded past the horizon runs on out of the view and is not fitted; nor is what dissolves far out.
@@ -325,6 +329,55 @@ export class Viewer3D {
     else if (this.sheet && veil) this.extent = Math.max(far, this.minExtent);
     else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     this.kick();
+  }
+
+  /** The copies of a kaleidoscope: the groups of `copies` that are there, come (`t0` is when) or go. */
+  private copies: { copies: SpaceCopies; groups: CopyGroup[]; t0: number; gone: boolean }[] = [];
+  /** The colours of what they repeat. */
+  private copyInk = new Map<number, string>();
+  /** Copies of what was not there before come up, and those of what has gone fade away. */
+  private takeCopies(data: SpaceData, now: number): void {
+    const { copies } = data, had = new Map<number, number>(), here = new Set(copies?.groups.map((group) => group.id));
+    const next: Viewer3D['copies'] = [];
+    for (const set of this.copies) {
+      if (now - set.t0 >= DIE_MS && set.gone) continue;
+      if (set.gone) { next.push(set); continue; }
+      for (const group of set.groups) had.set(group.id, set.t0);
+      const gone = set.groups.filter((group) => !here.has(group.id));
+      if (gone.length) next.push({ copies: set.copies, groups: gone, t0: now, gone: true });
+    }
+    const come = new Map<number, CopyGroup[]>();
+    for (const group of copies?.groups ?? []) {
+      const t0 = had.get(group.id) ?? now, since = now - t0 < DIE_MS ? t0 : 0, of = come.get(since);
+      if (of) of.push(group); else come.set(since, [group]);
+    }
+    for (const [t0, groups] of come) next.push({ copies: copies!, groups, t0, gone: false });
+    this.copies = next;
+    if (next.length) for (const { id, color } of data.items) if (id !== undefined && color) this.copyInk.set(id, color);
+    this.copyInk.set(0, '#8aa0b8');
+  }
+  /** Lays the copies down on the layer; false where the graphics card cannot, and they are drawn like all the rest. */
+  private drawCopies(layer: CurveLayer, now: number, width: (thin: boolean, lit: boolean) => number): boolean {
+    const sets = this.copies.filter((set) => !set.gone || now - set.t0 < DIE_MS).map((set) => {
+      const t = smooth(Math.min(1, (now - set.t0) / DIE_MS));
+      if (t < 1) this.kick();
+      return { ...set, strength: set.gone ? 1 - t : t };
+    });
+    const lit = (id: number) => id > 0 && (id === this.selected || id === this.hover || this.marked.has(id));
+    const manim = isManim(), light = glow(), c = this.pc, fade = this.veil ?? this.horizon;
+    return layer.drawSpace(sets, {
+      turn: [c.sy, c.cy, c.sp, c.cp], view: [c.width / 2, c.height / 2, c.unit, c.perspective ? c.distance : 0],
+      fade: fade ? [fade.from, fade.to, this.veil ? 1 : 2] : [0, 0, 0], front: this.sheet && this.front.columns ? this.front : null, sphere: this.globe, behind: .38,
+    }, ({ id }) => ({
+      rgb: manim && lit(id) ? MANIM_GOLD : hexToRgb(this.copyInk.get(id)) ?? (manim ? MANIM_INK : '255,255,255'),
+      core: width(id === 0, lit(id)), coreAlpha: 1, halo: lit(id) ? 9 : 6, haloAlpha: id === 0 || light <= .01 ? 0 : (lit(id) ? .3 : .12) * light,
+    }), manim ? [5.5, 5.5, 0] : [3.1, 13, .45 * light]);
+  }
+  /** Whether the copies are drawn piece by piece with everything else: on paper, or without a graphics card that can. */
+  private spelled = false;
+  private spelledCopies(): SpaceItem[] {
+    const { copies } = this.data;
+    return (copies?.groups ?? []).map((group) => ({ color: this.copyInk.get(group.id), opacity: group.strength, size: Math.sqrt(group.size), kind: { type: 'polyline', data: { runs: runsOf(copies!, group) } } }));
   }
 
   /** Tells it several things at once, without assigning to the viewer itself. */
@@ -811,6 +864,7 @@ export class Viewer3D {
       for (let i = 0; i < level.pts.length; i += 2) d += Number.isNaN(level.pts[i]) ? 'M' : `${level.pts[i].toFixed(1)} ${level.pts[i + 1].toFixed(1)} `;
       body.push(`<path d="${`M${d}`.replace(/M+/g, 'M').replace(/M$/, '')}" fill="none" stroke="${ink(NET_INK)}" stroke-width="1.4" stroke-opacity="${NET_ALPHA * level.dim}"/>`);
     }
+    this.spelled = true;
     this.forEachDrawable((d) => {
       if (d.ball) return; // the Manim stage's shaded ball: the paper keeps the sphere's own facets
       const color = ink(d.color);
@@ -819,6 +873,7 @@ export class Viewer3D {
       else if (d.textOnly) (d.label ?? '').split('\n').forEach((line, row, all) => body.push(`<text x="${d.pts[0].x.toFixed(1)}" y="${(d.pts[0].y + (row - (all.length - 1) / 2) * 15).toFixed(1)}" font-size="12" text-anchor="middle" fill="${color}" fill-opacity="${(d.dim ?? 1).toFixed(2)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`));
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
     }, false);
+    this.spelled = false;
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
   }
 
@@ -1084,7 +1139,8 @@ export class Viewer3D {
     let list: Drawable[] = [];
     const now = performance.now();
     const now2 = now;
-    const items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].flatMap((d) => d.items)] : this.data.items;
+    let items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].flatMap((d) => d.items)] : this.data.items;
+    if (this.spelled) items = [...this.spelledCopies(), ...items];
     // A solid made of many pieces under one id (a sphere: faces and rings) swells out of its centre when it is made
     // and shrinks back as it goes, instead of each piece fading on its own.
     const parts = new Map<number, { n: number; x: number; y: number; z: number }>();
@@ -1212,10 +1268,16 @@ export class Viewer3D {
         }
         const shown = (sw ? sw.shown : fade) * showing;
         const place = (v: Vec3): Screen | null => this.project(sw ? sw.map(v) : v);
+        const { size } = item;
         for (const run of k.data.runs) {
+          if (run.length === 1) {
+            const p = this.project(run[0]), dim = this.seen(run[0]) * (p ? this.through(p) : 1);
+            if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, size, color: item.color, opacity: item.opacity });
+            continue;
+          }
           const above = this.horizon?.from;
           if (this.veil || (above !== undefined && run.some((v) => v.z > above))) {
-            for (const piece of this.faded(run, place, sw ? 1 : t)) for (const part of this.dimmed(piece.pts, piece.dim)) list.push({ kind: 'line', ...part, depth: piece.depth, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
+            for (const piece of this.faded(run, place, sw ? 1 : t)) for (const part of this.dimmed(piece.pts, piece.dim)) list.push({ kind: 'line', ...part, depth: piece.depth, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin, size });
             continue;
           }
           if (run.length === 2 && !this.sheet) {
@@ -1230,7 +1292,7 @@ export class Viewer3D {
           let ok = pts as Screen[];
           if (t < 1 && !sw) ok = truncate(ok, t);
           if (ok.length < 2) continue;
-          for (const part of this.dimmed(ok)) list.push({ kind: 'line', ...part, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin });
+          for (const part of this.dimmed(ok)) list.push({ kind: 'line', ...part, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin, size });
         }
       } else {
         const sw = swell(item.id, t, fade);
@@ -1284,7 +1346,7 @@ export class Viewer3D {
         continue;
       }
       const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover || this.marked.has(d.id));
-      const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}`;
+      const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}|${d.size}`;
       const strand = { pts: d.pts, dim: d.dim ?? 1 };
       const strands = bundles.get(key);
       if (strands) { strands.push(strand); continue; }
@@ -1559,8 +1621,9 @@ export class Viewer3D {
     if (this.gridP > 0) this.drawGround(ctx, smooth(this.gridP));
     if (this.axesP > 0) this.drawAxes(ctx, smooth(this.axesP));
     this.drawGuide(ctx);
-    if ((this.veil || this.sheet) && this.curveLayer === undefined) this.curveLayer = CurveLayer.make(() => { this.curveLayer = undefined; this.kick(); });
-    const layer = (this.veil || this.sheet) && this.curveLayer && !this.curveLayer.lost ? this.curveLayer : null;
+    const layered = this.veil || this.sheet || this.copies.length;
+    if (layered && this.curveLayer === undefined) this.curveLayer = CurveLayer.make(() => { this.curveLayer = undefined; this.kick(); });
+    const layer = layered && this.curveLayer && !this.curveLayer.lost ? this.curveLayer : null;
     layer?.begin(width, height, dpr);
     /** Whether the layer holds lines that are not on the canvas yet. */
     let waiting = !!layer;
@@ -1581,7 +1644,16 @@ export class Viewer3D {
     const reduced = lowQuality(); // a slow machine that is moving: skip what is costly
     const light = glow(); // the glows fade away while it lags and fade back after (and are never there in the Manim theme)
     const manim = isManim();
-    const lineWidth = (d: Drawable, lit: boolean) => (manim ? (lit ? 3.4 : d.thin ? 1 : 2.6) : lit ? 2.2 : d.thin ? 0.7 : 1.4);
+    const widthOf = (thin: boolean, lit: boolean) => (manim ? (lit ? 3.4 : thin ? 1 : 2.6) : lit ? 2.2 : thin ? 0.7 : 1.4);
+    const lineWidth = (d: Drawable, lit: boolean) => widthOf(!!d.thin, lit) * (d.size ?? 1);
+    // The copies of a kaleidoscope lie over the faces and under the lines of the figure.
+    let due = this.copies.length > 0 && !!layer;
+    this.spelled = this.copies.length > 0 && !layer;
+    const layCopies = () => {
+      if (!due) return;
+      due = false;
+      if (this.drawCopies(layer!, now, widthOf)) waiting = true;
+    };
     // Manim: flat strokes as wide as in 2D, plain dots, TeX lettering, and yellow for what is touched.
     ctx.font = manim ? '16px KaTeX_Main, "Latin Modern Roman", serif' : '11px system-ui, sans-serif';
     // The skin of a surface comes first and goes to its WebGL layer, which is laid on the canvas before the rest.
@@ -1600,6 +1672,7 @@ export class Viewer3D {
         if (this.skinLayer) { skins.push({ pts: d.pts, shades: d.shades, fades: d.fades, alpha: d.opacity * d.fade * (d.fades ? 1 : d.dim ?? 1) }); return; }
       }
       layDown();
+      if (d.kind !== 'polygon') layCopies();
       if (d.kind !== 'line' || d.dashed || d.open) layLines();
       const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
       const lit = strong || (d.id !== undefined && d.id === this.hover);
@@ -1702,7 +1775,7 @@ export class Viewer3D {
           pts.forEach((p, i) => (i === 0 ? layer.moveTo(p.x, p.y) : layer.lineTo(p.x, p.y)));
         }
         layer.stroke({
-          rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6,
+          rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6 * (d.size ?? 1),
           haloAlpha: (!crowded || lit) && light > .01 && !(d.thin && !lit) ? (lit ? .3 : .12) * Math.max(.2, d.opacity) * light : 0,
         }, d.fade);
         waiting = true;
@@ -1725,7 +1798,7 @@ export class Viewer3D {
         if (d.dashed) { ctx.setLineDash([6, 5]); ctx.lineDashOffset = d.dashPhase ?? 0; }
         if ((!crowded || lit) && light > .01 && !d.dashed && !(d.thin && !lit)) {
           ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity) * light);
-          ctx.lineWidth = lit ? 9 : 6;
+          ctx.lineWidth = lit ? 9 : 6 * (d.size ?? 1);
           ctx.stroke();
         }
         ctx.strokeStyle = ink(Math.max(.05, d.opacity));
@@ -1743,15 +1816,15 @@ export class Viewer3D {
           ctx.textAlign = 'start';
           return;
         }
-        const size = lit ? 40 : 26;
+        const size = (lit ? 40 : 26) * (d.size ?? 1);
         ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity));
         if (light > .01) {
-          ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity)) * light;
+          ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity)) * light * (d.size === undefined ? 1 : .45);
           ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
         }
         ctx.globalAlpha = shown;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, (manim ? (strong ? 6.4 : 5.5) : strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, (d.size ?? 1) * (manim ? (strong ? 6.4 : 5.5) : strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
         ctx.fill();
         if (d.fade < 1 && !manim) {
@@ -1783,6 +1856,7 @@ export class Viewer3D {
       }
     }, true, !reduced || this.hiddenDashed, true); // a technical drawing keeps its dashes while moving: they are what it is for
     layDown();
+    layCopies();
     layLines();
     ctx.globalAlpha = 1;
     if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();

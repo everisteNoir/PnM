@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'elliptic' | 'torus' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'elliptic' | 'torus' | 'projective';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -77,6 +77,21 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'Each side keeps what only it has. At $K = 0$ the two lists beside the slider also choose another metric (Minkowski) or glued sides (torus, Möbius strip, Klein bottle). Functions, 3D solids of the flat room and GeoGebra export need $K = 0$; in 3D a curved document shows the ball and surfaces of hyperbolic geometry or the sphere.',
     code: 'crates/pnm-core: bend.rs, over hconstruct.rs, sconstruct.rs and elliptic.rs.',
+  },
+  {
+    id: 'symmetry',
+    name: 'Symmetry: the kaleidoscope',
+    model: 'Mirrors of the triangle $\\left(\\tfrac{\\pi}{2}, \\tfrac{\\pi}{p}, \\tfrac{\\pi}{q}\\right)$ on the sphere, the plane and the hyperbolic plane',
+    summary: 'The Symmetry switch beside the slider puts the figure between three mirrors and draws every image of it. Two whole numbers say how the mirrors stand: the plane is covered by polygons with $p$ sides, $q$ of them at each corner. The figure stays what it was, and everything built from it is repeated too.',
+    ideas: [
+      { title: 'Which plane they need', body: 'The angles of the triangle between the mirrors add up to $\\pi\\left(\\tfrac12 + \\tfrac1p + \\tfrac1q\\right)$. That is more than $\\pi$ on the sphere, exactly $\\pi$ in the flat plane and less in the hyperbolic one. So $\\tfrac1p + \\tfrac1q$ against $\\tfrac12$ decides, and the plane bends along when the numbers change.' },
+      { title: 'How many copies', body: 'On the sphere there is an end of them: 24 for $\\{3, 3\\}$, 48 for $\\{3, 4\\}$ and 120 for $\\{3, 5\\}$, the mirrors of the tetrahedron, the cube and the icosahedron. In the other two planes they never end, and those too small to see are left out.' },
+      { title: 'Any copy will do', body: 'A copy can be dragged like the figure itself: the pointer is taken back through the mirrors to the point it belongs to, and all the images follow. Names and measurements are written at the figure only.' },
+      { title: 'Turns only', body: 'Two reflections one after the other are a turn. With the turns alone every second copy is left out, and none is a mirror image.' },
+      { title: 'All of the same size', body: 'Towards the rim of the hyperbolic disk the copies look smaller and smaller, but each move of the plane keeps every distance, so all are equally large. That is how the Circle Limit pictures of M. C. Escher are made.' },
+    ],
+    missing: 'Not on the elliptic plane, the glued surfaces or the other geometries of the table. The numbers go from 3 to 12. Copies cannot be selected one by one, and points built on a copy belong to the figure. GeoGebra files get the figure without its copies.',
+    code: 'crates/pnm-core: symmetry.rs. The copies are drawn by the graphics card: lib/copies.ts and lib/spaceCopies.ts.',
   },
   {
     id: 'minkowski',

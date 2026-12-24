@@ -24,7 +24,8 @@
   import { readMeasurements } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
-  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, gridStep, setHoles, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
+  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -307,7 +308,7 @@
   let group: { ids: number[]; grip: Vec2; onPoint: boolean; by: Vec2; note: string } | null = null;
   /** The name of a point being put somewhere else: where the press was, and where the name stood. */
   let nameGrab: { id: number; x: number; y: number; from: [number, number]; moved: boolean } | null = null;
-  let pendingDrag: { id: number; x: number; y: number; world: Vec2 } | null = null;
+  let pendingDrag: { id: number; x: number; y: number; world: Vec2; /** Where the pointer went down. */ from: { x: number; y: number } } | null = null;
   let panStart: { x: number; y: number; viewX: number; viewY: number } | null = null;
   let view: CanvasView = { x: 0, y: 0, zoom: 1 };
   let showInspector = false;
@@ -545,6 +546,12 @@
       round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
       followGeometry();
       if (!sliding) redraw();
+      if (onGlobe && wheel.of !== wheelOf()) {
+        // In 3D the copies fade away while others spread.
+        wheel.spread = 0;
+        engine.set_symmetry_front(0);
+        kick();
+      }
       if (onGlobe) space3d?.sync();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -1860,6 +1867,64 @@
   let hcCache: { snapshot: Construction; positions: PointPositions; zoom: number; runs: Map<number, Float64Array> } | null = null;
   /** The curves of a Cayley–Klein chart cut to the view, cut again only when the view moves. */
   let clipCache: { runs: Map<number, Float64Array>; key: string; clipped: Map<number, Float64Array> } | null = null;
+  /** What the copies of a kaleidoscope are drawn from: the figure, anew when it changes, and the copies, when the view does. */
+  let figureCache: { snapshot: Construction; positions: PointPositions; fine: number; runs: Map<number, Float64Array>; fills: [Map<number, Float64Array>, Map<number, Float64Array>] } | null = null;
+  let copyCache: { snapshot: Construction; key: string; copies: Float32Array } | null = null;
+  /** The kaleidoscope that is seen: its copies spread out from the figure, and draw back to it before another takes its place. */
+  let wheel: { of: string; spread: number; tiles: number; seen: Kaleidoscope | null; plane: string } = { of: '', spread: 0, tiles: 0, seen: null, plane: '' };
+  const SPREAD_MS = 1500, GATHER_MS = 420;
+  /** As far as copies are seen on a hyperbolic surface in 3D. */
+  const SPACE_FAR = 5;
+  const wheelOf = () => { const s = snapshot.geometry?.symmetry; return s ? `${s.p}|${s.q}|${!!s.turns}` : ''; };
+  /** Moves the copies on their way; true while they are moving. */
+  function turnWheel(dt: number): boolean {
+    const goal = wheelOf(), plane = family;
+    // Another plane has no room for them.
+    if (wheel.of !== goal && (wheel.spread <= 0 || wheel.plane !== plane)) wheel = { ...wheel, of: goal, spread: 0, seen: null, plane };
+    const to = goal && wheel.of === goal ? 1 : 0, tiles = goal ? (snapshot.geometry!.symmetry!.plain ? 0 : 1) : wheel.tiles;
+    if (!goal && !wheel.of) { wheel.tiles = 0; return false; }
+    if (wheel.spread === to && wheel.tiles === tiles) return wheel.of !== goal;
+    if (wheel.spread === 0 && to) wheel.tiles = tiles;
+    wheel.spread = to > wheel.spread ? Math.min(1, wheel.spread + dt / SPREAD_MS) : Math.max(to, wheel.spread - dt / GATHER_MS);
+    wheel.tiles = tiles > wheel.tiles ? Math.min(1, wheel.tiles + dt / 420) : Math.max(tiles, wheel.tiles - dt / 260);
+    if (to) {
+      engine?.set_symmetry_front(frontOf(family === 'spherical' ? Math.PI : SPACE_FAR));
+      if (onGlobe) space3d?.sync(false);
+    }
+    return true;
+  }
+  /** The part of the drawing on the screen: `[x0, y0, x1, y1]`. */
+  const visibleWorld = (): number[] => {
+    const scale = WORLD_SCALE * view.zoom, left = -(canvas.clientWidth / 2 + view.x) / scale, top = (canvas.clientHeight / 2 + view.y) / scale;
+    return [left, top - canvas.clientHeight / scale, left + canvas.clientWidth / scale, top];
+  };
+  /** How far from the figure they have come, out of the distance `far` of the farthest that is seen. */
+  const frontOf = (far: number) => (wheel.spread >= 1 ? 1e9 : (far + 2 * FRONT_BAND) * wheel.spread ** 2 * (3 - 2 * wheel.spread));
+  /** The kaleidoscope as it is drawn now, or null when there is none to be seen. */
+  function kaleidoscopeNow(): Kaleidoscope | null {
+    const symmetry = snapshot.geometry?.symmetry;
+    if (!engine || wheel.plane !== family) return null;
+    if (!symmetry || wheel.of !== wheelOf()) return wheel.seen && wheel.spread > 0 ? { ...wheel.seen, front: frontOf(farthest(wheel.seen.copies)), tiles: wheel.tiles } : null;
+    const width = canvas.clientWidth, height = canvas.clientHeight, scale = WORLD_SCALE * view.zoom, weights = engine.view_weights();
+    const key = [view.x, view.y, view.zoom, width, height, ...weights].join();
+    if (copyCache?.snapshot !== snapshot || copyCache.key !== key) {
+      copyCache = { snapshot, key, copies: engine.symmetry_copies(visibleWorld(), scale, LEAST_COPY, MOST_COPIES) };
+    }
+    const front = frontOf(wheel.spread < 1 ? farthest(copyCache.copies) : 0);
+    // The largest copy decides how finely the figure is cut.
+    const fine = Math.min(3, Math.max(0, Math.ceil(Math.log((copyCache.copies[10] ?? 1) / FINEST) / Math.log(4)))), step = .15 / 2 ** fine;
+    if (figureCache?.snapshot !== snapshot || figureCache.positions !== positions || figureCache.fine !== fine) {
+      figureCache = { snapshot, positions, fine, runs: readPacked(engine.symmetry_runs(step)), fills: [readPacked(engine.symmetry_fills(step, 8)), readPacked(engine.symmetry_fills(.6, 3))] };
+    }
+    wheel.seen = { k: engine.symmetry_curvature(symmetry.p, symmetry.q), tile: engine.symmetry_tile(), copies: copyCache.copies, runs: figureCache.runs, fills: figureCache.fills, fine, weights, front, tiles: wheel.tiles,
+      plainly: (most) => readPacked(engine!.symmetry_lines(visibleWorld(), scale, most, front)) };
+    return wheel.seen;
+  }
+  function farthest(copies: Float32Array): number {
+    let far = 0;
+    for (let i = 11; i < copies.length; i += COPY_NUMBERS) far = Math.max(far, copies[i]);
+    return far;
+  }
   // What the model shown needs said about it: its boundary, which points are at infinity, what it leaves out.
   let modelBoundary: 'circle' | 'axis' | Float64Array = 'circle';
   let idealPoints = new Set<number>();
@@ -1975,6 +2040,7 @@
     }
     setModelView(modelBoundary, idealPoints, modelNote);
     setHoles(riemann ? holes : []);
+    setKaleidoscope(kaleidoscopeNow());
     setNeck(surfaceKind === 'wormhole' ? snapshot.geometry!.surface!.size : 0);
     setTint(riemann && tintP > 0 ? tintNow() : null);
     setLightGrid(riemann && gridP > 0 ? lightGridNow() : null);
@@ -2014,7 +2080,9 @@
       view = settled ? viewTarget : next;
       if (settled) viewTarget = null; else busy = true;
     }
-    const gridTarget = showGrid && !landing && !noGrid ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
+    const tiled = snapshot.geometry?.symmetry && !snapshot.geometry.symmetry.plain;
+    // The tiles of a kaleidoscope take the place of the grid.
+    const gridTarget = showGrid && !landing && !noGrid && !tiled ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
     const polarTarget = documentK > 0 ? 1 : 0;
     if (polarP !== polarTarget) { polarP = polarTarget > polarP ? Math.min(1, polarP + dt / 900) : Math.max(0, polarP - dt / 900); busy = true; }
@@ -2023,6 +2091,7 @@
     const tintTarget = tinted && riemann ? 1 : 0;
     if (tintP !== tintTarget) { tintP = tintTarget > tintP ? Math.min(1, tintP + dt / 600) : Math.max(0, tintP - dt / 300); busy = true; }
     if (coneMoving(now)) busy = true;
+    if (turnWheel(dt)) busy = true;
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step * .7); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
     if (pulses.length) busy = true;
@@ -2058,7 +2127,7 @@
     const wanted = new Set(ids);
     const objects = snapshot.objects.filter((object) => wanted.has(object.id));
     if (!objects.length) return;
-    ghosts = [...ghosts, { t0: performance.now(), objects, positions, straights, circles, texts, shapes: curveShapes() }];
+    ghosts = [...ghosts, { t0: performance.now(), objects, positions, straights, circles, texts, shapes: curveShapes(), figure: wheel.seen ?? undefined }];
     kick();
   }
 
@@ -2082,7 +2151,7 @@
 
   function captureGhostFrom(objects: GeometryObject[]): void {
     if (!objects.length) return;
-    ghosts = [...ghosts, { t0: performance.now(), objects, positions: oldMaps.positions, straights: oldMaps.straights, circles: oldMaps.circles, texts: oldMaps.texts, shapes: oldMaps.shapes }];
+    ghosts = [...ghosts, { t0: performance.now(), objects, positions: oldMaps.positions, straights: oldMaps.straights, circles: oldMaps.circles, texts: oldMaps.texts, shapes: oldMaps.shapes, figure: wheel.seen ?? undefined }];
     kick();
   }
   let oldMaps = { positions: positions, straights: straights, circles: circles, texts: new Map<number, Vec2>(), shapes: curveShapes() };
@@ -2300,7 +2369,35 @@
           : next === 'text' ? 'Click to place a text' : MULTI_TOOLS[next]?.prompts[0] ?? TWO_STEP_TOOLS[next].first;
   }
 
-  function pointerPosition(event: PointerEvent): { x: number; y: number; world: Vec2 } | null {
+  interface Place { x: number; y: number; world: Vec2 }
+  const screenAt = (world: Vec2): Place => ({ x: canvas.clientWidth / 2 + view.x + world.x * WORLD_SCALE * view.zoom, y: canvas.clientHeight / 2 + view.y - world.y * WORLD_SCALE * view.zoom, world });
+  /** The copy of a kaleidoscope that is held: the matrix that leads from it to the figure, until the pointer lets go. */
+  let heldCopy: Float64Array | null = null;
+  /** Where the pointer is; on a copy that is held, the place of the figure it stands for. */
+  function pointerPosition(event: PointerEvent): Place | null {
+    const at = pointerPlace(event);
+    if (!at || !heldCopy || !engine) return at;
+    const [x, y] = engine.symmetry_moved(heldCopy, at.world.x, at.world.y);
+    return screenAt({ x, y });
+  }
+  /** What of the figure a copy at this place shows, and the way from there to it; null where the figure itself is, or nothing. */
+  function copyAt(at: Place, finger = false): { place: Place; deck: Float64Array } | null {
+    if (!engine || !snapshot.geometry?.symmetry || !wheel.seen || wheel.spread < 1) return null;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const point = (p: Place, share: number) => hitTestPoint(snapshot, positions, p.x, p.y, w, h, (finger ? 22 : 12) * share, view);
+    const curve = (p: Place, share: number) => hitTestCurve(snapshot, positions, straights, p.x, p.y, w, h, (finger ? 16 : 8) * share, view);
+    if (point(at, 1) !== null || hitTestText(snapshot, at.x, at.y, w, h, view) !== null || hitTestMeasure(snapshot, at.x, at.y, w, h, view) !== null || curve(at, 1) !== null) return null;
+    const found = engine.symmetry_sources(at.world.x, at.world.y);
+    const places = Array.from({ length: found.length / 12 }, (_, i) => ({ place: screenAt({ x: found[12 * i], y: found[12 * i + 1] }), size: found[12 * i + 2], deck: found.subarray(12 * i + 3, 12 * i + 12) }));
+    // The nearest first; a small copy is not caught from as far away as the figure is.
+    for (const hits of [point, curve]) for (const share of [.35, .7, 1]) {
+      const hit = places.find(({ place, size }) => hits(place, share * (size > 1 ? Math.sqrt(size) : size)) !== null);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function pointerPlace(event: PointerEvent): Place | null {
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
@@ -2318,10 +2415,11 @@
 
   /** Light follows the cursor; objects under it brighten; two-click tools show a rubber band. */
   function trackCursor(event: PointerEvent): void {
-    const position = pointerPosition(event);
+    let position = pointerPlace(event);
     if (!position) return;
     if (aura) aura.style.transform = `translate3d(${position.x}px, ${position.y}px, 0)`;
     if (panStart || marquee || draggingId !== null || pendingDrag || groupPress || group || nameGrab || !engine) return;
+    position = copyAt(position)?.place ?? position;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? (tool === 'select' ? hitTestName(snapshot, positions, position.x, position.y, w, h, view) : null) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
@@ -2337,7 +2435,8 @@
     settleBend();
     if (!engine || !ready) return;
     if (event.button === 2) return; // the context menu's
-    const position = pointerPosition(event);
+    heldCopy = null;
+    let position = pointerPosition(event);
     if (!position) return;
     if (event.pointerType === 'touch') {
       touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -2362,6 +2461,8 @@
       return;
     }
     const finger = event.pointerType === 'touch';
+    const copy = copyAt(position, finger);
+    if (copy) { heldCopy = copy.deck; position = copy.place; }
     const pointId = hitTestPoint(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 22 : 12, view);
 
     if (tool === 'select') {
@@ -2425,7 +2526,7 @@
     // Pressing a free point with a construction tool: wait to see whether it is a drag or a click.
     const pressed = pointId === null ? null : snapshot.objects.find((object) => object.id === pointId);
     if (pressed && draggable(pressed) && !layerBit(lockedLayers, pressed.layer)) {
-      pendingDrag = { id: pressed.id, x: position.x, y: position.y, world: position.world };
+      pendingDrag = { id: pressed.id, x: position.x, y: position.y, world: position.world, from: { x: event.clientX, y: event.clientY } };
       canvas.setPointerCapture(event.pointerId);
       return;
     }
@@ -2449,6 +2550,16 @@
   function globeEvent(phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit): boolean {
     if (!engine || !ready) return false;
     if (phase === 'down' || phase === 'click') settleSurface();
+    if (phase !== 'move') heldCopy = null;
+    if ((phase === 'down' || phase === 'click') && hit.world && hit.point === null && snapshot.geometry?.symmetry) {
+      // A point of a copy stands for that of the figure.
+      const found = engine.symmetry_point(hit.world.x, hit.world.y, .06);
+      if (found.length) { heldCopy = found.subarray(1); hit = { ...hit, point: found[0], curve: null }; }
+    }
+    if (heldCopy && hit.world) {
+      const [x, y] = engine.symmetry_moved(heldCopy, hit.world.x, hit.world.y);
+      hit = { ...hit, world: { x, y } };
+    }
     if (phase === 'down') {
       const object = hit.point === null ? null : snapshot.objects.find((o) => o.id === hit.point) ?? null;
       if (!object || object.kind.type !== 'point') return false;
@@ -2737,7 +2848,7 @@
       return;
     }
     if (pendingDrag && engine) {
-      if (Math.hypot(event.clientX - canvas.getBoundingClientRect().left - pendingDrag.x, event.clientY - canvas.getBoundingClientRect().top - pendingDrag.y) < 5) return;
+      if (Math.hypot(event.clientX - pendingDrag.from.x, event.clientY - pendingDrag.from.y) < 5) return;
       engine.begin_action();
       draggingId = pendingDrag.id;
       selectedId = pendingDrag.id;
@@ -2912,6 +3023,7 @@
     const wasDragging = draggingId !== null;
     const draggedBefore = draggingId;
     draggingId = null;
+    heldCopy = null;
     panStart = null;
     canvas?.classList.remove('is-panning');
     if (wasDragging && engine && lastDrag && draggedBefore !== null) engine.end_live_solve(draggedBefore, lastDrag.x, lastDrag.y);
@@ -3239,7 +3351,7 @@
       // While presenting, exports are still frames of the current timeline position.
       engine.set_export_time(presenting ? presentTime : -1);
       await saveFigure(engine, format, filename, exportPreset, pdfFace, customFont);
-      status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}${presenting ? ` · frame at ${(presentTime / 1000).toFixed(1)} s` : ''}`;
+      status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}${presenting ? ` · frame at ${(presentTime / 1000).toFixed(1)} s` : ''}${engine.export_leaves_copies_out() ? ' · without the smallest copies' : ''}`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -3533,8 +3645,9 @@
     if (!engine || !ready || landing || mode === '3d') return;
     // A long press with a construction tool has already used the press.
     if ((event as PointerEvent).pointerType === 'touch' && tool !== 'select') return;
-    const at = pointerPosition(event as PointerEvent);
-    if (!at) return;
+    const pointed = pointerPosition(event as PointerEvent);
+    if (!pointed) return;
+    const at = copyAt(pointed)?.place ?? pointed;
     const hit = hitTestPoint(snapshot, positions, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 12, view)
       ?? hitTestText(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
       ?? hitTestMeasure(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
@@ -3867,7 +3980,7 @@
     </div>
   {/if}
 
-  <KnowledgeGuide {family} hidden={landing || family === 'euclidean'} />
+  <KnowledgeGuide family={snapshot.geometry?.symmetry ? 'symmetry' : family} hidden={landing || (family === 'euclidean' && !snapshot.geometry?.symmetry)} />
 
   <div class="hint" aria-live="polite">
     {#key statusKey}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}

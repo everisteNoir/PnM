@@ -9,6 +9,9 @@
  * Canvas 2D.
  */
 
+import { CopyPainter, type Kaleidoscope } from './copies';
+import { SpacePainter, type CopyGroup, type SpaceCopies, type SpaceView } from './spaceCopies';
+
 /** The part of a Canvas 2D path that tracing a curve needs, so that a curve can be traced to either. */
 export type PathSink = Pick<CanvasRenderingContext2D, 'moveTo' | 'lineTo' | 'arc' | 'closePath'>;
 
@@ -474,7 +477,13 @@ export class CurveLayer implements PathSink {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * (ARC_STEPS + 1), arcs);
     }
     this.uploaded = true;
-    // The core over the halo, both over what is there.
+    this.layDown(style, alpha);
+    gl.disable(gl.SCISSOR_TEST);
+  }
+
+  /** Lays the coverage gathered in the texture down in the colours of a stroke: the core over the halo, both over what is there. */
+  private layDown(style: CurveStroke, alpha: number): void {
+    const { gl } = this;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.useProgram(this.lay);
     gl.bindVertexArray(this.layArray);
@@ -485,7 +494,70 @@ export class CurveLayer implements PathSink {
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    gl.disable(gl.SCISSOR_TEST);
+  }
+
+  // --- The copies of a kaleidoscope ---
+
+  private painter: CopyPainter | null | undefined;
+  /** Takes the copies of this frame; false where the graphics card cannot draw them. */
+  beginCopies(now: Kaleidoscope, cx: number, cy: number, scale: number): boolean {
+    this.painter ??= CopyPainter.make(this.gl);
+    this.painter?.begin(now, cx, cy, scale, this.dpr);
+    return !!this.painter;
+  }
+  /** Paints the tiles of the kaleidoscope, under everything that is drawn after. */
+  tileCopies(ink: string, light: string, look: { tint: number; line: number; first: number }): void { this.onto(); this.painter?.tiles(channels(ink), channels(light), look); }
+  /** Strokes some curves of the figure in every copy; `part` is how far each has been drawn. */
+  strokeCopies(of: { id: number; part: number }[], style: CurveStroke, alpha: number): void {
+    const { gl } = this;
+    if (!this.painter?.count) return;
+    this.finish();
+    gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.target);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.blendEquation(gl.MAX);
+    this.painter.lines(of, style);
+    this.layDown(style, alpha);
+  }
+  /** The insides of polygons and the points of the copies go straight onto the layer. */
+  fillCopies(id: number, rgb: string, alpha: number): void { this.onto(); this.painter?.fill(id, channels(rgb), alpha); }
+  dotCopies(of: { id: number; radius: number; alpha: number }[], rgb: string, glow: number): void { this.onto(); this.painter?.dots(of, channels(rgb), glow); }
+  private space: SpacePainter | null | undefined;
+  /** Draws copies in space, each set as strong as it says: `look` gives the stroke of a group, and `dots` the radii of its
+   *  points and of their glow and how strong that is. False where the graphics card cannot. */
+  drawSpace(sets: readonly { copies: SpaceCopies; groups: readonly CopyGroup[]; strength: number }[], view: SpaceView, look: (group: CopyGroup) => CurveStroke, dots: [number, number, number]): boolean {
+    this.space ??= SpacePainter.make(this.gl);
+    const { gl, space, dpr } = this;
+    if (!space) return false;
+    this.finish();
+    gl.enable(gl.BLEND);
+    space.begin(view, [...new Set(sets.map((set) => set.copies))], dpr);
+    for (const points of [false, true]) for (const { copies, groups, strength } of sets) {
+      // What looks the same is one stroke.
+      const looks = new Map<string, { style: CurveStroke; of: CopyGroup[] }>();
+      for (const group of groups) {
+        if (group.points !== points) continue;
+        const style = look(group), key = points ? style.rgb : JSON.stringify(style), same = looks.get(key);
+        if (same) same.of.push(group); else looks.set(key, { style, of: [group] });
+      }
+      for (const { style, of } of looks.values()) {
+        if (points) { this.onto(); space.dots(copies, of, channels(style.rgb), dots[0] * dpr, dots[1] * dpr, dots[2], strength); continue; }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.target);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.blendEquation(gl.MAX);
+        space.lines(copies, of, style.haloAlpha > 0 ? style.halo / 2 * dpr : 0, style.core / 2 * dpr);
+        this.layDown(style, strength);
+      }
+    }
+    return true;
+  }
+  private onto(): void {
+    const { gl } = this;
+    this.finish();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   /** Puts a stroke of a single piece or arc with those that are drawn together. */

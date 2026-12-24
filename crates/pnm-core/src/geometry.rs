@@ -314,6 +314,9 @@ pub struct GeometryConfig {
     /// The surface of a Riemannian plane; without one it is flat, with the black holes put into it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<SurfaceConfig>,
+    /// The kaleidoscope the figure is repeated in (see `symmetry`), on the sphere, the flat or the hyperbolic plane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symmetry: Option<crate::symmetry::SymmetryConfig>,
 }
 
 impl GeometryFamily {
@@ -373,6 +376,7 @@ impl GeometryConfig {
             domain: (family == GeometryFamily::Hilbert)
                 .then(|| DomainConfig::of(DomainKind::Triangle)),
             surface: None,
+            symmetry: None,
         }
     }
 
@@ -427,14 +431,23 @@ impl GeometryConfig {
         let surface = self
             .surface
             .is_none_or(|s| self.family == GeometryFamily::Riemannian && s.is_valid());
+        let symmetry = self.symmetry.is_none_or(|s| s.is_valid(self.family));
         let measured =
             !matches!(
                 self.family,
                 GeometryFamily::Normed | GeometryFamily::Hilbert | GeometryFamily::Riemannian
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
-        if !curvature || !unit || !signature || !gauge || !domain || !surface || !measured {
+        if !curvature
+            || !unit
+            || !signature
+            || !gauge
+            || !domain
+            || !surface
+            || !symmetry
+            || !measured
+        {
             return Err(GeometryError::InvalidProject(
-                "this geometry cannot have this curvature".into(),
+                "this geometry cannot have this curvature or symmetry".into(),
             ));
         }
         // A bent plane is also drawn as it is built flat.

@@ -17,6 +17,11 @@ All notable changes to PnM are documented here.
   with the figure on it, has a slider for its size, and can be coloured by its curvature. In 3D the surface is glass, with
   the figure, its measures, angles and texts on it; points are placed and dragged there. **Twist** turns the wormhole into
   a helicoid without changing any length on it. Two examples are in the menu.
+- **Symmetry: a kaleidoscope for the sphere, the plane and the hyperbolic plane.** The switch beside the curvature slider
+  puts the figure between mirrors and repeats it without end. Two sliders choose the pattern (polygons of p sides, q at
+  each corner), and the plane bends to the curvature it needs. Any copy can be dragged, and all the others follow. With
+  the mirrors or with their turns only, on tinted tiles or without them. The copies cover the ball and the hyperbolic
+  surfaces in 3D too, and are part of SVG, PDF, TikZ and PNG exports. Two examples are in the menu; see `docs/SYMMETRY.md`.
 - A polygon on the torus, the Möbius strip or the Klein bottle whose sides go round the surface, and so enclose nothing, is no longer
   drawn as if it lay on the plane.
 - **Minkowski spacetime has a 3D view**, like the other planes of the table: two flat sheets, on which each event is a

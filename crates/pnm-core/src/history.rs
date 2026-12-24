@@ -689,6 +689,30 @@ impl History {
         })
     }
 
+    /// Repeats the figure in a kaleidoscope, in another one, or no longer. Right after a bend it belongs to the same step.
+    pub fn set_symmetry(
+        &mut self,
+        construction: &mut Construction,
+        symmetry: Option<crate::symmetry::SymmetryConfig>,
+    ) -> Result<(), GeometryError> {
+        let mut after = construction.clone();
+        after.geometry.symmetry = symmetry;
+        after.geometry.validate()?;
+        match self.undo.last_mut() {
+            Some(Operation::Bend { after: last, .. }) if self.gesture_open => {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ if after != *construction => self.push(Operation::Bend {
+                before: Box::new(construction.clone()),
+                after: Box::new(after.clone()),
+            }),
+            _ => {}
+        }
+        *construction = after;
+        Ok(())
+    }
+
     /// Gives the surface another size; one drag of the slider (see `begin_action`) is one undo step.
     pub fn set_surface_size(
         &mut self,

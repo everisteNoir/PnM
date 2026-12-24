@@ -463,6 +463,10 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
         ));
     }
 
+    if construction.geometry.symmetry.is_some() {
+        skipped.push("the kaleidoscope: only the figure itself, without its copies".into());
+    }
+
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<geogebra format=\"5.0\" version=\"5.0.0.0\" app=\"classic\" platform=\"w\">\n<euclidianView>\n<viewNumber viewNo=\"1\"/>\n<coordSystem xZero=\"215\" yZero=\"315\" scale=\"50\" yscale=\"50\"/>\n</euclidianView>\n<construction title=\"",
     );
@@ -598,6 +602,21 @@ mod tests {
             .unwrap();
         let exported = export_geogebra(&c);
         assert_eq!(exported.skipped.len(), 1);
+    }
+
+    #[test]
+    fn a_kaleidoscope_is_written_without_its_copies_and_says_so() {
+        let mut c = Construction::new();
+        c.add_point(Vec2::new(0.4, 0.1)).unwrap();
+        c.geometry.symmetry = Some(pnm_core::symmetry::SymmetryConfig {
+            p: 4,
+            q: 4,
+            turns: false,
+            plain: false,
+        });
+        let exported = export_geogebra(&c);
+        assert_eq!(exported.skipped.len(), 1, "{:?}", exported.skipped);
+        assert!(exported.skipped[0].contains("kaleidoscope"));
     }
 
     #[test]

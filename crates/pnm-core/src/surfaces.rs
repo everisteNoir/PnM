@@ -376,7 +376,7 @@ const LONG: f64 = 0.5;
 const PAVING: usize = 18;
 
 /// The part of a polygon where one coordinate is between two values.
-fn between(ring: &[Vec2], of: impl Fn(&Vec2) -> f64, lo: f64, hi: f64) -> Vec<Vec2> {
+pub(crate) fn between(ring: &[Vec2], of: impl Fn(&Vec2) -> f64, lo: f64, hi: f64) -> Vec<Vec2> {
     let cut = |ring: &[Vec2], keep: f64, limit: f64| -> Vec<Vec2> {
         let mut out = Vec::with_capacity(ring.len() + 2);
         for (i, a) in ring.iter().enumerate() {

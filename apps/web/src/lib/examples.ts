@@ -217,6 +217,40 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'circle-limit',
+    title: 'A circle of mirrors',
+    blurb: 'One small figure, repeated without end in the hyperbolic plane. Drag any copy, or change p and q.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('hyperbolic');
+      const [a, b, c, d] = [engine.add_point(.13, .02), engine.add_point(.48, .04), engine.add_point(.5, .22), engine.add_point(.3, .075)];
+      const leaf = engine.add_polygon([a, b, c]);
+      const bud = engine.add_circle(d, a);
+      engine.set_symmetry(7, 3, false, false);
+      steps(engine, [
+        { action: 'draw', targets: [leaf], duration_ms: 1800, caption: 'One triangle, and its image in every mirror' },
+        { action: 'draw', targets: [bud], duration_ms: 2200, caption: 'Every copy has the same size in this plane' },
+      ]);
+    },
+  },
+  {
+    id: 'mirror-ball',
+    title: 'A ball of 120 copies',
+    blurb: 'The mirrors of the dodecahedron repeat a figure 120 times. Press 3D and turn the ball.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('spherical');
+      const [a, b, c] = [engine.add_point(.14, .03), engine.add_point(.52, .09), engine.add_point(.33, .17)];
+      const leaf = engine.add_polygon([a, b, c]);
+      const ring = engine.add_circle(c, b);
+      engine.set_symmetry(5, 3, false, false);
+      steps(engine, [
+        { action: 'draw', targets: [leaf], duration_ms: 1800, caption: 'Twelve pentagons, three at each corner' },
+        { action: 'draw', targets: [ring], duration_ms: 1800, caption: '120 tiles, and a copy in each' },
+      ]);
+    },
+  },
+  {
     id: 'orbit',
     title: 'A point around a sphere',
     blurb: 'A 3D point on a formula circles a sphere, then the camera turns around it.',

@@ -144,6 +144,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         GeometryFamily::Euclidean | GeometryFamily::Minkowski
     ) {
         let mut scene = crate::export_curved::scene(construction);
+        construction.export_copies(&mut scene, construction.view_map());
         crate::export_marks::add_marks(construction, &mut scene);
         return Ok(scene);
     }
@@ -185,8 +186,14 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         hi = Vec2::new(5.0, 4.0);
     }
     // Margin of 10 %, and never thinner than 2 units so a single point still has a frame.
-    let pad_x = ((hi.x - lo.x) * 0.1).max(1.0);
-    let pad_y = ((hi.y - lo.y) * 0.1).max(1.0);
+    // A kaleidoscope is seen by the tiles round the figure.
+    let least = if construction.geometry.symmetry.is_some() {
+        8.0
+    } else {
+        1.0
+    };
+    let pad_x = ((hi.x - lo.x) * 0.1).max(least);
+    let pad_y = ((hi.y - lo.y) * 0.1).max(least);
     let (min, max) = (lo - Vec2::new(pad_x, pad_y), hi + Vec2::new(pad_x, pad_y));
 
     let mut scene = Scene {
@@ -292,24 +299,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                 }
             }
             ObjectKind::Function { .. } => {
-                if let Ok(samples) = construction.function_samples(object.id, min.x, max.x, 600) {
-                    // Break the graph at undefined values and at jumps (poles), so no line crosses them.
-                    let limit = (max.y - min.y) * 4.0;
-                    let mut runs: Vec<Vec<Vec2>> = vec![Vec::new()];
-                    for (x, y) in samples {
-                        let breaks = !y.is_finite()
-                            || runs
-                                .last()
-                                .and_then(|r| r.last())
-                                .is_some_and(|p: &Vec2| (p.y - y).abs() > limit);
-                        if breaks && !runs.last().is_some_and(Vec::is_empty) {
-                            runs.push(Vec::new());
-                        }
-                        if y.is_finite() {
-                            runs.last_mut().expect("a run exists").push(Vec2::new(x, y));
-                        }
-                    }
-                    runs.retain(|r| r.len() > 1);
+                if let Some(runs) = function_runs(construction, object.id, min, max) {
                     scene.paths.push(ScenePath {
                         runs,
                         filled: false,
@@ -318,26 +308,12 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                 }
             }
             ObjectKind::Implicit { .. } => {
-                if let Ok(flat) = construction.implicit_segments(
-                    object.id,
-                    (min.x, min.y),
-                    (max.x, max.y),
-                    160,
-                    160,
-                ) {
-                    let runs: Vec<Vec<Vec2>> = flat
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|s| vec![Vec2::new(s[0], s[1]), Vec2::new(s[2], s[3])])
-                        .collect();
-                    if !runs.is_empty() {
-                        scene.paths.push(ScenePath {
-                            runs,
-                            filled: false,
-                            style: style(),
-                        });
-                    }
+                if let Some(runs) = implicit_runs(construction, object.id, min, max) {
+                    scene.paths.push(ScenePath {
+                        runs,
+                        filled: false,
+                        style: style(),
+                    });
                 }
             }
             ObjectKind::Polygon { vertices } => {
@@ -355,8 +331,56 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
             _ => {}
         }
     }
+    construction.export_copies(&mut scene, crate::view::ViewMap::PLAIN);
     crate::export_marks::add_marks(construction, &mut scene);
     Ok(scene)
+}
+
+/// The graph of a function within a frame.
+pub(crate) fn function_runs(
+    construction: &Construction,
+    id: ObjectId,
+    min: Vec2,
+    max: Vec2,
+) -> Option<Vec<Vec<Vec2>>> {
+    let samples = construction.function_samples(id, min.x, max.x, 600).ok()?;
+    // Break the graph at undefined values and at jumps (poles), so no line crosses them.
+    let limit = (max.y - min.y) * 4.0;
+    let mut runs: Vec<Vec<Vec2>> = vec![Vec::new()];
+    for (x, y) in samples {
+        let breaks = !y.is_finite()
+            || runs
+                .last()
+                .and_then(|r| r.last())
+                .is_some_and(|p: &Vec2| (p.y - y).abs() > limit);
+        if breaks && !runs.last().is_some_and(Vec::is_empty) {
+            runs.push(Vec::new());
+        }
+        if y.is_finite() {
+            runs.last_mut().expect("a run exists").push(Vec2::new(x, y));
+        }
+    }
+    runs.retain(|r| r.len() > 1);
+    Some(runs)
+}
+
+/// The curve of an equation within a frame, piece by piece.
+pub(crate) fn implicit_runs(
+    construction: &Construction,
+    id: ObjectId,
+    min: Vec2,
+    max: Vec2,
+) -> Option<Vec<Vec<Vec2>>> {
+    let flat = construction
+        .implicit_segments(id, (min.x, min.y), (max.x, max.y), 160, 160)
+        .ok()?;
+    let runs: Vec<Vec<Vec2>> = flat
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|s| vec![Vec2::new(s[0], s[1]), Vec2::new(s[2], s[3])])
+        .collect();
+    (!runs.is_empty()).then_some(runs)
 }
 
 /// An arc as a polyline; a sector's also runs from and back to the centre.

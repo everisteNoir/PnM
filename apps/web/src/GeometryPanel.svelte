@@ -167,6 +167,64 @@
     bend(documentK, family !== 'elliptic');
   }
 
+  // --- The kaleidoscope ---
+  /** Its two numbers and how the figure is repeated; the copies themselves are made and drawn elsewhere. */
+  $: symmetry = snapshot.geometry?.symmetry ?? null;
+  /** The numbers asked for, while the plane is still bending to the curvature they need. */
+  let orders: [number, number] | null = null;
+  const STARTS: Record<string, [number, number]> = { '-1': [7, 3], '0': [4, 4], '1': [5, 3] };
+  const SIDES = ['', '', '', 'triangles', 'squares', 'pentagons', 'hexagons', 'heptagons', 'octagons'];
+  const orderedText = (p: number, q: number) => `{${p}, ${q}}: ${SIDES[p] ?? `polygons of ${p} sides`}, ${q} at each corner`;
+
+  /** Gives the document a kaleidoscope, bending the plane first when its tiles need another curvature; one undo step. */
+  async function setOrders(p: number, q: number): Promise<void> {
+    if (!engine) return;
+    const waiting = orders !== null;
+    orders = [p, q];
+    if (waiting) return;
+    const { turns = false, plain = false } = symmetry ?? {};
+    beginBend();
+    try {
+      let set = '';
+      while (orders && set !== String(orders)) {
+        const [a, b]: [number, number] = orders, k = engine.symmetry_curvature(a, b);
+        if (Math.sign(documentK) !== k) {
+          bendTo(k);
+          await settled();
+          if (blocked || Math.sign(documentK) !== k) return;
+          continue; // other numbers may have been asked for meanwhile
+        }
+        if (family === 'elliptic') return;
+        set = String([a, b]);
+        engine.set_symmetry(a, b, turns, plain);
+        refresh();
+        status = `${orderedText(a, b)} · drag any copy and all of them follow`;
+        redraw();
+      }
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    } finally {
+      orders = null;
+    }
+  }
+
+  function changeSymmetry(change: { turns?: boolean; plain?: boolean } | null): void {
+    if (!engine || !symmetry) return;
+    settleBend();
+    engine.begin_action();
+    const { p, q, turns = false, plain = false } = { ...symmetry, ...change };
+    engine.set_symmetry(change ? p : 0, q, turns, plain);
+    refresh();
+    status = !change ? 'The figure alone' : change.turns ? 'Only the turns: a copy is never a mirror image' : change.turns === false ? 'Every line between two tiles is a mirror' : plain ? 'The copies without their tiles' : 'The tiles: three mirrors make them all';
+    redraw();
+    kick();
+  }
+
+  function toggleSymmetry(): void {
+    if (symmetry) changeSymmetry(null);
+    else void setOrders(...STARTS[Math.sign(documentK)]);
+  }
+
   // --- The Cayley–Klein table and the time slider ---
   let timeFrame = 0;
   /** The kind of angle the plane is on its way to, while it is; `timeNamed` when the slider travels with it. */
@@ -535,7 +593,7 @@
 </script>
 
 {#if bendShown}
-  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
+  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family)} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
     {#if blocked}
       <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
         <p>No meaning there: {blocked.names}</p>
@@ -546,11 +604,15 @@
       </div>
     {/if}
     <div class="bend-head">
-      {#if proj}<strong>Projective · no K</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${surfaceSize.toFixed(2)}$` : massHoles.length ? `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$` : 'No hole'} /></strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
-      {#if documentK > 0 && family !== 'cayley_klein'}
+      {#if proj}<strong>Projective · no K</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${surfaceSize.toFixed(2)}$` : massHoles.length ? `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$` : 'No hole'} /></strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
+      {#if symmetry}
+        <button class="bend-switch" role="switch" aria-checked={!!symmetry.turns} aria-label="Turns only" data-tip="With the mirrors, every other copy is a mirror image; with the turns alone, none is" onclick={() => changeSymmetry({ turns: !symmetry?.turns })} transition:glide={{ y: 0, duration: 240 }}><span class:on={!symmetry.turns}>Mirrors</span><i class:on={!!symmetry.turns}></i><span class:on={!!symmetry.turns}>Turns</span></button>
+        <button class="bend-switch" role="switch" aria-checked={!symmetry.plain} aria-label="Tiles" onclick={() => changeSymmetry({ plain: !symmetry?.plain })} transition:glide={{ y: 0, duration: 240 }}><span class:on={!symmetry.plain}>Tiles</span><i class:on={!symmetry.plain}></i></button>
+      {/if}
+      {#if documentK > 0 && family !== 'cayley_klein' && !symmetry}
         <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:glide={{ y: 0, duration: 240 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
       {/if}
-      {#if mode === '2d' && (documentK === 0 || family === 'cayley_klein')}
+      {#if mode === '2d' && (documentK === 0 || family === 'cayley_klein') && !symmetry}
         <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
           <button bind:this={geometryButton} class="plane-pick" aria-haspopup="dialog" aria-expanded={planeOpen === 'geometry'} aria-controls="ck-table" aria-label="Geometry" onclick={() => (planeOpen = planeOpen === 'geometry' ? null : 'geometry')}><small>Geometry</small>{#key nowName}<span><MathText text={nowName} /></span>{/key}<i class:up={planeOpen === 'geometry'}></i></button>
           {#if planeOpen === 'geometry'}
@@ -595,7 +657,7 @@
           {/if}
         </div>
       {/if}
-      {#if documentK === 0 && family !== 'cayley_klein' && !proj && !normed && !hilbert && !riemann}
+      {#if documentK === 0 && family !== 'cayley_klein' && !proj && !normed && !hilbert && !riemann && !symmetry}
         <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
           <button class="plane-pick" aria-haspopup="menu" aria-expanded={planeOpen === 'shape'} aria-label="Shape" onclick={() => (planeOpen = planeOpen === 'shape' ? null : 'shape')}><small>Shape</small>{#key family}<span>{SHAPES.find((entry) => entry.id === (traits.glued ? family : 'euclidean'))?.name}</span>{/key}<i class:up={planeOpen === 'shape'}></i></button>
           {#if planeOpen === 'shape'}
@@ -672,11 +734,33 @@
         <p class="bend-note">Without a hole this is the flat plane. <button class="link" onclick={() => enterRiemann()}>Put a black hole in it</button></p>
       {/if}
     {:else if !proj}
+    {@const repeats = bends(family) && family !== 'elliptic'}
+    <div class="k-row" class:repeats>
+      <div class="k-slider">
+        {#if symmetry && repeats}
+          {@const shown = orders ?? [symmetry.p, symmetry.q]}
+          <div class="order-row" in:glide={{ y: 0, duration: 260 }}>
+            {#each ['p', 'q'] as name, i (name)}
+              <label><MathText text={`$${name} = ${shown[i]}$`} /><input type="range" min="3" max="12" step="1" value={shown[i]} aria-label={i ? 'q: how many meet at each corner' : 'p: the sides of the polygons'} onpointerup={(e) => e.currentTarget.blur()} oninput={(e) => { const to = Number(e.currentTarget.value); void setOrders(i ? shown[0] : to, i ? to : shown[1]); }} /></label>
+            {/each}
+          </div>
+          <div class="bend-marks" in:glide={{ y: 0, duration: 260 }}>
+            <button onclick={() => void setOrders(7, 3)}>{'{7, 3}'} hyperbolic</button>
+            <button onclick={() => void setOrders(4, 4)}>{'{4, 4}'} flat</button>
+            <button onclick={() => void setOrders(5, 3)}>{'{5, 3}'} ball</button>
+          </div>
+        {:else}
     <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal !== null && !bendNamed ? bendGoal : documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
     <div class="bend-marks">
       {#each kMarks as name, index (index)}
         <button onclick={() => bendTo(index - 1)}>{['−1', '0', '+1'][index]} {#key name}<span in:glide={{ y: 0, duration: 220 }}>{name}</span>{/key}</button>
       {/each}
+    </div>
+        {/if}
+      </div>
+      {#if repeats}
+        <button class="symmetry-switch" role="switch" aria-checked={!!symmetry || !!orders} aria-label="Symmetry" data-tip="Repeats the figure in a kaleidoscope" onclick={toggleSymmetry} transition:glide={{ y: 0, duration: 240 }}><svg viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0 0V-10M0 0 8.7 5M0 0-8.7 5M0-10 8.7-5V5L0 10-8.7 5V-5Z" /></svg><span>Symmetry</span></button>
+      {/if}
     </div>
     {#if family === 'cayley_klein'}
       <div class="time-row" transition:slide={{ duration: 320 }}>
