@@ -868,8 +868,8 @@ export class Viewer3D {
     return { point: (point as { id: number } | null)?.id ?? null, curve: (curve as { id: number } | null)?.id ?? null };
   }
 
-  /** Flat export of the current view as SVG: white background, dark ink, no glow. */
-  toSvg(): string {
+  /** Flat export of the current view as SVG: white background, dark ink, no glow. The `words` stand in its corner. */
+  toSvg(words: { text: string; color?: string }[] = []): string {
     const { width, height } = this.size();
     const body: string[] = [];
     const pts = (a: Screen[]) => a.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
@@ -889,12 +889,14 @@ export class Viewer3D {
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
     }, false);
     this.spelled = false;
+    let row = 0;
+    for (const { text, color } of words) for (const line of text.split('\n')) body.push(`<text x="16" y="${28 + 18 * row++}" font-size="14" font-family="sans-serif" fill="${ink(color)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
   }
 
   /** The same flat picture as a PNG (twice the canvas size). */
-  toPng(): Promise<Blob> {
-    const svg = this.toSvg();
+  toPng(words: { text: string; color?: string }[] = []): Promise<Blob> {
+    const svg = this.toSvg(words);
     const { width, height } = this.size();
     return new Promise((resolve, reject) => {
       const image = new Image();

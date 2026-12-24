@@ -20,6 +20,7 @@ use crate::geometry::GeometryFamily;
 use crate::scone::{meet_conics, meet_path, sconic};
 use crate::space::Vec3;
 use crate::spherical::SpherePoint;
+use crate::surfaces::{ANGLE_ARC, ANGLE_WORDS};
 use crate::{
     Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE,
     PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
@@ -1746,8 +1747,47 @@ impl Construction {
                 out.push(tile);
             }
         }
+        self.spherical_angle_items(&index, &mut out);
         self.spherical_measure_items(&index, &mut out);
         out
+    }
+
+    /// The arc of every angle about its vertex, equally large wherever it is on the globe, and its size in degrees.
+    fn spherical_angle_items(&self, index: &Index, out: &mut Vec<crate::space::Item>) {
+        use crate::space::{Item, ItemKind};
+        for (id, vertex, first, sweep) in self.spherical_angles() {
+            let Some(object) = index.get(&id).filter(|o| !o.hidden) else {
+                continue;
+            };
+            let Some(vertex) = from_plane(vertex).map(|p| p.vector()) else {
+                continue;
+            };
+            let at = |part: f64, radius: f64| {
+                let toward = plane_tangent(vertex, first + sweep * part)?;
+                Some(vertex.scale(radius.cos()).add(toward.scale(radius.sin())))
+            };
+            let arc: Vec<Vec3> = (0..=24)
+                .filter_map(|i| at(f64::from(i) / 24.0, ANGLE_ARC))
+                .collect();
+            let color = object.style.as_ref().and_then(|s| s.color.clone());
+            let mut line = Item::polyline(None, vec![arc]);
+            line.id = Some(id.0);
+            line.color = color.clone();
+            line.opacity = 0.85;
+            out.push(line);
+            let Some(position) = at(0.5, ANGLE_ARC * ANGLE_WORDS) else {
+                continue;
+            };
+            out.push(Item {
+                id: Some(id.0),
+                label: Some(format!("{:.1}°", sweep.to_degrees())),
+                hidden: false,
+                color,
+                opacity: 1.0,
+                detail: 0,
+                kind: ItemKind::Label { position },
+            });
+        }
     }
 
     /// The measurements of the document on the globe: each one's number, floating just off the sphere where the
@@ -2624,6 +2664,52 @@ mod tests {
         assert!(done.positions()[&a].length() < 1e-9);
         c.recentre_sphere(a).unwrap();
         assert_eq!(c, done);
+    }
+
+    #[test]
+    fn the_globe_shows_the_angles_of_a_triangle() {
+        use crate::space::ItemKind;
+        // The corner of an octant: three right angles.
+        let mut c = Construction::new_spherical();
+        let a = c.add_point(Vec2::ZERO).unwrap();
+        let b = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
+        let d = c.add_point(Vec2::new(0.0, 1.0)).unwrap();
+        let angles = [(b, a, d), (d, b, a), (a, d, b)]
+            .map(|(first, vertex, second)| c.add_angle(first, vertex, second).unwrap());
+        let shown = |c: &Construction, id: ObjectId| -> Vec<ItemKind> {
+            c.spherical_items()
+                .into_iter()
+                .filter(|item| item.id == Some(id.0))
+                .inspect(|item| {
+                    if let ItemKind::Label { .. } = item.kind {
+                        assert_eq!(item.label.as_deref(), Some("90.0°"));
+                    }
+                })
+                .map(|item| item.kind)
+                .collect()
+        };
+        let corner = |id: ObjectId| from_plane(c.positions()[&id]).unwrap().vector();
+        for (angle, vertex) in angles.into_iter().zip([a, b, d]) {
+            let vertex = corner(vertex);
+            let [ItemKind::Polyline { runs }, ItemKind::Label { position }] = &shown(&c, angle)[..]
+            else {
+                panic!("an angle is an arc and its size");
+            };
+            assert_eq!(runs.len(), 1);
+            for p in &runs[0] {
+                assert!(near(p.length(), 1.0) && near(angle_between(vertex, *p), ANGLE_ARC));
+            }
+            // It opens between the arms, and its size stands in the triangle.
+            let ends = [runs[0][0], runs[0][runs[0].len() - 1]];
+            assert!(near(
+                angle_between(ends[0], ends[1]).cos(),
+                ANGLE_ARC.cos().powi(2)
+            ));
+            assert!(position.x > 0.0 && position.y > 0.0 && position.z > 0.0);
+        }
+        c.set_hidden(angles[0], true).unwrap();
+        assert!(shown(&c, angles[0]).is_empty());
+        assert_eq!(shown(&c, angles[1]).len(), 2);
     }
 
     #[test]
