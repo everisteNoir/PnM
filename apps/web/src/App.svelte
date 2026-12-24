@@ -2368,6 +2368,8 @@
   let texts = new Map<number, Vec2>();
   /** Why a text with values in it shows a `?`. */
   let textProblems = new Map<number, string>();
+  /** What the texts say, for the globe, which has no place for them. */
+  let textWords: { id: number; text: string; color?: string }[] = [];
   function readTexts(): void {
     const flat = engine!.text_positions();
     texts = new Map();
@@ -2376,6 +2378,7 @@
     const live = snapshot.objects.some((o) => o.kind.type === 'text' && o.kind.data.live) ? JSON.parse(engine!.live_texts()) as [number, string, string | null][] : [];
     const said = new Map(live.map(([id, shown]) => [id, shown]));
     for (const o of snapshot.objects) if (o.kind.type === 'text') setLiveText(o.id, said.get(o.id) ?? null);
+    textWords = snapshot.objects.flatMap((o) => (o.kind.type === 'text' && !o.hidden ? [{ id: o.id, text: said.get(o.id) ?? o.kind.data.content, color: o.style?.color }] : []));
     textProblems = new Map(live.flatMap(([id, , problem]) => (problem ? [[id, problem]] : [])));
   }
   /** Where the pointer took hold of the text being dragged, from its corner. */
@@ -3353,11 +3356,13 @@
     return tops.length ? canvas.clientHeight - Math.min(...tops) : 0;
   }
 
-  /** Frames every defined point and the texts; an empty construction returns to the origin. */
+  /** Frames every defined point and the texts; an empty construction returns to the origin. Embedded, the flat picture of the
+   * sphere is framed by its equator too, as large as there is room, and never smaller than the app shows it. */
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
-    if (curved && family !== 'cayley_klein' && !normed && !inversive && (!riemann || traits.glued)) { glideToFrame(); status = traits.framed(model); return; }
+    const equator = embedded && family === 'spherical' ? engine!.curvature_rim() : 0;
+    if (curved && !equator && family !== 'cayley_klein' && !normed && !inversive && (!riemann || traits.glued)) { glideToFrame(); status = traits.framed(model); return; }
     const points = [...positions].filter(([id, p]) => !isAtInfinity(p) && !rim.has(id)).map(([, p]) => p);
     if (inversive) {
       // The circles of a chain or a packing go far beyond its points. One that hardly bends any more is left out.
@@ -3376,25 +3381,33 @@
     }
     const written = textFrames(snapshot);
     points.push(...written.map((text) => text.at));
+    if (equator) points.push({ x: 0, y: 0 });
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
     const minY = Math.min(...points.map((p) => p.y)); const maxY = Math.max(...points.map((p) => p.y));
     const spanX = Math.max(maxX - minX, 2); const spanY = Math.max(maxY - minY, 2);
     const below = takenBelow();
     const height = rect.height - below;
-    let zoom = Math.min(2.5, Math.max(0.25, Math.min(rect.width / (spanX * WORLD_SCALE * 1.5), height / (spanY * WORLD_SCALE * 1.5))));
+    const least = equator ? frameOf(model).zoom : .25;
+    let zoom = equator ? Math.max(least, (Math.min(rect.width, height) - 50) / (2 * equator * WORLD_SCALE))
+      : Math.min(2.5, Math.max(least, Math.min(rect.width / (spanX * WORLD_SCALE * 1.5), height / (spanY * WORLD_SCALE * 1.5))));
     // The words are as large at any zoom, so they are measured on the screen. Those wider than most of it cannot be helped.
     const clear = 48;
     const reach = (scale: number) => {
       const xs = [minX * scale, maxX * scale], ys = [minY * scale, maxY * scale];
+      // The equator is only a guide: it may come nearer to the border than what is drawn, where things dissolve.
+      if (equator) { const near = equator * scale - 24; xs.push(-near, near); ys.push(-near, near); }
       for (const { at, w, h } of written) { xs.push(at.x * scale + Math.min(w, rect.width * .6)); ys.push(at.y * scale + Math.min(h, height * .6)); }
       return { left: Math.min(...xs), right: Math.max(...xs), low: Math.min(...ys), high: Math.max(...ys) };
     };
     let box = reach(WORLD_SCALE * zoom);
-    while (written.length && zoom > .25 && (box.right - box.left > rect.width - 2 * clear || box.high - box.low > height - 2 * clear)) {
-      zoom = Math.max(.25, zoom * .96);
+    const tooLarge = () => box.right - box.left > rect.width - 2 * clear || box.high - box.low > height - 2 * clear;
+    while ((written.length || equator) && zoom > least && tooLarge()) {
+      zoom = Math.max(least, zoom * .96);
       box = reach(WORLD_SCALE * zoom);
     }
+    // Some of it is so near the south pole that it cannot all be seen: the equator stays in the middle.
+    if (equator && tooLarge()) { glideToFrame(); status = traits.framed(model); return; }
     glideTo({ x: -(box.left + box.right) / 2, y: (box.low + box.high) / 2 - below / 2, zoom });
     status = 'Fitted to construction';
   }
@@ -4087,7 +4100,7 @@
       ontransitionend={(event) => { if (event.propertyName === 'transform' && mode === '3d') flatAsleep = true; }}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' ? textWords : []} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>

@@ -9,6 +9,11 @@
     <link rel="modulepreload" href="%BASE_URL%wasm/pnm_core.js" />
     <link rel="preload" as="fetch" type="application/wasm" crossorigin href="%BASE_URL%wasm/pnm_core_bg.wasm" />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%icon.svg" />
+    <!-- In a frame with a colour of its own (see docs/EMBEDDING.md), no black shows while the scripts load. -->
+    <script>
+      { const query = new URLSearchParams(location.search), bg = query.get('bg');
+        if (query.get('embed') === '1' && /^[0-9a-f]{6}$/i.test(bg)) document.documentElement.style.setProperty('--bg', `#${bg}`); }
+    </script>
     <title>PnM — Punctum et Motus</title>
   </head>
   <body>

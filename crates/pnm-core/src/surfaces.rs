@@ -366,8 +366,8 @@ impl SurfaceConfig {
 }
 
 /// The arc of an angle in space, how far beyond it its size is written, and how far a dimension line stands off.
-const ANGLE_ARC: f64 = 0.24;
-const ANGLE_WORDS: f64 = 1.7;
+pub(crate) const ANGLE_ARC: f64 = 0.24;
+pub(crate) const ANGLE_WORDS: f64 = 1.7;
 const DIMENSION_OFFSET: f64 = 0.16;
 /// How far a curve on a surface may be from the pieces it is drawn in, and how long a piece may be, in space.
 const FLAT: f64 = 0.002;

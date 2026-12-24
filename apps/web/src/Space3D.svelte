@@ -3,6 +3,7 @@
   import { glide } from './lib/motion';
   import { onDestroy, onMount, tick } from 'svelte';
   import { embedded } from './lib/embed';
+  import { legibleHex } from './lib/ground';
   import { isManim, onTheme } from './lib/theme';
   import { readCopies } from './lib/spaceCopies';
   import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
@@ -24,6 +25,8 @@
   export let onspot: (id: number) => { x: number; y: number } | undefined = () => undefined;
   /** Default colours of the document's objects on the globe, by object id. */
   export let tones: ReadonlyMap<number, string> = new Map();
+  /** The texts of a document on the globe. They have no place on it, and stand in the corner of the view. */
+  export let words: { id: number; text: string; color?: string }[] = [];
   export let onglobe: (phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
   export let filename = 'construction';
   export let onstatus: (text: string) => void = () => {};
@@ -214,6 +217,8 @@
     // Items without a colour of their own take the colour of their kind: on the globe the items are the document's objects.
     for (const item of data.items) {
       if (item.color || item.id === undefined) continue;
+      // The size of an angle on the globe is written in the ink of the names, as on the plane.
+      if (globe && !surface && item.kind.type === 'label') continue;
       // The objects of the space fading into or out of a surface come with ids set apart.
       item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') ?? tones.get(item.id - FADING_SOLIDS) : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
@@ -224,6 +229,8 @@
       item.body = BODIES[type];
     }
     data.items.push(...plane);
+    // The shades of a surface's skin are those of a grey body, on any ground.
+    for (const item of data.items) if (item.color && item.label !== 'skin') item.color = legibleHex(item.color);
     count = data.items.length;
     const fade = engine.surface_fade();
     viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });
@@ -677,8 +684,8 @@
   export function fit(): void { viewer?.reset(); }
   export function getOrbit(): { yaw: number; pitch: number; zoom: number } { return viewer?.getOrbit() ?? { yaw: 0.9, pitch: 0.45, zoom: 1 }; }
   export function setOrbit(yaw: number, pitch: number, zoom: number): void { viewer?.setOrbit(yaw, pitch, zoom); }
-  export function exportSvg(): void { if (viewer) { save(new Blob([viewer.toSvg()], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } }
-  export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
+  export function exportSvg(): void { if (viewer) { save(new Blob([viewer.toSvg(words)], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } }
+  export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(words), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
 
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
@@ -699,6 +706,11 @@
 <canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" oncontextmenu={contextMenu}></canvas>
 
 {#if visible}
+  {#if words.length}
+    <div class="globe-words" transition:glide={{ y: 0, duration: 200 }}>
+      {#each words as { id, text, color } (id)}<p style:color={color ? legibleHex(color) : null} transition:glide={{ y: 0, duration: 200 }}>{text}</p>{/each}
+    </div>
+  {/if}
   {#if picked.length > 0 || zArmed !== null}
     <div class="finish-chip glass" transition:glide={{ y: 0, duration: 200 }}>
       {#if current.variable && picked.length >= 3}<button onclick={finishVariable}>Done</button>{/if}

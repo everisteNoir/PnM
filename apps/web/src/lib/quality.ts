@@ -5,6 +5,7 @@
  * drawing, until the motion stops; then they fade back. The dissolve at the screen edge is never part of this.
  * Fast machines never leave full quality, however seldom they are asked to draw.
  */
+import { onLight } from './ground';
 import { isManim } from './theme';
 
 const IDLE_GAP = 500; // ms between drawn frames: the earlier ones say nothing about this one
@@ -14,6 +15,7 @@ const SLOW_FRAMES = 8; // a few slow frames, as when the plane bends, are not la
 const SLOW_MS = 300;  // ...unless together they already took this long (one huge scene can take seconds a frame)
 const CALM_MS = 900;  // this long without a frame and the lag is over
 const FADE_MS = 450;  // how long the glows take to go and to come back
+const FULL = onLight ? .35 : 1; // on a light ground a glow is a shade in the colour of the ink, and a strong one would be a smudge
 
 let lastEnd = 0;
 let smoothed = 16;
@@ -34,12 +36,12 @@ export function onLag(listener: (lagging: boolean) => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** How strongly glows are drawn just now, from 1 (all there) to 0 (gone while the machine lags). The Manim theme
+/** How strongly glows are drawn just now, from `FULL` (all there) to 0 (gone while the machine lags). The Manim theme
  *  has none: its strokes are flat. */
 export function glow(now = performance.now()): number {
   if (isManim()) return 0;
   const t = Math.min(1, Math.max(0, (now - since) / FADE_MS));
-  return from + ((lagging ? 0 : 1) - from) * t;
+  return FULL * (from + ((lagging ? 0 : 1) - from) * t);
 }
 
 /** True while the glows are on their way out or back, so more frames are wanted. */
@@ -54,7 +56,7 @@ export function lowQuality(): boolean {
 
 function change(next: boolean): void {
   const now = performance.now();
-  from = glow(now);
+  from = glow(now) / FULL;
   lagging = next;
   since = now;
   for (const listener of listeners) listener(next);

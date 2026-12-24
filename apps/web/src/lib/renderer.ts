@@ -1,4 +1,5 @@
 import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
+import { behind, legible, legibleHex } from './ground';
 import { curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
 import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
@@ -527,7 +528,7 @@ const DASH_PATTERNS: Record<DashKind, number[]> = { solid: [], dashed: [5, 3.5],
 const isDefaultStyle = (style?: ObjectStyle) => !style || (!style.color && style.width === undefined && (!style.dash || style.dash === 'solid') && style.opacity === undefined && style.point_size === undefined && !style.arrow);
 const rgbOf = (style?: ObjectStyle) => {
   const hex = style?.color;
-  return hex && /^#[0-9a-f]{6}$/i.test(hex) ? `${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}` : inkRgb();
+  return hex && /^#[0-9a-f]{6}$/i.test(hex) ? legible(`${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)}`) : inkRgb();
 };
 
 /** The colour an object is drawn in: its own, or white; the accent while it is selected or hovered and has none. */
@@ -574,7 +575,7 @@ const smoothStep = (t: number) => t * t * (3 - 2 * t);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3.2);
 
 /** The one colour of light that marks what you are touching: a selected, hovered or dragged object. */
-export const ACCENT = '127,212,255';
+export const ACCENT = legible('127,212,255');
 /** In the Manim theme what you touch turns yellow, as Manim marks things. */
 const accent = () => (isManim() ? MANIM_GOLD : ACCENT);
 
@@ -614,7 +615,10 @@ function stampSprite(context: CanvasRenderingContext2D, x: number, y: number, ra
   context.globalAlpha = outer;
 }
 
-const WHITE = '255,255,255';
+const WHITE = legible('255,255,255');
+/** Light in spacetime; the absolute, the line at infinity and the arrows of a glued side; what a hole or a neck gives off. */
+const LIGHT = legible('255,209,128'), AMBER = legible('217,164,65');
+const starlight = () => legible(isManim() ? '242,178,94' : '255,201,138');
 /** The ink of lines, points, names and axes: white in Space, parchment cream in the Manim theme. */
 const inkRgb = () => (isManim() ? MANIM_INK : WHITE);
 const MANIM_JADE = rgbOf({ color: MANIM_TONES.line });
@@ -802,7 +806,7 @@ export function drawConstruction(
       context.moveTo(cx - run, cy - rise);
       context.lineTo(cx + run, cy + rise);
       context.lineWidth = 1.2;
-      context.strokeStyle = `rgba(255,209,128,${.34 * Math.min(1, axesP * 1.6)})`;
+      context.strokeStyle = `rgba(${LIGHT},${.34 * Math.min(1, axesP * 1.6)})`;
       context.stroke();
       context.setLineDash([]);
       // The system's italic face is used nowhere else, and loading it would stop the picture for a sixth of a second.
@@ -848,7 +852,7 @@ export function drawConstruction(
         context.lineTo(p.x, p.y);
         context.lineTo(q.x, q.y);
         context.closePath();
-        context.fillStyle = timeLike ? `rgba(255,209,128,${.055 * strength})` : `rgba(140,180,255,${.035 * strength})`;
+        context.fillStyle = timeLike ? `rgba(${LIGHT},${.055 * strength})` : `rgba(140,180,255,${.035 * strength})`;
         context.fill();
       }
       context.beginPath();
@@ -859,7 +863,7 @@ export function drawConstruction(
         context.lineTo(q.x, q.y);
       }
       context.lineWidth = 1.1;
-      context.strokeStyle = `rgba(255,209,128,${.5 * strength})`;
+      context.strokeStyle = `rgba(${LIGHT},${.5 * strength})`;
       context.stroke();
       context.setLineDash([]);
     }
@@ -880,7 +884,7 @@ export function drawConstruction(
     }
     context.setLineDash([6, 5]);
     context.lineWidth = 1.1;
-    context.strokeStyle = `rgba(217,164,65,${.62 * absoluteAlpha})`;
+    context.strokeStyle = `rgba(${AMBER},${.62 * absoluteAlpha})`;
     context.stroke();
     context.setLineDash([]);
   }
@@ -925,10 +929,10 @@ export function drawConstruction(
       context.fillStyle = `rgba(${inkRgb()},.02)`;
       context.fill();
       context.lineWidth = 1.6;
-      context.strokeStyle = 'rgba(217,164,65,.62)';
+      context.strokeStyle = `rgba(${AMBER},.62)`;
       context.stroke();
       if (cy - scale > 22) {
-        context.fillStyle = 'rgba(217,164,65,.7)';
+        context.fillStyle = `rgba(${AMBER},.7)`;
         context.font = uiFont(11);
         context.textAlign = 'center';
         context.fillText('line at infinity · opposite points are one', cx, cy - scale - 9);
@@ -1096,7 +1100,7 @@ function drawTint(context: CanvasRenderingContext2D, { values, columns, rows, st
 /** The neck of a wormhole: the shortest circle round it, and the light it seems to give off. */
 function drawNeck(context: CanvasRenderingContext2D, cx: number, cy: number, radius: number): void {
   if (radius < 1) return;
-  const light = isManim() ? '242,178,94' : '255,201,138', strength = Math.min(1, radius / 14);
+  const light = starlight(), strength = Math.min(1, radius / 14);
   const from = radius * .55, to = radius * 1.7, at = (radius - from) / (to - from);
   const glow = context.createRadialGradient(cx, cy, from, cx, cy, to);
   glow.addColorStop(0, `rgba(${light},0)`);
@@ -1122,7 +1126,7 @@ function drawHole(context: CanvasRenderingContext2D, hole: HoleShape, width: num
   const ring = Array.from({ length: hole.ring.length / 2 }, (_, i) => screenPoint({ x: hole.ring[2 * i], y: hole.ring[2 * i + 1] }, width, height, view));
   const reach = Math.max(...ring.map((p) => Math.hypot(p.x - at.x, p.y - at.y)));
   if (!(reach > .3) || at.x + 3 * reach < 0 || at.y + 3 * reach < 0 || at.x - 3 * reach > width || at.y - 3 * reach > height) return;
-  const light = isManim() ? '242,178,94' : '255,201,138';
+  const light = starlight();
   const glow = context.createRadialGradient(at.x, at.y, reach * .9, at.x, at.y, reach * 3);
   const strength = Math.min(1, reach / 12);
   glow.addColorStop(0, `rgba(${light},${.3 * strength})`);
@@ -1168,7 +1172,7 @@ function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, heigh
   side(-w, -h, -w, h, true);
   side(w, -h, w, h, true);
   context.setLineDash([]);
-  context.strokeStyle = 'rgba(217,164,65,.85)';
+  context.strokeStyle = `rgba(${AMBER},.85)`;
   context.lineWidth = 1.8;
   context.lineCap = 'round';
   context.lineJoin = 'round';
@@ -1294,7 +1298,7 @@ const pointSize = (object: GeometryObject) => (isManim() ? (object.kind.type !==
 /** How far apart the strokes on a common region are, in pixels, and how far a cross reaches. */
 const HATCH_GAP = 10, CROSS_REACH = HATCH_GAP / 3;
 /** The colour of the crosses on what is left out. */
-const LEFT_OUT = '252,98,85';
+const LEFT_OUT = legible('252,98,85');
 /** How strongly the region of one inequality, the hatching and the crosses show. */
 const REGION = { own: .05, hatch: .42, cross: .5 }, REGION_MANIM = { own: .08, hatch: .55, cross: .6 };
 
@@ -1390,7 +1394,7 @@ function drawCurve(pen: Pen, maps: SceneMaps, object: GeometryObject, width: num
     const head: number[] = [];
     pen.beginPath();
     traceCurve(pen, maps, object, width, height, view, easeOut(sweep), head);
-    pen.stroke(plainStroke('235,250,255', (object.style?.width ?? 2.4) + 1.6, .95 * (1 - sweep * sweep) * light), faded);
+    pen.stroke(plainStroke(legible('235,250,255'), (object.style?.width ?? 2.4) + 1.6, .95 * (1 - sweep * sweep) * light), faded);
     for (let i = 0; i < head.length; i += 2) pen.glow(head[i], head[i + 1], 22, (1 - sweep) * light * faded, ACCENT);
   }
   if (light > .01) for (let i = 0; i < tips.length; i += 2) pen.glow(tips[i], tips[i + 1], 16, light * faded, WHITE);
@@ -1483,13 +1487,13 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
       const own = object.style?.color ? rgbOf(object.style) : MANIM_JADE;
       context.fillStyle = `rgba(${lit(object.id) ? accent() : own},.85)`;
       context.fill();
-      context.strokeStyle = 'rgba(17,17,17,.9)';
+      context.strokeStyle = `rgba(${behind('17,17,17')},.9)`;
       context.lineWidth = 1.5;
       context.stroke();
       if (object.kind.type !== 'measure') {
         const mid = first + sweep / 2;
         const text = object.label ?? `${((size ?? sweep) * 180 / Math.PI).toFixed(0)}°`;
-        context.fillStyle = 'rgb(17,17,17)';
+        context.fillStyle = `rgb(${behind('17,17,17')})`;
         context.textBaseline = 'middle';
         const px = object.label ? 17 : 12;
         context.font = `${px}px KaTeX_Main, serif`;
@@ -1599,7 +1603,7 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
   const infinite = measured.value === Infinity;
   context.lineJoin = 'round';
   context.lineWidth = 3;
-  context.strokeStyle = 'rgba(5,8,14,.75)';
+  context.strokeStyle = `rgba(${behind('5,8,14')},.75)`;
   context.textAlign = 'center';
   if (infinite) {
     // ∞ is a sign, not a number: it stays upright (turned along a steep line it would read as an 8) and stands
@@ -1685,7 +1689,7 @@ function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at:
   if (on) {
     context.beginPath();
     context.roundRect(box.x, box.y, box.w, box.h, 7);
-    context.fillStyle = 'rgba(20,40,60,.82)';
+    context.fillStyle = `rgba(${behind('20,40,60')},.82)`;
     context.fill();
     context.strokeStyle = `rgba(${accent()},.6)`;
     context.lineWidth = 1;
@@ -1769,7 +1773,7 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
     const tall = size + 8;
     context.beginPath();
     context.roundRect(at.x - half, at.y - tall / 2, half * 2, tall, 6);
-    context.fillStyle = on ? 'rgba(20,40,60,.82)' : 'rgba(8,12,20,.62)';
+    context.fillStyle = on ? `rgba(${behind('20,40,60')},.82)` : `rgba(${behind('8,12,20')},.62)`;
     context.fill();
     context.lineWidth = 1;
     context.strokeStyle = `rgba(${inkOf(object.style, on)},${on ? .9 : .45})`;
@@ -1780,6 +1784,7 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
   context.restore();
 }
 
+const SHADOW = legible('160,200,255');
 /** Where the 3D points stand over the Oxy plane: a dim ring, with the height when it is not on the plane. */
 function drawShadows(context: CanvasRenderingContext2D, extras: Extras, width: number, height: number, view: CanvasView): void {
   for (const s of extras.shadows ?? []) {
@@ -1787,12 +1792,12 @@ function drawShadows(context: CanvasRenderingContext2D, extras: Extras, width: n
     if (p.x < -20 || p.y < -20 || p.x > width + 20 || p.y > height + 20) continue;
     context.beginPath();
     context.arc(p.x, p.y, 4, 0, Math.PI * 2);
-    context.strokeStyle = 'rgba(160,200,255,.55)';
+    context.strokeStyle = `rgba(${SHADOW},.55)`;
     context.setLineDash([2, 2]);
     context.lineWidth = 1;
     context.stroke();
     context.setLineDash([]);
-    context.fillStyle = 'rgba(160,200,255,.5)';
+    context.fillStyle = `rgba(${SHADOW},.5)`;
     context.font = uiFont(10);
     const z = Math.abs(s.z) > 1e-6 ? ` z=${Math.round(s.z * 100) / 100}` : '';
     context.fillText(`${s.label ?? ''}${z}`, p.x + 8, p.y - 8);
@@ -1970,7 +1975,7 @@ function dotAt(position: Vec2, object: GeometryObject, width: number, height: nu
     x: p.x, y: p.y, size, rgb, alpha: Math.min(1, alpha),
     glow: ((emphasised ? 26 : 17) + 34 * pulse) * Math.max(.6, size / 3.6), glowAlpha: light > .01 ? Math.min(1, (emphasised ? .85 : .6) + .4 * pulse) * light : 0,
     ring: (derived || emphasised) && !manim ? (emphasised ? 7.5 : 5.5) : 0, ringRgb: emphasised ? rgb : inkRgb(), ringAlpha: emphasised ? .85 : .5,
-    hollow: ideal ? (manim ? '17,17,17,.95' : '6,9,15,.92') : null,
+    hollow: ideal ? (manim ? `${behind('17,17,17')},.95` : `${behind('6,9,15')},.92`) : null,
   };
 }
 
@@ -2438,7 +2443,7 @@ function drawPins(context: CanvasRenderingContext2D, construction: Construction,
     if (pin.ring > 0 && pin.ring < 1) {
       context.beginPath();
       context.arc(0, 0, 4 + pin.ring * 14, 0, Math.PI * 2);
-      context.strokeStyle = TONES.fixed;
+      context.strokeStyle = legibleHex(TONES.fixed);
       context.lineWidth = 1.5;
       context.globalAlpha = alpha * (1 - pin.ring);
       context.stroke();
@@ -2457,9 +2462,9 @@ function drawPins(context: CanvasRenderingContext2D, construction: Construction,
     context.roundRect(-6, -12, 12, 3.5, 1.75); // the rim against the paper
     context.moveTo(-2.6, -12); context.lineTo(-2.2, -17); context.lineTo(2.2, -17); context.lineTo(2.6, -12); context.closePath();
     context.roundRect(-5, -21, 10, 4.5, 2.25); // where the thumb goes
-    context.shadowColor = TONES.fixed;
+    context.shadowColor = legibleHex(TONES.fixed);
     context.shadowBlur = 9 * glow();
-    context.fillStyle = TONES.fixed;
+    context.fillStyle = legibleHex(TONES.fixed);
     context.fill();
     context.restore();
   }
@@ -2479,7 +2484,7 @@ function drawConstraintMarks(context: CanvasRenderingContext2D, construction: Co
     const x = p.x + dx, y = p.y + dy;
     context.beginPath();
     context.roundRect(x - w / 2, y - 8, w, 16, 8);
-    context.fillStyle = 'rgba(8,10,14,.82)';
+    context.fillStyle = `rgba(${behind('8,10,14')},.82)`;
     context.fill();
     context.strokeStyle = `rgba(${inkRgb()},.45)`;
     context.lineWidth = 1;
