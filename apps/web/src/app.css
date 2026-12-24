@@ -73,6 +73,9 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 }
 .canvas-overlay strong { color: var(--text); font-size: 14px; }
 .canvas-overlay small { max-width: 330px; line-height: 1.6; }
+.canvas-overlay a { color: var(--text); text-underline-offset: 3px; }
+/* What the engine says of a broken file can be long; a frame can be small. */
+.canvas-overlay [role="alert"] { max-width: 420px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
 .loading-orb { position: relative; width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 24px #fff, 0 0 60px rgba(255, 255, 255, .5); animation: breathe 2s ease-in-out infinite; }
 /* One thin ring now and then. The box never changes and only the radius of its gradient grows, so the ring stays
    one line thick and stays on the dot's centre. */
@@ -734,3 +737,13 @@ html[data-theme='manim'] .aura { display: none; }
 .toolbar-editor-list button { width: 26px; height: 26px; border-radius: 7px; color: var(--muted); }
 .toolbar-editor-list button:not(:disabled):hover { background: rgba(255, 255, 255, .08); color: var(--text); }
 .toolbar-editor-list button:disabled { opacity: .25; cursor: default; }
+
+/* ---- Embedded in another page (embed=1): the figure, its sliders and three buttons, in a frame of any size. ---- */
+html[data-embed], html[data-embed] body, html[data-embed] #app { min-width: 0; min-height: 0; }
+/* The page around the frame scrolls on when the wheel or a finger is over the figure. */
+html[data-embed], html[data-embed] body { overscroll-behavior: auto; }
+html[data-embed] .geometry-canvas, html[data-embed] .space3d { touch-action: pan-y; }
+/* No toolbar takes room: the sliders stand beside the buttons, or right above them in a narrow frame. */
+html[data-embed] .zoom-pill { left: 10px; bottom: 10px; }
+html[data-embed] .params { right: 10px; bottom: 10px; }
+@media (max-width: 760px) { html[data-embed] .params { left: 10px; bottom: 66px; } }

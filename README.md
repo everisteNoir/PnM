@@ -48,6 +48,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - A keyboard-shortcut list (`?`) and a search box in the Objects tab.
 - Colours by kind of object, after celestial bodies (a pinned point is a red giant, a circle Saturn, a conic a violet nebula); your own colour always wins.
 - Local autosave and restoration without accounts or a server; open `.pnm.json` and `.ggb` by file picker or drag-and-drop.
+- **Links and embedding:** open a figure from its web address (`?src=`), or show only the figure in an `<iframe>` of another page (`?embed=1&src=`). See [docs/EMBEDDING.md](docs/EMBEDDING.md).
 - Initial Tauri 2 desktop shell using the same web/WASM frontend.
 - GitHub Actions workflows for checks and GitHub Pages deployment.
 
@@ -55,7 +56,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 
 - Outside the Euclidean plane: `.ggb` export and function graphs. Spacetime documents have no constraints, loci, arcs or 3D objects; glued surfaces have no conics, slope or 3D objects.
 - Elliptic documents have no rays, semicircles, translations or 3D objects beyond the half sphere. Spherical documents have no 3D objects beyond the globe. Projective documents have no constraints and no conic sections other than those through five points or touching five lines. Arcs of a Cayley–Klein plane carry no points, and in 3D a hyperbolic document shows its plane on a surface only. Tools that have no meaning in a geometry are not offered in its dock.
-- Cloud accounts, synchronization, collaboration, sharing links, or server-side storage.
+- Cloud accounts, synchronization, collaboration, uploading a drawing to get a link to it, or server-side storage.
 - Angulus and other external formats (no authorised samples or specifications yet). The `.ggb` writer leaves out conics given by an equation, constraints, the copies of a kaleidoscope and what GeoGebra has no command for, and lists them.
 - Lists, statistics, spreadsheet, CAS and scripting from GeoGebra files.
 - Moving a selection as one outside the Euclidean plane.

@@ -5,6 +5,7 @@ import { CurveLayer } from './glLayer';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
 import { runsOf, type CopyGroup, type SpaceCopies } from './spaceCopies';
+import { embedded, scrollsPage } from './embed';
 import { isManim, smooth as manimSmooth } from './theme';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
@@ -275,6 +276,7 @@ export class Viewer3D {
       this.dragging = null;
     };
     const wheel = (e: WheelEvent) => {
+      if (scrollsPage(e)) return;
       e.preventDefault();
       this.zoomBy(Math.exp(-e.deltaY * 0.0012));
     };
@@ -283,12 +285,16 @@ export class Viewer3D {
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('wheel', wheel, { passive: false });
+    // Embedded, a finger going up or down scrolls the page, unless it holds a point or a second one is down.
+    const touch = (e: TouchEvent) => { if (tool || fingers.size >= 2) e.preventDefault(); };
+    if (embedded) canvas.addEventListener('touchstart', touch, { passive: false });
     this.disposers.push(
       () => canvas.removeEventListener('pointerdown', down),
       () => canvas.removeEventListener('pointermove', move),
       () => canvas.removeEventListener('pointerup', up),
       () => canvas.removeEventListener('pointercancel', up),
       () => canvas.removeEventListener('wheel', wheel),
+      () => canvas.removeEventListener('touchstart', touch),
     );
   }
 

@@ -6,6 +6,11 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Figures from a web address, and figures inside other pages.** `?src=` opens a `.pnm.json` or `.ggb` file from the web in
+  the app; with `embed=1` as well, only the figure is shown, with its sliders, zoom and a **Reset** button, for an
+  `<iframe>`. `view`, `grid`, `axes` and `theme` choose how it is first shown. A figure that is only looked at leaves the
+  draft alone, and an embedded one keeps nothing on the device and lets the page around it scroll, by wheel and by finger.
+  See `docs/EMBEDDING.md`.
 - **Riemann: the plane round black holes**, in the Geometry table. Lines are rays of light, bent by each hole or swallowed
   by it, and distances are the time light takes, after an exact solution of general relativity. Choosing it keeps the
   figure, puts a hole in the view and lets the plane bend round it. A slider sets the masses, the **Black hole** tool adds

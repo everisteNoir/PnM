@@ -2,6 +2,7 @@
   import { toneOfKind } from './lib/palette';
   import { glide } from './lib/motion';
   import { onDestroy, onMount, tick } from 'svelte';
+  import { embedded } from './lib/embed';
   import { isManim, onTheme } from './lib/theme';
   import { readCopies } from './lib/spaceCopies';
   import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
@@ -129,7 +130,7 @@
     viewer = new Viewer3D(canvas);
     viewer.handler = { down: onDown, move: onMove, up: onUp };
     viewer.onview = (z) => onzoom(z);
-    const key = (e: KeyboardEvent) => { if (visible && !globe) onKey(e); };
+    const key = (e: KeyboardEvent) => { if (visible && !globe && !embedded) onKey(e); };
     window.addEventListener('keydown', key);
     let start: { x: number; y: number; t: number } | null = null;
     const pdown = (e: PointerEvent) => {
@@ -704,5 +705,5 @@
       <button onclick={cancel}>Cancel</button>
     </div>
   {/if}
-  {#if message}<p class="hint3d glass" aria-live="polite" transition:glide={{ y: 0, duration: 200 }}>{message}</p>{/if}
+  {#if message && !embedded}<p class="hint3d glass" aria-live="polite" transition:glide={{ y: 0, duration: 200 }}>{message}</p>{/if}
 {/if}
