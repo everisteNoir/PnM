@@ -100,6 +100,7 @@ export const ICONS: Record<string, string> = {
   constrain_on_hyperbola: `<path d="M4 4c3 5 3 11 0 16M20 4c-3 5-3 11 0 16" opacity=".6"/>${dot(20, 12, 2)}`,
   constrain_on_parabola: `<path d="M5 4c1 14 4 14 7 14s6 0 7-14" opacity=".6"/>${dot(12, 18, 2)}`,
   function: '<path d="M3 18c4 0 5-12 9-12s5 12 9 12"/>',
+  region_corners: `<path d="M4 19V8l6-3 9 14z" fill="currentColor" fill-opacity=".22"/>${dot(4, 19)}${dot(4, 8)}${dot(10, 5)}${dot(19, 19)}`,
   present: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4M10.5 7.5l4 2.5-4 2.5z" stroke-linejoin="round"/>',
   tangent: `<circle cx="9" cy="14" r="6"/><path d="M3 20L21 6"/>${dot(16.5, 8.6, 1.7)}`,
   constrain_fixed: '<path d="M12 4v10M8 8h8"/><path d="M6 20h12M9 14l-3 6M15 14l3 6"/>',

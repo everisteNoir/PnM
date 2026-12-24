@@ -1,0 +1,719 @@
+//! Curves given by an equation in x and y, and the regions given by inequalities.
+//!
+//! An inequality is kept as an [`ObjectKind::Implicit`], as an equation is. All those that are shown make one system,
+//! and what they have in common is its region. A linear inequality cuts the frame exactly; any other is followed on a
+//! grid of cells, which gives closed outlines to fill as well as the curve itself.
+
+use crate::export::clip_parameters;
+use crate::expr::{self, Env, Expr, Op, Program, Relation, Scratch};
+use crate::{
+    Construction, GeometryError, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE, RELATIVE_TOLERANCE,
+};
+
+/// How often the stretch between two nodes of the grid is halved to find where a curve crosses it.
+const HALVINGS: usize = 8;
+/// Across a true crossing the values come together as the stretch shrinks. If this much of their difference is left,
+/// there is a jump or a pole, and no curve.
+const JUMP: f64 = 0.25;
+
+/// `a x + b y + c`, which is 0 on the border of a linear inequality and negative inside.
+pub(crate) type Linear = [f64; 3];
+
+/// A formula in x and y with the names it uses.
+struct Side {
+    formula: Expr,
+    relation: Relation,
+    earlier: Vec<(String, Expr)>,
+}
+
+/// A formula that is asked for many values.
+struct Field<'a> {
+    formula: &'a Expr,
+    relation: Relation,
+    env: Env<'a>,
+    program: Option<Program>,
+    scratch: Scratch,
+}
+
+impl Field<'_> {
+    /// The value at `p` (NaN where it is undefined) and whether the relation holds there. For an equation, that is
+    /// one side of its curve.
+    fn at(&mut self, p: Vec2) -> (f64, bool) {
+        let value = match &self.program {
+            Some(program) => program.eval(p.x, p.y, &mut self.scratch),
+            None => {
+                self.env.y = p.y;
+                self.formula.eval_in(p.x, &self.env)
+            }
+        };
+        let value = if value.is_finite() { value } else { f64::NAN };
+        (
+            value,
+            value < 0.0 || value == 0.0 && self.relation == Relation::AtMost,
+        )
+    }
+}
+
+/// A place where an outline crosses the grid, and whether the curve goes through it. It does not at the edge of the
+/// frame, nor where the formula jumps or stops being defined.
+type Crossing = (Vec2, bool);
+
+/// The closed outlines of where `at` holds within the frame, each with that on its left.
+fn outlines(
+    at: &mut dyn FnMut(Vec2) -> (f64, bool),
+    (min, max): (Vec2, Vec2),
+    (cols, rows): (usize, usize),
+) -> Vec<Vec<Crossing>> {
+    // The grid has one more node all round, in the same place as the border but outside: so every outline closes.
+    let (nx, ny) = (cols + 3, rows + 3);
+    let along = |k: usize, cells: usize, lo: f64, hi: f64| {
+        lo + (hi - lo) * (k.clamp(1, cells + 1) - 1) as f64 / cells as f64
+    };
+    let place = |node: usize| {
+        Vec2::new(
+            along(node % nx, cols, min.x, max.x),
+            along(node / nx, rows, min.y, max.y),
+        )
+    };
+    let mut nodes = vec![(f64::NAN, false); nx * ny];
+    for j in 1..ny - 1 {
+        for i in 1..nx - 1 {
+            nodes[j * nx + i] = at(place(j * nx + i));
+        }
+    }
+    // Edge `2n` runs from node `n` to the right and edge `2n + 1` upwards; the outline goes from each to the next.
+    const NONE: usize = usize::MAX;
+    let mut next = vec![NONE; 2 * nx * ny];
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let low = j * nx + i;
+            // Anticlockwise from the lower left.
+            let inside = [low, low + 1, low + nx + 1, low + nx].map(|n| nodes[n].1);
+            if inside.iter().all(|b| *b == inside[0]) {
+                continue;
+            }
+            let edges = [2 * low, 2 * (low + 1) + 1, 2 * (low + nx), 2 * low + 1];
+            let crossed: Vec<usize> = (0..4)
+                .filter(|e| inside[*e] != inside[(e + 1) % 4])
+                .collect();
+            let n = crossed.len();
+            // With two opposite corners inside, the middle says whether they hang together.
+            let joined = n == 4 && at((place(low) + place(low + nx + 1)) * 0.5).1;
+            for k in (0..n).filter(|k| inside[crossed[*k]]) {
+                let to = if joined { k + 1 } else { k + n - 1 } % n;
+                next[edges[crossed[k]]] = edges[crossed[to]];
+            }
+        }
+    }
+    let mut cross = |edge: usize| -> Crossing {
+        let first = edge / 2;
+        let second = first + if edge % 2 == 1 { nx } else { 1 };
+        let (inner, outer) = if nodes[first].1 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let (mut a, mut b) = (place(inner), place(outer));
+        if a == b {
+            return (a, false);
+        }
+        let (mut u, mut v) = (nodes[inner].0, nodes[outer].0);
+        let before = (u - v).abs();
+        for _ in 0..HALVINGS {
+            let middle = (a + b) * 0.5;
+            let (value, holds) = at(middle);
+            if holds {
+                (a, u) = (middle, value);
+            } else {
+                (b, v) = (middle, value);
+            }
+        }
+        let real = (u - v).abs() < before * JUMP;
+        let t = if real && u != v { u / (u - v) } else { 0.0 };
+        (a + (b - a) * t, real)
+    };
+    let mut rings = Vec::new();
+    for start in 0..next.len() {
+        let (mut edge, mut ring) = (start, Vec::new());
+        while next[edge] != NONE {
+            ring.push(cross(edge));
+            edge = std::mem::replace(&mut next[edge], NONE);
+        }
+        if !ring.is_empty() {
+            rings.push(ring);
+        }
+    }
+    rings
+}
+
+/// The parts of an outline the curve really goes along.
+fn drawn(ring: &[Crossing]) -> Vec<Vec<Vec2>> {
+    let Some(gap) = ring.iter().position(|c| !c.1) else {
+        return vec![ring.iter().chain(ring.first()).map(|c| c.0).collect()];
+    };
+    let mut runs = vec![Vec::new()];
+    for (place, real) in ring[gap..].iter().chain(&ring[..gap]) {
+        if *real {
+            runs.last_mut().expect("a run exists").push(*place);
+        } else {
+            runs.push(Vec::new());
+        }
+    }
+    runs.retain(|run| run.len() > 1);
+    runs
+}
+
+/// What of a closed outline lies on the inner side of a line. An outline that falls apart is joined along the line,
+/// where that adds no area.
+fn cut(ring: &[Vec2], [a, b, c]: Linear) -> Vec<Vec2> {
+    let value = |p: Vec2| a * p.x + b * p.y + c;
+    let mut out = Vec::with_capacity(ring.len() + 2);
+    for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let (u, v) = (value(*p), value(*q));
+        if u <= 0.0 {
+            out.push(*p);
+        }
+        if (u <= 0.0) != (v <= 0.0) {
+            out.push(*p + (*q - *p) * (u / (u - v)));
+        }
+    }
+    out
+}
+
+/// A closed outline without the corners that lie on the straight way between their neighbours.
+fn tidy(ring: &[Vec2]) -> Vec<Vec2> {
+    let mut out: Vec<Vec2> = Vec::with_capacity(ring.len());
+    let bends = |a: Vec2, b: Vec2, c: Vec2| {
+        let (u, v) = (b - a, c - b);
+        (u.x * v.y - u.y * v.x).abs() > RELATIVE_TOLERANCE * u.length() * v.length()
+            || u.x * v.x + u.y * v.y < 0.0
+    };
+    let mut ring = ring.to_vec();
+    ring.dedup();
+    if ring.len() > 1 && ring.first() == ring.last() {
+        ring.pop();
+    }
+    for (i, p) in ring.iter().enumerate() {
+        let after = ring[(i + 1) % ring.len()];
+        let before = out.last().copied().unwrap_or(ring[ring.len() - 1]);
+        if bends(before, *p, after) {
+            out.push(*p);
+        }
+    }
+    out
+}
+
+/// `e` as `a x + b y + c`, for the values the sliders have now; `None` when it is not of that form.
+fn linear(e: &Expr, env: &Env) -> Option<Linear> {
+    if !e.mentions(&|e| matches!(e, Expr::X | Expr::Y)) {
+        let value = e.eval_in(f64::NAN, env);
+        return value.is_finite().then_some([0.0, 0.0, value]);
+    }
+    let times = |l: Linear, k: f64| l.map(|v| v * k);
+    let constant = |l: Linear| (l[0] == 0.0 && l[1] == 0.0).then_some(l[2]);
+    match e {
+        Expr::X => Some([1.0, 0.0, 0.0]),
+        Expr::Y => Some([0.0, 1.0, 0.0]),
+        Expr::Neg(e) => Some(times(linear(e, env)?, -1.0)),
+        Expr::Binary(op, left, right) => {
+            let (l, r) = (linear(left, env)?, linear(right, env)?);
+            match op {
+                Op::Add => Some([l[0] + r[0], l[1] + r[1], l[2] + r[2]]),
+                Op::Sub => Some([l[0] - r[0], l[1] - r[1], l[2] - r[2]]),
+                Op::Mul => match (constant(l), constant(r)) {
+                    (Some(k), _) => Some(times(r, k)),
+                    (_, Some(k)) => Some(times(l, k)),
+                    _ => None,
+                },
+                Op::Div => constant(r).filter(|k| *k != 0.0).map(|k| times(l, 1.0 / k)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+    .filter(|l| l.iter().all(|v| v.is_finite()))
+}
+
+/// The line `a x + b y + c = 0`: a point of it and its direction, of length 1.
+pub(crate) fn border([a, b, c]: Linear) -> Option<(Vec2, Vec2)> {
+    let size = a.hypot(b);
+    let (a, b, c) = (a / size, b / size, c / size);
+    let origin = Vec2::new(-a * c, -b * c);
+    (origin.is_valid() && a.is_finite()).then_some((origin, Vec2::new(-b, a)))
+}
+
+fn refused(message: String) -> GeometryError {
+    GeometryError::InvalidProject(message)
+}
+
+impl Construction {
+    fn formula_of(&self, id: ObjectId) -> Result<&str, GeometryError> {
+        match &self.get(id).ok_or(GeometryError::UnknownObject(id))?.kind {
+            ObjectKind::Implicit { expression } => Ok(expression),
+            _ => Err(GeometryError::ExpectedCurve(id)),
+        }
+    }
+
+    fn side(&self, id: ObjectId) -> Result<Side, GeometryError> {
+        let (scope, earlier) = self.expr_context(Some(id));
+        let (formula, relation) = Expr::parse_relation(self.formula_of(id)?, &scope)?;
+        Ok(Side {
+            formula,
+            relation,
+            earlier,
+        })
+    }
+
+    fn field_of<'a>(&'a self, side: &'a Side) -> Field<'a> {
+        let env = self.expr_env(&side.earlier);
+        Field {
+            formula: &side.formula,
+            relation: side.relation,
+            program: side.formula.compile(&env),
+            env,
+            scratch: Scratch::default(),
+        }
+    }
+
+    /// The line an equation or the border of an inequality is now, if it is one.
+    pub(crate) fn linear_of(&self, id: ObjectId) -> Option<Linear> {
+        let side = self.side(id).ok()?;
+        linear(&side.formula, &self.expr_env(&side.earlier))
+    }
+
+    /// Whether `id` is an inequality in x and y.
+    pub fn is_inequality(&self, id: ObjectId) -> bool {
+        self.formula_of(id)
+            .is_ok_and(|formula| expr::inequalities(formula).is_some())
+    }
+
+    fn check_frame(
+        (min, max): (Vec2, Vec2),
+        (cols, rows): (usize, usize),
+    ) -> Result<(), GeometryError> {
+        let cells = 2..=1_000;
+        if min.is_finite()
+            && max.is_finite()
+            && max.x > min.x
+            && max.y > min.y
+            && cells.contains(&cols)
+            && cells.contains(&rows)
+        {
+            Ok(())
+        } else {
+            Err(GeometryError::InvalidCoordinate)
+        }
+    }
+
+    /// The curve of an equation, or the border of an inequality, within a frame: unbroken pieces, followed on a grid of
+    /// `cells` columns and rows.
+    pub fn implicit_runs(
+        &self,
+        id: ObjectId,
+        frame: (Vec2, Vec2),
+        cells: (usize, usize),
+    ) -> Result<Vec<Vec<Vec2>>, GeometryError> {
+        Self::check_frame(frame, cells)?;
+        let side = self.side(id)?;
+        if let Some(line) = linear(&side.formula, &self.expr_env(&side.earlier)) {
+            let ends = border(line).and_then(|(origin, along)| {
+                let far = 4.0 * MAX_ABS_COORDINATE;
+                let (s, t) = clip_parameters(origin, along, -far, far, frame.0, frame.1)?;
+                Some(vec![origin + along * s, origin + along * t])
+            });
+            return Ok(ends.into_iter().collect());
+        }
+        let mut field = self.field_of(&side);
+        let rings = outlines(&mut |p| field.at(p), frame, cells);
+        Ok(rings.iter().flat_map(|ring| drawn(ring)).collect())
+    }
+
+    /// What the inequalities `ids` have in common within a frame: closed outlines, to be filled by the even-odd rule.
+    pub fn region(
+        &self,
+        ids: &[ObjectId],
+        frame: (Vec2, Vec2),
+        cells: (usize, usize),
+    ) -> Result<Vec<Vec<Vec2>>, GeometryError> {
+        Self::check_frame(frame, cells)?;
+        let sides = ids
+            .iter()
+            .map(|id| match self.side(*id)? {
+                side if side.relation == Relation::Equal => Err(GeometryError::ExpectedCurve(*id)),
+                side => Ok(side),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut lines = Vec::new();
+        let mut fields = Vec::new();
+        for side in &sides {
+            match linear(&side.formula, &self.expr_env(&side.earlier)) {
+                Some(line) => lines.push(line),
+                None => fields.push(self.field_of(side)),
+            }
+        }
+        let (min, max) = frame;
+        let mut rings = if fields.is_empty() {
+            vec![vec![
+                min,
+                Vec2::new(max.x, min.y),
+                max,
+                Vec2::new(min.x, max.y),
+            ]]
+        } else {
+            // All of them hold where the greatest of the values is not above 0.
+            let mut all = |p: Vec2| {
+                fields
+                    .iter_mut()
+                    .fold((f64::MIN, true), |(most, holds), f| {
+                        let (value, here) = f.at(p);
+                        let most = if value.is_nan() || most.is_nan() {
+                            f64::NAN
+                        } else {
+                            most.max(value)
+                        };
+                        (most, holds && here)
+                    })
+            };
+            outlines(&mut all, frame, cells)
+                .into_iter()
+                .map(|ring| ring.into_iter().map(|c| c.0).collect())
+                .collect()
+        };
+        for line in lines {
+            rings = rings.iter().map(|ring| cut(ring, line)).collect();
+        }
+        Ok(rings
+            .iter()
+            .filter(|ring| !ring.is_empty())
+            .map(|ring| tidy(ring))
+            .filter(|ring| ring.len() > 2)
+            .collect())
+    }
+
+    /// The inequalities that are shown: together they are one system.
+    pub fn shown_inequalities(&self) -> Vec<ObjectId> {
+        self.shown()
+            .objects
+            .iter()
+            .filter(|o| !o.hidden && self.is_inequality(o.id))
+            .map(|o| o.id)
+            .collect()
+    }
+
+    /// Puts a point on every corner of the common region of the shown inequalities, which `at` must lie in. Each is the
+    /// intersection of two borders, so it follows them. Returns the points that are new.
+    pub fn add_region_corners(&mut self, at: Vec2) -> Result<Vec<ObjectId>, GeometryError> {
+        self.require_plane()?;
+        let ids = self.shown_inequalities();
+        if ids.is_empty() {
+            return Err(refused(
+                "there is no region yet: write an inequality such as x + 2y <= 4".into(),
+            ));
+        }
+        let mut lines = Vec::new();
+        for id in ids {
+            let line = self.linear_of(id).ok_or_else(|| {
+                refused(format!(
+                    "{} has no straight border, so this region is not a polygon",
+                    self.formula_of(id).unwrap_or_default()
+                ))
+            })?;
+            lines.push((id, line));
+        }
+        if !lines.iter().all(|(_, line)| within(*line, at)) {
+            return Err(refused(
+                "click inside the region all the inequalities have in common".into(),
+            ));
+        }
+        let corners = corners(&lines);
+        let mut made = Vec::new();
+        for (first, second, _) in &corners {
+            let there = self.objects.iter().any(|o| {
+                matches!(o.kind, ObjectKind::Intersection { first: p, second: q, .. }
+                    if (p, q) == (*first, *second) || (q, p) == (*first, *second))
+            });
+            if !there {
+                made.push(self.add_intersection(*first, *second, 0)?);
+            }
+        }
+        match (corners.is_empty(), made.is_empty()) {
+            (true, _) => Err(refused("this region has no corners".into())),
+            (_, true) => Err(refused("the corners are there already".into())),
+            _ => Ok(made),
+        }
+    }
+
+    /// Where the corners of the common region are, as far as its borders are straight: a picture shows them all.
+    pub(crate) fn region_corners(&self) -> Vec<Vec2> {
+        let lines: Vec<_> = self
+            .shown_inequalities()
+            .into_iter()
+            .filter_map(|id| Some((id, self.linear_of(id)?)))
+            .collect();
+        corners(&lines).into_iter().map(|(.., p)| p).collect()
+    }
+}
+
+/// Whether `p` is not beyond a border. Rounding may put a corner a little outside its own lines.
+fn within([a, b, c]: Linear, p: Vec2) -> bool {
+    let size = (a * p.x).abs() + (b * p.y).abs() + c.abs();
+    a * p.x + b * p.y + c <= RELATIVE_TOLERANCE * size
+}
+
+/// The corners of the region some lines have in common, each with the two borders that meet there.
+fn corners(lines: &[(ObjectId, Linear)]) -> Vec<(ObjectId, ObjectId, Vec2)> {
+    let mut found: Vec<(ObjectId, ObjectId, Vec2)> = Vec::new();
+    for (i, (first, [a, b, c])) in lines.iter().enumerate() {
+        for (second, [d, e, f]) in &lines[i + 1..] {
+            let det = a * e - b * d;
+            if det.abs() <= RELATIVE_TOLERANCE * a.hypot(*b) * d.hypot(*e) {
+                continue;
+            }
+            let corner = Vec2::new((b * f - c * e) / det, (c * d - a * f) / det);
+            let near = RELATIVE_TOLERANCE * corner.length().max(1.0);
+            if corner.is_valid()
+                && lines.iter().all(|(_, line)| within(*line, corner))
+                && found.iter().all(|(.., p)| p.distance(corner) > near)
+            {
+                found.push((*first, *second, corner));
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Dash, History, Parameter};
+
+    const FRAME: (Vec2, Vec2) = (Vec2 { x: -10.0, y: -10.0 }, Vec2 { x: 10.0, y: 10.0 });
+    const CELLS: (usize, usize) = (120, 120);
+
+    fn area(rings: &[Vec<Vec2>]) -> f64 {
+        let ring = |r: &Vec<Vec2>| -> f64 {
+            r.iter()
+                .zip(r.iter().cycle().skip(1))
+                .map(|(p, q)| (p.x * q.y - p.y * q.x) / 2.0)
+                .sum()
+        };
+        rings.iter().map(ring).sum()
+    }
+
+    /// The area of the common region of a system.
+    fn common(system: &str) -> f64 {
+        let mut c = Construction::new();
+        c.add_formula(system).unwrap();
+        area(&c.region(&c.shown_inequalities(), FRAME, CELLS).unwrap())
+    }
+
+    fn slider(c: &mut Construction, value: f64) {
+        c.set_parameter(Parameter {
+            name: "k".into(),
+            value,
+            min: -5.0,
+            max: 5.0,
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_system_is_split_into_its_inequalities() {
+        let mut c = Construction::new();
+        c.add_formula("0 ≤ x < 4, y > if(x < 1, 0, 1) && |x| + y <= 3")
+            .unwrap();
+        let made: Vec<(&str, bool)> = c
+            .objects()
+            .iter()
+            .map(|o| match &o.kind {
+                ObjectKind::Implicit { expression } => (
+                    expression.as_str(),
+                    o.style.as_ref().is_some_and(|s| s.dash == Dash::Dashed),
+                ),
+                _ => panic!("not an inequality"),
+            })
+            .collect();
+        assert_eq!(
+            made,
+            [
+                ("0 ≤ x", false),
+                ("x < 4", true),
+                ("y > if(x < 1, 0, 1)", true),
+                ("|x| + y <= 3", false),
+            ]
+        );
+        assert!(Construction::from_json(&c.to_json().unwrap()).is_ok());
+        // Neither an equation nor a condition is an inequality, and an old graph of 0 and 1 stays one.
+        for (formula, function) in [
+            ("x^2 + y^2 = 1", false),
+            ("if(x < 0, 1, 2)", true),
+            ("x == 1", true),
+        ] {
+            let id = c.add_formula(formula).unwrap();
+            assert!(!c.is_inequality(id), "{formula}");
+            let is = matches!(c.get(id).unwrap().kind, ObjectKind::Function { .. });
+            assert_eq!(is, function, "{formula}");
+        }
+        let old = c.add_function("x >= 0").unwrap();
+        assert!(!c.is_inequality(old));
+    }
+
+    #[test]
+    fn a_mistake_is_found_where_it_is_and_leaves_nothing_behind() {
+        let mut c = Construction::new();
+        for wrong in [
+            "0,5x + y <= 4",
+            "x < ",
+            "x > 0,",
+            "x < 0 || x > 2",
+            "x + z < 1",
+        ] {
+            assert!(c.add_formula(wrong).is_err(), "{wrong}");
+            assert!(c.check_expression(wrong).is_err(), "{wrong}");
+        }
+        assert!(c.objects().is_empty());
+        let error = c.check_expression("x > 0, y < 2 + q").unwrap_err();
+        assert_eq!(error.position, 15);
+        assert!(c.check_expression("x > 0, y < 2").is_ok());
+    }
+
+    #[test]
+    fn linear_regions_are_exact() {
+        let near = |system: &str, wanted: f64| {
+            let found = common(system);
+            assert!((found - wanted).abs() < 1e-9, "{system}: {found}");
+        };
+        near("x >= 0, y >= 0, x + 2y <= 4", 4.0);
+        near("x >= 0, y >= 0, 2(x + y)/4 <= 1 + 1", 8.0);
+        near("x > 0", 200.0);
+        near("x <= 1, x >= 2", 0.0);
+        near("0 <= 1", 400.0);
+        near("0 > 1", 0.0);
+    }
+
+    #[test]
+    fn curved_regions_are_followed_on_the_grid() {
+        let near = |system: &str, wanted: f64, most: f64| {
+            let found = common(system);
+            assert!((found - wanted).abs() < most, "{system}: {found}");
+        };
+        let pi = std::f64::consts::PI;
+        near("x^2 + y^2 <= 9", 9.0 * pi, 0.05);
+        // A hole, and the outside of a disk.
+        near("1 <= x^2 + y^2 <= 9", 8.0 * pi, 0.05);
+        near("x^2 + y^2 > 9", 400.0 - 9.0 * pi, 0.05);
+        // Mixed with lines, one of which cuts it in two.
+        near("y >= x^2, y <= 4", 32.0 / 3.0, 0.05);
+        near("x^2 + y^2 >= 9, x^2 + y^2 <= 16, y <= 0", 3.5 * pi, 0.05);
+        // Undefined on one side, a pole, and a jump.
+        near("y <= sqrt(x), y >= 0", 2.0 / 3.0 * 10f64.powf(1.5), 0.05);
+        near("y >= 0, y < 1/x, x > 1", 10f64.ln(), 0.05);
+        near("y >= 0, y <= floor(x), x < 3", 3.0, 0.2);
+    }
+
+    #[test]
+    fn a_border_is_drawn_in_one_piece_and_not_along_a_pole() {
+        let mut c = Construction::new();
+        let runs = |c: &Construction, id| c.implicit_runs(id, FRAME, CELLS).unwrap();
+        let line = c.add_formula("x + 2y <= 4").unwrap();
+        let border = runs(&c, line);
+        assert_eq!(border.len(), 1);
+        assert_eq!(border[0].len(), 2);
+        assert!(border[0]
+            .iter()
+            .all(|p| (p.x + 2.0 * p.y - 4.0).abs() < 1e-9));
+        let circle = c.add_formula("x^2 + y^2 < 9").unwrap();
+        let border = runs(&c, circle);
+        assert_eq!(border.len(), 1);
+        assert_eq!(border[0].first(), border[0].last());
+        assert!(border[0].iter().all(|p| (p.length() - 3.0).abs() < 1e-3));
+        let hyperbola = c.add_formula("y > 1/x").unwrap();
+        let border = runs(&c, hyperbola);
+        assert_eq!(border.len(), 2);
+        assert!(border
+            .iter()
+            .flatten()
+            .all(|p| (p.x * p.y - 1.0).abs() < 0.01));
+        let steps = c.add_formula("y < floor(x)").unwrap();
+        for run in runs(&c, steps) {
+            assert!(run.iter().all(|p| (p.y - p.y.round()).abs() < 1e-3));
+        }
+    }
+
+    #[test]
+    fn the_corners_of_a_linear_programme_follow_its_sliders() {
+        let mut c = Construction::new();
+        slider(&mut c, 4.0);
+        c.add_formula("x >= 0, y >= 0, x + 2y <= k, x + y <= 3")
+            .unwrap();
+        assert!(c.add_region_corners(Vec2::new(5.0, 5.0)).is_err());
+        let made = c.add_region_corners(Vec2::new(1.0, 1.0)).unwrap();
+        let corners = |c: &Construction| -> Vec<(f64, f64)> {
+            let mut all: Vec<(f64, f64)> = made
+                .iter()
+                .filter_map(|id| c.point_position(*id))
+                .map(|p| ((p.x * 1e6).round() / 1e6, (p.y * 1e6).round() / 1e6))
+                .collect();
+            all.sort_by(|p, q| p.partial_cmp(q).unwrap());
+            all
+        };
+        assert_eq!(
+            corners(&c),
+            [(0.0, 0.0), (0.0, 2.0), (2.0, 1.0), (3.0, 0.0)]
+        );
+        slider(&mut c, 5.0);
+        assert_eq!(
+            corners(&c),
+            [(0.0, 0.0), (0.0, 2.5), (1.0, 2.0), (3.0, 0.0)]
+        );
+        let c = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(corners(&c).len(), 4);
+        assert!(c.clone().add_region_corners(Vec2::new(1.0, 1.0)).is_err());
+    }
+
+    #[test]
+    fn a_region_without_corners_says_so() {
+        for (system, why) in [
+            ("x + y <= 3", "no corners"),
+            ("0 <= x, x <= 3", "no corners"),
+            ("y >= 0, y <= 4 - x^2", "4 - x^2"),
+        ] {
+            let mut c = Construction::new();
+            c.add_formula(system).unwrap();
+            let error = c.add_region_corners(Vec2::new(1.0, 1.0)).unwrap_err();
+            assert!(error.to_string().contains(why), "{system}: {error}");
+        }
+        assert!(Construction::new().add_region_corners(Vec2::ZERO).is_err());
+    }
+
+    #[test]
+    fn only_what_is_shown_belongs_to_the_system() {
+        let mut c = Construction::new();
+        let mut history = History::new();
+        history
+            .record_many(&mut c, |c| c.add_formula("x >= 0, y >= 0, x + y <= 2"))
+            .unwrap();
+        let first = c.objects()[0].id;
+        c.set_hidden(first, true).unwrap();
+        assert_eq!(c.shown_inequalities().len(), 2);
+        assert!(history.undo(&mut c));
+        assert!(c.objects().is_empty());
+    }
+
+    #[test]
+    fn pictures_show_the_regions() {
+        let mut c = Construction::new();
+        c.add_formula("x >= 0, y > 0, x + y <= 2").unwrap();
+        let svg = c.to_svg().unwrap();
+        // Each of the three, and what they have in common.
+        assert_eq!(svg.matches("fill-rule=\"evenodd\"").count(), 4, "{svg}");
+        assert_eq!(svg.matches("stroke-dasharray").count(), 1, "{svg}");
+        let options = crate::export::ExportOptions::default();
+        let tikz = crate::export::to_tikz(&c, &options).unwrap();
+        assert_eq!(tikz.matches("even odd rule").count(), 4, "{tikz}");
+        let pdf = crate::export::to_pdf(&c, &options).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.matches("\nf*").count(), 4);
+        assert!(text.contains("/ExtGState"));
+    }
+}

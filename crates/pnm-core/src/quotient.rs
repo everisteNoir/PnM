@@ -1449,6 +1449,7 @@ impl Construction {
         let mut scene = Scene {
             min: Vec2::new(-w, -h) - margin,
             max: Vec2::new(w, h) + margin,
+            regions: Vec::new(),
             points: Vec::new(),
             lines: Vec::new(),
             circles: Vec::new(),

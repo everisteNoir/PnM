@@ -25,7 +25,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -35,7 +35,7 @@
   import { asked, embedded, fetchFigure, forgetLink, linked, scrollsPage, source } from './lib/embed';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
-  import { isPointObject, isVector, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
+  import { isInequality, isPointObject, isVector, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 2, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
@@ -113,6 +113,7 @@
     { id: 'sector', label: 'Sector (centre, start, end)', shortcut: '' },
     { id: 'semicircle', label: 'Semicircle', shortcut: 'H' },
     { id: 'function', label: 'Function graph y = f(x)', shortcut: 'F' },
+    { id: 'region_corners', label: 'Corners of a region of inequalities', shortcut: '' },
     { id: 'ellipse', label: 'Ellipse (2 foci, point)', shortcut: '' },
     { id: 'hyperbola', label: 'Hyperbola (2 foci, point)', shortcut: 'I' },
     { id: 'parabola', label: 'Parabola (focus, directrix)', shortcut: '' },
@@ -194,7 +195,7 @@
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'invert', 'mobius_map', 'flow', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
-    { id: 'functions', label: 'Function', tools: ['function'] },
+    { id: 'functions', label: 'Function', tools: ['function', 'region_corners'] },
   ];
   let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
@@ -1848,9 +1849,9 @@
       selectedId = engine.add_formula(formula);
       suggestions = [];
       formulaError = '';
-      status = formula.includes('=') && !/^\s*(y|\w+\(x\))\s*=/.test(formula) ? `Curve ${formula}` : `Graph of ${formula}`;
       refresh();
-      startReveal(selectedId);
+      const last = snapshot.objects.find((o) => o.id === selectedId);
+      status = last && isInequality(last) ? `Region of ${formula}` : formula.includes('=') && !/^\s*(y|\w+\(x\))\s*=/.test(formula) ? `Curve ${formula}` : `Graph of ${formula}`;
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
@@ -2017,16 +2018,14 @@
         refresh();
         return;
       }
-      const used = [...picked], before = new Set(snapshot.objects.map((o) => o.id));
+      const used = [...picked];
       selectedId = spec.build(engine, picked, param);
       status = spec.done ? spec.done(used) : `Created ${spec.noun} #${selectedId}`;
       resetPicks();
       cursorWorld = null;
       refresh();
       const created = snapshot.objects.find((object) => object.id === selectedId);
-      // The copies and dashed sides that explain a sum or a projection draw themselves in with it.
-      if (tool.startsWith('vector_')) arrive(snapshot.objects.filter((o) => !o.hidden && !before.has(o.id)));
-      else if (created && !isPointObject(created)) startReveal(selectedId);
+      if (created && !isPointObject(created)) startReveal(selectedId);
       else pulseAt(selectedId === null ? undefined : positions.get(selectedId));
       if (isTransform(created)) startMorph(selectedId);
     } catch (error) {
@@ -2268,7 +2267,8 @@
     setArcGeometries(arcs);
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
-    setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_segments(id, x0, y0, x1, y1, cols, rows) ?? null);
+    setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_runs(id, x0, y0, x1, y1, cols, rows) ?? null);
+    setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null);
     drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now() });
   }
 
@@ -2580,7 +2580,8 @@
       : next === 'point'
         ? 'Click the canvas to create a point'
         : next === 'function'
-          ? 'Type a formula in x and press Enter'
+          ? 'Type a formula in x, an equation or inequalities, and press Enter'
+          : next === 'region_corners' ? 'Click the region that the inequalities have in common'
           : next === 'text' ? 'Click to place a text' : MULTI_TOOLS[next]?.prompts[0] ?? TWO_STEP_TOOLS[next].first;
   }
 
@@ -2892,6 +2893,12 @@
 
       if (MULTI_TOOLS[tool]) { applyMulti(position, pointId); return; }
       if (tool === 'function') return;
+      if (tool === 'region_corners') {
+        const made = engine.add_region_corners(position.world.x, position.world.y);
+        refresh();
+        status = `Put ${made.length} ${made.length === 1 ? 'point on the corner' : 'points on the corners'} of the region`;
+        return;
+      }
       const step = TWO_STEP_TOOLS[tool];
       const expected = step.picks[anchorId === null ? 0 : 1];
       let targetId = expected === 'point'
@@ -4290,7 +4297,7 @@
       {#key statusKey}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}
       {#if tool === 'function'}
         <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
-          <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
+          <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1   or   x >= 0, x + 2y < 4" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
           <button class="param-go" onclick={addFunction}>Plot</button>
           {#if formulaError}<span class="formula-error" transition:glide={{ y: 0, duration: 160 }}>{formulaError}</span>{/if}
           {#if suggestions.length}

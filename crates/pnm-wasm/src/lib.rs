@@ -1493,14 +1493,16 @@ impl PnmEngine {
         self.create(|c| c.add_function(expression))
     }
 
-    /// A function `y = f(x)` or an equation of a curve such as `x^2 + y^2 = 1`.
+    /// A function `y = f(x)`, an equation of a curve such as `x^2 + y^2 = 1`, or a system of inequalities such as
+    /// `x >= 0, x + 2y < 4`: one object for each, in one undo step. Returns the last.
     pub fn add_formula(&mut self, text: &str) -> Result<u32, JsValue> {
-        self.create(|c| c.add_formula(text))
+        self.create_many(|c| c.add_formula(text))
     }
 
-    /// Flat `[x0, y0, x1, y1, ...]` segments of an equation's curve inside the box.
+    /// The curve of an equation, or the border of an inequality, inside the box: flat `[x, y, ...]`, with a NaN pair
+    /// between two pieces.
     #[allow(clippy::too_many_arguments)]
-    pub fn implicit_segments(
+    pub fn implicit_runs(
         &self,
         id: u32,
         x_min: f64,
@@ -1510,14 +1512,52 @@ impl PnmEngine {
         cols: u32,
         rows: u32,
     ) -> Result<Vec<f64>, JsValue> {
+        let frame = (Vec2::new(x_min, y_min), Vec2::new(x_max, y_max));
         self.construction
-            .implicit_segments(
-                oid(id),
-                (x_min, y_min),
-                (x_max, y_max),
-                cols as usize,
-                rows as usize,
-            )
+            .implicit_runs(oid(id), frame, (cols as usize, rows as usize))
+            .map(flat_runs)
+            .map_err(js_error)
+    }
+
+    /// The objects that are inequalities.
+    pub fn inequalities(&self) -> Vec<u32> {
+        self.construction
+            .objects()
+            .iter()
+            .map(|o| o.id)
+            .filter(|id| self.construction.is_inequality(*id))
+            .map(|id| id.0)
+            .collect()
+    }
+
+    /// What the inequalities `ids` have in common inside the box, as closed outlines in the form of `implicit_runs`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn region(
+        &self,
+        ids: Vec<u32>,
+        x_min: f64,
+        y_min: f64,
+        x_max: f64,
+        y_max: f64,
+        cols: u32,
+        rows: u32,
+    ) -> Result<Vec<f64>, JsValue> {
+        let ids: Vec<_> = ids.into_iter().map(oid).collect();
+        let frame = (Vec2::new(x_min, y_min), Vec2::new(x_max, y_max));
+        self.construction
+            .region(&ids, frame, (cols as usize, rows as usize))
+            .map(flat_runs)
+            .map_err(js_error)
+    }
+
+    /// Puts a point on every corner of the common region of the shown inequalities, in which `(x, y)` must lie.
+    /// Returns the new points.
+    pub fn add_region_corners(&mut self, x: f64, y: f64) -> Result<Vec<u32>, JsValue> {
+        self.history
+            .record_many(&mut self.construction, |c| {
+                c.add_region_corners(Vec2::new(x, y))
+            })
+            .map(|ids| ids.into_iter().map(|id| id.0).collect())
             .map_err(js_error)
     }
 
@@ -2585,6 +2625,18 @@ fn ruling(view: &[f64], step: f64, finer: f64, pixels: f64) -> Result<Ruling, Js
         finer,
         pixels,
     })
+}
+
+/// Runs of points as one flat list, with a NaN pair between two of them.
+fn flat_runs(runs: Vec<Vec<Vec2>>) -> Vec<f64> {
+    let mut flat = Vec::new();
+    for run in runs {
+        if !flat.is_empty() {
+            flat.extend([f64::NAN, f64::NAN]);
+        }
+        flat.extend(run.iter().flat_map(|p| [p.x, p.y]));
+    }
+    flat
 }
 
 fn oid(id: u32) -> pnm_core::ObjectId {

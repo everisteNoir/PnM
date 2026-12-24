@@ -38,6 +38,7 @@ mod pconstruct;
 pub mod pdf_font;
 pub mod projective;
 mod quotient;
+mod region;
 mod scone;
 mod sconic;
 mod sconstruct;
@@ -2091,10 +2092,33 @@ impl Construction {
             .collect()
     }
 
-    /// Adds what the user typed: a function `y = f(x)` or an equation of a curve such as
-    /// `x^2 + y^2 = 1`.
+    /// Adds what the user typed: a function `y = f(x)`, an equation of a curve such as
+    /// `x^2 + y^2 = 1`, or a system of inequalities such as `x >= 0, x + 2y < 4`, which
+    /// becomes one object for each. Returns the last.
     pub fn add_formula(&mut self, text: &str) -> Result<ObjectId, GeometryError> {
-        if expr::is_curve_equation(text) {
+        if let Some(parts) = expr::inequalities(text) {
+            self.check_expression(text)?;
+            let mut last = Err(GeometryError::InvalidCoordinate);
+            for (_, part) in parts {
+                let strict = expr::Expr::parse_relation(&part, &self.expr_context(None).0)?.1
+                    == expr::Relation::Below;
+                let id = self.push_object(ObjectKind::Implicit {
+                    expression: part.trim().to_string(),
+                })?;
+                if strict {
+                    // The border does not belong to the region.
+                    self.set_style(
+                        id,
+                        Some(Style {
+                            dash: Dash::Dashed,
+                            ..Style::default()
+                        }),
+                    )?;
+                }
+                last = Ok(id);
+            }
+            last
+        } else if expr::is_curve_equation(text) {
             let (scope, _) = self.expr_context(None);
             expr::Expr::parse_equation(text, &scope)?;
             self.push_object(ObjectKind::Implicit {
@@ -2103,91 +2127,6 @@ impl Construction {
         } else {
             self.add_function(text)
         }
-    }
-
-    /// Line segments `[x0, y0, x1, y1, ...]` approximating the curve `left = right` inside the
-    /// box, found on a `cols` by `rows` grid of cells (marching squares). Cells touching an
-    /// undefined value or a pole are left empty.
-    pub fn implicit_segments(
-        &self,
-        id: ObjectId,
-        min: (f64, f64),
-        max: (f64, f64),
-        cols: usize,
-        rows: usize,
-    ) -> Result<Vec<f64>, GeometryError> {
-        let object = self.get(id).ok_or(GeometryError::UnknownObject(id))?;
-        let ObjectKind::Implicit { expression } = &object.kind else {
-            return Err(GeometryError::ExpectedCurve(id));
-        };
-        if !(min.0.is_finite() && min.1.is_finite() && max.0 > min.0 && max.1 > min.1)
-            || !(2..=1_000).contains(&cols)
-            || !(2..=1_000).contains(&rows)
-        {
-            return Err(GeometryError::InvalidCoordinate);
-        }
-        let (scope, earlier) = self.expr_context(Some(id));
-        let compiled = expr::Expr::parse_equation(expression, &scope)?;
-        let mut env = self.expr_env(&earlier);
-        let program = compiled.compile(&env);
-        let mut scratch = expr::Scratch::default();
-        let (dx, dy) = ((max.0 - min.0) / cols as f64, (max.1 - min.1) / rows as f64);
-        let mut grid = Vec::with_capacity((cols + 1) * (rows + 1));
-        for j in 0..=rows {
-            let y = min.1 + dy * j as f64;
-            env.y = y;
-            for i in 0..=cols {
-                let x = min.0 + dx * i as f64;
-                let v = match &program {
-                    Some(p) => p.eval(x, y, &mut scratch),
-                    None => compiled.eval_in(x, &env),
-                };
-                grid.push(if v.is_finite() { v } else { f64::NAN });
-            }
-        }
-        let at = |i: usize, j: usize| grid[j * (cols + 1) + i];
-        // Beyond this a sign change is a pole, not a crossing.
-        const POLE: f64 = 1e9;
-        let mut out = Vec::new();
-        for j in 0..rows {
-            for i in 0..cols {
-                // Corners anticlockwise from the lower left, with their world positions.
-                let corner = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
-                let v = corner.map(|(a, b)| at(a, b));
-                if v.iter().any(|x| x.is_nan() || x.abs() > POLE) {
-                    continue;
-                }
-                let pos = corner.map(|(a, b)| (min.0 + dx * a as f64, min.1 + dy * b as f64));
-                let mut hits: Vec<(f64, f64)> = Vec::with_capacity(4);
-                for e in 0..4 {
-                    let (a, b) = (e, (e + 1) % 4);
-                    if (v[a] < 0.0) != (v[b] < 0.0) {
-                        let t = v[a] / (v[a] - v[b]);
-                        hits.push((
-                            pos[a].0 + (pos[b].0 - pos[a].0) * t,
-                            pos[a].1 + (pos[b].1 - pos[a].1) * t,
-                        ));
-                    }
-                }
-                // Two crossings make one segment; four (a saddle) are paired by the centre sign.
-                let mut pair = |p: (f64, f64), q: (f64, f64)| out.extend([p.0, p.1, q.0, q.1]);
-                match hits.len() {
-                    2 => pair(hits[0], hits[1]),
-                    4 => {
-                        let centre = v.iter().sum::<f64>() / 4.0;
-                        if (centre < 0.0) == (v[0] < 0.0) {
-                            pair(hits[0], hits[3]);
-                            pair(hits[1], hits[2]);
-                        } else {
-                            pair(hits[0], hits[1]);
-                            pair(hits[2], hits[3]);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Ok(out)
     }
 
     /// Every `(object, parent)` pair: each object with the objects it is defined from, in
@@ -3503,8 +3442,10 @@ impl Construction {
                 let kind = kinds
                     .get(&dependency)
                     .ok_or(GeometryError::UnknownObject(dependency))?;
-                let holds_points =
-                    kind.is_curve() || kind.is_arc() && (self.is_spherical() || self.is_elliptic());
+                // The curve of an equation may be a line, as the border of an inequality often is.
+                let holds_points = kind.is_curve()
+                    || matches!(kind, ObjectKind::Implicit { .. })
+                    || kind.is_arc() && (self.is_spherical() || self.is_elliptic());
                 match (&object.kind, slot) {
                     (ObjectKind::CommonPerpendicular { .. }, _) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
@@ -3702,7 +3643,7 @@ impl Construction {
                 }
                 ObjectKind::Implicit { expression } => {
                     let (scope, _) = self.expr_context(Some(object.id));
-                    expr::Expr::parse_equation(expression, &scope)?;
+                    expr::Expr::parse_relation(expression, &scope)?;
                 }
                 ObjectKind::Ellipse { f1, f2, through }
                 | ObjectKind::Hyperbola { f1, f2, through } => {
@@ -4368,6 +4309,7 @@ struct Figure<'a> {
     document: &'a Construction,
     objects: HashMap<ObjectId, &'a GeometryObject>,
     graphs: OnceCell<Vec<(ObjectId, Option<String>, expr::Expr)>>,
+    lines: OnceCell<HashMap<ObjectId, region::Linear>>,
 }
 
 impl<'a> Figure<'a> {
@@ -4376,7 +4318,22 @@ impl<'a> Figure<'a> {
             document,
             objects: document.objects.iter().map(|o| (o.id, o)).collect(),
             graphs: OnceCell::new(),
+            lines: OnceCell::new(),
         }
+    }
+
+    /// The line an equation or the border of an inequality is; `None` when it is not one.
+    fn line(&self, id: ObjectId) -> Option<region::Linear> {
+        let lines = self.lines.get_or_init(|| {
+            let implicit = |o: &&GeometryObject| matches!(o.kind, ObjectKind::Implicit { .. });
+            self.document
+                .objects
+                .iter()
+                .filter(implicit)
+                .filter_map(|o| Some((o.id, self.document.linear_of(o.id)?)))
+                .collect()
+        });
+        lines.get(&id).copied()
     }
 
     fn get(&self, id: &ObjectId) -> Option<&&'a GeometryObject> {
@@ -4523,6 +4480,15 @@ fn curve_of(
         ObjectKind::Line { start, end } => straight(start, end, f64::NEG_INFINITY, f64::INFINITY),
         ObjectKind::Segment { start, end } => straight(start, end, 0.0, 1.0),
         ObjectKind::Ray { start, through } => straight(start, through, 0.0, f64::INFINITY),
+        ObjectKind::Implicit { .. } => {
+            let (origin, direction) = region::border(index.line(id)?)?;
+            Some(Curve::Straight {
+                origin,
+                direction,
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            })
+        }
         ObjectKind::NullLine { through, .. } => Some(Curve::Straight {
             origin: *positions.get(through)?,
             direction: straight_direction(index, id, positions, mink)?,
@@ -6330,7 +6296,7 @@ y"
     }
 
     #[test]
-    fn an_equation_becomes_a_curve_of_segments() {
+    fn an_equation_becomes_a_curve() {
         let mut c = Construction::new();
         let circle = c.add_formula("x^2 + y^2 = 1").unwrap();
         let function = c.add_formula("y = x^2").unwrap();
@@ -6338,33 +6304,17 @@ y"
             c.get(function).unwrap().kind,
             ObjectKind::Function { .. }
         ));
-        let flat = c
-            .implicit_segments(circle, (-2.0, -2.0), (2.0, 2.0), 80, 80)
-            .unwrap();
-        assert!(flat.len() >= 4 * 100, "{}", flat.len());
-        for s in flat.as_chunks::<4>().0.iter() {
-            for (x, y) in [(s[0], s[1]), (s[2], s[3])] {
-                assert!((x.hypot(y) - 1.0).abs() < 0.02, "({x}, {y})");
-            }
-        }
+        let frame = (Vec2::new(-2.0, -2.0), Vec2::new(2.0, 2.0));
+        let runs = c.implicit_runs(circle, frame, (80, 80)).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].len() > 100, "{}", runs[0].len());
+        assert!(runs[0].iter().all(|p| (p.length() - 1.0).abs() < 0.02));
         // A vertical line, and a curve with no points in the box.
         let line = c.add_formula("x = 0.5").unwrap();
-        let flat = c
-            .implicit_segments(line, (-2.0, -2.0), (2.0, 2.0), 40, 40)
-            .unwrap();
-        assert!(
-            !flat.is_empty()
-                && flat
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .all(|s| (s[0] - 0.5).abs() < 1e-9)
-        );
+        let runs = c.implicit_runs(line, frame, (40, 40)).unwrap();
+        assert!(runs[0].iter().all(|p| (p.x - 0.5).abs() < 1e-9));
         let far = c.add_formula("x^2 + y^2 = -1").unwrap();
-        assert!(c
-            .implicit_segments(far, (-2.0, -2.0), (2.0, 2.0), 40, 40)
-            .unwrap()
-            .is_empty());
+        assert!(c.implicit_runs(far, frame, (40, 40)).unwrap().is_empty());
         assert!(c.add_formula("x^2 + y^2 = q").is_err());
     }
 

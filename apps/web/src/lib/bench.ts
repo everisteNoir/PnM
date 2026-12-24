@@ -41,7 +41,7 @@ export function runBenchmark(
   // Time spent inside the engine's samplers, so a frame can be split into sampling and everything else.
   let samplerMs = 0, functionMs = 0, implicitMs = 0;
   setFunctionSampler((id, a, b, n) => { const t = performance.now(); try { return engine.function_samples(id, a, b, n); } catch { return null; } finally { const d = performance.now() - t; samplerMs += d; functionMs += d; } });
-  setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => { const t = performance.now(); try { return engine.implicit_segments(id, x0, y0, x1, y1, cols, rows); } finally { const d = performance.now() - t; samplerMs += d; implicitMs += d; } });
+  setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => { const t = performance.now(); try { return engine.implicit_runs(id, x0, y0, x1, y1, cols, rows); } finally { const d = performance.now() - t; samplerMs += d; implicitMs += d; } });
   // A canvas only records commands until it is read back; reading one pixel forces the real rasterisation into the timing.
   const flush = () => { canvas.getContext('2d')?.getImageData(0, 0, 1, 1); };
   const environment = `canvas ${canvas.clientWidth}×${canvas.clientHeight}@${window.devicePixelRatio}x`;

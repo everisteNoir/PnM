@@ -887,8 +887,6 @@ impl Expr {
     /// Parses `left = right` as the function `left - right`, whose zero set is the curve. `y`
     /// is a variable here.
     pub fn parse_equation(source: &str, scope: &Scope) -> Result<Self, ExprError> {
-        let mut scope = scope.clone();
-        scope.allow_y = true;
         let Some((left, right)) = split_equation(source) else {
             return Err(ExprError {
                 message: "an equation needs one '=' sign, for example x^2 + y^2 = 1".into(),
@@ -897,11 +895,61 @@ impl Expr {
             });
         };
         let cut = left.chars().count() + 1;
-        // Each side is parsed alone, so a side such as `y` is not taken for a function definition.
-        let side = |text: &str, offset: usize| -> Result<Expr, ExprError> {
+        Self::difference((&left, 0), (&right, cut), true, source, scope)
+    }
+
+    /// Parses an equation or one inequality as a function of `x` and `y`, and says which of its values belong to it.
+    pub fn parse_relation(source: &str, scope: &Scope) -> Result<(Self, Relation), ExprError> {
+        let Some(parts) = comparisons(source) else {
+            return Ok((Self::parse_equation(source, scope)?, Relation::Equal));
+        };
+        let [(_, _, signs)] = parts.as_slice() else {
+            return Err(NO_SIGN.with(0));
+        };
+        let [(at, wide)] = signs.as_slice() else {
+            return Err(NO_SIGN.with(0));
+        };
+        let chars: Vec<char> = source.chars().collect();
+        let left: String = chars[..*at].iter().collect();
+        let right: String = chars[at + wide..].iter().collect();
+        let (mut low, mut high) = ((left.as_str(), 0), (right.as_str(), at + wide));
+        if matches!(chars[*at], '>' | '≥') {
+            (low, high) = (high, low);
+        }
+        let relation = if *wide == 2 || matches!(chars[*at], '≤' | '≥') {
+            Relation::AtMost
+        } else {
+            Relation::Below
+        };
+        Ok((Self::difference(low, high, false, source, scope)?, relation))
+    }
+
+    /// `left - right`, each with where it stands in `source`. Each side is parsed alone, so a side such as `y` is not
+    /// taken for a function definition.
+    fn difference(
+        left: (&str, usize),
+        right: (&str, usize),
+        conditions: bool,
+        source: &str,
+        scope: &Scope,
+    ) -> Result<Self, ExprError> {
+        if source.chars().count() > MAX_EXPRESSION_CHARS {
+            return Err(ExprError {
+                message: "too long".into(),
+                position: 0,
+                suggestion: None,
+            });
+        }
+        let mut scope = scope.clone();
+        scope.allow_y = true;
+        let side = |(text, offset): (&str, usize)| -> Result<Expr, ExprError> {
             if text.chars().all(char::is_whitespace) {
                 return Err(ExprError {
-                    message: "write something on both sides of '='".into(),
+                    message: if conditions {
+                        "write something on both sides of '='".into()
+                    } else {
+                        "write something on both sides of the sign".into()
+                    },
                     position: offset,
                     suggestion: None,
                 });
@@ -913,28 +961,24 @@ impl Expr {
                 scope: &scope,
                 offset,
             };
-            let expr = parser.or()?;
+            let expr = if conditions {
+                parser.or()?
+            } else {
+                parser.sum()?
+            };
             parser.skip_space();
             if parser.at != parser.chars.len() {
                 return Err(parser.error(&format!("unexpected '{}'", parser.chars[parser.at])));
             }
             Ok(expr)
         };
-        if source.chars().count() > MAX_EXPRESSION_CHARS {
-            return Err(ExprError {
-                message: "too long".into(),
-                position: 0,
-                suggestion: None,
-            });
-        }
         Ok(Expr::Binary(
             Op::Sub,
-            Box::new(side(&left, 0)?),
-            Box::new(side(&right, cut)?),
+            Box::new(side(left)?),
+            Box::new(side(right)?),
         ))
     }
 
-    /// Value at `x` with no parameters or other functions; NaN where undefined.
     pub fn eval(&self, x: f64) -> f64 {
         self.eval_in(x, &Env::default())
     }
@@ -1293,6 +1337,93 @@ pub fn split_equation(source: &str) -> Option<(String, String)> {
     }
     let i = found?;
     Some((chars[..i].iter().collect(), chars[i + 1..].iter().collect()))
+}
+
+/// Which values of `left - right` belong to an equation or an inequality; the sides of `>` and `>=` change places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relation {
+    /// 0: `=`.
+    Equal,
+    /// 0 and less: `<=` and `>=`.
+    AtMost,
+    /// Less than 0: `<` and `>`.
+    Below,
+}
+
+struct Mistake(&'static str);
+impl Mistake {
+    fn with(&self, position: usize) -> ExprError {
+        ExprError {
+            message: self.0.into(),
+            position,
+            suggestion: None,
+        }
+    }
+}
+const NO_SIGN: Mistake = Mistake(
+    "each part between commas needs one of < <= > >= (a decimal number is written with a point: 0.5)",
+);
+
+/// A part of a system of inequalities: where it starts and ends, and where its signs are and how long.
+type Part = (usize, usize, Vec<(usize, usize)>);
+
+/// The parts of `source` between commas or `&&`, with their `<`, `<=`, `>` and `>=` outside brackets. `None` when it is
+/// no inequality: there is no such sign, or there is an `=`.
+fn comparisons(source: &str) -> Option<Vec<Part>> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut parts: Vec<Part> = vec![(0, chars.len(), Vec::new())];
+    let (mut depth, mut i) = (0_i32, 0);
+    while i < chars.len() {
+        let next = chars.get(i + 1).copied();
+        let mut wide = 1;
+        match chars[i] {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ if depth > 0 => {}
+            '<' | '>' | '≤' | '≥' => {
+                if matches!(chars[i], '<' | '>') && next == Some('=') {
+                    wide = 2;
+                }
+                parts.last_mut()?.2.push((i, wide));
+            }
+            '=' | '≠' => return None,
+            sign => {
+                if sign == '&' && next == Some('&') {
+                    wide = 2;
+                } else if !matches!(sign, ',' | '∧') {
+                    i += 1;
+                    continue;
+                }
+                parts.last_mut()?.1 = i;
+                parts.push((i + wide, chars.len(), Vec::new()));
+            }
+        }
+        i += wide;
+    }
+    parts
+        .iter()
+        .any(|(_, _, signs)| !signs.is_empty())
+        .then_some(parts)
+}
+
+/// The single inequalities of a system such as `0 <= x <= 4, y > x`, each with where it starts; `None` when `source` is
+/// an equation or a function.
+pub fn inequalities(source: &str) -> Option<Vec<(usize, String)>> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut all = Vec::new();
+    for (start, end, signs) in comparisons(source)? {
+        // `a < b < c` is `a < b` and `b < c`.
+        let mut from = start;
+        for (k, (at, wide)) in signs.iter().enumerate() {
+            let to = signs.get(k + 1).map_or(end, |next| next.0);
+            all.push((from, chars[from..to].iter().collect()));
+            from = at + wide;
+        }
+        if signs.is_empty() {
+            all.push((start, chars[start..end].iter().collect()));
+        }
+    }
+    Some(all)
 }
 
 /// True when `source` is an equation of a curve rather than a function: it has an `=` and the
@@ -1952,6 +2083,16 @@ pub fn reference() -> Reference {
 
 /// Checks a formula without keeping the result; the error carries a position and a suggestion.
 pub fn check(source: &str, scope: &Scope) -> Result<(), ExprError> {
+    if let Some(parts) = inequalities(source) {
+        return parts.iter().try_for_each(|(start, part)| {
+            Expr::parse_relation(part, scope)
+                .map(|_| ())
+                .map_err(|e| ExprError {
+                    position: e.position + start,
+                    ..e
+                })
+        });
+    }
     if is_curve_equation(source) {
         return Expr::parse_equation(source, scope).map(|_| ());
     }

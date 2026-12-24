@@ -207,6 +207,10 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 inputs.push(label_of(center));
                 Some(cmd("Dilate", inputs, "point"))
             }
+            ObjectKind::Implicit { .. } if construction.is_inequality(id) => {
+                skipped.push(format!("{tag}: inequalities are not written"));
+                continue;
+            }
             ObjectKind::Function { .. } | ObjectKind::Implicit { .. } => None,
             // A reflection in a circle is the inversion.
             ObjectKind::Inversion { point, circle } => {

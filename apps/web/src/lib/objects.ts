@@ -1,4 +1,4 @@
-import type { GeometryObject, PointPositions } from './types';
+import { isInequality, type GeometryObject, type PointPositions } from './types';
 
 // What an object is called and how it is described, wherever the interface lists or names one.
 
@@ -151,7 +151,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'arc': case 'sector': return `Centre P${object.kind.data.center} from P${object.kind.data.start} to P${object.kind.data.end}`;
     case 'semicircle': return `Diameter P${object.kind.data.a}–P${object.kind.data.b}`;
     case 'function': return `f(x) = ${object.kind.data.expression}`;
-    case 'implicit': return `Curve ${object.kind.data.expression}`;
+    case 'implicit': return `${isInequality(object) ? 'Region' : 'Curve'} ${object.kind.data.expression}`;
     case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
     case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;
     case 'tangent_at': return `At P${object.kind.data.point}`;

@@ -165,6 +165,9 @@ export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
 }
 
+/** An inequality is kept as an equation is, only without the `=` that makes one. */
+export const isInequality = (object: GeometryObject): boolean => object.kind.type === 'implicit' && !/(^|[^<>=!])=(?!=)/.test(object.kind.data.expression);
+
 /** A vector is a segment with an arrowhead. */
 export const isVector = (object: GeometryObject): boolean => object.kind.type === 'segment' && !!object.style?.arrow;
 
@@ -202,7 +205,7 @@ export type Tool =
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
   | 'boost' | 'light_cone' | 'hole' | 'beam'
-  | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
+  | 'region_corners' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
 
@@ -311,7 +314,12 @@ export interface PnmEngine {
   add_regular_polygon(a: number, b: number, sides: number): number;
   add_function(expression: string): number;
   add_formula(text: string): number;
-  implicit_segments(id: number, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;
+  /** The curve of an equation or the border of an inequality: `[x, y, ...]`, with a NaN pair between two pieces. */
+  implicit_runs(id: number, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;
+  /** What some inequalities have in common, as closed outlines in the same form. */
+  region(ids: Uint32Array, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;
+  /** Points on the corners of the common region of the shown inequalities, in which the place must lie. */
+  add_region_corners(x: number, y: number): Uint32Array;
   function_reference(): string;
   timeline_json(): string;
   set_timeline(json: string): void;
