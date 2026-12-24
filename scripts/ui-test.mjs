@@ -147,12 +147,17 @@ function driver(browser, origin) {
     await sleep(120);
   };
   const type = (text) => send('Input.insertText', { text });
-  /** Clicks the middle of the first visible element matching `selector` (and containing `text`). */
+  /** Clicks the middle of the first visible element matching `selector` (and containing `text`), once it stands still. */
   const press = async (selector, text = '') => {
-    const at = await until(`(() => {
+    const at = await until(`(async () => {
       for (const node of document.querySelectorAll(${JSON.stringify(selector)})) {
         const box = node.getBoundingClientRect();
-        if (box.width && !node.disabled && node.textContent.includes(${JSON.stringify(text)})) return [box.x + box.width / 2, box.y + box.height / 2];
+        if (!box.width || node.disabled || !node.textContent.includes(${JSON.stringify(text)})) continue;
+        // On a slow machine a panel that slides in would have carried it away before the click arrives.
+        await new Promise((done) => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(done), 50)));
+        const now = node.getBoundingClientRect();
+        if (Math.abs(now.x - box.x) > 1 || Math.abs(now.y - box.y) > 1) return null;
+        return [now.x + now.width / 2, now.y + now.height / 2];
       }
       return null;
     })()`, `${selector} ${text}`);
