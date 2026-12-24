@@ -22,6 +22,12 @@ All notable changes to PnM are documented here.
   each corner), and the plane bends to the curvature it needs. Any copy can be dragged, and all the others follow. With
   the mirrors or with their turns only, on tinted tiles or without them. The copies cover the ball and the hyperbolic
   surfaces in 3D too, and are part of SVG, PDF, TikZ and PNG exports. Two examples are in the menu; see `docs/SYMMETRY.md`.
+- **Inversive geometry: circles, lines and Möbius maps**, in the Geometry table. Infinity is a point like any other, and a
+  line is a circle through it. With tools for the circles that touch three others (up to 8), the circle at right angles to
+  three, chains and packings of circles, the inverse of a point or a whole figure, Möbius maps from three pairs of points
+  and complex cross-ratios. The **Flow** slider carries the whole plane between two poles, along circles or spirals, and in
+  3D the plane is the Riemann sphere: turn the ball, and the picture in the plane changes with it. Two examples are in the
+  menu; see `docs/INVERSIVE.md`.
 - A polygon on the torus, the Möbius strip or the Klein bottle whose sides go round the surface, and so enclose nothing, is no longer
   drawn as if it lay on the plane.
 - **Minkowski spacetime has a 3D view**, like the other planes of the table: two flat sheets, on which each event is a
@@ -50,6 +56,8 @@ All notable changes to PnM are documented here.
 ### Fixed
 
 - Circles, conics and arcs on those surfaces are smooth, and have no gap where the flat chart is infinitely far away.
+- **A saved drawing with an angle between two lines opens again:** the file was written, but opening it, and the draft kept
+  in the browser, was refused.
 - In the 3D view of the Galilean plane, a figure a few units wide no longer dissolves with the far part of the sheets: they
   are shown in a unit that fits it.
 

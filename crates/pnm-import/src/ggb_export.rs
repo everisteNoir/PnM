@@ -341,6 +341,15 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::NullLine { .. }
             | ObjectKind::Hole { .. }
             | ObjectKind::Beam { .. }
+            | ObjectKind::Infinity
+            | ObjectKind::Orthogonal { .. }
+            | ObjectKind::Apollonius { .. }
+            | ObjectKind::CurveInversion { .. }
+            | ObjectKind::MobiusImage { .. }
+            | ObjectKind::MobiusCurve { .. }
+            | ObjectKind::SteinerChain { .. }
+            | ObjectKind::Gasket { .. }
+            | ObjectKind::Flow { .. }
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }

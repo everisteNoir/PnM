@@ -95,6 +95,15 @@ pub struct History {
     lengths: Option<LengthPlan>,
 }
 
+/// Puts another document in the place of one. How the picture of an inversive plane is moved is no part of what is undone.
+fn replace_document(construction: &mut Construction, by: &Construction) {
+    let motion = construction.geometry.motion;
+    *construction = by.clone();
+    if construction.is_inversive() {
+        construction.geometry.motion = motion;
+    }
+}
+
 impl History {
     pub fn new() -> Self {
         Self::default()
@@ -145,6 +154,101 @@ impl History {
             next_id_before,
         });
         Ok(id)
+    }
+
+    /// Adds objects of inversive geometry as one undoable step. A flow takes the place of the one there is.
+    pub fn add_inversive(
+        &mut self,
+        construction: &mut Construction,
+        kinds: Vec<ObjectKind>,
+    ) -> Result<Vec<ObjectId>, GeometryError> {
+        let mut after = construction.clone();
+        let made = kinds
+            .into_iter()
+            .map(|kind| after.add_inversive(kind))
+            .collect::<Result<Vec<_>, _>>()?;
+        if after.objects.len() == construction.objects.len() + made.len() {
+            self.push(Operation::AddMany {
+                added: after.objects[construction.objects.len()..].to_vec(),
+                next_id_before: construction.next_id,
+                constraints_before: Vec::new(),
+                constraints_after: Vec::new(),
+            });
+        } else {
+            self.push(Operation::Bend {
+                before: Box::new(construction.clone()),
+                after: Box::new(after.clone()),
+            });
+        }
+        *construction = after;
+        Ok(made)
+    }
+
+    /// Adds a flow between two new points as one undoable step: that of entering the plane, when that was the last one.
+    pub fn place_flow(
+        &mut self,
+        construction: &mut Construction,
+        from: Vec2,
+        to: Vec2,
+    ) -> Result<ObjectId, GeometryError> {
+        let mut after = construction.clone();
+        let (from, to) = (after.add_point(from)?, after.add_point(to)?);
+        let id = after.add_inversive(ObjectKind::Flow { from, to })?;
+        self.furnish(construction, &after, true, Construction::is_inversive);
+        *construction = after;
+        Ok(id)
+    }
+
+    /// Records what a plane is given to begin with: part of the step into it, when that was the last one and it is the
+    /// `first`, and otherwise a step of its own.
+    fn furnish(
+        &mut self,
+        construction: &Construction,
+        after: &Construction,
+        first: bool,
+        there: impl Fn(&Construction) -> bool,
+    ) {
+        match self.undo.last_mut() {
+            Some(Operation::Bend {
+                before,
+                after: last,
+            }) if first && !there(before) && **last == *construction => {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ => self.push(Operation::Bend {
+                before: Box::new(construction.clone()),
+                after: Box::new(after.clone()),
+            }),
+        }
+    }
+
+    /// Sets how many circles a chain has and where it begins, or how deep a packing goes; one drag of the slider (see
+    /// `begin_action`) is one undo step.
+    pub fn set_circle_count(
+        &mut self,
+        construction: &mut Construction,
+        id: ObjectId,
+        number: u8,
+        start: f64,
+    ) -> Result<(), GeometryError> {
+        let dragging = self.gesture_open;
+        match self.undo.last_mut() {
+            Some(Operation::Replace { after, .. }) if dragging && after.id == id => {
+                construction.set_circle_count(id, number, start)?;
+                if let Some(object) = construction.get(id) {
+                    **after = object.clone();
+                }
+                self.redo.clear();
+                Ok(())
+            }
+            _ => {
+                let steps = self.undo.len();
+                self.record_edit(construction, id, |c| c.set_circle_count(id, number, start))?;
+                self.gesture_open = self.undo.len() != steps;
+                Ok(())
+            }
+        }
     }
 
     /// Copies objects (see [`Construction::duplicate`]) as one undoable step; returns the copies.
@@ -412,7 +516,7 @@ impl History {
             Operation::MoveMany { from, .. } => {
                 let _ = shift_all(construction, from, Vec2::ZERO);
             }
-            Operation::Bend { before, .. } => *construction = (**before).clone(),
+            Operation::Bend { before, .. } => replace_document(construction, before),
         }
         self.redo.push(operation);
         true
@@ -461,7 +565,7 @@ impl History {
             Operation::MoveMany { from, by, .. } => {
                 let _ = shift_all(construction, from, *by);
             }
-            Operation::Bend { after, .. } => *construction = (**after).clone(),
+            Operation::Bend { after, .. } => replace_document(construction, after),
         }
         self.undo.push(operation);
         true
@@ -633,27 +737,9 @@ impl History {
         let (after, id) = construction.with_new_hole(center, at)?;
         let hole = |o: &GeometryObject| matches!(o.kind, ObjectKind::Hole { .. });
         let first = !construction.objects.iter().any(hole);
-        let entered = match self.undo.last_mut() {
-            Some(Operation::Bend {
-                before,
-                after: last,
-            }) if (!before.is_riemannian() || before.on_curved_surface())
-                && **last == *construction
-                && first =>
-            {
-                **last = after.clone();
-                true
-            }
-            _ => false,
-        };
-        if entered {
-            self.redo.clear();
-        } else {
-            self.push(Operation::Bend {
-                before: Box::new(construction.clone()),
-                after: Box::new(after.clone()),
-            });
-        }
+        self.furnish(construction, &after, first, |c| {
+            c.is_riemannian() && !c.on_curved_surface()
+        });
         self.gesture_open = true;
         *construction = after;
         Ok(id)

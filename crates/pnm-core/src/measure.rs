@@ -30,7 +30,8 @@ pub enum Quantity {
     Radius,
     /// Slope `dy/dx` of a straight object.
     Slope,
-    /// Projective only: the cross-ratio `(A, B; C, D)` of four collinear points.
+    /// The cross-ratio `(A, B; C, D)` of four collinear points of the projective plane, or of any four of the inversive
+    /// plane (see [`Construction::cross_ratio`]).
     CrossRatio,
     /// Hyperbolic only: the angle of parallelism of a point and a line, in degrees.
     ParallelAngle,
@@ -89,7 +90,7 @@ impl Quantity {
                 !matches!(self, Self::Slope | Self::CrossRatio | Self::ParallelAngle)
             }
             // Incidence only: distances, angles and areas need a metric; the cross-ratio does not.
-            GeometryFamily::Projective => self == Self::CrossRatio,
+            GeometryFamily::Projective | GeometryFamily::Inversive => self == Self::CrossRatio,
             // A norm measures lengths; its areas are those of the coordinates, and slopes are as drawn.
             GeometryFamily::Normed => matches!(
                 self,
@@ -344,10 +345,12 @@ impl Construction {
         {
             self.objects.pop();
             self.next_id -= 1;
-            return Err(GeometryError::InvalidProject(
+            return Err(GeometryError::InvalidProject(if self.is_inversive() {
+                "the third point must be another place than the second, and the fourth than the first".into()
+            } else {
                 "the four points must lie on one line, with the third different from the second and the fourth from the first"
-                    .into(),
-            ));
+                    .into()
+            }));
         }
         Ok(id)
     }
@@ -518,6 +521,9 @@ impl Construction {
         }
         if self.is_riemannian() {
             return self.riemann_measurements(pixels_per_unit);
+        }
+        if self.is_inversive() {
+            return self.inversive_measurements(crate::inversive::Mobius::IDENTITY);
         }
         if self.is_metric_plane() {
             return self.metric_measurements(pixels_per_unit);

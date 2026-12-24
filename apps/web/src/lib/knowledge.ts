@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'elliptic' | 'torus' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'torus' | 'projective';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -165,6 +165,26 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No parallels, reflections, rotations, arcs, conics or constraints: a plane that is curved differently in every place has no motions that keep distances. Black holes have no 3D view, and there are at most 8, of mass up to 4. GeoGebra export is not offered.',
     code: 'crates/pnm-core: conformal.rs (rays, shortest ways, areas), gconstruct.rs (constructions), surfaces.rs (the surfaces in space).',
+  },
+  {
+    id: 'inversive',
+    name: 'Inversive',
+    model: 'The plane and one point at infinity · $a|z|^2 + 2\\operatorname{Re}(\\bar b z) + d = 0$',
+    summary: 'Circles and lines are one kind of thing here: a line is a circle through the point at infinity. Its maps are the Möbius maps, $z \\mapsto (az + b)/(cz + d)$, and mirror images in circles. They keep angles, circles and what touches what, but no distance and no centre. The Flow slider carries the whole plane along such a map, and the 3D button shows it as the Riemann sphere.',
+    ideas: [
+      { title: 'Infinity is a point', body: 'Every line passes through it, and two lines meet there. The tool Point at infinity marks it at the edge of the picture; choose it wherever a tool asks for a point. Slide Flow and it comes into the picture, where all lines of the grid meet.' },
+      { title: 'Inversion', body: 'The mirror image in the circle with centre $c$ and radius $r$ is $c + r^2/(\\bar z - \\bar c)$. The centre goes to infinity, a circle to a circle or a line, and doing it twice gives the figure back. In a line it is the ordinary reflection.' },
+      { title: 'Right angles', body: 'Two circles of size 1 have a product, the cosine of the angle they cross at. A point is a circle of size 0, so going through a point and crossing a circle at a right angle are the same condition: three circles or points always give one circle.' },
+      { title: 'Three circles to touch', body: 'The problem of Apollonius has up to 8 solutions, two for each choice of sides. Points and lines count as circles.' },
+      { title: 'Three points decide a map', body: 'There is exactly one Möbius map that takes three points to three others. Choose a figure, then the three points, then where they go, and drag any of them.' },
+      { title: 'The cross-ratio', body: '$\\lambda = \\dfrac{(z_1 - z_3)(z_2 - z_4)}{(z_1 - z_4)(z_2 - z_3)}$ is a complex number that every Möbius map keeps. It is real exactly when the four points lie on one circle or line.' },
+      { title: 'Steiner chains', body: 'Between two circles a ring of circles, each touching the next, closes for one start or for every start. The reason is a Möbius map that makes the two circles concentric, where the ring can simply be turned.' },
+      { title: 'Packings', body: 'Three circles that touch leave two gaps, and each circle put into a gap leaves three smaller ones. All packings of this kind are the same up to a Möbius map, so three points are enough to choose one.' },
+      { title: 'The flow', body: 'A Möbius map has two fixed points, or one. Between two poles it turns, stretches, or does both on spirals. Turn moves along one family of circles and Stretch along the other; the two families cross at right angles.' },
+      { title: 'The Riemann sphere', body: 'Light from the top of the ball throws it onto the plane through its middle, and the top itself is infinity. Every circle on the ball is a circle or a line in the plane. Drag the ball and the picture in the plane moves by a Möbius map.' },
+    ],
+    missing: 'No distances, midpoints, perpendiculars, parallels, areas, conics, arcs or constraints: a Möbius map keeps none of them. A chain has 3 to 36 circles, and a packing is filled to a depth of 9 at most. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: inversive.rs.',
   },
   {
     id: 'elliptic',

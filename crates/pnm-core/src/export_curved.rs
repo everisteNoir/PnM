@@ -10,6 +10,7 @@ use crate::elliptic::{PEN_DOWN, PEN_UP, RING};
 use crate::export::{arc_run, clip_parameters, runs_within, Scene, SceneCircle, SceneLine};
 use crate::export::{ScenePath, ScenePoint, ScenePolygon};
 use crate::geometry::{GeometryFamily, GeometryModel};
+use crate::inversive::FLOW_OPACITY;
 use crate::pconstruct::INFINITE_REACH;
 use crate::{Construction, Dash, ObjectId, ObjectKind, Style, Vec2};
 
@@ -95,6 +96,8 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
     let (frame_reach, curve_reach) = (SPHERE_FRAME_REACH * size, SPHERE_CURVE_REACH * size);
     let framing = |p: Vec2| match family {
         GeometryFamily::Spherical | GeometryFamily::Elliptic => p.length() <= frame_reach,
+        // Moved, some of the figure may be next to infinity.
+        GeometryFamily::Inversive if !map.is_plain() => p.length() <= frame_reach,
         _ => !at_infinity(p),
     };
     let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
@@ -110,6 +113,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             | GeometryFamily::Normed
             | GeometryFamily::Hilbert
             | GeometryFamily::Riemannian
+            | GeometryFamily::Inversive
     );
     // The domain of a Hilbert geometry is always in the picture.
     let domain: Vec<Vec2> = construction
@@ -247,10 +251,19 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
         });
     }
     let ideal_ids = construction.ideal_points();
+    // The point at infinity of an inversive plane stands at the edge.
+    let inset = (max - min) * 0.03;
+    let rim_points: BTreeMap<ObjectId, Vec2> = if family == GeometryFamily::Inversive {
+        let marks = construction.rim_points(map.motion(), min + inset, max - inset);
+        marks.into_iter().collect()
+    } else {
+        BTreeMap::new()
+    };
     for object in construction.objects.iter().filter(|o| !o.hidden) {
         let style = || object.style.clone().unwrap_or_default();
         if object.kind.is_point() {
-            let Some(&position) = positions.get(&object.id) else {
+            let on_rim = rim_points.get(&object.id);
+            let Some(&position) = on_rim.or_else(|| positions.get(&object.id)) else {
                 continue;
             };
             let label = object
@@ -262,7 +275,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             let (position, ideal) = if at_infinity(position) {
                 (on_frame(position, min, max), true)
             } else {
-                (position, ideal_ids.contains(&object.id))
+                (position, on_rim.is_some() || ideal_ids.contains(&object.id))
             };
             let mut places = vec![position];
             // Opposite rim points of the projective disk are one point, so it is drawn at both.
@@ -312,6 +325,15 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
                     .filter(|r| r.len() >= 2)
                     .map(<[Vec2]>::to_vec)
                     .collect()
+            };
+            // The ways of the flow are the ground of the figure, not part of it.
+            let style = || match object.kind {
+                ObjectKind::Flow { .. } => Style {
+                    width: Some(1.0),
+                    opacity: Some(FLOW_OPACITY),
+                    ..style()
+                },
+                _ => style(),
             };
             scene.paths.push(ScenePath {
                 runs,

@@ -21,7 +21,7 @@
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
   import { DOMAINS, NEW_MASS, type SurfaceKind, surfaceNamed, gaugeName, isChart, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
-  import { readMeasurements } from './lib/measure';
+  import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
@@ -34,7 +34,7 @@
   import { noteFrame, glowMoving, onLag } from './lib/quality';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
-  import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
+  import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 2, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
@@ -145,6 +145,15 @@
     { id: 'constrain_equal', label: 'Equal length', shortcut: '7' },
     { id: 'hole', label: 'Black hole', shortcut: '' },
     { id: 'beam', label: 'Light fan (source, towards)', shortcut: '' },
+    { id: 'infinity', label: 'Point at infinity', shortcut: '' },
+    { id: 'orthogonal', label: 'Circle at right angles to three circles or points', shortcut: '' },
+    { id: 'apollonius', label: 'Circles touching three circles or points', shortcut: '' },
+    { id: 'steiner', label: 'Chain of circles between two', shortcut: '' },
+    { id: 'gasket', label: 'Circles packed between three', shortcut: '' },
+    { id: 'cross_ratio', label: 'Cross-ratio of four points', shortcut: '' },
+    { id: 'invert', label: 'Invert a point or figure in a circle', shortcut: '' },
+    { id: 'mobius_map', label: 'Möbius map from three pairs of points', shortcut: '' },
+    { id: 'flow', label: 'Flow from one point to another', shortcut: '' },
     // 3D only
     { id: 'plane', label: 'Plane through 3 points', shortcut: '=' },
     { id: 'perp_plane', label: 'Plane perpendicular to a direction', shortcut: ',' },
@@ -167,15 +176,15 @@
   // GeoGebra-style families: one dock button per family, the others live in its flyout.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
-    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'conic_pole', 'harmonic', 'centroid', 'circumcentre', 'incentre', 'orthocentre'] },
+    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'infinity', 'conic_pole', 'harmonic', 'centroid', 'circumcentre', 'incentre', 'orthocentre'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'vector', 'light_cone'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_line', 'angle_size'] },
     { id: 'light', label: 'Black holes', tools: ['hole', 'beam'] },
-    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector'] },
+    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'orthogonal', 'apollonius', 'steiner', 'gasket'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle'] },
-    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'measure_parallel_angle', 'text'] },
-    { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
+    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'text'] },
+    { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'invert', 'mobius_map', 'flow', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
     { id: 'functions', label: 'Function', tools: ['function'] },
@@ -193,6 +202,7 @@
   $: normed = family === 'normed';
   $: hilbert = family === 'hilbert';
   $: riemann = family === 'riemannian';
+  $: inversive = family === 'inversive';
   /** Which curved surface the Riemannian plane is; `null` for the plane of the black holes. */
   $: surfaceKind = snapshot.geometry?.surface?.kind ?? null;
   /** What is particular to the geometry: see the table in `geometries.ts`. */
@@ -228,7 +238,7 @@
 
   /** Whether the panel at the bottom is on screen. */
   /** The sliders of a curved surface change it in space too; the other planes are bent in the flat view. */
-  $: bendHere = mode === '2d' || !!surfaceKind;
+  $: bendHere = mode === '2d' || !!surfaceKind || inversive;
   $: bendShown = (bendable || proj || hilbert) && !landing && bendHere && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
@@ -536,6 +546,7 @@
       hyper = family === 'hyperbolic';
       proj = family === 'projective';
       riemann = family === 'riemannian';
+      inversive = family === 'inversive';
       surfaceKind = snapshot.geometry?.surface?.kind ?? null;
       traits = traitsOf(family, surfaceKind);
       model = snapshot.geometry?.model ?? 'cartesian';
@@ -719,6 +730,8 @@
 
   // Tools with more steps or a numeric parameter. `picks` lists what each click chooses, in order.
   interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance' | 'sides' | 'rapidity'; constraint?: string; /** What the status says when the tool changes the figure without making an object. */ done?: (ids: number[]) => string; build: (e: PnmEngine, ids: number[], param: number) => number; }
+  /** How many circles the tool found last. */
+  let touching = 0;
   const MULTI_TOOLS: Record<string, MultiTool> = {
     perpendicular_bisector: { picks: ['point', 'point'], prompts: ['Choose two points', 'choose the second point'], noun: 'perpendicular bisector', build: (e, i) => e.add_perpendicular_bisector(i[0], i[1]) },
     angle_bisector: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex', 'choose a point on the second side'], noun: 'angle bisector', build: (e, i) => e.add_angle_bisector(i[0], i[1], i[2]) },
@@ -782,6 +795,22 @@
     conic_tangents: { picks: ['curve', 'curve', 'curve', 'curve', 'curve'], prompts: ['Choose the first line it touches', 'second line', 'third line', 'fourth line', 'fifth line'], noun: 'conic', build: (e, i) => e.add_conic_tangents(i) },
     hole: { picks: ['point'], prompts: ['Click where the black hole is to stand, or choose a free point'], noun: 'black hole', build: (e, i) => { const id = e.place_hole(i[0], 0, 0); growHole(id); return id; } },
     beam: { picks: ['point', 'point'], prompts: ['Choose where the light comes from', 'choose where the middle ray goes'], noun: 'light fan', build: (e, i) => e.add_beam(i[0], i[1]) },
+    orthogonal: { picks: ['any', 'any', 'any'], prompts: ['Choose three circles, lines or points', 'choose the second', 'choose the third'], noun: 'orthogonal circle', build: (e, i) => addInversive(e, { type: 'orthogonal', data: { to: i } }) },
+    apollonius: { picks: ['any', 'any', 'any'], prompts: ['Choose three circles, lines or points to touch', 'choose the second', 'choose the third'], noun: 'touching circle', done: () => (touching === 1 ? 'One circle touches all three' : `${touching} circles touch all three`), build: (e, i) => {
+      const found = [...e.touching_circles(i)];
+      if (!found.length) throw new Error('No circle touches all three');
+      touching = found.length;
+      return addInversive(e, ...found.map((index) => ({ type: 'apollonius' as const, data: { to: i, index } })));
+    } },
+    steiner: { picks: ['curve', 'point'], prompts: ['Choose the circle round the chain', 'choose the point its inner circle is about'], noun: 'chain', done: () => 'Created a chain of circles · the sliders below set how many and where it starts', build: (e, i) => addInversive(e, { type: 'steiner_chain', data: { circle: i[0], point: i[1], count: 6, turn: 0 } }) },
+    gasket: { picks: ['point', 'point', 'point'], prompts: ['Choose three points where circles are to touch one another', 'choose the second point', 'choose the third point'], noun: 'packing', done: () => 'Created a packing of circles · the slider below sets how deep it goes', build: (e, i) => addInversive(e, { type: 'gasket', data: { a: i[0], b: i[1], c: i[2], depth: 5 } }) },
+    cross_ratio: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose four points: the number is real when they lie on one circle', 'second', 'third', 'fourth'], noun: 'cross-ratio', build: (e, i) => e.add_measure('cross_ratio', i) },
+    invert: { picks: ['any', 'curve'], prompts: ['Choose the point or figure to invert', 'choose the circle or line'], noun: 'inverse', build: (e, i) => (positions.has(i[0]) ? e.add_inversion(i[0], i[1]) : addInversive(e, { type: 'curve_inversion', data: { curve: i[0], circle: i[1] } })) },
+    mobius_map: { picks: ['any', 'point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the point or figure to map', 'first of three points', 'second', 'third', 'where the first goes', 'where the second goes', 'where the third goes'], noun: 'image', build: (e, i) => {
+      const [from, to] = [i.slice(1, 4), i.slice(4, 7)];
+      return addInversive(e, positions.has(i[0]) ? { type: 'mobius_image', data: { point: i[0], from, to } } : { type: 'mobius_curve', data: { curve: i[0], from, to } });
+    } },
+    flow: { picks: ['point', 'point'], prompts: ['Choose the point the plane flows from', 'choose the point it flows to'], noun: 'flow', done: () => 'Created the flow · slide Flow below to carry the plane along it', build: (e, i) => addInversive(e, { type: 'flow', data: { from: i[0], to: i[1] } }) },
     vector: { picks: ['point', 'point'], prompts: ['Choose the start of the vector', 'choose its end'], noun: 'vector', build: (e, i) => e.add_vector(i[0], i[1]) },
     angle_lines: { picks: ['curve', 'curve'], prompts: ['Choose the first line, ray or segment', 'choose the second one (measured anticlockwise from the first)'], noun: 'angle', build: (e, i) => e.add_line_angle(i[0], i[1]) },
     angle: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side (measured anticlockwise)'], noun: 'angle', build: (e, i) => e.add_angle(i[0], i[1], i[2]) },
@@ -1115,7 +1144,7 @@
     const started = performance.now();
     const step = (now: number): void => {
       growing = null;
-      if (!engine || !riemann) return;
+      if (!engine || !(riemann || inversive)) return;
       const t = Math.max(0, Math.min(1, (now - started) / ms));
       try { to(t * t * (3 - 2 * t)); } catch { return; } // what grew was deleted meanwhile
       refresh(t < 1);
@@ -1165,6 +1194,63 @@
     const id = engine.place_hole(undefined, -view.x / (WORLD_SCALE * view.zoom), view.y / (WORLD_SCALE * view.zoom));
     refresh();
     growHole(id);
+  }
+
+  // --- Inversive geometry ---
+  /** Adds infinity to the plane, with something to see at once: a flow across the middle of the view. */
+  function enterInversive(remove = false): void {
+    switchPlane('inversive', remove);
+    if (!engine || !inversive || snapshot.objects.some((o) => o.kind.type === 'flow')) return;
+    const scale = WORLD_SCALE * view.zoom, x = -view.x / scale, y = view.y / scale;
+    const reach = Math.round(Math.min(5, .3 * canvas.clientWidth / scale));
+    engine.place_flow(x - reach, y, x + reach, y);
+    refresh();
+  }
+  /** Shows the picture as the document has it again, from wherever the flow and the ball have carried it. */
+  function settleMotion(ms = 900): void {
+    growTo((part) => engine!.settle_motion(part), ms);
+  }
+  let motionCache: { key: string; grid: Float64Array } | null = null;
+  /** The grid of the plane, moved as the picture is. */
+  function inversiveGridNow(): Float64Array {
+    const scale = WORLD_SCALE * view.zoom, shown = visibleWorld();
+    const poles = snapshot.objects.flatMap((o) => (o.kind.type === 'flow' ? [positions.get(o.kind.data.from), positions.get(o.kind.data.to)] : []));
+    const key = JSON.stringify([shown, snapshot.geometry?.motion, poles]);
+    if (motionCache?.key !== key) motionCache = { key, grid: engine!.inversive_grid(shown, gridStep(scale).step, scale) };
+    return motionCache.grid;
+  }
+  /** The points at infinity as they are marked on the edge of the picture, with where they are if that is somewhere. */
+  let rim = new Map<number, Vec2 | undefined>();
+  let rimOf: { positions: PointPositions; key: string } | null = null;
+  function markInfinity(): void {
+    const scale = WORLD_SCALE * view.zoom;
+    const [x0, y0, x1, y1] = visibleWorld();
+    // Clear of the tools above and of the panel below.
+    const top = 128, bottom = bendShown ? bendHeight + 64 : 64, side = 34;
+    const key = [x0, y0, x1, y1, bottom, inversive, mode].join();
+    if (rimOf?.positions === positions && rimOf.key === key) return;
+    if (rimOf?.positions === positions) for (const [id, was] of rim) if (was) positions.set(id, was); else positions.delete(id);
+    rim = new Map();
+    rimOf = { positions, key };
+    if (!engine || !inversive || mode === '3d') return;
+    for (const [id, [x, y]] of readRim(engine.rim_points([x0 + side / scale, y0 + bottom / scale, x1 - side / scale, y1 - top / scale]))) {
+      rim.set(id, positions.get(id));
+      positions.set(id, { x, y });
+    }
+  }
+  const readRim = (flat: Float64Array): [number, [number, number]][] => Array.from({ length: flat.length / 3 }, (_, i) => [flat[3 * i], [flat[3 * i + 1], flat[3 * i + 2]]]);
+  /** There is one point at infinity: the tool puts it on the picture, or chooses it when it is there. */
+  function addInfinity(): void {
+    if (!engine) return;
+    try {
+      const there = snapshot.objects.find((o) => o.kind.type === 'infinity');
+      const id = there?.id ?? addInversive(engine, { type: 'infinity' });
+      if (there?.hidden) setVisible([id], true);
+      refresh();
+      setTool('select');
+      selectedId = id;
+      status = 'The point at infinity, marked at the edge of the picture · choose it wherever a tool asks for a point';
+    } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
   /** Takes the plane to a curved surface, which grows from the flat plane where it can, or back to the black holes. */
@@ -1411,7 +1497,7 @@
     // While the plane bends, the camera is moved by the bend or not at all.
     if (!canvas || bending) return;
     // Another metric is the same plane: the figure stays where it is.
-    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed' || of === 'riemannian';
+    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed' || of === 'riemannian' || of === 'inversive';
     if (snapshot.objects.length && open(previous) && open(now)) return;
     glideTo(curved && !open(now) ? frameOf(model) : { x: 0, y: 0, zoom: 1 });
   }
@@ -1758,6 +1844,13 @@
     }
   }
 
+  /** Adds what only inversive geometry has, in one undo step, and returns the last. */
+  function addInversive(e: PnmEngine, ...kinds: InversiveObject['kind'][]): number {
+    const made = e.add_inversive(JSON.stringify(kinds));
+    createdByTool.push(...made);
+    return made[made.length - 1];
+  }
+
   /** Tangent at a point of a curve: click a point that is attached to a circle or conic, or click the curve itself and a point is put there. */
   function tangentAtClick(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
     if (!engine) return;
@@ -1938,6 +2031,7 @@
     // Behind the landing page the canvas is invisible: drawing a large draft there only kept the display busy
     // for seconds, and the click on the origin waited for it. Entering the canvas draws it.
     if (!canvas || !engine || landing || (flatAsleep && mode === '3d')) return;
+    markInfinity();
     let preview: Preview | null = null;
     const anchor = anchorId === null ? null : positions.get(anchorId);
     if (anchor && cursorWorld && (tool === 'line' || tool === 'segment' || tool === 'ray' || tool === 'circle')) {
@@ -1953,6 +2047,10 @@
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const run = engine.riemann_preview(anchor.x, anchor.y, tx, ty, tool, WORLD_SCALE * view.zoom);
         preview = run.length ? { ...preview, to: { x: tx, y: ty }, geodesic: run } : null;
+      } else if (inversive) {
+        const place = (id: number | null, at: Vec2) => (id !== null && rim.has(id) ? [NaN, NaN] : [at.x, at.y]);
+        const run = engine.inversive_preview([...place(anchorId, anchor), ...place(hoverId, preview.to)], tool, WORLD_SCALE * view.zoom);
+        preview = run.length ? { ...preview, geodesic: run } : null;
       } else if (curved && !chart && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
         // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; near the edge the cursor
         // lands on the boundary circle, where the line would end at infinity.
@@ -1970,7 +2068,7 @@
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const run = engine.metric_circle_preview(anchor.x, anchor.y, tx, ty, WORLD_SCALE * view.zoom);
         preview = run.length ? { ...preview, geodesic: run } : null;
-      } else if (preview && curved && !traits.glued && !riemann && tool === 'circle') {
+      } else if (preview && curved && !traits.glued && !riemann && !inversive && tool === 'circle') {
         // The circle about the first point through the cursor is a smaller Euclidean circle in the disk; it exists only when it fits.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
         const ring = engine.hyperbolic_circle_preview([anchor.x, anchor.y, tx, ty], WORLD_SCALE * view.zoom);
@@ -2003,7 +2101,7 @@
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       if (riemann) followSides(); else sides = null;
       hcCache = { snapshot, positions, zoom: view.zoom, runs: readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)) };
-      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || chart || riemann ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || chart || riemann || inversive ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
       if (family === 'cayley_klein') {
@@ -2014,6 +2112,9 @@
       } else if (riemann) {
         holes = [...readPacked(engine.riemann_holes())].map(([id, h]) => ({ id, x: h[0], y: h[1], mass: h[2], ring: h.subarray(3) }));
         idealPoints = new Set();
+        modelNote = '';
+      } else if (inversive) {
+        idealPoints = new Set(rim.keys());
         modelNote = '';
       } else if (normed || hilbert) {
         // Outside the domain of a Hilbert geometry there is nothing: such a point is drawn hollow, and said.
@@ -2030,8 +2131,10 @@
     }
     if (hcCache) {
       // A Cayley–Klein chart sends its circles of simultaneous events as lines far longer than any screen: they
-      // are cut to the view, again whenever the view moves. So are the rays of light among black holes.
-      if (!chart && !riemann) setHyperbolicCurves(hcCache.runs);
+      // are cut to the view, again whenever the view moves. So are the rays of light among black holes, and the lines of
+      // an inversive plane.
+      if (inversive) idealPoints = new Set(rim.keys());
+      if (!chart && !riemann && !inversive) setHyperbolicCurves(hcCache.runs);
       else {
         const width = canvas.clientWidth, height = canvas.clientHeight, key = `${view.x}|${view.y}|${view.zoom}|${width}|${height}`;
         if (clipCache?.runs !== hcCache.runs || clipCache.key !== key) clipCache = { runs: hcCache.runs, key, clipped: clipRunsToView(hcCache.runs, view, width, height) };
@@ -2043,13 +2146,15 @@
     setKaleidoscope(kaleidoscopeNow());
     setNeck(surfaceKind === 'wormhole' ? snapshot.geometry!.surface!.size : 0);
     setTint(riemann && tintP > 0 ? tintNow() : null);
-    setLightGrid(riemann && gridP > 0 ? lightGridNow() : null);
+    setLightGrid(gridP > 0 ? (riemann ? lightGridNow() : inversive ? inversiveGridNow() : null) : null);
     setAbsolute(absoluteRun(), absoluteP);
     followCone();
     if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
       // Values change only with the construction; panning, zooming and hovering reuse them.
       mcCache = { snapshot, positions, zoom: view.zoom };
-      setMeasurements(snapshot.objects.some((o) => o.kind.type === 'measure') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map());
+      const measured = snapshot.objects.some((o) => o.kind.type === 'measure') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map<number, MeasureValue>();
+      if (inversive) for (const [id, [, imaginary]] of readRim(engine.cross_ratios())) { const value = measured.get(id); if (value) value.imaginary = imaginary; }
+      setMeasurements(measured);
     }
     setCircleGeometries(circles);
     setArcGeometries(arcs);
@@ -2347,6 +2452,7 @@
   }
 
   function setTool(next: Tool): void {
+    if (next === 'infinity') { addInfinity(); return; }
     if (mode === '3d' && !round) {
       tool = next;
       groupTool = { ...groupTool, [groupOf(next).id]: next };
@@ -2538,8 +2644,10 @@
   /** On the globe the curve under the pointer comes from the 3D view; in the plane it is hit-tested on the canvas. */
   let globeHit: GlobeHit | null = null;
   function curveAt(position: { x: number; y: number }, tolerance = 8): number | null {
-    if (globeHit) return globeHit.curve;
-    return hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, tolerance, view);
+    // A flow is the ground the figure stands on, and no tool takes its ways for curves.
+    const flow = snapshot.objects.find((o) => o.kind.type === 'flow')?.id;
+    if (globeHit) return globeHit.curve === flow ? null : globeHit.curve;
+    return hitTestCurve(flow === undefined ? snapshot : { ...snapshot, objects: snapshot.objects.filter((o) => o.id !== flow) }, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, tolerance, view);
   }
 
   /**
@@ -2547,6 +2655,8 @@
    * by the engine, and a point or curve under it is the one the 3D view found. Returns true when it took the press.
    */
   let globePress: { id: number; x: number; y: number; world: Vec2 | null } | null = null;
+  /** The Riemann sphere while it is held: the direction that is under the pointer, and what the press was on. */
+  let ballGrab: { at: number[]; press: GlobeHit; moved: boolean } | null = null;
   function globeEvent(phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit): boolean {
     if (!engine || !ready) return false;
     if (phase === 'down' || phase === 'click') settleSurface();
@@ -2562,6 +2672,7 @@
     }
     if (phase === 'down') {
       const object = hit.point === null ? null : snapshot.objects.find((o) => o.id === hit.point) ?? null;
+      if (inversive && tool === 'select' && hit.at && object?.kind.type !== 'point') { settleGrowing(); ballGrab = { at: hit.at, press: hit, moved: false }; return true; }
       if (!object || object.kind.type !== 'point') return false;
       if (tool === 'select') {
         selectedId = object.id;
@@ -2576,6 +2687,15 @@
       return true;
     }
     if (phase === 'move') {
+      if (ballGrab) {
+        ballGrab.moved ||= Math.hypot(hit.x - ballGrab.press.x, hit.y - ballGrab.press.y) >= 4;
+        if (!ballGrab.moved || !hit.at) return true;
+        engine.drag_ball(ballGrab.at, hit.at);
+        ballGrab.at = hit.at;
+        status = 'Turning the ball: the picture in the plane follows';
+        refreshGeometry();
+        return true;
+      }
       if (globePress && Math.hypot(hit.x - globePress.x, hit.y - globePress.y) >= 5) {
         engine.begin_action();
         draggingId = selectedId = globePress.id;
@@ -2595,6 +2715,9 @@
       return true;
     }
     if (phase === 'up') {
+      const grab = ballGrab;
+      ballGrab = null;
+      if (grab) { if (grab.moved) refresh(); else globeEvent('click', grab.press); return true; }
       const press = globePress;
       globePress = null;
       if (press) { runOnGlobe({ x: press.x, y: press.y, point: press.id, curve: null, world: press.world }); return true; }
@@ -2630,7 +2753,7 @@
         const onCurve = pointId === null ? curveAt(position) : null;
         const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
         // The sphere and the elliptic plane also put points on arcs and the arcs of sectors.
-        const unheld = ['polygon', 'function', 'parametric', 'text', ...(family === 'spherical' || family === 'elliptic' ? [] : ['sector', 'arc', 'semicircle'])];
+        const unheld = ['polygon', 'function', 'parametric', 'text', 'beam', 'steiner_chain', 'gasket', ...(family === 'spherical' || family === 'elliptic' ? [] : ['sector', 'arc', 'semicircle'])];
         if (host && proj && !projDisk && conics.get(host.id)?.every(isAtInfinity)) { status = 'A point of the line at infinity is the direction of a line: use Point at infinity of a line'; return; }
         if (host && !unheld.includes(host.kind.type)) {
           selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
@@ -3063,8 +3186,23 @@
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
-    if (curved && family !== 'cayley_klein' && !normed && (!riemann || traits.glued)) { glideTo(frameOf(model)); status = traits.framed(model); return; }
-    const points = [...positions.values()].filter((p) => !isAtInfinity(p));
+    if (curved && family !== 'cayley_klein' && !normed && !inversive && (!riemann || traits.glued)) { glideTo(frameOf(model)); status = traits.framed(model); return; }
+    const points = [...positions].filter(([id, p]) => !isAtInfinity(p) && !rim.has(id)).map(([, p]) => p);
+    if (inversive) {
+      // The circles of a chain or a packing go far beyond its points. One that hardly bends any more is left out.
+      const reach = rect.width / (WORLD_SCALE * .5);
+      for (const { id, hidden, kind } of snapshot.objects) {
+        const run = !hidden && (kind.type === 'gasket' || kind.type === 'steiner_chain') ? hcCache?.runs.get(id) : undefined;
+        if (!run?.length || run.some((v) => Math.abs(v) > reach)) continue;
+        const low = { x: Infinity, y: Infinity }, high = { x: -Infinity, y: -Infinity };
+        for (let i = 0; i < run.length; i += 2) {
+          if (Number.isNaN(run[i])) continue;
+          low.x = Math.min(low.x, run[i]); high.x = Math.max(high.x, run[i]);
+          low.y = Math.min(low.y, run[i + 1]); high.y = Math.max(high.y, run[i + 1]);
+        }
+        points.push(low, high);
+      }
+    }
     if (points.length === 0) { resetView(); status = 'View reset'; return; }
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
     const minY = Math.min(...points.map((p) => p.y)); const maxY = Math.max(...points.map((p) => p.y));
@@ -3102,7 +3240,7 @@
       if (strip) y = Math.max(-high / 2, Math.min(high / 2, y));
     }
     // On a sphere every position is one, and the engine brings what is past the elliptic rim in from the other side.
-    if (traits.globe) return [x, y];
+    if (traits.globe && (!inversive || snapshot.geometry?.motion?.flow || Math.abs(snapshot.geometry?.motion?.ball?.[0] ?? 1) < 1)) return [x, y];
     if (hyper) {
       // The disk has no grid. A point near the boundary circle snaps onto it (a point at infinity); one dragged
       // beyond it stays on it.
@@ -3750,7 +3888,7 @@
   </main>
 
   <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
-    {engine} {canvas} {snapshot} {positions} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {surfaceKind} {mode} {twist} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+    {engine} {canvas} {snapshot} {positions} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {traits} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
     {refresh} {redraw} {kick} {glideTo} {crossfade} {animatePresence} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
   <div class="hud hud-left">

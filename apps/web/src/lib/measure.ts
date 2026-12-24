@@ -7,7 +7,7 @@ export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' |
 /** A dimension line as in technical drawing: world-space polylines `[x0, y0, x1, y1, ...]`, curved when the space is. */
 export interface Dimension { line: Float64Array; feet: [Float64Array, Float64Array]; }
 
-export interface MeasureValue { value: number; x: number; y: number; dimension: Dimension | null; }
+export interface MeasureValue { value: number; x: number; y: number; dimension: Dimension | null; /** The rest of a complex cross-ratio, whose real part is the value. */ imaginary?: number; }
 
 /** The short name written before the number on the canvas. */
 export const QUANTITY_SYMBOL: Record<Quantity, string> = {
@@ -45,7 +45,8 @@ export function measureNumber(value: number): string {
 
 /** `d = 5`, `A = 12.57`, `m = undefined`. In spacetime a length is written by its kind: the engine gives the
  * proper distance of a space-like interval as it is and the proper time of a time-like one negated. */
-export function measureText(quantity: Quantity, value: number, spacetime = false): string {
+export function measureText(quantity: Quantity, value: number, spacetime = false, imaginary = 0): string {
+  if (imaginary) return `${QUANTITY_SYMBOL[quantity]} = ${measureNumber(value)} ${imaginary < 0 ? '−' : '+'} ${measureNumber(Math.abs(imaginary))}i`;
   if (spacetime && quantity !== 'area') {
     if (value > 0) return `σ = ${measureNumber(value)}`;
     if (value < 0) return `τ = ${measureNumber(-value)}`;

@@ -43,6 +43,8 @@ pub enum GeometryFamily {
     Hilbert,
     /// A plane whose lengths are stretched from place to place by the black holes in it (see `gconstruct`).
     Riemannian,
+    /// The plane with a point at infinity, where lines are circles (see `inversive`).
+    Inversive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -81,6 +83,8 @@ pub enum GeometryModel {
     HilbertDomain,
     /// A plane of stretched lengths, in coordinates that show its angles as they are.
     ConformalPlane,
+    /// The plane of inversive geometry.
+    InversivePlane,
 }
 
 /// The corners of a polygon kept in a document: at most [`crate::norm::MAX_CORNERS`], written as a list.
@@ -317,6 +321,9 @@ pub struct GeometryConfig {
     /// The kaleidoscope the figure is repeated in (see `symmetry`), on the sphere, the flat or the hyperbolic plane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symmetry: Option<crate::symmetry::SymmetryConfig>,
+    /// How the picture of an inversive plane is moved; none while it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<crate::inversive::MotionConfig>,
 }
 
 impl GeometryFamily {
@@ -333,13 +340,14 @@ impl GeometryFamily {
             | Self::CayleyKlein
             | Self::Normed
             | Self::Hilbert
-            | Self::Riemannian => None,
+            | Self::Riemannian
+            | Self::Inversive => None,
         }
     }
 
     /// Whether lengths and angles mean something in this family.
     pub fn has_metric(self) -> bool {
-        self != Self::Projective
+        !matches!(self, Self::Projective | Self::Inversive)
     }
 
     /// The model a family uses unless the document says otherwise.
@@ -359,6 +367,7 @@ impl GeometryFamily {
             Self::Normed => GeometryModel::NormedPlane,
             Self::Hilbert => GeometryModel::HilbertDomain,
             Self::Riemannian => GeometryModel::ConformalPlane,
+            Self::Inversive => GeometryModel::InversivePlane,
         }
     }
 }
@@ -377,6 +386,7 @@ impl GeometryConfig {
                 .then(|| DomainConfig::of(DomainKind::Triangle)),
             surface: None,
             symmetry: None,
+            motion: None,
         }
     }
 
@@ -432,10 +442,16 @@ impl GeometryConfig {
             .surface
             .is_none_or(|s| self.family == GeometryFamily::Riemannian && s.is_valid());
         let symmetry = self.symmetry.is_none_or(|s| s.is_valid(self.family));
+        let motion = self
+            .motion
+            .is_none_or(|m| self.family == GeometryFamily::Inversive && m.is_valid());
         let measured =
             !matches!(
                 self.family,
-                GeometryFamily::Normed | GeometryFamily::Hilbert | GeometryFamily::Riemannian
+                GeometryFamily::Normed
+                    | GeometryFamily::Hilbert
+                    | GeometryFamily::Riemannian
+                    | GeometryFamily::Inversive
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
         if !curvature
             || !unit
@@ -444,6 +460,7 @@ impl GeometryConfig {
             || !domain
             || !surface
             || !symmetry
+            || !motion
             || !measured
         {
             return Err(GeometryError::InvalidProject(
@@ -493,6 +510,7 @@ mod tests {
             GeometryFamily::CayleyKlein,
             GeometryFamily::Normed,
             GeometryFamily::Hilbert,
+            GeometryFamily::Inversive,
         ] {
             assert!(GeometryConfig::new(family).validate().is_ok());
         }

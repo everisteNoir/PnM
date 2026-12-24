@@ -500,6 +500,8 @@ let pinned: ReadonlySet<number> = new Set();
 function toned(object: GeometryObject, emphasised = false): ObjectStyle | undefined {
   // The rays of a fan of light lie close together: thinner strokes keep them apart.
   if (object.kind.type === 'beam' && object.style?.width === undefined) object = { ...object, style: { ...object.style, width: (isManim() ? 1.6 : 1.1) + (emphasised ? .5 : 0) } };
+  // The ways of a flow are drawn thin.
+  if (object.kind.type === 'flow') object = { ...object, style: { ...object.style, width: object.style?.width ?? 1.1 } };
   if (object.style?.color || emphasised) return object.style;
   const color = toneOf(object, pinned);
   return color ? { ...object.style, color } : object.style;
@@ -507,7 +509,8 @@ function toned(object: GeometryObject, emphasised = false): ObjectStyle | undefi
 
 /** 0..1 opacity of an object right now: its own opacity times any show/hide transition. 0 means "do not draw". */
 function visibility(object: GeometryObject, extras: Extras, lit: boolean): number {
-  let alpha = object.style?.opacity ?? 1;
+  // The ways of a flow are the ground the figure stands on: as strong as in the 3D view.
+  let alpha = object.style?.opacity ?? (object.kind.type === 'flow' ? .4 : 1);
   const fade = extras.fades?.get(object.id);
   if (fade) {
     const raw = Math.min(1, Math.max(0, (extras.now - fade.t0) / FADE_MS));
@@ -923,7 +926,7 @@ export function drawConstruction(
     if (isPointObject(object) || object.kind.type === 'text') continue;
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
-    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || object.kind.type === 'beam' || !isDefaultStyle(object.style)) special.push(object);
+    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || object.kind.type === 'beam' || object.kind.type === 'flow' || !isDefaultStyle(object.style)) special.push(object);
     else {
       const tone = toneOf(object, pinned);
       const group = shared.get(tone);
@@ -1578,7 +1581,7 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
       if (Math.abs(u) <= half && v >= 3 && v <= size + 9) return object.id;
       continue;
     }
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime);
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary);
     const half = (textWidths?.measureText(text).width ?? text.length * 7) / 2 + 7;
     if (Math.abs(x - at.x) <= half && Math.abs(y - at.y) <= (size + 8) / 2) return object.id;
   }
@@ -1605,7 +1608,7 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
       continue;
     }
     context.font = uiFont(size);
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime);
+    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary);
     const half = context.measureText(text).width / 2 + 7;
     const tall = size + 8;
     context.beginPath();

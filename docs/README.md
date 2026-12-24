@@ -1,6 +1,6 @@
 # PnM documentation
 
-**Punctum et Motus** is a web-first, local-first geometry workspace: a plane whose curvature runs from hyperbolic through Euclidean to spherical and elliptic, the nine Cayley–Klein planes from Galilean to de Sitter spacetime, projective geometry, Minkowski spacetime, the plane round black holes, wormholes and other curved surfaces, the torus, the Möbius strip and the Klein bottle, computed in Rust and drawn in the browser.
+**Punctum et Motus** is a web-first, local-first geometry workspace: a plane whose curvature runs from hyperbolic through Euclidean to spherical and elliptic, the nine Cayley–Klein planes from Galilean to de Sitter spacetime, projective geometry, Minkowski spacetime, the plane round black holes, wormholes and other curved surfaces, the inversive plane of circles and Möbius maps, the torus, the Möbius strip and the Klein bottle, computed in Rust and drawn in the browser.
 
 - [Open the app](https://everistenoir.github.io/PnM/ ':ignore')
 - [Source code](https://github.com/everisteNoir/PnM)

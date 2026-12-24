@@ -181,6 +181,7 @@ impl Constraint {
             | GeometryFamily::Normed
             | GeometryFamily::Hilbert
             | GeometryFamily::Riemannian
+            | GeometryFamily::Inversive
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle => false,

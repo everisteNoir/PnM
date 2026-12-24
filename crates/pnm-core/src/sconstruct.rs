@@ -965,6 +965,7 @@ impl Construction {
             || self.is_ck()
             || self.is_metric_plane()
             || self.is_riemannian()
+            || self.is_inversive()
             || self.glue().is_some()
     }
 
@@ -1505,6 +1506,9 @@ impl Construction {
         if self.is_riemannian() {
             return self.riemann_parameter_range(id);
         }
+        if self.is_inversive() {
+            return self.inversive_parameter_range(id);
+        }
         if self.is_metric_plane() {
             return self.metric_parameter_range(id);
         }
@@ -1541,6 +1545,8 @@ impl Construction {
             self.metric_curve_defined(id)
         } else if self.is_riemannian() {
             self.riemann_curve_defined(id)
+        } else if self.is_inversive() {
+            self.inversive_curve_defined(id)
         } else if self.is_spherical() {
             self.spherical_curve_defined(id)
         } else {
@@ -1563,6 +1569,8 @@ impl Construction {
             self.metric_object_defined(id)
         } else if self.is_riemannian() {
             self.riemann_object_defined(id)
+        } else if self.is_inversive() {
+            self.inversive_object_defined(id)
         } else if self.is_spherical() {
             self.spherical_object_defined(id)
         } else {
@@ -1585,6 +1593,8 @@ impl Construction {
             self.metric_project(curve, near)
         } else if self.is_riemannian() {
             self.riemann_project(curve, near)
+        } else if self.is_inversive() {
+            self.inversive_project(curve, near)
         } else if self.is_spherical() {
             self.spherical_project(curve, near)
         } else {

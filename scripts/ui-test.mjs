@@ -1495,6 +1495,86 @@ const TESTS = [
     await page.press('button[aria-label="Colour by curvature"]');
     await page.until(`localStorage.getItem('pnm-curvature-colour') === 'false' && document.querySelector('button[aria-label="Colour by curvature"]').getAttribute('aria-checked') === 'false'`, 'the colours to be put out');
   }],
+  ['carries the inversive plane along a flow, and builds and drags on the moved picture', async (page) => {
+    await start(page);
+    await page.key('s');
+    await page.click(440, 330);
+    await page.click(840, 330);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment of the flat plane');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Inversive');
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment,point,point,flow', 'the figure with the first flow');
+    const motion = (test, what) => page.until(`(() => { const g = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry, m = g?.motion ?? { flow: 0, ball: [1, 0, 0, 0] }; return g?.family === 'inversive' && ${test}; })()`, what);
+    const built = JSON.stringify(await page.objects());
+    await page.press('.bend-marks button', '+1');
+    await motion('m.flow === 1', 'the end of the flow');
+    expect(JSON.stringify(await page.objects()) === built, 'the flow changed the figure itself');
+    // Half a spiral later a place of the picture is another place of the figure: a point is built where it is clicked.
+    await page.key('p');
+    await page.click(700, 560);
+    const list = await page.untilDraft((l) => l.length === 7, 'a point on the moved picture');
+    const { x, y } = list[6].kind.data.position, [sx, sy] = await onScreen(page, x, y);
+    expect(Math.hypot(sx - 700, sy - 560) > 60, 'the point was put down as if nothing had moved');
+    await page.key('v');
+    await page.drag([700, 560], [740, 520]);
+    await page.untilDraft((l) => Math.hypot(l[6].kind.data.position.x - x, l[6].kind.data.position.y - y) > .05, 'the point to be dragged on the moved picture');
+    // Neither undo nor the way back is a step of the other.
+    await page.key('z', 'ctrl');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((l) => l.length === 6, 'the point undone');
+    await motion('m.flow === 1', 'the picture to stay where it was moved');
+    await page.press('.bend-marks button', 'as drawn');
+    await motion('m.flow === 0', 'the picture as it was drawn');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((l) => kinds(l) === 'point,point,segment', 'the flat plane again, in one step');
+    expect(((await page.draft()).geometry ?? null) === null, 'the plane is still the inversive one');
+  }],
+  ['touches three circles, and draws a line by the point at infinity', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } }), circle = (id, center, through) => ({ id, kind: { type: 'circle', data: { center, through } } });
+    await openDraft(page, { family: 'inversive', model: 'inversive_plane' }, [point(1, -3, 1), point(2, -3, 2.5), point(3, 3, 1), point(4, 3, 2.2), point(5, 0, -2.5), point(6, 0, -1.5), circle(7, 1, 2), circle(8, 3, 4), circle(9, 5, 6)]);
+    await still(page);
+    const tool = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    await tool('Circles touching three');
+    for (const at of [[-4.5, 1], [4.2, 1], [-1, -2.5]]) await page.click(...await onScreen(page, ...at));
+    await page.untilDraft((list) => list.filter((o) => o.kind.type === 'apollonius').length === 8, 'the eight circles of Apollonius');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => list.length === 9, 'all eight undone in one step');
+    // The mark at the upper edge stands for infinity, and a circle through it is a line.
+    await tool('Point at infinity');
+    await page.untilDraft((list) => list.at(-1).kind.type === 'infinity', 'the point at infinity');
+    await tool('Circle through 3 points');
+    await page.click(...await onScreen(page, -3, 1));
+    await page.click(...await onScreen(page, 3, 1));
+    await page.click(640, 128);
+    await page.untilDraft((list) => { const last = list.at(-1).kind; return last.type === 'circle_through_three' && JSON.stringify(Object.values(last.data).flat()) === '[1,3,10]'; }, 'a circle through two points and infinity');
+  }],
+  ['turns the Riemann sphere, and the picture in the plane with it', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    await openDraft(page, { family: 'inversive', model: 'inversive_plane' }, [point(1, 0, 0), point(2, 1.5, 0), { id: 3, kind: { type: 'circle', data: { center: 1, through: 2 } } }]);
+    const before = JSON.stringify(await page.objects());
+    await page.key('v');
+    await page.press('button[aria-label="Switch to 3D"]');
+    const ball = () => page.evaluate(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.motion?.ball?.[0] ?? 1`);
+    await sleep(1200);
+    await page.drag([640, 330], [720, 400]);
+    await page.until(`(JSON.parse(localStorage.getItem('pnm-autosave')).geometry.motion?.ball?.[0] ?? 1) < .999`, 'the ball to turn');
+    expect(JSON.stringify(await page.objects()) === before, 'turning the ball changed the figure itself');
+    const turned = await ball();
+    // Beside the ball the view goes round it instead.
+    await page.drag([1150, 300], [1050, 320]);
+    await page.key('p');
+    await page.click(640, 330);
+    await page.untilDraft((list) => kinds(list) === 'point,point,circle,point', 'a point on the ball');
+    expect(await ball() === turned, 'a drag beside the ball turned it');
+    await page.press('.bend-marks button', 'as drawn');
+    await page.until(`!JSON.parse(localStorage.getItem('pnm-autosave')).geometry.motion`, 'the ball to turn back');
+  }],
   ['repeats the figure in a kaleidoscope, where a copy can be dragged and the plane bends to the numbers', async (page) => {
     await start(page);
     await page.key('s');
@@ -1701,7 +1781,7 @@ const TESTS = [
     await page.untilDraft((l) => l.length === 2, 'an event placed on a sheet');
   }],
   ['opens the examples of other geometries', async (page) => {
-    const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Light at a wormhole', 'riemannian', 7], ['Two triangles on a ring', 'riemannian', 14], ['Circles of a normed plane', 'normed', 8]];
+    const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Light at a wormhole', 'riemannian', 7], ['Two triangles on a ring', 'riemannian', 14], ['A chain that always closes', 'inversive', 8], ['Circles all the way down', 'inversive', 8], ['Circles of a normed plane', 'normed', 8]];
     for (const [title, family, count] of open) {
       await start(page);
       await page.press('button[aria-label="Menu"]');

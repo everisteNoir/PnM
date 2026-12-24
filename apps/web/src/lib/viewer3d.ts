@@ -34,8 +34,10 @@ export type SpaceItem = {
 export interface SpaceData { items: SpaceItem[]; /** What a kaleidoscope makes of them. */ copies?: SpaceCopies; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
-/** What is under the pointer on the globe: screen position, the nearest point and curve of the figure, and the plane position of the spot. */
-export interface GlobeHit { x: number; y: number; point: number | null; curve: number | null; world: { x: number; y: number } | null }
+/** As in the engine: numbers from here on are of what only comes along with an object, and cannot be picked on a globe. */
+export const FADING_SOLIDS = 2 ** 30;
+/** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
+export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
 interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
 
@@ -839,7 +841,7 @@ export class Viewer3D {
     const near = this.nearOnly ? 0.05 : Infinity;
     this.forEachDrawable((d) => {
       // The filled pieces of a polygon are not what is picked: its outline, a line with the same id, is.
-      if (d.id === undefined || d.id < 0 || d.fade < 1 || (d.dim ?? 1) < 0.2 || d.kind === 'polygon') return;
+      if (d.id === undefined || d.id < 0 || d.id >= FADING_SOLIDS || d.fade < 1 || (d.dim ?? 1) < 0.2 || d.kind === 'polygon') return;
       if (d.kind === 'point') {
         if (d.pts[0].depth > near) return;
         const dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);

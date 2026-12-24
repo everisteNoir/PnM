@@ -1084,6 +1084,8 @@ impl Construction {
             self.glued_meetings(first, second)
         } else if self.is_riemannian() {
             self.riemann_meetings(first, second)
+        } else if self.is_inversive() {
+            self.inversive_meetings(first, second)
         } else {
             return Err(GeometryError::InvalidProject(
                 "this geometry does not choose a meeting by place".into(),

@@ -1,4 +1,4 @@
-import type { PnmEngine } from './types';
+import type { InversiveObject, PnmEngine } from './types';
 
 /** A ready-made construction, built with the same engine calls the tools make, so it is always a valid document. */
 export interface Example {
@@ -11,6 +11,7 @@ export interface Example {
 }
 
 const steps = (engine: PnmEngine, list: object[]): void => engine.set_timeline(JSON.stringify(list));
+const inversive = (engine: PnmEngine, ...kinds: InversiveObject['kind'][]): number[] => [...engine.add_inversive(JSON.stringify(kinds))];
 
 export const EXAMPLES: readonly Example[] = [
   {
@@ -213,6 +214,40 @@ export const EXAMPLES: readonly Example[] = [
         { action: 'indicate', targets: wide, duration_ms: 1300, caption: 'The angles add up to 257°' },
         { action: 'draw', targets: [inner], duration_ms: 1600, caption: 'On the inside it is curved like a saddle' },
         { action: 'indicate', targets: narrow, duration_ms: 1300, caption: 'Here they stay under 180°' },
+      ]);
+    },
+  },
+  {
+    id: 'steiner',
+    title: 'A chain that always closes',
+    blurb: 'Eight circles between two others, each touching the next. Drag the point inside, choose the chain and move its Start: it stays closed. Slide Flow, or press 3D and turn the ball, and it still does.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('inversive');
+      const outer = engine.add_circle(engine.add_point(0, 0), engine.add_point(4, 0));
+      const inside = engine.add_point(1.1, .7);
+      const [chain] = inversive(engine, { type: 'steiner_chain', data: { circle: outer, point: inside, count: 8, turn: 0 } });
+      inversive(engine, { type: 'flow', data: { from: engine.add_point(-6, 0), to: engine.add_point(6, 0) } });
+      steps(engine, [
+        { action: 'draw', targets: [outer], duration_ms: 1200, caption: 'A circle, and a point inside it' },
+        { action: 'draw', targets: [chain], duration_ms: 3200, caption: 'A ring of circles that fits exactly, wherever it starts' },
+      ]);
+    },
+  },
+  {
+    id: 'gasket',
+    title: 'Circles all the way down',
+    blurb: 'Three circles that touch, and in every gap one more that touches its neighbours, again and again. The circle through the three points where they touch crosses them at right angles. Slide Flow to turn it inside out.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('inversive');
+      const [a, b, c] = [engine.add_point(-1.8, -1), engine.add_point(1.8, -1), engine.add_point(0, 2.1)];
+      const [packing] = inversive(engine, { type: 'gasket', data: { a, b, c, depth: 6 } });
+      const through = engine.add_circle_three(a, b, c);
+      inversive(engine, { type: 'flow', data: { from: engine.add_point(-6, -.5), to: engine.add_point(6, -.5) } });
+      steps(engine, [
+        { action: 'draw', targets: [packing], duration_ms: 3600, caption: 'Every gap between three circles holds one more' },
+        { action: 'draw', targets: [through], duration_ms: 1600, caption: 'The circle through the three points crosses the first circles at right angles' },
       ]);
     },
   },

@@ -4,7 +4,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { isManim, onTheme } from './lib/theme';
   import { readCopies } from './lib/spaceCopies';
-  import { Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
+  import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
 
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
@@ -47,8 +47,6 @@
   export let plane: SpaceItem[] = [];
   export let onplanemove: (id: number, x: number, y: number, first: boolean) => void = () => {};
   export let onplanedone: (id: number) => void = () => {};
-  /** As `FADING_SOLIDS` in the engine. */
-  const FADING_SOLIDS = 2 ** 30;
   /** Solid kinds and what body they make; a transform makes the body of what it carries. */
   const BODIES: Record<string, 'round' | 'flat' | 'image'> = { sphere: 'round', sphere_radius: 'round', cube: 'flat', pyramid: 'flat', prism: 'flat', reflect: 'image', rotate: 'image', translate: 'image', dilate: 'image' };
   export let onzoom: (zoom: number) => void = () => {};
@@ -216,7 +214,7 @@
     for (const item of data.items) {
       if (item.color || item.id === undefined) continue;
       // The objects of the space fading into or out of a surface come with ids set apart.
-      item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
+      item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') ?? tones.get(item.id - FADING_SOLIDS) : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
     // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.
     if (!globe && !ball && !surface) for (const item of data.items) {
@@ -462,7 +460,7 @@
 
   function globeProbe(x: number, y: number, full: boolean): GlobeHit {
     const near = full && viewer ? viewer.pickGlobe(x, y) : { point: null, curve: null };
-    let spot: ArrayLike<number> = [];
+    let spot: ArrayLike<number> = [], at: number[] | null = null;
     if (surface) {
       // A press on a point starts from where that point is; a move goes on from the place before.
       if (full) { const at = near.point === null ? undefined : onspot(near.point); lastSpot = at ? [at.x, at.y] : []; }
@@ -470,9 +468,10 @@
       if (spot.length === 2 && !full) lastSpot = [spot[0], spot[1]];
     } else {
       const direction = viewer?.globeAt(x, y);
-      if (direction && engine) spot = engine.globe_to_plane(direction.x, direction.y, direction.z);
+      if (direction) at = [direction.x, direction.y, direction.z];
+      if (at && engine) spot = engine.globe_to_plane(at[0], at[1], at[2]);
     }
-    return { x, y, ...near, world: spot.length === 2 ? { x: spot[0], y: spot[1] } : null };
+    return { x, y, at, ...near, world: spot.length === 2 ? { x: spot[0], y: spot[1] } : null };
   }
 
   function onDown(e: PointerEvent, x: number, y: number): boolean {
@@ -547,7 +546,7 @@
 
   function onUp(): void {
     if (globe) {
-      if (globeHeld) { globeHeld = false; globeSpent = true; onglobe('up', { x: 0, y: 0, point: null, curve: null, world: null }); }
+      if (globeHeld) { globeHeld = false; globeSpent = true; onglobe('up', { x: 0, y: 0, at: null, point: null, curve: null, world: null }); }
       return;
     }
     if (planeDrag) { const d = planeDrag; planeDrag = null; viewer?.setGuide(null); if (d.moved) onplanedone(d.id); return; }

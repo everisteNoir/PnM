@@ -155,6 +155,7 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
             | GeometryFamily::Normed
             | GeometryFamily::Hilbert
             | GeometryFamily::Riemannian
+            | GeometryFamily::Inversive
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle
@@ -310,6 +311,7 @@ impl Construction {
             surface: None,
             // A kaleidoscope goes on as long as the plane is curved the way its tiles need.
             symmetry: self.geometry.symmetry.filter(|s| s.is_valid(family)),
+            motion: None,
         }
     }
 

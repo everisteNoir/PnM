@@ -22,6 +22,7 @@ impl ObjectKind {
                 }
             }
             Self::Point { .. }
+            | Self::Infinity
             | Self::Parametric { .. }
             | Self::Function { .. }
             | Self::Implicit { .. }
@@ -40,6 +41,16 @@ impl ObjectKind {
                 source: a,
                 toward: b,
             }
+            | Self::CurveInversion {
+                curve: a,
+                circle: b,
+            }
+            | Self::SteinerChain {
+                circle: a,
+                point: b,
+                ..
+            }
+            | Self::Flow { from: a, to: b }
             | Self::Midpoint { a, b }
             | Self::PerpendicularBisector { a, b }
             | Self::Semicircle { a, b }
@@ -129,6 +140,7 @@ impl ObjectKind {
             | Self::Offset { from: a, .. } => set(&mut [a]),
             Self::HarmonicConjugate { a, b, c }
             | Self::TriangleCentre { a, b, c, .. }
+            | Self::Gasket { a, b, c, .. }
             | Self::CircleThroughThree { a, b, c }
             | Self::CircleCompass {
                 center: a,
@@ -178,7 +190,24 @@ impl ObjectKind {
                     *id = new(*id);
                 }
             }
-            Self::Polygon { vertices: all }
+            Self::MobiusImage {
+                point: image,
+                from,
+                to,
+            }
+            | Self::MobiusCurve {
+                curve: image,
+                from,
+                to,
+            } => {
+                *image = new(*image);
+                for id in from.iter_mut().chain(to) {
+                    *id = new(*id);
+                }
+            }
+            Self::Orthogonal { to: all }
+            | Self::Apollonius { to: all, .. }
+            | Self::Polygon { vertices: all }
             | Self::ConicFive { points: all }
             | Self::ConicTangents { lines: all }
             | Self::Measure { targets: all, .. } => {

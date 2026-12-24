@@ -27,6 +27,7 @@ mod elliptic;
 pub mod history;
 mod hsurface;
 pub mod hyperbolic;
+pub mod inversive;
 mod kappa;
 pub mod measure;
 pub mod metadata;
@@ -519,6 +520,55 @@ pub enum ObjectKind {
         source: ObjectId,
         toward: ObjectId,
     },
+    /// Inversive only, as all that follow up to `Flow`: the point at infinity.
+    Infinity,
+    /// The circle at right angles to three circles or lines, through those of the three that are points.
+    Orthogonal {
+        to: Vec<ObjectId>,
+    },
+    /// One of the up to eight circles that touch three circles or lines, through those of the three that are points:
+    /// each of the first two bits of `index` is the side of a circle it touches, the last which of two it is.
+    Apollonius {
+        to: Vec<ObjectId>,
+        index: u8,
+    },
+    /// The mirror image of a curve or polygon in a circle or line.
+    CurveInversion {
+        curve: ObjectId,
+        circle: ObjectId,
+    },
+    /// The image of a point under the Möbius map that takes the three points `from` to the three points `to`.
+    MobiusImage {
+        point: ObjectId,
+        from: Vec<ObjectId>,
+        to: Vec<ObjectId>,
+    },
+    /// The image of a curve or polygon under such a map.
+    MobiusCurve {
+        curve: ObjectId,
+        from: Vec<ObjectId>,
+        to: Vec<ObjectId>,
+    },
+    /// `count` circles in a ring, each touching the next, between `circle` and the one round `point` that they fit.
+    /// `turn` in degrees is where the first of them is.
+    SteinerChain {
+        circle: ObjectId,
+        point: ObjectId,
+        count: u8,
+        turn: f64,
+    },
+    /// The circles that touch one another at three points, with the gaps between them filled `depth` times.
+    Gasket {
+        a: ObjectId,
+        b: ObjectId,
+        c: ObjectId,
+        depth: u8,
+    },
+    /// The two points the plane flows from and to (see [`inversive::MotionConfig`]).
+    Flow {
+        from: ObjectId,
+        to: ObjectId,
+    },
     /// Euclidean only: words on the drawing, at `position` or that far from the point `anchor`.
     Text {
         content: String,
@@ -545,7 +595,22 @@ impl ObjectKind {
     /// Objects this object is defined from.
     pub fn dependencies(&self) -> Vec<ObjectId> {
         match self {
-            Self::Point { .. } => Vec::new(),
+            Self::Point { .. } | Self::Infinity => Vec::new(),
+            Self::Orthogonal { to } | Self::Apollonius { to, .. } => to.clone(),
+            Self::CurveInversion { curve, circle } => vec![*curve, *circle],
+            Self::MobiusCurve {
+                curve: image,
+                from,
+                to,
+            }
+            | Self::MobiusImage {
+                point: image,
+                from,
+                to,
+            } => [&[*image], from.as_slice(), to].concat(),
+            Self::SteinerChain { circle, point, .. } => vec![*circle, *point],
+            Self::Gasket { a, b, c, .. } => vec![*a, *b, *c],
+            Self::Flow { from, to } => vec![*from, *to],
             Self::Line { start, end } | Self::Segment { start, end } => vec![*start, *end],
             Self::Circle { center, through } => vec![*center, *through],
             Self::Ray { start, through } => vec![*start, *through],
@@ -690,6 +755,10 @@ impl ObjectKind {
                 | Self::CircleThroughThree { .. }
                 | Self::CircleRadius { .. }
                 | Self::CircleCompass { .. }
+                | Self::Orthogonal { .. }
+                | Self::Apollonius { .. }
+                | Self::CurveInversion { .. }
+                | Self::MobiusCurve { .. }
         )
     }
 
@@ -698,6 +767,8 @@ impl ObjectKind {
         matches!(
             self,
             Self::Point { .. }
+                | Self::Infinity
+                | Self::MobiusImage { .. }
                 | Self::Midpoint { .. }
                 | Self::Center { .. }
                 | Self::Antipode { .. }
@@ -1310,6 +1381,14 @@ impl Construction {
         b: ObjectId,
         c: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
+        if self.is_inversive() {
+            // One of them may be infinity, and three points in a row are on a line, which is a circle too.
+            for id in [a, b, c] {
+                self.placed_point(id)?;
+            }
+            ensure_distinct(&[a, b, c])?;
+            return self.push_object(ObjectKind::CircleThroughThree { a, b, c });
+        }
         let (pa, pb, pc) = (
             self.defined_point(a)?,
             self.defined_point(b)?,
@@ -1371,8 +1450,10 @@ impl Construction {
         point: ObjectId,
         circle: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
-        self.require_plane()?;
-        self.defined_point(point)?;
+        if !self.is_inversive() {
+            self.require_plane()?;
+        }
+        self.placed_point(point)?;
         match self.get(circle) {
             Some(object) if object.kind.is_circle() => {}
             Some(_) => return Err(GeometryError::ExpectedCurve(circle)),
@@ -1617,6 +1698,7 @@ impl Construction {
         for id in [first, second] {
             match self.get(id) {
                 Some(object) if object.kind.is_straight() => {}
+                Some(object) if self.is_inversive() && object.kind.is_circle() => {}
                 Some(_) => return Err(GeometryError::ExpectedStraight(id)),
                 None => return Err(GeometryError::UnknownObject(id)),
             }
@@ -1931,7 +2013,7 @@ impl Construction {
         if self.is_projective() {
             return self.projective_conics();
         }
-        if self.is_ck() || self.is_metric_plane() || self.is_riemannian() {
+        if self.is_ck() || self.is_metric_plane() || self.is_riemannian() || self.is_inversive() {
             return BTreeMap::new();
         }
         if self.is_minkowski() {
@@ -2215,6 +2297,7 @@ impl Construction {
             || self.is_ck()
             || self.is_metric_plane()
             || self.is_riemannian()
+            || self.is_inversive()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -2569,7 +2652,8 @@ impl Construction {
     /// Adds a derived point and rolls back if it has no position with the current inputs.
     fn push_derived_point(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
         let id = self.push_object(kind)?;
-        if self.positions().contains_key(&id) {
+        // The point at infinity is a point like any other where there is one.
+        if self.is_inversive() || self.positions().contains_key(&id) {
             Ok(id)
         } else {
             self.objects.pop();
@@ -2678,6 +2762,16 @@ impl Construction {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
             if first == second || !self.riemann_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
+        if self.is_inversive() {
+            // Two circles or lines share at most two points, and lines meet at infinity too.
+            if index > 1 {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second || !self.inversive_curves_meet(first, second, index) {
                 return Err(GeometryError::NoIntersection);
             }
             return self.push_intersection(first, second, index);
@@ -3034,6 +3128,7 @@ impl Construction {
             || self.is_ck()
             || self.is_metric_plane()
             || self.is_riemannian()
+            || self.is_inversive()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -3083,6 +3178,9 @@ impl Construction {
         }
         if self.is_riemannian() {
             return self.riemann_positions();
+        }
+        if self.is_inversive() {
+            return self.inversive_positions(inversive::Mobius::IDENTITY);
         }
         if self.is_metric_plane() {
             return self.metric_positions();
@@ -3297,6 +3395,7 @@ impl Construction {
                 self.validate_metric()?
             }
             geometry::GeometryFamily::Riemannian => self.validate_riemannian()?,
+            geometry::GeometryFamily::Inversive => self.validate_inversive()?,
             geometry::GeometryFamily::Torus
             | geometry::GeometryFamily::Mobius
             | geometry::GeometryFamily::KleinBottle => self.validate_glued()?,
@@ -3472,7 +3571,15 @@ impl Construction {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
                     (ObjectKind::Tangent { .. }, 1) => {}
+                    (ObjectKind::LineAngle { .. }, _)
+                        if !(kind.is_straight() || self.is_inversive() && kind.is_circle()) =>
+                    {
+                        return Err(GeometryError::ExpectedStraight(dependency));
+                    }
+                    (ObjectKind::LineAngle { .. }, _) => {}
+                    // What these are made of is checked with the geometry.
                     (ObjectKind::Measure { .. }, _) => {}
+                    (kind, _) if Self::only_inversive(kind) => {}
                     _ if !kind.is_point() => return Err(GeometryError::ExpectedPoint(dependency)),
                     _ => {}
                 }
@@ -3631,7 +3738,24 @@ impl Construction {
                     }
                 }
                 ObjectKind::Inversion { .. } => {
-                    self.require_plane()?;
+                    if !self.is_inversive() {
+                        self.require_plane()?;
+                    }
+                }
+                ObjectKind::Infinity
+                | ObjectKind::Orthogonal { .. }
+                | ObjectKind::Apollonius { .. }
+                | ObjectKind::CurveInversion { .. }
+                | ObjectKind::MobiusImage { .. }
+                | ObjectKind::MobiusCurve { .. }
+                | ObjectKind::SteinerChain { .. }
+                | ObjectKind::Gasket { .. }
+                | ObjectKind::Flow { .. } => {
+                    if !self.is_inversive() {
+                        return Err(GeometryError::InvalidProject(
+                            "infinity, touching circles, chains, packings and Möbius maps exist only in inversive geometry".into(),
+                        ));
+                    }
                 }
                 ObjectKind::TriangleCentre { .. } => {
                     self.require_centre_geometry()?;
@@ -3847,6 +3971,20 @@ impl Construction {
             return Err(GeometryError::DegenerateDefinition);
         }
         Ok(id)
+    }
+
+    /// Whether this is a point that exists now, at infinity too where that is a point.
+    fn placed_point(&self, id: ObjectId) -> Result<(), GeometryError> {
+        match self.get(id) {
+            Some(object) if self.is_inversive() && object.kind.is_point() => {
+                if self.inversive_object_defined(id) {
+                    Ok(())
+                } else {
+                    Err(GeometryError::UndefinedPoint(id))
+                }
+            }
+            _ => self.defined_point(id).map(|_| ()),
+        }
     }
 
     fn defined_point(&self, id: ObjectId) -> Result<Vec2, GeometryError> {
@@ -5954,6 +6092,27 @@ y"
             "default geometry is not written"
         );
         assert_eq!(Construction::from_json(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn a_document_with_an_angle_between_two_lines_opens_again() {
+        let mut c = Construction::new();
+        let p: Vec<ObjectId> = [(0.0, 0.0), (2.0, 1.0), (0.0, 1.0), (2.0, 0.0)]
+            .iter()
+            .map(|p| c.add_point(Vec2::new(p.0, p.1)).unwrap())
+            .collect();
+        let first = c.add_line(p[0], p[1]).unwrap();
+        let second = c.add_segment(p[2], p[3]).unwrap();
+        c.add_line_angle(first, second).unwrap();
+        let json = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+        // Points have no direction for it.
+        let mut wrong = c.clone();
+        wrong.objects.last_mut().unwrap().kind = ObjectKind::LineAngle {
+            first: p[0],
+            second,
+        };
+        assert!(Construction::from_json(&wrong.to_json().unwrap()).is_err());
     }
 
     #[test]

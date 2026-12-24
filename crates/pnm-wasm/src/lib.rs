@@ -2,6 +2,7 @@ use pnm_core::geometry::{
     Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, SurfaceConfig,
     SurfaceKind,
 };
+use pnm_core::inversive::{FlowKind, MotionConfig};
 use pnm_core::symmetry::{Deck, SymmetryConfig};
 use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Vec2};
 use wasm_bindgen::prelude::*;
@@ -30,6 +31,8 @@ pub struct PnmEngine {
     twist: f64,
     /// How far from the figure the 3D view shows the copies of a kaleidoscope.
     front: f64,
+    /// How the picture of an inversive plane was moved while it goes back.
+    motion_base: Option<MotionConfig>,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
@@ -54,6 +57,7 @@ impl PnmEngine {
             unit: 1.0,
             twist: 0.0,
             front: f64::MAX,
+            motion_base: None,
             export_time: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
@@ -306,6 +310,7 @@ impl PnmEngine {
             "hilbert" => Construction::new_hilbert(DomainConfig::of(DomainKind::Triangle))
                 .map_err(js_error)?,
             "riemannian" => Construction::new_riemannian(),
+            "inversive" => Construction::new_inversive(),
             "torus" => Construction::new_glued(GeometryFamily::Torus).map_err(js_error)?,
             "mobius" => Construction::new_glued(GeometryFamily::Mobius).map_err(js_error)?,
             "klein_bottle" => {
@@ -364,6 +369,7 @@ impl PnmEngine {
             "normed" => GeometryFamily::Normed,
             "hilbert" => GeometryFamily::Hilbert,
             "riemannian" => GeometryFamily::Riemannian,
+            "inversive" => GeometryFamily::Inversive,
             _ => return Err(JsValue::from_str("unknown plane")),
         };
         self.end_turn();
@@ -737,10 +743,7 @@ impl PnmEngine {
         step: f64,
         pixels_per_unit: f64,
     ) -> Result<Vec<f64>, JsValue> {
-        let [x0, y0, x1, y1] = view else {
-            return Err(JsValue::from_str("a view has four numbers"));
-        };
-        let (min, max) = (Vec2::new(*x0, *y0), Vec2::new(*x1, *y1));
+        let (min, max) = corners(view)?;
         Ok(self
             .construction
             .riemann_grid(min, max, step, pixels_per_unit))
@@ -759,6 +762,137 @@ impl PnmEngine {
         let (a, b) = (Vec2::new(ax, ay), Vec2::new(bx, by));
         self.construction
             .riemann_preview(a, b, kind, pixels_per_unit)
+    }
+
+    /// Adds objects that only inversive geometry has, given as a JSON list of their kinds, in one undo step; a flow takes the
+    /// place of the one there is. Returns their IDs.
+    pub fn add_inversive(&mut self, kinds_json: &str) -> Result<Vec<u32>, JsValue> {
+        let kinds: Vec<ObjectKind> = serde_json::from_str(kinds_json).map_err(js_error)?;
+        let made = self
+            .history
+            .add_inversive(&mut self.construction, kinds)
+            .map_err(js_error)?;
+        Ok(made.into_iter().map(|id| id.0).collect())
+    }
+
+    /// A flow between two new points of the picture, for a plane that has none (see `History::place_flow`).
+    pub fn place_flow(&mut self, ax: f64, ay: f64, bx: f64, by: f64) -> Result<u32, JsValue> {
+        let (from, to) = (self.pointed(ax, ay), self.pointed(bx, by));
+        self.history
+            .place_flow(&mut self.construction, from, to)
+            .map(|id| id.0)
+            .map_err(js_error)
+    }
+
+    /// The numbers of the circles that touch three circles or points (see `Construction::touching_circles`).
+    pub fn touching_circles(&self, to: &[u32]) -> Vec<u8> {
+        let to: Vec<ObjectId> = to.iter().map(|id| oid(*id)).collect();
+        self.construction.touching_circles(&to)
+    }
+
+    /// Sets how many circles a chain has and the angle of the first, or how deep a packing goes; one drag of the slider is
+    /// one undo step.
+    pub fn set_circle_count(&mut self, id: u32, number: u8, start: f64) -> Result<(), JsValue> {
+        self.history
+            .set_circle_count(&mut self.construction, oid(id), number, start)
+            .map_err(js_error)
+    }
+
+    /// Moves the picture of an inversive plane along its flow, to `flow` in `[-1, 1]`, as a `"turn"`, `"spiral"` or
+    /// `"stretch"`. The document does not change.
+    pub fn set_flow(&mut self, flow: f64, kind: &str) -> Result<(), JsValue> {
+        let kind = match kind {
+            "turn" => FlowKind::Turn,
+            "spiral" => FlowKind::Spiral,
+            "stretch" => FlowKind::Stretch,
+            _ => return Err(JsValue::from_str("unknown flow")),
+        };
+        self.motion_base = None;
+        let motion = self.construction.geometry.motion.unwrap_or_default();
+        self.construction
+            .set_motion(MotionConfig {
+                flow,
+                kind,
+                ..motion
+            })
+            .map_err(js_error)
+    }
+
+    /// Turns the Riemann sphere so that what is under one direction from its centre comes under another, both `[x, y, z]`.
+    pub fn drag_ball(&mut self, from: &[f64], to: &[f64]) -> Result<(), JsValue> {
+        let place = |p: &[f64]| match p {
+            [x, y, z] => Ok(pnm_core::space::Vec3::new(*x, *y, *z)),
+            _ => Err(JsValue::from_str("a direction has three numbers")),
+        };
+        self.motion_base = None;
+        let motion = self.construction.geometry.motion.unwrap_or_default();
+        self.construction
+            .set_motion(motion.dragged(place(from)?, place(to)?))
+            .map_err(js_error)
+    }
+
+    /// Shows the picture `share` of the way from where it is moved to now back to where nothing is moved; at 1 it stays there.
+    pub fn settle_motion(&mut self, share: f64) -> Result<(), JsValue> {
+        let now = self.construction.geometry.motion.unwrap_or_default();
+        let base = *self.motion_base.get_or_insert(now);
+        if share >= 1.0 {
+            self.motion_base = None;
+        }
+        self.construction
+            .set_motion(base.settled(share.clamp(0.0, 1.0)))
+            .map_err(js_error)
+    }
+
+    /// The grid of an inversive plane in view (see `Construction::inversive_grid`).
+    pub fn inversive_grid(
+        &self,
+        view: &[f64],
+        step: f64,
+        pixels_per_unit: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        let (min, max) = corners(view)?;
+        Ok(self
+            .construction
+            .inversive_grid(min, max, step, pixels_per_unit))
+    }
+
+    /// A `line`, `segment`, `ray` or `circle` before it is made, through two places `[x, y, ...]` of the picture, or the circle
+    /// through three. A NaN place is infinity.
+    pub fn inversive_preview(&self, places: &[f64], kind: &str, pixels_per_unit: f64) -> Vec<f64> {
+        let places: Vec<Vec2> = places
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| self.pointed(p[0], p[1]))
+            .collect();
+        self.construction
+            .inversive_preview(&places, kind, self.view().motion(), pixels_per_unit)
+    }
+
+    /// Where the points at infinity are marked on the edge of the part of the picture that is shown, as `[id, x, y, ...]` (see
+    /// `Construction::rim_points`).
+    pub fn rim_points(&self, view: &[f64]) -> Result<Vec<f64>, JsValue> {
+        let (min, max) = corners(view)?;
+        Ok(self
+            .construction
+            .rim_points(self.view().motion(), min, max)
+            .into_iter()
+            .flat_map(|(id, p)| [f64::from(id.0), p.x, p.y])
+            .collect())
+    }
+
+    /// Every cross-ratio of an inversive plane that is defined, a complex number, as `[id, real, imaginary, ...]`.
+    pub fn cross_ratios(&self) -> Vec<f64> {
+        let ratio = |o: &pnm_core::GeometryObject| {
+            let value = self.construction.cross_ratio(o.id)?;
+            Some([f64::from(o.id.0), value.x, value.y])
+        };
+        self.construction
+            .objects()
+            .iter()
+            .filter_map(ratio)
+            .flatten()
+            .collect()
     }
 
     /// The edge of a Hilbert geometry's domain as a closed polyline `[x0, y0, ...]`; empty for any other.
@@ -1009,7 +1143,12 @@ impl PnmEngine {
     }
 
     pub fn move_point(&mut self, id: u32, x: f64, y: f64) -> Result<(), JsValue> {
-        let position = self.pointed(x, y);
+        // The ends of a flow stand still in it.
+        let position = if !self.show_stored && self.construction.is_flow_pole(oid(id)) {
+            self.construction.pole_back(Vec2::new(x, y))
+        } else {
+            self.pointed(x, y)
+        };
         self.history
             .move_point(&mut self.construction, pnm_core::ObjectId(id), position)
             .map_err(js_error)
@@ -1054,7 +1193,12 @@ impl PnmEngine {
 
     /// A text whose lower left corner is at `(x, y)`.
     pub fn add_text(&mut self, content: &str, x: f64, y: f64) -> Result<u32, JsValue> {
-        self.create(|c| c.add_text(content, Vec2::new(x, y), None))
+        let position = if self.construction.is_inversive() {
+            self.pointed(x, y)
+        } else {
+            Vec2::new(x, y)
+        };
+        self.create(|c| c.add_text(content, position, None))
     }
 
     pub fn set_text(&mut self, id: u32, content: &str) -> Result<(), JsValue> {
@@ -1070,6 +1214,7 @@ impl PnmEngine {
         self.construction
             .text_positions()
             .into_iter()
+            .map(|(id, p)| (id, self.view().text_place(p)))
             .flat_map(|(id, p)| [f64::from(id.0), p.x, p.y])
             .collect()
     }
@@ -1396,11 +1541,16 @@ impl PnmEngine {
             };
             return serde_json::to_string(&space).map_err(js_error);
         }
-        if curved || self.construction.on_quadric() {
-            // A curved surface, or a Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite
-            // points.
+        let ball = self.construction.is_inversive();
+        if ball || curved || self.construction.on_quadric() {
+            // A curved surface, a Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite
+            // points, or the Riemann sphere above the flat picture.
             let mut space = pnm_core::space::Space {
-                items: if curved {
+                items: if ball {
+                    let mut items = self.construction.riemann_sphere_items();
+                    items.extend(self.construction.riemann_sphere_shadow());
+                    items
+                } else if curved {
                     self.construction.curved_surface_items(self.twist)
                 } else {
                     self.construction.ck_surface_items(self.unit)
@@ -1479,7 +1629,10 @@ impl PnmEngine {
     /// The plane position `[x, y]` of the globe point in direction `(x, y, z)`, or an empty array when
     /// there is none (the south pole). A click on the globe is turned into a plane click with it.
     pub fn globe_to_plane(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
-        let found = if self.construction.geometry.family == GeometryFamily::Elliptic {
+        let found = if self.construction.is_inversive() {
+            let place = self.construction.riemann_sphere_to_plane(x, y, z);
+            place.map(|p| (p.x, p.y))
+        } else if self.construction.geometry.family == GeometryFamily::Elliptic {
             Construction::elliptic_click_to_plane(x, y, z)
         } else if self.construction.geometry.family == GeometryFamily::Projective {
             self.construction.sphere_click_to_plane(x, y, z)
@@ -1596,6 +1749,7 @@ impl PnmEngine {
         if self.lift().is_some()
             || self.construction.on_quadric()
             || self.construction.on_curved_surface()
+            || self.construction.is_inversive()
         {
             // The plane on a surface: what is built in it, counted without laying it there.
             let shown = self.construction.objects().iter().filter(|o| !o.hidden);
@@ -2335,6 +2489,14 @@ fn packed(lists: Vec<(ObjectId, Vec<f64>)>) -> Vec<f64> {
             head.into_iter().chain(list)
         })
         .collect()
+}
+
+/// The two corners of a part of the plane, `[x0, y0, x1, y1]`.
+fn corners(view: &[f64]) -> Result<(Vec2, Vec2), JsValue> {
+    match view {
+        [x0, y0, x1, y1] => Ok((Vec2::new(*x0, *y0), Vec2::new(*x1, *y1))),
+        _ => Err(JsValue::from_str("a view has four numbers")),
+    }
 }
 
 fn oid(id: u32) -> pnm_core::ObjectId {

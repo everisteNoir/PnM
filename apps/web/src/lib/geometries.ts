@@ -5,7 +5,7 @@
  * another), or none at all (projective geometry is not a curvature). The picker reads `K` from the
  * document (`geometry.curvature`) and falls back to the family's own value.
  */
-export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'projective' | 'torus' | 'mobius' | 'klein_bottle';
+export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle';
 
 export type CurvatureRule =
   | { kind: 'fixed'; k: number }
@@ -37,6 +37,7 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'mobius', name: 'Möbius strip', model: 'Flat, one side only', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M3 9c4-4 8 6 12 6s6-2 6-3-2-3-6-3-8 10-12 6c-1.3-1.3-1.3-4.7 0-6Z" />' },
   { id: 'klein_bottle', name: 'Klein bottle', model: 'Flat, no inside', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<rect x="4" y="6" width="16" height="12" /><path d="M10.5 4.5 13 6l-2.5 1.5M10.5 16.5 13 18l-2.5 1.5M2.5 13 4 10.5 5.5 13M18.5 11 20 13.5 21.5 11" />' },
   { id: 'riemannian', name: 'Riemann', model: 'Curved from place to place', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
+  { id: 'inversive', name: 'Inversive', model: 'Circles, lines and Möbius maps', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="9" /><circle cx="7.7" cy="12" r="4.7" /><circle cx="16.7" cy="12" r="4.3" /><circle cx="12.6" cy="5.600" r="2.6" /><circle cx="12.6" cy="18.400" r="2.6" />' },
   { id: 'projective', name: 'Projective', model: 'Incidence geometry', curvature: { kind: 'none' }, available: true, icon: '<path d="M3 20 12 4l9 16M7.5 12h9M3 20h18" />' },
 ];
 
@@ -45,16 +46,16 @@ export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.f
 /** Whether the geometry is that plane at some curvature. */
 export const bends = (id: string): boolean => id === 'euclidean' || id === 'hyperbolic' || id === 'spherical' || id === 'elliptic';
 /** Whether it is that plane, or the flat one with another metric or with its sides glued. */
-export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'torus' || id === 'mobius' || id === 'klein_bottle';
+export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle';
 /** Whether its lines are the straight lines of the picture and only its metric is its own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
 export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
 
 /** What the menu lists besides the plane: the rest of the plane's forms are reached from the plane itself. */
-export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'riemannian' || (!isPlane(g.id) && g.id !== 'hilbert'));
+export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'riemannian' || g.id === 'inversive' || (!isPlane(g.id) && g.id !== 'hilbert'));
 /** What it lists under More, after the normed planes. */
 export const MORE: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'hilbert');
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
-export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'torus' | 'mobius' | 'klein_bottle';
+export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle';
 /** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */
 export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }
 /** Planes with a norm that does not come from a quadratic form, so not Cayley–Klein planes. */
@@ -205,6 +206,12 @@ export const TRAITS: Record<GeometryId, Traits> = {
     framed: () => '',
     inSpace: '',
   },
+  inversive: {
+    curved: () => true, grid: 'light', axes: false, globe: true, edge: () => null, step: null,
+    welcome: 'Inversive geometry — a line is a circle through the point at infinity, and what counts is angles and what touches what: slide Flow to carry the plane along a Möbius map',
+    framed: () => '',
+    inSpace: 'The Riemann sphere · infinity is its top, and light from there throws the flat picture · drag the ball to turn it and the picture changes with it · drag beside it to look around',
+  },
   torus: {
     curved: () => true, grid: 'square', axes: false, globe: false, glued: true, sheet: true, edge: () => null, step: 0.4,
     welcome: 'The flat torus — the rectangle is the whole surface: what leaves one side comes back on the opposite one, and everything takes the shortest way round',
@@ -345,6 +352,11 @@ const RIEMANN_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center', 'hole', 'beam', 'circle', 'compass', 'polygon', 'angle',
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'text',
 ];
+/** Circles and lines as one kind, and the maps that keep them. */
+const INVERSIVE_TOOLS = [
+  'select', 'point', 'infinity', 'intersection', 'line', 'segment', 'ray', 'circle', 'circle_three', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'polygon',
+  'angle', 'angle_lines', 'cross_ratio', 'text', 'invert', 'mobius_map', 'flow',
+];
 /** The flat tools that make sense when going far enough brings you back: no slope, and no inside of a line to order. */
 const GLUED_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center', 'foot', 'median', 'vector',
@@ -367,13 +379,14 @@ export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> =
   normed: new Set(NORMED_TOOLS),
   hilbert: new Set(HILBERT_TOOLS),
   riemannian: new Set(RIEMANN_TOOLS),
+  inversive: new Set(INVERSIVE_TOOLS),
   torus: new Set(GLUED_TOOLS),
   mobius: new Set(GLUED_TOOLS),
   klein_bottle: new Set(GLUED_TOOLS),
   projective: new Set(PROJECTIVE_TOOLS),
 };
 /** Tools that exist in some geometries only; the others do not offer them. */
-const ONLY_IN: Record<string, GeometryId[]> = { hole: ['riemannian'], beam: ['riemannian'], text: ['euclidean', 'minkowski', 'cayley_klein', 'normed', 'hilbert', 'riemannian', 'hyperbolic', 'spherical', 'elliptic'], boost: ['minkowski'], light_cone: ['minkowski'], limiting_parallel: ['hyperbolic', 'cayley_klein'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'], common_perpendicular: ['hyperbolic'], antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'], infinity_point: ['projective'], perspectivity: ['projective'], involution: ['projective'], harmonic: ['projective'], projective_map: ['projective'], measure_cross_ratio: ['projective'] };
+const ONLY_IN: Record<string, GeometryId[]> = { ...Object.fromEntries(['infinity', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'cross_ratio', 'invert', 'mobius_map', 'flow'].map((tool) => [tool, ['inversive'] as GeometryId[]])), hole: ['riemannian'], beam: ['riemannian'], text: ['euclidean', 'minkowski', 'cayley_klein', 'normed', 'hilbert', 'riemannian', 'inversive', 'hyperbolic', 'spherical', 'elliptic'], boost: ['minkowski'], light_cone: ['minkowski'], limiting_parallel: ['hyperbolic', 'cayley_klein'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'], common_perpendicular: ['hyperbolic'], antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'], infinity_point: ['projective'], perspectivity: ['projective'], involution: ['projective'], harmonic: ['projective'], projective_map: ['projective'], measure_cross_ratio: ['projective'] };
 export const toolAvailable = (geometry: string | undefined, tool: string, surface?: SurfaceKind | null): boolean => {
   if (surface && tool === 'hole') return false;
   if (ONLY_IN[tool] && !ONLY_IN[tool].includes(geometryOf(geometry).id)) return false;
