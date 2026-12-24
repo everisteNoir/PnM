@@ -2598,7 +2598,7 @@ const TESTS = [
       await opened(page);
       const { x, y, r } = await page.evaluate('equator');
       expect(Math.abs(x - 380) < 1 && Math.abs(y - 210) < 1 && Math.abs(r - 84) < 1, `the equator is at ${x}, ${y} with radius ${r}`);
-    } finally { await page.send('Emulation.clearDeviceMetricsOverride'); }
+    } finally { await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }); } // as all the tests have it
   })],
   ['runs a point along a graph with its tangent, and turns a secant into the tangent', (page) => watched(page, async () => {
     await lesson(page, [{ id: 1, kind: { type: 'function', data: { expression: 'a*x^2/2' } } }], [{ name: 'a', value: 1, min: -1, max: 3 }]);
