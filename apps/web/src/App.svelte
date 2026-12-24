@@ -203,6 +203,8 @@
   let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
   let menuOpen = false;
+  /** Folded again each time the menu opens. */
+  let examplesOpen = false;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
   /** The dock for the current view: 3D hides what has no 3D behaviour, 2D hides the solids. */
   $: family = (snapshot.geometry?.family ?? 'euclidean') as string;
@@ -4168,7 +4170,7 @@
 
     <div class="hud hud-left">
       <div class="menu-wrap">
-        <button class:active={menuOpen} class="glass-button" aria-label="Menu" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => menuOpen = !menuOpen}>
+        <button class:active={menuOpen} class="glass-button" aria-label="Menu" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => { menuOpen = !menuOpen; examplesOpen = false; }}>
           <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
         </button>
         {#if menuOpen}
@@ -4189,10 +4191,15 @@
             <button role="menuitem" onclick={() => { menuOpen = false; toolbarOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg>Customize toolbar…</button>
             <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
             <hr />
-            <p class="menu-label">Examples</p>
-            {#each EXAMPLES as example}
-              <button role="menuitem" onclick={() => { menuOpen = false; openExample(example); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>{example.title}<small>{example.kind}</small></button>
-            {/each}
+            <button role="menuitem" class="ck-more" aria-expanded={examplesOpen} aria-controls="menu-examples" onclick={() => (examplesOpen = !examplesOpen)}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Examples<small>{EXAMPLES.length}</small><i class:up={examplesOpen}></i></button>
+            {#if examplesOpen}
+              <!-- The menu may be as tall as the screen already: what unfolds is brought into view. -->
+              <div id="menu-examples" role="group" aria-label="Examples" transition:slide={{ duration: 260 }} onintroend={(event) => event.currentTarget.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}>
+                {#each EXAMPLES as example}
+                  <button role="menuitem" onclick={() => { menuOpen = false; openExample(example); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>{example.title}<small>{example.kind}</small></button>
+                {/each}
+              </div>
+            {/if}
             <hr />
             {#if mode === '3d'}
               <button role="menuitemcheckbox" aria-checked={perspective3d} onclick={() => (perspective3d = !perspective3d)}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg>Perspective view<i class:on={perspective3d}></i></button>

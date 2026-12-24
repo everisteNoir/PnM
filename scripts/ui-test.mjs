@@ -2104,6 +2104,12 @@ const TESTS = [
     for (const [title, family, count] of open) {
       await start(page);
       await page.press('button[aria-label="Menu"]');
+      // They are folded away until they are asked for, and unfold gradually.
+      expect(await page.evaluate(`!document.querySelector('#menu-examples') && document.querySelector('.menu').textContent.includes('Examples')`), 'the examples are not folded away');
+      await page.evaluate(`(() => { window.heights = []; const see = () => { heights.push(document.querySelector('#menu-examples')?.getBoundingClientRect().height ?? 0); if (heights.length < 400) requestAnimationFrame(see); }; see(); })()`);
+      await page.press('[role="menuitem"]', 'Examples');
+      await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
+      expect(await page.evaluate(`heights.some((h) => h > 0 && h < heights.at(-1) * .9)`), 'the examples were there at once');
       // The menu is taller than the screen: the example is brought into view first.
       await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)}))?.scrollIntoView({ block: 'center' })`);
       await page.press('[role="menuitem"]', title);

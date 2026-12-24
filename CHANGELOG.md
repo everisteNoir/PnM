@@ -86,6 +86,7 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **A shorter menu.** The examples are one row, which unfolds into the list when it is clicked.
 - **The torus, the Möbius strip and the Klein bottle are chosen under Riemann**, in one row with the black holes and the
   wormhole, in 2D and in 3D. The **Shape** list is gone. There is one torus, with a switch between **Flat** and **Round**
   that leaves every point in its place in the rectangle, and one page in the guide for all of these spaces.
