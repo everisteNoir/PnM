@@ -5,6 +5,7 @@ The 3D view works like the 2D one: free points carry `(x, y, z)`, every other ob
 ## Model
 
 - `pnm_core::solid`: live objects (`Construction.solids`, saved in the project file). Points, midpoints, segments, lines, rays, planes (through three points, perpendicular to a direction, parallel to a plane), perpendicular and parallel lines, spheres (centre + point, centre + radius), circles through three points, polygons, pyramids, prisms, cubes, and the intersections line/plane, plane/plane, line/sphere (both points) and plane/sphere (a circle).
+- Cones (Euclidean space only): a cone of two nappes from its apex, a point on its axis and the angle between axis and generator; a plane tilted against its axis; the section of any plane and a cone, on which a point can be held; and the Dandelin spheres with the circles and points where they touch. The height drawn is the distance from the apex to the point on the axis. The section is worked out exactly, as the direction of a generator on the circle of directions, so it goes through circle, ellipse, parabola and hyperbola without a change of kind. A sphere counts as gone when the circle it touches is off the cone that is drawn: near a parabola one of the two grows without end.
 - Objects are validated like 2D ones (ids in dependency order, right kind of input, degenerate input rejected, such as a plane through collinear points).
 - `pnm_core::space`: static geometry imported from `.ggb` files (not live), plus the projection helpers. `Construction::solid_items` turns the live objects into drawable items.
 - Undo and redo for 3D keep snapshots of the object list in the engine (Ctrl+Z / Ctrl+Y or the bar buttons while the 3D view is open).
@@ -17,7 +18,7 @@ Export writes the view as SVG or PNG with a white background and no glow.
 
 ## Not done
 
-- Intersections of two spheres, two circles, or a circle with a plane.
+- Intersections of two spheres, two circles, a circle with a plane, or a line or a sphere with a cone.
 - Points on a 3D line, plane or sphere (sliding), angles, distances and measurements.
 - Prisms and pyramids are made from the points you pick; there is no regular-polygon base, no net/unfolding and no volume or area read-out.
 - Hidden-surface removal is a painter's sort, so interpenetrating faces can draw in the wrong order.

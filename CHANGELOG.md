@@ -27,7 +27,8 @@ All notable changes to PnM are documented here.
   `∠BAC`, `area(ABC)`, `x(M)`, as in `x^2 + y^2 = (MF/MH)^2*(x + 2)^2`. Its curve follows them as they are dragged, renaming a
   point renames it there, and deleting it deletes the equation. What the formula bar understood before means what it did. Where
   something in the equation is not defined, the curve fades out until it is again. A function knows no points, so
-  `y = MF*x^2` is kept as an equation. GeoGebra files get the numbers of the moment, and say so.
+  `y = MF*x^2` is kept as an equation. GeoGebra files get the numbers of the moment, and say so. See
+  `examples/conic.pnm.json`.
 - **Points on the curve of any equation.** The Point tool puts a point on it, which stays at the place of the curve nearest to where
   it was dropped, also while an ellipse turns into a parabola and a hyperbola. It has no tangent and no locus yet.
 - **Where graphs meet.** Intersect takes the graph of a function, with another graph or with a line, a ray or a segment, vertical

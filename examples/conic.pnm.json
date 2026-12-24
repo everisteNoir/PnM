@@ -1,0 +1,24 @@
+{
+  "schema_version": 2,
+  "next_id": 17,
+  "metadata": {},
+  "objects": [
+    {"id": 1, "label": "F", "layer": 1, "style": {"name_offset": [-26, 26]}, "kind": {"type": "point", "data": {"position": {"x": 0, "y": 0}}}},
+    {"id": 2, "hidden": true, "kind": {"type": "point", "data": {"position": {"x": -2, "y": -1.5}}}},
+    {"id": 3, "hidden": true, "kind": {"type": "point", "data": {"position": {"x": -2, "y": 1.5}}}},
+    {"id": 4, "label": "d", "kind": {"type": "line", "data": {"start": 2, "end": 3}}},
+    {"id": 5, "label": "M", "kind": {"type": "point", "data": {"position": {"x": 1, "y": 1.5}}}},
+    {"id": 6, "hidden": true, "kind": {"type": "perpendicular", "data": {"through": 5, "reference": 4}}},
+    {"id": 7, "label": "H", "kind": {"type": "intersection", "data": {"first": 4, "second": 6, "index": 0}}},
+    {"id": 8, "kind": {"type": "segment", "data": {"start": 5, "end": 1}}},
+    {"id": 9, "kind": {"type": "segment", "data": {"start": 5, "end": 7}}},
+    {"id": 10, "kind": {"type": "implicit", "data": {"expression": "x^2 + y^2 = (MF/MH)^2*(x + 2)^2", "refs": [["F", 1], ["M", 5], ["H", 7]]}}},
+    {"id": 11, "label": "N", "kind": {"type": "point_on", "data": {"curve": 10, "parameter": 0.0, "near": {"x": 0.4, "y": -1.39}}}},
+    {"id": 12, "hidden": true, "kind": {"type": "perpendicular", "data": {"through": 11, "reference": 4}}},
+    {"id": 13, "label": "K", "kind": {"type": "intersection", "data": {"first": 4, "second": 12, "index": 0}}},
+    {"id": 14, "style": {"dash": "dashed"}, "kind": {"type": "segment", "data": {"start": 11, "end": 1}}},
+    {"id": 15, "style": {"dash": "dashed"}, "kind": {"type": "segment", "data": {"start": 11, "end": 13}}},
+    {"id": 16, "kind": {"type": "text", "data": {"content": "e = MF/MH = {MF/MH:2}\nNF/NK = {NF/NK:2}", "position": {"x": -1.6, "y": 2.9}, "live": true}}}
+  ],
+  "locked_layers": 2
+}

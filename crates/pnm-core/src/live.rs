@@ -1038,6 +1038,20 @@ mod tests {
             said(system, Some(("m", 5.0))),
             "F = 3x + 4y\nF(A) = 15, F(B) = 15, F(C) = 10"
         );
+        // An ellipse, a parabola and a hyperbola, by where M is. N stays on it, and F where the equation has it.
+        let conic = include_str!("../../../examples/conic.pnm.json");
+        assert_eq!(said(conic, None), "e = MF/MH = 0.60\nNF/NK = 0.60");
+        let mut c = Construction::from_json(conic).unwrap();
+        for (x, y, e) in [
+            (1.5, 6f64.sqrt() + 0.1, "0.85"),
+            (0.0, 2.0, "1.00"),
+            (-1.0, 1.0, "1.41"),
+        ] {
+            c.move_point(ObjectId(5), Vec2::new(x, y)).unwrap();
+            let shown = c.live_texts().into_values().next().unwrap().shown;
+            assert_eq!(shown, format!("e = MF/MH = {e}\nNF/NK = {e}"));
+        }
+        assert!(c.move_point(ObjectId(1), Vec2::new(1.0, 0.0)).is_err());
     }
 
     #[test]
