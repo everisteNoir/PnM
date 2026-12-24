@@ -75,8 +75,8 @@ export class Draft {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private told = false;
 
-  /** `json` gives the document as saved, or null while there is none. */
-  constructor(private json: () => string | null, private failed: () => void) {}
+  /** `json` gives the document as saved, or null while there is none to save; `saved` is told of every write. */
+  constructor(private json: () => string | null, private failed: () => void, private saved: () => void) {}
 
   cancel(): void {
     clearTimeout(this.timer);
@@ -92,7 +92,7 @@ export class Draft {
     try {
       const text = this.json();
       if (text === null) return;
-      writeDraft(text).then(() => { this.told = false; }, fail);
+      writeDraft(text).then(() => { this.told = false; this.saved(); }, fail);
     } catch {
       fail();
     }

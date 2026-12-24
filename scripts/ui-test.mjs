@@ -21,9 +21,42 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.png': 'image/png' };
 
+/** Figures that links open, by the name they are served under in /figures/. */
+const spot = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+const file = (objects, more) => JSON.stringify({ schema_version: 2, next_id: objects.length + 1, metadata: {}, objects, ...more });
+const TRIANGLE = [spot(1, -2, -1), spot(2, 2, -1), spot(3, 0, 1), { id: 4, kind: { type: 'segment', data: { start: 1, end: 2 } } }];
+/** A GeoGebra file: a ZIP archive with one entry, stored as it is. */
+const ggb = (xml) => {
+  const name = Buffer.from('geogebra.xml'), data = Buffer.from(xml), local = Buffer.alloc(30), entry = Buffer.alloc(46), end = Buffer.alloc(22);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26);
+  entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt32LE(data.length, 20); entry.writeUInt32LE(data.length, 24); entry.writeUInt16LE(name.length, 28);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10); end.writeUInt32LE(entry.length + name.length, 12); end.writeUInt32LE(local.length + name.length + data.length, 16);
+  return Buffer.concat([local, name, data, entry, name, end]);
+};
+const FIGURES = {
+  'hai điểm.ggb': () => ggb('<geogebra format="5.0"><construction><element type="point" label="A"><coords x="0" y="0" z="1"/></element><element type="point" label="B"><coords x="4" y="0" z="1"/></element><command name="Segment"><input a0="A" a1="B"/><output a0="f"/></command><element type="segment" label="f"/></construction></geogebra>'),
+  'triangle.pnm.json': () => file(TRIANGLE, { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'mixed.json': () => file(TRIANGLE, { solids: [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 1, z: 2 } } } }], next_solid_id: 2 }),
+  'broken.json': () => '{ "schema_version": 2, "objects": [',
+  'huge.json': () => Buffer.alloc(16 * 1024 * 1024 + 1, ' '),
+  'closed.json': () => file(TRIANGLE),
+};
+
 function serve() {
   const server = createServer((request, response) => {
-    const path = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+    const { pathname, searchParams } = new URL(request.url, 'http://x');
+    const path = decodeURIComponent(pathname);
+    // A long page of another site around a frame.
+    if (path === '/around') {
+      const [width, height] = (searchParams.get('size') ?? '800x600').split('x');
+      response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>around</title><style>body { margin: 0; height: 4000px }</style><iframe src="${searchParams.get('frame').replaceAll('&', '&amp;')}" style="border: 0; width: ${width}px; height: ${height}px${searchParams.has('hidden') ? '; display: none' : ''}"></iframe>`);
+      return;
+    }
+    if (path.startsWith('/figures/')) {
+      const figure = FIGURES[path.slice(9)];
+      response.writeHead(figure ? 200 : 404, { 'content-type': 'application/json', ...(path.endsWith('closed.json') ? {} : { 'access-control-allow-origin': '*' }) }).end(figure?.());
+      return;
+    }
     if (path === '/empty') { response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>empty</title>'); return; }
     let file = resolve(dist, `.${path}`);
     if (file !== dist && !file.startsWith(dist + sep)) { response.writeHead(403).end(); return; }
@@ -181,7 +214,7 @@ function driver(browser, origin) {
       await sleep(100);
     }
   };
-  return { send, evaluate, until, click, drag, key, type, press, load, draft, objects, untilDraft };
+  return { origin, send, evaluate, until, click, drag, key, type, press, load, draft, objects, untilDraft };
 }
 
 const kinds = (list) => list.map((object) => object.kind.type).join(',');
@@ -206,6 +239,48 @@ const openDraft = async (page, geometry, objects, next = objects.length + 1) => 
   await page.until(`!document.querySelector('.landing')`, 'the canvas');
 };
 const expect = (condition, message) => { if (!condition) throw new Error(message); };
+
+/** The address of the app opening a figure of this server; the figure comes from another site (localhost, not 127.0.0.1). */
+const link = (page, figure, more = '') => `/?src=${encodeURIComponent(/^[a-z]+:/.test(figure) ? figure : `${page.origin.replace('127.0.0.1', 'localhost')}/figures/${encodeURIComponent(figure)}`)}${more}`;
+/** Runs `act` with the engine of every page within reach as `eng`, and every use of localStorage by the app written down in `stored`. */
+const watched = async (page, act) => {
+  const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!['/empty', '/around'].includes(location.pathname)) {
+    window.stored = [];
+    for (const name of ['getItem', 'setItem', 'removeItem']) {
+      const real = Storage.prototype[name];
+      Storage.prototype[name] = function (...a) { window.stored.push(name + ' ' + a[0]); return real.apply(this, a); };
+    }
+    window.told = 0;
+    import(location.origin + '/wasm/pnm_core.js').then(({ PnmEngine }) => {
+      const { snapshot, to_json } = PnmEngine.prototype;
+      PnmEngine.prototype.snapshot = function () { window.eng = this; return snapshot.call(this); };
+      PnmEngine.prototype.to_json = function () { window.told++; return to_json.call(this); };
+    });
+  }` });
+  try { await act(); } finally { await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
+};
+/** Waits for the figure of a link to be open and at rest; `frame` is where the app runs. */
+const opened = async (page, frame = 'window') => {
+  await page.until(`!!${frame}.eng && !${frame}.document.querySelector('.canvas-overlay') && ${frame}.eng.snapshot().objects.length > 0`, 'the figure of the link');
+  await page.until(`(async () => { const c = ${frame}.document.querySelector('canvas[aria-label="Geometry construction canvas"]'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 500)); return before === c.toDataURL(); })()`, 'the figure to come to rest', 20000);
+};
+/** Where a place of the triangle is on the screen, framed as the app frames it on opening (its middle is the origin). */
+const framed = (page, x, y, frame = 'window') => page.evaluate(`(() => {
+  const { width, height: whole } = ${frame}.document.querySelector('canvas[aria-label="Geometry construction canvas"]').getBoundingClientRect();
+  // Embedded, the sliders and the buttons take the bottom.
+  const height = Math.min(whole, ...[...${frame}.document.querySelectorAll('html[data-embed] :is(.params, .zoom-pill)')].map((e) => e.offsetTop));
+  const scale = 52 * Math.min(2.5, Math.max(.25, Math.min(width / (4 * 52 * 1.5), height / (2 * 52 * 1.5))));
+  return [width / 2 + ${x} * scale, height / 2 - ${y} * scale];
+})()`);
+const place = (page, id, frame = 'window') => page.evaluate(`(() => { const { x, y } = ${frame}.eng.snapshot().objects.find((o) => o.id === ${id}).kind.data.position; return x.toFixed(3) + ',' + y.toFixed(3); })()`);
+/** A draft from last time: one point far off, which no link has. */
+const LAST = file([spot(1, 7, 7)]);
+const withDraft = async (page) => {
+  await page.load('/empty');
+  await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(LAST)})`);
+};
+/** The draft as it is once no page of the app is open any more. */
+const draftLeft = async (page) => { await page.load('/empty'); return page.evaluate(`localStorage.getItem('pnm-autosave')`); };
 
 /** A document of about `count` objects (half points, the rest segments and circles) in the given geometry. */
 function scene(count, geometry) {
@@ -2154,6 +2229,221 @@ const TESTS = [
       await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
     }
   }],
+  ['embeds a figure without the landing page and the tools, and leaves the device as it was', (page) => watched(page, async () => {
+    await withDraft(page);
+    await page.load(link(page, 'triangle.pnm.json', '&embed=1'));
+    await opened(page);
+    const shown = await page.evaluate(`['.landing', '.dock', '.hud-left', '.hud-right', '.bend-panel', '.inspector', '.guide-button', '.hint', '.params', '.zoom-pill'].filter((s) => document.querySelector(s)).join(' ')`);
+    expect(shown === '.params .zoom-pill', `on the page: ${shown}`);
+    const buttons = await page.evaluate(`[...document.querySelectorAll('.zoom-pill button')].map((b) => b.getAttribute('aria-label')).join()`);
+    expect(buttons === 'Zoom out,Zoom in,Reset', `the buttons are ${buttons}`);
+    await page.drag(await framed(page, -2, -1), await framed(page, -1, 0));
+    await page.until(`eng.snapshot().objects[0].kind.data.position.x > -1.5`, 'the point to move');
+    await page.click(...await framed(page, 1.5, .8), 'right');
+    expect(!await page.evaluate(`!!document.querySelector('[role="menuitem"]')`), 'a context menu opened');
+    const used = await page.evaluate('stored.join()');
+    expect(used === '', `localStorage was used: ${used}`);
+    expect(await draftLeft(page) === LAST, 'the draft changed');
+  })],
+  ['resets an embedded figure, and takes no keys there', (page) => watched(page, async () => {
+    await withDraft(page);
+    await page.load(link(page, 'triangle.pnm.json', '&embed=1'));
+    await opened(page);
+    const before = await page.evaluate('eng.to_json()');
+    await page.drag(await framed(page, -2, -1), await framed(page, -1, 0));
+    await page.until(`eng.snapshot().objects[0].kind.data.position.x > -1.5`, 'the point to move');
+    const moved = await page.evaluate('eng.to_json()');
+    // The point is still selected.
+    for (const keys of [['z', 'ctrl'], ['Delete'], ['a', 'ctrl'], ['Delete'], ['p']]) await page.key(...keys);
+    await page.click(...await framed(page, 1.5, .8));
+    expect(await page.evaluate('eng.to_json()') === moved, 'a key changed the figure');
+    const slider = await page.evaluate(`(() => { const b = document.querySelector('.params input[type="range"]').getBoundingClientRect(); return [b.x + b.width * .8, b.y + b.height / 2]; })()`);
+    await page.click(...slider);
+    await page.until(`JSON.parse(eng.parameters_json())[0].value > 3`, 'the slider');
+    await page.press('button[aria-label="Reset"]');
+    await page.until(`eng.to_json() === ${JSON.stringify(before)}`, 'the figure as it was opened');
+    await page.until(`document.querySelector('.params input.num').value === '1'`, 'the slider to go back');
+    expect(await page.evaluate('eng.can_undo()') === false, 'something is left to undo');
+  })],
+  ['opens the figure of a link and keeps the draft until the figure is changed', (page) => watched(page, async () => {
+    const change = {
+      point: async () => { await page.drag(await framed(page, -2, -1), await framed(page, -1, 0)); return `list[0]?.kind.data.position.x > -1.5 && list.length === 4`; },
+      slider: async () => { await page.click(...await page.evaluate(`(() => { const b = document.querySelector('.params input[type="range"]').getBoundingClientRect(); return [b.x + b.width * .8, b.y + b.height / 2]; })()`)); return `saved.parameters?.[0].value > 3`; },
+    };
+    const inDraft = (test) => `(() => { const saved = JSON.parse(localStorage.getItem('pnm-autosave')), list = saved.objects; return ${test}; })()`;
+    for (const [what, act] of Object.entries(change)) {
+      await withDraft(page);
+      // Only looked at: read once as it is opened, and once more when the draft would have been written.
+      await page.load(link(page, 'triangle.pnm.json', '&grid=0&other=1'));
+      await opened(page);
+      expect(!await page.evaluate(`!!document.querySelector('.landing')`) && await page.evaluate(`!!document.querySelector('.dock')`), 'the whole app is not there');
+      expect(await page.evaluate(`document.querySelector('button[aria-label="Toggle grid"]').ariaPressed`) === 'false', 'the grid is on');
+      await page.until('told >= 2', 'the draft to be looked at');
+      expect(await draftLeft(page) === LAST, 'looking at a figure changed the draft');
+      await page.load(link(page, 'triangle.pnm.json', '&grid=0&other=1'));
+      await opened(page);
+      const changed = await act();
+      await page.until(inDraft(changed), `the draft after the ${what}`);
+      await page.until(`location.search === '?other=1'`, 'the link to leave the address');
+      await page.send('Page.reload');
+      await page.until(`document.readyState === 'complete' && !!document.querySelector('button.origin:not(:disabled)')`, 'the landing page');
+      await page.press('button.origin');
+      await page.until(`!document.querySelector('.landing')`, 'the canvas');
+      expect(await page.evaluate(`(() => { const saved = JSON.parse(eng.to_json()), list = saved.objects; return ${changed}; })()`), `the ${what} is lost after a reload`);
+    }
+  })],
+  ['tells on the canvas what is wrong with a link, and keeps the draft', (page) => watched(page, async () => {
+    const wrong = [['missing.json', 'error 404'], ['javascript:alert(1)', 'Only https'], ['http://example.com/a.json', 'Only https'], ['broken.json', ''], ['huge.json', 'too large'], ['closed.json', 'CORS']];
+    for (const embed of ['&embed=1', '']) for (const [figure, words] of wrong) {
+      await withDraft(page);
+      await page.load(link(page, figure, embed));
+      await page.until(`document.querySelector('.canvas-overlay')?.textContent.includes('This figure could not be opened') && document.querySelector('.canvas-overlay [role="alert"]').textContent.length > 5`, `${figure} to be refused`);
+      const told = await page.evaluate(`document.querySelector('.canvas-overlay').textContent`);
+      expect(told.includes(words), `${figure}: ${told}`);
+      expect(told.includes('Open PnM without it') === !embed, `${figure}: ${told}`);
+      if (!embed) await page.until('told >= 2', 'the draft to be looked at');
+      expect(await draftLeft(page) === LAST, `${figure} changed the draft`);
+    }
+    await page.load('/?embed=1');
+    await page.until(`document.querySelector('.canvas-overlay')?.textContent.includes('names no figure')`, 'an embed without a figure to say so');
+  })],
+  ['shows a link as it asks: in 3D, with or without grid and axes, in either theme', (page) => watched(page, async () => {
+    await withDraft(page);
+    await page.evaluate(`localStorage.setItem('pnm-theme', 'manim'); localStorage.setItem('pnm-show-grid', 'false')`);
+    const in3d = `!!document.querySelector('.app-shell.mode-3d')`;
+    for (const embed of ['&embed=1', '']) {
+      await page.load(link(page, 'mixed.json', embed));
+      await opened(page);
+      expect(!await page.evaluate(in3d), 'a figure with a plane part opened in 3D');
+      await page.load(link(page, 'mixed.json', `&view=3d${embed}`));
+      await page.until(`!!window.eng && ${in3d}`, 'the 3D view');
+      await page.until(`!document.querySelector('.canvas-overlay')`, 'the figure');
+      expect(!embed || !await page.evaluate(`!!document.querySelector('.hint3d')`), 'the 3D view speaks of tools that are not there');
+    }
+    // A GeoGebra file is one by its name; what became of it is told in the whole app only.
+    for (const embed of ['', '&embed=1']) {
+      await page.load(link(page, 'hai điểm.ggb', embed));
+      await opened(page);
+      expect(await page.evaluate(`eng.snapshot().objects.map((o) => o.kind.type).join()`) === 'point,point,segment', 'the GeoGebra file is not all there');
+      expect(await page.evaluate(`!!document.querySelector('.report')`) === !embed, `the import report${embed}`);
+    }
+    // What is drawn beside the triangle is the grid and the axes.
+    const beside = async (more) => {
+      await page.load(link(page, 'triangle.pnm.json', `&embed=1${more}`));
+      await opened(page);
+      const theme = await page.evaluate(`document.documentElement.dataset.theme ?? 'space'`);
+      const lit = await page.evaluate(`(() => {
+        const from = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), copy = document.createElement('canvas');
+        copy.width = from.width; copy.height = from.height;
+        const c = copy.getContext('2d');
+        c.fillStyle = '#000'; c.fillRect(0, 0, copy.width, copy.height); c.drawImage(from, 0, 0);
+        const seen = c.getImageData(copy.width * .3, copy.height * .3, copy.width * .1, copy.height * .15).data;
+        let lit = 0; for (let i = 0; i < seen.length; i += 4) if (seen[i] + seen[i + 1] + seen[i + 2] > 12) lit++;
+        return lit;
+      })()`);
+      return { theme, lit };
+    };
+    const plain = await beside(''), on = await beside('&theme=manim&grid=1&axes=1'), off = await beside('&grid=0&axes=0'), manim = await beside('&theme=manim');
+    expect(plain.theme === 'space' && plain.lit > 0, `left alone, an embed is not in the Space theme with its grid: ${JSON.stringify(plain)}`);
+    expect(on.theme === 'manim' && on.lit > 0, `theme=manim with a grid: ${JSON.stringify(on)}`);
+    expect(off.theme === 'space' && off.lit === 0, `grid=0 and axes=0: ${JSON.stringify(off)}`);
+    expect(manim.lit === 0, `theme=manim alone: ${JSON.stringify(manim)}`);
+    // Without a figure they mean nothing, and what is kept on the device is as it was.
+    await page.load('/?view=3d&grid=1&axes=0&theme=space');
+    await page.until(`!!document.querySelector('button.origin:not(:disabled)')`, 'the landing page');
+    expect(await page.evaluate(`document.documentElement.dataset.theme === 'manim' && localStorage.getItem('pnm-theme') === 'manim' && localStorage.getItem('pnm-show-grid') === 'false'`), 'a link changed what is kept');
+    await page.evaluate('localStorage.clear()');
+  })],
+  ['lets the page around an embedded figure scroll, by wheel and by finger', (page) => watched(page, async () => {
+    const wheel = (x, y, held) => page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: 240, modifiers: held ? 2 : 0 });
+    const top = () => page.evaluate('Math.round(scrollY)');
+    const back = async () => { await page.evaluate('scrollTo(0, 0)'); await page.until('scrollY === 0', 'the page to go back'); };
+    // A frame of another site, as it will be, and one of this site, which can be looked into.
+    for (const view of ['', '&view=3d']) {
+      const app = link(page, 'mixed.json', `&embed=1${view}`), canvas = `frames[0].document.querySelector('${view ? '.space3d' : '.geometry-canvas'}')`;
+      await page.load(`/around?frame=${encodeURIComponent(page.origin.replace('127.0.0.1', 'localhost') + app)}`);
+      await wheel(400, 100);
+      await page.until('scrollY > 0', `the page to scroll over the frame of another site${view}`);
+      await page.load(`/around?frame=${encodeURIComponent(app)}`);
+      await opened(page, 'frames[0]');
+      if (view) await page.until(`!!frames[0].document.querySelector('.app-shell.mode-3d')`, 'the 3D view');
+      // A click stops the slow turn of a new 3D view.
+      await page.click(700, 80);
+      const picture = `(async () => { const c = ${canvas}; for (let was = ''; ; ) { const now = c.toDataURL(); if (now === was) return now; was = now; await new Promise((done) => setTimeout(done, 300)); } })()`;
+      await page.evaluate(`${picture}.then((p) => { window.was = p; })`);
+      await wheel(400, 100);
+      await page.until('scrollY > 0', `the page to scroll${view}`);
+      await back();
+      expect(await page.evaluate(`${picture}.then((p) => p === window.was)`), `the wheel alone changed the figure${view}`);
+      await wheel(400, 100, true);
+      await page.until(`${canvas}.toDataURL() !== window.was`, `Ctrl and the wheel to zoom${view}`);
+      expect(await top() === 0, `Ctrl and the wheel scrolled the page${view}`);
+    }
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    try {
+      const swipe = async ([x, y], by) => {
+        await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        for (let i = 1; i <= 12; i++) { await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + (by * i) / 12 }] }); await sleep(16); }
+        await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await page.load(`/around?frame=${encodeURIComponent(link(page, 'triangle.pnm.json', '&embed=1'))}`);
+      await opened(page, 'frames[0]');
+      const from = await framed(page, 0, 1, 'frames[0]');
+      await swipe(from, 130);
+      await page.until(`frames[0].eng.snapshot().objects[2].kind.data.position.y < .5`, 'the point to follow the finger');
+      expect(await top() === 0, 'the page scrolled while a point was dragged');
+      const at = await place(page, 3, 'frames[0]');
+      await swipe([90, 400], -200);
+      await page.until('scrollY > 50', 'the page to follow the finger');
+      expect(await place(page, 3, 'frames[0]') === at, 'the figure changed as the page scrolled');
+      // Two fingers are for the figure. The page may still glide on from the swipe, so it is opened anew.
+      const picture = `frames[0].document.querySelector('.geometry-canvas').toDataURL()`;
+      await page.load(`/around?frame=${encodeURIComponent(link(page, 'triangle.pnm.json', '&embed=1'))}`);
+      await opened(page, 'frames[0]');
+      await page.evaluate(`{ window.was = ${picture}; }`);
+      const pair = (y) => [{ x: 90, y: 300 - y, id: 1 }, { x: 90, y: 300 + y, id: 2 }];
+      await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pair(40).slice(0, 1) });
+      await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pair(40) });
+      for (let i = 1; i <= 10; i++) { await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pair(40 + i * 12) }); await sleep(16); }
+      await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.until(`${picture} !== window.was`, 'two fingers to zoom');
+      expect(await top() === 0, 'the page scrolled under two fingers');
+      await page.load(`/around?frame=${encodeURIComponent(link(page, 'mixed.json', '&embed=1&view=3d'))}`);
+      await opened(page, 'frames[0]');
+      await swipe([90, 400], -200);
+      await page.until('scrollY > 50', 'the page to follow the finger over the 3D view');
+    } finally {
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    }
+  })],
+  ['fits an embedded figure in a small frame, clear of the sliders, and one that was hidden as it opened', (page) => watched(page, async () => {
+    for (const size of ['320x240', '360x420', '800x400', '1100x620']) {
+      await page.load(`/around?size=${size}&frame=${encodeURIComponent(link(page, 'triangle.pnm.json', '&embed=1'))}`);
+      await opened(page, 'frames[0]');
+      await page.until(`frames[0].document.getAnimations().every((a) => a.playState !== 'running')`, 'the buttons to stand still');
+      const wrong = await page.evaluate(`(() => {
+        const box = (s) => frames[0].document.querySelector(s).getBoundingClientRect(), pill = box('.zoom-pill'), sliders = box('.params'), canvas = box('.geometry-canvas');
+        const [width, height] = [frames[0].innerWidth, frames[0].innerHeight], said = [];
+        for (const [name, b] of Object.entries({ pill, sliders })) if (b.left < 0 || b.top < 0 || b.right > width || b.bottom > height) said.push(name + ' reaches out of the frame');
+        if (pill.left < sliders.right && sliders.left < pill.right && pill.top < sliders.bottom && sliders.top < pill.bottom) said.push('the sliders lie on the buttons');
+        if (canvas.width !== width || canvas.height !== height) said.push('the canvas is ' + canvas.width + 'x' + canvas.height);
+        return said.join(', ');
+      })()`);
+      expect(wrong === '', `${size}: ${wrong}`);
+      // No point is under the sliders.
+      await page.drag(await framed(page, -2, -1, 'frames[0]'), await framed(page, -1, 0, 'frames[0]'));
+      await page.until(`frames[0].eng.snapshot().objects[0].kind.data.position.x > -1.5`, `the point on the left to be dragged in ${size}`);
+      await page.drag(await framed(page, 2, -1, 'frames[0]'), await framed(page, 1, 0, 'frames[0]'));
+      await page.until(`frames[0].eng.snapshot().objects[1].kind.data.position.x < 1.5`, `the point on the right to be dragged in ${size}`);
+    }
+    // Behind a tab or a fold of its page the frame has no size until it is shown.
+    await page.load(`/around?frame=${encodeURIComponent(link(page, 'triangle.pnm.json', '&embed=1'))}&hidden=1`);
+    await page.until(`!!frames[0].eng && !frames[0].document.querySelector('.canvas-overlay strong') && frames[0].eng.snapshot().objects.length > 0`, 'the hidden figure');
+    await page.evaluate(`document.querySelector('iframe').style.display = 'block'`);
+    await opened(page, 'frames[0]');
+    await page.drag(await framed(page, -2, -1, 'frames[0]'), await framed(page, -1, 0, 'frames[0]'));
+    await page.until(`frames[0].eng.snapshot().objects[0].kind.data.position.x > -1.5`, 'the figure to be framed as it is shown');
+  })],
 ];
 
 async function main() {

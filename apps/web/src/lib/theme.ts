@@ -14,9 +14,9 @@ export const THEME_DIP_MS = 420;
 let current: Theme = 'space';
 const listeners = new Set<(theme: Theme) => void>();
 
-/** Reads the saved look and puts it on the page before the first paint. Anything else saved (the old light theme) is Space. */
-export function loadTheme(): Theme {
-  try { current = window.localStorage.getItem(KEY) === 'manim' ? 'manim' : 'space'; } catch { current = 'space'; }
+/** Puts the look on the page before the first paint: the one given, else the saved one. Anything else saved (the old light theme) is Space. */
+export function loadTheme(given: Theme | null): Theme {
+  try { current = given ?? (window.localStorage.getItem(KEY) === 'manim' ? 'manim' : 'space'); } catch { current = 'space'; }
   apply();
   return current;
 }

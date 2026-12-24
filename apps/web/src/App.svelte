@@ -32,6 +32,7 @@
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
   import { noteFrame, glowMoving, onLag } from './lib/quality';
+  import { asked, embedded, fetchFigure, forgetLink, linked, scrollsPage, source } from './lib/embed';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
   import { isPointObject, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
@@ -240,14 +241,14 @@
   /** Whether the panel at the bottom is on screen. */
   /** The surfaces of Riemann's entry are chosen and changed in space too; the other planes are bent in the flat view. */
   $: bendHere = mode === '2d' || !!surfaceKind || !!traits.glued || inversive;
-  $: bendShown = (bendable || proj || hilbert) && !landing && bendHere && bendOpen;
+  $: bendShown = (bendable || proj || hilbert) && !landing && !embedded && bendHere && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: offered = TOOL_GROUPS
     .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' && !round ? HYPERBOLIC_3D.has(id) : !toolAvailable(family, id, surfaceKind) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   /** The toolbar as the user arranged it (Customize toolbar): hidden tools left out, the rest in their order. */
-  let toolbarPrefs: ToolbarPrefs = loadToolbar();
+  let toolbarPrefs: ToolbarPrefs = embedded ? DEFAULT_TOOLBAR : loadToolbar();
   let toolbarOpen = false;
   $: groups = arrange(offered, toolbarPrefs);
   $: offeredHere = new Set(offered.flatMap((group) => group.tools));
@@ -324,8 +325,8 @@
   let view: CanvasView = { x: 0, y: 0, zoom: 1 };
   let showInspector = false;
   let ready = false;
-  /** The landing page: shows on every visit (not while benchmarking) until the origin is clicked. */
-  let landing = !(Number(new URLSearchParams(window.location.search).get('bench')) > 0);
+  /** The landing page: shows on every visit (not while benchmarking, nor for a link to a figure) until the origin is clicked. */
+  let landing = !linked && !(Number(new URLSearchParams(window.location.search).get('bench')) > 0);
   let entering = false;
   /** What the status line says without the count it opens with: a number that runs while a slider moves changes in
    *  place, where a new line gliding in at every step would never be read. */
@@ -333,10 +334,14 @@
   let status = 'Loading geometry engine…';
   let filename = 'untitled.pnm.json';
   let engineError = '';
+  /** Why the figure of the link could not be opened. */
+  let openError = '';
+  /** The document as the link gave it, until it is changed and becomes the draft. Embedded, Reset goes back to it. */
+  let original: string | null = null;
   onMount(() => {
     let observer: ResizeObserver | undefined;
     let active = true;
-    const stopCosmos = cosmosCanvas ? startCosmos(cosmosCanvas, () => view, lenses) : () => {};
+    const stopCosmos = cosmosCanvas && !embedded ? startCosmos(cosmosCanvas, () => view, lenses) : () => {};
     // While the machine lags the sky behind the drawing fades away; it fades back once that is over.
     const stopLag = onLag((now) => { lagging = now; if (!now) skyStopped = false; kick(); });
     onLayerLost(kick);
@@ -355,18 +360,27 @@
         if (import.meta.env.DEV) (window as unknown as { __pnmEngine?: PnmEngine }).__pnmEngine = engine; // for trying things from the console
         try {
           readGuides();
+          if (asked.grid !== null) showGrid = globeGrid = asked.grid;
+          if (asked.axes !== null) showAxes = globeAxes = asked.axes;
           gridP = showGrid ? 1 : 0; // start in the saved state; only later toggles animate
           axesP = showAxes ? 1 : 0;
           if (landing) { gridP = 0; axesP = 0; } // they spread out from the origin once it is entered
-          gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
-          objectSnap = window.localStorage.getItem('pnm-object-snap') !== 'false';
-          bendOpen = window.localStorage.getItem('pnm-bend-open') !== 'false';
-          showAbsolute = window.localStorage.getItem('pnm-show-absolute') === 'true';
-          tinted = window.localStorage.getItem('pnm-curvature-colour') !== 'false';
-          const draft = await readDraft();
-          if (!active) return;
-          if (draft) { engine.load_json(draft); status = 'Restored your latest local draft'; }
-          else status = 'Ready · create a point to begin';
+          if (!embedded) {
+            gridSnap = window.localStorage.getItem('pnm-grid-snap') === 'true';
+            objectSnap = window.localStorage.getItem('pnm-object-snap') !== 'false';
+            bendOpen = window.localStorage.getItem('pnm-bend-open') !== 'false';
+            showAbsolute = window.localStorage.getItem('pnm-show-absolute') === 'true';
+            tinted = window.localStorage.getItem('pnm-curvature-colour') !== 'false';
+          }
+        } catch { /* Storage may be unavailable. */ }
+        try {
+          if (linked) await openLinked();
+          else {
+            const draft = await readDraft();
+            if (!active) return;
+            if (draft) { engine.load_json(draft); status = 'Restored your latest local draft'; }
+            else status = 'Ready · create a point to begin';
+          }
         } catch { status = 'Ready · create a point to begin'; }
         ready = true;
         refresh();
@@ -381,8 +395,15 @@
           refresh();
         }
         if (canvas) {
-          observer = new ResizeObserver(() => redraw());
+          // A frame that is hidden as it loads has no size to fit the figure in until it is shown.
+          let unseen = embedded && !canvas.clientWidth;
+          observer = new ResizeObserver(() => {
+            if (unseen && canvas.clientWidth) { unseen = false; fitView(); }
+            redraw();
+          });
           observer.observe(canvas);
+          // A finger going up or down scrolls the page, unless it holds something or a second one is down.
+          if (embedded) canvas.addEventListener('touchstart', (event) => { if (draggingId !== null || nameGrab || groupPress || touches.size >= 2) event.preventDefault(); }, { passive: false });
         }
       } catch (error) {
         engineError = error instanceof Error ? error.message : String(error);
@@ -460,8 +481,11 @@
     };
     const handleKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') spacePressed = false; };
     for (const kind of ['pointerdown', 'keydown']) window.addEventListener(kind, settleGrowing, true);
-    window.addEventListener('keydown', handleKey);
-    window.addEventListener('keyup', handleKeyUp);
+    // Embedded there is nothing to undo, delete or pick a tool for.
+    if (!embedded) {
+      window.addEventListener('keydown', handleKey);
+      window.addEventListener('keyup', handleKeyUp);
+    }
     window.addEventListener('pointerdown', handleDocumentPointer);
     // Touch has no hover: holding a finger on a labelled control shows its tooltip for a moment.
     let tipTimer: ReturnType<typeof setTimeout> | undefined;
@@ -580,12 +604,19 @@
     try { return engine.to_json(); } finally { put(current); }
   }
 
-  const draft = new Draft(() => (engine ? documentJson() : null), () => (status = 'The local draft could not be saved in this browser · press Ctrl S to keep a file'));
+  const draft = new Draft(() => {
+    if (!engine || !ready) return null;
+    const text = documentJson();
+    // A figure that was only looked at does not take the place of the draft from last time.
+    if (text === original) return null;
+    original = null;
+    return text;
+  }, () => (status = 'The local draft could not be saved in this browser · press Ctrl S to keep a file'), forgetLink);
 
   /** Autosave is debounced: serialising the whole construction on every drag event is wasteful. */
   function scheduleSave(): void {
     trackHistory();
-    if (benchmarking) return;
+    if (benchmarking || embedded) return;
     draft.later();
   }
 
@@ -1514,7 +1545,7 @@
       const [wide, high] = traits.glued ? engine!.glued_domain() : [2, 2];
       // It stands between the tools and the panel, with room for a line of words above and under it.
       const tools = document.querySelector<HTMLElement>('.dock'), ring = surfaceKind === 'ring';
-      const top = (tools ? tools.offsetTop + tools.offsetHeight : 72) + 34, bottom = (document.getElementById('bend-panel')?.offsetTop ?? rect.height - 125) - 34;
+      const top = embedded ? 24 : (tools ? tools.offsetTop + tools.offsetHeight : 72) + 34, bottom = embedded ? rect.height - takenBelow() - 24 : (document.getElementById('bend-panel')?.offsetTop ?? rect.height - 125) - 34;
       const scale = Math.min(ring ? .88 * rect.width / wide : frame.share * Math.min(rect.width, rect.height), (bottom - top) / high);
       return { x: 0, y: ring ? (top + bottom - rect.height) / 2 : Math.min(0, bottom - (rect.height + high * scale) / 2), zoom: scale / WORLD_SCALE };
     }
@@ -3208,6 +3239,7 @@
   }
 
   function handleWheel(event: WheelEvent): void {
+    if (scrollsPage(event)) return;
     event.preventDefault();
     const rect = canvas.getBoundingClientRect();
     zoomAt(event.clientX - rect.left, event.clientY - rect.top, Math.exp(-event.deltaY * 0.0014));
@@ -3236,6 +3268,12 @@
 
   function resetView(): void { glideTo({ x: 0, y: 0, zoom: 1 }); }
 
+  /** Embedded, the height at the bottom that the sliders and the buttons take: no point of the figure is framed under them. */
+  function takenBelow(): number {
+    const tops = embedded ? [...document.querySelectorAll<HTMLElement>('.params, .zoom-pill')].map((e) => e.offsetTop) : [];
+    return tops.length ? canvas.clientHeight - Math.min(...tops) : 0;
+  }
+
   /** Frames every defined point; an empty construction returns to the origin. */
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
@@ -3261,9 +3299,10 @@
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
     const minY = Math.min(...points.map((p) => p.y)); const maxY = Math.max(...points.map((p) => p.y));
     const spanX = Math.max(maxX - minX, 2); const spanY = Math.max(maxY - minY, 2);
-    const zoom = Math.min(2.5, Math.max(0.25, Math.min(rect.width / (spanX * WORLD_SCALE * 1.5), rect.height / (spanY * WORLD_SCALE * 1.5))));
+    const below = takenBelow();
+    const zoom = Math.min(2.5, Math.max(0.25, Math.min(rect.width / (spanX * WORLD_SCALE * 1.5), (rect.height - below) / (spanY * WORLD_SCALE * 1.5))));
     const scale = WORLD_SCALE * zoom;
-    glideTo({ x: -((minX + maxX) / 2) * scale, y: ((minY + maxY) / 2) * scale, zoom });
+    glideTo({ x: -((minX + maxX) / 2) * scale, y: ((minY + maxY) / 2) * scale - below / 2, zoom });
     status = 'Fitted to construction';
   }
 
@@ -3467,6 +3506,7 @@
     nameGrab = null;
     lastDrag = null;
     importReport = null;
+    openError = '';
     solveReport = null;
     formula = 'sin(x)';
     formulaError = '';
@@ -3580,6 +3620,7 @@
 
   function finishOpen(): void {
     redoOrder = [];
+    openError = '';
     selectedId = null;
     resetPicks();
     refresh();
@@ -3587,6 +3628,33 @@
     fitView();
     if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
     else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; useStored(false); kick(); } else space3d?.reloaded(); }
+  }
+
+  /** Opens the figure the address names. What goes wrong is told on the canvas: embedded, there is no other place. */
+  async function openLinked(): Promise<void> {
+    if (!engine) return;
+    try {
+      if (!source) throw new Error('The link names no figure (src)');
+      ({ report: importReport, filename, status } = await readFile(engine, await fetchFigure(source)));
+      showLinked();
+    } catch (error) {
+      status = openError = error instanceof Error ? error.message : String(error);
+    }
+    original = engine.to_json();
+    if (embedded) { await tick(); fitView(); } // the sliders and the buttons are on the page now, and take their room
+  }
+
+  function showLinked(): void {
+    finishOpen();
+    if (asked.space) setMode('3d');
+  }
+
+  /** Embedded: the figure as it was opened. */
+  function resetFigure(): void {
+    if (!engine || original === null) return;
+    if (mode === '3d') space3d?.crossfade(); else crossfade();
+    engine.load_json(original);
+    showLinked();
   }
 
   function openExample(example: Example): void {
@@ -3643,7 +3711,7 @@
     event.preventDefault();
     dragOver = false;
     const file = event.dataTransfer?.files?.[0];
-    if (file) void openFile(file);
+    if (file && !embedded) void openFile(file);
   }
 
   /** The look: Space (the sky, glass and light) or Manim (see lib/theme.ts). */
@@ -3653,6 +3721,7 @@
   /** Grid and axes are kept for each look: on in Space, off in Manim (a Manim video has neither) unless turned on there. */
   const guideKey = (what: 'grid' | 'axes') => `pnm-show-${what}${look === 'manim' ? '-manim' : ''}`;
   function readGuide(what: 'grid' | 'axes'): boolean {
+    if (embedded) return look !== 'manim';
     try {
       const saved = window.localStorage.getItem(guideKey(what));
       return saved === null ? look !== 'manim' : saved !== 'false';
@@ -3807,6 +3876,7 @@
 
   /** A right click in the 3D view: on an object of space, on the plane's figure (a globe or a surface), or on nothing. */
   function openSpaceMenu(x: number, y: number, ids: number[], figure: boolean): void {
+    if (embedded) return;
     if (!ids.length) { openCanvasMenu(x, y); return; }
     if (figure) { selectedId = ids[0]; marqueeIds = []; redraw(); openObjectMenu(ids, x, y); return; }
     if (!space3d) return;
@@ -3835,7 +3905,7 @@
 
   function handleContextMenu(event: MouseEvent): void {
     event.preventDefault();
-    if (!engine || !ready || landing || mode === '3d') return;
+    if (!engine || !ready || landing || embedded || mode === '3d') return;
     // A long press with a construction tool has already used the press.
     if ((event as PointerEvent).pointerType === 'touch' && tool !== 'select') return;
     const pointed = pointerPosition(event as PointerEvent);
@@ -3906,7 +3976,7 @@
 
 <div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
-  <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && mode === '3d' ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = true; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
+  <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && mode === '3d' ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = !embedded; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
     <canvas bind:this={afterimage} class="afterimage" aria-hidden="true"></canvas>
     <canvas
@@ -3929,12 +3999,16 @@
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
     {/if}
-    {#if !ready && !landing}
+    {#if (!ready || openError) && !landing}
       <div class="canvas-overlay" out:glide={{ y: 0, duration: 300 }}>
         {#if engineError}
           <strong>Geometry engine unavailable</strong>
           <span>{engineError}</span>
           <small>Run the WebAssembly build command, then restart the development server.</small>
+        {:else if openError}
+          <strong>This figure could not be opened</strong>
+          <span role="alert">{openError}</span>
+          {#if !embedded}<a href={window.location.pathname}>Open PnM without it</a>{/if}
         {:else}
           <span class="loading-orb"></span>
         {/if}
@@ -3942,107 +4016,116 @@
     {/if}
   </main>
 
-  <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
-    {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
-    {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
+  {#if !embedded}
+    <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
+      {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+      {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
-  <div class="hud hud-left">
-    <div class="menu-wrap">
-      <button class:active={menuOpen} class="glass-button" aria-label="Menu" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => menuOpen = !menuOpen}>
-        <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
-      </button>
-      {#if menuOpen}
-        <div class="menu" role="menu" use:dragScroll out:glide={{ y: -6, duration: 170 }}>
-          <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
-          <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb</small></button>
-          <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
-          <button role="menuitem" onclick={() => { menuOpen = false; exportAs('svg'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export SVG</button>
-          <button role="menuitem" onclick={() => { menuOpen = false; exportAs('pdf'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PDF</button>
-          <button role="menuitem" onclick={() => { menuOpen = false; exportAs('tikz'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export TikZ</button>
-          <button role="menuitem" onclick={() => { menuOpen = false; exportAs('png'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PNG</button>
-          <button role="menuitem" onclick={() => { menuOpen = false; exportGeogebra(); }} disabled={!ready || mode === '3d' || family !== 'euclidean'} data-tip={family !== 'euclidean' ? 'GeoGebra has only the Euclidean plane' : undefined}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export GeoGebra (.ggb)</button>
-          <button role="menuitem" onclick={cycleFace}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>PDF font: {pdfFace === 'custom' ? customFontName : pdfFace[0].toUpperCase() + pdfFace.slice(1)}</button>
-          <button role="menuitem" onclick={() => fontInput?.click()}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Choose PDF font file (.ttf)…</button>
-          <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>
-          <button role="menuitem" onclick={() => { menuOpen = false; paletteOpen = true; }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Command palette<kbd>Ctrl K</kbd></button>
-          <button role="menuitem" onclick={() => { menuOpen = false; keysOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Keyboard shortcuts<kbd>?</kbd></button>
-          <button role="menuitem" onclick={() => { menuOpen = false; toolbarOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg>Customize toolbar…</button>
-          <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
-          <hr />
-          <p class="menu-label">Examples</p>
-          {#each EXAMPLES as example}
-            <button role="menuitem" onclick={() => { menuOpen = false; openExample(example); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>{example.title}<small>{example.kind}</small></button>
-          {/each}
-          <hr />
-          {#if mode === '3d'}
-            <button role="menuitemcheckbox" aria-checked={perspective3d} onclick={() => (perspective3d = !perspective3d)}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg>Perspective view<i class:on={perspective3d}></i></button>
-            <button role="menuitemcheckbox" aria-checked={showHidden3d} onclick={() => (showHidden3d = !showHidden3d)}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg>Show hidden objects<i class:on={showHidden3d}></i></button>
-            <button role="menuitemcheckbox" aria-checked={technical3d} onclick={() => (technical3d = !technical3d)}><svg viewBox="0 0 24 24">{@html ICONS.cube}</svg>Hidden edges dashed<i class:on={technical3d}></i></button>
+    <div class="hud hud-left">
+      <div class="menu-wrap">
+        <button class:active={menuOpen} class="glass-button" aria-label="Menu" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => menuOpen = !menuOpen}>
+          <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
+        </button>
+        {#if menuOpen}
+          <div class="menu" role="menu" use:dragScroll out:glide={{ y: -6, duration: 170 }}>
+            <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb</small></button>
+            <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
+            <button role="menuitem" onclick={() => { menuOpen = false; exportAs('svg'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export SVG</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; exportAs('pdf'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PDF</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; exportAs('tikz'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export TikZ</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; exportAs('png'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PNG</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; exportGeogebra(); }} disabled={!ready || mode === '3d' || family !== 'euclidean'} data-tip={family !== 'euclidean' ? 'GeoGebra has only the Euclidean plane' : undefined}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export GeoGebra (.ggb)</button>
+            <button role="menuitem" onclick={cycleFace}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>PDF font: {pdfFace === 'custom' ? customFontName : pdfFace[0].toUpperCase() + pdfFace.slice(1)}</button>
+            <button role="menuitem" onclick={() => fontInput?.click()}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Choose PDF font file (.ttf)…</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; paletteOpen = true; }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Command palette<kbd>Ctrl K</kbd></button>
+            <button role="menuitem" onclick={() => { menuOpen = false; keysOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Keyboard shortcuts<kbd>?</kbd></button>
+            <button role="menuitem" onclick={() => { menuOpen = false; toolbarOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg>Customize toolbar…</button>
+            <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
             <hr />
-          {/if}
-          <div class="theme-row" role="group" aria-label="Theme">
-            <svg viewBox="0 0 24 24">{@html ICONS.sun}</svg>Theme
-            <span class="theme-pick" class:second={look === LOOKS[1].id}>
-              {#each LOOKS as option}
-                <button role="menuitemradio" aria-checked={look === option.id} aria-label={option.label} class:on={look === option.id} onclick={() => setTheme(option.id)}>{option.short}</button>
-              {/each}
-            </span>
-          </div>
-          <button role="menuitemcheckbox" aria-checked={gridSnap} onclick={toggleGridSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to grid<kbd>G</kbd><i class:on={gridSnap}></i></button>
-          <button role="menuitemcheckbox" aria-checked={objectSnap} onclick={toggleObjectSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to objects<kbd>O</kbd><i class:on={objectSnap}></i></button>
-          <hr />
-          <p class="menu-keys"><kbd>Space</kbd> drag to pan · <kbd>Scroll</kbd> zoom · <kbd>0</kbd> fit · <kbd>Ctrl A</kbd> select all · <kbd>Esc</kbd> cancel</p>
-        </div>
-      {/if}
-    </div>
-    <span class="file-name">{filename.replace(/\.pnm\.json$/i, '')}</span>
-    {#if mode === '3d'}
-      <span class="file-name tag3d">{round ? snapshot.objects.length : spaceItems} {(round ? snapshot.objects.length : spaceItems) === 1 ? 'object' : 'objects'}</span>
-      {#if !round}<label class="zchip" data-tip="Height of the plane new points are placed on">z <input type="number" step="0.5" bind:value={workZ3d} aria-label="Work plane height" /></label>{/if}
-    {/if}
-    <input bind:this={fontInput} class="visually-hidden" type="file" accept=".ttf,font/ttf" onchange={handleFontFile} />
-    <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,.ggb,application/json" onchange={handleFileOpen} />
-  </div>
-
-  <div class="hud hud-right">
-    <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
-    <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
-    <button class:active={bendOpen && bendHere} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={bendHere && bendOpen} aria-controls="bend-panel" disabled={!bendHere} data-tip={!bendHere ? 'Back to 2D to change the geometry' : `${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html (space === 'torus' ? geometryOf('torus') : geometry).icon}</svg>
-      {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}><MathText text={geometryName} /></span>{/key}
-    </button>
-    {#if hyper && mode === '3d'}
-      <div class="curv-wrap surface-wrap" class:open={surfaceOpen}>
-        <button class:active={surfaceOpen} class="glass-button mode-toggle view-toggle" aria-label={`Model: ${surfaceOf(surface).name}`} aria-haspopup="menu" aria-expanded={surfaceOpen} data-tip={surfaceOpen ? undefined : `${surfaceOf(surface).name} · ${surfaceOf(surface).note}`} onclick={() => (surfaceOpen = !surfaceOpen)}>{surfaceOf(surface).name}</button>
-        {#if surfaceOpen}
-          <div class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
-            <p class="menu-keys curv-title">Model</p>
-            {#each SURFACES as info (info.id)}
-              <button role="menuitemradio" aria-checked={info.id === surface} class:current={info.id === surface} onclick={() => switchSurface(info.id)}>
-                <span>{info.name}<small>{info.note}</small></span>
-              </button>
+            <p class="menu-label">Examples</p>
+            {#each EXAMPLES as example}
+              <button role="menuitem" onclick={() => { menuOpen = false; openExample(example); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>{example.title}<small>{example.kind}</small></button>
             {/each}
+            <hr />
+            {#if mode === '3d'}
+              <button role="menuitemcheckbox" aria-checked={perspective3d} onclick={() => (perspective3d = !perspective3d)}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg>Perspective view<i class:on={perspective3d}></i></button>
+              <button role="menuitemcheckbox" aria-checked={showHidden3d} onclick={() => (showHidden3d = !showHidden3d)}><svg viewBox="0 0 24 24">{@html ICONS.hide}</svg>Show hidden objects<i class:on={showHidden3d}></i></button>
+              <button role="menuitemcheckbox" aria-checked={technical3d} onclick={() => (technical3d = !technical3d)}><svg viewBox="0 0 24 24">{@html ICONS.cube}</svg>Hidden edges dashed<i class:on={technical3d}></i></button>
+              <hr />
+            {/if}
+            <div class="theme-row" role="group" aria-label="Theme">
+              <svg viewBox="0 0 24 24">{@html ICONS.sun}</svg>Theme
+              <span class="theme-pick" class:second={look === LOOKS[1].id}>
+                {#each LOOKS as option}
+                  <button role="menuitemradio" aria-checked={look === option.id} aria-label={option.label} class:on={look === option.id} onclick={() => setTheme(option.id)}>{option.short}</button>
+                {/each}
+              </span>
+            </div>
+            <button role="menuitemcheckbox" aria-checked={gridSnap} onclick={toggleGridSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to grid<kbd>G</kbd><i class:on={gridSnap}></i></button>
+            <button role="menuitemcheckbox" aria-checked={objectSnap} onclick={toggleObjectSnap}><svg viewBox="0 0 24 24">{@html ICONS.magnet}</svg>Snap to objects<kbd>O</kbd><i class:on={objectSnap}></i></button>
+            <hr />
+            <p class="menu-keys"><kbd>Space</kbd> drag to pan · <kbd>Scroll</kbd> zoom · <kbd>0</kbd> fit · <kbd>Ctrl A</kbd> select all · <kbd>Esc</kbd> cancel</p>
           </div>
         {/if}
       </div>
-    {/if}
-    {#if MODELS[geometry.id] && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={`${modelOf(model).name} model · switch to the ${nextModel(family, model).name} model`} data-tip={`${modelOf(model).note} · click for ${nextModel(family, model).name}`} onclick={() => switchModel(nextModel(family, model).id)}>{modelOf(model).name}</button>{/if}
-    {#if proj && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={projDisk ? 'Disk view · switch to the affine chart' : 'Chart view · switch to the disk'} data-tip={projDisk ? 'The whole plane · click for the affine chart' : 'The plane z = 1 · click for the disk'} onclick={toggleProjectiveView}>{projDisk ? 'Disk' : 'Chart'}</button>{/if}
-    {#if traits.space !== false}<button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : hyper ? 'Click for the plane on a surface' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
-    <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
-  </div>
+      <span class="file-name">{filename.replace(/\.pnm\.json$/i, '')}</span>
+      {#if mode === '3d'}
+        <span class="file-name tag3d">{round ? snapshot.objects.length : spaceItems} {(round ? snapshot.objects.length : spaceItems) === 1 ? 'object' : 'objects'}</span>
+        {#if !round}<label class="zchip" data-tip="Height of the plane new points are placed on">z <input type="number" step="0.5" bind:value={workZ3d} aria-label="Work plane height" /></label>{/if}
+      {/if}
+      <input bind:this={fontInput} class="visually-hidden" type="file" accept=".ttf,font/ttf" onchange={handleFontFile} />
+      <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,.ggb,application/json" onchange={handleFileOpen} />
+    </div>
 
-  <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px + var(--pm-mobile))` : null}>
-    <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
-    <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
-    <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg></button>
-    <i></i>
-    {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
-    <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
-    <button class:on={modelGrid ? globeGrid : onGlobe && !hyper && !traits.sheet ? globeGrid : showGrid && !noGrid} disabled={!modelGrid && noGrid && (!onGlobe || hyper)} class="icon" aria-label="Toggle grid" aria-pressed={modelGrid || onGlobe ? globeGrid : showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
-    <button class:on={onGlobe && !hyper && !traits.sheet ? globeAxes : showAxes && !gridless} disabled={gridless && (!onGlobe || hyper || !!traits.sheet)} class="icon" aria-label="Toggle axes" aria-pressed={onGlobe ? globeAxes : showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
-    <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? presentation.stopPresenting() : presentation.startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
-  </div>
+    <div class="hud hud-right">
+      <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
+      <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
+      <button class:active={bendOpen && bendHere} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={bendHere && bendOpen} aria-controls="bend-panel" disabled={!bendHere} data-tip={!bendHere ? 'Back to 2D to change the geometry' : `${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html (space === 'torus' ? geometryOf('torus') : geometry).icon}</svg>
+        {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}><MathText text={geometryName} /></span>{/key}
+      </button>
+      {#if hyper && mode === '3d'}
+        <div class="curv-wrap surface-wrap" class:open={surfaceOpen}>
+          <button class:active={surfaceOpen} class="glass-button mode-toggle view-toggle" aria-label={`Model: ${surfaceOf(surface).name}`} aria-haspopup="menu" aria-expanded={surfaceOpen} data-tip={surfaceOpen ? undefined : `${surfaceOf(surface).name} · ${surfaceOf(surface).note}`} onclick={() => (surfaceOpen = !surfaceOpen)}>{surfaceOf(surface).name}</button>
+          {#if surfaceOpen}
+            <div class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
+              <p class="menu-keys curv-title">Model</p>
+              {#each SURFACES as info (info.id)}
+                <button role="menuitemradio" aria-checked={info.id === surface} class:current={info.id === surface} onclick={() => switchSurface(info.id)}>
+                  <span>{info.name}<small>{info.note}</small></span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
+      {#if MODELS[geometry.id] && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={`${modelOf(model).name} model · switch to the ${nextModel(family, model).name} model`} data-tip={`${modelOf(model).note} · click for ${nextModel(family, model).name}`} onclick={() => switchModel(nextModel(family, model).id)}>{modelOf(model).name}</button>{/if}
+      {#if proj && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={projDisk ? 'Disk view · switch to the affine chart' : 'Chart view · switch to the disk'} data-tip={projDisk ? 'The whole plane · click for the affine chart' : 'The plane z = 1 · click for the disk'} onclick={toggleProjectiveView}>{projDisk ? 'Disk' : 'Chart'}</button>{/if}
+      {#if traits.space !== false}<button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : hyper ? 'Click for the plane on a surface' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
+      <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
+    </div>
+
+    <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px + var(--pm-mobile))` : null}>
+      <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+      <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
+      <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg></button>
+      <i></i>
+      {#if mode === '2d'}<button class:on={boxSelect} class="icon" aria-label="Select area" aria-pressed={boxSelect} data-tip="Select area · ⇧drag" onclick={toggleBoxSelect}><svg viewBox="0 0 24 24">{@html ICONS.boxselect}</svg></button>{/if}
+      <button class="icon" aria-label="Fit to construction" data-tip="Fit · 0" onclick={fitView}><svg viewBox="0 0 24 24">{@html ICONS.fit}</svg></button>
+      <button class:on={modelGrid ? globeGrid : onGlobe && !hyper && !traits.sheet ? globeGrid : showGrid && !noGrid} disabled={!modelGrid && noGrid && (!onGlobe || hyper)} class="icon" aria-label="Toggle grid" aria-pressed={modelGrid || onGlobe ? globeGrid : showGrid} data-tip="Grid · ⇧G" onclick={toggleGrid}><svg viewBox="0 0 24 24">{@html ICONS.grid}</svg></button>
+      <button class:on={onGlobe && !hyper && !traits.sheet ? globeAxes : showAxes && !gridless} disabled={gridless && (!onGlobe || hyper || !!traits.sheet)} class="icon" aria-label="Toggle axes" aria-pressed={onGlobe ? globeAxes : showAxes} data-tip="Axes · ⇧A" onclick={toggleAxes}><svg viewBox="0 0 24 24">{@html ICONS.axes}</svg></button>
+      <button class:on={presenting} class="icon" aria-label="Presentation mode" aria-pressed={presenting} data-tip="Present" onclick={() => (presenting ? presentation.stopPresenting() : presentation.startPresenting())}><svg viewBox="0 0 24 24">{@html ICONS.present}</svg></button>
+    </div>
+  {:else if original !== null && !openError}
+    <div class="zoom-pill glass" aria-label="View controls">
+      <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+      <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg></button>
+      <i></i>
+      <button aria-label="Reset" data-tip="Back to the start" onclick={resetFigure}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
+    </div>
+  {/if}
 
   {#if parameters.length}
     <aside class="params glass" aria-label="Parameters" bind:offsetHeight={paramsHeight} style:--fd-up={tool === 'function' ? `${functionDockHeight + 14}px` : null} transition:glide>
@@ -4173,124 +4256,126 @@
     </div>
   {/if}
 
-  <KnowledgeGuide family={snapshot.geometry?.symmetry ? 'symmetry' : family} hidden={landing || (family === 'euclidean' && !snapshot.geometry?.symmetry)} />
+  {#if !embedded}
+    <KnowledgeGuide family={snapshot.geometry?.symmetry ? 'symmetry' : family} hidden={landing || (family === 'euclidean' && !snapshot.geometry?.symmetry)} />
 
-  <div class="hint" aria-live="polite">
-    {#key statusKey}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}
-    {#if tool === 'function'}
-      <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
-        <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
-        <button class="param-go" onclick={addFunction}>Plot</button>
-        {#if formulaError}<span class="formula-error" transition:glide={{ y: 0, duration: 160 }}>{formulaError}</span>{/if}
-        {#if suggestions.length}
-          <ul class="suggest glass" role="listbox" aria-label="Suggestions" transition:glide={{ y: -6, duration: 150 }}>
-            {#each suggestions as item, index}
-              <li role="option" aria-selected={index === suggestIndex} class:on={index === suggestIndex}>
-                <button type="button" onmousedown={(e) => { e.preventDefault(); acceptSuggestion(item); }}>
-                  <b>{item.signature}</b><small>{item.kind} · {item.doc}</small>
+    <div class="hint" aria-live="polite">
+      {#key statusKey}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}
+      {#if tool === 'function'}
+        <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
+          <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
+          <button class="param-go" onclick={addFunction}>Plot</button>
+          {#if formulaError}<span class="formula-error" transition:glide={{ y: 0, duration: 160 }}>{formulaError}</span>{/if}
+          {#if suggestions.length}
+            <ul class="suggest glass" role="listbox" aria-label="Suggestions" transition:glide={{ y: -6, duration: 150 }}>
+              {#each suggestions as item, index}
+                <li role="option" aria-selected={index === suggestIndex} class:on={index === suggestIndex}>
+                  <button type="button" onmousedown={(e) => { e.preventDefault(); acceptSuggestion(item); }}>
+                    <b>{item.signature}</b><small>{item.kind} · {item.doc}</small>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </span>
+      {/if}
+      {#if multi?.param === 'rapidity'}
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>rapidity <input type="number" step="0.1" bind:value={rapidityValue} aria-label="Rapidity of the boost" /></label>
+      {:else if multi?.param === 'angle'}
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>angle <input type="number" step="any" bind:value={angleDegrees} aria-label="Rotation angle in degrees" />°</label>
+      {:else if multi?.param === 'radius'}
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>radius <input type="number" min="0" step="any" bind:value={radiusValue} aria-label="Circle radius" /></label>
+      {:else if multi?.param === 'distance'}
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>distance <input type="number" min="0" step="any" bind:value={distanceValue} aria-label="Distance" /></label>
+      {:else if multi?.param === 'sides'}
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>sides <input type="number" min="3" max="64" step="1" bind:value={sidesValue} aria-label="Number of sides" /></label>
+      {:else if multi?.param === 'factor'}
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
+      {/if}
+    </div>
+
+    {#if importReport}
+      <aside class="report glass" aria-label="Import report" out:glide={{ y: 10, duration: 200 }}>
+        <header>
+          <strong>{importReport.format} import</strong>
+          <button class="report-close" aria-label="Close report" onclick={() => importReport = null}>×</button>
+        </header>
+        <p class="report-summary">
+          <b>{importReport.imported}</b> of {importReport.total} objects are editable here{#if importReport.skipped}, <b>{importReport.skipped}</b> could not be imported{/if}.
+        </p>
+        {#if importReport.diagnostics.length}
+          <ul>
+            {#each importReport.diagnostics as item}
+              <li class={item.severity}><span class="tag">{item.severity === 'unsupported' ? 'skipped' : item.severity}</span>{#if item.label}<b>{item.label}</b> {/if}{item.message}</li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="report-summary">Nothing was lost.</p>
+        {/if}
+        <p class="report-note">Skipped content is kept in the saved file under metadata, not discarded.</p>
+      </aside>
+    {/if}
+
+    <nav class="dock glass" aria-label="Construction tools" ontransitionend={(event) => { if (event.target === event.currentTarget && event.propertyName === 'top') followPanel(); }}>
+      {#each groups as group (group.id)}
+        {@const current = toolMeta(shownTool(group, groupTool))}
+        <div class="tool-group" class:open={openGroup === group.id} class:multi={group.tools.length > 1} transition:unfold={{ gap: 4 }}>
+          <button
+            class:active={activeGroupId === group.id}
+            class="dock-button"
+            aria-label={labelOf(current.id, dockView)}
+            aria-pressed={activeGroupId === group.id}
+            data-tip={current.shortcut ? `${labelOf(current.id, dockView)} · ${current.shortcut}` : labelOf(current.id, dockView)}
+            onpointerdown={(event) => dockDown(group, event)}
+            onpointerup={dockRelease}
+            onpointercancel={dockRelease}
+            onpointerleave={dockRelease}
+            onclick={() => dockClick(group)}
+            oncontextmenu={(event) => { if (group.tools.length > 1) { event.preventDefault(); openGroup = openGroup === group.id ? null : group.id; } }}
+          >
+            {#key current.id}<svg class="swap" viewBox="0 0 24 24">{@html iconOf(current.id, dockView)}</svg>{/key}
+          </button>
+          {#if openGroup === group.id}
+            <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll out:glide={{ y: 8, duration: 150 }}>
+              {#each group.tools as id (id)}
+                {@const item = toolMeta(id)}
+                <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>
+                  <svg viewBox="0 0 24 24">{@html iconOf(id, dockView)}</svg><span>{labelOf(id, dockView)}</span>{#if item.shortcut}<kbd>{item.shortcut}</kbd>{/if}
                 </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/each}
+      {#if selectedId !== null || marqueeIds.length > 0}
+        <span class="dock-divider" out:glide={{ y: 0, duration: 150 }}></span>
+        <button class="dock-button danger" aria-label="Delete selection" out:glide={{ y: 0, from: .6, duration: 150 }} data-tip="Delete · ⌫" onclick={deleteSelected}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
+      {/if}
+    </nav>
+
+    {#if tool === 'function'}
+      <aside class="function-dock glass" aria-label="Functions" bind:offsetHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
+        <header><strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions</strong><span class="count-pill">{functionObjects.length}</span></header>
+        {#if functionObjects.length === 0}
+          <p class="function-empty">Type a formula in the bar and press Enter.</p>
+        {:else}
+          <ul>
+            {#each functionObjects as object (object.id)}
+              <li class:selected={selectedId === object.id} class:dim={object.hidden} animate:flip={{ duration: 220 }} in:glide={{ y: 6, duration: 200 }} out:glide={{ y: 0, duration: 150 }}>
+                <button class="function-pick" onclick={() => { selectedId = object.id; redraw(); }}>
+                  <i style:background={object.style?.color ?? toneOf(object, pinnedPoints) ?? '#fff'}></i>
+                  <span><b>{object.label ?? `#${object.id}`}</b><small>{formulaOf(object)}</small></span>
+                </button>
+                <button class="row-action" aria-label={object.hidden ? 'Show' : 'Hide'} aria-pressed={!object.hidden} data-tip={object.hidden ? 'Show' : 'Hide'} onclick={() => setVisible([object.id], !!object.hidden)}><svg viewBox="0 0 24 24">{@html object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
+                <button class="row-action danger" aria-label="Delete" data-tip="Delete" onclick={() => deleteById(object.id)}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
               </li>
             {/each}
           </ul>
         {/if}
-      </span>
+      </aside>
     {/if}
-    {#if multi?.param === 'rapidity'}
-      <label class="param" transition:glide={{ y: 0, duration: 180 }}>rapidity <input type="number" step="0.1" bind:value={rapidityValue} aria-label="Rapidity of the boost" /></label>
-    {:else if multi?.param === 'angle'}
-      <label class="param" transition:glide={{ y: 0, duration: 180 }}>angle <input type="number" step="any" bind:value={angleDegrees} aria-label="Rotation angle in degrees" />°</label>
-    {:else if multi?.param === 'radius'}
-      <label class="param" transition:glide={{ y: 0, duration: 180 }}>radius <input type="number" min="0" step="any" bind:value={radiusValue} aria-label="Circle radius" /></label>
-    {:else if multi?.param === 'distance'}
-      <label class="param" transition:glide={{ y: 0, duration: 180 }}>distance <input type="number" min="0" step="any" bind:value={distanceValue} aria-label="Distance" /></label>
-    {:else if multi?.param === 'sides'}
-      <label class="param" transition:glide={{ y: 0, duration: 180 }}>sides <input type="number" min="3" max="64" step="1" bind:value={sidesValue} aria-label="Number of sides" /></label>
-    {:else if multi?.param === 'factor'}
-      <label class="param" transition:glide={{ y: 0, duration: 180 }}>factor <input type="number" step="any" bind:value={dilationFactor} aria-label="Dilation factor" /></label>
-    {/if}
-  </div>
 
-  {#if importReport}
-    <aside class="report glass" aria-label="Import report" out:glide={{ y: 10, duration: 200 }}>
-      <header>
-        <strong>{importReport.format} import</strong>
-        <button class="report-close" aria-label="Close report" onclick={() => importReport = null}>×</button>
-      </header>
-      <p class="report-summary">
-        <b>{importReport.imported}</b> of {importReport.total} objects are editable here{#if importReport.skipped}, <b>{importReport.skipped}</b> could not be imported{/if}.
-      </p>
-      {#if importReport.diagnostics.length}
-        <ul>
-          {#each importReport.diagnostics as item}
-            <li class={item.severity}><span class="tag">{item.severity === 'unsupported' ? 'skipped' : item.severity}</span>{#if item.label}<b>{item.label}</b> {/if}{item.message}</li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="report-summary">Nothing was lost.</p>
-      {/if}
-      <p class="report-note">Skipped content is kept in the saved file under metadata, not discarded.</p>
-    </aside>
+    <Inspector bind:selectedId bind:marqueeIds bind:status bind:solveReport open={showInspector} {engine} {snapshot} {positions} {model} {bendable} {tool} {pinnedPoints} {placePoint}
+      {refresh} {redraw} {setVisible} {deleteById} {deleteSelected} {setLayerState} {openObjectMenu} {startMorph} />
   {/if}
-
-  <nav class="dock glass" aria-label="Construction tools" ontransitionend={(event) => { if (event.target === event.currentTarget && event.propertyName === 'top') followPanel(); }}>
-    {#each groups as group (group.id)}
-      {@const current = toolMeta(shownTool(group, groupTool))}
-      <div class="tool-group" class:open={openGroup === group.id} class:multi={group.tools.length > 1} transition:unfold={{ gap: 4 }}>
-        <button
-          class:active={activeGroupId === group.id}
-          class="dock-button"
-          aria-label={labelOf(current.id, dockView)}
-          aria-pressed={activeGroupId === group.id}
-          data-tip={current.shortcut ? `${labelOf(current.id, dockView)} · ${current.shortcut}` : labelOf(current.id, dockView)}
-          onpointerdown={(event) => dockDown(group, event)}
-          onpointerup={dockRelease}
-          onpointercancel={dockRelease}
-          onpointerleave={dockRelease}
-          onclick={() => dockClick(group)}
-          oncontextmenu={(event) => { if (group.tools.length > 1) { event.preventDefault(); openGroup = openGroup === group.id ? null : group.id; } }}
-        >
-          {#key current.id}<svg class="swap" viewBox="0 0 24 24">{@html iconOf(current.id, dockView)}</svg>{/key}
-        </button>
-        {#if openGroup === group.id}
-          <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll out:glide={{ y: 8, duration: 150 }}>
-            {#each group.tools as id (id)}
-              {@const item = toolMeta(id)}
-              <button role="menuitem" class:active={isActive(id)} class="flyout-item" onclick={() => activate(id)}>
-                <svg viewBox="0 0 24 24">{@html iconOf(id, dockView)}</svg><span>{labelOf(id, dockView)}</span>{#if item.shortcut}<kbd>{item.shortcut}</kbd>{/if}
-              </button>
-            {/each}
-          </div>
-        {/if}
-      </div>
-    {/each}
-    {#if selectedId !== null || marqueeIds.length > 0}
-      <span class="dock-divider" out:glide={{ y: 0, duration: 150 }}></span>
-      <button class="dock-button danger" aria-label="Delete selection" out:glide={{ y: 0, from: .6, duration: 150 }} data-tip="Delete · ⌫" onclick={deleteSelected}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
-    {/if}
-  </nav>
-
-  {#if tool === 'function'}
-    <aside class="function-dock glass" aria-label="Functions" bind:offsetHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
-      <header><strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions</strong><span class="count-pill">{functionObjects.length}</span></header>
-      {#if functionObjects.length === 0}
-        <p class="function-empty">Type a formula in the bar and press Enter.</p>
-      {:else}
-        <ul>
-          {#each functionObjects as object (object.id)}
-            <li class:selected={selectedId === object.id} class:dim={object.hidden} animate:flip={{ duration: 220 }} in:glide={{ y: 6, duration: 200 }} out:glide={{ y: 0, duration: 150 }}>
-              <button class="function-pick" onclick={() => { selectedId = object.id; redraw(); }}>
-                <i style:background={object.style?.color ?? toneOf(object, pinnedPoints) ?? '#fff'}></i>
-                <span><b>{object.label ?? `#${object.id}`}</b><small>{formulaOf(object)}</small></span>
-              </button>
-              <button class="row-action" aria-label={object.hidden ? 'Show' : 'Hide'} aria-pressed={!object.hidden} data-tip={object.hidden ? 'Show' : 'Hide'} onclick={() => setVisible([object.id], !!object.hidden)}><svg viewBox="0 0 24 24">{@html object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
-              <button class="row-action danger" aria-label="Delete" data-tip="Delete" onclick={() => deleteById(object.id)}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </aside>
-  {/if}
-
-  <Inspector bind:selectedId bind:marqueeIds bind:status bind:solveReport open={showInspector} {engine} {snapshot} {positions} {model} {bendable} {tool} {pinnedPoints} {placePoint}
-    {refresh} {redraw} {setVisible} {deleteById} {deleteSelected} {setLayerState} {openObjectMenu} {startMorph} />
 </div>

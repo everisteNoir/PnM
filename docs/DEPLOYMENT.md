@@ -44,7 +44,7 @@ node scripts/build-docs-site.mjs apps/web/dist/docs
 npx --prefix apps/web vite preview apps/web --port 4180
 ```
 
-Then open `http://localhost:4180/docs/`. The page loads docsify 5.1.0 from `cdn.jsdelivr.net`; it is not part of the app, which still loads nothing from other sites.
+Then open `http://localhost:4180/docs/`. The page loads docsify 5.1.0 from `cdn.jsdelivr.net`; it is not part of the app, which loads nothing from other sites except a figure that a link names (see [EMBEDDING.md](EMBEDDING.md)).
 
 ### Base path
 
