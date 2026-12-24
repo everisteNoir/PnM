@@ -267,6 +267,13 @@ impl PnmEngine {
             .map_or_else(|| vec![bx, by], |p| vec![p.x, p.y])
     }
 
+    /// The place halfway along the short way from `(ax, ay)` to `(bx, by)` on a glued surface.
+    pub fn glued_middle(&self, ax: f64, ay: f64, bx: f64, by: f64) -> Vec<f64> {
+        self.construction
+            .glued_middle(pnm_core::Vec2::new(ax, ay), pnm_core::Vec2::new(bx, by))
+            .map_or_else(Vec::new, |p| vec![p.x, p.y])
+    }
+
     /// The rubber band of a two-point tool on a glued surface.
     pub fn glued_preview(&self, kind: &str, ax: f64, ay: f64, bx: f64, by: f64) -> Vec<f64> {
         self.construction.glued_preview(

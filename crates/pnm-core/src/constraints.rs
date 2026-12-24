@@ -16,6 +16,7 @@
 
 use crate::geometry::GeometryFamily;
 use crate::hyperbolic::DiskPoint;
+use crate::quotient::Glue;
 use crate::space::Vec3;
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
 use serde::{Deserialize, Serialize};
@@ -156,7 +157,7 @@ impl Constraint {
 
     /// Whether the constraint means something in `family`. The hyperbolic plane has no horizontal or
     /// vertical direction, no single parallel and no Euclidean conic through five points, and neither has the
-    /// sphere or the elliptic plane; the projective plane has no solver.
+    /// sphere or the elliptic plane; the glued surfaces have no conics; the projective plane has no solver.
     pub(crate) fn applies_in(&self, family: GeometryFamily) -> bool {
         match family {
             GeometryFamily::Euclidean => true,
@@ -181,10 +182,17 @@ impl Constraint {
             | GeometryFamily::Normed
             | GeometryFamily::Hilbert
             | GeometryFamily::Riemannian
-            | GeometryFamily::Inversive
-            | GeometryFamily::Torus
-            | GeometryFamily::Mobius
-            | GeometryFamily::KleinBottle => false,
+            | GeometryFamily::Inversive => false,
+            // Flat, and gluing keeps what is level and what is upright. They have no conics.
+            GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
+                !matches!(
+                    self,
+                    Self::OnEllipse { .. }
+                        | Self::OnHyperbola { .. }
+                        | Self::OnParabola { .. }
+                        | Self::OnConic5 { .. }
+                )
+            }
         }
     }
 
@@ -383,6 +391,38 @@ impl Constraint {
         out.push(value);
     }
 
+    /// The residuals on a glued surface: every step from one point to another takes the shortest way, and two directions
+    /// are compared where the points they start from are nearest.
+    fn glued_residuals(&self, glue: Glue, at: &dyn Fn(ObjectId) -> Vec2, out: &mut Vec<f64>) {
+        let step = |p: ObjectId, q: ObjectId| glue.nearest(at(q), at(p)).0 - at(p);
+        match self {
+            Self::Fixed { point, x, y } => {
+                let off = at(*point) - glue.nearest(Vec2::new(*x, *y), at(*point)).0;
+                out.extend([off.x, off.y]);
+            }
+            Self::Horizontal { a, b } => out.push(step(*a, *b).y),
+            Self::Vertical { a, b } => out.push(step(*a, *b).x),
+            Self::Distance { a, b, value } => out.push(step(*a, *b).length() - value),
+            Self::EqualLength { a, b, c, d } => {
+                out.push(step(*a, *b).length() - step(*c, *d).length())
+            }
+            Self::Parallel { a, b, c, d } | Self::Perpendicular { a, b, c, d } => {
+                let (_, deck) = glue.nearest(at(*c), at(*a));
+                let (u, v) = (step(*a, *b), glue.turn(deck, step(*c, *d)));
+                let size = (u.length() * v.length()).max(1e-12);
+                out.push(if matches!(self, Self::Parallel { .. }) {
+                    (u.x * v.y - u.y * v.x) / size
+                } else {
+                    (u.x * v.x + u.y * v.y) / size
+                });
+            }
+            Self::OnEllipse { .. }
+            | Self::OnHyperbola { .. }
+            | Self::OnParabola { .. }
+            | Self::OnConic5 { .. } => out.push(1e6),
+        }
+    }
+
     /// Residuals (all zero when satisfied) for the given point positions.
     fn residuals(&self, at: &dyn Fn(ObjectId) -> Vec2, out: &mut Vec<f64>) {
         let seg = |p: ObjectId, q: ObjectId| at(q) - at(p);
@@ -472,7 +512,7 @@ pub(crate) fn engine_distance(family: GeometryFamily, a: Vec2, b: Vec2) -> Optio
                 far
             })
         }
-        _ => Some(a.distance(b)),
+        _ => Some(Glue::of(family).map_or(a.distance(b), |g| g.distance(a, b))),
     }
 }
 
@@ -594,19 +634,28 @@ impl Setup {
         })
     }
 
+    /// Where the `i`-th free point is for the given unknowns: on the strip no farther out than its edge.
+    fn place(&self, x: &[f64], i: usize) -> Vec2 {
+        let p = Vec2::new(x[2 * i], x[2 * i + 1]);
+        match Glue::of(self.family).filter(|g| g.strip) {
+            Some(g) => Vec2::new(p.x, p.y.clamp(-g.height / 2.0, g.height / 2.0)),
+            None => p,
+        }
+    }
+
     /// Where every named point lies for the given unknowns.
     fn lookup(&self, x: &[f64]) -> BTreeMap<ObjectId, Vec2> {
         let mut out = BTreeMap::new();
         let mut guard = self.work.borrow_mut();
         let derived_positions = guard.as_mut().map(|w| {
             for (id, i) in &self.index {
-                let _ = w.move_point(*id, Vec2::new(x[2 * i], x[2 * i + 1]));
+                let _ = w.move_point(*id, self.place(x, *i));
             }
             w.positions()
         });
         for id in &self.named {
             let position = match (self.index.get(id), &derived_positions) {
-                (Some(i), _) => Vec2::new(x[2 * i], x[2 * i + 1]),
+                (Some(i), _) => self.place(x, *i),
                 (None, Some(map)) => map.get(id).copied().unwrap_or(Vec2::ZERO),
                 (None, None) => Vec2::ZERO,
             };
@@ -633,7 +682,10 @@ impl Setup {
                 Some(metric) => constraint.metric_residuals(metric, at, out),
                 None => out.push(1e6),
             },
-            _ => constraint.residuals(at, out),
+            family => match Glue::of(family) {
+                Some(glue) => constraint.glued_residuals(glue, at, out),
+                None => constraint.residuals(at, out),
+            },
         }
     }
 
@@ -843,7 +895,7 @@ pub(crate) fn solve_within(construction: &mut Construction, turns: usize) -> Sol
     let (dof, redundant) = (n - rank.min(n), rows - rank.min(rows));
     let mut moved = Vec::new();
     for (i, id) in ids.iter().enumerate() {
-        let position = Vec2::new(x[2 * i], x[2 * i + 1]);
+        let position = setup.place(&x, i);
         if position != start[i] && position.is_valid() {
             moved.push((*id, position));
         }

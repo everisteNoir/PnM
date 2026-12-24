@@ -1962,7 +1962,17 @@ impl Construction {
                     work.objects.iter().map(|o| (o.id, o)).collect();
                 match &object.kind {
                     ObjectKind::Locus { .. } => {
-                        let at = positions.get(&subject).copied().unwrap_or(nan);
+                        let mut at = positions.get(&subject).copied().unwrap_or(nan);
+                        // On a glued surface the curve goes on over a side, in the copy nearest to where it was,
+                        // unless the point is suddenly somewhere else.
+                        if let (Some(glue), Some(last)) = (self.glue(), points.last().copied()) {
+                            if at.is_finite() && last.is_finite() {
+                                at = glue.nearest(at, last).0;
+                                if at.distance(last) > glue.height / 4.0 {
+                                    points.push(nan);
+                                }
+                            }
+                        }
                         // In the elliptic disk a point that goes over the rim comes in on the other side:
                         // the curve is cut there, not drawn across the disk.
                         if self.is_elliptic()

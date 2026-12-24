@@ -1341,6 +1341,57 @@ const TESTS = [
     await space(page, 'Klein bottle');
     await page.until(`document.querySelector('button.mode-toggle') === null`, 'the flat view of the Klein bottle');
   }],
+  ['draws an arc and tangents over the side of a torus, and keeps a distance the short way round', async (page) => {
+    await start(page);
+    await space(page, 'Torus');
+    await bent(page);
+    const click = async (x, y) => page.click(...await onScreen(page, x, y));
+    // From above the centre round to its right, which is beyond the side: the end comes in on the left.
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Arc (centre');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    for (const at of [[5.2, 1], [5.2, 2], [-5.8, 1]]) await click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,arc', 'an arc');
+    await page.key('Escape');
+    await page.key('v');
+    await still(page);
+    // How bright the picture is within two pixels of a place of the plane.
+    const light = async (x, y) => {
+      const [left, top] = await onScreen(page, x, y);
+      return page.evaluate(`(() => {
+        const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), box = c.getBoundingClientRect(), s = c.width / box.width;
+        const { data } = c.getContext('2d').getImageData(Math.round((${left} - box.x - 2) * s), Math.round((${top} - box.y - 2) * s), Math.round(5 * s), Math.round(5 * s));
+        let most = 0;
+        for (let i = 0; i < data.length; i += 4) most = Math.max(most, Math.max(data[i], data[i + 1], data[i + 2]) * data[i + 3] / 255);
+        return most;
+      })()`);
+    };
+    const turn = Math.PI / 9;
+    const [on, off] = [await light(5.2 + Math.cos(turn) - 12, 1 - Math.sin(turn)), await light(5.2 + Math.cos(turn) - 12, 1 + Math.sin(turn))];
+    expect(on > 120 && off < 60, `beyond the side the arc is ${on} bright and the place across from it ${off}`);
+    // A circle on the left, and its two tangents from a point that sees it over the side.
+    await page.key('q');
+    await click(-5, -2.2);
+    await page.untilDraft((list) => kinds(list).endsWith(',circle_radius'), 'a circle');
+    await page.key('j');
+    await click(3, -2);
+    await click(-3, -2.2);
+    await page.untilDraft((list) => kinds(list).endsWith('point,tangent,tangent'), 'two tangents');
+    // The centre and the end of the arc are 1 apart over the side and are pushed to 3.
+    const apart = (list) => { const [a, , b] = list.map((o) => o.kind.data.position), x = a.x - b.x; return Math.hypot(x - 12 * Math.round(x / 12), a.y - b.y - 8 * Math.round((a.y - b.y) / 8)); };
+    await page.key('4');
+    await click(5.2, 1);
+    await click(-5.8, 1);
+    await page.untilDraft((list) => Math.abs(apart(list) - 3) < 1e-6, 'the points to be 3 apart over the side');
+    await page.key('Escape');
+    await page.key('v');
+    await still(page);
+    const { x, y } = (await page.objects())[0].kind.data.position;
+    await page.drag(await onScreen(page, x, y), await onScreen(page, x, y + 1.5));
+    await page.untilDraft((list) => Math.abs(list[0].kind.data.position.y - y) > .5 && Math.abs(apart(list) - 3) < 1e-6, 'the distance to be kept in a drag');
+  }],
   ['keeps the length of a segment while p goes from taxicab to Euclid', async (page) => {
     await start(page);
     await page.key('s');
@@ -1939,7 +1990,19 @@ const TESTS = [
     await sleep(900);
     expect((await page.objects()).length === 0, 'the old points are still there');
     expect(await page.evaluate(`document.querySelector('.zoom-pill > span').textContent === '100%'`), 'the old view stayed');
-    expect(await page.evaluate(`[...document.querySelectorAll('button[aria-label="Undo"], button[aria-label="Redo"]')].every((b) => b.disabled)`), 'the old history stayed');
+    const spent = `[...document.querySelectorAll('button[aria-label="Undo"], button[aria-label="Redo"]')].every((b) => b.disabled)`;
+    expect(await page.evaluate(spent), 'the old history stayed');
+    // A geometry the plane does not turn into starts a new canvas too: what was undone before belongs to the old one.
+    await page.key('p');
+    await page.click(500, 300);
+    await page.untilDraft((list) => list.length === 1, 'a point');
+    await page.key('z', 'ctrl');
+    await page.until(`!document.querySelector('button[aria-label="Redo"]').disabled`, 'the point to be undone');
+    await page.key('v');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Projective');
+    await page.until(isFamily('projective'), 'the projective plane');
+    await page.until(spent, 'the old history to be gone', 3000);
   }],
   ['opens a large draft without drawing it behind the landing page or listing every row at once', async (page) => {
     await page.load('/empty');

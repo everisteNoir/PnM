@@ -371,8 +371,9 @@ const INVERSIVE_TOOLS = [
 const GLUED_TOOLS = [
   'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center', 'foot', 'median', 'vector',
   'perpendicular_bisector', 'angle_bisector', 'angle', 'angle_lines', 'reflect', 'reflect_point', 'rotate', 'translate', 'dilate',
-  'circle', 'circle_radius', 'compass', 'circle_three', 'polygon',
+  'circle', 'circle_radius', 'compass', 'circle_three', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at', 'locus', 'polygon',
   'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+  'constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal',
 ];
 /** Incidence only: points, lines (the join), intersections (the meet), conics through five points with pole and polar, and what the cross-ratio gives. No metric, circle or order. */
 const PROJECTIVE_TOOLS = [
