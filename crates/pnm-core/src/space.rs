@@ -151,7 +151,7 @@ pub fn project(p: Vec3, camera: Camera) -> (Option<(f64, f64)>, f64) {
         None => Some((x1, z2)),
         Some(d) => {
             let toward = d + y2;
-            (toward > 1e-9).then(|| (x1 * d / toward, z2 * d / toward))
+            (toward > 1e-9).then_some((x1 * d / toward, z2 * d / toward))
         }
     };
     (screen, y2)

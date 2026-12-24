@@ -504,7 +504,7 @@ impl Construction {
             }
             return self
                 .bent(0.0, false)
-                .map_or_else(|_| out, |flat| flat.switch_blockers(target));
+                .map_or(out, |flat| flat.switch_blockers(target));
         }
         let mut out = Blockers::default();
         if target == self.geometry.family {

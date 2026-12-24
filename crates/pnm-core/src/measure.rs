@@ -727,7 +727,7 @@ impl Construction {
                     let vertical =
                         s.direction.x.abs() <= crate::RELATIVE_TOLERANCE * s.direction.length();
                     (
-                        (!vertical).then(|| s.direction.y / s.direction.x),
+                        (!vertical).then_some(s.direction.y / s.direction.x),
                         Some(s.origin + s.direction * 0.5),
                     )
                 }),
