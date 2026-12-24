@@ -1009,6 +1009,20 @@ impl Expr {
             }
     }
 
+    /// Whether a part without `x` and `y` has no finite value, so that the formula says nothing anywhere.
+    pub(crate) fn is_lost(&self, env: &Env) -> bool {
+        if !self.mentions(&|e| matches!(e, Self::X | Self::Y)) {
+            return !self.eval_in(0.0, env).is_finite();
+        }
+        match self {
+            Self::Neg(e) | Self::Not(e) | Self::User(_, e) => e.is_lost(env),
+            Self::Binary(_, l, r) => l.is_lost(env) || r.is_lost(env),
+            Self::Call(_, args) => args.iter().any(|a| a.is_lost(env)),
+            // Which of its cases are asked for depends on the place.
+            _ => false,
+        }
+    }
+
     /// The value of a built-in function.
     pub(crate) fn call(name: &str, values: &[f64]) -> f64 {
         lookup_func(name).map_or(f64::NAN, |f| (f.apply)(values))

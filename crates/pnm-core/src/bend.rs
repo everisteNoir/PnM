@@ -1108,8 +1108,8 @@ impl Construction {
             };
             match self.objects[at].kind.clone() {
                 ObjectKind::PointOn { curve, .. } => {
-                    if let Ok(parameter) = self.project_on(curve, target) {
-                        self.objects[at].kind = ObjectKind::PointOn { curve, parameter };
+                    if let Ok(held) = self.held_on(curve, target) {
+                        self.objects[at].kind = held;
                     }
                 }
                 ObjectKind::Intersection {

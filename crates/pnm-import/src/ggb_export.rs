@@ -211,6 +211,18 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 skipped.push(format!("{tag}: inequalities are not written"));
                 continue;
             }
+            ObjectKind::Implicit { refs, .. } if !refs.is_empty() => {
+                if construction.equation_with_values(id).is_none() {
+                    skipped.push(format!(
+                        "{tag}: something its equation names is not defined now, so it has no numbers to write"
+                    ));
+                    continue;
+                }
+                skipped.push(format!(
+                    "{tag}: written with the values its equation has now; it does not follow the points it names"
+                ));
+                None
+            }
             ObjectKind::Function { .. } | ObjectKind::Implicit { .. } => None,
             // A reflection in a circle is the inversion.
             ObjectKind::Inversion { point, circle } => {
@@ -419,7 +431,12 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             );
             continue;
         }
-        if let ObjectKind::Implicit { expression } = &object.kind {
+        if let ObjectKind::Implicit { expression, refs } = &object.kind {
+            let values = (!refs.is_empty()).then(|| construction.equation_with_values(id));
+            let expression = values
+                .as_ref()
+                .and_then(Option::as_ref)
+                .unwrap_or(expression);
             let _ = write!(
                 body,
                 "<expression label=\"{n}\" exp=\"{e}\"/>
@@ -744,5 +761,33 @@ mod tests {
         assert_eq!(exported.skipped.len(), 2, "{:?}", exported.skipped);
         assert!(exported.skipped[0].contains("values it shows now"));
         assert!(exported.skipped[1].contains("inequalities"));
+    }
+
+    #[test]
+    fn an_equation_is_written_with_the_numbers_its_points_give_it() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(3.0, 4.0)).unwrap();
+        c.set_label(a, Some("A".into())).unwrap();
+        c.set_label(b, Some("B".into())).unwrap();
+        let curve = c.add_formula("x^2 + y^2 = AB^2").unwrap();
+        let on = c.add_point_on(curve, Vec2::new(0.0, 9.0)).unwrap();
+        let exported = export_geogebra(&c);
+        assert_eq!(exported.skipped.len(), 1, "{:?}", exported.skipped);
+        assert!(exported.skipped[0].contains("does not follow"));
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
+        assert_eq!(back.construction.objects().len(), 4);
+        let last = back.construction.objects().last().unwrap().id;
+        let at = |c: &Construction, id| c.point_position(id).unwrap();
+        assert!((at(&back.construction, last) - at(&c, on)).length() < 1e-9);
+
+        // Without a value there is nothing to write, for it and for the point on it.
+        let gone = c.add_formula("x = 1/(x(A) - x(A))").unwrap();
+        c.add_point_on(curve, Vec2::new(1.0, 9.0)).unwrap();
+        let exported = export_geogebra(&c);
+        assert_eq!(exported.skipped.len(), 2, "{:?}", exported.skipped);
+        assert!(exported.skipped[1].contains(&format!("object {}", gone.0)));
+        assert!(exported.skipped[1].contains("not defined now"));
     }
 }

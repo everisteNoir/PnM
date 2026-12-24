@@ -628,7 +628,9 @@ impl Solution {
                     .get(usize::from(*index))
                     .copied()
             }
-            ObjectKind::PointOn { curve, parameter } => {
+            ObjectKind::PointOn {
+                curve, parameter, ..
+            } => {
                 if let Some(l) = self.lines.get(curve) {
                     return Some(l.at(field, (parameter * l.unit).clamp(l.min, l.max)).at);
                 }

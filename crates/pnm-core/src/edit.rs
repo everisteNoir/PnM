@@ -25,8 +25,12 @@ impl ObjectKind {
             | Self::Infinity
             | Self::Parametric { .. }
             | Self::Function { .. }
-            | Self::Implicit { .. }
             | Self::ConicMatrix { .. } => {}
+            Self::Implicit { refs, .. } => {
+                for (_, id) in refs {
+                    *id = new(*id);
+                }
+            }
             Self::Line { start: a, end: b }
             | Self::Segment { start: a, end: b }
             | Self::Circle {
@@ -336,8 +340,10 @@ impl Construction {
                 copy.kind = moved;
             }
             renamed.insert(original.id, copy.id);
-            self.objects.push(copy.clone());
-            objects.push(copy);
+            self.objects.push(copy);
+            // An equation of copies names them as they are called now.
+            self.rename_in_equation(renamed[&original.id]);
+            objects.extend(self.objects.last().cloned());
         }
         let copied: Vec<Constraint> = self
             .constraints

@@ -44,6 +44,7 @@ const FIGURES = {
   'ground.json': () => file([...TRIANGLE.map((o) => ({ ...o, label: { 1: 'A', 2: 'B', 3: 'C' }[o.id] })), { id: 5, kind: { type: 'measure', data: { quantity: 'distance', targets: [1, 2] } } },
     { id: 6, kind: { type: 'angle', data: { a: 2, vertex: 1, b: 3 } } }, { id: 7, style: { color: '#fff2a8' }, kind: { type: 'text', data: { content: 'pale', position: { x: 1, y: 1 } } } }], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
   'named.json': () => file([...TRIANGLE.slice(0, 2).map((o, i) => ({ ...o, label: 'AB'[i] })), { id: 3, label: 'M', kind: { type: 'midpoint', data: { a: 1, b: 2 } } }, { ...spot(4, 0, 1), label: 'C' }]),
+  'conic.json': () => file([...FOCUS, { id: 9, kind: { type: 'implicit', data: { expression: CONIC, refs: [['F', 1], ['M', 5], ['H', 7]] } } }, { id: 10, label: 'N', kind: { type: 'point_on', data: { curve: 9, parameter: 0, near: { x: 0, y: -1.4 } } } }]),
   'veiled.json': () => file([spot(1, -2, -1), spot(2, 2, -1), spot(3, -2, -.97), spot(4, 2, -.97), { id: 5, hidden: true, kind: { type: 'segment', data: { start: 1, end: 2 } } }, { id: 6, kind: { type: 'segment', data: { start: 3, end: 4 } } }, spot(7, 0, 1)]),
   'octant.json': () => globe([0, 0], [1, 0], [0, 1]),
   'slid.json': () => globe([0, 0], [1, 0], [0, 1], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
@@ -57,6 +58,12 @@ const globe = (a, b, c, more) => file([...[a, b, c].map(([x, y], i) => ({ ...spo
   { id: 8, kind: { type: 'text', data: { content: 'A + B + C = {∠BAC + ∠ABC + ∠ACB}', live: true, position: { x: -1.6, y: 1.2 } } } }], { geometry: { family: 'spherical', model: 'sphere' }, ...more });
 /** All that hangs on one slider: a graph with a point and a tangent, a multiple of a vector, a region and a text. */
 const arrow = (id, start, end) => ({ id, style: { arrow: true }, kind: { type: 'segment', data: { start, end } } });
+/** The focus F, the directrix x = -2 and a point M with its foot H, for the conic with the eccentricity MF : MH. */
+const FOCUS = [{ ...spot(1, 0, 0), label: 'F' }, { ...spot(2, -2, -1.5), hidden: true }, { ...spot(3, -2, 1.5), hidden: true }, { id: 4, kind: { type: 'line', data: { start: 2, end: 3 } } }, { ...spot(5, 1, 1.5), label: 'M' },
+  { id: 6, hidden: true, kind: { type: 'perpendicular', data: { through: 5, reference: 4 } } }, { id: 7, label: 'H', kind: { type: 'intersection', data: { first: 4, second: 6, index: 0 } } },
+  // With this corner the middle of the points is the origin.
+  { ...spot(8, 2, -1.5), hidden: true }];
+const CONIC = 'x^2 + y^2 = (MF/MH)^2*(x + 2)^2';
 const inequality = (id, expression) => ({ id, kind: { type: 'implicit', data: { expression } } });
 const LESSON = [
   { id: 1, kind: { type: 'function', data: { expression: 'k*x^2/2' } } }, { id: 2, label: 'P', kind: { type: 'point_on', data: { curve: 1, parameter: 1 } } },
@@ -312,6 +319,11 @@ const lesson = async (page, list, parameters = []) => {
 };
 /** Where the point `id` is, `null` when it is not defined. */
 const at = (page, id) => page.evaluate(`(() => { const p = eng.point_positions(); for (let i = 0; i < p.length; i += 3) if (p[i] === ${id}) return [p[i + 1], p[i + 2]]; return null; })()`);
+/** Whether the point `id` is on the conic of `CONIC`. */
+const follows = async (page, id) => {
+  const [m, h, p] = await Promise.all([5, 7, id].map((of) => at(page, of)));
+  return !!p && Math.abs(Math.hypot(...p) - Math.hypot(...m) / Math.abs(m[0] - h[0]) * Math.abs(p[0] + 2)) < 1e-9;
+};
 /** The slope of the line `id`, as JavaScript in the page; NaN when it is not defined. */
 const SLOPE = (id) => `(() => { const s = eng.straight_geometries(); for (let i = 0; i < s.length; i += 7) if (s[i] === ${id}) return s[i + 4] / s[i + 3]; return NaN; })()`;
 /** How many pixels round each place of the page are lit by strokes, and how many are the red of a cross. */
@@ -2379,6 +2391,26 @@ const TESTS = [
     await page.until(`eng.snapshot().objects[6].kind.data.position.y < -.5`, 'the point to move');
     expect(await place(page, 7) === '0.500,-0.970', `the point is at ${await place(page, 7)}`);
   })],
+  ['drags an embedded point in an equation, and a point on its curve', (page) => watched(page, async () => {
+    await page.load(link(page, 'conic.json', '&embed=1'));
+    await opened(page);
+    expect(await follows(page, 10), 'the point is not on the curve at first');
+    // M goes over to a hyperbola, with the curve and the point on it at its heels.
+    const before = await at(page, 10);
+    await page.drag(await framed(page, 1, 1.5), await framed(page, -1, 1));
+    await page.until(`eng.snapshot().objects[4].kind.data.position.x < -.9`, 'M to move');
+    expect(await follows(page, 10), 'the point left the curve');
+    expect((await at(page, 10)).join() !== before.join(), 'the point stood still');
+    await opened(page);
+    const m = await at(page, 5), mirrored = await framed(page, m[0], -m[1]);
+    expect((await textured(page, [mirrored]))[0].strokes > 20, 'the curve does not pass below M');
+    // The point goes where the curve comes closest to the pointer.
+    const n = await at(page, 10);
+    await page.drag(await framed(page, ...n), await framed(page, m[0] - .2, -m[1]));
+    await page.until(`(() => { const p = eng.point_positions(); for (let i = 0; i < p.length; i += 3) if (p[i] === 10) return Math.hypot(p[i + 1] - ${m[0]}, p[i + 2] + ${m[1]}) < .25; })()`, 'the point to follow the pointer');
+    expect(await follows(page, 10), 'the dragged point left the curve');
+    expect((await at(page, 5)).join() === m.join(), 'M moved with it');
+  })],
   ['resets an embedded figure, and takes no keys there', (page) => watched(page, async () => {
     await withDraft(page);
     await page.load(link(page, 'triangle.pnm.json', '&embed=1'));
@@ -2822,6 +2854,66 @@ const TESTS = [
     await page.evaluate(WRITTEN);
     await make('Dot product', u, v);
     await page.until(`[...written].some((t) => t.endsWith('= 4'))`, 'the dot product');
+  })],
+  ['writes an equation with the points of the figure, whose curve and point follow them', (page) => watched(page, async () => {
+    await lesson(page, FOCUS);
+    await pick(page, 'Function graph');
+    await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+    const write = async (text) => {
+      await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Function formula"]'); box.focus(); box.select(); })()`);
+      await page.type(text);
+    };
+    await write('x^2 + y^2 = MQ^2');
+    await page.until(`document.querySelector('.formula-error')?.textContent.includes('MQ')`, 'the word that means nothing');
+    // The last word is a value of the figure, so Enter plots it and completes nothing.
+    await write('x = MF');
+    await page.until(`document.querySelector('.suggest')?.textContent.includes('its value in the figure') && !document.querySelector('.formula-error')`, 'the distance among the suggestions');
+    await page.key('Enter');
+    await page.until(`eng.snapshot().objects.length === 9`, 'the line x = MF');
+    await page.key('Escape');
+    await page.evaluate('document.activeElement?.blur()');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.snapshot().objects.length === 8`, 'the line to go');
+    await pick(page, 'Function graph');
+    await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+    await write(CONIC);
+    await page.until(`!document.querySelector('.formula-error')`, 'the equation to be understood');
+    await page.key('Enter');
+    await page.until(`eng.snapshot().objects.at(-1).kind.type === 'implicit'`, 'the curve');
+    await page.key('Escape');
+    await page.evaluate('document.activeElement?.blur()');
+    await still(page);
+    const strokes = async (x, y) => (await textured(page, [await onScreen(page, x, y)]))[0].strokes;
+    expect(await strokes(1, -1.5) > 20, 'the curve does not pass below M');
+    await page.key('p');
+    await page.click(...await onScreen(page, 1, -1.5));
+    await page.until(`eng.snapshot().objects.at(-1).kind.type === 'point_on'`, 'the point on the curve');
+    expect(await follows(page, 10), 'the point is not on the curve');
+    await page.key('v');
+    await page.drag(await onScreen(page, 1, 1.5), await onScreen(page, -1, 1));
+    await page.until(`eng.snapshot().objects[4].kind.data.position.x < 0`, 'M to move');
+    expect(await follows(page, 10), 'the point left the curve');
+    await still(page);
+    expect(await strokes(-1, -1) > 20 && await strokes(1, -1.5) < 5, 'the curve did not follow M');
+    // On the directrix MH is 0. The curve and its point fade out over some frames, and both come back where they were.
+    const kept = await at(page, 10);
+    await page.evaluate(`(() => { window.fading = []; const seen = () => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); if (eng.undefined_equations().length) fading.push(c.toDataURL().length); if (fading.length < 40) requestAnimationFrame(seen); }; seen(); })()`);
+    await page.drag(await onScreen(page, -1, 1), await onScreen(page, -2, 1));
+    await page.until(`eng.undefined_equations().length === 1`, 'MH to be 0');
+    expect(await at(page, 10) === null, 'the point is still there');
+    await page.until(`fading.length === 40`, 'the fade');
+    expect(await page.evaluate(`new Set(fading).size`) > 4, 'the curve went at once');
+    await still(page);
+    expect(await strokes(-1, -1) < 5, 'the curve is still there');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.undefined_equations().length === 0`, 'the curve to come back');
+    expect((await at(page, 10)).join() === kept.join(), `the point came back at ${await at(page, 10)}`);
+    // Without M there is no such equation.
+    await page.click(...await onScreen(page, -1, 1));
+    await page.key('Delete');
+    await page.until(`eng.snapshot().objects.every((o) => !['implicit', 'point_on'].includes(o.kind.type))`, 'the equation to go with M');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.snapshot().objects.length === 10`, 'the figure to come back');
   })],
   ['shades what inequalities have in common, and puts points on its corners', (page) => watched(page, async () => {
     await lesson(page, []);

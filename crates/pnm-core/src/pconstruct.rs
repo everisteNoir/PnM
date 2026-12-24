@@ -312,7 +312,9 @@ impl Solution {
                     second,
                     index,
                 } => solved.meet(*first, *second, *index),
-                ObjectKind::PointOn { curve, parameter } => {
+                ObjectKind::PointOn {
+                    curve, parameter, ..
+                } => {
                     if let Some(conic) = solved.conics.get(curve).copied().and_then(chart_conic) {
                         HPoint::from_affine(conic.point(*parameter)).ok()
                     } else {

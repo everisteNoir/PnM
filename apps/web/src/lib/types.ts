@@ -106,7 +106,7 @@ export interface HypercycleObject { id: number; label?: string; hidden?: boolean
 export interface LimitingParallelObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'limiting_parallel'; data: { through: number; reference: number; index: number } }; }
 export interface TangentObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent'; data: { point: number; circle: number; index: number } }; }
 
-export interface PointOnObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'point_on'; data: { curve: number; parameter: number } }; }
+export interface PointOnObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'point_on'; data: { curve: number; parameter: number; /** On the curve of an equation: the place it was put, and stays closest to. */ near?: Vec2 } }; }
 export interface ArcObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'arc'; data: { center: number; start: number; end: number } }; }
 export interface SectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'sector'; data: { center: number; start: number; end: number } }; }
 export interface SemicircleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'semicircle'; data: { a: number; b: number } }; }
@@ -116,7 +116,7 @@ export interface LineAngleObject { id: number; label?: string; hidden?: boolean;
 export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
-export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string } }; }
+export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string; /** The objects its names mean. */ refs?: [string, number][] } }; }
 export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; position: Vec2; anchor?: number } }; }
 export interface ParametricObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'parametric'; data: { x: string; y: string; parameter: string; from: number; to: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
@@ -320,6 +320,8 @@ export interface PnmEngine {
   /** What some inequalities have in common, as closed outlines in the same form. */
   region(ids: Uint32Array, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;
   /** The texture of it, with strokes `gap` apart: the middles of the crosses on what is left out, a NaN pair, then the strokes. */
+  /** The equations and inequalities that name something which is not defined now. */
+  undefined_equations(): Uint32Array;
   region_texture(ids: Uint32Array, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number, gap: number): Float64Array;
   /** Points on the corners of the common region of the shown inequalities, in which the place must lie. */
   add_region_corners(x: number, y: number): Uint32Array;

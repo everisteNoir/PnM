@@ -1531,6 +1531,12 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// The equations and inequalities that name something which is not defined now: they have no curve.
+    pub fn undefined_equations(&self) -> Vec<u32> {
+        let ids = self.construction.undefined_equations();
+        ids.into_iter().map(|id| id.0).collect()
+    }
+
     /// What the inequalities `ids` have in common inside the box, as closed outlines in the form of `implicit_runs`.
     #[allow(clippy::too_many_arguments)]
     pub fn region(
@@ -1626,7 +1632,7 @@ impl PnmEngine {
 
     /// `{"ok":true}` or `{"ok":false,"message":..,"position":..,"suggestion":..}` for a formula.
     pub fn check_expression(&self, source: &str) -> Result<String, JsValue> {
-        match self.construction.check_expression(source) {
+        match self.construction.check_formula(source) {
             Ok(()) => Ok("{\"ok\":true}".into()),
             Err(error) => {
                 let mut value = serde_json::to_value(&error).map_err(js_error)?;

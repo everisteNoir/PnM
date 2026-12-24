@@ -34,6 +34,7 @@ mod live;
 pub mod measure;
 pub mod metadata;
 mod minkowski;
+mod named;
 pub mod norm;
 mod pconstruct;
 pub mod pdf_font;
@@ -66,7 +67,7 @@ pub use nconstruct::Ruling;
 pub use style::{Dash, Style, MAX_NAME_OFFSET};
 
 use serde::{Deserialize, Serialize};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::fmt;
@@ -341,9 +342,12 @@ pub enum ObjectKind {
     },
     /// A point constrained to a line, segment, ray or circle. `parameter` is the distance factor
     /// along a straight object (`origin + t * direction`) or the angle in radians on a circle.
+    /// The curve of an equation has no such number: the point is where it comes nearest to `near`.
     PointOn {
         curve: ObjectId,
         parameter: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        near: Option<Vec2>,
     },
     /// Circular arc around `center`, anticlockwise from the direction of `start` to that of `end`.
     Arc {
@@ -367,9 +371,12 @@ pub enum ObjectKind {
     Function {
         expression: String,
     },
-    /// Curve given by an equation in `x` and `y`, such as `x^2 + y^2 = 1`; stored as written.
+    /// Curve given by an equation in `x` and `y`, such as `x^2 + y^2 = 1`; stored as written. `refs` are
+    /// the names of objects in it, as in `x^2 + y^2 = MF^2`, each with the object it means.
     Implicit {
         expression: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refs: Vec<(String, ObjectId)>,
     },
     /// Ellipse with foci `f1`, `f2` passing through `through`.
     Ellipse {
@@ -668,7 +675,8 @@ impl ObjectKind {
                 vec![*center, *start, *end]
             }
             Self::Semicircle { a, b } => vec![*a, *b],
-            Self::Function { .. } | Self::Implicit { .. } | Self::Parametric { .. } => Vec::new(),
+            Self::Function { .. } | Self::Parametric { .. } => Vec::new(),
+            Self::Implicit { refs, .. } => refs.iter().map(|(_, id)| *id).collect(),
             Self::Text { anchor, .. } => anchor.iter().copied().collect(),
             Self::Ellipse { f1, f2, through } | Self::Hyperbola { f1, f2, through } => {
                 vec![*f1, *f2, *through]
@@ -1579,8 +1587,25 @@ impl Construction {
         } else {
             near
         };
-        let parameter = self.project_on(curve, near)?;
-        self.push_derived_point(ObjectKind::PointOn { curve, parameter })
+        let held = self.held_on(curve, near)?;
+        self.push_derived_point(held)
+    }
+
+    /// The point of `curve` nearest to `near`, as a point that is held there.
+    fn held_on(&self, curve: ObjectId, near: Vec2) -> Result<ObjectKind, GeometryError> {
+        if self.is_bent_equation(curve) {
+            let place = self.nearest_on_equation(curve, near, &self.positions());
+            return Ok(ObjectKind::PointOn {
+                curve,
+                parameter: 0.0,
+                near: Some(place.ok_or(GeometryError::DegenerateDefinition)?),
+            });
+        }
+        Ok(ObjectKind::PointOn {
+            curve,
+            parameter: self.project_on(curve, near)?,
+            near: None,
+        })
     }
 
     pub fn add_arc(
@@ -1730,12 +1755,7 @@ impl Construction {
         mover: ObjectId,
     ) -> Result<ObjectId, GeometryError> {
         self.defined_point(tracer)?;
-        if !matches!(
-            self.get(mover).map(|o| &o.kind),
-            Some(ObjectKind::PointOn { .. })
-        ) {
-            return Err(GeometryError::ExpectedPoint(mover));
-        }
+        self.check_mover(mover)?;
         if tracer == mover {
             return Err(GeometryError::InvalidProject(
                 "a locus needs a traced point other than the moving point".into(),
@@ -1757,13 +1777,19 @@ impl Construction {
         if !(kind.is_straight() || kind.is_circle()) {
             return Err(GeometryError::ExpectedCurve(path));
         }
-        if !matches!(
-            self.get(mover).map(|o| &o.kind),
-            Some(ObjectKind::PointOn { .. })
-        ) {
-            return Err(GeometryError::ExpectedPoint(mover));
-        }
+        self.check_mover(mover)?;
         self.push_object(ObjectKind::Envelope { path, mover })
+    }
+
+    /// Whether `mover` is a point that can go round its curve by itself.
+    fn check_mover(&self, mover: ObjectId) -> Result<(), GeometryError> {
+        match self.get(mover).map(|o| &o.kind) {
+            Some(ObjectKind::PointOn { near: Some(_), .. }) => Err(GeometryError::Refused(
+                "a point on the curve of an equation cannot go round it by itself: use a point on a line, a circle, a conic or a graph".into(),
+            )),
+            Some(ObjectKind::PointOn { .. }) => Ok(()),
+            _ => Err(GeometryError::ExpectedPoint(mover)),
+        }
     }
 
     /// Hyperbola with foci `f1`, `f2` through `through`.
@@ -1883,6 +1909,11 @@ impl Construction {
 
     /// Tangent line at a point that lies on a conic, a circle or the graph of a function.
     pub fn add_tangent_at(&mut self, point: ObjectId) -> Result<ObjectId, GeometryError> {
+        if let Some(ObjectKind::PointOn { near: Some(_), .. }) = self.get(point).map(|o| &o.kind) {
+            return Err(GeometryError::Refused(
+                "the curve of an equation has no tangents yet: draw it as a conic or as the graph of a function".into(),
+            ));
+        }
         let id = self.push_object(ObjectKind::TangentAt { point })?;
         if (self.is_curved() && self.curved_object_defined(id))
             || self.straight_geometries().contains_key(&id)
@@ -1924,7 +1955,12 @@ impl Construction {
             let Some(mover_index) = self.objects.iter().position(|o| o.id == mover) else {
                 continue;
             };
-            let ObjectKind::PointOn { curve, parameter } = self.objects[mover_index].kind else {
+            let ObjectKind::PointOn {
+                curve,
+                parameter,
+                near: None,
+            } = self.objects[mover_index].kind
+            else {
                 continue;
             };
             let base_positions = self.positions();
@@ -1975,6 +2011,7 @@ impl Construction {
                 work.objects[mover_index].kind = ObjectKind::PointOn {
                     curve,
                     parameter: t,
+                    near: None,
                 };
                 let positions = work.positions();
                 let index = Figure::of(&work);
@@ -2102,39 +2139,69 @@ impl Construction {
 
     /// Adds what the user typed: a function `y = f(x)`, an equation of a curve such as
     /// `x^2 + y^2 = 1`, or a system of inequalities such as `x >= 0, x + 2y < 4`, which
-    /// becomes one object for each. Returns the last.
+    /// becomes one object for each. An equation and an inequality may name objects: `MF` is the
+    /// distance of two points. What the formula language reads by itself names none. Returns the last.
     pub fn add_formula(&mut self, text: &str) -> Result<ObjectId, GeometryError> {
+        let error = match self.check_expression(text) {
+            Ok(()) => return self.add_plain_formula(text),
+            Err(error) => error,
+        };
+        let mut last = Err(error.into());
+        for (expression, refs, relation) in
+            self.named_equations(text).transpose()?.unwrap_or_default()
+        {
+            last = Ok(self.add_equation(expression, refs, relation)?);
+        }
+        last
+    }
+
+    fn add_equation(
+        &mut self,
+        expression: String,
+        refs: named::Names,
+        relation: expr::Relation,
+    ) -> Result<ObjectId, GeometryError> {
+        let id = self.push_object(ObjectKind::Implicit { expression, refs })?;
+        if relation == expr::Relation::Below {
+            // The border does not belong to the region.
+            self.set_style(
+                id,
+                Some(Style {
+                    dash: Dash::Dashed,
+                    ..Style::default()
+                }),
+            )?;
+        }
+        Ok(id)
+    }
+
+    fn add_plain_formula(&mut self, text: &str) -> Result<ObjectId, GeometryError> {
         if let Some(parts) = expr::inequalities(text) {
-            self.check_expression(text)?;
             let mut last = Err(GeometryError::InvalidCoordinate);
             for (_, part) in parts {
-                let strict = expr::Expr::parse_relation(&part, &self.expr_context(None).0)?.1
-                    == expr::Relation::Below;
-                let id = self.push_object(ObjectKind::Implicit {
-                    expression: part.trim().to_string(),
-                })?;
-                if strict {
-                    // The border does not belong to the region.
-                    self.set_style(
-                        id,
-                        Some(Style {
-                            dash: Dash::Dashed,
-                            ..Style::default()
-                        }),
-                    )?;
-                }
-                last = Ok(id);
+                let (_, relation) = expr::Expr::parse_relation(&part, &self.expr_context(None).0)?;
+                let part = part.trim().to_string();
+                last = Ok(self.add_equation(part, Vec::new(), relation)?);
             }
             last
         } else if expr::is_curve_equation(text) {
-            let (scope, _) = self.expr_context(None);
-            expr::Expr::parse_equation(text, &scope)?;
-            self.push_object(ObjectKind::Implicit {
-                expression: text.trim().to_string(),
-            })
+            self.add_equation(text.trim().to_string(), Vec::new(), expr::Relation::Equal)
         } else {
             self.add_function(text)
         }
+    }
+
+    /// Checks what [`Construction::add_formula`] would make of a text, for the word that is wrong in it.
+    pub fn check_formula(&self, text: &str) -> Result<(), expr::ExprError> {
+        self.check_expression(text)
+            .or_else(|error| match self.named_equations(text) {
+                None => Err(error),
+                Some(read) => read.map(|_| ()).map_err(|e| expr::ExprError {
+                    message: e.to_string(),
+                    position: 0,
+                    suggestion: None,
+                }),
+            })
     }
 
     /// Every `(object, parent)` pair: each object with the objects it is defined from, in
@@ -2203,7 +2270,23 @@ impl Construction {
 
     /// Completions for the word being typed in a formula, using this document's parameters and functions.
     pub fn suggest(&self, prefix: &str, limit: usize) -> Vec<expr::Suggestion> {
-        expr::suggest(prefix, &self.expr_context(None).0, limit)
+        let mut found = expr::suggest(prefix, &self.expr_context(None).0, limit);
+        // A word that already is a value of the figure, such as the distance `AB`, comes before what it could become.
+        if let Some(Ok(_)) = self.named_equations(&format!("x = {prefix}")) {
+            let word = prefix.to_string();
+            found.insert(
+                0,
+                expr::Suggestion {
+                    name: word.clone(),
+                    kind: "measurement",
+                    signature: word.clone(),
+                    doc: "its value in the figure".into(),
+                    insert: word,
+                },
+            );
+            found.truncate(limit);
+        }
+        found
     }
 
     /// Checks a formula against this document's names.
@@ -2225,7 +2308,11 @@ impl Construction {
                 if self.parameters.len() >= MAX_PARAMETERS {
                     return Err(GeometryError::InvalidProject("too many parameters".into()));
                 }
-                self.parameters.push(parameter);
+                let name = parameter.name.clone();
+                self.keeping_equations(&name, |c| {
+                    c.parameters.push(parameter);
+                    Ok(())
+                })?;
             }
         }
         Ok(())
@@ -2255,7 +2342,7 @@ impl Construction {
         };
         let needs = |kind: &ObjectKind| match kind {
             ObjectKind::Function { expression } => has(expr::Expr::parse_in(expression, &scope)),
-            ObjectKind::Implicit { expression } => {
+            ObjectKind::Implicit { expression, .. } => {
                 has(expr::Expr::parse_relation(expression, &scope).map(|(formula, _)| formula))
             }
             ObjectKind::Dilate { by: Some(by), .. } => has(expr::Expr::parse_in(by, &scope)),
@@ -2270,7 +2357,10 @@ impl Construction {
             }
             _ => false,
         };
-        let object = self.objects.iter().find(|o| needs(&o.kind));
+        let object = self
+            .objects
+            .iter()
+            .find(|o| needs(&o.kind) || self.named_equation_uses(o.id, name));
         object.map(|o| named(&o.label, o.id.0)).or_else(|| {
             let solid = self.solids.iter().find(|s| match &s.kind {
                 solid::SolidKind::ExprPoint { expr, refs } => {
@@ -2955,11 +3045,8 @@ impl Construction {
                     live,
                 }
             }
-            ObjectKind::PointOn { curve, .. } => {
-                // A point on an object slides along it: the target is projected onto the curve.
-                let parameter = self.project_on(curve, position)?;
-                ObjectKind::PointOn { curve, parameter }
-            }
+            // A point on an object slides along it: the target is projected onto the curve.
+            ObjectKind::PointOn { curve, .. } => self.held_on(curve, position)?,
             // A point at a given distance turns about the point it is measured from: only the length is kept.
             ObjectKind::Offset {
                 from,
@@ -3256,24 +3343,29 @@ impl Construction {
                     (Some(a), Some(b)) => intersect_curves(a, b, *which),
                     _ => None,
                 },
-                ObjectKind::PointOn { curve, parameter } if index.is_graph(*curve) => {
-                    index.graph_point(*curve, *parameter)
-                }
-                ObjectKind::PointOn { curve, parameter } => {
-                    match curve_of(&index, *curve, &positions, mink) {
-                        Some(Curve::Straight {
-                            origin,
-                            direction,
-                            min,
-                            max,
-                        }) => Some(origin + direction * parameter.clamp(min, max)),
-                        Some(Curve::Circle { center, radius }) => {
-                            Some(center + Vec2::new(parameter.cos(), parameter.sin()) * radius)
-                        }
-                        Some(Curve::Conic(c)) => Some(c.point(*parameter)),
-                        None => None,
+                ObjectKind::PointOn {
+                    curve,
+                    near: Some(near),
+                    ..
+                } => self.nearest_on_equation(*curve, *near, &positions),
+                ObjectKind::PointOn {
+                    curve, parameter, ..
+                } if index.is_graph(*curve) => index.graph_point(*curve, *parameter),
+                ObjectKind::PointOn {
+                    curve, parameter, ..
+                } => match curve_of(&index, *curve, &positions, mink) {
+                    Some(Curve::Straight {
+                        origin,
+                        direction,
+                        min,
+                        max,
+                    }) => Some(origin + direction * parameter.clamp(min, max)),
+                    Some(Curve::Circle { center, radius }) => {
+                        Some(center + Vec2::new(parameter.cos(), parameter.sin()) * radius)
                     }
-                }
+                    Some(Curve::Conic(c)) => Some(c.point(*parameter)),
+                    None => None,
+                },
                 ObjectKind::Inversion { point, circle } => {
                     match (
                         positions.get(point),
@@ -3589,7 +3681,14 @@ impl Construction {
                     {
                         return Err(GeometryError::ExpectedCurve(dependency));
                     }
+                    (ObjectKind::PointOn { near: Some(_), .. }, _)
+                        if !matches!(kind, ObjectKind::Implicit { .. }) =>
+                    {
+                        return Err(GeometryError::ExpectedCurve(dependency));
+                    }
                     (ObjectKind::PointOn { .. }, _) => {}
+                    // What an equation asks of the objects it names is checked with its formula.
+                    (ObjectKind::Implicit { .. }, _) => {}
                     (ObjectKind::Parabola { .. }, 1) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
@@ -3647,8 +3746,13 @@ impl Construction {
                 ObjectKind::Measure { quantity, targets } => {
                     self.check_measure(*quantity, targets)?;
                 }
-                ObjectKind::PointOn { parameter, .. } => {
-                    if !parameter.is_finite() || parameter.abs() > MAX_ABS_COORDINATE {
+                ObjectKind::PointOn {
+                    parameter, near, ..
+                } => {
+                    if !parameter.is_finite()
+                        || parameter.abs() > MAX_ABS_COORDINATE
+                        || near.is_some_and(|p| !p.is_valid())
+                    {
                         return Err(GeometryError::InvalidCoordinate);
                     }
                 }
@@ -3692,7 +3796,10 @@ impl Construction {
                         ));
                     }
                 }
-                ObjectKind::Implicit { expression } => {
+                ObjectKind::Implicit { refs, .. } if !refs.is_empty() => {
+                    self.check_named_equation(object.id)?;
+                }
+                ObjectKind::Implicit { expression, .. } => {
                     let (scope, _) = self.expr_context(Some(object.id));
                     expr::Expr::parse_relation(expression, &scope)?;
                 }
@@ -4360,7 +4467,7 @@ struct Figure<'a> {
     document: &'a Construction,
     objects: HashMap<ObjectId, &'a GeometryObject>,
     graphs: OnceCell<Vec<(ObjectId, Option<String>, expr::Expr)>>,
-    lines: OnceCell<HashMap<ObjectId, region::Linear>>,
+    lines: RefCell<HashMap<ObjectId, Option<region::Linear>>>,
 }
 
 impl<'a> Figure<'a> {
@@ -4369,22 +4476,18 @@ impl<'a> Figure<'a> {
             document,
             objects: document.objects.iter().map(|o| (o.id, o)).collect(),
             graphs: OnceCell::new(),
-            lines: OnceCell::new(),
+            lines: RefCell::default(),
         }
     }
 
-    /// The line an equation or the border of an inequality is; `None` when it is not one.
-    fn line(&self, id: ObjectId) -> Option<region::Linear> {
-        let lines = self.lines.get_or_init(|| {
-            let implicit = |o: &&GeometryObject| matches!(o.kind, ObjectKind::Implicit { .. });
-            self.document
-                .objects
-                .iter()
-                .filter(implicit)
-                .filter_map(|o| Some((o.id, self.document.linear_of(o.id)?)))
-                .collect()
-        });
-        lines.get(&id).copied()
+    /// The line an equation or the border of an inequality is; `None` when it is not one. The objects it names have
+    /// their `positions` by the time something asks for it, being older.
+    fn line(&self, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> Option<region::Linear> {
+        *self
+            .lines
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| self.document.linear_of(id, positions))
     }
 
     fn get(&self, id: &ObjectId) -> Option<&&'a GeometryObject> {
@@ -4532,7 +4635,7 @@ fn curve_of(
         ObjectKind::Segment { start, end } => straight(start, end, 0.0, 1.0),
         ObjectKind::Ray { start, through } => straight(start, through, 0.0, f64::INFINITY),
         ObjectKind::Implicit { .. } => {
-            let (origin, direction) = region::border(index.line(id)?)?;
+            let (origin, direction) = region::border(index.line(id, positions)?)?;
             Some(Curve::Straight {
                 origin,
                 direction,
@@ -4776,7 +4879,10 @@ fn tangent_at(
     positions: &HashMap<ObjectId, Vec2>,
     mink: bool,
 ) -> Option<(Vec2, Vec2)> {
-    let ObjectKind::PointOn { curve, parameter } = &index.get(&point)?.kind else {
+    let ObjectKind::PointOn {
+        curve, parameter, ..
+    } = &index.get(&point)?.kind
+    else {
         return None;
     };
     let origin = *positions.get(&point)?;

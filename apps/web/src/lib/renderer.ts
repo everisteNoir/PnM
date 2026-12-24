@@ -218,6 +218,9 @@ export function setImplicitSampler(sampler: ImplicitSampler | null): void { impl
 export function setRegionSampler(region: RegionSampler | null, texture: TextureSampler | null): void { regionSampler = region; textureSampler = texture; }
 /** Call when anything an equation depends on may have changed (the construction or a slider). */
 export function invalidateImplicit(): void { implicitRevision++; }
+let silentCurves: ReadonlySet<number> = new Set();
+/** Equations that name something which is not defined now. Each keeps its last shape while it fades out. Set by the app. */
+export function setSilentCurves(ids: ReadonlySet<number>): void { silentCurves = ids; }
 
 /**
  * World-space samples are taken over a box larger than the screen and reused while the view stays inside
@@ -274,13 +277,13 @@ function sampledRuns<Key>(caches: Map<Key, WorldCache>, of: Key, width: number, 
 
 /** Screen runs of an equation's curve or an inequality's border. */
 const implicitRuns = (id: number, width: number, height: number, view: CanvasView) =>
-  sampledRuns(implicitCache, id, width, height, view, (lo, hi, cols, rows) => implicitSampler?.(id, lo.x, lo.y, hi.x, hi.y, cols, rows));
+  sampledRuns(implicitCache, id, width, height, view, (lo, hi, cols, rows) => silentCurves.has(id) ? null : implicitSampler?.(id, lo.x, lo.y, hi.x, hi.y, cols, rows));
 /** Screen outlines of the region of the inequality `id`. */
 const regionRings = (id: number, width: number, height: number, view: CanvasView) =>
-  sampledRuns(regionCache, String(id), width, height, view, (lo, hi, cols, rows) => regionSampler?.([id], lo.x, lo.y, hi.x, hi.y, cols, rows));
+  sampledRuns(regionCache, String(id), width, height, view, (lo, hi, cols, rows) => silentCurves.has(id) ? null : regionSampler?.([id], lo.x, lo.y, hi.x, hi.y, cols, rows));
 /** The middles of the crosses on what the inequalities `ids` leave out, then the strokes on what they have in common. */
 const regionTexture = (ids: number[], width: number, height: number, view: CanvasView) =>
-  sampledRuns(textureCache, ids.join(), width, height, view, (lo, hi, cols, rows) => textureSampler?.(ids, lo.x, lo.y, hi.x, hi.y, cols, rows, HATCH_GAP / (WORLD_SCALE * view.zoom)));
+  sampledRuns(textureCache, ids.join(), width, height, view, (lo, hi, cols, rows) => ids.some((id) => silentCurves.has(id)) ? null : textureSampler?.(ids, lo.x, lo.y, hi.x, hi.y, cols, rows, HATCH_GAP / (WORLD_SCALE * view.zoom)));
 
 /** Screen runs of a function graph, broken at undefined values and poles. */
 function functionRuns(id: number, width: number, height: number, view: CanvasView): Vec2[][] {
@@ -451,6 +454,7 @@ export function hitTestCurve(
         distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
       }
     } else if (object.kind.type === 'implicit') {
+      if (silentCurves.has(object.id)) continue;
       for (const run of implicitRuns(object.id, width, height, view)) {
         for (let i = 1; i < run.length; i++) {
           const a = run[i - 1], b = run[i];
@@ -976,6 +980,7 @@ export function drawConstruction(
     if (isPointObject(object) || object.kind.type === 'text') continue;
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
+    if (silentCurves.has(object.id) && !fading) continue;
     if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || object.kind.type === 'polygon' || object.kind.type === 'sector' || object.kind.type === 'beam' || object.kind.type === 'flow' || !isDefaultStyle(object.style)) special.push(object);
     else {
       const tone = toneOf(object, pinned);
@@ -1308,7 +1313,7 @@ const REGION = { own: .05, hatch: .42, cross: .5 }, REGION_MANIM = { own: .08, h
  */
 function drawRegions(context: CanvasRenderingContext2D, construction: Construction, extras: Extras, width: number, height: number, view: CanvasView): void {
   const present = [...construction.objects.map((object) => ({ object, level: 1 })), ...(extras.ghosts ?? []).flatMap((ghost) => ghost.objects.map((object) => ({ object, level: 1 - smoothStep(Math.min(1, (extras.now - ghost.t0) / GHOST_MS)) })))]
-    .filter(({ object }) => isInequality(object))
+    .filter(({ object }) => isInequality(object) && (!silentCurves.has(object.id) || extras.fades?.has(object.id)))
     .map(({ object, level }) => ({ object, level: level * Math.min(1, revealProgress(extras, object.id)) * visibility({ ...object, style: undefined }, extras, false) }))
     .filter(({ level }) => level > .003);
   const used = new Set<string>();

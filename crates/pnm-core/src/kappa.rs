@@ -844,16 +844,16 @@ impl Construction {
                     (Some(a), Some(b)) => meeting(plane, &a, &b, *which),
                     _ => None,
                 },
-                ObjectKind::PointOn { curve, parameter } => {
-                    match shape(plane, &index, *curve, &positions) {
-                        Some(Shape::Line(line)) => {
-                            let t = (parameter * line.span).clamp(line.lo, line.hi);
-                            Some(line.point(plane, t))
-                        }
-                        Some(Shape::Ring(ring)) => Some(ring.point(plane, *parameter)),
-                        None => None,
+                ObjectKind::PointOn {
+                    curve, parameter, ..
+                } => match shape(plane, &index, *curve, &positions) {
+                    Some(Shape::Line(line)) => {
+                        let t = (parameter * line.span).clamp(line.lo, line.hi);
+                        Some(line.point(plane, t))
                     }
-                }
+                    Some(Shape::Ring(ring)) => Some(ring.point(plane, *parameter)),
+                    None => None,
+                },
                 ObjectKind::Reflect { point, mirror } => {
                     match (at(point), line_of(plane, &index, *mirror, &positions)) {
                         (Some(p), Some(m)) => {

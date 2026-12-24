@@ -855,7 +855,9 @@ impl Solution {
         let curves = match &object.kind {
             ObjectKind::Point { position } => return Some(Spot::of(*position)),
             ObjectKind::Infinity => return Some(Spot::INFINITY),
-            ObjectKind::PointOn { curve, parameter } => {
+            ObjectKind::PointOn {
+                curve, parameter, ..
+            } => {
                 let t = self.curve(*curve)?;
                 return t.holds(*parameter).then(|| t.at(*parameter));
             }

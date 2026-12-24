@@ -23,6 +23,13 @@ All notable changes to PnM are documented here.
   through the apex), on which a point can run, and where a generator meets a circle. A sphere goes when the circle it touches
   leaves the cone that is drawn. While a slider moves such a figure the view keeps its size, and its texts stand in the top left
   corner. Euclidean space only. See `examples/dandelin.pnm.json`.
+- **Equations that follow the points of the figure.** An equation or an inequality can use what a text with values can: `MF`,
+  `∠BAC`, `area(ABC)`, `x(M)`, as in `x^2 + y^2 = (MF/MH)^2*(x + 2)^2`. Its curve follows them as they are dragged, renaming a
+  point renames it there, and deleting it deletes the equation. What the formula bar understood before means what it did. Where
+  something in the equation is not defined, the curve fades out until it is again. A function knows no points, so
+  `y = MF*x^2` is kept as an equation. GeoGebra files get the numbers of the moment, and say so.
+- **Points on the curve of any equation.** The Point tool puts a point on it, which stays at the place of the curve nearest to where
+  it was dropped, also while an ellipse turns into a parabola and a hyperbola. It has no tangent and no locus yet.
 - **Values in a text.** What stands between braces is worked out from the figure and changes as it is dragged: `a² = {BC^2}`,
   `{∠BAC}`, `{area(ABC):2}`, `{x(A)}`, sliders, functions, and formulas of all these. What has no value shows as `?`, and
   Properties says why. Renaming an object renames it in the texts, and SVG, PDF, TikZ and PNG have the numbers of the

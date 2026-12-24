@@ -25,7 +25,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { drawConstruction, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -559,6 +559,7 @@
       kick();
       readTexts();
       positions = readPositions(engine.point_positions());
+      followEquations(oldMaps.positions, (id) => !before.has(id));
       straights = readStraights(engine.straight_geometries());
       circles = readCircles(engine.circle_geometries());
       arcs = readArcs(engine.arc_geometries());
@@ -633,12 +634,32 @@
   /** Where everything stands now: after a drag, or when a slider has moved something. */
   function readGeometry(): void {
     if (!engine) return;
+    const was = positions;
     positions = readPositions(engine.point_positions());
+    followEquations(was);
     readTexts();
     straights = readStraights(engine.straight_geometries());
     circles = readCircles(engine.circle_geometries());
     arcs = readArcs(engine.arc_geometries());
     conics = readConics(engine.conic_geometries());
+  }
+
+  let silent = new Set<number>();
+  /** The curves of equations that name points follow them. Such a curve, and a point on the curve of an equation, fades out where it is not defined and comes back when it is. */
+  function followEquations(was: PointPositions, isNew = (_id: number) => false): void {
+    if (snapshot.objects.some((o) => o.kind.type === 'implicit' && o.kind.data.refs)) invalidateImplicit();
+    const at = performance.now(), before = silent;
+    silent = new Set(engine!.undefined_equations());
+    setSilentCurves(silent);
+    const turned = (id: number, show: boolean) => { fades.set(id, { t0: at, show }); kick(); };
+    const lost: GeometryObject[] = [];
+    for (const o of snapshot.objects) {
+      if (o.hidden || isNew(o.id)) continue;
+      if (silent.has(o.id) !== before.has(o.id)) turned(o.id, !silent.has(o.id));
+      if (o.kind.type !== 'point_on' || !o.kind.data.near || was.has(o.id) === positions.has(o.id)) continue;
+      if (positions.has(o.id)) turned(o.id, true); else lost.push(o);
+    }
+    if (lost.length) ghosts = [...ghosts, { t0: at, objects: lost, positions: was, straights, circles, texts, shapes: curveShapes() }];
   }
 
   /** Cheap refresh for drags: only positions change, so skip the full snapshot until the gesture ends. */
