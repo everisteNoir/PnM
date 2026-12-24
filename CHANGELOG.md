@@ -16,6 +16,13 @@ All notable changes to PnM are documented here.
 - **Angles and texts on the sphere in 3D.** The 3D view of spherical geometry shows the arcs and sizes of angles on the sphere, and
   the texts in its top left corner, where their numbers follow what is dragged. Its SVG and PNG have both.
 - **A larger flat sphere in embedded figures:** as large as the frame allows with all points and texts in view, clear of the sliders and buttons.
+- **Cones in 3D, and what a plane cuts from them.** Three tools of space: a cone of two nappes from its apex, a point on its axis and
+  the angle between them and a generator; a plane through a point, tilted from standing across the axis; and the **Dandelin
+  spheres**, which touch the cone along a circle and the plane at a focus. Both angles take a number or a formula of sliders.
+  Intersect gives the section of a plane and a cone (circle, ellipse, parabola, hyperbola, or the lines and the point of a plane
+  through the apex), on which a point can run, and where a generator meets a circle. A sphere goes when the circle it touches
+  leaves the cone that is drawn. While a slider moves such a figure the view keeps its size, and its texts stand in the top left
+  corner. Euclidean space only. See `examples/dandelin.pnm.json`.
 - **Values in a text.** What stands between braces is worked out from the figure and changes as it is dragged: `a² = {BC^2}`,
   `{∠BAC}`, `{area(ABC):2}`, `{x(A)}`, sliders, functions, and formulas of all these. What has no value shows as `?`, and
   Properties says why. Renaming an object renames it in the texts, and SVG, PDF, TikZ and PNG have the numbers of the

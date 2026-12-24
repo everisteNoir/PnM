@@ -169,14 +169,17 @@
     { id: 'tangent_line', label: 'Tangent lines to a sphere', shortcut: '' },
     { id: 'pyramid', label: 'Pyramid', shortcut: ';' },
     { id: 'prism', label: 'Prism', shortcut: "'" },
+    { id: 'cone', label: 'Cone of two nappes', shortcut: '' },
+    { id: 'tilted_plane', label: 'Plane tilted on a cone', shortcut: '' },
+    { id: 'dandelin', label: 'Dandelin spheres (cone, plane)', shortcut: '' },
   ];
   /** Tools that exist only in the 3D view, and the 2D tools that have a 3D behaviour. */
-  const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'measure_volume', 'tangent_line'];
+  const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cone', 'tilted_plane', 'dandelin', 'measure_volume', 'tangent_line'];
   const IN_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'perpendicular', 'parallel', 'circle', 'circle_three', 'polygon', 'function', 'vector', 'tangent', 'perpendicular_bisector', 'angle_bisector', 'angle', 'reflect', 'rotate', 'translate', 'dilate', 'circle_radius', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'arc', 'sector', 'semicircle', ...SPACE_ONLY]);
   /** What hyperbolic space (the ball) offers so far. */
   const HYPERBOLIC_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'line', 'segment', 'ray', 'plane', 'polygon', 'circle', 'circle_radius']);
   const LABELS_3D: Record<string, string> = {
-    intersection: 'Intersect (line, plane, sphere)', perpendicular: 'Line perpendicular to a plane', parallel: 'Line parallel to a line',
+    intersection: 'Intersect (line, plane, sphere, cone)', perpendicular: 'Line perpendicular to a plane', parallel: 'Line parallel to a line',
     vector: 'Vector', tangent: 'Tangent plane to a sphere', perpendicular_bisector: 'Bisector plane of a segment', angle_bisector: 'Angle bisector (line)', angle: 'Angle between three points', reflect: 'Reflect in plane', rotate: 'Rotate about a line', circle_radius: 'Sphere with radius',
     circle: 'Sphere (centre, point)', circle_three: 'Circle through 3 points', polygon: 'Polygon', select: 'Select / move point',
   };
@@ -194,7 +197,7 @@
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'text'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'invert', 'mobius_map', 'flow', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
-    { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism'] },
+    { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cone', 'tilted_plane', 'dandelin'] },
     { id: 'functions', label: 'Function', tools: ['function', 'region_corners'] },
   ];
   let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
@@ -774,7 +777,7 @@
   };
 
   // Tools with more steps or a numeric parameter. `picks` lists what each click chooses, in order.
-  interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance' | 'sides' | 'rapidity'; constraint?: string; /** What the status says when the tool changes the figure without making an object. */ done?: (ids: number[]) => string; build: (e: PnmEngine, ids: number[], param: number) => number; }
+  interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance' | 'sides' | 'rapidity' | 'half' | 'tilt'; constraint?: string; /** What the status says when the tool changes the figure without making an object. */ done?: (ids: number[]) => string; build: (e: PnmEngine, ids: number[], param: number) => number; }
   /** How many circles the tool found last. */
   let touching = 0;
   const MULTI_TOOLS: Record<string, MultiTool> = {
@@ -1777,7 +1780,7 @@
     readGeometry();
     scheduleSave();
     kick();
-    if (mode === '3d') space3d?.sync(false);
+    if (mode === '3d') space3d?.slid();
   }
 
   function removeParameter(name: string): void {
@@ -1915,8 +1918,11 @@
   let sidesValue = 5;
   let distanceValue = 3;
   let solveReport: SolveReport | null = null;
-  // In 3D the three tools that need a number take it from the same boxes.
-  const PARAM_3D: Partial<Record<Tool, 'angle' | 'factor' | 'radius'>> = { rotate: 'angle', dilate: 'factor', circle_radius: 'radius' };
+  // In 3D the three tools that need a number take it from the same boxes; those of a cone have boxes of their own.
+  const PARAM_3D: Partial<Record<Tool, 'angle' | 'factor' | 'radius' | 'half' | 'tilt'>> = { rotate: 'angle', dilate: 'factor', circle_radius: 'radius', cone: 'half', tilted_plane: 'tilt' };
+  /** The angles of a cone and of a plane on it, in degrees: numbers or formulas of the sliders. */
+  let halfAngle = '30', tiltAngle = '40';
+  let spaceCone = false;
   $: multi = mode === '3d' && !round ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
 
@@ -4112,7 +4118,7 @@
       ontransitionend={(event) => { if (event.propertyName === 'transform' && mode === '3d') flatAsleep = true; }}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' ? textWords : []} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') ? textWords : []} half={halfAngle} tilt={tiltAngle} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -4411,6 +4417,10 @@
         <label class="param" transition:glide={{ y: 0, duration: 180 }}>sides <input type="number" min="3" max="64" step="1" bind:value={sidesValue} aria-label="Number of sides" /></label>
       {:else if multi?.param === 'factor'}
         <label class="param" transition:glide={{ y: 0, duration: 180 }}>factor <input type="text" class="formula" bind:value={dilationFactor} aria-label="Factor: a number or a formula of sliders" spellcheck="false" autocapitalize="off" /></label>
+      {:else if multi?.param === 'half'}
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>half-angle <input type="text" class="formula" bind:value={halfAngle} aria-label="Half-angle of the cone in degrees: a number or a formula of sliders" spellcheck="false" autocapitalize="off" />°</label>
+      {:else if multi?.param === 'tilt'}
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>tilt <input type="text" class="formula" bind:value={tiltAngle} aria-label="Tilt of the plane in degrees: a number or a formula of sliders" spellcheck="false" autocapitalize="off" />°</label>
       {/if}
     </div>
 

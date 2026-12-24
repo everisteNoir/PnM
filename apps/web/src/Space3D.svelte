@@ -36,6 +36,11 @@
   export let angle = 90;
   export let factor = 2;
   export let radius = 2;
+  /** The half-angle of a cone and the tilt of a plane on one, in degrees: numbers or formulas of the sliders. */
+  export let half = '30';
+  export let tilt = '40';
+  /** Whether there is a cone in the space, whose figure shows the texts of the document. */
+  export let cone = false;
   export let perspective = true;
   export let showHidden = false;
   export let technical = true;
@@ -52,11 +57,11 @@
   export let onplanemove: (id: number, x: number, y: number, first: boolean) => void = () => {};
   export let onplanedone: (id: number) => void = () => {};
   /** Solid kinds and what body they make; a transform makes the body of what it carries. */
-  const BODIES: Record<string, 'round' | 'flat' | 'image'> = { sphere: 'round', sphere_radius: 'round', cube: 'flat', pyramid: 'flat', prism: 'flat', reflect: 'image', rotate: 'image', translate: 'image', dilate: 'image' };
+  const BODIES: Record<string, SpaceItem['body']> = { sphere: 'round', sphere_radius: 'round', dandelin: 'round', cone: 'cone', cube: 'flat', pyramid: 'flat', prism: 'flat', reflect: 'image', rotate: 'image', translate: 'image', dilate: 'image' };
   export let onzoom: (zoom: number) => void = () => {};
 
-  type Cat = 'point' | 'straight' | 'plane' | 'sphere' | 'any';
-  interface Tool { id: string; label: string; title: string; picks: Cat[]; hints: string[]; variable?: boolean; param?: 'angle' | 'factor' | 'radius'; build: (ids: number[], param: number) => object[]; }
+  type Cat = 'point' | 'straight' | 'plane' | 'sphere' | 'cone' | 'any';
+  interface Tool { id: string; label: string; title: string; picks: Cat[]; hints: string[]; variable?: boolean; param?: 'angle' | 'factor' | 'radius'; build: (ids: number[], param: number) => object[]; /** For a tool whose objects the engine makes together. */ make?: (ids: number[]) => number; }
 
   const kind = (type: string, data: object) => ({ type, data });
   const TOOLS: Tool[] = [
@@ -90,13 +95,16 @@
     { id: 'translate', label: 'Translate', title: 'Move a point by the vector between two points', picks: ['point', 'point', 'point'], hints: ['Choose the point to move', 'choose the start of the vector', 'choose the end of the vector'], build: ([point, from, to]) => [kind('translate', { point, from, to })] },
     { id: 'dilate', label: 'Dilate', title: 'Scale a point about a centre', picks: ['point', 'point'], param: 'factor', hints: ['Choose the point to scale', 'choose the centre'], build: ([point, center], factor) => [kind('dilate', { point, center, factor })] },
     { id: 'sphere_radius', label: 'Sphere with radius', title: 'Sphere from its centre and a radius', picks: ['point'], param: 'radius', hints: ['Choose the centre'], build: ([center], radius) => [kind('sphere_radius', { center, radius })] },
+    { id: 'cone', label: 'Cone', title: 'Cone of two nappes from its apex, a point on its axis and the angle between them and a generator', picks: ['point', 'point'], hints: ['Choose the apex', 'choose a point on the axis (each nappe is drawn as far)'], build: ([apex, toward]) => [kind('cone', { apex, toward, degrees: 0, by: String(half) })] },
+    { id: 'tilted_plane', label: 'Tilted plane', title: 'Plane through a point, tilted from standing across the axis of a cone', picks: ['cone', 'point'], hints: ['Choose the cone', 'choose the point the plane goes through'], build: ([cone, through]) => [kind('tilted_plane', { cone, through, degrees: 0, by: String(tilt) })] },
+    { id: 'dandelin', label: 'Dandelin spheres', title: 'Spheres that touch a cone along a circle and a plane at a focus of the section', picks: ['cone', 'plane'], hints: ['Choose the cone', 'choose the plane that cuts it'], build: () => [], make: ([cone, plane]) => engine!.add_dandelin(plane, cone) },
     { id: 'measure_distance', label: 'Distance', title: 'Distance between two points', picks: ['point', 'point'], hints: ['Choose the first point', 'choose the second point'], build: (targets) => [kind('measure', { quantity: 'distance', targets })] },
     { id: 'measure_angle', label: 'Angle', title: 'Angle between three points, at the middle one', picks: ['point', 'point', 'point'], hints: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side'], build: (targets) => [kind('measure', { quantity: 'angle', targets })] },
     ...(['length', 'perimeter', 'area', 'volume', 'radius'] as const).map((quantity): Tool => ({ id: `measure_${quantity}`, label: quantity[0].toUpperCase() + quantity.slice(1), title: `Measure the ${quantity} of a segment, circle, polygon or solid`, picks: ['any'], hints: [`Choose what to measure the ${quantity} of`], build: (targets) => [kind('measure', { quantity, targets })] })),
     { id: 'intersect', label: 'Intersect', title: 'Intersection of two objects', picks: [], hints: ['Choose the first object', 'choose the second object'], build: () => [] },
   ];
 
-  const CATEGORY: Record<string, Cat | 'shape' | 'circle'> = {
+  const CATEGORY: Record<string, Cat | 'shape' | 'circle' | 'section'> = {
     point: 'point', midpoint: 'point', line_plane: 'point', line_sphere: 'point',
     segment: 'straight', line: 'straight', ray: 'straight', parallel_line: 'straight', perp_line: 'straight', plane_plane: 'straight',
     plane: 'plane', perp_plane: 'plane', parallel_plane: 'plane', bisector_plane: 'plane', tangent_plane: 'plane', vector: 'straight',
@@ -104,6 +112,7 @@
     sphere: 'sphere', sphere_radius: 'sphere', circle: 'circle', plane_sphere: 'circle',
     polygon: 'shape', pyramid: 'shape', prism: 'shape', cube: 'shape', arc: 'shape', sector: 'shape', semicircle: 'shape',
     point_on: 'point', tangent_line: 'straight',
+    cone: 'cone', tilted_plane: 'plane', dandelin: 'sphere', cone_touch: 'circle', plane_cone: 'section', plane_touch: 'point', line_circle: 'point',
   };
 
   /** A right click: `ids` are the objects it is about (none for empty space); `figure` says they are
@@ -128,6 +137,7 @@
 
   $: current = TOOLS.find((t) => t.id === tool)!;
   $: selectedHidden = selected !== null && hiddenIds.has(selected);
+  $: viewer?.set({ pickFaces: tool === 'intersect' || current.picks[picked.length] === 'cone' });
 
   onMount(() => {
     viewer = new Viewer3D(canvas);
@@ -166,9 +176,9 @@
   let netOf = '';
   /**
    * `moving` is for a point being dragged: what each object is made of cannot change then, so the definitions are
-   * not read and parsed again on every pointer move (only the geometry is).
+   * not read and parsed again on every pointer move (only the geometry is). `still` keeps the size of the scene.
    */
-  export function sync(animate = true, moving = false): void {
+  export function sync(animate = true, moving = false, still = false): void {
     if (!engine || !viewer) return;
     engine.set_skin(isManim());
     // The grid of a quadric or a curved surface depends on the plane alone, so it is not made again while a point is dragged.
@@ -195,7 +205,12 @@
     const solids = reuse ? solidsCache! : (JSON.parse(engine.solids_json()) as SolidInfo[]);
     solidsCache = solids;
     const typeOf = new Map(solids.map((s) => [s.id, s.kind.type]));
-    if (!reuse) refs = new Map(solids.map((s) => [s.id, new Set(Object.values((s.kind.data ?? {}) as Record<string, unknown>).flat().filter((v): v is number => typeof v === 'number'))]));
+    if (!reuse) {
+      refs = new Map(solids.map((s) => [s.id, new Set(Object.values((s.kind.data ?? {}) as Record<string, unknown>).flat().filter((v): v is number => typeof v === 'number'))]));
+      // A plane tilted on a cone moves with the points of the cone.
+      for (const s of solids) if (s.kind.type === 'tilted_plane') refs.get((s.kind.data as { cone: number }).cone)?.forEach((id) => refs.get(s.id)!.add(id));
+      cone = solids.some((s) => s.kind.type === 'cone');
+    }
     planes = data.items.flatMap((item) => {
       if (item.id === undefined || item.id < 0 || item.kind.type !== 'polygon') return [];
       const t = typeOf.get(item.id) ?? '';
@@ -231,16 +246,21 @@
     data.items.push(...plane);
     // The shades of a surface's skin are those of a grey body, on any ground.
     for (const item of data.items) if (item.color && item.label !== 'skin') item.color = legibleHex(item.color);
-    count = data.items.length;
+    // A cone is drawn in many pieces and is one object.
+    const cones = new Set<number>();
+    count = data.items.filter((item) => item.body !== 'cone' || (!cones.has(item.id!) && cones.add(item.id!))).length;
     const fade = engine.surface_fade();
     viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });
-    viewer.setData(data, animate && !first);
+    viewer.setData(data, animate && !first, still && !first);
     viewer.setSelected(selected);
     first = false;
     canUndo = engine.can_undo_solid();
     canRedo = engine.can_redo_solid();
     viewer.kick();
   }
+
+  /** Shows what the sliders have changed. A figure with a cone keeps its size meanwhile, and what comes and goes on it fades. */
+  export function slid(): void { sync(cone, cone, cone); }
 
   export function fitted(): number { return viewer?.fitted ?? 3; }
   /** The least scene size fitted round a surface: the pseudosphere flares out below and needs more room, and so does the ring. */
@@ -292,7 +312,7 @@
     select: 'select', point: 'point', midpoint: 'midpoint', intersection: 'intersect', line: 'line', segment: 'segment', ray: 'ray',
     perpendicular: 'perp_line', parallel: 'parallel_line', circle: 'sphere', circle_three: 'circle', polygon: 'polygon',
     plane: 'plane', perp_plane: 'perp_plane', parallel_plane: 'parallel_plane', cube: 'cube', pyramid: 'pyramid', prism: 'prism',
-    vector: 'vector', tangent: 'tangent_plane', tangent_line: 'tangent_line', arc: 'arc', sector: 'sector', semicircle: 'semicircle', perpendicular_bisector: 'bisector_plane', angle_bisector: 'angle_bisector', reflect: 'reflect', rotate: 'rotate', translate: 'translate', dilate: 'dilate', circle_radius: 'sphere_radius',
+    vector: 'vector', tangent: 'tangent_plane', tangent_line: 'tangent_line', cone: 'cone', tilted_plane: 'tilted_plane', dandelin: 'dandelin', arc: 'arc', sector: 'sector', semicircle: 'semicircle', perpendicular_bisector: 'bisector_plane', angle_bisector: 'angle_bisector', reflect: 'reflect', rotate: 'rotate', translate: 'translate', dilate: 'dilate', circle_radius: 'sphere_radius',
     measure_distance: 'measure_distance', angle: 'measure_angle', measure_length: 'measure_length', measure_perimeter: 'measure_perimeter', measure_area: 'measure_area', measure_volume: 'measure_volume', measure_radius: 'measure_radius',
   };
 
@@ -335,7 +355,7 @@
       if (tool === 'point') {
         // On a line, plane, sphere or circle the new point is held on it.
         const under = hit(x, y);
-        const holds = under !== null && under > 0 && ['straight', 'plane', 'sphere', 'circle'].includes(categoryOf(under) ?? '');
+        const holds = under !== null && under > 0 && ['straight', 'plane', 'sphere', 'circle', 'section'].includes(categoryOf(under) ?? '');
         const ray = holds ? viewer.ray(x, y) : null;
         const id = ray ? engine.add_solid_point_on(under!, ray.eye.x, ray.eye.y, ray.eye.z, ray.look.x, ray.look.y, ray.look.z) : pointAt(x, y);
         if (id !== null) { changed(`Created P${id}`); selected = id; viewer.setSelected(id); }
@@ -353,10 +373,10 @@
       picked = [...picked, id];
       viewer.setSelected(id);
       if (picked.length < t.picks.length) { sync(); say(t.hints[picked.length]); return; }
-      const made = t.build(picked, paramOf(t)).map((k) => engine!.add_solid(JSON.stringify(k)));
+      const made = t.make ? [t.make(picked)] : t.build(picked, paramOf(t)).map((k) => engine!.add_solid(JSON.stringify(k)));
       picked = [];
       selected = made[made.length - 1];
-      changed(`Created ${t.label.toLowerCase()} #${selected}`);
+      changed(t.make ? `Created ${t.label}` : `Created ${t.label.toLowerCase()} #${selected}`);
     } catch (error) {
       picked = [];
       sync();
@@ -408,13 +428,15 @@
     picked = [];
     const ca = categoryOf(a), cb = categoryOf(b);
     const pair = (p: string, q: string) => (ca === p && cb === q) || (ca === q && cb === p);
-    const [first, second] = ca === 'straight' || (ca === 'plane' && cb === 'sphere') ? [a, b] : [b, a];
+    const [first, second] = ca === 'straight' || (ca === 'plane' && (cb === 'sphere' || cb === 'cone')) ? [a, b] : [b, a];
     let made: object[] = [];
     if (pair('straight', 'plane')) made = [kind('line_plane', { line: first, plane: second })];
     else if (pair('plane', 'plane')) made = [kind('plane_plane', { a, b })];
     else if (pair('straight', 'sphere')) made = [kind('line_sphere', { line: first, sphere: second, index: 0 }), kind('line_sphere', { line: first, sphere: second, index: 1 })];
     else if (pair('plane', 'sphere')) made = [kind('plane_sphere', { plane: first, sphere: second })];
-    else { say('These objects have no intersection tool yet (use line/plane/sphere pairs)'); sync(); return; }
+    else if (pair('plane', 'cone')) made = [kind('plane_cone', { plane: first, cone: second })];
+    else if (pair('straight', 'circle')) made = [kind('line_circle', { line: first, circle: second })];
+    else { say('These objects have no intersection tool yet (use pairs of lines, planes and spheres, a plane and a cone, or a line and a circle)'); sync(); return; }
     let created = 0;
     let lastError = 'These objects do not intersect';
     for (const k of made) {

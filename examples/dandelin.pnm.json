@@ -1,0 +1,37 @@
+{
+  "schema_version": 2,
+  "next_id": 2,
+  "metadata": {},
+  "objects": [
+    {"id": 1, "kind": {"type": "text", "data": {"content": "α = {α:0}°, θ = {θ:0}°\ne = sin θ / cos α = {sind(θ)/cosd(α):2}", "position": {"x": -3, "y": 3}, "live": true}}}
+  ],
+  "parameters": [
+    {"name": "θ", "value": 40, "min": 0, "max": 80},
+    {"name": "α", "value": 30, "min": 10, "max": 50}
+  ],
+  "solids": [
+    {"id": 1, "label": "S", "kind": {"type": "point", "data": {"position": {"x": 0, "y": 0, "z": 0}}}},
+    {"id": 2, "label": "O", "hidden": true, "kind": {"type": "point", "data": {"position": {"x": 0, "y": 0, "z": 4}}}},
+    {"id": 3, "label": "I", "hidden": true, "kind": {"type": "point", "data": {"position": {"x": 0, "y": 0, "z": 1.5}}}},
+    {"id": 4, "kind": {"type": "cone", "data": {"apex": 1, "toward": 2, "degrees": 30, "by": "α"}}},
+    {"id": 5, "kind": {"type": "tilted_plane", "data": {"cone": 4, "through": 3, "degrees": 40, "by": "θ"}}},
+    {"id": 6, "kind": {"type": "plane_cone", "data": {"plane": 5, "cone": 4}}},
+    {"id": 7, "kind": {"type": "dandelin", "data": {"plane": 5, "cone": 4, "index": 1}}},
+    {"id": 8, "kind": {"type": "cone_touch", "data": {"cone": 4, "sphere": 7}}},
+    {"id": 9, "label": "F₁", "kind": {"type": "plane_touch", "data": {"plane": 5, "sphere": 7}}},
+    {"id": 10, "kind": {"type": "dandelin", "data": {"plane": 5, "cone": 4, "index": 0}}},
+    {"id": 11, "kind": {"type": "cone_touch", "data": {"cone": 4, "sphere": 10}}},
+    {"id": 12, "label": "F₂", "kind": {"type": "plane_touch", "data": {"plane": 5, "sphere": 10}}},
+    {"id": 13, "label": "M", "kind": {"type": "point_on", "data": {"object": 6, "at": {"x": 0.49999999999999994, "y": 0.0, "z": 0.8660254037844387}}}},
+    {"id": 14, "hidden": true, "kind": {"type": "line", "data": {"a": 1, "b": 13}}},
+    {"id": 15, "label": "Q₁", "kind": {"type": "line_circle", "data": {"line": 14, "circle": 8}}},
+    {"id": 16, "kind": {"type": "segment", "data": {"a": 13, "b": 9}}},
+    {"id": 17, "kind": {"type": "segment", "data": {"a": 13, "b": 15}}},
+    {"id": 18, "label": "MF₁", "kind": {"type": "measure", "data": {"quantity": "distance", "targets": [13, 9]}}},
+    {"id": 19, "label": "MQ₁", "kind": {"type": "measure", "data": {"quantity": "distance", "targets": [13, 15]}}},
+    {"id": 20, "label": "Q₂", "kind": {"type": "line_circle", "data": {"line": 14, "circle": 11}}},
+    {"id": 21, "kind": {"type": "segment", "data": {"a": 13, "b": 12}}},
+    {"id": 22, "kind": {"type": "segment", "data": {"a": 13, "b": 20}}}
+  ],
+  "next_solid_id": 23
+}

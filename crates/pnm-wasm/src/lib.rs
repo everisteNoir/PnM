@@ -1967,6 +1967,12 @@ impl PnmEngine {
         self.solid_edit(|c| c.add_solid(kind))
     }
 
+    /// The spheres that touch a plane and a cone, with the circles and the points at which they do, as one undo step.
+    /// Returns the first sphere.
+    pub fn add_dandelin(&mut self, plane: u32, cone: u32) -> Result<u32, JsValue> {
+        self.solid_edit(|c| Ok(c.add_dandelin(plane, cone)?[0]))
+    }
+
     pub fn add_solid_point(&mut self, x: f64, y: f64, z: f64) -> Result<u32, JsValue> {
         self.solid_edit(|c| c.add_solid_point(pnm_core::space::Vec3::new(x, y, z)))
     }

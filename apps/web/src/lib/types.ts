@@ -207,7 +207,7 @@ export type Tool =
   | 'boost' | 'light_cone' | 'hole' | 'beam'
   | 'region_corners' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
-  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism';
+  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin';
 
 /** What an import produced and what it could not represent. */
 export interface ImportReport {
@@ -297,6 +297,7 @@ export interface PnmEngine {
   solids_json(): string;
   solid_checkpoint(): void;
   add_solid(kindJson: string): number;
+  add_dandelin(plane: number, cone: number): number;
   add_solid_point(x: number, y: number, z: number): number;
   move_solid_point(id: number, x: number, y: number, z: number): void;
   add_solid_point_on(object: number, ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): number;

@@ -2,8 +2,9 @@
 //! object is derived from earlier ones (smaller ids), so moving a point moves everything built on it.
 //! [`Construction::solid_items`] turns the current state into drawable [`Item`]s for the 3D view.
 
+use crate::round_cone::{tilted_normal, tilted_ring, Cone, Section};
 use crate::space::{circle_run, Item, ItemKind, Vec3};
-use crate::{Construction, GeometryError};
+use crate::{expr, Construction, GeometryError, PARAMETER_TOLERANCE};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
@@ -203,6 +204,52 @@ pub enum SolidKind {
         quantity: SolidQuantity,
         targets: Vec<SolidId>,
     },
+    /// The round cone of two nappes with its apex at `apex` and its axis through `toward`, drawn as far as `toward` is.
+    /// Its generators make the angle `degrees` with the axis, or that of the formula `by` of the sliders.
+    Cone {
+        apex: SolidId,
+        toward: SolidId,
+        degrees: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
+    /// The plane through `through` turned by `degrees`, or by the formula `by` of the sliders, from standing across the
+    /// axis of `cone`.
+    TiltedPlane {
+        cone: SolidId,
+        through: SolidId,
+        degrees: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
+    /// The curve `plane` cuts from `cone`: a circle, an ellipse, a parabola or a hyperbola; one or two lines, or the
+    /// apex alone, when the plane goes through the apex.
+    PlaneCone {
+        plane: SolidId,
+        cone: SolidId,
+    },
+    /// A sphere that touches `cone` along a circle and `plane` at one point; `index` (0 or 1) picks one of the two.
+    Dandelin {
+        plane: SolidId,
+        cone: SolidId,
+        index: u8,
+    },
+    /// The circle along which `sphere` touches `cone`.
+    ConeTouch {
+        cone: SolidId,
+        sphere: SolidId,
+    },
+    /// The point at which `sphere` touches `plane`.
+    PlaneTouch {
+        plane: SolidId,
+        sphere: SolidId,
+    },
+    /// The point at which the straight object `line` goes through the outline of `circle`, such as a generator of a cone
+    /// and a circle round it.
+    LineCircle {
+        line: SolidId,
+        circle: SolidId,
+    },
 }
 
 /// What a 3D measurement measures, and the objects it needs.
@@ -249,6 +296,8 @@ enum Cat {
     Straight,
     Plane,
     Sphere,
+    Circle,
+    Cone,
     /// Anything that has a value (a measurement looks at shapes and circles too).
     Any,
 }
@@ -266,6 +315,8 @@ impl SolidKind {
             | Rotate { .. }
             | Translate { .. }
             | Dilate { .. }
+            | PlaneTouch { .. }
+            | LineCircle { .. }
             | PointOn { .. } => Some(Cat::Point),
             Segment { .. }
             | Line { .. }
@@ -280,8 +331,11 @@ impl SolidKind {
             | PerpPlane { .. }
             | ParallelPlane { .. }
             | BisectorPlane { .. }
+            | TiltedPlane { .. }
             | TangentPlane { .. } => Some(Cat::Plane),
-            Sphere { .. } | SphereRadius { .. } => Some(Cat::Sphere),
+            Sphere { .. } | SphereRadius { .. } | Dandelin { .. } => Some(Cat::Sphere),
+            Circle { .. } | PlaneSphere { .. } | ConeTouch { .. } => Some(Cat::Circle),
+            Cone { .. } => Some(Cat::Cone),
             _ => None,
         }
     }
@@ -346,6 +400,14 @@ impl SolidKind {
                 };
                 targets.iter().map(|t| (*t, want)).collect()
             }
+            Cone { apex, toward, .. } => vec![(*apex, p), (*toward, p)],
+            TiltedPlane { cone, through, .. } => vec![(*cone, Cat::Cone), (*through, p)],
+            PlaneCone { plane, cone } | Dandelin { plane, cone, .. } => {
+                vec![(*plane, Cat::Plane), (*cone, Cat::Cone)]
+            }
+            ConeTouch { cone, sphere } => vec![(*cone, Cat::Cone), (*sphere, Cat::Sphere)],
+            PlaneTouch { plane, sphere } => vec![(*plane, Cat::Plane), (*sphere, Cat::Sphere)],
+            LineCircle { line, circle } => vec![(*line, Cat::Straight), (*circle, Cat::Circle)],
         }
     }
 
@@ -390,10 +452,33 @@ impl SolidKind {
             Translate { point, from, to } => vec![point, from, to],
             Dilate { point, center, .. } => vec![point, center],
             Measure { targets, .. } => targets.iter_mut().collect(),
+            Cone { apex, toward, .. } => vec![apex, toward],
+            TiltedPlane { cone, through, .. } => vec![cone, through],
+            PlaneCone { plane, cone } | Dandelin { plane, cone, .. } => vec![plane, cone],
+            ConeTouch { cone, sphere } => vec![cone, sphere],
+            PlaneTouch { plane, sphere } => vec![plane, sphere],
+            LineCircle { line, circle } => vec![line, circle],
         };
         for id in ids {
             *id = f(*id);
         }
+    }
+
+    /// The formula of the sliders that gives an angle of this object.
+    fn formula(&self) -> Option<&str> {
+        match self {
+            SolidKind::Cone { by, .. } | SolidKind::TiltedPlane { by, .. } => by.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Whether the object may be made while there is nothing to show: one of the two spheres of a parabola is only there
+    /// once the plane has turned a little.
+    fn may_wait(&self) -> bool {
+        matches!(
+            self,
+            SolidKind::Dandelin { .. } | SolidKind::ConeTouch { .. } | SolidKind::PlaneTouch { .. }
+        )
     }
 }
 
@@ -421,6 +506,8 @@ enum Value {
         normal: Vec3,
         radius: f64,
     },
+    Cone(Cone),
+    Section(Section),
     Shape {
         faces: Vec<Vec<Vec3>>,
         edges: Vec<Vec<Vec3>>,
@@ -632,6 +719,7 @@ fn held_point(host: &Value, at: Vec3) -> Option<Vec3> {
             let flat = at.sub(n.scale(at.dot(n))).normalized()?;
             Some(center.add(flat.scale(*radius)))
         }
+        Value::Section(section) => section.held(at),
         _ => None,
     }
 }
@@ -684,8 +772,25 @@ fn attach(host: &Value, eye: Vec3, look: Vec3) -> Option<Vec3> {
             let out = hit.sub(*center);
             out.sub(n.scale(out.dot(n))).normalized()
         }
+        Value::Section(section) => section.attach(eye, look),
         _ => None,
     }
+}
+
+/// The value of a formula of the sliders `params`, such as `90 - a`.
+fn slider_value(source: &str, params: &HashMap<String, f64>) -> Option<f64> {
+    let scope = expr::Scope {
+        params: params.keys().cloned().collect(),
+        ..Default::default()
+    };
+    let env = expr::Env {
+        params: params.iter().map(|(k, v)| (k.as_str(), *v)).collect(),
+        ..Default::default()
+    };
+    let value = expr::Expr::parse_in(source, &scope)
+        .ok()?
+        .eval_in(f64::NAN, &env);
+    (value.abs() <= MAX_TRANSFORM_PARAMETER).then_some(value)
 }
 
 fn evaluate(
@@ -718,6 +823,18 @@ fn evaluate(
     let sphere = |id: &SolidId| match at.get(id)? {
         Value::Sphere { center, radius } => Some((*center, *radius)),
         _ => None,
+    };
+    let cone = |id: &SolidId| match at.get(id)? {
+        Value::Cone(cone) => Some(*cone),
+        _ => None,
+    };
+    let section = |p: &SolidId, c: &SolidId| {
+        let (center, normal, _) = plane(p)?;
+        Some(Section::new(cone(c)?, center, normal))
+    };
+    let degrees = |degrees: &f64, by: &Option<String>| match by {
+        Some(by) => slider_value(by, params),
+        None => Some(*degrees),
     };
     let two = |a: Vec3, b: Vec3, min: f64, max: f64| {
         let dir = b.sub(a);
@@ -1130,6 +1247,87 @@ fn evaluate(
                 radius: inside.sqrt(),
             }
         }
+        Cone {
+            apex,
+            toward,
+            degrees: half,
+            by,
+        } => Value::Cone(crate::round_cone::Cone::new(
+            point(apex)?,
+            point(toward)?,
+            degrees(half, by)?,
+        )?),
+        TiltedPlane {
+            cone: c,
+            through,
+            degrees: tilt,
+            by,
+        } => {
+            let (cone, through) = (cone(c)?, point(through)?);
+            let normal = tilted_normal(&cone, degrees(tilt, by)?.to_radians());
+            let far = tilted_ring(&cone, through, normal);
+            Value::Plane {
+                center: through,
+                normal,
+                half: far
+                    .iter()
+                    .map(|p| p.sub(through).length())
+                    .fold(0.0, f64::max),
+            }
+        }
+        PlaneCone { plane: p, cone: c } => {
+            let section = section(p, c)?;
+            (!section.runs().is_empty()).then_some(Value::Section(section))?
+        }
+        Dandelin {
+            plane: p,
+            cone: c,
+            index,
+        } => {
+            let (center, radius) = section(p, c)?.dandelin(*index)?;
+            Value::Sphere { center, radius }
+        }
+        ConeTouch { cone: c, sphere: s } => {
+            let cone = cone(c)?;
+            let (center, radius) = sphere(s)?;
+            let (center, radius) = cone.contact(center, radius)?;
+            Value::Circle {
+                center,
+                normal: cone.axis,
+                radius,
+            }
+        }
+        PlaneTouch {
+            plane: p,
+            sphere: s,
+        } => {
+            let (on, normal, _) = plane(p)?;
+            let (center, radius) = sphere(s)?;
+            let above = normal.dot(center.sub(on));
+            ((above.abs() - radius).abs() <= PARAMETER_TOLERANCE * radius.max(1.0))
+                .then_some(Value::Point(center.sub(normal.scale(above))))?
+        }
+        LineCircle { line, circle } => {
+            let (origin, dir, min, max) = straight(line)?;
+            let Value::Circle {
+                center,
+                normal,
+                radius,
+            } = at.get(circle)?
+            else {
+                return None;
+            };
+            let along = normal.dot(dir);
+            if along.abs() <= crate::RELATIVE_TOLERANCE * dir.length() {
+                return None;
+            }
+            let t = normal.dot(center.sub(origin)) / along;
+            let hit = origin.add(dir.scale(t));
+            let slack = PARAMETER_TOLERANCE * radius.max(1.0);
+            let on = (hit.sub(*center).length() - radius).abs() <= slack;
+            (on && t >= min - PARAMETER_TOLERANCE && t <= max + PARAMETER_TOLERANCE)
+                .then_some(Value::Point(hit))?
+        }
     };
     let valid = match &value {
         Value::Point(p) => p.is_valid(),
@@ -1142,6 +1340,8 @@ fn evaluate(
             radius,
         } => center.is_valid() && normal.is_valid() && radius.is_finite(),
         Value::Shape { faces, .. } => faces.iter().flatten().all(|p| p.is_valid()),
+        Value::Cone(cone) => cone.apex.is_valid() && cone.rim() <= crate::MAX_ABS_COORDINATE,
+        Value::Section(_) => true, // between the rims of its cone
         Value::Number { value, anchor, .. } => value.is_finite() && anchor.is_valid(),
     };
     valid.then_some(value)
@@ -1168,7 +1368,9 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
                 return bad("sphere radius must be positive")
             }
             SolidKind::PointOn { at, .. } if !at.is_valid() => return bad("point out of range"),
-            SolidKind::LineSphere { index, .. } | SolidKind::TangentLine { index, .. }
+            SolidKind::LineSphere { index, .. }
+            | SolidKind::TangentLine { index, .. }
+            | SolidKind::Dandelin { index, .. }
                 if *index > 1 =>
             {
                 return Err(GeometryError::InvalidIntersectionIndex)
@@ -1177,6 +1379,17 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
                 if !(x.is_finite() && x.abs() <= MAX_TRANSFORM_PARAMETER) =>
             {
                 return bad("a rotation angle or scale factor is out of range")
+            }
+            SolidKind::Cone { degrees: x, .. } | SolidKind::TiltedPlane { degrees: x, .. }
+                if !(x.is_finite() && x.abs() <= MAX_TRANSFORM_PARAMETER) =>
+            {
+                return bad("an angle is out of range")
+            }
+            _ if kind
+                .formula()
+                .is_some_and(|by| by.chars().count() > expr::MAX_EXPRESSION_CHARS) =>
+            {
+                return bad("the formula of an angle is too long")
             }
             SolidKind::Polygon { vertices } if !(3..=MAX_BASE).contains(&vertices.len()) => {
                 return bad("a polygon needs 3 to 64 points")
@@ -1208,6 +1421,11 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
 /// Fill opacity of a sphere's faces and of its grid lines (faint, like the ground grid).
 const SPHERE_FACE_OPACITY: f64 = 0.22;
 const SPHERE_GRID_OPACITY: f64 = 0.2;
+/// The same of a cone, which is only looked through; and how many faces and generators it is drawn with.
+const CONE_FACE_OPACITY: f64 = 0.14;
+const CONE_SIDES: usize = 36;
+const CONE_BANDS: usize = 2;
+const CONE_LINES: usize = 12;
 /// Finer grid layers a sphere offers on top of its base grid (see `Item::detail`).
 const SPHERE_GRID_LEVELS: u32 = 2;
 /// Faces around the equator and from pole to pole: 24 x 12, 15 degrees each, so the 30 degree grid lines run along face edges.
@@ -1292,6 +1510,19 @@ impl Construction {
                     }
                 }
             }
+            if let Some(formula) = solid
+                .kind
+                .formula()
+                .and_then(|by| self.angle_formula(by).ok())
+            {
+                for parameter in &self.parameters {
+                    if formula
+                        .mentions(&|e| matches!(e, expr::Expr::Var(v) if *v == parameter.name))
+                    {
+                        *uses.entry(parameter.name.as_str()).or_default() += 1;
+                    }
+                }
+            }
             stack.extend(solid.kind.needs().into_iter().map(|(dep, _)| dep));
         }
         let driver = self
@@ -1351,7 +1582,9 @@ impl Construction {
             return Ok(id);
         }
         let params = self.parameter_values();
-        let ok = validate(&self.solids).is_ok() && solve(&self.solids, &params).contains_key(&id);
+        let ok = validate(&self.solids).is_ok()
+            && (solve(&self.solids, &params).contains_key(&id)
+                || self.solids.last().is_some_and(|s| s.kind.may_wait()));
         if !ok {
             let error = validate(&self.solids)
                 .err()
@@ -1370,7 +1603,107 @@ impl Construction {
         if let SolidKind::SphereRadius { radius, .. } = &mut kind {
             *radius /= self.length_scale();
         }
-        self.push_solid(kind)
+        self.fix_angle(&mut kind)?;
+        self.check_sphere(&kind)?;
+        let missing = match kind {
+            SolidKind::Cone { .. } => {
+                "a cone needs two different points and an angle between 0° and 90°"
+            }
+            SolidKind::PlaneCone { .. } => "the plane does not meet the cone where it is drawn",
+            SolidKind::LineCircle { .. } => "the line does not go through the circle",
+            _ => return self.push_solid(kind),
+        };
+        self.push_solid(kind).map_err(|error| match error {
+            GeometryError::DegenerateDefinition => GeometryError::Refused(missing.into()),
+            other => other,
+        })
+    }
+
+    /// The spheres that touch both `plane` and `cone`, each with the circle along which it touches the cone and the point
+    /// at which it touches the plane. Returns the three objects of one sphere, then those of the other.
+    pub fn add_dandelin(
+        &mut self,
+        plane: SolidId,
+        cone: SolidId,
+    ) -> Result<Vec<SolidId>, GeometryError> {
+        let before = (self.solids.clone(), self.next_solid_id);
+        let mut made = Vec::with_capacity(6);
+        let mut make = || {
+            for index in 0..2 {
+                let sphere = self.add_solid(SolidKind::Dandelin { plane, cone, index })?;
+                made.push(sphere);
+                made.push(self.add_solid(SolidKind::ConeTouch { cone, sphere })?);
+                made.push(self.add_solid(SolidKind::PlaneTouch { plane, sphere })?);
+            }
+            let values = solve(&self.solids, &self.parameter_values());
+            if made.iter().any(|id| values.contains_key(id)) {
+                return Ok(());
+            }
+            Err(GeometryError::Refused(
+                "no sphere touches both the plane and the cone where it is drawn".into(),
+            ))
+        };
+        let done = make();
+        if done.is_err() {
+            (self.solids, self.next_solid_id) = before;
+        }
+        done.map(|()| made)
+    }
+
+    /// Reads the formula of an angle in degrees, made of numbers and sliders.
+    fn angle_formula(&self, source: &str) -> Result<expr::Expr, GeometryError> {
+        let refused = |message: &str| Err(GeometryError::Refused(message.into()));
+        if source.contains('°') {
+            return refused("the angle is in degrees already: write it without °");
+        }
+        let scope = expr::Scope {
+            params: self.parameters.iter().map(|p| p.name.clone()).collect(),
+            ..Default::default()
+        };
+        let formula = expr::Expr::parse_in(source, &scope)?;
+        if formula.mentions(&|e| matches!(e, expr::Expr::X)) {
+            return refused("an angle is made of numbers and sliders, not of x");
+        }
+        Ok(formula)
+    }
+
+    /// Checks the formula of an angle and works out its value now; one without a slider becomes a plain number.
+    fn fix_angle(&self, kind: &mut SolidKind) -> Result<(), GeometryError> {
+        let (SolidKind::Cone { degrees, by, .. } | SolidKind::TiltedPlane { degrees, by, .. }) =
+            kind
+        else {
+            return Ok(());
+        };
+        let Some(source) = by.take() else {
+            return Ok(());
+        };
+        let text = source.trim();
+        let text = text.strip_suffix('°').unwrap_or(text).trim_end();
+        let formula = self.angle_formula(text)?;
+        *degrees = slider_value(text, &self.parameter_values())
+            .ok_or_else(|| GeometryError::Refused(format!("{text} has no value now")))?;
+        if formula.mentions(&|e| matches!(e, expr::Expr::Var(_))) {
+            *by = Some(text.to_string());
+        }
+        Ok(())
+    }
+
+    /// No sphere touches both a cone and a plane through its apex, however the plane turns about it.
+    fn check_sphere(&self, kind: &SolidKind) -> Result<(), GeometryError> {
+        let SolidKind::Dandelin { plane, cone, .. } = kind else {
+            return Ok(());
+        };
+        let values = solve(&self.solids, &self.parameter_values());
+        match (values.get(plane), values.get(cone)) {
+            (Some(Value::Plane { center, normal, .. }), Some(Value::Cone(cone)))
+                if Section::new(*cone, *center, *normal).through_apex() =>
+            {
+                Err(GeometryError::Refused(
+                    "the plane goes through the apex of the cone, so no sphere touches both".into(),
+                ))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// A point on the object `object` where the viewing ray from `eye` along `look` points.
@@ -1420,7 +1753,8 @@ impl Construction {
         };
         found.filter(|at| at.is_valid()).ok_or_else(|| {
             GeometryError::InvalidProject(
-                "a point goes on a line, segment, ray, plane, sphere or circle".into(),
+                "a point goes on a line, segment, ray, plane, sphere, circle or section of a cone"
+                    .into(),
             )
         })
     }
@@ -1518,7 +1852,10 @@ impl Construction {
         }
         let solved = validate(&self.solids).is_ok() && {
             let values = solve(&self.solids, &self.parameter_values());
-            renamed.values().all(|id| values.contains_key(id))
+            // What is not there now, such as the far sphere of a parabola, has a copy that is not there either.
+            renamed
+                .iter()
+                .all(|(from, to)| values.contains_key(to) || !values.contains_key(from))
         };
         if !solved {
             self.solids.truncate(before.0);
@@ -1646,7 +1983,12 @@ impl Construction {
                     normal,
                     half,
                 } => {
-                    if let Some((u, v)) = basis(*normal) {
+                    if let SolidKind::TiltedPlane { cone, .. } = &solid.kind {
+                        if let Some(Value::Cone(cone)) = values.get(cone) {
+                            let ring = tilted_ring(cone, *center, *normal);
+                            out.push(item(id, solid, ItemKind::Polygon { ring }, 0.4));
+                        }
+                    } else if let Some((u, v)) = basis(*normal) {
                         let c =
                             |a: f64, b: f64| center.add(u.scale(a * half)).add(v.scale(b * half));
                         let ring = vec![c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0)];
@@ -1718,6 +2060,27 @@ impl Construction {
                     if let Some(run) = circle_run(*center, *normal, *radius, 96) {
                         out.push(item(id, solid, ItemKind::Polyline { runs: vec![run] }, 1.0));
                     }
+                }
+                Value::Cone(cone) => {
+                    for ring in cone.faces(CONE_SIDES, CONE_BANDS) {
+                        let face = ItemKind::Polygon { ring };
+                        out.push(item(id, solid, face, CONE_FACE_OPACITY));
+                    }
+                    let runs = cone.lines(CONE_LINES);
+                    let grid = ItemKind::Polyline { runs };
+                    out.push(item(id, solid, grid, SPHERE_GRID_OPACITY));
+                    let runs = [cone.height, -cone.height]
+                        .iter()
+                        .filter_map(|along| {
+                            let center = cone.apex.add(cone.axis.scale(*along));
+                            circle_run(center, cone.axis, cone.rim(), 96)
+                        })
+                        .collect();
+                    out.push(item(id, solid, ItemKind::Polyline { runs }, 1.0));
+                }
+                Value::Section(section) => {
+                    let runs = section.runs();
+                    out.push(item(id, solid, ItemKind::Polyline { runs }, 1.0));
                 }
                 Value::Number {
                     value,
@@ -2213,6 +2576,307 @@ mod tests {
         assert_eq!(count(prism), 6); // 5 faces + edges
         assert_eq!(count(circle), 1);
         assert!(c.solid_items(10.0).iter().all(|i| i.validate().is_ok()));
+    }
+
+    /// A cone about the vertical axis with its apex at the origin, 4 high, and a plane 2 above the apex that the slider
+    /// `t` tilts.
+    fn cut_cone(half: f64, tilt: f64) -> (Construction, SolidId, SolidId) {
+        let mut c = Construction::new();
+        let slider = |c: &mut Construction, name: &str, value| {
+            c.set_parameter(crate::Parameter {
+                name: name.into(),
+                value,
+                min: 0.0,
+                max: 90.0,
+            })
+            .unwrap()
+        };
+        slider(&mut c, "a", half);
+        slider(&mut c, "t", tilt);
+        let apex = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let toward = c.add_solid_point(v(0.0, 0.0, 4.0)).unwrap();
+        let on = c.add_solid_point(v(0.0, 0.0, 2.0)).unwrap();
+        let by = |name: &str| Some(name.to_string());
+        let cone = c
+            .add_solid(SolidKind::Cone {
+                apex,
+                toward,
+                degrees: 0.0,
+                by: by("a"),
+            })
+            .unwrap();
+        let plane = c
+            .add_solid(SolidKind::TiltedPlane {
+                cone,
+                through: on,
+                degrees: 0.0,
+                by: by(" t "),
+            })
+            .unwrap();
+        (c, cone, plane)
+    }
+
+    fn turn(c: &mut Construction, tilt: f64) {
+        c.parameters
+            .iter_mut()
+            .find(|p| p.name == "t")
+            .unwrap()
+            .value = tilt;
+    }
+
+    fn runs_of(c: &Construction, id: SolidId) -> Vec<Vec<Vec3>> {
+        let found = c.solid_items(10.0).into_iter().find(|i| i.id == Some(id));
+        match found.map(|i| i.kind) {
+            Some(ItemKind::Polyline { runs }) => runs,
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_plane_cuts_every_conic_from_a_cone_and_two_spheres_touch_both() {
+        let (mut c, cone, plane) = cut_cone(30.0, 0.0);
+        let cut = c.add_solid(SolidKind::PlaneCone { plane, cone }).unwrap();
+        let made = c.add_dandelin(plane, cone).unwrap();
+        let (spheres, rings, foci) = ([made[0], made[3]], [made[1], made[4]], [made[2], made[5]]);
+        // The tilt, how many pieces the curve has, whether it is closed, and in which nappe (1 for the upper, -1 for the
+        // lower, 0 for none) each sphere is. The far one of a tilt near 60° touches the cone past its rim.
+        for (tilt, pieces, closed, nappes) in [
+            (0.0, 1, true, [1, 1]),
+            (15.0, 1, true, [1, 1]),
+            (40.0, 1, true, [0, 1]),
+            (45.0, 1, false, [0, 1]),
+            (60.0, 1, false, [0, 1]),
+            (75.0, 2, false, [-1, 1]),
+            (89.0, 2, false, [-1, 1]),
+            (90.0, 2, false, [0, 0]),
+        ] {
+            turn(&mut c, tilt);
+            let runs = runs_of(&c, cut);
+            assert_eq!(runs.len(), pieces, "at {tilt}°");
+            let whole = runs[0][0].sub(*runs[0].last().unwrap()).length() < 1e-9;
+            assert_eq!(whole, closed, "at {tilt}°");
+            let values = solve(&c.solids, &c.parameter_values());
+            let normal = v(0.0, -tilt.to_radians().sin(), tilt.to_radians().cos());
+            for p in runs.iter().flatten() {
+                assert!((p.z * p.z - 3.0 * (p.x * p.x + p.y * p.y)).abs() < 1e-9);
+                assert!(normal.dot(p.sub(v(0.0, 0.0, 2.0))).abs() < 1e-9);
+                assert!(p.z.abs() <= 4.0 + 1e-9);
+            }
+            for (i, nappe) in nappes.into_iter().enumerate() {
+                let Some(Value::Sphere { center, radius }) = values.get(&spheres[i]) else {
+                    assert_eq!(nappe, 0, "sphere {i} at {tilt}°");
+                    assert!(!values.contains_key(&rings[i]) && !values.contains_key(&foci[i]));
+                    continue;
+                };
+                assert_eq!(center.z.signum() as i32, nappe, "sphere {i} at {tilt}°");
+                // It touches the cone and the plane.
+                assert!((center.z.abs() * 0.5 - radius).abs() < 1e-9);
+                let above = normal.dot(center.sub(v(0.0, 0.0, 2.0)));
+                assert!((above.abs() - radius).abs() < 1e-9);
+                let focus = c.solid_point(foci[i]).unwrap();
+                let Some(Value::Circle {
+                    center: middle,
+                    radius: round,
+                    ..
+                }) = values.get(&rings[i])
+                else {
+                    panic!("sphere {i} touches the cone along a circle at {tilt}°");
+                };
+                assert!((middle.z.abs() - 3f64.sqrt() * round).abs() < 1e-9);
+                // The proof of Dandelin: from a point of the curve, the focus is as far as the circle is along the cone.
+                for p in runs.iter().flatten() {
+                    let far = p.z * (4.0f64 / 3.0).sqrt() - middle.z * (4.0f64 / 3.0).sqrt();
+                    assert!((p.sub(focus).length() - far.abs()).abs() < 1e-9);
+                }
+            }
+        }
+        // Standing across the axis, both touch the plane where the axis goes through it.
+        turn(&mut c, 0.0);
+        for focus in &foci {
+            assert!(
+                c.solid_point(*focus)
+                    .unwrap()
+                    .sub(v(0.0, 0.0, 2.0))
+                    .length()
+                    < 1e-9
+            );
+        }
+        // It is saved and read back with everything on it.
+        let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(back.solids, c.solids);
+        assert_eq!(back.solid_items(10.0), c.solid_items(10.0));
+    }
+
+    #[test]
+    fn a_plane_through_the_apex_cuts_lines_or_a_point() {
+        let mut c = Construction::new();
+        let apex = c.add_solid_point(v(1.0, 2.0, 3.0)).unwrap();
+        let toward = c.add_solid_point(v(1.0, 2.0, 7.0)).unwrap();
+        let cone = c
+            .add_solid(SolidKind::Cone {
+                apex,
+                toward,
+                degrees: 30.0,
+                by: None,
+            })
+            .unwrap();
+        for (degrees, pieces, points) in [(20.0, 1, 1), (60.0, 1, 2), (80.0, 2, 2)] {
+            let plane = c
+                .add_solid(SolidKind::TiltedPlane {
+                    cone,
+                    through: apex,
+                    degrees,
+                    by: None,
+                })
+                .unwrap();
+            let cut = c.add_solid(SolidKind::PlaneCone { plane, cone }).unwrap();
+            let runs = runs_of(&c, cut);
+            assert_eq!(runs.len(), pieces, "at {degrees}°");
+            assert!(runs.iter().all(|run| run.len() == points));
+            let error = c
+                .add_solid(SolidKind::Dandelin {
+                    plane,
+                    cone,
+                    index: 0,
+                })
+                .unwrap_err();
+            assert!(error.to_string().contains("apex"), "{error}");
+            // Nothing is left behind where the spheres cannot be made.
+            let count = c.solids.len();
+            assert!(c.add_dandelin(plane, cone).is_err() && c.solids.len() == count);
+        }
+    }
+
+    #[test]
+    fn a_point_on_a_section_keeps_its_generator_as_the_plane_turns() {
+        let (mut c, cone, plane) = cut_cone(30.0, 0.0);
+        let cut = c.add_solid(SolidKind::PlaneCone { plane, cone }).unwrap();
+        // Looked at from the side, a little above the near side of the circle.
+        let eye = v(9.0, -1.0, 2.1);
+        let look = v(1.0, -0.5, 2.0).sub(eye);
+        let m = c.add_solid_point_on(cut, eye, look).unwrap();
+        let ring = c
+            .add_solid(SolidKind::Dandelin {
+                plane,
+                cone,
+                index: 1,
+            })
+            .and_then(|sphere| c.add_solid(SolidKind::ConeTouch { cone, sphere }))
+            .unwrap();
+        let line = c.add_solid(SolidKind::Line { a: 1, b: m }).unwrap();
+        let q = c
+            .add_solid(SolidKind::LineCircle { line, circle: ring })
+            .unwrap();
+        let start = c.solid_point(m).unwrap();
+        assert!(start.x > 0.5, "the near side of the circle: {start:?}");
+        let way = |p: Vec3| p.y.atan2(p.x);
+        let mut last = start;
+        for tilt in 0..=360 {
+            turn(&mut c, f64::from(tilt) / 4.0);
+            let Some(now) = c.solid_point(m) else {
+                continue; // it is past the rim
+            };
+            assert!((now.z * now.z - 3.0 * (now.x * now.x + now.y * now.y)).abs() < 1e-9);
+            if now.length() > 1e-6 {
+                assert!((way(now) - way(start)).abs() < 1e-9 && now.z > 0.0);
+            }
+            assert!(now.sub(last).length() < 0.2, "a jump at {tilt}/4°");
+            last = now;
+            if let Some(foot) = c.solid_point(q) {
+                // On the generator through the point.
+                assert!(foot.cross(now).length() < 1e-9);
+            }
+        }
+        // It slides to where the ray passes closest, on the other side as well.
+        turn(&mut c, 20.0);
+        c.slide_solid_point(m, v(-9.0, 0.0, 5.0), v(7.9, 0.0, -3.0))
+            .unwrap();
+        assert!(c.solid_point(m).unwrap().x < -0.5);
+    }
+
+    #[test]
+    fn the_example_of_a_cone_keeps_its_two_distances_equal() {
+        let file = include_str!("../../../examples/dandelin.pnm.json");
+        for (tilt, eccentricity) in [
+            (0.0, "0.00"),
+            (40.0, "0.74"),
+            (60.0, "1.00"),
+            (75.0, "1.12"),
+        ] {
+            let mut c = Construction::from_json(file).unwrap();
+            c.parameters[0].value = tilt;
+            let lengths: Vec<String> = c
+                .solids
+                .iter()
+                .filter(|s| matches!(s.kind, SolidKind::Measure { .. }))
+                .map(|s| label_of(&c, s.id))
+                .collect();
+            assert!(
+                lengths.len() == 2 && lengths[0] == lengths[1],
+                "at {tilt}°: {lengths:?}"
+            );
+            let text = c.live_texts().into_values().next().unwrap();
+            assert_eq!(text.problem, None);
+            assert!(text.shown.ends_with(eccentricity), "{}", text.shown);
+        }
+    }
+
+    #[test]
+    fn the_angles_of_a_cone_follow_sliders_and_say_what_is_wrong() {
+        let (mut c, cone, plane) = cut_cone(30.0, 10.0);
+        let Some(SolidKind::TiltedPlane { by, degrees, .. }) = c.solid(plane).map(|s| &s.kind)
+        else {
+            panic!("a tilted plane");
+        };
+        assert_eq!((by.as_deref(), *degrees), (Some("t"), 10.0));
+        // The sliders are needed.
+        assert!(c.remove_parameter("a").is_err() && c.remove_parameter("t").is_err());
+        let make = |c: &mut Construction, by: &str| {
+            c.add_solid(SolidKind::Cone {
+                apex: 1,
+                toward: 2,
+                degrees: 0.0,
+                by: Some(by.into()),
+            })
+        };
+        // A number is kept as one, with or without its sign.
+        for text in ["25", " 25° "] {
+            let id = make(&mut c, text).unwrap();
+            assert!(matches!(
+                c.solid(id).unwrap().kind,
+                SolidKind::Cone { degrees, by: None, .. } if degrees == 25.0
+            ));
+        }
+        for (text, word) in [
+            ("90", "between"),
+            ("0", "between"),
+            ("x", "x"),
+            ("2 q", "q"),
+            ("a° + 1", "degrees"),
+            ("1/0", "value"),
+        ] {
+            let error = make(&mut c, text).unwrap_err().to_string();
+            assert!(error.contains(word), "{text}: {error}");
+        }
+        // A cone that is closed for a while takes what is on it along, and brings it back.
+        let cut = c.add_solid(SolidKind::PlaneCone { plane, cone }).unwrap();
+        c.parameters[0].value = 0.0;
+        assert!(runs_of(&c, cut).is_empty());
+        c.parameters[0].value = 40.0;
+        assert_eq!(runs_of(&c, cut).len(), 1);
+        // Hyperbolic space has no such cone.
+        let mut h = Construction::new();
+        h.geometry.family = crate::geometry::GeometryFamily::Hyperbolic;
+        let apex = h.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let toward = h.add_solid_point(v(0.0, 0.0, 0.5)).unwrap();
+        assert!(h
+            .add_solid(SolidKind::Cone {
+                apex,
+                toward,
+                degrees: 30.0,
+                by: None
+            })
+            .is_err());
     }
 }
 

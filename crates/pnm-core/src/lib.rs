@@ -40,6 +40,7 @@ pub mod pdf_font;
 pub mod projective;
 mod quotient;
 mod region;
+mod round_cone;
 mod scone;
 mod sconic;
 mod sconstruct;
@@ -2276,6 +2277,10 @@ impl Construction {
                     !refs.iter().any(|(point, _)| point == name)
                         && vecexpr::Expression::parse(expr)
                             .is_ok_and(|e| e.names().iter().any(|n| n == name))
+                }
+                solid::SolidKind::Cone { by: Some(by), .. }
+                | solid::SolidKind::TiltedPlane { by: Some(by), .. } => {
+                    has(expr::Expr::parse_in(by, &scope))
                 }
                 _ => false,
             });

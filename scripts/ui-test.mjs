@@ -49,6 +49,7 @@ const FIGURES = {
   'slid.json': () => globe([0, 0], [1, 0], [0, 1], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
   'south.json': () => globe([0, 0], [2.6, -.4], [-.3, -.7]),
   'pole.json': () => globe([0, 0], [40, 0], [0, 1]),
+  'dandelin.json': () => readFileSync(new URL('../examples/dandelin.pnm.json', import.meta.url)),
 };
 /** A triangle on the sphere with its angles, and a text that adds them up. */
 const globe = (a, b, c, more) => file([...[a, b, c].map(([x, y], i) => ({ ...spot(i + 1, x, y), label: 'ABC'[i] })), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } },
@@ -244,6 +245,11 @@ const kinds = (list) => list.map((object) => object.kind.type).join(',');
 const bent = async (page) => {
   await page.until(`!document.querySelector('.bend-panel.moving')`, 'the plane to finish bending');
   await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
+};
+/** Waits until nothing in the 3D view moves any more: what is new there cannot be picked before. */
+const still3d = async (page) => {
+  await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the page to come to rest');
+  await page.until(`(async () => { const c = document.querySelector('canvas.space3d'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 400)); return before === c.toDataURL(); })()`, 'the 3D view to come to rest');
 };
 /** Waits until nothing on the canvas moves any more. */
 const still = (page) => page.until(`(async () => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 700)); return before === c.toDataURL(); })()`, 'the drawing to come to rest', 20000);
@@ -2622,6 +2628,97 @@ const TESTS = [
     await page.evaluate(`window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { blob.text().then((text) => window.saved.push(text)); return make(blob); }`);
     await pick(page, 'Export SVG');
     await page.until(`saved.some((text) => text.includes('A + B + C = ') && text.split('°</text>').length === 5)`, 'the SVG with the text and three angles');
+  })],
+  ['builds a cone, a tilted plane, their section and the spheres that touch both', (page) => inked(page, async () => {
+    // The apex, a point on the axis, a point of the plane and one that keeps the view as large as it is; then a place on the section, one of
+    // the plane beside the cone and one of the cone alone.
+    const places = [[0, 0, 0, 'S'], [0, 0, 2.4, 'O'], [0, 0, 1.2, 'I'], [3, 3, 0, 'E'], [1.2 * Math.tan(Math.PI / 6), 0, 1.2, 'R'], [1.5, 0, 1.2, 'P'], [0, -.8, -1.8, 'C']];
+    const open = async (count) => {
+      const solids = places.slice(0, count).map(([x, y, z, label], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+      await page.load('/empty');
+      await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([], { solids, next_solid_id: count + 1, parameters: [{ name: 't', value: 40, min: 0, max: 80 }] }))})`);
+      await page.load('/');
+      await page.press('button.origin');
+      await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+      if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+      await page.until(`${JSON.stringify(places.slice(0, count).map((p) => p[3]))}.every((name) => words[name])`, 'the points in space');
+      await still3d(page);
+      return page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(); return Object.fromEntries(Object.entries(words).map(([name, { x, y }]) => [name, [b.x + x - 9, b.y + y + 9]])); })()`);
+    };
+    const spots = await open(7), { O } = await open(4);
+    expect(Math.hypot(O[0] - spots.O[0], O[1] - spots.O[1]) < 1, `the view is another one without the marks: ${O} and ${spots.O}`);
+    const solids = () => page.evaluate('JSON.parse(eng.solids_json())');
+    const built = async (count, what) => { await page.until(`JSON.parse(eng.solids_json()).length === ${count}`, what); await still3d(page); return (await solids()).at(-1); };
+    const formula = (label, text) => page.evaluate(`(() => { const input = document.querySelector('input[aria-label^="${label}"]'); input.value = '${text}'; input.dispatchEvent(new Event('input', { bubbles: true })); input.blur(); })()`);
+    await pick(page, 'Cone of two nappes');
+    await page.until(`!!document.querySelector('input[aria-label^="Half-angle"]')`, 'the box for the angle');
+    await page.click(...spots.S);
+    await page.click(...spots.O);
+    const cone = await built(5, 'the cone');
+    expect(cone.kind.type === 'cone' && cone.kind.data.degrees === 30 && !cone.kind.data.by, JSON.stringify(cone));
+    await pick(page, 'Plane tilted on a cone');
+    await page.until(`!!document.querySelector('input[aria-label^="Tilt"]')`, 'the box for the tilt');
+    await formula('Tilt', 't');
+    await page.click(...spots.C);
+    await page.click(...spots.I);
+    const plane = await built(6, 'the tilted plane');
+    expect(plane.kind.type === 'tilted_plane' && plane.kind.data.by === 't' && plane.kind.data.cone === cone.id, JSON.stringify(plane));
+    await pick(page, 'Intersect (line, plane, sphere, cone)');
+    await page.click(...spots.C);
+    await page.click(...spots.P);
+    const section = await built(7, 'the section');
+    expect(section.kind.type === 'plane_cone', JSON.stringify(section));
+    // A point put on the section runs on it.
+    await page.key('Escape');
+    await page.key('p');
+    await page.click(...spots.R);
+    const point = await built(8, 'the point on the section');
+    expect(point.kind.type === 'point_on' && point.kind.data.object === section.id, JSON.stringify(point));
+    // Both spheres come together, each with its circle and its focus, and go with one undo.
+    await pick(page, 'Dandelin spheres (cone, plane)');
+    await page.click(...spots.C);
+    await page.click(...spots.P);
+    await built(14, 'the two spheres');
+    const parts = (await solids()).slice(8).map((s) => s.kind.type).sort().join();
+    expect(parts === 'cone_touch,cone_touch,dandelin,dandelin,plane_touch,plane_touch', parts);
+    await page.key('z', 'ctrl');
+    await built(8, 'the spheres to be undone');
+    // The angle of the plane is a slider now.
+    const tilt = `JSON.parse(eng.solids_json()).find((s) => s.id === ${plane.id}).kind.data`;
+    await slide(page, 't', .75);
+    await page.until(`eng.snapshot().parameters.find((p) => p.name === 't').value === 60`, 'the slider at 60');
+    expect((await page.evaluate(tilt)).by === 't', 'the plane does not follow the slider any more');
+  })],
+  ['turns the plane of an embedded cone with a slider, and runs a point on the section', (page) => inked(page, async () => {
+    await page.load(link(page, 'dandelin.json', '&embed=1&view=3d'));
+    const says = (e) => `document.querySelector('.globe-words')?.textContent.includes('= ${e}')`;
+    const names = (...list) => list.map((name) => `!!words['${name}']`).join(' && ');
+    // The two distances of M are one number, written twice.
+    const lengths = `[...new Set(Object.keys(words).filter((w) => /^\\d+(\\.\\d+)?$/.test(w)))].length === 1`;
+    await page.until(`!!window.eng && ${says('0.74')} && ${names('S', 'M', 'F₁', 'F₂', 'Q₁', 'Q₂')} && ${lengths}`, 'the cone with both spheres');
+    await still3d(page);
+    const M = await page.evaluate('words.M');
+    // The mouse over a point has the view drawn once more.
+    const over = (x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    // At the angle of a generator the section is a parabola with one sphere. M is as high as before, so it shows whether the view stands still.
+    for (const [part, e, there, gone] of [[.75, '1.00', ['F₁', 'Q₁'], ['F₂', 'Q₂']], [.9375, '1.12', ['F₁', 'F₂', 'Q₁', 'Q₂'], []], [0, '0.00', ['F₁', 'F₂', 'Q₁', 'Q₂'], []]]) {
+      await slide(page, 'θ', part);
+      await page.until(says(e), `the text with e = ${e}`);
+      await still3d(page);
+      await page.evaluate('words = {}');
+      await over(M.x - 9, M.y + 9);
+      await page.until(`${names('S', 'M', ...there)} && ${lengths}`, `the figure with e = ${e}`);
+      const now = await page.evaluate('words');
+      expect(gone.every((name) => !now[name]), `e = ${e}: ${gone} are still there`);
+      expect(Math.hypot(now.M.x - M.x, now.M.y - M.y) < 1, `e = ${e}: M went from ${M.x}, ${M.y} to ${now.M.x}, ${now.M.y}`);
+      await over(40, 300);
+    }
+    // On the circle M runs round, and both distances stay equal.
+    const held = `JSON.stringify(JSON.parse(eng.solids_json()).find((s) => s.label === 'M').kind.data.at)`;
+    const before = await page.evaluate(held);
+    await page.evaluate('words = {}');
+    await page.drag([M.x - 9, M.y + 9], [M.x - 60, M.y + 25]);
+    await page.until(`${held} !== ${JSON.stringify(before)} && words.M?.x < ${M.x - 20} && ${names('F₁', 'Q₁')}`, 'M to run on the section');
   })],
   ['shows an embedded flat sphere as large as there is room, with all its points and texts', (page) => inked(page, async () => {
     try {
