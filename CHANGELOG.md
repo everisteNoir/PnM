@@ -40,7 +40,8 @@ All notable changes to PnM are documented here.
 - **The region under a graph,** or between two: click where it begins on a graph, a number or a point, and where it ends. What lies
   below the axis has another colour. Its number is the integral or, with every part counted as positive, the area, and says which; Properties
   also makes it a left, right, middle, lower, upper or trapezoid sum of up to 1000 strips, whose number may be a slider. Lower and upper sums
-  take the least and the greatest value on each strip, wherever it is. A region called S is `{S:3}` in a text. SVG, PDF,
+  take the least and the greatest value on each strip, wherever it is, and **any point ξ** lets you choose the place: one for all strips, which a
+  slider can move, another on every strip, or places at random. Dots on the graph show where the heights are taken. A region called S is `{S:3}` in a text. SVG, PDF,
   TikZ, PNG and embedded figures have it. Euclidean plane only. See `docs/LIVE_TEXT.md`.
 - **Measures of space in texts.** `{AB}`, `{∠BAC}`, `{z(A)}`, `{area(T)}`, `{volume(T)}` and `{radius(S)}` work for the objects of the 3D view, and
   `{distance(A, P)}`, `{distance(d, e)}`, `{angle(d, P)}` and `{angle(P, Q)}` give what lies between points, lines and planes, skew lines included. The text

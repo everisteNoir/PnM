@@ -335,10 +335,12 @@ function functionRuns(id: number, width: number, height: number, view: CanvasVie
 type AreaSampler = (id: number, xMin: number, yMin: number, xMax: number, yMax: number, cols: number) => Float64Array | null;
 let areaSampler: AreaSampler | null = null;
 export function setAreaSampler(sampler: AreaSampler | null): void { areaSampler = sampler; }
-interface AreaCache { key: string; lo: Vec2; hi: Vec2; flat: Float64Array; /** Which number is written at it: another sum has other strips. */ says: string; /** The strips it had before, while they turn into the present ones. */ old: Float64Array | null; t0: number }
+interface AreaCache { key: string; lo: Vec2; hi: Vec2; flat: Float64Array; /** Which number is written at it and how it was asked for: another sum has other strips. */ says: string; /** The strips it had before, while they turn into the present ones. */ old: Float64Array | null; t0: number }
 const areaCache = new Map<number, AreaCache>();
 /** The engine joins strips narrower than this many pixels into one outline. */
 const NARROW = 3;
+/** How large the points are whose heights the strips of a sum have. */
+const DOT = 3;
 /** Milliseconds the strips of a sum take to turn into others. */
 const AREA_MS = 200;
 
@@ -354,7 +356,7 @@ function areaShape({ id, kind }: GeometryObject, width: number, height: number, 
   const flat = silentCurves.has(id) ? null : areaSampler?.(id, lo.x, lo.y, hi.x, hi.y, Math.round(width * (1 + 2 * over) / (lowQuality() && !(kind.type === 'graph_area' && kind.data.sum) ? 6 : NARROW)));
   // A deleted region, or one without ends, keeps its last shape while it fades out.
   if (!flat) return cache;
-  const says = measureValues.get(id)?.name ?? '';
+  const says = `${measureValues.get(id)?.name} ${JSON.stringify(kind.data)}`;
   const turned = cache && cache.says !== says;
   const made = { key, lo, hi, flat, says, old: turned ? cache.flat : cache?.old ?? null, t0: turned ? now : cache?.t0 ?? 0 };
   areaCache.set(id, made);
@@ -1092,6 +1094,7 @@ export function drawConstruction(
     }
   }
   lay();
+  drawChosen(context);
   if (lineMarks.size) for (const object of construction.objects) {
     if (lineMarks.has(object.id)) drawLineMarks(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), lit(object.id), width, height, view);
   }
@@ -1431,6 +1434,7 @@ function drawAreas(context: CanvasRenderingContext2D, construction: Construction
   const present = [...construction.objects.map((object) => ({ object, level: 1 })), ...(extras.ghosts ?? []).flatMap((ghost) => ghost.objects.map((object) => ({ object, level: 1 - smoothStep(Math.min(1, (extras.now - ghost.t0) / GHOST_MS)) })))]
     .filter(({ object }) => object.kind.type === 'graph_area' && (!silentCurves.has(object.id) || extras.fades?.has(object.id)));
   const used = new Set<number>();
+  chosenDots.length = 0;
   for (const { object, level } of present) {
     used.add(object.id);
     const on = lit(object.id), alpha = level * visibility(object, extras, on), opened = revealProgress(extras, object.id);
@@ -1466,6 +1470,8 @@ function drawAreas(context: CanvasRenderingContext2D, construction: Construction
           context.stroke();
         }
       }
+      const dots = runs.find(({ what }) => what === 5)?.run ?? [], beside = dots.length > 1 ? Math.abs(dots.at(-1)!.x - dots[0].x) / (dots.length - 1) : Infinity;
+      chosenDots.push({ dots, ink: above, alpha: Math.min(1, alpha * share) * opened * Math.min(1, Math.max(0, (beside - NARROW) / 5)) });
       context.beginPath();
       for (const { what, run } of runs) if (what === 4) { context.moveTo(run[0].x, run[0].y); context.lineTo(run[1].x, run[1].y); }
       context.lineWidth = object.style?.width ?? (on ? 1.8 : 1.2);
@@ -1479,6 +1485,21 @@ function drawAreas(context: CanvasRenderingContext2D, construction: Construction
     paint(shape.flat, turned);
   }
   for (const id of areaCache.keys()) if (!used.has(id)) areaCache.delete(id);
+}
+
+/** The points on the graphs whose heights the strips of the sums have, as `drawAreas` left them: they lie on the curves, which are drawn after the strips. */
+const chosenDots: { dots: Vec2[]; ink: string; alpha: number }[] = [];
+function drawChosen(context: CanvasRenderingContext2D): void {
+  context.save();
+  for (const { dots, ink, alpha } of chosenDots) {
+    if (alpha <= .003 || !dots.length) continue;
+    context.globalAlpha = alpha;
+    context.fillStyle = `rgba(${ink},1)`;
+    context.beginPath();
+    for (const p of dots) { context.moveTo(p.x + DOT, p.y); context.arc(p.x, p.y, DOT, 0, 2 * Math.PI); }
+    context.fill();
+  }
+  context.restore();
 }
 
 /** The topmost region under a graph that the screen point `(x, y)` lies in. */

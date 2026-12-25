@@ -26,7 +26,7 @@ impl ObjectKind {
             Self::Function { expression } | Self::Implicit { expression, .. } => vec![expression],
             Self::Parametric { x, y, .. } => vec![x, y],
             Self::Dilate { by: Some(by), .. } => vec![by],
-            Self::GraphArea(area) => area.numbers_mut(),
+            Self::GraphArea(area) => area.formulas_mut(),
             _ => Vec::new(),
         }
     }
@@ -54,12 +54,15 @@ impl Construction {
                 scope.params.push(parameter.clone());
                 [x, y].iter().filter_map(|s| read(s, &scope)).collect()
             }
-            ObjectKind::GraphArea(area) if !area.refs.is_empty() => {
-                self.named_numbers(object.id, scope)
-            }
             ObjectKind::GraphArea(area) => {
-                let numbers = area.numbers();
-                numbers.into_iter().filter_map(|s| read(s, scope)).collect()
+                let mut all: Vec<Expr> = if area.refs.is_empty() {
+                    let numbers = area.numbers();
+                    numbers.into_iter().filter_map(|s| read(s, scope)).collect()
+                } else {
+                    self.named_numbers(object.id, scope)
+                };
+                all.extend(area.choice(scope));
+                all
             }
             _ => Vec::new(),
         }

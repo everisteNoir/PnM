@@ -3981,6 +3981,25 @@ const TESTS = [
     await slide(page, 'n', 1);
     await says('upper sum (n = 12) = 10.16');
     await page.until('shades.size === 5', 'the strips to turn into others');
+    // The heights are taken where one says: at one place of every strip, at another on each, or anywhere.
+    await choose('Number of strips: a number or a slider', '3');
+    await choose('Sum of strips', 'point');
+    const XI = 'Where ξ is in its strip, from 0 to 1';
+    await page.until(`!!document.querySelector('[aria-label="${XI}"]')`, 'the place of ξ');
+    await choose(XI, '1');
+    await says('sum at chosen points (n = 3) = 14');
+    await choose(XI, 'if(i == 1, 1, 0)');
+    await says('sum at chosen points (n = 3) = 6');
+    const chosen = await page.evaluate(`(() => { const f = eng.graph_area(5, -5, -5, 5, 10, 400), end = f.length - 2; let i = end; while (i > 1 && !Number.isNaN(f[i - 2])) i -= 2; return [...f.slice(i, end)].join(); })()`);
+    expect(chosen === '1,1,1,1,2,4', `the places are ${chosen}`);
+    await page.evaluate('words = {}');
+    await press('Choose every ξ at random');
+    await page.until(`Object.keys(words).some((w) => /n = 3\\) = (?!14$|6$)/.test(w))`, 'other places');
+    await choose(XI, '2');
+    await page.until(`document.querySelector('.text-problem')?.textContent.includes('from 0, its left end, to 1')`, 'the reason why there is no sum');
+    await choose('Sum of strips', 'upper');
+    await choose('Number of strips: a number or a slider', 'n');
+    await says('upper sum (n = 12) = 10.16');
     // A number that cannot be read is put back, and one that is no number says why.
     await choose('Number of strips: a number or a slider', 'x + 1');
     await page.until(`document.querySelector('[aria-label="Number of strips: a number or a slider"]').value === 'n'`, 'the slider to be put back');

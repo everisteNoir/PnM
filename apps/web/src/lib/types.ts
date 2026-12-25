@@ -129,9 +129,9 @@ export interface TextObject { id: number; label?: string; hidden?: boolean; styl
 export interface ParametricObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'parametric'; data: { x: string; y: string; parameter: string; from: number; to: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
 /** Where on its strip a sum of Riemann takes the height. */
-export type SumRule = 'left' | 'right' | 'middle' | 'lower' | 'upper' | 'trapezoid';
+export type SumRule = 'left' | 'right' | 'middle' | 'lower' | 'upper' | 'trapezoid' | 'point';
 /** The region between a graph and the axis Ox, or the graph of `other`, with its integral, its area or a sum. */
-export interface GraphAreaObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'graph_area'; data: { function: number; other?: number; from: string; to: string; area?: boolean; sum?: { rule: SumRule; parts: string }; refs?: [string, number][] } }; }
+export interface GraphAreaObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'graph_area'; data: { function: number; other?: number; from: string; to: string; area?: boolean; sum?: { rule: SumRule; parts: string; at?: string }; refs?: [string, number][] } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
 export type GeometryObject = { layer?: number } & (

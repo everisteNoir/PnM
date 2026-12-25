@@ -67,7 +67,7 @@ impl Reading {
 }
 
 /// Reads the formula of a number.
-fn number_in(source: &str, scope: &Scope) -> Result<Expr, String> {
+pub(crate) fn number_in(source: &str, scope: &Scope) -> Result<Expr, String> {
     let number = Expr::parse_in(source, scope).map_err(|e| e.message)?;
     if number.mentions(&|e| matches!(e, Expr::X)) {
         return Err(format!(

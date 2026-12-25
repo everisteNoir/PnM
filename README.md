@@ -32,7 +32,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Conics:** ellipse, hyperbola (both branches), parabola, conic through five points or from its equation, tangent at a point, conic–conic and conic–circle intersections.
 - **Loci and envelopes** that follow the construction live as you drag.
 - **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (type `k = 2`, or `n = 3, 1..10, 1` for whole numbers only), and points, tangents and secants on them, and the points where they meet lines and each other.
-- **Calculus**: `f'(x)`, `f''(x)` and `integral(f, a, b)` in every formula, and the region under a graph or between two as an integral, an area or a sum of up to 1000 strips (left, right, middle, lower, upper, trapezoid).
+- **Calculus**: `f'(x)`, `f''(x)` and `integral(f, a, b)` in every formula, and the region under a graph or between two as an integral, an area or a sum of up to 1000 strips (left, right, middle, lower, upper, trapezoid, or at any points).
 - **Inequalities** in x and y and systems of them, with the common region hatched, the rest crossed out, and points on its corners.
 - **Vectors:** sums (parallelogram and tip to tail), multiples, projections and dot products that follow the vectors they were made from.
 - **Values in a text:** `a² = {BC^2}` always says what the figure measures, also in space, and formulas in LaTeX stand between dollar signs, as in `$a^2 = \val{BC^2}$`. See [docs/LIVE_TEXT.md](docs/LIVE_TEXT.md).

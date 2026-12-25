@@ -141,11 +141,11 @@
     };
   }
 
-  const SUMS: readonly (readonly [SumRule | '', string])[] = [['', 'none'], ['left', 'left'], ['right', 'right'], ['middle', 'middle'], ['lower', 'lower'], ['upper', 'upper'], ['trapezoid', 'trapezoid']];
+  const SUMS: readonly (readonly [SumRule | '', string])[] = [['', 'none'], ['left', 'left'], ['right', 'right'], ['middle', 'middle'], ['lower', 'lower'], ['upper', 'upper'], ['trapezoid', 'trapezoid'], ['point', 'any point ξ']];
   /** Why the region that is selected has no number. */
   $: areaProblem = positions && selectedObject?.kind.type === 'graph_area' ? engine?.graph_area_problem(selectedObject.id) : undefined;
   /** Changes the region that is selected; what cannot be read is put back in its box. */
-  function changeArea(change: Partial<GraphAreaObject['kind']['data']>, box?: HTMLInputElement): void {
+  function changeArea(change: Partial<GraphAreaObject['kind']['data']>, box?: HTMLInputElement, before = ''): void {
     if (selectedObject?.kind.type !== 'graph_area') return;
     const { refs: _, ...data } = selectedObject.kind.data;
     try {
@@ -153,8 +153,7 @@
       refresh();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
-      const key = change.sum ? data.sum?.parts : 'from' in change ? data.from : data.to;
-      if (box) box.value = key ?? '';
+      if (box) box.value = before;
     }
   }
 
@@ -272,11 +271,17 @@
           {@const { area, sum, from, to } = selectedObject.kind.data}
           <div class="property-row"><span>Number</span><button class="mini-toggle" aria-label="Number of the region" data-tip={area ? 'Every part counts as positive' : 'What lies below counts as negative'} onclick={() => changeArea({ area: !area || undefined })}>{area ? 'area' : 'integral'}</button></div>
           {#each [['From', 'from', from], ['To', 'to', to]] as const as [title, key, written] (key)}
-            <div class="property-row"><span>{title}</span><input class="name-input" type="text" maxlength="512" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="{title}: a number, a slider or x(A)" value={written} onchange={(event) => changeArea({ [key]: event.currentTarget.value }, event.currentTarget)} /></div>
+            <div class="property-row"><span>{title}</span><input class="name-input" type="text" maxlength="512" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="{title}: a number, a slider or x(A)" value={written} onchange={(event) => changeArea({ [key]: event.currentTarget.value }, event.currentTarget, written)} /></div>
           {/each}
-          <div class="property-row"><span>Sum</span><select class="name-input" aria-label="Sum of strips" value={sum?.rule ?? ''} onchange={(event) => changeArea({ sum: event.currentTarget.value ? { rule: event.currentTarget.value as SumRule, parts: sum?.parts ?? '6' } : undefined })}>{#each SUMS as [rule, title] (rule)}<option value={rule}>{title}</option>{/each}</select></div>
+          <div class="property-row"><span>Sum</span><select class="name-input" aria-label="Sum of strips" value={sum?.rule ?? ''} onchange={(event) => changeArea({ sum: event.currentTarget.value ? { rule: event.currentTarget.value as SumRule, parts: sum?.parts ?? '6', ...(event.currentTarget.value === 'point' ? { at: '0.3' } : {}) } : undefined })}>{#each SUMS as [rule, title] (rule)}<option value={rule}>{title}</option>{/each}</select></div>
           {#if sum}
-            <div class="property-row" transition:glide={{ y: -4, duration: 180 }}><span>Strips</span><input class="name-input" type="text" maxlength="512" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Number of strips: a number or a slider" value={sum.parts} onchange={(event) => changeArea({ sum: { ...sum, parts: event.currentTarget.value } }, event.currentTarget)} /></div>
+            <div class="property-row" transition:glide={{ y: -4, duration: 180 }}><span>Strips</span><input class="name-input" type="text" maxlength="512" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Number of strips: a number or a slider" value={sum.parts} onchange={(event) => changeArea({ sum: { ...sum, parts: event.currentTarget.value } }, event.currentTarget, sum.parts)} /></div>
+          {/if}
+          {#if sum?.at !== undefined}
+            <div transition:glide={{ y: -4, duration: 180 }}>
+              <div class="property-row"><span>ξ in its strip</span><input class="name-input" type="text" maxlength="512" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Where ξ is in its strip, from 0 to 1" value={sum.at} onchange={(event) => changeArea({ sum: { ...sum, at: event.currentTarget.value } }, event.currentTarget, sum.at)} /></div>
+              <div class="property-row"><span class="text-note">From 0, the left end, to 1, the right one: a number, a slider, or a formula with <code>i</code>, the number of the strip.</span><button class="mini-toggle" aria-label="Choose every ξ at random" data-tip="Another place on every strip" onclick={() => changeArea({ sum: { ...sum, at: `abs(fractionalPart(1000sin(i + ${Math.floor(Math.random() * 1000)})))` } })}>random</button></div>
+            </div>
           {/if}
           <div class="property-row"><span>Number on canvas</span><button class="mini-toggle" aria-label="Number on canvas" aria-pressed={!currentStyle.size_hidden} onclick={() => applyStyle({ size_hidden: !currentStyle.size_hidden || undefined })}>{currentStyle.size_hidden ? 'hidden' : 'shown'}</button></div>
           {#if areaProblem}<p class="text-note" transition:glide={{ y: -4, duration: 180 }}><span class="text-problem" role="status">{areaProblem}</span></p>{/if}

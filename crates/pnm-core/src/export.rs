@@ -239,13 +239,13 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     let (min, max) = (lo - Vec2::new(pad_x, pad_y), hi + Vec2::new(pad_x, pad_y));
     let (min, max) = crate::export_marks::with_texts(construction, min, max);
 
-    let (areas, outlines) = graph_areas(construction, min, max);
+    let (areas, outlines, chosen) = graph_areas(construction, min, max);
     let mut scene = Scene {
         min,
         max,
         regions: [regions(construction, min, max), areas].concat(),
         textures: textures(construction, min, max),
-        points: Vec::new(),
+        points: chosen,
         lines: Vec::new(),
         circles: Vec::new(),
         polygons: Vec::new(),
@@ -436,6 +436,8 @@ pub(crate) fn implicit_runs(
 const AREA: f64 = 0.22;
 /// How many places a picture is wide for the outline of such a region.
 const AREA_COLUMNS: usize = 600;
+/// How large the points are whose heights a sum takes.
+const CHOSEN: f64 = 2.5;
 
 /// The regions under graphs, above the axis and below it in two colours, and the lines at their ends or round the strips of
 /// a sum.
@@ -443,13 +445,23 @@ fn graph_areas(
     construction: &Construction,
     min: Vec2,
     max: Vec2,
-) -> (Vec<SceneRegion>, Vec<ScenePath>) {
-    let (mut fills, mut lines) = (Vec::new(), Vec::new());
+) -> (Vec<SceneRegion>, Vec<ScenePath>, Vec<ScenePoint>) {
+    let (mut fills, mut lines, mut chosen) = (Vec::new(), Vec::new(), Vec::new());
     for object in construction.objects.iter().filter(|o| !o.hidden) {
         let Some(drawn) = construction.graph_area(object.id, (min, max), AREA_COLUMNS) else {
             continue;
         };
         let own = object.style.clone().unwrap_or_default();
+        chosen.extend(drawn.chosen.iter().map(|position| ScenePoint {
+            label: String::new(),
+            position: *position,
+            derived: false,
+            style: Style {
+                point_size: Some(CHOSEN),
+                name_hidden: true,
+                ..own.clone()
+            },
+        }));
         for below in [false, true] {
             let mut style = own.clone();
             if below {
@@ -492,7 +504,7 @@ fn graph_areas(
             });
         }
     }
-    (fills, lines)
+    (fills, lines, chosen)
 }
 
 /// Every inequality faintly.

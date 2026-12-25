@@ -5,8 +5,8 @@
 //! Everything is a matter of the height `h = f - g`. A lower and an upper sum take the least and the greatest `h` there
 //! is on a strip, wherever on it that is.
 
-use crate::expr::{Env, Expr, Program};
-use crate::integral::integrate;
+use crate::expr::{Env, Expr, Program, Scope};
+use crate::integral::{integrate, through};
 use crate::{
     Construction, GeometryError, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE,
     PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
@@ -29,6 +29,8 @@ const MIDDLE: usize = 64;
 const MARGIN: f64 = 0.25;
 /// How high and how low a picture is made to show a region, next to how wide it is.
 const TALLEST: f64 = 3.0;
+/// How far from the axis the number of a region under one graph is written, in pixels.
+const ASIDE_PX: f64 = 18.0;
 
 /// Where on its strip a sum takes the height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +42,8 @@ pub enum Rule {
     Lower,
     Upper,
     Trapezoid,
+    /// At the places that `at` of the sum chooses.
+    Point,
 }
 
 impl Rule {
@@ -51,6 +55,7 @@ impl Rule {
             Self::Lower => "lower sum",
             Self::Upper => "upper sum",
             Self::Trapezoid => "trapezoid sum",
+            Self::Point => "sum at chosen points",
         }
     }
 }
@@ -61,7 +66,14 @@ impl Rule {
 pub struct Sum {
     pub rule: Rule,
     pub parts: String,
+    /// Where on each strip `Rule::Point` takes the height: from 0, its left end, to 1, its right one. A formula of sliders
+    /// and of [`STRIP`], the number of the strip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
+
+/// What the number of a strip is called, counted from 1 on the left.
+const STRIP: &str = "i";
 
 /// The region between the graph of `function` and the axis Ox, or the graph of `other`. Its ends are formulas and may
 /// name objects of the figure, as in `x(A)`; `refs` are those names.
@@ -99,6 +111,23 @@ impl GraphArea {
             .collect()
     }
 
+    /// The formula of the places that a sum chooses, with the names of `scope`.
+    pub(crate) fn choice(&self, scope: &Scope) -> Option<Expr> {
+        let mut scope = scope.clone();
+        scope.params.push(STRIP.into());
+        Expr::parse_in(self.sum.as_ref()?.at.as_ref()?, &scope).ok()
+    }
+
+    /// Every formula of it, as it is written.
+    pub(crate) fn formulas_mut(&mut self) -> Vec<&mut String> {
+        let parts =
+            (self.sum.iter_mut()).flat_map(|sum| [&mut sum.parts].into_iter().chain(&mut sum.at));
+        [&mut self.from, &mut self.to]
+            .into_iter()
+            .chain(parts)
+            .collect()
+    }
+
     pub(crate) fn dependencies(&self) -> Vec<ObjectId> {
         let named = self.refs.iter().map(|(_, id)| *id);
         (std::iter::once(self.function).chain(self.other))
@@ -122,6 +151,8 @@ pub struct DrawnArea {
     pub pieces: Vec<(bool, Vec<Vec2>)>,
     pub ends: Vec<[Vec2; 2]>,
     pub strips: bool,
+    /// The places on the graphs whose heights the strips have.
+    pub chosen: Vec<Vec2>,
 }
 
 /// One strip of a sum: from where to where, and the heights of both graphs that stand for it at its left and right side.
@@ -131,6 +162,8 @@ struct Strip {
     to: f64,
     f: [f64; 2],
     g: [f64; 2],
+    /// Where both heights were taken, if it was at one place.
+    at: Option<f64>,
 }
 
 impl Strip {
@@ -222,6 +255,8 @@ struct Region {
     turned: bool,
     area: bool,
     sum: Option<(Rule, usize)>,
+    /// For `Rule::Point`, where each strip takes its height, from 0 to 1.
+    chosen: Vec<f64>,
 }
 
 impl Region {
@@ -344,6 +379,8 @@ impl Region {
                     Rule::Right => [to; 2],
                     Rule::Middle => [0.5 * (from + to); 2],
                     Rule::Trapezoid => [from, to],
+                    Rule::Point if self.chosen[i] == 1.0 => [to; 2],
+                    Rule::Point => [from + (to - from) * self.chosen[i]; 2],
                     Rule::Lower => [self.greatest(&|x| -height(x), from, to, looks)?; 2],
                     Rule::Upper => [self.greatest(&height, from, to, looks)?; 2],
                 };
@@ -352,6 +389,7 @@ impl Region {
                     to,
                     f: places.map(|x| self.at(f, x)),
                     g: places.map(|x| self.at(g, x)),
+                    at: (rule != Rule::Trapezoid).then_some(places[0]),
                 };
                 strip.number(false).is_finite().then_some(strip)
             };
@@ -399,10 +437,7 @@ impl Region {
                 let mut ends = vec![self.from];
                 ends.extend(self.crossings(&h, self.from, self.to, LOOKS));
                 ends.push(self.to);
-                let size = |x: f64| h(x).abs();
-                (ends.windows(2))
-                    .map(|two| integrate(&size, two[0], two[1]))
-                    .sum()
+                through(&|x| h(x).abs(), &ends)
             })?,
         };
         let number = if self.turned && !self.area {
@@ -414,24 +449,29 @@ impl Region {
         number.is_finite().then_some(number + 0.0)
     }
 
-    /// Where its number is written: the middle of what is drawn, or of its stretch when there is no such.
-    fn middle(&self) -> Vec2 {
+    /// Where its number is written: in the middle of what is drawn, or of its stretch when there is no such; under a single
+    /// graph `aside` of the axis, on the side where less of it lies, so that it covers none of the strips.
+    fn middle(&self, aside: f64) -> Vec2 {
         self.with(|f, g| {
-            let (mut weight, mut sum) = (0.0, Vec2::ZERO);
+            let (mut weight, mut sum, mut above) = (0.0, Vec2::ZERO, 0.0);
             for i in 0..MIDDLE {
                 let x = self.from + self.width() * (i as f64 + 0.5) / MIDDLE as f64;
                 let (f, g) = (f(x), g(x));
                 let height = (f - g).abs();
                 weight += height;
+                above += f - g;
                 sum = sum + Vec2::new(x, 0.5 * (f + g)) * height;
             }
             let middle = sum * (1.0 / weight);
+            if self.g.is_none() && middle.x.is_finite() {
+                return Vec2::new(middle.x, if above < 0.0 { aside } else { -aside });
+            }
             if middle.is_finite() && middle.y.abs() <= MAX_ABS_COORDINATE {
                 return middle;
             }
             let x = 0.5 * (self.from + self.to);
             let y = 0.5 * (f(x) + g(x));
-            Vec2::new(x, if y.is_finite() { y } else { 0.0 })
+            Vec2::new(x, if y.is_finite() { y } else { -aside })
         })
     }
 
@@ -614,7 +654,32 @@ impl Construction {
         if area.other == Some(area.function) {
             return Err(refused("a region between graphs needs two of them"));
         }
+        if let Some(at) = area.sum.as_mut().and_then(|sum| sum.at.as_mut()) {
+            *at = at.trim().to_string();
+        }
+        self.choice(None, &area)?;
         Ok(area)
+    }
+
+    /// The formula by which a sum chooses its places, read as the object `id` reads it.
+    pub(crate) fn choice(
+        &self,
+        id: Option<ObjectId>,
+        area: &GraphArea,
+    ) -> Result<Option<Expr>, GeometryError> {
+        let (rule, at) = match &area.sum {
+            Some(sum) => (sum.rule, &sum.at),
+            None => return Ok(None),
+        };
+        if at.is_some() != (rule == Rule::Point) {
+            return Err(refused(
+                "a sum at chosen points needs to know which they are",
+            ));
+        }
+        let (mut scope, _) = self.expr_context(id);
+        scope.params.push(STRIP.into());
+        let read = |text: &String| crate::named::number_in(text, &scope).map_err(refused);
+        at.as_ref().map(read).transpose()
     }
 
     /// Checks a region of a file, or one that has been changed.
@@ -637,6 +702,7 @@ impl Construction {
                 "a region lies between the graphs of functions".into(),
             ));
         }
+        self.choice(Some(id), area)?;
         if !area.refs.is_empty() {
             return self.check_named(id);
         }
@@ -657,7 +723,7 @@ impl Construction {
             }
         }
         let sum = match &area.sum {
-            Some(Sum { rule, parts }) => {
+            Some(Sum { rule, parts, .. }) => {
                 let count = numbers.last().copied().unwrap_or(f64::NAN).round();
                 if !(1.0..=MAX_PARTS).contains(&count) {
                     return Err(format!(
@@ -668,6 +734,21 @@ impl Construction {
             }
             None => None,
         };
+        let mut chosen = Vec::new();
+        if let Some(formula) = self.choice(Some(id), area).map_err(|e| e.to_string())? {
+            let (_, earlier) = self.expr_context(Some(id));
+            let mut env = self.expr_env(&earlier);
+            for strip in 1..=sum.map_or(0, |(_, count)| count) {
+                env.params.insert(STRIP, strip as f64);
+                let at = formula.eval_in(f64::NAN, &env);
+                if !(0.0..=1.0).contains(&at) {
+                    return Err(format!(
+                        "a point of a strip is chosen from 0, its left end, to 1, its right one: strip {strip} has none there"
+                    ));
+                }
+                chosen.push(at);
+            }
+        }
         let program = |id: ObjectId| {
             let (scope, earlier) = self.expr_context(Some(id));
             let env: Env = self.expr_env(&earlier);
@@ -688,19 +769,22 @@ impl Construction {
             turned: numbers[0] > numbers[1],
             area: area.area,
             sum,
+            chosen,
         })
     }
 
-    /// The number of a region and where it is written.
+    /// The number of a region and where it is written at `pixels_per_unit`.
     pub(crate) fn graph_area_value(
         &self,
         id: ObjectId,
         area: &GraphArea,
         positions: &HashMap<ObjectId, Vec2>,
+        pixels_per_unit: f64,
     ) -> (Option<f64>, Option<Vec2>) {
+        let aside = ASIDE_PX / pixels_per_unit.max(f64::MIN_POSITIVE);
         self.region_now(id, area, positions)
             .map_or((None, None), |region| {
-                (region.number(), Some(region.middle()))
+                (region.number(), Some(region.middle(aside)))
             })
     }
 
@@ -759,6 +843,7 @@ impl Construction {
         let (from, to) = (region.from.max(min.x), region.to.min(max.x));
         let place = (frame.1.x - frame.0.x) / columns as f64;
         let narrow = |parts: usize| region.width() / (parts as f64) < place;
+        let mut chosen = Vec::new();
         let (pieces, ends) = match region.sum {
             _ if from >= to => (Vec::new(), Vec::new()),
             Some((rule, parts)) => {
@@ -767,7 +852,13 @@ impl Construction {
                 let pieces = if narrow(parts) {
                     joined(seen)
                 } else {
-                    seen.flat_map(|s| s.pieces()).collect()
+                    let seen: Vec<Strip> = seen.collect();
+                    for (at, s) in seen.iter().filter_map(|s| Some((s.at?, s))) {
+                        chosen.push(Vec2::new(at, s.f[0]));
+                        chosen.extend(region.g.as_ref().map(|_| Vec2::new(at, s.g[0])));
+                    }
+                    chosen.retain(|p| (min.y..=max.y).contains(&p.y));
+                    seen.iter().flat_map(Strip::pieces).collect()
                 };
                 (pieces, Vec::new())
             }
@@ -794,6 +885,7 @@ impl Construction {
                 .filter(|(_, ring)| ring.len() > 2)
                 .collect(),
             ends,
+            chosen,
             strips: region.sum.is_some_and(|(_, parts)| !narrow(parts)),
         })
     }
@@ -860,6 +952,7 @@ mod tests {
         Some(Sum {
             rule,
             parts: parts.into(),
+            at: None,
         })
     }
 
@@ -1036,6 +1129,95 @@ mod tests {
         };
         assert_eq!(drawn(4.0, 400), (3, 4000, false));
         assert_eq!(drawn(4.0, 4000), (1000, 4000, true));
+    }
+
+    #[test]
+    fn a_region_lies_under_the_graph_of_an_integral() {
+        let mut c = Construction::new();
+        c.add_formula("f(x) = 3x^2 - 3").unwrap();
+        // x^3 - 3x, which is above the axis from -1.73 to 0 and below it from there to 1.73.
+        let sum_of = c.add_formula("integral(f, 0, x)").unwrap();
+        let root = 3.0_f64.sqrt();
+        for (to, both) in [(root, 4.5), (2.0, 2.25 + 2.5)] {
+            let mut region = area(sum_of, "-sqrt(3)", &to.to_string());
+            region.area = true;
+            let id = c.add_graph_area(region).unwrap();
+            assert!((number(&c, id).expect("an area") - both).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_sum_takes_its_heights_where_it_is_told_to() {
+        let at = |place: &str| {
+            under("x^2", |a| {
+                a.sum = sum(Rule::Point, "6");
+                a.sum.as_mut().unwrap().at = Some(place.into());
+            })
+        };
+        near(at("0"), 6.875);
+        near(at("1"), 11.375);
+        near(at("1/2"), 8.9375);
+        // Another place on every strip: its left end on the first three, its right end on the others.
+        let ends = [0.0, 0.5, 1.0, 2.0, 2.5, 3.0_f64];
+        near(
+            at("if(i <= 3, 0, 1)"),
+            ends.iter().map(|x| 0.5 * x * x).sum(),
+        );
+        let anywhere = at("abs(fractionalPart(1000sin(i)))").unwrap();
+        assert!(6.875 < anywhere && anywhere < 11.375);
+        assert_eq!(at("i"), None);
+
+        let mut c = Construction::new();
+        let slide = |c: &mut Construction, value: f64| {
+            c.set_parameter(crate::Parameter {
+                name: "t".into(),
+                value,
+                min: 0.0,
+                max: 1.0,
+                step: None,
+            })
+            .unwrap();
+        };
+        slide(&mut c, 0.0);
+        let f = c.add_formula("f(x) = x^2").unwrap();
+        let mut region = area(f, "0", "3");
+        region.sum = Some(Sum {
+            rule: Rule::Point,
+            parts: "3".into(),
+            at: Some(" t ".into()),
+        });
+        let id = c.add_graph_area(region.clone()).unwrap();
+        near(number(&c, id), 5.0);
+        slide(&mut c, 1.0);
+        near(number(&c, id), 14.0);
+        let frame = (Vec2::new(-1.0, -10.0), Vec2::new(4.0, 10.0));
+        let chosen = c.graph_area(id, frame, 400).unwrap().chosen;
+        assert_eq!(chosen, [1.0, 2.0, 3.0].map(|x| Vec2::new(x, x * x)));
+        assert!(c.remove_parameter("t").is_err());
+        // Nothing else is chosen from, and no other rule chooses.
+        for (rule, at) in [
+            (Rule::Point, None),
+            (Rule::Left, Some("0")),
+            (Rule::Point, Some("x")),
+            (Rule::Point, Some("s")),
+        ] {
+            let mut other = region.clone();
+            other.sum = sum(rule, "3");
+            other.sum.as_mut().unwrap().at = at.map(str::to_string);
+            assert!(c.set_graph_area(id, other).is_err(), "{rule:?} at {at:?}");
+        }
+    }
+
+    #[test]
+    fn the_number_stands_beside_the_axis() {
+        let mut c = Construction::new();
+        let f = c.add_formula("x^2").unwrap();
+        let g = c.add_formula("-1").unwrap();
+        for (id, up) in [(f, -1.0), (g, 1.0)] {
+            c.add_graph_area(area(id, "-1", "1")).unwrap();
+            let anchor = c.measurements(50.0).last().unwrap().anchor;
+            assert!((anchor - Vec2::new(0.0, up * ASIDE_PX / 50.0)).length() < 1e-9);
+        }
     }
 
     #[test]

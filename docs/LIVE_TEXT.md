@@ -72,9 +72,13 @@ the second click on another graph makes it the region between the two, and a cli
 Properties has its ends and says what its number is:
 
 - the **integral**, in which what lies below the axis, or where the first graph is below the second, counts as negative, or the **area**, in which nothing does;
-- a **sum** of strips of one width instead: `left`, `right`, `middle`, `lower`, `upper` or `trapezoid`. The number of strips is a number or a formula, such as a slider `n`, rounded
+- a **sum** of strips of one width instead: `left`, `right`, `middle`, `lower`, `upper`, `trapezoid` or `any point ξ`. The number of strips is a number or a formula, such as a slider `n`, rounded
   to a whole number from 1 to 1000. Lower and upper sums take the least and the greatest height on each strip, not only at its sides. The sum of a
   region that is counted as an area is made of the heights without their signs.
+
+With **any point ξ** you say where on each strip the height is taken, from 0, its left end, to 1, its right one. `0.3` or a slider `t` is the same place on
+all; a formula with `i`, the number of the strip from 1 on the left, is another on each, as `if(i <= 3, 0, 1)`; and **random** writes one
+that scatters them. As the strips get narrower every choice comes to the same integral. The dots on the graph are the places.
 
 The label on the figure says which number it is, `S: upper sum (n = 6) = 11.38`, and can be hidden. If there is no such number, Properties says why.
 Regions, like graphs, exist in the Euclidean plane only.

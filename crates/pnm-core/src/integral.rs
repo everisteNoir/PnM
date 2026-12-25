@@ -103,10 +103,18 @@ pub(crate) fn integrate(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Option<f64> {
         return Some(0.0);
     }
     if a > b {
-        return integrate(f, b, a).map(|value| -value);
+        return through(f, &[b, a]).map(|value| -value);
     }
+    through(f, &[a, b])
+}
+
+/// The integral from the first of some ascending places to the last, for a function that has its corners at them.
+pub(crate) fn through(f: &dyn Fn(f64) -> f64, places: &[f64]) -> Option<f64> {
     let mut pieces: Vec<Piece> = Vec::new();
-    let mut waiting = vec![(a, b, 0)];
+    let mut waiting: Vec<(f64, f64, u32)> = (places.windows(2))
+        .filter(|two| two[0] < two[1])
+        .map(|two| (two[0], two[1], 0))
+        .collect();
     let mut holes = 0;
     loop {
         while let Some((from, to, depth)) = waiting.pop() {
@@ -143,9 +151,11 @@ pub(crate) fn integrate(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Option<f64> {
         let middle = 0.5 * (worst.from + worst.to);
         let stuck = middle <= worst.from || middle >= worst.to;
         if error <= AIM * size || stuck || pieces.len() >= MAX_PIECES {
-            // Beside a pole that is no number of the machine the pieces end at its last digits, where the rule sees nothing any more.
-            let finest =
-                |p: &&Piece| p.to - p.from < RELATIVE_TOLERANCE * p.from.abs().max(p.to.abs());
+            // Beside a pole that is no number of the machine the pieces end at its last digits, where the rule sees nothing any
+            // more. A stretch that was as short from the start is no such piece.
+            let finest = |p: &&Piece| {
+                p.depth > 0 && p.to - p.from < RELATIVE_TOLERANCE * p.from.abs().max(p.to.abs())
+            };
             let lost: f64 = pieces.iter().filter(finest).map(|p| p.size).sum();
             let total: f64 = pieces.iter().map(|p| p.value).sum();
             // Halves that cancel leave the last digits of their sizes.
@@ -232,6 +242,13 @@ impl Sums {
             .min_by(|(a, _), (b, _)| (a - x).abs().total_cmp(&(b - x).abs()))?;
         if from == x {
             return Some(sum);
+        }
+        // So near to a known place the rule would see only the last digits of the function.
+        if (x - from).abs() <= PARAMETER_TOLERANCE * x.abs().max(from.abs()) {
+            let y = f(0.5 * (from + x));
+            if y.is_finite() {
+                return Some(sum + y * (x - from));
+            }
         }
         if let Some(more) = integrate(f, from, x) {
             self.keep(x, sum + more);

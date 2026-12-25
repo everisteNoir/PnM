@@ -605,7 +605,8 @@ impl Construction {
         let mut out = Vec::new();
         for object in &self.objects {
             if let ObjectKind::GraphArea(area) = &object.kind {
-                let (value, anchor) = self.graph_area_value(object.id, area, &positions);
+                let (value, anchor) =
+                    self.graph_area_value(object.id, area, &positions, pixels_per_unit);
                 out.extend(anchor.map(|anchor| Measurement {
                     id: object.id,
                     value,

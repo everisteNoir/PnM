@@ -1378,8 +1378,8 @@ impl PnmEngine {
     }
 
     /// The outlines of the region `id` in the box, which is `cols` places wide: each run of points is followed by a NaN and by
-    /// what it is: 0 a piece above, 1 a piece below, 2 and 3 the same for the strips of a sum, 4 the line at an end. Nothing
-    /// while the region has no ends or strips.
+    /// what it is: 0 a piece above, 1 a piece below, 2 and 3 the same for the strips of a sum, 4 the line at an end, 5 the
+    /// points whose heights the strips have. Nothing while the region has no ends or strips.
     pub fn graph_area(
         &self,
         id: u32,
@@ -1400,6 +1400,10 @@ impl PnmEngine {
         for end in &drawn.ends {
             flat.extend(end.iter().flat_map(|p| [p.x, p.y]));
             flat.extend([f64::NAN, 4.0]);
+        }
+        if !drawn.chosen.is_empty() {
+            flat.extend(drawn.chosen.iter().flat_map(|p| [p.x, p.y]));
+            flat.extend([f64::NAN, 5.0]);
         }
         Some(flat)
     }
