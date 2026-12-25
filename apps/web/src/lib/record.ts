@@ -54,16 +54,23 @@ export function startRecording(scene: RecordingScene): Recording {
   const stream = frame.captureStream(30);
   const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8_000_000 });
   const chunks: Blob[] = [];
-  recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-  recorder.start(500);
+  let begun = () => {};
+  const pictures = new Promise<void>((resolve) => { begun = resolve; });
+  recorder.ondataavailable = (event) => {
+    if (event.data.size) chunks.push(event.data);
+    // A single byte comes ahead of the first picture.
+    if (event.data.size > 1) begun();
+  };
+  recorder.start(250);
   return {
-    stop: () => new Promise((resolve) => {
+    // An encoder stopped while it is still starting gives nothing, so the last frame is held until it has given a picture.
+    stop: () => Promise.race([pictures, new Promise((resolve) => setTimeout(resolve, 5000))]).then(() => new Promise((resolve) => {
       recorder.onstop = () => {
         cancelAnimationFrame(handle);
         stream.getTracks().forEach((track) => track.stop());
         resolve({ blob: new Blob(chunks, { type }), extension: type.startsWith('video/mp4') ? 'mp4' : 'webm' });
       };
       recorder.stop();
-    }),
+    })),
   };
 }
