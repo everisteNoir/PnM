@@ -152,7 +152,9 @@ impl ObjectKind {
                 b: c,
             }
             | Self::AngleBisector { a, vertex: b, b: c }
-            | Self::Angle { a, vertex: b, b: c }
+            | Self::Angle {
+                a, vertex: b, b: c, ..
+            }
             | Self::Arc {
                 center: a,
                 start: b,

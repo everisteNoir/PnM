@@ -160,7 +160,7 @@ export function clipRunsToView(runs: Map<number, Float64Array>, view: CanvasView
   return out;
 }
 /**
- * An angle of a hyperbolic document: its vertex, where the first arm leaves (radians), how far its arc opens
+ * An angle: its vertex, where the first arm leaves (radians), how far its arc opens
  * counter-clockwise, and what it measures (which is not the arc in a model that bends angles).
  */
 export interface AngleShape { vertex: Vec2; first: number; sweep: number; size: number; }
@@ -1059,7 +1059,7 @@ export function drawConstruction(
   }
   lay();
   drawNames(context, dots, width, height, dpr);
-  drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
+  drawAngles(context, construction, width, height, view, lit);
   drawMeasures(context, construction, width, height, view, lit);
   for (const object of construction.objects) {
     const world = object.kind.type === 'text' ? textPositions.get(object.id) : undefined;
@@ -1460,39 +1460,27 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
   context.fill();
 }
 
-/** Angles: an arc at the vertex from the first ray anticlockwise to the second, with its size in degrees. */
-function drawAngles(context: CanvasRenderingContext2D, construction: Construction, positions: PointPositions, straights: StraightGeometries, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+/** Angles that open or close to their other form, and the shape each had. */
+const angleMoves = new Map<number, { t0: number; from: AngleShape }>();
+
+/** An angle as it is drawn now: on its way when it was made the inner one, or the one all the way round. */
+function angleNow(id: number): AngleShape | undefined {
+  const shape = (spacetime ?? hyperbolicAngleShapes).get(id), move = angleMoves.get(id);
+  if (!shape || !move) return shape;
+  const t = smoothStep(Math.min(1, (performance.now() - move.t0) / NAME_MS)), of = (a: number, b: number) => a + (b - a) * t;
+  // Both forms have an arm in common, so the arc turns by the shorter way.
+  const turn = (shape.first - move.from.first) % (Math.PI * 2), first = turn > Math.PI ? turn - Math.PI * 2 : turn < -Math.PI ? turn + Math.PI * 2 : turn;
+  return { vertex: shape.vertex, first: move.from.first + first * t, sweep: of(move.from.sweep, shape.sweep), size: of(move.from.size, shape.size) };
+}
+
+/** Angles: an arc at the vertex that opens anticlockwise, with its size in degrees. */
+function drawAngles(context: CanvasRenderingContext2D, construction: Construction, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
   for (const object of construction.objects) {
     if (object.hidden) continue;
-    let vertex: Vec2 | null = null;
-    let first = 0;
-    let sweep = 0;
-    let size: number | null = null;
-    if (hyperbolicShapes || spacetime) {
-      // The engine reads the arms off the geodesics, and says what the angle measures: in a model that keeps
-      // angles that is what is seen.
-      const shape = (spacetime ?? hyperbolicAngleShapes).get(object.id);
-      if (!shape) continue;
-      ({ vertex, first, sweep, size } = shape);
-    } else if (object.kind.type === 'angle') {
-      const { a, vertex: v, b } = object.kind.data;
-      const pa = positions.get(a), pv = positions.get(v), pb = positions.get(b);
-      if (!pa || !pv || !pb) continue;
-      vertex = pv;
-      first = Math.atan2(pa.y - pv.y, pa.x - pv.x);
-      sweep = Math.atan2(pb.y - pv.y, pb.x - pv.x) - first;
-    } else if (object.kind.type === 'line_angle') {
-      const f = straights.get(object.kind.data.first), g = straights.get(object.kind.data.second);
-      if (!f || !g) continue;
-      // Where the two lines cross; parallel lines have no vertex to draw at.
-      const det = f.direction.x * g.direction.y - f.direction.y * g.direction.x;
-      if (Math.abs(det) < 1e-12) continue;
-      const t = ((g.origin.x - f.origin.x) * g.direction.y - (g.origin.y - f.origin.y) * g.direction.x) / det;
-      vertex = { x: f.origin.x + f.direction.x * t, y: f.origin.y + f.direction.y * t };
-      first = Math.atan2(f.direction.y, f.direction.x);
-      sweep = Math.atan2(g.direction.y, g.direction.x) - first;
-    } else continue;
-    sweep = ((sweep % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    // The engine reads the arms, and says what the angle measures: in a model that keeps angles that is what is seen.
+    const shape = angleNow(object.id);
+    if (!shape) continue;
+    const { vertex, first, sweep, size } = shape;
     const v = screenPoint(vertex, width, height, view);
     const manim = isManim();
     // The Manim stage marks an angle as a filled jade wedge with a thin edge of the stage's colour, its name inside.
@@ -1511,7 +1499,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
       context.stroke();
       if (object.kind.type !== 'measure') {
         const mid = first + sweep / 2;
-        const text = object.label ?? `${((size ?? sweep) * 180 / Math.PI).toFixed(0)}°`;
+        const text = object.label ?? `${(size * 180 / Math.PI).toFixed(0)}°`;
         context.fillStyle = `rgb(${behind('17,17,17')})`;
         context.textBaseline = 'middle';
         const px = object.label ? 17 : 12;
@@ -1534,7 +1522,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     context.font = uiFont(11);
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(spacetime ? `φ = ${measureNumber(size ?? 0)}` : `${((size ?? sweep) * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
+    context.fillText(spacetime ? `φ = ${measureNumber(size)}` : `${(size * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
     context.restore();
   }
 }
@@ -2044,8 +2032,13 @@ function namePlace(object: GeometryObject): [number, number, number] {
   return rest.map((to, i) => move.from[i] + (to - move.from[i]) * smoothStep(Math.max(0, t))) as [number, number, number];
 }
 
-/** Starts the names whose place or visibility differs between two states of the document on their way. */
+/** Starts the names whose place or visibility differs between two states of the document on their way, and the angles of another kind. */
 export function followNames(before: readonly GeometryObject[], after: readonly GeometryObject[]): void {
+  const inner = new Map(before.flatMap((object) => (object.kind.type === 'angle' ? [[object.id, !!object.kind.data.inner]] : [])));
+  for (const object of after) {
+    const from = object.kind.type === 'angle' && inner.has(object.id) && inner.get(object.id) !== !!object.kind.data.inner && angleNow(object.id);
+    if (from) angleMoves.set(object.id, { t0: performance.now(), from });
+  }
   const placed = (object: GeometryObject) => object.style?.name_hidden || object.style?.name_offset;
   if (!before.some(placed) && !after.some(placed)) return;
   const was = new Map(before.map((object) => [object.id, object]));
@@ -2058,8 +2051,8 @@ export function followNames(before: readonly GeometryObject[], after: readonly G
 
 /** Whether a name is still on its way. One that is not drawn any more is let go. */
 export function namesMoving(now: number): boolean {
-  for (const [id, move] of nameMoves) if (now - move.t0 > NAME_MS) nameMoves.delete(id);
-  return nameMoves.size > 0;
+  for (const moves of [nameMoves, angleMoves]) for (const [id, move] of moves) if (now - move.t0 > NAME_MS) moves.delete(id);
+  return nameMoves.size + angleMoves.size > 0;
 }
 
 /** Where a name stands from its point, and the size of its letters. */

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::{PI, TAU};
 
-use crate::export_marks::{angles, number};
+use crate::export_marks::number;
 use crate::expr::{is_reserved, Expr, Op, Scope};
 use crate::measure::Quantity;
 use crate::{drawn, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
@@ -32,8 +32,7 @@ pub(crate) type Reference = (usize, usize, ObjectId);
 #[derive(Clone, PartialEq)]
 pub(crate) enum Ask {
     Measured(ObjectId),
-    /// An angle; one between three points is the smaller of the two they make.
-    Angle(ObjectId, bool),
+    Angle(ObjectId),
     X(ObjectId),
     Y(ObjectId),
 }
@@ -42,7 +41,7 @@ impl Ask {
     /// What is asked about.
     pub(crate) fn of(&self) -> ObjectId {
         match self {
-            Self::Measured(id) | Self::Angle(id, _) | Self::X(id) | Self::Y(id) => *id,
+            Self::Measured(id) | Self::Angle(id) | Self::X(id) | Self::Y(id) => *id,
         }
     }
 }
@@ -270,8 +269,13 @@ impl<'a> Reader<'a> {
         if a == vertex || b == vertex {
             return Err("an angle needs three different points".into());
         }
-        let id = self.add(ObjectKind::Angle { a, vertex, b });
-        Ok(self.ask(Ask::Angle(id, true)))
+        let id = self.add(ObjectKind::Angle {
+            a,
+            vertex,
+            b,
+            inner: true,
+        });
+        Ok(self.ask(Ask::Angle(id)))
     }
 
     /// The value of a single object: the length of a segment, a measurement, an angle.
@@ -279,9 +283,7 @@ impl<'a> Reader<'a> {
         match self.kind(id) {
             ObjectKind::Segment { .. } => self.measure(Quantity::Length, vec![id]),
             ObjectKind::Measure { .. } => Ok(self.ask(Ask::Measured(id))),
-            ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
-                Ok(self.ask(Ask::Angle(id, false)))
-            }
+            ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => Ok(self.ask(Ask::Angle(id))),
             // The formula language knows the functions.
             ObjectKind::Function { .. } => Ok(name.into()),
             kind if kind.is_point() => Err(format!(
@@ -532,7 +534,8 @@ pub(crate) fn answers(
     // Spacetime measures an angle as a rapidity, which is a plain number.
     let plain = asked.is_minkowski() || asked.ck_spacetime();
     let turned: HashMap<ObjectId, f64> = if asks.iter().any(|a| matches!(a, Ask::Angle(..))) {
-        angles(asked)
+        asked
+            .view_angles(asked.view_map())
             .into_iter()
             .map(|(id, .., size)| (id, size))
             .collect()
@@ -545,13 +548,7 @@ pub(crate) fn answers(
                 Ask::Measured(id) => measured.get(id).copied(),
                 Ask::X(id) => positions.get(id).map(|p| p.x),
                 Ask::Y(id) => positions.get(id).map(|p| p.y),
-                Ask::Angle(id, smaller) => turned.get(id).map(|a| {
-                    if *smaller && !plain {
-                        a.min(TAU - a)
-                    } else {
-                        *a
-                    }
-                }),
+                Ask::Angle(id) => turned.get(id).copied(),
             };
             let angle = matches!(ask, Ask::Angle(..)) && !plain;
             (value.unwrap_or(f64::NAN), angle)

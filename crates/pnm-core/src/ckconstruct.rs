@@ -1203,7 +1203,7 @@ impl Construction {
             .iter()
             .filter_map(|object| {
                 let (vertex, a, mut b) = match &object.kind {
-                    ObjectKind::Angle { a, vertex, b } => {
+                    ObjectKind::Angle { a, vertex, b, .. } => {
                         let vertex = *solved.points.get(vertex)?;
                         let arm = |id| Some(plane.seen(vertex, *solved.points.get(id)?));
                         (vertex, arm(a)?, arm(b)?)

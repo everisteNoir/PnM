@@ -744,7 +744,7 @@ fn angle_at(
     kind: &ObjectKind,
 ) -> Option<(Vec2, Vec2, Vec2)> {
     match kind {
-        ObjectKind::Angle { a, vertex, b } => {
+        ObjectKind::Angle { a, vertex, b, .. } => {
             let v = HPoint::from(disk(positions, vertex)?);
             Some((
                 v.position(),
@@ -1167,8 +1167,7 @@ impl Construction {
             .iter()
             .filter_map(|o| {
                 let (vertex, from, to) = angle_at(&index, &positions, &o.kind)?;
-                let first = from.y.atan2(from.x);
-                let sweep = (to.y.atan2(to.x) - first).rem_euclid(std::f64::consts::TAU);
+                let (first, sweep) = o.kind.arc(from.y.atan2(from.x), to.y.atan2(to.x));
                 Some((o.id, vertex, first, sweep))
             })
             .collect()

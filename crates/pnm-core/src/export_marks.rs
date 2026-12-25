@@ -55,58 +55,6 @@ pub(crate) fn number(value: f64) -> String {
     text.replace('-', "−")
 }
 
-/// Every angle of the document as `(id, vertex, first arm in radians, anticlockwise sweep, size)`: the last
-/// is what the angle measures, which a model that bends angles does not draw.
-pub(crate) fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
-    match construction.geometry.family {
-        GeometryFamily::Hyperbolic
-        | GeometryFamily::Spherical
-        | GeometryFamily::Elliptic
-        | GeometryFamily::Curvature
-        | GeometryFamily::Torus
-        | GeometryFamily::Mobius
-        | GeometryFamily::KleinBottle
-        | GeometryFamily::Riemannian
-        | GeometryFamily::Inversive
-        | GeometryFamily::CayleyKlein => construction.view_angles(construction.view_map()),
-        GeometryFamily::Projective | GeometryFamily::Normed | GeometryFamily::Hilbert => Vec::new(),
-        GeometryFamily::Minkowski => construction.minkowski_angles(),
-        GeometryFamily::Euclidean => {
-            let positions = construction.positions();
-            let straights = construction.straight_geometries();
-            let heading = |d: Vec2| d.y.atan2(d.x);
-            construction
-                .objects
-                .iter()
-                .filter_map(|object| {
-                    let (vertex, from, to) = match &object.kind {
-                        ObjectKind::Angle { a, vertex, b } => {
-                            let v = *positions.get(vertex)?;
-                            (v, *positions.get(a)? - v, *positions.get(b)? - v)
-                        }
-                        ObjectKind::LineAngle { first, second } => {
-                            let (f, g) = (straights.get(first)?, straights.get(second)?);
-                            let det = f.direction.x * g.direction.y - f.direction.y * g.direction.x;
-                            // Parallel lines have no vertex to draw at.
-                            let t = ((g.origin.x - f.origin.x) * g.direction.y
-                                - (g.origin.y - f.origin.y) * g.direction.x)
-                                / det;
-                            if !t.is_finite() {
-                                return None;
-                            }
-                            (f.origin + f.direction * t, f.direction, g.direction)
-                        }
-                        _ => return None,
-                    };
-                    let first = heading(from);
-                    let sweep = (heading(to) - first).rem_euclid(TAU);
-                    Some((object.id, vertex, first, sweep, sweep))
-                })
-                .collect()
-        }
-    }
-}
-
 fn thin(style: &Option<Style>, opacity: f64) -> Style {
     let style = style.clone().unwrap_or_default();
     Style {
@@ -152,7 +100,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
     let unit = 1.0 / pixels_per_unit;
     let shown = |id: ObjectId| construction.get(id).filter(|o| !o.hidden);
 
-    for (id, vertex, first, sweep, size) in angles(construction) {
+    for (id, vertex, first, sweep, size) in construction.view_angles(construction.view_map()) {
         let Some(object) = shown(id) else { continue };
         let at = |angle: f64, radius: f64| vertex + Vec2::new(angle.cos(), angle.sin()) * radius;
         let steps = 2 + (sweep / TAU * 72.0).ceil() as u32;

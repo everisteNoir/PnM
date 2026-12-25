@@ -19,7 +19,7 @@ a² = {BC^2}
 | `{radius(c)}`, `{length(s)}`, `{slope(t)}` | A circle's radius, a segment's length, the slope of a line, a segment or a tangent |
 | `{dot(u, v)}` | The dot product of two vectors |
 | `{A}`, `{x(A)}`, `{y(A)}` | Where a point is: `(1.5, 2)`, or one of its coordinates |
-| `{s}` | The length of the segment s, or the value of the measurement or angle s |
+| `{s}` | The length of the segment s, or the value of the measurement or angle s, as it is written on the figure |
 | `{k}`, `{f(3)}` | A slider, and a function at a place |
 | `{2k + 1}`, `{BC^2 + AC^2}`, `{cos(∠BAC)}` | Any formula of these, with the functions listed under **Functions & equations** in the menu |
 | `{BC:2}` | With two decimals, 0 to 10 |

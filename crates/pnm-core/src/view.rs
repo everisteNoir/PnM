@@ -855,7 +855,8 @@ impl Construction {
             GeometryFamily::Spherical => self.spherical_angles(),
             GeometryFamily::Elliptic => self.elliptic_angles(),
             GeometryFamily::Curvature => self.kappa_angles(),
-            _ => self.hyperbolic_angles(),
+            GeometryFamily::Hyperbolic => self.hyperbolic_angles(),
+            _ => self.flat_angles(),
         };
         angles
             .into_iter()

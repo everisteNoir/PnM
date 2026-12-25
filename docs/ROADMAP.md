@@ -173,3 +173,19 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Toolbar customisation: hide and reorder tools, kept on the device, with Reset (2026-12-19).
 - [x] A draft store (IndexedDB) for documents too large for localStorage (2026-12-16).
 - [x] Automated UI interaction tests (2026-12-16): placing, dragging, undo/redo, context menu, palette, texts, drafts, video, 3D, the other geometries.
+
+## Nine additions for lessons (started 2026-12-25)
+
+In this order, on the branch `claude/hyperbolic-space`, at least one commit each; nothing is pushed before the owner agrees. For all of them: older
+`.pnm.json` files open and save unchanged (new fields are optional, `schema_version` stays 2, noted in `docs/COMPATIBILITY.md`), geometry stays in `pnm-core`,
+and what is new is in SVG, PDF, TikZ, PNG and embedded figures, in both themes.
+
+- [x] 1. The inner angle: an `Angle` that never passes 180°, the default of the tool; the arc, its number and `{α}` agree in every geometry.
+- [ ] 2. Names of segments, lines, rays, vectors, circles and graphs on the figure, off by default, outside the polygon a side belongs to.
+- [ ] 3. Marks: one to three arcs or a square on angles, one to three ticks on segments, one or two arrows for parallels. Only to look at.
+- [ ] 4. A step for sliders: `n = 3, 1..10, 1`.
+- [ ] 5. Points moved by the keyboard, in the app and in embedded figures.
+- [ ] 6. Formulas between `$…$` in texts on the figure, with live values as `\val{…}`.
+- [ ] 7. Cylinder, circular cone, frustum and solids of revolution, with volume and total area (Euclidean space only).
+- [ ] 8. Measures of space in texts: lengths, distances, angles, areas and volumes.
+- [ ] 9. Calculus: `f'(x)`, `integral(f, a, b)`, and the region under a graph or between two, with Riemann sums (Euclidean plane only).

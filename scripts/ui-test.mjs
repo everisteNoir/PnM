@@ -3280,6 +3280,35 @@ const TESTS = [
     await page.press('button[aria-label="Switch to 3D"]');
     await page.until(`document.querySelector('button.view-toggle')?.textContent === '3D space'`, 'the space of the draft');
   }],
+  ['measures the inner angle, which never passes 180°, and the other way round when asked', (page) => inked(page, async () => {
+    await lesson(page, [{ ...spot(1, -2, 1.5), label: 'A' }, { ...spot(2, 2, 1.5), label: 'B' }, { ...spot(3, -1, -1.5), label: 'C' }]);
+    await pick(page, 'Angle (point, vertex, point)');
+    for (const [x, y] of [[2, 1.5], [-2, 1.5], [-1, -1.5]]) await page.click(...await onScreen(page, x, y));
+    const list = await page.untilDraft((of) => kinds(of).endsWith('angle'), 'the angle');
+    expect(list.at(-1).kind.data.inner === true, 'the tool made another kind of angle');
+    await page.until(`!!words['71.6°']`, 'the size of the inner angle');
+    // Once round the vertex, the number goes up to half a turn and down again.
+    await page.key('Escape'); await page.key('v');
+    const sizes = [], from = await onScreen(page, -1, -1.5);
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from[0], y: from[1], button: 'left', clickCount: 1 });
+    for (let step = 0; step <= 36; step++) {
+      const turn = Math.atan2(-3, 1) + step * Math.PI / 18, [x, y] = await onScreen(page, -2 + 1.4 * Math.cos(turn), 1.5 + 1.4 * Math.sin(turn));
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1 });
+      sizes.push(await page.evaluate(`new Promise((done) => requestAnimationFrame(() => done(eng.hyperbolic_angles()[5] * 180 / Math.PI)))`));
+    }
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from[0], y: from[1], button: 'left', clickCount: 1 });
+    expect(sizes.every((size) => size >= 0 && size <= 180) && Math.max(...sizes) > 170 && Math.min(...sizes) < 10, `the sizes were ${sizes.map(Math.round)}`);
+    expect(sizes.every((size, i) => !i || Math.abs(size - sizes[i - 1]) < 10.5), `the size jumped: ${sizes.map(Math.round)}`);
+    await page.key('z', 'ctrl');
+    await page.evaluate(`words = {}`);
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.press('.inspector .object-row', 'Angle');
+    await page.press('button[aria-label="Inner angle"]');
+    await page.until(`!!words['288.4°']`, 'the angle all the way round');
+    await page.key('z', 'ctrl');
+    await page.evaluate(`words = {}`);
+    await page.until(`!!words['71.6°'] && !words['288.4°']`, 'the inner angle after undo');
+  })],
 ];
 
 async function main() {

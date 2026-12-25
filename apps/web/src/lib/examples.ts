@@ -170,7 +170,7 @@ export const EXAMPLES: readonly Example[] = [
       const hole = engine.add_hole(engine.add_point(0, 0), .5);
       const [a, b, c] = [engine.add_point(-3.4, -2), engine.add_point(3.4, -2), engine.add_point(0, 3.2)];
       const triangle = engine.add_polygon([a, b, c]);
-      const angles = [engine.add_angle(b, a, c), engine.add_angle(c, b, a), engine.add_angle(a, c, b)];
+      const angles = [engine.add_angle(b, a, c, true), engine.add_angle(c, b, a, true), engine.add_angle(a, c, b, true)];
       steps(engine, [
         { action: 'draw', targets: [hole], duration_ms: 1200, caption: 'A black hole' },
         { action: 'draw', targets: [triangle], duration_ms: 2600, caption: 'The quickest ways between three points round it' },
@@ -205,7 +205,7 @@ export const EXAMPLES: readonly Example[] = [
       engine.enter_surface('ring', .6, false);
       const triangle = (x: number, y: number, s: number): [number, number[]] => {
         const [a, b, c] = [engine.add_point(x - s, y - .8 * s), engine.add_point(x + s, y - .8 * s), engine.add_point(x, y + .9 * s)];
-        return [engine.add_polygon([a, b, c]), [engine.add_angle(b, a, c), engine.add_angle(c, b, a), engine.add_angle(a, c, b)]];
+        return [engine.add_polygon([a, b, c]), [engine.add_angle(b, a, c, true), engine.add_angle(c, b, a, true), engine.add_angle(a, c, b, true)]];
       };
       const [outer, wide] = triangle(-3, 0, 1.2);
       const [inner, narrow] = triangle(3, 3.1, 1.2);

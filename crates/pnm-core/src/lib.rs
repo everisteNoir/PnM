@@ -399,11 +399,14 @@ pub enum ObjectKind {
         f2: ObjectId,
         through: ObjectId,
     },
-    /// The angle at `vertex` from the ray towards `a` anticlockwise to the ray towards `b`.
+    /// The angle at `vertex` from the ray towards `a` anticlockwise to the ray towards `b`; an `inner` one is the smaller of
+    /// the two angles between the rays, at most half a turn.
     Angle {
         a: ObjectId,
         vertex: ObjectId,
         b: ObjectId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        inner: bool,
     },
     /// The angle from the direction of line `first` anticlockwise to the direction of line `second`, at their crossing.
     LineAngle {
@@ -631,6 +634,17 @@ impl ObjectKind {
         serde_json::from_value(value).map_err(unreadable)
     }
 
+    /// How an angle between arms that leave at `from` and `to` radians is drawn and measured: where its arc begins and how
+    /// far it opens anticlockwise, which for an inner angle is the shorter way round.
+    pub(crate) fn arc(&self, from: f64, to: f64) -> (f64, f64) {
+        let sweep = (to - from).rem_euclid(std::f64::consts::TAU);
+        if matches!(self, Self::Angle { inner: true, .. }) && sweep > std::f64::consts::PI {
+            (to, std::f64::consts::TAU - sweep)
+        } else {
+            (from, sweep)
+        }
+    }
+
     /// Objects this object is defined from.
     pub fn dependencies(&self) -> Vec<ObjectId> {
         match self {
@@ -687,7 +701,7 @@ impl ObjectKind {
             Self::CircleThroughThree { a, b, c } => vec![*a, *b, *c],
             Self::Polygon { vertices } => vertices.clone(),
             Self::PointOn { curve, .. } => vec![*curve],
-            Self::Angle { a, vertex, b } => vec![*a, *vertex, *b],
+            Self::Angle { a, vertex, b, .. } => vec![*a, *vertex, *b],
             Self::LineAngle { first, second } => vec![*first, *second],
             Self::Locus { tracer, mover } => vec![*tracer, *mover],
             Self::Envelope { path, mover } => vec![*path, *mover],
@@ -1748,7 +1762,26 @@ impl Construction {
         if pa == pv || pb == pv {
             return Err(GeometryError::IdenticalPoints);
         }
-        self.push_object(ObjectKind::Angle { a, vertex, b })
+        self.push_object(ObjectKind::Angle {
+            a,
+            vertex,
+            b,
+            inner: false,
+        })
+    }
+
+    /// Makes an angle the inner one between its rays, or the one opening anticlockwise from the first to the second.
+    pub fn set_angle_inner(&mut self, id: ObjectId, to: bool) -> Result<(), GeometryError> {
+        match self.objects.iter_mut().find(|o| o.id == id) {
+            Some(GeometryObject {
+                kind: ObjectKind::Angle { inner, .. },
+                ..
+            }) => {
+                *inner = to;
+                Ok(())
+            }
+            _ => Err(GeometryError::UnknownObject(id)),
+        }
     }
 
     /// The angle between two lines (or rays or segments), measured from the first one's direction to the second's.
@@ -4074,7 +4107,7 @@ impl Construction {
                         ));
                     }
                 }
-                ObjectKind::Angle { a, vertex, b } => {
+                ObjectKind::Angle { a, vertex, b, .. } => {
                     if [a, vertex, b].iter().collect::<BTreeSet<_>>().len() != 3 {
                         return Err(GeometryError::InvalidProject(
                             "an angle needs three different points".into(),
@@ -5233,6 +5266,99 @@ mod tests {
         }
         // Deleting the moving point removes both.
         assert!(c.add_locus(d, d).is_err());
+    }
+
+    #[test]
+    fn an_inner_angle_never_passes_half_a_turn_and_its_arc_number_and_name_agree() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let p = c.add_point(Vec2::new(1.0, -3.0)).unwrap();
+        for (id, name) in [(a, "A"), (b, "B"), (p, "C")] {
+            c.set_label(id, Some(name.into())).unwrap();
+        }
+        let angle = c.add_angle(b, a, p).unwrap();
+        c.set_label(angle, Some("α".into())).unwrap();
+        let text = c
+            .add_text("{∠BAC:1} {α:1}", Vec2::new(0.0, 1.0), None)
+            .unwrap();
+        let size = |c: &Construction| c.view_angles(c.view_map())[0].4.to_degrees();
+        let said = |c: &Construction| c.live_texts()[&text].shown.clone();
+        assert!((size(&c) - 288.434_949).abs() < 1e-5);
+        assert_eq!(said(&c), "71.6° 288.4°");
+        // As older files have it, and written back as it was.
+        assert!(!c.to_json().unwrap().contains("inner"));
+        c.set_angle_inner(angle, true).unwrap();
+        assert!((size(&c) - 71.565_051).abs() < 1e-5);
+        assert_eq!(said(&c), "71.6° 71.6°");
+        let (_, _, first, sweep, _) = c.view_angles(c.view_map())[0];
+        assert!((first.to_degrees() + 71.565_051).abs() < 1e-5 && sweep > 0.0);
+        assert!(
+            crate::export::to_svg(&c, &crate::export::ExportOptions::default())
+                .unwrap()
+                .contains("71.6°")
+        );
+        let read = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert!(matches!(
+            read.get(angle).unwrap().kind,
+            ObjectKind::Angle { inner: true, .. }
+        ));
+        // Once round: from nothing to half a turn and back, without a jump.
+        let mut before = 0.0;
+        for step in 0..=720 {
+            let turn = f64::from(step) * 0.5;
+            let (y, x) = turn.to_radians().sin_cos();
+            c.move_point(p, Vec2::new(3.0 * x, 3.0 * y)).unwrap();
+            let now = size(&c);
+            assert!((now - turn.min(360.0 - turn)).abs() < 1e-9, "{turn}: {now}");
+            assert!((now - before).abs() < 0.5 + 1e-9);
+            before = now;
+        }
+    }
+
+    #[test]
+    fn an_inner_angle_is_the_smaller_one_in_every_geometry() {
+        use crate::geometry::{GeometryConfig, GeometryFamily as F};
+        for family in [
+            F::Euclidean,
+            F::Hyperbolic,
+            F::Spherical,
+            F::Elliptic,
+            F::Torus,
+            F::Mobius,
+            F::KleinBottle,
+            F::Riemannian,
+            F::Inversive,
+            F::Minkowski,
+            F::CayleyKlein,
+        ] {
+            let mut c = Construction::new();
+            c.geometry = GeometryConfig::new(family);
+            let v = c.add_point(Vec2::new(0.05, 0.02)).unwrap();
+            let a = c.add_point(Vec2::new(0.35, 0.04)).unwrap();
+            let b = c.add_point(Vec2::new(0.25, -0.03)).unwrap();
+            let angle = c.add_angle(a, v, b).unwrap();
+            let shape = |c: &Construction| c.view_angles(c.view_map())[0];
+            let around = shape(&c);
+            c.set_angle_inner(angle, true).unwrap();
+            let inner = shape(&c);
+            assert!(inner.3 <= std::f64::consts::PI, "{family:?}: {inner:?}");
+            if matches!(family, F::Minkowski | F::CayleyKlein) {
+                // Their angles were never more than half a turn.
+                assert_eq!(around, inner);
+                continue;
+            }
+            assert!(
+                (around.4 + inner.4 - 2.0 * std::f64::consts::PI).abs() < 1e-9,
+                "{family:?}"
+            );
+            assert!(
+                (around.2 + around.3 - inner.2)
+                    .rem_euclid(2.0 * std::f64::consts::PI)
+                    .cos()
+                    > 1.0 - 1e-12
+            );
+        }
     }
 
     #[test]

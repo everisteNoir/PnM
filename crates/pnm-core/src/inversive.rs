@@ -1604,14 +1604,13 @@ impl Construction {
     /// The vertex, the first direction and the anticlockwise turn to the second.
     fn inversive_angle(&self, solved: &Solution, kind: &ObjectKind) -> Option<(Spot, f64, f64)> {
         match kind {
-            ObjectKind::Angle { a, vertex, b } => {
+            ObjectKind::Angle { a, vertex, b, .. } => {
                 let at = |id: &ObjectId| solved.points.get(id)?.at();
                 let (a, v, b) = (at(a)?, at(vertex)?, at(b)?);
                 if a == v || b == v {
                     return None;
                 }
-                let first = heading(a - v);
-                let sweep = (heading(b - v) - first).rem_euclid(TAU);
+                let (first, sweep) = kind.arc(heading(a - v), heading(b - v));
                 Some((Spot::of(v), first, sweep))
             }
             ObjectKind::LineAngle { first, second } => {

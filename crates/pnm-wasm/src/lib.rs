@@ -1140,7 +1140,7 @@ impl PnmEngine {
         out
     }
 
-    /// Every angle of a hyperbolic or spherical document as `[id, vertex_x, vertex_y, first, sweep, size, ...]`:
+    /// Every angle as `[id, vertex_x, vertex_y, first, sweep, size, ...]`:
     /// the first arm leaves at `first` radians and the arc opens counter-clockwise by `sweep` radians; `size`
     /// is what the angle measures, which differs from `sweep` in a model that bends angles.
     pub fn hyperbolic_angles(&self) -> Vec<f64> {
@@ -1502,8 +1502,21 @@ impl PnmEngine {
         self.create(|c| c.add_ellipse(oid(f1), oid(f2), oid(through)))
     }
 
-    pub fn add_angle(&mut self, a: u32, vertex: u32, b: u32) -> Result<u32, JsValue> {
-        self.create(|c| c.add_angle(oid(a), oid(vertex), oid(b)))
+    /// The angle at `vertex`: the inner one between the rays to `a` and `b`, or the one anticlockwise from the first to the second.
+    pub fn add_angle(&mut self, a: u32, vertex: u32, b: u32, inner: bool) -> Result<u32, JsValue> {
+        self.create(|c| {
+            let id = c.add_angle(oid(a), oid(vertex), oid(b))?;
+            c.set_angle_inner(id, inner)?;
+            Ok(id)
+        })
+    }
+
+    pub fn set_angle_inner(&mut self, id: u32, inner: bool) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| {
+                c.set_angle_inner(oid(id), inner)
+            })
+            .map_err(js_error)
     }
 
     pub fn add_locus(&mut self, tracer: u32, mover: u32) -> Result<u32, JsValue> {

@@ -6,6 +6,10 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Inner angles.** The Angle tool gives the angle between two rays, from 0° to 180°, whichever ray is clicked first; Properties
+  turns it into the angle that opens anticlockwise, up to 360°, as all were before. The arc, the number beside it and `{α}` in a text
+  say the same in every geometry and on the sphere in 3D. Angles of older drawings and of `.ggb` files stay as they are, and an
+  inner angle goes into a `.ggb` file with its own size.
 - **Figures from a web address, and figures inside other pages.** `?src=` opens a `.pnm.json` or `.ggb` file from the web in
   the app; with `embed=1` as well, only the figure is shown, with its sliders, zoom and a **Reset** button, for an
   `<iframe>`. `view`, `grid`, `axes` and `theme` choose how it is first shown. A figure that is only looked at leaves the

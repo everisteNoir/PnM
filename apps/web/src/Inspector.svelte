@@ -17,6 +17,8 @@
   export let tool: Tool;
   export let pinnedPoints: ReturnType<typeof fixedPoints>;
   export let open: boolean;
+  /** Whether an angle can be more than half a turn: not in spacetime or in a Cayley–Klein plane. */
+  export let turnsRound: boolean;
   /** Why the selected text shows a `?` in the place of a value. */
   export let textProblem: string | undefined;
   export let selectedId: number | null;
@@ -227,6 +229,10 @@
         {#if selectedObject.kind.type === 'text'}
           <textarea class="name-input text-content" rows="3" maxlength="2000" aria-label="Words of the text" value={selectedObject.kind.data.content} onchange={(event) => { try { engine?.set_text(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}></textarea>
           <p class="text-note">{#if textProblem}<span class="text-problem" role="status">? · {textProblem}</span>{:else}Values go in braces: <code>{'{BC}'}</code> <code>{'{angle(BAC)}'}</code> <code>{'{area(ABC)}'}</code> <code>{'{BC^2:2}'}</code>{/if}</p>
+        {/if}
+        {#if selectedObject.kind.type === 'angle' && turnsRound}
+          {@const inner = !!selectedObject.kind.data.inner}
+          <div class="property-row"><span>Measured</span><button class="mini-toggle" aria-label="Inner angle" aria-pressed={inner} data-tip={inner ? 'The smaller angle, up to 180°' : 'Anticlockwise from the first side, up to 360°'} onclick={() => { try { engine?.set_angle_inner(selectedObject!.id, !inner); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>{inner ? 'inside' : 'anticlockwise'}</button></div>
         {/if}
         <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
         {#if selectedObject.kind.type === 'point'}

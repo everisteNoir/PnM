@@ -897,7 +897,7 @@ fn sector_outline(arc: &SArc, ppu: f64, tol: f64) -> Option<Vec<f64>> {
 /// Vertex of an angle object and the directions (in the plane) of its two arms there.
 fn angle_at(index: &Index, positions: &Positions, kind: &ObjectKind) -> Option<(Vec2, f64, f64)> {
     let (v, ta, tb) = match kind {
-        ObjectKind::Angle { a, vertex, b } => {
+        ObjectKind::Angle { a, vertex, b, .. } => {
             let v = vec(positions, vertex)?;
             (
                 v,
@@ -1220,7 +1220,8 @@ impl Construction {
             .iter()
             .filter_map(|o| {
                 let (vertex, first, second) = angle_at(&index, &positions, &o.kind)?;
-                Some((o.id, vertex, first, (second - first).rem_euclid(TAU)))
+                let (first, sweep) = o.kind.arc(first, second);
+                Some((o.id, vertex, first, sweep))
             })
             .collect()
     }

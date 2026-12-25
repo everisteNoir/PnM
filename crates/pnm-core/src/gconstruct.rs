@@ -648,12 +648,12 @@ impl Solution {
                 outline(&sides)?;
                 self.polygons.insert(id, sides);
             }
-            ObjectKind::Angle { a, vertex, b } => {
+            ObjectKind::Angle { a, vertex, b, .. } => {
                 let v = at(vertex)?;
                 let arm = |p: Vec2| join(field, v, p).map(|j| j.way().y.atan2(j.way().x));
                 let (from, to) = (arm(at(a)?)?, arm(at(b)?)?);
-                self.angles
-                    .insert(id, (v, from, (to - from).rem_euclid(TAU)));
+                let (first, sweep) = object.kind.arc(from, to);
+                self.angles.insert(id, (v, first, sweep));
             }
             ObjectKind::Beam { source, toward } => {
                 let from = at(source)?;

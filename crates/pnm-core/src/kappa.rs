@@ -627,7 +627,7 @@ fn angle_at(
     kind: &ObjectKind,
 ) -> Option<(Vec2, f64, f64)> {
     match kind {
-        ObjectKind::Angle { a, vertex, b } => {
+        ObjectKind::Angle { a, vertex, b, .. } => {
             let v = *positions.get(vertex)?;
             let (ua, _) = plane.way(v, *positions.get(a)?)?;
             let (ub, _) = plane.way(v, *positions.get(b)?)?;
@@ -979,7 +979,8 @@ impl Construction {
             .iter()
             .filter_map(|o| {
                 let (vertex, first, second) = angle_at(plane, &index, &positions, &o.kind)?;
-                Some((o.id, vertex, first, (second - first).rem_euclid(TAU)))
+                let (first, sweep) = o.kind.arc(first, second);
+                Some((o.id, vertex, first, sweep))
             })
             .collect()
     }

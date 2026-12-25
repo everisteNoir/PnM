@@ -193,8 +193,23 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 inputs.push(radius.to_string());
                 Some(cmd("Circle", inputs, "conic"))
             }
-            ObjectKind::Angle { a, vertex, b } => {
-                Some(cmd("Angle", ins(&[*a, *vertex, *b]), "angle"))
+            ObjectKind::Angle {
+                a,
+                vertex,
+                b,
+                inner,
+            } => {
+                // `Angle(A, B, C)` opens anticlockwise from A, so the sides of an inner angle go in the order in which it is one.
+                let at = |id: &ObjectId| construction.point_position(*id);
+                let clockwise = (at(a).zip(at(vertex)).zip(at(b))).is_some_and(|((a, v), b)| {
+                    (a.x - v.x) * (b.y - v.y) < (a.y - v.y) * (b.x - v.x)
+                });
+                let (from, to) = if *inner && clockwise { (b, a) } else { (a, b) };
+                let mut step = cmd("Angle", ins(&[*from, *vertex, *to]), "angle");
+                if *inner {
+                    step.body = "<allowReflexAngle val=\"false\"/>".into();
+                }
+                Some(step)
             }
             ObjectKind::LineAngle { first, second } => {
                 Some(cmd("Angle", ins(&[*first, *second]), "angle"))
@@ -621,6 +636,27 @@ fn extras(object: &GeometryObject) -> String {
 mod tests {
     use super::*;
     use pnm_core::Vec2;
+
+    #[test]
+    fn an_inner_angle_keeps_its_size() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let p = c.add_point(Vec2::new(1.0, -3.0)).unwrap();
+        let angle = c.add_angle(b, a, p).unwrap();
+        for (inner, degrees) in [(false, 288.434_949), (true, 71.565_051)] {
+            c.set_angle_inner(angle, inner).unwrap();
+            let xml = export_geogebra(&c).xml;
+            assert_eq!(xml.contains("allowReflexAngle"), inner);
+            let back = crate::geogebra::import(&xml, None).unwrap().construction;
+            let size = back.view_angles(back.view_map())[0].4.to_degrees();
+            assert!((size - degrees).abs() < 1e-5, "{size}");
+            assert!(back
+                .objects
+                .iter()
+                .all(|o| !matches!(o.kind, ObjectKind::Angle { inner: true, .. })));
+        }
+    }
 
     #[test]
     fn the_name_of_a_point_keeps_its_place_and_stays_hidden() {
