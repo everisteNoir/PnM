@@ -24,7 +24,8 @@ a² = {BC^2}
 | `{2k + 1}`, `{BC^2 + AC^2}`, `{cos(∠BAC)}` | Any formula of these, with the functions listed under **Functions & equations** in the menu |
 | `{BC:2}` | With two decimals, 0 to 10 |
 
-Without a number of decimals, a value is written as measurements are: with four significant digits and no zeros at the end.
+Without a number of decimals, a value is written as measurements are: with four significant digits and no zeros at the end. A slider
+with a step is written in full: `{n}` is 3, and 12345, but never 3.00.
 
 An angle is written in degrees, and so are sums of angles and their multiples: `{∠BAC + ∠ABC}`. A plain number is not an angle, so what is left of a
 half turn is `{180° - ∠BAC}`, with the sign for degrees.

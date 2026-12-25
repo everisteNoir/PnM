@@ -1835,6 +1835,7 @@ impl PnmEngine {
         value: f64,
         min: f64,
         max: f64,
+        step: Option<f64>,
     ) -> Result<(), JsValue> {
         self.construction
             .set_parameter(pnm_core::Parameter {
@@ -1842,23 +1843,31 @@ impl PnmEngine {
                 value,
                 min,
                 max,
+                step,
             })
             .map_err(js_error)
     }
 
-    /// Makes a slider, or sets the one with this name; making one can be undone.
+    /// Moves a slider: one with a step to the nearest of its places, while the ends of another give way.
+    pub fn slide(&mut self, name: &str, value: f64) -> Result<(), JsValue> {
+        self.construction.slide(name, value).map_err(js_error)
+    }
+
+    /// Makes a slider, or sets the one with this name; all but another value can be undone.
     pub fn add_slider(
         &mut self,
         name: &str,
         value: f64,
         min: f64,
         max: f64,
+        step: Option<f64>,
     ) -> Result<(), JsValue> {
         let slider = pnm_core::Parameter {
             name: name.to_string(),
             value,
             min,
             max,
+            step,
         };
         self.history
             .record_slider(&mut self.construction, slider)

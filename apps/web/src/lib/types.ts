@@ -258,7 +258,7 @@ export interface ExportOptions { theme: 'print' | 'universe'; grid: boolean; axe
 export interface BendReport { curvature: number; blockers: { objects: number[]; constraints: number[]; solids: number[]; scene: boolean }; /** Drawn lengths that could not be kept as they measured. */ loosened: number }
 
 /** A slider: a named number that formulas read. */
-export interface ParameterInfo { name: string; value: number; min: number; max: number; }
+export interface ParameterInfo { name: string; value: number; min: number; max: number; step?: number; }
 
 export interface PnmEngine {
   snapshot(): Construction;
@@ -436,9 +436,11 @@ export interface PnmEngine {
   suggest(prefix: string, limit: number): string;
   check_expression(source: string): string;
   parameters_json(): string;
-  set_parameter(name: string, value: number, min: number, max: number): void;
+  set_parameter(name: string, value: number, min: number, max: number, step?: number): void;
+  /** Moves a slider: one with a step to the nearest of its places, while the ends of another give way. */
+  slide(name: string, value: number): void;
   /** Makes a slider, or sets the one with this name; making one can be undone. */
-  add_slider(name: string, value: number, min: number, max: number): void;
+  add_slider(name: string, value: number, min: number, max: number, step?: number): void;
   /** Removes a slider, which can be undone. One that a formula needs is refused. */
   remove_parameter(name: string): void;
   space_json(): string;

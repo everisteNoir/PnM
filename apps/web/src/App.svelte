@@ -616,7 +616,7 @@
     if (!engine) return '';
     if (!presenting || !baseParameters.length) return engine.to_json();
     const current = parameters.map((p) => ({ ...p }));
-    const put = (list: ParameterInfo[]) => { for (const p of list) { try { engine!.set_parameter(p.name, p.value, p.min, p.max); } catch { /* removed meanwhile */ } } };
+    const put = (list: ParameterInfo[]) => { for (const p of list) { try { engine!.set_parameter(p.name, p.value, p.min, p.max, p.step); } catch { /* removed meanwhile */ } } };
     put(baseParameters);
     try { return engine.to_json(); } finally { put(current); }
   }
@@ -1809,13 +1809,15 @@
     try { parameters = JSON.parse(engine.parameters_json()); } catch { parameters = []; }
   }
 
-  /** `k = 2` makes a slider, or sets one, and `k = 2, 0..3` says where it ends. */
+  /** `k = 2` makes a slider, or sets one, `k = 2, 0..3` says where it ends, and `k = 2, 0..3, 1` which steps it takes. */
   function sliderIn(text: string): ParameterInfo | null {
     const number = String.raw`\s*([-+]?(?:\d+\.?\d*|\.\d+))\s*`;
-    const found = new RegExp(String.raw`^\s*(\p{L}[\p{L}\d_]*)\s*=${number}(?:,${number}\.\.${number})?$`, 'u').exec(text);
+    const found = new RegExp(String.raw`^\s*(\p{L}[\p{L}\d_]*)\s*=${number}(?:,${number}\.\.${number}(?:,${number})?)?$`, 'u').exec(text);
     if (!found || found[1] === 'x' || found[1] === 'y') return null;
-    const [value, from, to] = found.slice(2).map(Number);
-    const old = parameters.find((p) => p.name === found[1]);
+    const [value, from, to, by] = found.slice(2).map(Number);
+    const old = parameters.find((p) => p.name === found[1]), step = found[5] ? by : found[3] ? undefined : old?.step;
+    // A slider with a step stays between its ends.
+    if (step !== undefined) return { name: found[1], value, min: found[3] ? from : old!.min, max: found[3] ? to : old!.max, step };
     const reach = Math.max(5, 2 * Math.abs(value));
     return { name: found[1], value, min: Math.min(value, found[3] ? from : old?.min ?? -reach), max: Math.max(value, found[3] ? to : old?.max ?? reach) };
   }
@@ -1842,11 +1844,14 @@
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
-  function changeParameter(parameter: ParameterInfo, value: number): void {
+  function changeParameter(parameter: ParameterInfo, input: HTMLInputElement): void {
+    const value = Number(input.value);
     if (!engine || !Number.isFinite(value)) return;
     try {
-      engine.set_parameter(parameter.name, value, Math.min(parameter.min, value), Math.max(parameter.max, value));
+      engine.slide(parameter.name, value);
       slidersChanged();
+      // A number between two steps is not kept, also where the slider stays where it was.
+      if (parameter.step) input.value = String(parameters.find((p) => p.name === parameter.name)?.value);
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
@@ -1926,11 +1931,11 @@
     try {
       const slider = sliderIn(formula);
       if (slider) {
-        engine.add_slider(slider.name, slider.value, slider.min, slider.max);
+        engine.add_slider(slider.name, slider.value, slider.min, slider.max, slider.step);
         suggestions = [];
         slidersChanged();
         refresh();
-        status = `Slider ${slider.name} from ${slider.min} to ${slider.max}`;
+        status = `Slider ${slider.name} from ${slider.min} to ${slider.max}${slider.step ? ` in steps of ${slider.step}` : ''}`;
         return;
       }
       selectedId = engine.add_formula(formula);
@@ -4357,8 +4362,8 @@
       {#each parameters as parameter (parameter.name)}
         <div class="slider" class:removable={!embedded} transition:glide={{ y: 0, duration: 180 }}>
           <b>{parameter.name}</b>
-          <input type="range" min={parameter.min} max={parameter.max} step={(parameter.max - parameter.min) / 200 || 0.01} value={parameter.value} oninput={(e) => changeParameter(parameter, Number(e.currentTarget.value))} aria-label={`Parameter ${parameter.name}`} />
-          <input class="num" type="number" step="any" value={parameter.value} onchange={(e) => changeParameter(parameter, Number(e.currentTarget.value))} aria-label={`Value of ${parameter.name}`} />
+          <input type="range" min={parameter.min} max={parameter.max} step={parameter.step ?? ((parameter.max - parameter.min) / 200 || 0.01)} value={parameter.value} oninput={(e) => changeParameter(parameter, e.currentTarget)} aria-label={`Parameter ${parameter.name}`} />
+          <input class="num" type="number" min={parameter.step && parameter.min} step={parameter.step ?? 'any'} value={parameter.value} onchange={(e) => changeParameter(parameter, e.currentTarget)} aria-label={`Value of ${parameter.name}`} />
           {#if !embedded}<button aria-label={`Remove the slider ${parameter.name}`} onclick={() => removeParameter(parameter.name)}>×</button>{/if}
         </div>
       {/each}
@@ -4432,7 +4437,7 @@
           <li><code>x^2 + y^2 = 1</code> circle · <code>x^2/4 + y^2 = 1</code> ellipse · <code>x*y = 1</code> hyperbola</li>
           <li><code>y^2 = x^3</code>, <code>sin(x) = y^2</code>, <code>x = 2</code> (vertical line)</li>
           <li>Inequalities shade a region: <code>y &gt; x^2</code>, or several at once, <code>x &gt;= 0, y &gt;= 0, x + 2y &lt; 4</code>.</li>
-          <li><code>k = 2</code> makes a slider, and <code>k = 2, 0..3</code> one that runs from 0 to 3. Any formula can use it: <code>(x - k)^2 + y^2 = 4</code>.</li>
+          <li><code>k = 2</code> makes a slider, and <code>k = 2, 0..3</code> one that runs from 0 to 3; <code>n = 3, 1..10, 1</code> takes only whole numbers. Any formula can use it: <code>(x - k)^2 + y^2 = 4</code>.</li>
         </ul>
         <p>Operators: <code>+ − * / ^</code>, <code>x²</code>, <code>2x</code>, <code>|x|</code>, <code>x!</code>, <code>30°</code>, comparisons <code>&lt; ≤ == ≠ &amp;&amp; ||</code>, <code>if(cond, a, b)</code>.</p>
       </section>

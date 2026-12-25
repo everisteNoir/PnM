@@ -631,6 +631,18 @@ impl Construction {
         })
     }
 
+    /// A slider with a step stands on a number of few digits, which a text writes in full.
+    fn written_in_full(&self, formula: &Expr) -> Option<String> {
+        let Expr::Var(name) = formula else {
+            return None;
+        };
+        let slider = self.parameters.iter().find(|p| p.name == *name)?;
+        let digits = slider.value.abs().to_string();
+        let after = digits.split_once('.').map_or(0, |(_, after)| after.len());
+        (slider.step.is_some() && after <= MOST_DECIMALS)
+            .then(|| written(slider.value, Some(after)))
+    }
+
     /// What every text with values in it says now.
     pub fn live_texts(&self) -> BTreeMap<ObjectId, LiveText> {
         if self.live_contents().next().is_none() {
@@ -667,8 +679,11 @@ impl Construction {
                     if !value.is_finite() {
                         return Err(gone());
                     }
+                    let full = self.written_in_full(&formula);
                     Ok(if degrees {
                         format!("{}°", written(value.to_degrees(), decimals))
+                    } else if let (None, Some(full)) = (decimals, full) {
+                        full
                     } else {
                         written(value, decimals)
                     })
@@ -814,6 +829,7 @@ mod tests {
             value,
             min: -100.0,
             max: 100.0,
+            step: None,
         })
         .unwrap();
     }

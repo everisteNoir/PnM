@@ -42,6 +42,23 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
     let mut counter = 0usize;
     let mut written_tangents: BTreeSet<(ObjectId, ObjectId)> = BTreeSet::new();
 
+    for (k, slider) in construction.parameters.iter().enumerate() {
+        taken.insert(slider.name.clone());
+        // Without a step GeoGebra chooses one itself.
+        let step = (slider.step).map_or(String::new(), |step| {
+            format!("<animation step=\"{step}\" speed=\"1\" type=\"0\" playing=\"false\"/>")
+        });
+        let _ = writeln!(
+            body,
+            "<element type=\"numeric\" label=\"{}\"><value val=\"{}\"/><show object=\"true\" label=\"true\"/><labelMode val=\"1\"/><slider min=\"{}\" max=\"{}\" absoluteScreenLocation=\"true\" width=\"200\" x=\"20\" y=\"{}\" fixed=\"true\" horizontal=\"true\" showAlgebra=\"true\"/>{step}</element>",
+            escape(&slider.name),
+            slider.value,
+            slider.min,
+            slider.max,
+            40 + 40 * k,
+        );
+    }
+
     let mut name_for = |object: &GeometryObject, taken: &mut BTreeSet<String>| -> String {
         let wanted = object.label.clone().filter(|l| {
             l.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
@@ -250,7 +267,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 inputs.push(now.unwrap_or(*factor).to_string());
                 if let Some(by) = by {
                     skipped.push(format!(
-                        "{tag}: written with the factor it has now, not with {by}: sliders are not written"
+                        "{tag}: written with the factor it has now, not with the formula {by}"
                     ));
                 }
                 inputs.push(label_of(center));
@@ -838,6 +855,35 @@ mod tests {
             .unwrap();
         let exported = export_geogebra(&c);
         assert_eq!(exported.skipped.len(), 1);
+    }
+
+    #[test]
+    fn sliders_go_there_and_back_with_their_steps() {
+        let slider = |name: &str, value, min, max, step| pnm_core::Parameter {
+            name: name.into(),
+            value,
+            min,
+            max,
+            step,
+        };
+        let mut c = Construction::new();
+        for one in [
+            slider("n", 3.0, 1.0, 10.0, Some(1.0)),
+            slider("a", 0.3, 0.0, 1.0, Some(0.1)),
+            slider("k", 1.25, -2.0, 3.0, None),
+        ] {
+            c.set_parameter(one).unwrap();
+        }
+        c.add_formula("n x + k").unwrap();
+        // An object of that name in GeoGebra would be the slider.
+        let named = c.add_point(Vec2::new(1.0, 2.0)).unwrap();
+        c.set_label(named, Some("a".into())).unwrap();
+        let exported = export_geogebra(&c);
+        assert!(exported.skipped.is_empty(), "{:?}", exported.skipped);
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
+        assert_eq!(back.construction.parameters, c.parameters);
+        assert_eq!(back.construction.objects().len(), 2);
     }
 
     #[test]

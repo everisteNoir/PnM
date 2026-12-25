@@ -535,6 +535,7 @@ mod tests {
             value,
             min: -100.0,
             max: 100.0,
+            step: None,
         })
         .unwrap();
     }

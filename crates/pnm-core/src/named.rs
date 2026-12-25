@@ -408,6 +408,7 @@ mod tests {
             value,
             min: -10.0,
             max: 10.0,
+            step: None,
         })
     }
 

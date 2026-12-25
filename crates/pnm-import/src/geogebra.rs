@@ -635,12 +635,36 @@ impl<'x> Run<'x> {
             read("min").unwrap_or(-10.0).min(value),
             read("max").unwrap_or(10.0).max(value),
         );
-        let parameter = pnm_core::Parameter {
+        let mut parameter = pnm_core::Parameter {
             name: label.to_string(),
             value,
             min,
             max,
+            step: None,
         };
+        // Every number has a step in the file, but only a slider moves by it.
+        let given = (node.children())
+            .find(|n| n.is_element() && n.tag_name().name() == "animation")
+            .and_then(|n| n.attribute("step"));
+        if let (Some(_), Some(given)) = (slider, given) {
+            let mut stepped = parameter.clone();
+            stepped.step = given.parse().ok();
+            if stepped.step.is_some() && stepped.validate().is_ok() {
+                stepped.settle();
+            }
+            let kept = (stepped.step).is_some_and(|step| {
+                (stepped.value - value).abs() <= pnm_core::PARAMETER_TOLERANCE * step
+            });
+            if kept && stepped.validate().is_ok() {
+                parameter = stepped;
+            } else {
+                self.note(
+                    Severity::Warning,
+                    Some(label),
+                    &format!("its step {given} was left out: the slider does not stand on one of its steps"),
+                );
+            }
+        }
         if self.construction.set_parameter(parameter).is_err() {
             return false;
         }
@@ -1813,6 +1837,30 @@ mod live_space_tests {
 </construction></geogebra>"#;
 
     #[test]
+    fn a_slider_keeps_its_step() {
+        let slider = |value: &str, step: &str| {
+            let xml = format!(
+                r#"<geogebra format="5.0"><construction>
+<element type="numeric" label="n"><value val="{value}"/><slider min="1" max="10"/>{step}</element>
+</construction></geogebra>"#
+            );
+            let read = import(&xml, None).unwrap();
+            let notes = read.report.diagnostics.len();
+            (read.construction.parameters[0].clone(), notes)
+        };
+        let (n, notes) = slider("3", r#"<animation step="1" type="0" playing="false"/>"#);
+        assert_eq!((n.value, n.step, notes), (3.0, Some(1.0), 1));
+        // Without a step GeoGebra chooses one by the zoom, as PnM does by the range.
+        let (n, notes) = slider("3", r#"<animation type="0" playing="false"/>"#);
+        assert_eq!((n.value, n.step, notes), (3.0, None, 1));
+        // The figure stays as it was where the slider had been set between two steps, or has no such step here.
+        for step in ["1", "0", "2k", "NaN"] {
+            let (n, notes) = slider("3.5", &format!(r#"<animation step="{step}"/>"#));
+            assert_eq!((n.value, n.step, notes), (3.5, None, 2), "{step}");
+        }
+    }
+
+    #[test]
     fn formula_points_import_live_and_follow_sliders() {
         let report = import(XML, Some("live.ggb")).expect("imports");
         let c = &report.construction;
@@ -1826,6 +1874,7 @@ mod live_space_tests {
             value: 1.0,
             min: 0.0,
             max: 1.0,
+            step: None,
         })
         .unwrap();
         assert_eq!(c.solid_point(d), Some(Vec3::new(4.0, 0.0, 1.0)));

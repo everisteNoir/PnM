@@ -23,7 +23,8 @@ Before saving:
 - Leave out what the reader does not need. The view fits itself to the figure when it opens.
 - **Points that must stay:** right click on them, choose **Bring forward** to put them on another layer, then **Lock layer**. Points of 3D
   space have no layers and can always be dragged.
-- **Sliders** come along with their ends and values. Type `k = 2` or `k = 2, 0..3` in the bar of the **Function graph** tool to make one.
+- **Sliders** come along with their ends and values. Type `k = 2` or `k = 2, 0..3` in the bar of the **Function graph** tool to
+  make one, and `n = 3, 1..10, 1` for one that takes only whole numbers.
 
 ### 2. Put the file on a server
 

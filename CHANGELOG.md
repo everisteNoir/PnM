@@ -15,6 +15,9 @@ All notable changes to PnM are documented here.
   polygon is turned over; that of a line, a ray or a graph stands where it leaves the picture. A name keeps clear of its line, can
   be dragged, and turns with a segment. It is in SVG, PDF, TikZ, PNG and embedded figures, and goes into and out of `.ggb` files.
   In 3D the lines and vectors of space have names too, and **Rename…** in the menu names any object there.
+- **Sliders with a step.** `n = 3, 1..10, 1` in the formula bar makes a slider of whole numbers, and any step will do. Dragged, typed, moved
+  by the keys or driven by a presentation, it stays on its steps and between its ends. Another step can be undone, and `.ggb` files now
+  carry sliders both ways.
 - **Marks for equal, parallel and right.** Properties gives a segment one to three ticks, a line one or two arrows in its middle, and an
   angle one to three arcs; the size of an angle can be hidden while its mark stays. An angle of exactly 90° has a square, which
   angles of older drawings get when asked. Arrows of parallel lines point the same way however the lines were drawn. The marks are only to

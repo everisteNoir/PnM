@@ -1094,9 +1094,28 @@ pub struct Parameter {
     pub value: f64,
     pub min: f64,
     pub max: f64,
+    /// The value is `min` and a whole number of these; without it, any value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+}
+
+/// How many decimals a number is written with.
+fn decimals(value: f64) -> usize {
+    (value.to_string().split_once('.')).map_or(0, |(_, after)| after.len())
 }
 
 impl Parameter {
+    /// Puts the value of a slider with a step on the nearest of its places: `min` and whole steps from there, up to `max`.
+    pub fn settle(&mut self) {
+        let Some(step) = self.step else { return };
+        let last = ((self.max - self.min) / step * (1.0 + RELATIVE_TOLERANCE)).floor();
+        let steps = ((self.value - self.min) / step).round().clamp(0.0, last);
+        // Three times 0.1 is 0.30000000000000004: a place has no more decimals than what it is made from.
+        let places = decimals(self.min).max(decimals(step));
+        let place = format!("{:.places$}", self.min + steps * step).parse::<f64>();
+        self.value = place.unwrap_or(self.min).min(self.max) + 0.0;
+    }
+
     pub fn validate(&self) -> Result<(), GeometryError> {
         let fail = |m: &str| {
             Err(GeometryError::InvalidProject(format!(
@@ -1123,6 +1142,14 @@ impl Parameter {
             || self.min > self.max
         {
             return fail("value and range must be finite with min <= max");
+        }
+        if (self.step).is_some_and(|step| {
+            !(step.is_finite()
+                && step > 0.0
+                && step <= MAX_ABS_COORDINATE
+                && (self.max - self.min) * RELATIVE_TOLERANCE <= step)
+        }) {
+            return fail("a step must be a positive number, and not too small for the range");
         }
         Ok(())
     }
@@ -2352,8 +2379,9 @@ impl Construction {
 
     /// Creates or updates a named parameter (a slider value). Names follow identifier rules and
     /// cannot shadow `x`, constants or built-in functions.
-    pub fn set_parameter(&mut self, parameter: Parameter) -> Result<(), GeometryError> {
+    pub fn set_parameter(&mut self, mut parameter: Parameter) -> Result<(), GeometryError> {
         parameter.validate()?;
+        parameter.settle();
         match self
             .parameters
             .iter_mut()
@@ -2372,6 +2400,19 @@ impl Construction {
             }
         }
         Ok(())
+    }
+
+    /// Moves a slider. One with a step goes to the nearest of its places; the ends of another give way to a value beyond them.
+    pub fn slide(&mut self, name: &str, value: f64) -> Result<(), GeometryError> {
+        let Some(slider) = self.parameters.iter().find(|p| p.name == name) else {
+            return Ok(());
+        };
+        let mut moved = slider.clone();
+        moved.value = value;
+        if moved.step.is_none() {
+            (moved.min, moved.max) = (moved.min.min(value), moved.max.max(value));
+        }
+        self.set_parameter(moved)
     }
 
     /// Removes a slider. One that a formula needs stays, since the formula could not be read without it; a text that names
@@ -2452,6 +2493,7 @@ impl Construction {
         for parameter in &mut still.parameters {
             if let Some(value) = frame.params.get(&parameter.name) {
                 parameter.value = *value;
+                parameter.settle();
             }
         }
         for object in &mut still.objects {
@@ -3542,8 +3584,12 @@ impl Construction {
         }
         let mut value: serde_json::Value = serde_json::from_str(source).map_err(unreadable)?;
         migrate(&mut value)?;
-        let construction: Self = serde_json::from_value(value).map_err(unreadable)?;
+        let mut construction: Self = serde_json::from_value(value).map_err(unreadable)?;
         construction.validate()?;
+        construction
+            .parameters
+            .iter_mut()
+            .for_each(Parameter::settle);
         Ok(construction)
     }
 
@@ -5472,6 +5518,7 @@ mod tests {
             value,
             min: -5.0,
             max: 5.0,
+            step: None,
         }
     }
 
@@ -6672,6 +6719,85 @@ y"
     }
 
     #[test]
+    fn a_slider_with_a_step_is_always_on_one_of_its_places() {
+        let slider = |value, min, max, step| Parameter {
+            name: "n".into(),
+            value,
+            min,
+            max,
+            step: Some(step),
+        };
+        let settled = |value, min, max, step| {
+            let mut c = Construction::new();
+            c.set_parameter(slider(value, min, max, step)).unwrap();
+            c.parameters[0].value
+        };
+        assert_eq!(settled(3.4, 1.0, 10.0, 1.0), 3.0);
+        // The last place is not the end where the range is no whole number of steps, and nothing goes beyond.
+        assert_eq!(settled(10.0, 1.0, 10.0, 2.0), 9.0);
+        assert_eq!(settled(9.9, 0.0, 9.9, 2.0), 8.0);
+        assert_eq!(settled(50.0, 1.0, 10.0, 1.0), 10.0);
+        assert_eq!(settled(-50.0, 1.0, 10.0, 1.0), 1.0);
+        assert_eq!(settled(5.0, 1.0, 1.0, 1.0), 1.0);
+        // No tails, though 3 · 0.1 is 0.30000000000000004, and 0.3 / 0.1 falls short of 3.
+        assert_eq!(settled(0.31, 0.0, 1.0, 0.1).to_string(), "0.3");
+        assert_eq!(settled(9.0, 0.0, 0.3, 0.1).to_string(), "0.3");
+        assert_eq!(settled(0.01, -0.3, 0.3, 0.1).to_string(), "0");
+        assert_eq!(settled(1.0, 0.25, 3.0, 0.1).to_string(), "1.05");
+        for k in 0..=1000 {
+            let value = settled(f64::from(k) * 0.001, 0.0, 1.0, 0.001);
+            assert!(value.to_string().len() <= 5, "{value}");
+        }
+        // A step that no decimals write out still ends where the range does.
+        let pi = std::f64::consts::PI;
+        assert_eq!(settled(9.0, 0.0, 2.0 * pi, pi / 6.0), 2.0 * pi);
+
+        let mut c = Construction::new();
+        for step in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e-300] {
+            assert!(c.set_parameter(slider(3.0, 1.0, 10.0, step)).is_err());
+        }
+        c.set_parameter(slider(3.0, 1.0, 10.0, 1.0)).unwrap();
+        let text = c.add_text("n = {n}", Vec2::ZERO, None).unwrap();
+        let says = |c: &Construction| c.live_texts()[&text].shown.clone();
+        assert_eq!(says(&c), "n = 3");
+        // The number of an integer slider is written out, where a measurement has four digits.
+        c.set_parameter(slider(12_345.0, 0.0, 1e6, 1.0)).unwrap();
+        assert_eq!(says(&c), "n = 12345");
+        c.set_parameter(slider(3.0, 1.0, 10.0, 1.0)).unwrap();
+        c.slide("n", 7.6).unwrap();
+        assert_eq!(c.parameters[0], slider(8.0, 1.0, 10.0, 1.0));
+        c.slide("n", 12.0).unwrap();
+        assert_eq!(c.parameters[0], slider(10.0, 1.0, 10.0, 1.0));
+        // Without a step a slider is as it was: its ends give way.
+        c.parameters[0].step = None;
+        c.slide("n", 12.25).unwrap();
+        assert_eq!(c.parameters[0].max, 12.25);
+        assert!(!c.to_json().unwrap().contains("step"));
+
+        // In a file, and in a still frame of a presentation.
+        c.set_parameter(slider(3.0, 1.0, 10.0, 1.0)).unwrap();
+        let file = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&file).unwrap(), c);
+        let between = file.replace("\"value\": 3.0", "\"value\": 3.2");
+        assert_ne!(between, file);
+        assert_eq!(Construction::from_json(&between).unwrap(), c);
+        c.set_timeline(vec![timeline::Step {
+            action: timeline::Action::Param,
+            targets: vec![],
+            duration_ms: 1000,
+            camera: None,
+            orbit: None,
+            caption: None,
+            param: Some("n".into()),
+            from: Some(1.0),
+            to: Some(10.0),
+            easing: Some(timeline::Easing::Linear),
+        }])
+        .unwrap();
+        assert_eq!(c.at_time(480).parameters[0].value, 5.0);
+    }
+
+    #[test]
     fn parameter_steps_drive_still_frames_and_survive_edits() {
         use timeline::{Action, Step};
         let mut c = Construction::new();
@@ -6681,6 +6807,7 @@ y"
             value: 5.0,
             min: 0.0,
             max: 10.0,
+            step: None,
         })
         .unwrap();
         c.set_timeline(vec![Step {

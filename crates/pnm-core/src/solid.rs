@@ -2812,6 +2812,7 @@ mod tests {
                 value,
                 min: 0.0,
                 max: 90.0,
+                step: None,
             })
             .unwrap()
         };
@@ -3117,6 +3118,7 @@ mod formula_tests {
             value: 0.25,
             min: 0.0,
             max: 1.0,
+            step: None,
         })
         .unwrap();
         let a = c.add_solid_point(Vec3::new(0.0, 0.0, 0.0)).unwrap();
@@ -3133,6 +3135,7 @@ mod formula_tests {
             value: 1.0,
             min: 0.0,
             max: 1.0,
+            step: None,
         })
         .unwrap();
         assert_eq!(c.solid_point(d), Some(Vec3::new(4.0, 0.0, 2.0)));

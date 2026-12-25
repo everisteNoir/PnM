@@ -3461,6 +3461,56 @@ const TESTS = [
     await page.untilDraft((list) => list.length === 8, 'an angle');
     expect(await style(8) === '{"square":true}', `a new angle has the style ${await style(8)}`);
   })],
+  ['gives a slider a step, which it keeps whether dragged, typed or moved by the keys', (page) => watched(page, async () => {
+    await lesson(page, []);
+    const slider = () => page.evaluate(`JSON.parse(eng.parameters_json())[0]`), box = 'input[aria-label="Value of n"]';
+    const shown = () => page.evaluate(`document.querySelector('${box}').value`);
+    const plot = async (text) => {
+      await pick(page, 'Function graph');
+      await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+      await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Function formula"]'); box.focus(); box.select(); })()`);
+      await page.type(text);
+      await page.key('Enter');
+      await page.until(`!!document.querySelector('input[aria-label="Parameter n"]')`, 'the slider');
+      await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the slider to stay where it is');
+    };
+    await plot('n = 3, 1..10');
+    expect((await slider()).step === undefined, 'a slider has a step nobody asked for');
+    await slide(page, 'n', .43);
+    expect(!Number.isInteger((await slider()).value), 'without a step the slider goes to whole numbers only');
+    await plot('n = 3, 1..10, 1');
+    expect((await slider()).step === 1 && (await slider()).value === 3, `the slider is ${JSON.stringify(await slider())}`);
+    expect(await shown() === '3', `the slider says ${await shown()}`);
+    for (const part of [.71, .13, .48, 1, 0]) {
+      await slide(page, 'n', part);
+      const { value } = await slider();
+      expect(value === Math.round(1 + 9 * part) && await shown() === String(value), `at ${part} of its way the slider is at ${value} and says ${await shown()}`);
+    }
+    await page.evaluate(`document.querySelector('input[aria-label="Parameter n"]').focus()`);
+    for (const [key, to] of [['ArrowRight', 2], ['ArrowRight', 3], ['ArrowLeft', 2], ['End', 10], ['ArrowRight', 10]]) {
+      await page.key(key);
+      expect((await slider()).value === to, `${key} takes the slider to ${(await slider()).value}`);
+    }
+    for (const [typed, to] of [['4.4', 4], ['4.2', 4], ['99', 10]]) {
+      await page.evaluate(`document.querySelector('${box}').focus(); document.querySelector('${box}').select()`);
+      await page.type(typed);
+      await page.evaluate('document.activeElement.blur()');
+      await page.until(`document.querySelector('${box}').value === '${to}'`, `${typed} to become ${to}`);
+      const { value, max } = await slider();
+      expect(value === to && max === 10, `typing ${typed} gives ${value} of ${max}`);
+    }
+    // Only the last place is left out where the range is no whole number of steps; and no tails.
+    await plot('n = 0.3, 0..1, 0.1');
+    expect(await shown() === '0.3', `three steps of 0.1 are written ${await shown()}`);
+    await page.evaluate('document.activeElement.blur()');
+    await page.key('z', 'ctrl');
+    expect((await slider()).step === 1 && (await slider()).max === 10, 'the step before does not come back');
+    await page.key('y', 'ctrl');
+    expect((await slider()).step === .1, 'the step does not come again');
+    // Two values typed alone keep the step and the ends.
+    await plot('n = 0.52');
+    expect((await slider()).value === .5 && (await slider()).step === .1, `n = 0.52 makes ${JSON.stringify(await slider())}`);
+  })],
 ];
 
 async function main() {
