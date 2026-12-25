@@ -182,6 +182,10 @@ tool **Distance**.
 
 ## In a frame
 
+With the keyboard, Tab goes through the points that can be dragged and the arrow keys move the one with the ring, by 10 pixels or with
+Shift by 1; Escape lets go of it. A screen reader is told its name and place. No other key does anything in the frame, and while no point
+is selected the arrows scroll your page.
+
 Besides dragging points and moving sliders, the reader can zoom, and press **Reset** to go back to the figure as it was opened. The
 toolbar, the menus, the panels, the keyboard shortcuts and dropping files are off, and so are the stars behind the figure.
 

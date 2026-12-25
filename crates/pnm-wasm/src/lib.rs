@@ -106,6 +106,20 @@ impl PnmEngine {
         vec![p.x, p.y]
     }
 
+    /// The node of that grid next to `(x, y)` on the side `(dx, dy)` points to; returns `[x, y]`.
+    pub fn next_on_grid(&self, x: f64, y: f64, dx: f64, dy: f64, step: f64) -> Vec<f64> {
+        let map = self.view();
+        let (p, toward) = (Vec2::new(x, y), Vec2::new(dx, dy));
+        let p = match map.conformal() {
+            Some(_) => {
+                let at = map.back(p);
+                map.point(at.next_node(map.back(p + toward) - at, step))
+            }
+            None => p.next_node(toward, step),
+        };
+        vec![p.x, p.y]
+    }
+
     /// Nearest point on a line, segment, ray or circle within `tolerance`
     /// (world units) of `(x, y)` as `[x, y]`, or an empty array. Objects that
     /// are `exclude` or depend on it are ignored.

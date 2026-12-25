@@ -43,6 +43,11 @@ const FIGURES = {
   'lesson.json': () => file(LESSON, { parameters: [{ name: 'k', value: 1, min: 0, max: 3 }] }),
   'ground.json': () => file([...TRIANGLE.map((o) => ({ ...o, label: { 1: 'A', 2: 'B', 3: 'C' }[o.id] })), { id: 5, kind: { type: 'measure', data: { quantity: 'distance', targets: [1, 2] } } },
     { id: 6, kind: { type: 'angle', data: { a: 2, vertex: 1, b: 3 } } }, { id: 7, style: { color: '#fff2a8' }, kind: { type: 'text', data: { content: 'pale', position: { x: 1, y: 1 } } } }], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'space.json': () => file([{ ...spot(1, -1, -1), label: 'F' }], { next_solid_id: 6, solids: [
+    ...[[1, 'P', 1, 0, 1], [2, 'Q', 0, 1.5, 0], [3, 'S', 2, 1, 1]].map(([id, label, x, y, z]) => ({ id, label, hidden: label === 'S', kind: { type: 'point', data: { position: { x, y, z } } } })),
+    { id: 4, kind: { type: 'sphere_radius', data: { center: 3, radius: 1 } } },
+    { id: 5, label: 'R', kind: { type: 'point_on', data: { object: 4, at: { x: 0, y: -1, z: 0 } } } },
+  ] }),
   'named.json': () => file([...TRIANGLE.slice(0, 2).map((o, i) => ({ ...o, label: 'AB'[i] })), { id: 3, label: 'M', kind: { type: 'midpoint', data: { a: 1, b: 2 } } }, { ...spot(4, 0, 1), label: 'C' }]),
   'conic.json': () => file([...FOCUS, { id: 9, kind: { type: 'implicit', data: { expression: CONIC, refs: [['F', 1], ['M', 5], ['H', 7]] } } }, { id: 10, label: 'N', kind: { type: 'point_on', data: { curve: 9, parameter: 0, near: { x: 0, y: -1.4 } } } }]),
   'veiled.json': () => file([spot(1, -2, -1), spot(2, 2, -1), spot(3, -2, -.97), spot(4, 2, -.97), { id: 5, hidden: true, kind: { type: 'segment', data: { start: 1, end: 2 } } }, { id: 6, kind: { type: 'segment', data: { start: 3, end: 4 } } }, spot(7, 0, 1)]),
@@ -198,7 +203,7 @@ function driver(browser, origin) {
     await mouse('mouseReleased', ...to, { button: 'left', clickCount: 1 });
     await sleep(150);
   };
-  const CODES = { Escape: 27, Delete: 46, Enter: 13, Tab: 9 };
+  const CODES = { Escape: 27, Delete: 46, Enter: 13, Tab: 9, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
   /** `key('p')`, `key('z', 'ctrl')`, `key('Delete')`. */
   const key = async (name, ...held) => {
     const modifiers = (held.includes('ctrl') ? 2 : 0) | (held.includes('shift') ? 8 : 0);
@@ -208,6 +213,12 @@ function driver(browser, origin) {
     await send('Input.dispatchKeyEvent', { type: printable && !modifiers ? 'keyDown' : 'rawKeyDown', ...(printable && !modifiers ? { text: name } : {}), ...event });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
     await sleep(120);
+  };
+  /** Holds a key until it has come `times` times, as a key that is held repeats itself. */
+  const hold = async (name, times, ...held) => {
+    const event = { key: name, code: name, windowsVirtualKeyCode: CODES[name], modifiers: held.includes('shift') ? 8 : 0 };
+    for (let k = 0; k < times; k++) { await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', autoRepeat: k > 0, ...event }); await sleep(30); }
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
   };
   const type = (text) => send('Input.insertText', { text });
   /** Clicks the middle of the first visible element matching `selector` (and containing `text`), once it stands still. */
@@ -244,7 +255,7 @@ function driver(browser, origin) {
       await sleep(100);
     }
   };
-  return { origin, send, evaluate, until, click, drag, key, type, press, load, draft, objects, untilDraft };
+  return { origin, send, evaluate, until, click, drag, key, hold, type, press, load, draft, objects, untilDraft };
 }
 
 const kinds = (list) => list.map((object) => object.kind.type).join(',');
@@ -369,6 +380,12 @@ const inked = async (page, act) => {
   }` });
   try { await watched(page, act); } finally { await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
 };
+/** What the keyboard is at: the name of the point with the ring, or `out` when it has left the canvas; and what a reader was told. */
+const KEYBOARD = `
+  window.onCanvas = () => document.activeElement?.tagName === 'CANVAS';
+  window.spoken = () => document.querySelector('p[role="status"]')?.textContent ?? '';
+  window.chosen = () => !onCanvas() ? 'out' : ((document.querySelector('p[role="status"]') ?? document.querySelector('.hint')).textContent.match(/^(?:Point (?:on )?)?([A-Z]) ·/) ?? [])[1];
+`;
 /** The contrast of an ink (as CSS writes it) on a ground `[r, g, b]`, as WCAG has it. */
 const contrast = (ink, ground) => {
   const [r, g, b, a = 1] = ink.startsWith('#') ? [1, 3, 5].map((at) => parseInt(ink.slice(at, at + 2), 16)) : ink.match(/[\d.]+/g).map(Number);
@@ -3510,6 +3527,142 @@ const TESTS = [
     // Two values typed alone keep the step and the ends.
     await plot('n = 0.52');
     expect((await slider()).value === .5 && (await slider()).step === .1, `n = 0.52 makes ${JSON.stringify(await slider())}`);
+  })],
+  ['moves points with the keys alone, one undo step for each time a key is held', (page) => watched(page, async () => {
+    const layered = (object, layer) => ({ ...object, layer });
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([
+      { ...spot(1, -1, 0), label: 'A' }, layered(spot(2, 0, 1.5), 1), { ...spot(3, 0, -1), hidden: true }, { ...spot(4, 1, 0), label: 'D' }, { id: 5, kind: { type: 'segment', data: { start: 1, end: 4 } } },
+      { id: 6, label: 'E', kind: { type: 'point_on', data: { curve: 5, parameter: .5 } } }, { id: 7, kind: { type: 'midpoint', data: { a: 1, b: 4 } } }, spot(8, 1.5, -1),
+    ], { locked_layers: 2, constraints: [{ type: 'fixed', data: { point: 8, x: 1.5, y: -1 } }] }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    await still(page);
+    await page.evaluate(KEYBOARD);
+    const place = async (id) => (await at(page, id)).map((v) => +v.toFixed(6));
+    // In, from point to point of those that can be moved, and out again; and the way back.
+    for (let k = 0; k < 60 && !await page.evaluate('onCanvas()'); k++) await page.key('Tab');
+    const way = [await page.evaluate('chosen()')];
+    for (let k = 0; k < 12 && await page.evaluate('onCanvas()'); k++) { await page.key('Tab'); way.push(await page.evaluate('chosen()')); }
+    expect(way.join() === 'A,D,E,out', `Tab goes through ${way}`);
+    const back = [];
+    for (let k = 0; k < 3; k++) { await page.key('Tab', 'shift'); back.push(await page.evaluate('chosen()')); }
+    expect(back.join() === 'E,D,A', `Shift and Tab go back through ${back}`);
+    expect(await page.evaluate(`document.querySelector('.hint').textContent.startsWith('A · (−1.00, 0.00)') || document.querySelector('.hint').textContent.startsWith('A · (-1.00, 0.00)')`), 'the name and place of a point are not said');
+    // Ten pixels, one with Shift, and what is built on the point follows.
+    const scale = 52 * await page.evaluate(`parseInt(document.body.innerText.match(/(\\d+)%/)[1]) / 100`), near = (a, b) => Math.abs(a - b) < 1e-5;
+    const settled = () => still(page);
+    await page.key('ArrowUp'); await settled();
+    let [x, y] = await place(1);
+    expect(near(x, -1) && near(y, 10 / scale), `an arrow moves the point to ${x}, ${y}`);
+    await page.key('ArrowLeft', 'shift'); await settled();
+    [x, y] = await place(1);
+    expect(near(x, -1 - 1 / scale) && near(y, 10 / scale), `an arrow with Shift moves the point to ${x}, ${y}`);
+    await page.hold('ArrowRight', 12); await settled();
+    [x, y] = await place(1);
+    expect(near(x, -1 + 119 / scale), `twelve steps to the right lead to ${x}`);
+    const said = await page.evaluate(`document.querySelector('.hint').textContent`);
+    expect(said.includes(x.toFixed(2)), `after a move the line of hints says “${said}”`);
+    // Undone one hold at a time.
+    for (const [ax, ay] of [[-1 - 1 / scale, 10 / scale], [-1, 10 / scale], [-1, 0]]) {
+      await page.key('z', 'ctrl'); await settled();
+      [x, y] = await place(1);
+      expect(near(x, ax) && near(y, ay), `undo leads to ${x}, ${y} instead of ${ax}, ${ay}`);
+    }
+    // A point on a segment runs along it, and not off its end.
+    await page.key('Tab'); await page.key('Tab');
+    expect(await page.evaluate('chosen()') === 'E', 'Tab does not go on after a move');
+    await page.key('ArrowRight'); await settled();
+    [x, y] = await place(6);
+    expect(near(x, 10 / scale) && near(y, 0), `the point on the segment is at ${x}, ${y}`);
+    await page.key('ArrowUp'); await settled();
+    expect(near((await place(6))[1], 0), 'the point left its segment');
+    await page.hold('ArrowRight', 40); await settled();
+    expect(near((await place(6))[0], 1), 'the point does not stop at the end of its segment');
+    // From node to node of the grid.
+    await page.key('g');
+    await page.key('Tab', 'shift');
+    await page.key('ArrowRight'); await settled();
+    expect((await place(4)).join() === '1.5,0', `on the grid the point goes to ${await place(4)}`);
+    await page.key('ArrowDown', 'shift'); await settled();
+    expect((await place(4)).join() === '1.5,-0.5', `on the grid the point goes to ${await place(4)}`);
+    await page.key('g');
+    // The selection goes as one; what is locked stays.
+    await page.key('a', 'ctrl');
+    const before = [await place(1), await place(4), await place(2)];
+    await page.key('ArrowUp'); await settled();
+    const after = [await place(1), await place(4), await place(2)];
+    expect([0, 1].every((k) => near(after[k][0], before[k][0]) && near(after[k][1], before[k][1] + 10 / scale)) && after[2].join() === before[2].join(), `the selection went from ${before.join(' ')} to ${after.join(' ')}`);
+    await page.key('z', 'ctrl'); await settled();
+    expect((await place(4)).join() === before[1].join(), 'undo does not bring the selection back');
+    // Keys in a field and on a slider are theirs.
+    await page.key('Escape');
+    await page.key('ArrowUp'); await settled();
+    expect((await place(4)).join() === before[1].join(), 'an arrow moves something though nothing is selected');
+  })],
+  ['moves points of space with the keys, in the plane that faces the eye', (page) => watched(page, async () => {
+    await page.load(link(page, 'space.json', '&embed=1&view=3d'));
+    await opened(page);
+    await page.evaluate(KEYBOARD);
+    const place = (id) => page.evaluate(`[...eng.space_point(${id})]`);
+    const way = [];
+    for (let k = 0; k < 5; k++) { await page.key('Tab'); way.push(await page.evaluate('chosen()')); }
+    expect(way.join() === 'F,P,Q,R,out', `Tab goes through ${way}`);
+    for (let k = 0; k < 3; k++) await page.key('Tab', 'shift');
+    const from = await place(1);
+    await page.key('ArrowRight'); await still3d(page);
+    const right = await place(1);
+    await page.key('ArrowUp'); await still3d(page);
+    const up = await place(1), one = right.map((v, i) => v - from[i]), two = up.map((v, i) => v - right[i]);
+    const size = (v) => Math.hypot(...v), dot = one.reduce((sum, v, i) => sum + v * two[i], 0);
+    expect(size(one) > .01 && Math.abs(size(one) - size(two)) < .02 * size(one) && Math.abs(dot) < .02 * size(one) ** 2, `the arrows move the point by ${one} and ${two}`);
+    // To the right on the screen nothing goes up, and up goes up.
+    expect(Math.abs(one[2]) < 1e-9 && two[2] > 0, `the arrows move the point by ${one} and ${two}`);
+    expect(/^Point P · \(/.test(await page.evaluate('spoken()')), `a reader is told “${await page.evaluate('spoken()')}”`);
+    // A point held on a sphere stays on it.
+    await page.key('Tab'); await page.key('Tab');
+    const [r0] = [await place(5)];
+    await page.hold('ArrowLeft', 3); await still3d(page);
+    const r1 = await place(5), away = (p) => Math.hypot(p[0] - 2, p[1] - 1, p[2] - 1);
+    expect(size(r1.map((v, i) => v - r0[i])) > .01 && Math.abs(away(r1) - away(r0)) < 1e-6, `the point on the sphere went from ${r0} to ${r1}`);
+    // A point of the figure on the floor stays on the floor.
+    for (let k = 0; k < 3; k++) await page.key('Tab', 'shift');
+    await page.key('ArrowUp'); await still3d(page);
+    const f = await at(page, 1);
+    expect(Math.hypot(f[0] + 1, f[1] + 1) > .01, `the point on the floor is at ${f}`);
+  })],
+  ['moves the points of an embedded figure with Tab, the arrows and Escape, and takes no other key', (page) => watched(page, async () => {
+    await page.load(link(page, 'named.json', '&embed=1'));
+    await opened(page);
+    await page.evaluate(KEYBOARD);
+    const before = await page.evaluate('eng.to_json()');
+    const way = [];
+    for (let k = 0; k < 4; k++) { await page.key('Tab'); way.push(await page.evaluate('chosen()')); }
+    expect(way.join() === 'A,B,C,out', `Tab goes through ${way}`);
+    await page.key('Tab', 'shift');
+    expect(await page.evaluate('chosen()') === 'C' && /^C · \(/.test(await page.evaluate('spoken()')), `a reader is told “${await page.evaluate('spoken()')}”`);
+    for (const key of ['Delete', 'g', 'p', 'Backspace']) await page.key(key);
+    await page.key('d', 'ctrl');
+    expect(await page.evaluate('eng.to_json()') === before, 'a shortcut works in the frame');
+    await page.key('ArrowDown'); await still(page);
+    const moved = await page.evaluate('eng.to_json()');
+    expect(moved !== before, 'an arrow does not move the point');
+    await page.key('z', 'ctrl'); await still(page);
+    expect(await page.evaluate('eng.to_json()') === moved, 'undo works in the frame');
+    // In a page that scrolls, the arrows are taken from it only while a point is selected.
+    await page.load(`/around?frame=${encodeURIComponent(link(page, 'named.json', '&embed=1'))}`);
+    await opened(page, 'frames[0]');
+    const top = () => page.evaluate('Math.round(scrollY)'), third = () => page.evaluate('frames[0].eng.snapshot().objects[0].kind.data.position.y');
+    const start = await third();
+    await page.evaluate(`frames[0].focus()`);
+    for (let k = 0; k < 9 && !await page.evaluate(`frames[0].document.activeElement?.classList.contains('geometry-canvas')`); k++) await page.key('Tab');
+    await page.hold('ArrowDown', 4);
+    await page.until(`frames[0].eng.snapshot().objects[0].kind.data.position.y < ${start} - .05`, 'the point to go down');
+    expect(await top() === 0, 'the page scrolled while a point was moved');
+    await page.key('Escape');
+    await page.hold('ArrowDown', 6);
+    await page.until('scrollY > 20', 'the page to scroll once nothing is selected');
   })],
 ];
 

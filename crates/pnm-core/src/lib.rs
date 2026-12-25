@@ -137,6 +137,26 @@ impl Vec2 {
         Self::new(snap(self.x), snap(self.y))
     }
 
+    /// The next node of a grid of width `step` on the side `toward` points to: along the one of the two axes it is nearer to.
+    pub fn next_node(self, toward: Self, step: f64) -> Self {
+        let next = |value: f64, way: f64| {
+            let at = value / step;
+            // A node that rounding has put a hair to either side is where it stands, not the next one.
+            let beyond = if way > 0.0 {
+                (at + PARAMETER_TOLERANCE).floor() + 1.0
+            } else {
+                (at - PARAMETER_TOLERANCE).ceil() - 1.0
+            };
+            beyond * step
+        };
+        let node = self.snapped(step);
+        if toward.x.abs() >= toward.y.abs() {
+            Self::new(next(self.x, toward.x), node.y).snapped(step)
+        } else {
+            Self::new(node.x, next(self.y, toward.y)).snapped(step)
+        }
+    }
+
     pub fn is_valid(self) -> bool {
         self.is_finite() && self.x.abs() <= MAX_ABS_COORDINATE && self.y.abs() <= MAX_ABS_COORDINATE
     }
@@ -6398,6 +6418,15 @@ y"
         assert_eq!(Vec2::new(0.3, 0.7).snapped(0.0), Vec2::new(0.3, 0.7));
         assert_eq!(Vec2::new(0.3, 0.7).snapped(f64::NAN), Vec2::new(0.3, 0.7));
         assert_eq!(Vec2::new(0.3, 0.7).snapped(-1.0), Vec2::new(0.3, 0.7));
+        let node = |x, y, dx, dy| Vec2::new(x, y).next_node(Vec2::new(dx, dy), 0.5);
+        assert_eq!(node(1.0, 2.0, 0.2, 0.0), Vec2::new(1.5, 2.0));
+        assert_eq!(node(1.0, 2.0, 0.0, -0.2), Vec2::new(1.0, 1.5));
+        assert_eq!(node(0.5, 0.0, -0.2, 0.0), Vec2::ZERO);
+        // From between two nodes to the nearer end of that way, never past it.
+        assert_eq!(node(1.1, 2.1, 0.2, 0.0), Vec2::new(1.5, 2.0));
+        assert_eq!(node(1.4, 2.1, 0.2, 0.0), Vec2::new(1.5, 2.0));
+        assert_eq!(node(1.4, 2.1, -0.2, 0.0), Vec2::new(1.0, 2.0));
+        assert_eq!(node(0.1 + 0.2 + 0.2, 0.0, 0.2, 0.0), Vec2::new(1.0, 0.0));
         let once = Vec2::new(3.17159, 2.61828).snapped(0.25);
         assert_eq!(once.snapped(0.25), once);
     }

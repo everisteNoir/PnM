@@ -53,6 +53,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .cosmos { transition: opacity .7s ease; }
 .cosmos.faded { opacity: 0; }
 .geometry-canvas { z-index: 1; cursor: crosshair; touch-action: none; user-select: none; }
+.geometry-canvas:focus, .space3d:focus { outline: none; }
+.geometry-canvas:focus-visible, .space3d:focus-visible { outline: 2px solid rgba(var(--accent-rgb), .55); outline-offset: -3px; }
 .geometry-canvas.hovering { cursor: pointer; }
 /* The picture there was, fading out over the one there is now. */
 .afterimage { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; opacity: 0; pointer-events: none; }

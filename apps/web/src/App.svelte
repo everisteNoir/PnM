@@ -25,12 +25,13 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { drawConstruction, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { accent, drawConstruction, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
+  import { ARROWS, KeyMoves, KeyRing, type Held } from './lib/keyMoves';
   import { noteFrame, glowMoving, onLag } from './lib/quality';
   import { asked, embedded, fetchFigure, forgetLink, linked, scrollsPage, source } from './lib/embed';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
@@ -496,6 +497,12 @@
       if (planeOpen && !el?.closest('.plane-wrap')) planeOpen = null;
     };
     const handleKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') spacePressed = false; };
+    // Whatever is done next finds what the arrows were moving at its place.
+    const restKeys = (event: Event) => { if (!(event instanceof KeyboardEvent && (ARROWS[event.key] || event.key === 'Shift'))) keys.settle(); };
+    const releaseKey = (event: KeyboardEvent) => { if (ARROWS[event.key]) keys.release(event.key); };
+    for (const kind of ['pointerdown', 'keydown', 'blur']) window.addEventListener(kind, restKeys, true);
+    window.addEventListener('keydown', canvasKey);
+    window.addEventListener('keyup', releaseKey);
     for (const kind of ['pointerdown', 'keydown']) window.addEventListener(kind, settleGrowing, true);
     // Embedded there is nothing to undo, delete or pick a tool for.
     if (!embedded) {
@@ -542,6 +549,9 @@
       for (const kind of ['pointerdown', 'keydown']) window.removeEventListener(kind, settleGrowing, true);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
+      for (const kind of ['pointerdown', 'keydown', 'blur']) window.removeEventListener(kind, restKeys, true);
+      window.removeEventListener('keydown', canvasKey);
+      window.removeEventListener('keyup', releaseKey);
       window.removeEventListener('pointerdown', handleDocumentPointer);
       window.removeEventListener('pointerdown', holdTip);
       window.removeEventListener('pointerup', hideTip);
@@ -1855,13 +1865,137 @@
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
+  // --- Points moved with the keys ---
+  const ring = new KeyRing(), keys = new KeyMoves(takeByKeys, (error) => tell(error instanceof Error ? error.message : String(error)));
+  /** What a screen reader is told in an embedded figure, which shows no line of hints. */
+  let spoken = '';
+  /** Whether the keyboard goes backwards, with Shift and Tab. */
+  let backwards = false;
+  const inSpace = () => mode === '3d' && !round;
+
+  function tell(text: string): void {
+    if (embedded) { spoken = text; return; }
+    status = text;
+    if (inSpace()) space3d?.announce(text);
+  }
+
+  /** A point's name and where it is. In space, the points of the figure on the floor have negative ids. */
+  function pointSaid(id: number): string {
+    if (inSpace() && id > 0) return space3d?.spotSaid(id) ?? '';
+    const own = id < 0 ? -id - 1 : id, at = positions.get(own), object = snapshot.objects.find((o) => o.id === own);
+    return object && at ? `${objectTitle(object)} · (${at.x.toFixed(2)}, ${at.y.toFixed(2)})` : '';
+  }
+
+  /** The points that Tab goes through: those that can be dragged. */
+  function keyStops(): number[] {
+    const pinned = fixedPoints(snapshot.constraints);
+    const figure = snapshot.objects.filter((o) => draggable(o) && !o.hidden && !layerBit(hiddenLayers | lockedLayers, o.layer) && !pinned.has(o.id) && positions.has(o.id)).map((o) => o.id);
+    return inSpace() ? [...figure.map((id) => -id - 1), ...space3d?.movable() ?? []] : figure;
+  }
+
+  const keyAt = (): number | null => (inSpace() ? space3d?.selection() ?? null : selectedId);
+
+  let ringAt: number | null = null;
+  function setRing(id: number | null): void {
+    ringAt = id;
+    ring.set(mode === '3d' ? null : id);
+    space3d?.setRing(mode === '3d' ? id : null);
+    kick();
+  }
+
+  /** After undoing, the point the keyboard is at is still selected, if it is still there. */
+  function keepRing(): void {
+    if (ringAt === null || inSpace()) return;
+    if (positions.has(ringAt)) selectedId = ringAt; else setRing(null);
+  }
+
+  /** The keyboard goes to a point, or lets go of the one it was at. */
+  function goTo(id: number | null): void {
+    marqueeIds = [];
+    if (inSpace()) space3d?.hold(id);
+    else { selectedId = id; space3d?.select(id); }
+    setRing(id);
+    if (id !== null) { keepInView(id); tell(pointSaid(id)); }
+  }
+
+  /** Moves the plane until a point is on the part of the canvas that is free. */
+  function keepInView(id: number): void {
+    const at = mode === '2d' ? positions.get(id) : undefined;
+    if (!at) return;
+    const { x, y } = screenAt(at), [left, right, top, bottom] = freeRoom();
+    const dx = Math.max(left - x, Math.min(0, canvas.clientWidth - right - x)), dy = Math.max(top - y, Math.min(0, canvas.clientHeight - bottom - y));
+    if (dx || dy) glideTo({ ...view, x: view.x + dx, y: view.y + dy });
+  }
+
+  function canvasFocus(event: FocusEvent): void {
+    // By a press of the pointer it is the canvas that is taken, not a point; and coming back to the window changes nothing.
+    if (ringAt !== null || !(event.currentTarget as HTMLElement).matches(':focus-visible')) return;
+    const stops = keyStops();
+    if (stops.length) goTo(stops[backwards ? stops.length - 1 : 0]);
+  }
+
+  function canvasBlur(event: FocusEvent): void {
+    if (document.activeElement === event.currentTarget) return; // the window lost it, not the canvas
+    keys.settle();
+    if (ringAt !== null) { if (embedded) goTo(null); else setRing(null); }
+  }
+
+  function canvasKey(event: KeyboardEvent): void {
+    const target = event.target as HTMLElement, onCanvas = target.classList.contains('geometry-canvas') || target.classList.contains('space3d');
+    backwards = event.shiftKey;
+    if (!ready || landing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Tab' && onCanvas) {
+      const stops = keyStops(), k = stops.indexOf(keyAt() ?? NaN);
+      const next = k < 0 ? undefined : stops[k + (event.shiftKey ? -1 : 1)];
+      // After the last point the key goes on to what comes after the canvas.
+      if (next !== undefined) { event.preventDefault(); goTo(next); }
+    } else if (event.key === 'Escape' && onCanvas) {
+      if (embedded) goTo(null); else setRing(null);
+    } else if (ARROWS[event.key] && (onCanvas || target === document.body) && keys.press(event.key, event.shiftKey)) event.preventDefault();
+  }
+
+  /** What the arrows move: the selection as one, or the selected point. */
+  function takeByKeys(): Held | null {
+    if (!engine) return null;
+    const from = engine, id = keyAt(), solve = () => { if (snapshot.constraints?.length) from.live_solve(); refreshGeometry(); };
+    const one = id !== null && keyStops().includes(id);
+    if (one) setRing(id);
+    if (inSpace()) return id === null || one ? space3d?.takeByKeys(tell) ?? null : null;
+    /** `dx`, `dy` pixels on, or the next node of the grid where points keep to it. */
+    const beside = (grid: boolean) => ([x, y]: number[], dx: number, dy: number): number[] => {
+      const scale = WORLD_SCALE * view.zoom;
+      return grid && gridSnap && !projDisk && !traits.globe && !hyper ? [...from.next_on_grid(x, y, dx / scale, -dy / scale, GRID_STEP)] : snapWorld(x + dx / scale, y - dy / scale, id, true);
+    };
+    if (marqueeIds.length && family === 'euclidean' && mode === '2d') {
+      const ids = marqueeIds, [moving, held] = from.movable(ids);
+      if (!moving) return null;
+      from.begin_action();
+      let by = [0, 0];
+      return {
+        at: () => by,
+        beside: beside(true),
+        put: (to) => { from.move_many(ids, to[0], to[1]); by = to; solve(); },
+        done: () => { group = { ids, grip: { x: 0, y: 0 }, onPoint: false, by: { x: by[0], y: by[1] }, note: held ? ` · ${held} fixed or locked` : '' }; dropGroup(); tell(status); },
+      };
+    }
+    if (!one) return null;
+    from.begin_action();
+    return {
+      at: () => { const p = positions.get(id); return p ? [p.x, p.y] : [0, 0]; },
+      beside: mode === '3d' ? (at, dx, dy) => space3d?.besideOnGlobe(at, dx, dy) ?? at : beside(snapshot.objects.find((o) => o.id === id)?.kind.type === 'point'),
+      put: ([x, y]) => { from.move_point(id, x, y); solve(); },
+      done: ([x, y]) => { draggingId = id; lastDrag = { x, y }; finishPointer(); keepInView(id); tell(pointSaid(id)); },
+      jumps: mode === '3d',
+    };
+  }
+
   // --- Keyboard shortcuts ---
   let keysOpen = false;
   const KEYS: [string, string][] = [
     ['Space + drag', 'Pan (also middle or right drag)'], ['Scroll, + , −', 'Zoom'], ['0', 'Fit to the construction'],
     ['Ctrl K', 'Command palette'], ['Right click', 'Actions on an object'], ['Ctrl D', 'Duplicate the selection'],
     ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Ctrl S', 'Save'], ['Ctrl A', 'Select all'], ['Delete', 'Delete the selection'],
-    ['Esc', 'Cancel'], ['Enter', 'Finish a polygon'], ['⇧ drag', 'Select an area'], ['G', 'Snap to grid'], ['O', 'Snap to objects'],
+    ['Esc', 'Cancel'], ['Tab', 'Go from point to point on the canvas'], ['← ↑ ↓ →', 'Move the point or the selection by 10 pixels, with ⇧ by 1, or to the next node of the grid'], ['Enter', 'Finish a polygon'], ['⇧ drag', 'Select an area'], ['G', 'Snap to grid'], ['O', 'Snap to objects'],
     ['⇧ G', 'Grid'], ['⇧ A', 'Axes'], ['⇧ K', 'Open or fold the curvature panel'], ['?', 'This list'],
   ];
   const TOOL_KEYS = TOOL_META.filter((item) => item.shortcut);
@@ -2372,7 +2506,10 @@
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_runs(id, x0, y0, x1, y1, cols, rows) ?? null);
     setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
       (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
-    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now() });
+    drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
+      const at = ring.id === null ? undefined : morphedPositions(performance.now()).get(ring.id);
+      if (ring.draw(context, at ? screenAt(at) : null, accent())) kick();
+    } });
     // What the drawing itself has set in motion, such as a name going to the other side of its curve.
     if (namesMoving(performance.now())) kick();
   }
@@ -3535,7 +3672,7 @@
   }
 
   /** Applies grid snapping (when enabled) to a world position. */
-  function snapWorld(x: number, y: number, excludeId: number | null): [number, number] {
+  function snapWorld(x: number, y: number, excludeId: number | null, loose = false): [number, number] {
     if (!engine) return [x, y];
     if (projDisk) {
       // A point dragged to or beyond the rim stays just inside it.
@@ -3559,6 +3696,7 @@
       const r = Math.hypot(x, y);
       return [(x * rim) / r, (y * rim) / r];
     }
+    if (loose) return [x, y];
     // Snapping to an object wins over the grid.
     if (objectSnap) {
       const hit = engine.snap_to_object(x, y, 8 / (WORLD_SCALE * view.zoom), excludeId ?? undefined);
@@ -3626,6 +3764,7 @@
       anchorId = null;
       status = 'Undo completed';
       refresh();
+      keepRing();
       animateHistory(before, k, was);
       leaveSpaceless();
     }
@@ -3652,6 +3791,7 @@
       anchorId = null;
       status = 'Redo completed';
       refresh();
+      keepRing();
       animateHistory(before, k, was);
       leaveSpaceless();
     }
@@ -4203,11 +4343,18 @@
   <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && mode === '3d' ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = !embedded; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
     <canvas bind:this={afterimage} class="afterimage" aria-hidden="true"></canvas>
+    <!-- As an application the canvas is given the arrow keys, which a screen reader otherwise keeps for itself. -->
+    <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
     <canvas
       bind:this={canvas}
       class:hovering={hoverId !== null && tool === 'select'}
       class="geometry-canvas"
       aria-label="Geometry construction canvas"
+      role="application"
+      tabindex={landing || mode === '3d' ? -1 : 0}
+      aria-describedby="canvas-keys"
+      onfocus={canvasFocus}
+      onblur={canvasBlur}
       onpointerdown={handlePointerDown}
       oncontextmenu={handleContextMenu}
       onpointermove={handlePointerMove}
@@ -4218,7 +4365,9 @@
       ontransitionend={(event) => { if (event.propertyName === 'transform' && mode === '3d') flatAsleep = true; }}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') ? textWords : []} half={halfAngle} tilt={tiltAngle} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
+    {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
+    <Space3D bind:this={space3d} {engine} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') ? textWords : []} half={halfAngle} tilt={tiltAngle} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>

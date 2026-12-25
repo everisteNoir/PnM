@@ -1,7 +1,8 @@
 import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
 import { legible, legibleHex, onLight } from './ground';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, type CurveName, type SpaceName } from './curveNames';
-import { drawTexName, nameWidth } from './renderer';
+import { accent, drawTexName, nameWidth } from './renderer';
+import { KeyRing } from './keyMoves';
 import { fadeEdgesWithMask } from './edgeFade';
 import { CurveLayer } from './glLayer';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
@@ -883,6 +884,40 @@ export class Viewer3D {
     return c.perspective
       ? { eye: turn(0, -c.distance, 0), look: turn(sx, c.distance, sy) }
       : { eye: turn(sx, -c.distance, sy), look: turn(0, 1, 0) };
+  }
+
+  /** Where a place is on the screen; null behind the eye. */
+  spot(p: Vec3): { x: number; y: number } | null { this.prepare(); return this.project(p); }
+
+  /** The place `dx`, `dy` pixels from `p` on the screen and as far from the eye, in the plane through `p` that faces it. */
+  beside(p: Vec3, dx: number, dy: number): Vec3 | null {
+    this.prepare();
+    const c = this.pc, at = this.project(p);
+    if (!at) return null;
+    const unit = c.perspective ? c.unit * c.distance / (c.distance + at.depth) : c.unit;
+    const across = dx / unit, up = -dy / unit;
+    return { x: p.x + across * c.cy - up * c.sp * c.sy, y: p.y + across * c.sy + up * c.sp * c.cy, z: p.z + up * c.cp };
+  }
+
+  /** The ring round the point the keyboard is at. */
+  private readonly ring = new KeyRing();
+  private ringed: Screen | null = null;
+  setRing(id: number | null): void { this.ring.set(id); this.kick(); }
+
+  /** Where the point `id` was drawn last while it had the ring. */
+  get ringPlace(): { x: number; y: number } | null { return this.ringed; }
+
+  /** A point on the far side of the globe is turned to the front. */
+  private turn: { yaw: number; pitch: number; byYaw: number; byPitch: number; t0: number } | null = null;
+  bringRound(id: number): void {
+    const item = this.data.items.find((i) => i.id === id && i.kind.type === 'point');
+    if (!this.globe || !this.nearOnly || !item) return;
+    const { x, y, z } = (item.kind as { data: { position: Vec3 } }).data.position, { yaw, pitch } = this.camera;
+    this.prepare();
+    if ((this.project({ x, y, z })?.depth ?? 1) <= 0.05) return;
+    const to = Math.atan2(x, -y) - yaw, half = Math.PI;
+    this.turn = { yaw, pitch, byYaw: to - 2 * half * Math.round(to / (2 * half)), byPitch: Math.atan2(z, Math.hypot(x, y)) * .8 - pitch, t0: performance.now() };
+    this.kick();
   }
 
   /** The point of the horizontal plane `z = z0` under the screen position, or null when the view cannot see it. */
@@ -1775,6 +1810,13 @@ export class Viewer3D {
       this.swing = -0.7 * (1 - smooth(p));
       if (p >= 1) this.swingT0 = 0;
     }
+    if (this.turn) {
+      const { yaw, pitch, byYaw, byPitch, t0 } = this.turn, p = smooth(Math.min(1, (now - t0) / 600));
+      this.camera.yaw = yaw + byYaw * p;
+      this.camera.pitch = pitch + byPitch * p;
+      if (p >= 1) this.turn = null;
+    }
+    this.ringed = null;
     this.prepare();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -1985,6 +2027,7 @@ export class Viewer3D {
           ctx.textAlign = 'start';
           return;
         }
+        if (d.id !== undefined && d.id === this.ring.id) this.ringed = p;
         const size = (lit ? 40 : 26) * (d.size ?? 1);
         ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity));
         if (light > .01) {
@@ -2028,8 +2071,8 @@ export class Viewer3D {
     layCopies();
     layLines();
     ctx.globalAlpha = 1;
-    const naming = this.drawNames(ctx, now);
-    if (naming || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
+    const naming = this.drawNames(ctx, now), ringing = this.ring.draw(ctx, this.ringed, accent());
+    if (naming || ringing || this.turn || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
   }
 
   private lastP = 0;

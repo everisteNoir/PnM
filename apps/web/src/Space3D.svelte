@@ -8,6 +8,7 @@
   import type { SpaceName } from './lib/curveNames';
   import { readCopies } from './lib/spaceCopies';
   import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem, type Vec3 } from './lib/viewer3d';
+  import type { Held } from './lib/keyMoves';
   import { NAME_REACH, type PnmEngine } from './lib/types';
 
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
@@ -120,6 +121,9 @@
 
   /** A right click: `ids` are the objects it is about (none for empty space); `figure` says they are
    *  objects of the plane's figure (on a globe or a surface) rather than objects of space. */
+  /** The keyboard comes to the 3D view, and leaves it. */
+  export let onfocus: (event: FocusEvent) => void = () => {};
+  export let onblur: (event: FocusEvent) => void = () => {};
   export let onmenu: (x: number, y: number, ids: number[], figure: boolean) => void = () => {};
 
   let canvas: HTMLCanvasElement;
@@ -250,7 +254,7 @@
       free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
       held = new Set(solids.filter((s) => s.kind.type === 'point_on').map((s) => s.id));
       hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
-      if (selected !== null && !kinds.has(selected)) selected = null;
+      if (selected !== null && selected > 0 && !kinds.has(selected)) selected = null;
     }
     // Items without a colour of their own take the colour of their kind: on the globe the items are the document's objects.
     for (const item of data.items) {
@@ -640,6 +644,67 @@
     else viewer?.setGuide(null);
   }
 
+  // --- With the keyboard ---
+  /** The points of space that can be moved. */
+  export function movable(): number[] { return [...kinds.keys()].filter((id) => (free.has(id) || held.has(id)) && !hiddenIds.has(id)); }
+  export function selection(): number | null { return selected; }
+  /** Selects one object or nothing; a point of the figure on the floor has a negative id. */
+  export function hold(id: number | null): void { disarm(); mark([]); selected = id; viewer?.setSelected(id); }
+  export function setRing(id: number | null): void { viewer?.setRing(id); if (id !== null) viewer?.bringRound(id); }
+  /** On a globe or a surface, the place of the plane that many pixels beside the point with the ring, which is at `from`. */
+  export function besideOnGlobe(from: number[], dx: number, dy: number): number[] {
+    const at = viewer?.ringPlace;
+    if (!at) return from;
+    lastSpot = from;
+    const { world } = globeProbe(at.x + dx, at.y + dy, false);
+    return world ? [world.x, world.y] : from;
+  }
+  /** What the arrow keys move: the selected point, or all free points of a selection. */
+  export function takeByKeys(told: (text: string) => void): Held | null {
+    if (!viewer || !engine) return null;
+    const view = viewer, e = engine;
+    if (selected !== null && selected < 0) {
+      const id = -selected - 1;
+      let moved = false;
+      return {
+        at: () => { const p = onspot(id); return p ? [p.x, p.y] : [0, 0]; },
+        beside: ([x, y], dx, dy) => {
+          const at = view.spot({ x, y, z: 0 }), to = at && view.unproject(at.x + dx, at.y + dy, 0);
+          return to ? [to.x, to.y] : [x, y];
+        },
+        put: ([x, y]) => { onplanemove(id, x, y, !moved); moved = true; },
+        done: () => { if (moved) onplanedone(id); },
+      };
+    }
+    const slides = selected !== null && held.has(selected);
+    const ids = marked.length ? marked.filter((id) => free.has(id)) : selected !== null && (slides || free.has(selected)) ? [selected] : [];
+    if (!ids.length) return null;
+    let moved = false;
+    return {
+      at: () => ids.flatMap((id) => { const p = pointPosition(id); return p ? [p.x, p.y, p.z] : [0, 0, 0]; }),
+      beside: (from, dx, dy) => {
+        const to = view.beside({ x: from[0], y: from[1], z: from[2] }, dx, dy);
+        if (!to) return from;
+        const by = [to.x - from[0], to.y - from[1], to.z - from[2]];
+        return from.map((v, i) => v + by[i % 3]);
+      },
+      put: (to) => {
+        if (!moved) { e.solid_checkpoint(); moved = true; }
+        if (slides) {
+          const at = view.spot({ x: to[0], y: to[1], z: to[2] });
+          if (at) { const { eye, look } = view.ray(at.x, at.y); e.slide_solid_point(ids[0], eye.x, eye.y, eye.z, look.x, look.y, look.z); }
+        } else ids.forEach((id, k) => e.move_solid_point(id, to[3 * k], to[3 * k + 1], to[3 * k + 2]));
+        sync(true, true);
+      },
+      done: () => { onchange(); told(ids.length === 1 ? spotSaid(ids[0]) : `Moved ${ids.length} points`); },
+    };
+  }
+  /** The name of a point and where it is. */
+  export function spotSaid(id: number): string {
+    const p = pointPosition(id);
+    return p ? `${titleOf(id)} · (${[p.x, p.y, p.z].map((v) => v.toFixed(2)).join(', ')})` : titleOf(id);
+  }
+
   /** Esc, or the Cancel chip on touch screens: drop whatever is half-built. */
   function cancel(): void {
     disarm(); drag = null; picked = []; waitingForTop = false; selected = null; viewer?.setSelected(null); mark([]); sync(); say('Cancelled');
@@ -802,7 +867,8 @@
   $: viewer?.setAxes(axes);
 </script>
 
-<canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" oncontextmenu={contextMenu}></canvas>
+<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
+<canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" role="application" tabindex="0" aria-describedby="canvas-keys" {onfocus} {onblur} oncontextmenu={contextMenu}></canvas>
 
 {#if visible}
   {#if words.length}

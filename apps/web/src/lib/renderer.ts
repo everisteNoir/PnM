@@ -528,6 +528,8 @@ export interface Extras {
   indicate?: ReadonlyMap<number, number>;
   /** Manim theme: how far each object is on its way to (1) or from (0) its picked or hovered look, while it moves. */
   levels?: ReadonlyMap<number, number>;
+  /** Drawn last, over the figure. */
+  over?: (context: CanvasRenderingContext2D) => void;
 }
 const NO_EXTRAS: Extras = { hoverId: null, preview: null, pulses: [], reveals: new Map(), now: 0 };
 
@@ -586,7 +588,7 @@ const easeOut = (t: number) => 1 - Math.pow(1 - t, 3.2);
 /** The one colour of light that marks what you are touching: a selected, hovered or dragged object. */
 export const ACCENT = legible('127,212,255');
 /** In the Manim theme what you touch turns yellow, as Manim marks things. */
-const accent = () => (isManim() ? MANIM_GOLD : ACCENT);
+export const accent = () => (isManim() ? MANIM_GOLD : ACCENT);
 
 /** The grid's colour and strength: faint starlight in Space, faint parchment lines in the Manim theme. */
 const gridInk = (): [string, number] => (isManim() ? [MANIM_INK, .14] : [WHITE, .07]);
@@ -1082,6 +1084,7 @@ export function drawConstruction(
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   if (extras.pins?.size) drawPins(context, construction, pointPositions, extras, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
+  extras.over?.(context);
   // The dissolve at the edge of the screen stays however slow the machine is, in both themes.
   fadeEdges(context, width, height);
 }

@@ -15,6 +15,10 @@ All notable changes to PnM are documented here.
   polygon is turned over; that of a line, a ray or a graph stands where it leaves the picture. A name keeps clear of its line, can
   be dragged, and turns with a segment. It is in SVG, PDF, TikZ, PNG and embedded figures, and goes into and out of `.ggb` files.
   In 3D the lines and vectors of space have names too, and **Rename…** in the menu names any object there.
+- **Points moved with the keys.** Tab goes to the canvas and through the points that can be dragged, with a ring round the one it is at, and
+  on to what comes next. The arrows move that point, or the selection, by 10 pixels, with Shift by 1, or to the next node of the grid
+  while points snap to it; a point on a curve runs along it, and in 3D a point moves in the plane that faces the eye. Holding a key is one
+  undo step. A screen reader is told the point's name and place. Embedded figures have Tab, the arrows and Escape too, and nothing else.
 - **Sliders with a step.** `n = 3, 1..10, 1` in the formula bar makes a slider of whole numbers, and any step will do. Dragged, typed, moved
   by the keys or driven by a presentation, it stays on its steps and between its ends. Another step can be undone, and `.ggb` files now
   carry sliders both ways.
