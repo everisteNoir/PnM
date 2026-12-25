@@ -2,6 +2,9 @@ import { isInequality, type GeometryObject, type PointPositions } from './types'
 
 // What an object is called and how it is described, wherever the interface lists or names one.
 
+/** The formula of a graph without the name it was typed with, as in `f(x) = x^2`: its present name is its label. */
+export const graphFormula = (expression: string): string => expression.replace(/^\s*(?:y|\p{L}[\p{L}\p{N}_]*\s*\(\s*x\s*\))\s*=\s*/u, '');
+
 export function objectTitle(object: GeometryObject): string {
   if (object.label) return object.label;
   switch (object.kind.type) {
@@ -40,7 +43,8 @@ export function objectTitle(object: GeometryObject): string {
     case 'arc': return `Arc ${object.id}`;
     case 'sector': return `Sector ${object.id}`;
     case 'semicircle': return `Semicircle ${object.id}`;
-    case 'function': return `y = ${object.kind.data.expression}`;
+    case 'function': return `y = ${graphFormula(object.kind.data.expression)}`;
+    case 'graph_area': return `Region ${object.id}`;
     case 'implicit': return object.kind.data.expression;
     case 'ellipse': return `Ellipse ${object.id}`;
     case 'hyperbola': return `Hyperbola ${object.id}`;
@@ -105,6 +109,7 @@ export function objectSymbol(object: GeometryObject): string {
     case 'perpendicular_bisector': return '⊥';
     case 'angle_bisector': return '∠';
     case 'polygon': return '▱';
+    case 'graph_area': return '∫';
     case 'reflect': case 'rotate': case 'boost': case 'translate': case 'dilate': return '◦';
     default: return '◯';
   }
@@ -150,7 +155,11 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'point_on': return `On #${object.kind.data.curve}`;
     case 'arc': case 'sector': return `Centre P${object.kind.data.center} from P${object.kind.data.start} to P${object.kind.data.end}`;
     case 'semicircle': return `Diameter P${object.kind.data.a}–P${object.kind.data.b}`;
-    case 'function': return `f(x) = ${object.kind.data.expression}`;
+    case 'function': return `${/^\p{L}[\p{L}\p{N}_]*$/u.test(object.label ?? '') ? object.label : 'f'}(x) = ${graphFormula(object.kind.data.expression)}`;
+    case 'graph_area': {
+      const { function: graph, other, from, to } = object.kind.data;
+      return `${other === undefined ? `Under #${graph}` : `Between #${graph} and #${other}`} from ${from} to ${to}`;
+    }
     case 'implicit': return `${isInequality(object) ? 'Region' : 'Curve'} ${object.kind.data.expression}`;
     case 'ellipse': case 'hyperbola': return `Foci P${object.kind.data.f1}, P${object.kind.data.f2} · through P${object.kind.data.through}`;
     case 'parabola': return `Focus P${object.kind.data.focus} · directrix #${object.kind.data.directrix}`;

@@ -23,7 +23,7 @@ const CATEGORIES: { title: string; kinds: string[] }[] = [
   { title: 'Flow & images', kinds: ['flow', 'curve_inversion', 'mobius_curve'] },
   { title: 'Conics', kinds: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'conic_matrix'] },
   { title: 'Polygons', kinds: ['polygon'] },
-  { title: 'Functions & curves', kinds: ['function', 'implicit'] },
+  { title: 'Functions & curves', kinds: ['function', 'implicit', 'graph_area'] },
   { title: 'Angles', kinds: ['angle', 'line_angle'] },
   { title: 'Measurements', kinds: ['measure'] },
   { title: 'Texts', kinds: ['text'] },

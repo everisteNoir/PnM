@@ -148,6 +148,12 @@ pub(crate) fn integrate(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Option<f64> {
                 |p: &&Piece| p.to - p.from < RELATIVE_TOLERANCE * p.from.abs().max(p.to.abs());
             let lost: f64 = pieces.iter().filter(finest).map(|p| p.size).sum();
             let total: f64 = pieces.iter().map(|p| p.value).sum();
+            // Halves that cancel leave the last digits of their sizes.
+            let total = if total.abs() <= RELATIVE_TOLERANCE * size {
+                0.0
+            } else {
+                total
+            };
             return (error <= ACCEPTED * size && lost <= MATTERS * size && total.is_finite())
                 .then_some(total);
         }

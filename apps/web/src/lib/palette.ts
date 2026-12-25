@@ -17,6 +17,7 @@ export const TONES = {
   curve: '#ff9ecb', // hydrogen pink: functions and equation curves
   trace: '#8fe3e0', // Uranus: loci and envelopes
   light: '#ffc98a', // starlight: black holes, by the light that circles them, and fans of light
+  area: '#7db8ff', // Earth: what lies under a graph, above the axis
 } as const;
 
 type Tone = keyof typeof TONES;
@@ -34,6 +35,7 @@ export const MANIM_TONES: Record<Tone | 'line' | 'point' | 'vector', string> = {
   curve: '#d8b04a', // mustard
   trace: '#a9a3e0', // lavender
   light: '#f2b25e', // lamplight
+  area: '#4fa3bd', // the blue of the videos
   line: '#2fb88a', // jade
   point: '#e8932c', // amber
   vector: '#a9a3e0', // lavender, like the arrows of the videos
@@ -55,6 +57,7 @@ const KINDS: Record<Tone, string[]> = {
   curve: ['function', 'implicit'],
   trace: ['locus', 'envelope', 'flow'],
   light: ['hole', 'beam'],
+  area: ['graph_area'],
 };
 
 const BY_KIND = new Map<string, string>(Object.entries(KINDS).flatMap(([tone, kinds]) => kinds.map((kind) => [kind, TONES[tone as Tone]] as const)));
@@ -66,6 +69,12 @@ const MANIM_BY_KIND = new Map<string, string>([
 ]);
 
 export const toneOfKind = (kind: string): string | undefined => (isManim() ? MANIM_BY_KIND : BY_KIND).get(kind);
+
+/** The colour of what lies below the axis under a graph; the other colour of the region where that is its own. */
+export function belowColor(own?: string): string {
+  const color = isManim() ? '#e0603f' : '#ff8a72';
+  return own?.toLowerCase() === color ? toneOfKind('graph_area')! : color;
+}
 
 /** The points pinned by a `fixed` constraint. */
 export function fixedPoints(constraints: readonly { type: string; data: Record<string, number> }[] | undefined): Set<number> {

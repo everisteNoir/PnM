@@ -61,6 +61,10 @@ const FIGURES = {
   ] }),
   'named.json': () => file([...TRIANGLE.slice(0, 2).map((o, i) => ({ ...o, label: 'AB'[i] })), { id: 3, label: 'M', kind: { type: 'midpoint', data: { a: 1, b: 2 } } }, { ...spot(4, 0, 1), label: 'C' }]),
   'conic.json': () => file([...FOCUS, { id: 9, kind: { type: 'implicit', data: { expression: CONIC, refs: [['F', 1], ['M', 5], ['H', 7]] } } }, { id: 10, label: 'N', kind: { type: 'point_on', data: { curve: 9, parameter: 0, near: { x: 0, y: -1.4 } } } }]),
+  'area.json': () => file([{ id: 1, label: 'f', kind: { type: 'function', data: { expression: 'f(x) = x^2' } } }, { ...spot(2, 3, -1), label: 'B' },
+    { id: 3, label: 'S', kind: { type: 'graph_area', data: { function: 1, from: '0', to: 'x(B)', sum: { rule: 'upper', parts: 'n' }, refs: [['B', 2]] } } },
+    { id: 4, kind: { type: 'text', data: { content: 'S is {S:3}', live: true, position: { x: -4, y: 2 } } } }, { id: 5, label: 'g', kind: { type: 'function', data: { expression: 'g(x) = x - 1' } } },
+    { id: 6, label: 'T', kind: { type: 'graph_area', data: { function: 5, from: '-1', to: '2', area: true } } }], { parameters: [{ name: 'n', value: 6, min: 1, max: 12, step: 1 }] }),
   'veiled.json': () => file([spot(1, -2, -1), spot(2, 2, -1), spot(3, -2, -.97), spot(4, 2, -.97), { id: 5, hidden: true, kind: { type: 'segment', data: { start: 1, end: 2 } } }, { id: 6, kind: { type: 'segment', data: { start: 3, end: 4 } } }, spot(7, 0, 1)]),
   'octant.json': () => globe([0, 0], [1, 0], [0, 1]),
   'octant-formula.json': () => globe([0, 0], [1, 0], [0, 1]).replace(/"content":"[^"]*"/, () => `"math":true,"content":${JSON.stringify('$\\frac{A + B + C}{2} = \\val{(∠CAB + ∠ABC + ∠BCA)/2}$')}`),
@@ -3914,6 +3918,124 @@ const TESTS = [
     for (const bg of ['191919', 'fcfdff']) {
       await page.load(link(page, 'cube.json', `&embed=1&view=3d&bg=${bg}`));
       await page.until(`document.querySelector('.globe-words')?.textContent.includes('∠(d, P) = 35.264°')`, `the numbers on ${bg}`);
+    }
+  })],
+  ['goes by the name a function is written with, and plots its derivatives and its integral', (page) => watched(page, async () => {
+    await lesson(page, [spot(1, -3, 1)]);
+    await pick(page, 'Function graph');
+    await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+    const write = async (text) => {
+      await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Function formula"]'); box.focus(); box.select(); })()`);
+      await page.type(text);
+    };
+    const plot = async (text, count) => {
+      await write(text);
+      await page.key('Enter');
+      await page.until(`eng.snapshot().objects.length === ${count}`, text);
+    };
+    await write("f'(x)");
+    await page.until(`document.querySelector('.formula-error')?.textContent.includes("unknown name 'f'")`, 'f to be missed');
+    await plot('f(x) = x^2', 2);
+    await plot("f'(x)", 3);
+    await plot('integral(f, 0, x)', 4);
+    await plot("g(x) = |x|", 5);
+    await plot("g'(x)", 6);
+    const values = (id, x) => page.evaluate(`eng.function_samples(${id}, ${x}, ${x} + 1, 2)[1]`);
+    expect(await page.evaluate(`eng.snapshot().objects[1].label`) === 'f', 'the graph has no name');
+    expect(await values(3, 3) === 6 && Math.abs(await values(4, 3) - 9) < 1e-9, `f'(3) is ${await values(3, 3)} and the integral ${await values(4, 3)}`);
+    expect(await values(6, -2) === -1 && await values(6, 2) === 1 && await page.evaluate(`Number.isNaN(eng.function_samples(6, 0, 1, 2)[1])`), 'the derivative of |x| has no break at 0');
+    await write('h(x) = h\'(x) + 1');
+    await page.until(`document.querySelector('.formula-error')?.textContent.includes('cannot be made from itself')`, 'the circle to be refused');
+    // Another name of f is taken over by what calls it.
+    await page.key('Escape');
+    await page.evaluate(`eng.set_label(2, 'q')`);
+    expect(await page.evaluate(`eng.snapshot().objects[3].kind.data.expression`) === 'integral(q, 0, x)', 'the integral still calls f');
+  })],
+  ['makes the region under a graph, and counts it as an integral, an area and a sum', (page) => inked(page, async () => {
+    await lesson(page, [{ id: 1, label: 'f', kind: { type: 'function', data: { expression: 'f(x) = x^2' } } }, { ...spot(2, 3, -3), label: 'B' }, { id: 3, label: 'g', kind: { type: 'function', data: { expression: 'x + 1' } } }, { ...spot(4, -3, 3), label: 'C' }], [{ name: 'n', value: 6, min: 1, max: 12, step: 1 }]);
+    const says = (text, what = text) => page.until(`Object.keys(words).includes(${JSON.stringify(text)})`, what);
+    const choose = (label, value) => page.evaluate(`(() => { const box = document.querySelector('[aria-label="${label}"]'); box.value = ${JSON.stringify(value)}; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const press = (label) => page.evaluate(`document.querySelector('button[aria-label="${label}"]').click()`);
+    const tool = 'Region under a graph';
+    // From a number to a point: the region follows the point.
+    await pick(page, tool);
+    await page.click(...await onScreen(page, 1, -2.5));
+    expect(await page.evaluate(`document.body.innerText.includes('Click a graph where the region begins')`), 'an empty place began a region');
+    await page.click(...await onScreen(page, 0, 0));
+    await page.click(...await onScreen(page, 3, -3));
+    await says('integral = 9');
+    expect(await page.evaluate(`JSON.stringify(eng.snapshot().objects.at(-1).kind.data)`) === JSON.stringify({ function: 1, from: '0', to: 'x(B)', refs: [['B', 2]] }), 'the ends are not 0 and x(B)');
+    await page.key('v');
+    // Its strips, as many as the slider says.
+    await page.click(...await onScreen(page, 2.5, 1.5));
+    await page.until(`!!document.querySelector('select[aria-label="Sum of strips"]')`, 'the properties of the region');
+    await choose('Sum of strips', 'lower');
+    await says('lower sum (n = 6) = 6.875');
+    await choose('Sum of strips', 'upper');
+    await says('upper sum (n = 6) = 11.38');
+    await choose('Number of strips: a number or a slider', 'n');
+    await slide(page, 'n', 0);
+    await says('upper sum (n = 1) = 27');
+    // The old strips cross over into the new ones.
+    await page.evaluate(`(() => { window.shades = new Set(); const seen = () => { shades.add(document.querySelector('canvas[aria-label="Geometry construction canvas"]').toDataURL()); if (shades.size < 5) requestAnimationFrame(seen); }; seen(); })()`);
+    await slide(page, 'n', 1);
+    await says('upper sum (n = 12) = 10.16');
+    await page.until('shades.size === 5', 'the strips to turn into others');
+    // A number that cannot be read is put back, and one that is no number says why.
+    await choose('Number of strips: a number or a slider', 'x + 1');
+    await page.until(`document.querySelector('[aria-label="Number of strips: a number or a slider"]').value === 'n'`, 'the slider to be put back');
+    await choose('Sum of strips', '');
+    await choose('From: a number, a slider or x(A)', '-3');
+    await says('integral = 18');
+    await page.evaluate('words = {}');
+    await page.drag(await onScreen(page, 3, -3), await onScreen(page, 0, -3));
+    await says('integral = 9', 'the region to follow B');
+    // The second click on another graph makes it the region between the two.
+    await pick(page, tool);
+    await page.click(...await onScreen(page, -1, 1));
+    await page.click(...await onScreen(page, 2, 3));
+    await page.until(`eng.snapshot().objects.length === 6 && eng.snapshot().objects[5].kind.data.other === 3`, 'the region between the graphs');
+    await page.until(`!!document.querySelector('[aria-label="Number of the region"]')`, 'its properties');
+    await says('integral = −1.5');
+    await press('Number of the region');
+    await says('area = 2.227');
+    await press('Number on canvas');
+    await still(page);
+    await page.evaluate('words = {}');
+    await page.key('v');
+    await page.drag(await onScreen(page, 0, -3), await onScreen(page, 1, -3));
+    await page.until(`Object.keys(words).some((w) => w.startsWith('integral = 9.33'))`, 'the region to grow');
+    expect(!await page.evaluate(`Object.keys(words).some((w) => w.startsWith('area'))`), 'the number is still on the canvas');
+    // Without f there is nothing under it.
+    await page.click(...await onScreen(page, -1.5, 2.25));
+    await page.key('Delete');
+    await page.until(`eng.snapshot().objects.length === 3`, 'the regions to go with their graph');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.snapshot().objects.length === 6`, 'the figure to come back');
+  })],
+  ['shows a region with its sum on every ground, and saves it in every picture', (page) => inked(page, async () => {
+    for (const theme of ['space', 'manim']) for (const bg of ['191919', 'fcfdff']) {
+      await page.load(link(page, 'area.json', `&embed=1&theme=${theme}&bg=${bg}`));
+      await page.until(`['S: upper sum (n = 6) = 11.38', 'T: area = 2.5', 'S is 11.375'].every((w) => w in words)`, `the numbers in ${theme} on ${bg}`);
+      await opened(page);
+      // Above the axis and below it there are two colours, and neither is the ground.
+      const inks = await page.evaluate(`(() => {
+        const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), box = c.getBoundingClientRect(), part = c.width / box.width, { x, y } = words['T: area = 2.5'];
+        const image = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, seen = {};
+        for (let i = 0; i < image.length; i += 4) if (image[i + 3]) { const key = [image[i], image[i + 1], image[i + 2]].map((v) => v >> 3).join(); seen[key] = (seen[key] ?? 0) + 1; }
+        return Object.values(seen).filter((n) => n > 1500 * part * part).length;
+      })()`);
+      expect(inks >= 2, `${inks} fills in ${theme} on ${bg}`);
+    }
+    await page.load(link(page, 'area.json'));
+    await opened(page);
+    await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (/svg|tex|pdf|json/.test(blob.type)) void blob.text().then((text) => saved.push(text)); return make(blob); }; })()`);
+    for (const [name, sign] of [['SVG', '</svg>'], ['TikZ', 'tikzpicture'], ['PDF', '%PDF']]) {
+      await page.evaluate('saved.length = 0');
+      await pick(page, `Export ${name}`);
+      await page.until(`saved.some((text) => text.includes('${sign}'))`, name);
+      const text = await page.evaluate(`saved.find((text) => text.includes('${sign}'))`);
+      if (name !== 'PDF') for (const part of ['upper sum (n = 6) = 11.38', 'area = 2.5', '11.375', name === 'SVG' ? 'fill="#fc6255"' : 'fill opacity=0.22']) expect(text.includes(part), `the ${name} has no ${part}`);
     }
   })],
 ];

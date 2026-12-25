@@ -200,6 +200,11 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         .region_corners()
         .into_iter()
         .for_each(&mut grow);
+    let shown = construction.objects.iter().filter(|o| !o.hidden);
+    shown
+        .filter_map(|o| construction.graph_area_frame(o.id))
+        .flatten()
+        .for_each(&mut grow);
     for (center, radius) in circles.values() {
         grow(*center + Vec2::new(*radius, *radius));
         grow(*center - Vec2::new(*radius, *radius));
@@ -234,16 +239,17 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     let (min, max) = (lo - Vec2::new(pad_x, pad_y), hi + Vec2::new(pad_x, pad_y));
     let (min, max) = crate::export_marks::with_texts(construction, min, max);
 
+    let (areas, outlines) = graph_areas(construction, min, max);
     let mut scene = Scene {
         min,
         max,
-        regions: regions(construction, min, max),
+        regions: [regions(construction, min, max), areas].concat(),
         textures: textures(construction, min, max),
         points: Vec::new(),
         lines: Vec::new(),
         circles: Vec::new(),
         polygons: Vec::new(),
-        paths: Vec::new(),
+        paths: outlines,
         texts: Vec::new(),
         shapes: Vec::new(),
     };
@@ -424,6 +430,69 @@ pub(crate) fn implicit_runs(
 ) -> Option<Vec<Vec<Vec2>>> {
     let runs = construction.implicit_runs(id, (min, max), CELLS).ok()?;
     (!runs.is_empty()).then_some(runs)
+}
+
+/// How strongly what lies under a graph, or between two, is filled.
+const AREA: f64 = 0.22;
+/// How many places a picture is wide for the outline of such a region.
+const AREA_COLUMNS: usize = 600;
+
+/// The regions under graphs, above the axis and below it in two colours, and the lines at their ends or round the strips of
+/// a sum.
+fn graph_areas(
+    construction: &Construction,
+    min: Vec2,
+    max: Vec2,
+) -> (Vec<SceneRegion>, Vec<ScenePath>) {
+    let (mut fills, mut lines) = (Vec::new(), Vec::new());
+    for object in construction.objects.iter().filter(|o| !o.hidden) {
+        let Some(drawn) = construction.graph_area(object.id, (min, max), AREA_COLUMNS) else {
+            continue;
+        };
+        let own = object.style.clone().unwrap_or_default();
+        for below in [false, true] {
+            let mut style = own.clone();
+            if below {
+                let taken = own.color.as_deref() == Some(LEFT_OUT);
+                style.color = (!taken).then(|| LEFT_OUT.to_string());
+            }
+            let rings: Vec<Vec<Vec2>> = (drawn.pieces.iter())
+                .filter(|(lies, _)| *lies == below)
+                .map(|(_, ring)| ring.clone())
+                .collect();
+            if rings.is_empty() {
+                continue;
+            }
+            if drawn.strips {
+                let closed = |ring: &Vec<Vec2>| ring.iter().chain(ring.first()).copied().collect();
+                lines.push(ScenePath {
+                    runs: rings.iter().map(closed).collect(),
+                    filled: false,
+                    style: Style {
+                        width: Some(style.width.unwrap_or(1.0)),
+                        ..style.clone()
+                    },
+                });
+            }
+            fills.push(SceneRegion {
+                rings,
+                whole: true,
+                strength: AREA * style.opacity.unwrap_or(1.0),
+                style,
+            });
+        }
+        if !drawn.ends.is_empty() {
+            lines.push(ScenePath {
+                runs: drawn.ends.iter().map(|end| end.to_vec()).collect(),
+                filled: false,
+                style: Style {
+                    width: Some(own.width.unwrap_or(1.2)),
+                    ..own
+                },
+            });
+        }
+    }
+    (fills, lines)
 }
 
 /// Every inequality faintly.

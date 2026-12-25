@@ -2,7 +2,7 @@ import { BESIDE_SANS, laidText, paint, type Laid } from './formula';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, smoothStep, type CurveName } from './curveNames';
 import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
 import { behind, legible, legibleHex } from './ground';
-import { curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
+import { belowColor, curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
 import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
@@ -244,7 +244,7 @@ function viewBox(width: number, height: number, view: CanvasView) {
   const scale = WORLD_SCALE * view.zoom;
   return { scale, xMin: (-width / 2 - view.x) / scale, xMax: (width / 2 - view.x) / scale, yMax: (height / 2 + view.y) / scale, yMin: (height / 2 + view.y - height) / scale };
 }
-const inside = (cache: WorldCache, box: ReturnType<typeof viewBox>) => box.xMin >= cache.lo.x && box.xMax <= cache.hi.x && box.yMin >= cache.lo.y && box.yMax <= cache.hi.y;
+const inside = (cache: Pick<WorldCache, 'lo' | 'hi'>, box: ReturnType<typeof viewBox>) => box.xMin >= cache.lo.x && box.xMax <= cache.hi.x && box.yMin >= cache.lo.y && box.yMax <= cache.hi.y;
 
 /** Screen runs of what `sample` finds in a world box, sampled again only when the view leaves that box. */
 function sampledRuns<Key>(caches: Map<Key, WorldCache>, of: Key, width: number, height: number, view: CanvasView, sample: (lo: Vec2, hi: Vec2, cols: number, rows: number) => Float64Array | null | undefined): Vec2[][] {
@@ -329,6 +329,36 @@ function functionRuns(id: number, width: number, height: number, view: CanvasVie
     cache.screenKey = screenKey;
   }
   return cache.screen;
+}
+
+/** What lies under the graph `id` in a world box, `cols` places wide (`PnmEngine.graph_area`). Set by the app before each frame. */
+type AreaSampler = (id: number, xMin: number, yMin: number, xMax: number, yMax: number, cols: number) => Float64Array | null;
+let areaSampler: AreaSampler | null = null;
+export function setAreaSampler(sampler: AreaSampler | null): void { areaSampler = sampler; }
+interface AreaCache { key: string; lo: Vec2; hi: Vec2; flat: Float64Array; /** Which number is written at it: another sum has other strips. */ says: string; /** The strips it had before, while they turn into the present ones. */ old: Float64Array | null; t0: number }
+const areaCache = new Map<number, AreaCache>();
+/** The engine joins strips narrower than this many pixels into one outline. */
+const NARROW = 3;
+/** Milliseconds the strips of a sum take to turn into others. */
+const AREA_MS = 200;
+
+/** The outlines of a region, in the world, sampled again only when the document or the zoom changes or the view leaves its box. */
+function areaShape({ id, kind }: GeometryObject, width: number, height: number, view: CanvasView, now: number): AreaCache | undefined {
+  const box = viewBox(width, height, view);
+  const key = `${width}|${height}|${view.zoom}|${implicitRevision}`;
+  const cache = areaCache.get(id);
+  if (cache && cache.key === key && inside(cache, box)) return cache;
+  const over = cache && cache.key === key ? OVERSCAN : 0;
+  const mx = (box.xMax - box.xMin) * over, my = (box.yMax - box.yMin) * over;
+  const lo = { x: box.xMin - mx, y: box.yMin - my }, hi = { x: box.xMax + mx, y: box.yMax + my };
+  const flat = silentCurves.has(id) ? null : areaSampler?.(id, lo.x, lo.y, hi.x, hi.y, Math.round(width * (1 + 2 * over) / (lowQuality() && !(kind.type === 'graph_area' && kind.data.sum) ? 6 : NARROW)));
+  // A deleted region, or one without ends, keeps its last shape while it fades out.
+  if (!flat) return cache;
+  const says = measureValues.get(id)?.name ?? '';
+  const turned = cache && cache.says !== says;
+  const made = { key, lo, hi, flat, says, old: turned ? cache.flat : cache?.old ?? null, t0: turned ? now : cache?.t0 ?? 0 };
+  areaCache.set(id, made);
+  return made;
 }
 
 export interface CanvasView { x: number; y: number; zoom: number; }
@@ -1008,6 +1038,7 @@ export function drawConstruction(
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
   if (!hyperbolicShapes) drawRegions(context, construction, extras, width, height, view);
   for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  drawAreas(context, construction, extras, width, height, view, lit);
   if (neck > 0) drawNeck(context, cx, cy, neck * scale);
   for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(context, hole, width, height, view);
   const layer = curveLayer();
@@ -1382,6 +1413,84 @@ function drawRegions(context: CanvasRenderingContext2D, construction: Constructi
   if (changing.length) texture(present.filter((o) => !changing.includes(o)), 1 - level);
   context.restore();
   for (const cache of [regionCache, textureCache]) for (const key of cache.keys()) if (!used.has(key)) cache.delete(key);
+}
+
+/** The runs of a region on the screen, each with what it is. */
+function areaRuns(flat: Float64Array, width: number, height: number, view: CanvasView): { what: number; run: Vec2[] }[] {
+  const runs: { what: number; run: Vec2[] }[] = [];
+  let run: Vec2[] = [];
+  for (let i = 0; i < flat.length; i += 2) {
+    if (Number.isFinite(flat[i])) run.push(screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view));
+    else { runs.push({ what: flat[i + 1], run }); run = []; }
+  }
+  return runs;
+}
+
+/** What lies under graphs: above the axis in the colour of the region and below it in another one. A new region opens from left to right, and the strips of a sum cross over into those of the next. */
+function drawAreas(context: CanvasRenderingContext2D, construction: Construction, extras: Extras, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+  const present = [...construction.objects.map((object) => ({ object, level: 1 })), ...(extras.ghosts ?? []).flatMap((ghost) => ghost.objects.map((object) => ({ object, level: 1 - smoothStep(Math.min(1, (extras.now - ghost.t0) / GHOST_MS)) })))]
+    .filter(({ object }) => object.kind.type === 'graph_area' && (!silentCurves.has(object.id) || extras.fades?.has(object.id)));
+  const used = new Set<number>();
+  for (const { object, level } of present) {
+    used.add(object.id);
+    const on = lit(object.id), alpha = level * visibility(object, extras, on), opened = revealProgress(extras, object.id);
+    if (alpha <= .003 || opened <= 0) continue;
+    const shape = areaShape(object, width, height, view, extras.now);
+    if (!shape) continue;
+    const plain = toned(object), above = rgbOf(plain), below = rgbOf({ color: belowColor(plain?.color) });
+    const fill = isManim() ? (on ? .62 : .5) : on ? .26 : .18;
+    const paint = (flat: Float64Array, share: number) => {
+      const runs = areaRuns(flat, width, height, view), xs = runs.flatMap(({ run }) => run.map((p) => p.x));
+      if (!runs.length || share <= .003) return;
+      context.save();
+      if (opened < 1) {
+        const left = xs.reduce((a, b) => Math.min(a, b)), right = xs.reduce((a, b) => Math.max(a, b));
+        context.beginPath();
+        context.rect(left - 2, 0, (right - left + 4) * opened, height);
+        context.clip();
+      }
+      context.globalAlpha = Math.min(1, alpha * share);
+      for (const [low, ink] of [[0, above], [1, below]] as const) {
+        const pieces = runs.filter(({ what }) => what < 4 && what % 2 === low);
+        if (!pieces.length) continue;
+        context.beginPath();
+        for (const { run } of pieces) { run.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y))); context.closePath(); }
+        context.fillStyle = `rgba(${ink},${fill})`;
+        context.fill();
+        // Strips that are only a few pixels wide become a region again: their outlines would fill it.
+        const across = pieces[0].run.map((p) => p.x), strip = Math.max(...across) - Math.min(...across), edge = pieces[0].what > 1 ? Math.min(1, Math.max(0, (strip - NARROW) / 5)) : 0;
+        if (edge > 0) {
+          context.lineWidth = object.style?.width ?? (on ? 1.4 : 1);
+          context.lineJoin = 'round';
+          context.strokeStyle = `rgba(${ink},${.85 * edge})`;
+          context.stroke();
+        }
+      }
+      context.beginPath();
+      for (const { what, run } of runs) if (what === 4) { context.moveTo(run[0].x, run[0].y); context.lineTo(run[1].x, run[1].y); }
+      context.lineWidth = object.style?.width ?? (on ? 1.8 : 1.2);
+      context.setLineDash(DASH_PATTERNS[object.style?.dash ?? 'solid']);
+      context.strokeStyle = `rgba(${above},.9)`;
+      context.stroke();
+      context.restore();
+    };
+    const turned = shape.old ? smoothStep(Math.min(1, (extras.now - shape.t0) / AREA_MS)) : 1;
+    if (shape.old && turned < 1) paint(shape.old, 1 - turned); else shape.old = null;
+    paint(shape.flat, turned);
+  }
+  for (const id of areaCache.keys()) if (!used.has(id)) areaCache.delete(id);
+}
+
+/** The topmost region under a graph that the screen point `(x, y)` lies in. */
+export function hitTestArea(construction: Construction, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
+  for (let i = construction.objects.length - 1; i >= 0; i--) {
+    const { id, hidden } = construction.objects[i], shape = hidden || silentCurves.has(id) ? undefined : areaCache.get(id);
+    if (shape && areaRuns(shape.flat, width, height, view).some(({ what, run }) => what < 4 && run.reduce((within, p, k) => {
+      const q = run[(k + run.length - 1) % run.length];
+      return (p.y > y) !== (q.y > y) && x < p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y) ? !within : within;
+    }, false))) return id;
+  }
+  return null;
 }
 
 function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
@@ -1843,13 +1952,18 @@ function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at:
   context.restore();
 }
 
+/** What the number written at an object that shows is: a region under a graph has one unless it is hidden, and says itself which. */
+const writtenQuantity = (object: GeometryObject): Quantity | null =>
+  object.hidden ? null : object.kind.type === 'measure' ? object.kind.data.quantity : object.kind.type === 'graph_area' && !object.style?.size_hidden ? 'area' : null;
+
 /** The topmost measurement whose number is under the screen point `(x, y)`. */
 export function hitTestMeasure(construction: Construction, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
   if (!measureValues.size) return null;
   textWidths ??= document.createElement('canvas').getContext('2d');
   for (let i = construction.objects.length - 1; i >= 0; i--) {
     const object = construction.objects[i];
-    if (object.hidden || object.kind.type !== 'measure') continue;
+    const quantity = writtenQuantity(object);
+    if (!quantity) continue;
     const measured = measureValues.get(object.id);
     if (!measured || !Number.isFinite(measured.x) || !Number.isFinite(measured.y)) continue;
     const at = screenPoint({ x: measured.x, y: measured.y }, width, height, view);
@@ -1859,7 +1973,7 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
       // The number stands just below its line, turned to run along it: test in the frame of the number.
       const path = toScreenRun(measured.dimension.line, width, height, view);
       if (path.length < 2) continue;
-      const text = spacetime ? measureText(object.kind.data.quantity, measured.value, true) : measureNumber(measured.value);
+      const text = spacetime ? measureText(quantity, measured.value, true) : measureNumber(measured.value);
       let angle = dimensionAngle(path, at);
       if (angle > Math.PI / 2 || angle < -Math.PI / 2) angle += Math.PI;
       const dx = x - at.x, dy = y - at.y;
@@ -1868,7 +1982,7 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
       if (Math.abs(u) <= half && v >= 3 && v <= size + 9) return object.id;
       continue;
     }
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
+    const text = measureText(quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
     const half = (textWidths?.measureText(text).width ?? text.length * 7) / 2 + 7;
     if (Math.abs(x - at.x) <= half && Math.abs(y - at.y) <= (size + 8) / 2) return object.id;
   }
@@ -1883,7 +1997,8 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   for (const object of construction.objects) {
-    if (object.hidden || object.kind.type !== 'measure') continue;
+    const quantity = writtenQuantity(object);
+    if (!quantity) continue;
     const measured = measureValues.get(object.id);
     if (!measured) continue;
     const at = screenPoint({ x: measured.x, y: measured.y }, width, height, view);
@@ -1891,11 +2006,11 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
     const on = lit(object.id);
     const size = measureSize(object.style);
     if (measured.dimension) {
-      drawDimension(context, measured, object.kind.data.quantity, at, width, height, view, on, inkOf(object.style, on), size);
+      drawDimension(context, measured, quantity, at, width, height, view, on, inkOf(object.style, on), size);
       continue;
     }
     context.font = uiFont(size);
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
+    const text = measureText(quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
     const half = context.measureText(text).width / 2 + 7;
     const tall = size + 8;
     context.beginPath();
@@ -2185,6 +2300,7 @@ export function namesMoving(now: number): boolean {
   for (const move of markMoves.values()) if (now - move.t0 < NAME_MS) return true;
   for (const [id, t0] of arrivals) if (now - t0 > ARRIVE_MS) arrivals.delete(id);
   if (arrivals.size) return true;
+  for (const area of areaCache.values()) if (area.old) return true;
   return nameMoves.size + angleMoves.size > 0;
 }
 

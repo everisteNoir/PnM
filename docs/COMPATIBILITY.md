@@ -49,6 +49,8 @@ These are new kinds of content in fields and objects there already were, so the 
 - A `text` with `"live": true` writes the values between its braces. Without the field it says its `content` as it is, braces included.
 - A `text` with `"math": true` has formulas in LaTeX between dollar signs, and values in them as `\val{…}`. Without the field a dollar sign is a dollar sign.
 - An `implicit` object whose `expression` has one of `<`, `<=`, `>`, `>=` is an inequality. A `function` such as `x >= 0` from an older project is still the graph of 0 and 1 it was.
+- A formula may call `f'(…)`, `f''(…)` and `integral(…, a, b)`. In a file where a slider or a function is called `integral`, the word means that. A `function` keeps its name in `label`, as before: one written as `f(x) = …` in an older file without a `label` still has none.
+- A `graph_area` object, also only in a Euclidean document, is the region between the graph of `function` and Ox, or that of `other`, `from` one `x` `to` another. Both ends are formulas, and `refs` lists the names of objects in them, as in an equation. Optional: `area: true`, its number is the area and not the integral, and `sum` (`rule`: `left`, `right`, `middle`, `lower`, `upper` or `trapezoid`; `parts`: how many strips, a formula). `size_hidden` in its style hides the number.
 - A slider of `parameters` may have a `step`: its value is then `min` and a whole number of steps, never beyond `max`. A value in a file that stands between two steps goes to the nearest. Without `step` a slider takes any value, as before.
 - A `dilate` with `"by": "2k"` takes its factor from that formula of sliders; `factor` is what it was when it was made.
 - `point_on` and `tangent_at` may name a `function`; the `parameter` of the point is its x.

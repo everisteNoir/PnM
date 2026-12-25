@@ -9,7 +9,7 @@
   import { readDraft } from './lib/draftStore';
   import { Draft, downloadFile, MAX_IMPORT_BYTES, PRESETS, readFile, saveFigure, saveGeogebra, type PdfFace, type PresetId } from './lib/files';
   import { isFunctionObject } from './lib/objectGroups';
-  import { isTransform, layerBit, objectTitle } from './lib/objects';
+  import { graphFormula, isTransform, layerBit, objectTitle } from './lib/objects';
   import { onMount, tick } from 'svelte';
   import Space3D from './Space3D.svelte';
   import GeometryPanel, { type Blocked } from './GeometryPanel.svelte';
@@ -25,7 +25,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { accent, drawConstruction, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -115,6 +115,7 @@
     { id: 'sector', label: 'Sector (centre, start, end)', shortcut: '' },
     { id: 'semicircle', label: 'Semicircle', shortcut: 'H' },
     { id: 'function', label: 'Function graph y = f(x)', shortcut: 'F' },
+    { id: 'graph_area', label: 'Region under a graph: integral, area, sums', shortcut: '' },
     { id: 'region_corners', label: 'Corners of a region of inequalities', shortcut: '' },
     { id: 'ellipse', label: 'Ellipse (2 foci, point)', shortcut: '' },
     { id: 'hyperbola', label: 'Hyperbola (2 foci, point)', shortcut: 'I' },
@@ -205,7 +206,7 @@
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'invert', 'mobius_map', 'flow', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cylinder', 'solid_cone', 'frustum', 'revolution', 'cone', 'tilted_plane', 'dandelin'] },
-    { id: 'functions', label: 'Function', tools: ['function', 'region_corners'] },
+    { id: 'functions', label: 'Function', tools: ['function', 'graph_area', 'region_corners'] },
   ];
   let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
@@ -671,7 +672,7 @@
   let silent = new Set<number>();
   /** The curves of equations that name points follow them. Such a curve, a point on the curve of an equation and a meeting of graphs fade out where they are not defined, and come back when they are. */
   function followEquations(was: PointPositions, isNew = (_id: number) => false): void {
-    if (snapshot.objects.some((o) => o.kind.type === 'implicit' && o.kind.data.refs)) invalidateImplicit();
+    if (snapshot.objects.some((o) => (o.kind.type === 'implicit' || o.kind.type === 'graph_area') && o.kind.data.refs)) invalidateImplicit();
     const at = performance.now(), before = silent;
     silent = new Set(engine!.undefined_equations());
     setSilentCurves(silent);
@@ -2123,7 +2124,7 @@
   $: multi = mode === '3d' && !round ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
 
-  function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; }
+  function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; areaFrom = null; }
 
   function applyMulti(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
     if (!engine) return;
@@ -2503,8 +2504,8 @@
     if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
       // Values change only with the construction; panning, zooming and hovering reuse them.
       mcCache = { snapshot, positions, zoom: view.zoom };
-      const measured = snapshot.objects.some((o) => o.kind.type === 'measure') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map<number, MeasureValue>();
-      for (const o of snapshot.objects) if (o.kind.type === 'measure' && o.kind.data.quantity === 'dot' && measured.has(o.id)) measured.get(o.id)!.name = engine.measure_name(o.id);
+      const measured = snapshot.objects.some((o) => o.kind.type === 'measure' || o.kind.type === 'graph_area') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map<number, MeasureValue>();
+      for (const o of snapshot.objects) if ((o.kind.type === 'graph_area' || (o.kind.type === 'measure' && o.kind.data.quantity === 'dot')) && measured.has(o.id)) measured.get(o.id)!.name = engine.measure_name(o.id);
       if (inversive) for (const [id, [, imaginary]] of readRim(engine.cross_ratios())) { const value = measured.get(id); if (value) value.imaginary = imaginary; }
       setMeasurements(measured);
     }
@@ -2515,6 +2516,7 @@
     setConicGeometries(conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_runs(id, x0, y0, x1, y1, cols, rows) ?? null);
+    setAreaSampler((id, x0, y0, x1, y1, cols) => engine?.graph_area(id, x0, y0, x1, y1, cols) ?? null);
     setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
       (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
     drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
@@ -2880,8 +2882,40 @@
         ? 'Click the canvas to create a point'
         : next === 'function'
           ? 'Type a formula in x, an equation, inequalities, or k = 2 for a slider, and press Enter'
+          : next === 'graph_area' ? AREA_HINT
           : next === 'region_corners' ? 'Click the region that the inequalities have in common'
           : next === 'text' ? 'Click to place a text' : MULTI_TOOLS[next]?.prompts[0] ?? TWO_STEP_TOOLS[next].first;
+  }
+
+  const AREA_HINT = 'Click a graph where the region begins: a number, or a point on it';
+  /** The graph a region is being made under, and where it begins. */
+  let areaFrom: { graph: number; from: string } | null = null;
+  /** An end of a region as a formula: a point it was given by, or the number near the click. */
+  function areaEnd(position: { world: Vec2 }, pointId: number | null): string {
+    const name = pointId === null ? undefined : snapshot.objects.find((o) => o.id === pointId)?.label;
+    if (name && /^\p{L}[\p{L}\p{N}_]*$/u.test(name)) return `x(${name})`;
+    const x = snapWorld(position.world.x, position.world.y, null)[0], scale = WORLD_SCALE * view.zoom;
+    return Math.abs(x - Math.round(x)) * scale < 10 ? String(Math.round(x)) : String(Number(x.toFixed(Math.max(0, Math.ceil(Math.log10(scale))))));
+  }
+  /** Two clicks make a region: the first on a graph, where it begins, and the second where it ends. On another graph the second makes it the region between the two. */
+  function pickArea(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
+    const graph = curveAt(position, 8, (o) => o.kind.type === 'function'), end = areaEnd(position, pointId);
+    if (!areaFrom) {
+      if (graph === null) { status = AREA_HINT; return; }
+      areaFrom = { graph, from: end };
+      anchorId = selectedId = graph;
+      status = `From x = ${end} · click where it ends, on another graph for the region between the two`;
+      redraw();
+      return;
+    }
+    const data = { function: areaFrom.graph, ...(graph !== null && graph !== areaFrom.graph ? { other: graph } : {}), from: areaFrom.from, to: end };
+    if (data.from === end) { status = 'The region ends where it begins: click another place'; return; }
+    resetPicks();
+    selectedId = engine!.add_graph_area(JSON.stringify({ type: 'graph_area', data }));
+    refresh();
+    startReveal(selectedId);
+    if (!showInspector && canvas.clientWidth > 760) toggleInspector();
+    status = `Region from ${data.from} to ${end} · its ends, its area and its sums are in Properties`;
   }
 
   interface Place { x: number; y: number; world: Vec2 }
@@ -2945,7 +2979,7 @@
     position = copyAt(position)?.place ?? position;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
-    const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? (tool === 'select' ? nameAt(position) : null) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view);
+    const hit = hitTestPoint(snapshot, positions, position.x, position.y, w, h, 12, view) ?? (tool === 'select' ? nameAt(position) : null) ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, w, h, 8, view) ?? (tool === 'select' ? hitTestArea(snapshot, position.x, position.y, w, h, view) : null);
     const changed = hit !== hoverId;
     hoverId = hit;
     if (changed) startSweep(hit);
@@ -2992,7 +3026,7 @@
     if (tool === 'select') {
       textGrab = null;
       const named = pointId === null ? nameAt(position) : null;
-      const hit = pointId ?? hitTestText(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestMeasure(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? named ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view);
+      const hit = pointId ?? hitTestText(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? hitTestMeasure(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view) ?? named ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view) ?? hitTestArea(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view);
       const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
       if (hitObject && family === 'euclidean' && marqueeIds.includes(hitObject.id)) {
         groupPress = { hit: hitObject.id, x: position.x, y: position.y, world: position.world };
@@ -3025,12 +3059,13 @@
         textGrab = corner ? { x: corner.x - position.world.x, y: corner.y - position.world.y } : null;
         canvas.setPointerCapture(event.pointerId);
         status = 'Moving the text';
-      } else if (hitObject) {
+      } else if (hitObject && hitObject.kind.type !== 'graph_area') {
         selectedId = hit;
         draggingId = null;
         status = isPointObject(hitObject) ? `Point #${hit} is derived and moves with its parents` : `Selected ${objectTitle(hitObject)}`;
       } else {
-        selectedId = null;
+        // The region under a graph is chosen where it is pressed, and lets the canvas be moved like an empty place.
+        selectedId = hit;
         draggingId = null;
         marqueeIds = [];
         canvas.setPointerCapture(event.pointerId);
@@ -3041,7 +3076,7 @@
           viewTarget = null;
           panStart = { x: event.clientX, y: event.clientY, viewX: view.x, viewY: view.y };
           canvas.classList.add('is-panning');
-          status = 'Drag to move the canvas';
+          status = hitObject ? `Selected ${objectTitle(hitObject)}` : 'Drag to move the canvas';
         }
       }
       if (hitObject) marqueeIds = [];
@@ -3203,6 +3238,7 @@
 
       if (MULTI_TOOLS[tool]) { applyMulti(position, pointId); return; }
       if (tool === 'function') return;
+      if (tool === 'graph_area') { pickArea(position, pointId); return; }
       if (tool === 'region_corners') {
         const made = engine.add_region_corners(position.world.x, position.world.y);
         refresh();
@@ -3633,7 +3669,7 @@
     return tops.length ? canvas.clientHeight - Math.min(...tops) : 0;
   }
 
-  /** Frames every defined point and the texts; an empty construction returns to the origin. Embedded, the flat picture of the
+  /** Frames every defined point, the regions under graphs and the texts; an empty construction returns to the origin. Embedded, the flat picture of the
    * sphere is framed by its equator too, as large as there is room, and never smaller than the app shows it. */
   function fitView(): void {
     if (mode === '3d') { space3d?.fit(); return; }
@@ -3655,6 +3691,10 @@
         }
         points.push(low, high);
       }
+    }
+    for (const { id, hidden, kind } of snapshot.objects) {
+      const corners = !hidden && kind.type === 'graph_area' ? engine!.graph_area_frame(id) : undefined;
+      if (corners) points.push({ x: corners[0], y: corners[1] }, { x: corners[2], y: corners[3] });
     }
     const written = textFrames(snapshot);
     points.push(...written.map((text) => text.at));
@@ -4150,7 +4190,7 @@
   let functionDockHeight = 0;
   let paramsHeight = 0;
   function formulaOf(object: GeometryObject): string {
-    if (object.kind.type === 'function') return `y = ${object.kind.data.expression}`;
+    if (object.kind.type === 'function') return `y = ${graphFormula(object.kind.data.expression)}`;
     return object.kind.type === 'implicit' ? object.kind.data.expression : '';
   }
   $: pinnedPoints = fixedPoints(snapshot.constraints);
@@ -4314,7 +4354,8 @@
       ?? hitTestText(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
       ?? hitTestMeasure(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view)
       ?? nameAt(at)
-      ?? hitTestCurve(snapshot, positions, straights, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 8, view);
+      ?? hitTestCurve(snapshot, positions, straights, at.x, at.y, canvas.clientWidth, canvas.clientHeight, 8, view)
+      ?? hitTestArea(snapshot, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view);
     finishPointer();
     if (hit === null) { openCanvasMenu(event.clientX, event.clientY); return; }
     if (!marqueeIds.includes(hit)) { marqueeIds = []; selectedId = hit; redraw(); }
@@ -4621,6 +4662,7 @@
           <li><code>x^2 + y^2 = 1</code> circle · <code>x^2/4 + y^2 = 1</code> ellipse · <code>x*y = 1</code> hyperbola</li>
           <li><code>y^2 = x^3</code>, <code>sin(x) = y^2</code>, <code>x = 2</code> (vertical line)</li>
           <li>Inequalities shade a region: <code>y &gt; x^2</code>, or several at once, <code>x &gt;= 0, y &gt;= 0, x + 2y &lt; 4</code>.</li>
+          <li><code>f(x) = x^2</code> is called f from then on: <code>f'(x)</code> and <code>f''(x)</code> are its derivatives, and <code>integral(f, 0, x)</code> its integral from 0. The tool <b>Region under a graph</b> shows one, with its sums.</li>
           <li><code>k = 2</code> makes a slider, and <code>k = 2, 0..3</code> one that runs from 0 to 3; <code>n = 3, 1..10, 1</code> takes only whole numbers. Any formula can use it: <code>(x - k)^2 + y^2 = 4</code>.</li>
         </ul>
         <p>Operators: <code>+ − * / ^</code>, <code>x²</code>, <code>2x</code>, <code>|x|</code>, <code>x!</code>, <code>30°</code>, comparisons <code>&lt; ≤ == ≠ &amp;&amp; ||</code>, <code>if(cond, a, b)</code>.</p>

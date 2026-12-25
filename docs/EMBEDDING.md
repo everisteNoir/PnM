@@ -161,6 +161,10 @@ Function graph tool, puts a point on each corner of a polygon, which a text can 
 curve** gives the tangent there, which is gone where there is none, as at the corner of `abs(x)`. For a secant, draw a **Line** through two
 points of the graph; as one is dragged to the other, it turns into the tangent.
 
+**Integrals and sums.** Take **Region under a graph** in the group of the **Function graph** tool, click the graph where the region begins and
+where it ends, and choose a sum in Properties. With a slider made by `n = 6, 1..100, 1` as its number of strips, readers watch the
+sum come close to the integral. A text such as `{S:3}` or `{integral(f, 0, 3):3}` puts both numbers beside it.
+
 **Vectors.** The **Vectors** group has the sum of two vectors as a parallelogram or tip to tail, a vector times a number, the
 projection of one onto another, and the dot product. The number may be a formula of sliders, such as `k` or `2k`. The results hang on the
 vectors they were made from.

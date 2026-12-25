@@ -32,6 +32,16 @@ All notable changes to PnM are documented here.
   sweep it out. They are drawn as solids: the outline follows the eye, and what is behind is dashed. Volume and total area are measured, and a point can be
   put on the surface. A graph with a gap or a pole on the way is refused, with the place where it breaks; when a slider leads there the solid goes
   and the view says why. GeoGebra's `Cylinder` and `Cone` of two points and a radius come in from `.ggb` files. Euclidean space only.
+- **Derivatives and integrals.** `f(x) = x^2` is called f from then on, and `f'(x)`, `f''(x)` and `integral(f, a, b)` can be used wherever a formula
+  is read: in graphs, equations, texts, curves, sliders' formulas and solids. Derivatives follow the rules, not small differences, so the
+  second is as exact as the first, and the graph of the derivative of `|x|` breaks at 0. The ends of an integral are any
+  formulas, `x(A)` included; one that does not converge is undefined; and `integral(f, 0, x)` is a graph that keeps up with a drag. A function cannot
+  be made from itself. Formulas take over the new name of a function they call.
+- **The region under a graph,** or between two: click where it begins on a graph, a number or a point, and where it ends. What lies
+  below the axis has another colour. Its number is the integral or, with every part counted as positive, the area, and says which; Properties
+  also makes it a left, right, middle, lower, upper or trapezoid sum of up to 1000 strips, whose number may be a slider. Lower and upper sums
+  take the least and the greatest value on each strip, wherever it is. A region called S is `{S:3}` in a text. SVG, PDF,
+  TikZ, PNG and embedded figures have it. Euclidean plane only. See `docs/LIVE_TEXT.md`.
 - **Measures of space in texts.** `{AB}`, `{∠BAC}`, `{z(A)}`, `{area(T)}`, `{volume(T)}` and `{radius(S)}` work for the objects of the 3D view, and
   `{distance(A, P)}`, `{distance(d, e)}`, `{angle(d, P)}` and `{angle(P, Q)}` give what lies between points, lines and planes, skew lines included. The text
   stands in the corner of the 3D view, follows every drag and takes over new names. A name that means something on the plane and in space

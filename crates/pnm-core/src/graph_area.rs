@@ -9,7 +9,7 @@ use crate::expr::{Env, Expr, Program};
 use crate::integral::integrate;
 use crate::{
     Construction, GeometryError, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE,
-    PARAMETER_TOLERANCE,
+    PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -27,6 +27,8 @@ const BESIDE: [f64; 3] = [1e-3, 1e-6, 1e-9];
 const MIDDLE: usize = 64;
 /// How far beyond the picture a region is drawn, as a part of the picture.
 const MARGIN: f64 = 0.25;
+/// How high and how low a picture is made to show a region, next to how wide it is.
+const TALLEST: f64 = 3.0;
 
 /// Where on its strip a sum takes the height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,10 +116,9 @@ impl GraphArea {
 }
 
 /// A region as it is drawn: its pieces, each with whether it lies below, and the two lines at its ends, or the strips of
-/// a sum, which are drawn with their outlines.
+/// a sum, which are drawn with their outlines unless they are narrower than one place of the picture.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrawnArea {
-    pub id: ObjectId,
     pub pieces: Vec<(bool, Vec<Vec2>)>,
     pub ends: Vec<[Vec2; 2]>,
     pub strips: bool,
@@ -167,6 +168,39 @@ impl Strip {
         let middle = a + (b - a) * at;
         vec![(l < 0.0, vec![a, middle, d]), (r < 0.0, vec![middle, b, c])]
     }
+}
+
+/// Strips as one outline for each stretch on which they lie next to each other on the same side: where they are too narrow
+/// to be told apart, a thousand of them are drawn as fast as one.
+fn joined(strips: impl Iterator<Item = Strip>) -> Vec<(bool, Vec<Vec2>)> {
+    let mut joined: Vec<(bool, Vec<Vec2>)> = Vec::new();
+    // The strips that are being joined: the side they are on, where they end, and their heights on both graphs.
+    let mut run: Option<(bool, f64, Vec<Vec2>, Vec<Vec2>)> = None;
+    let mut close = |run: &mut Option<(bool, f64, Vec<Vec2>, Vec<Vec2>)>, more| {
+        joined.extend(run.take().map(|(below, _, mut g, f)| {
+            g.extend(f.into_iter().rev());
+            (below, g)
+        }));
+        joined.extend::<Vec<_>>(more);
+    };
+    for strip in strips {
+        if strip.crossing().is_some() {
+            close(&mut run, strip.pieces());
+            continue;
+        }
+        let below = strip.heights().iter().sum::<f64>() < 0.0;
+        if !matches!(&run, Some((side, end, ..)) if *side == below && *end == strip.from) {
+            close(&mut run, Vec::new());
+        }
+        let (_, end, g, f) = run.get_or_insert_with(|| (below, strip.to, Vec::new(), Vec::new()));
+        *end = strip.to;
+        for (k, x) in [strip.from, strip.to].into_iter().enumerate() {
+            g.push(Vec2::new(x, strip.g[k]));
+            f.push(Vec2::new(x, strip.f[k]));
+        }
+    }
+    close(&mut run, Vec::new());
+    joined
 }
 
 /// Where a function runs to as it comes near a place from one side.
@@ -345,9 +379,18 @@ impl Region {
     /// The number written at it.
     fn number(&self) -> Option<f64> {
         let number = match self.sum {
-            Some((rule, parts)) => (self.strips(rule, parts).into_iter())
-                .map(|strip| strip.map(|s| s.number(self.area)))
-                .sum::<Option<f64>>()?,
+            Some((rule, parts)) => {
+                let strips: Option<Vec<Strip>> = self.strips(rule, parts).into_iter().collect();
+                let numbers = strips?.into_iter().map(|s| s.number(self.area));
+                let (sum, size) =
+                    numbers.fold((0.0, 0.0), |(sum, size), n| (sum + n, size + n.abs()));
+                // Strips that cancel leave the last digits of their sizes.
+                if sum.abs() <= RELATIVE_TOLERANCE * size {
+                    0.0
+                } else {
+                    sum
+                }
+            }
             None => self.with(|f, g| {
                 let h = |x: f64| f(x) - g(x);
                 if !self.area {
@@ -666,7 +709,7 @@ impl Construction {
         let ObjectKind::GraphArea(area) = &self.get(id)?.kind else {
             return None;
         };
-        let region = match self.region_now(id, area, &self.positions()) {
+        let region = match self.region_now(id, area, &self.positions_for(area)) {
             Ok(region) => region,
             Err(problem) => return Some(problem),
         };
@@ -686,12 +729,8 @@ impl Construction {
         let number = if area.area { "area" } else { "integral" };
         let words = match &area.sum {
             Some(Sum { rule, .. }) => {
-                let positions = if area.refs.is_empty() {
-                    HashMap::new()
-                } else {
-                    self.positions()
-                };
-                let numbers = self.numbers_now(id, &positions).unwrap_or_default();
+                let numbers = self.numbers_now(id, &self.positions_for(area));
+                let numbers = numbers.unwrap_or_default();
                 let count = numbers.last().copied().unwrap_or(f64::NAN).round();
                 let of = if area.area { "area, " } else { "" };
                 format!("{of}{} (n = {count})", rule.name())
@@ -704,62 +743,99 @@ impl Construction {
         }
     }
 
-    /// The regions that are shown, within a picture that is `columns` places wide.
-    pub fn graph_areas(&self, frame: (Vec2, Vec2), columns: usize) -> Vec<DrawnArea> {
-        let regions = |o: &&crate::GeometryObject| matches!(o.kind, ObjectKind::GraphArea(_));
-        if !self.objects.iter().any(|o| regions(&o)) {
-            return Vec::new();
-        }
-        let positions = self.positions();
+    /// How a region is drawn within a picture that is `columns` places wide; `None` while its ends are not defined.
+    pub fn graph_area(
+        &self,
+        id: ObjectId,
+        frame: (Vec2, Vec2),
+        columns: usize,
+    ) -> Option<DrawnArea> {
+        let ObjectKind::GraphArea(area) = &self.get(id)?.kind else {
+            return None;
+        };
+        let region = self.region_now(id, area, &self.positions_for(area)).ok()?;
         let beyond = (frame.1 - frame.0) * MARGIN;
         let (min, max) = (frame.0 - beyond, frame.1 + beyond);
-        let mut drawn = Vec::new();
-        for object in self.objects.iter().filter(|o| !o.hidden) {
-            let ObjectKind::GraphArea(area) = &object.kind else {
-                continue;
-            };
-            let Ok(region) = self.region_now(object.id, area, &positions) else {
-                continue;
-            };
-            let (from, to) = (region.from.max(min.x), region.to.min(max.x));
-            let (pieces, ends) = match region.sum {
-                _ if from >= to => (Vec::new(), Vec::new()),
-                Some((rule, parts)) => {
-                    let strips = region.strips(rule, parts).into_iter().flatten();
-                    let seen = strips.filter(|s| s.to > from && s.from < to);
-                    (seen.flat_map(|s| s.pieces()).collect(), Vec::new())
-                }
-                None => {
-                    let columns = columns as f64 * (to - from) / (frame.1.x - frame.0.x);
-                    let ends = [region.from, region.to].map(|x| {
-                        let height = |f: &dyn Fn(f64) -> f64| {
-                            Vec2::new(x, region.at(f, x).clamp(min.y, max.y))
-                        };
-                        region.with(|f, g| [height(g), height(f)])
-                    });
-                    let seen = |end: &[Vec2; 2]| {
-                        end[0].is_finite()
-                            && end[1].is_finite()
-                            && end[0].x >= from
-                            && end[0].x <= to
-                    };
-                    (
-                        region.pieces(from, to, (columns.ceil() as usize).max(2)),
-                        ends.into_iter().filter(seen).collect(),
-                    )
-                }
-            };
-            drawn.push(DrawnArea {
-                id: object.id,
-                pieces: (pieces.into_iter())
-                    .map(|(below, ring)| (below, clipped(ring, min, max)))
-                    .filter(|(_, ring)| ring.len() > 2)
-                    .collect(),
-                ends,
-                strips: region.sum.is_some(),
-            });
+        let (from, to) = (region.from.max(min.x), region.to.min(max.x));
+        let place = (frame.1.x - frame.0.x) / columns as f64;
+        let narrow = |parts: usize| region.width() / (parts as f64) < place;
+        let (pieces, ends) = match region.sum {
+            _ if from >= to => (Vec::new(), Vec::new()),
+            Some((rule, parts)) => {
+                let strips = region.strips(rule, parts).into_iter().flatten();
+                let seen = strips.filter(|s| s.to > from && s.from < to);
+                let pieces = if narrow(parts) {
+                    joined(seen)
+                } else {
+                    seen.flat_map(|s| s.pieces()).collect()
+                };
+                (pieces, Vec::new())
+            }
+            None => {
+                let columns = (to - from) / place;
+                let ends = [region.from, region.to].map(|x| {
+                    let height =
+                        |f: &dyn Fn(f64) -> f64| Vec2::new(x, region.at(f, x).clamp(min.y, max.y));
+                    region.with(|f, g| [height(g), height(f)])
+                });
+                let seen = |end: &[Vec2; 2]| {
+                    let within = end[0].x >= from && end[0].x <= to;
+                    within && end[0].is_finite() && end[1].is_finite()
+                };
+                (
+                    region.pieces(from, to, (columns.ceil() as usize).max(2)),
+                    ends.into_iter().filter(seen).collect(),
+                )
+            }
+        };
+        Some(DrawnArea {
+            pieces: (pieces.into_iter())
+                .map(|(below, ring)| (below, clipped(ring, min, max)))
+                .filter(|(_, ring)| ring.len() > 2)
+                .collect(),
+            ends,
+            strips: region.sum.is_some_and(|(_, parts)| !narrow(parts)),
+        })
+    }
+
+    /// The corners of the picture that shows the region `id`: from end to end and as high as it is, up to `TALLEST`.
+    pub fn graph_area_frame(&self, id: ObjectId) -> Option<[Vec2; 2]> {
+        let ObjectKind::GraphArea(area) = &self.get(id)?.kind else {
+            return None;
+        };
+        let region = self.region_now(id, area, &self.positions_for(area)).ok()?;
+        let most = TALLEST * (region.to - region.from);
+        let frame = (Vec2::new(region.from, -most), Vec2::new(region.to, most));
+        let drawn = self.graph_area(id, frame, MIDDLE)?;
+        let heights = (drawn.pieces.iter()).flat_map(|(_, ring)| ring.iter().map(|p| p.y));
+        let heights: Vec<f64> = heights.map(|y| y.clamp(-most, most)).collect();
+        let low = heights.iter().copied().reduce(f64::min)?;
+        let high = heights.iter().copied().reduce(f64::max)?;
+        Some([Vec2::new(region.from, low), Vec2::new(region.to, high)])
+    }
+
+    /// The regions that have no ends now, or no strips.
+    pub(crate) fn undefined_graph_areas(&self) -> Vec<ObjectId> {
+        let undefined = |o: &&crate::GeometryObject| match &o.kind {
+            ObjectKind::GraphArea(area) => {
+                (self.region_now(o.id, area, &self.positions_for(area))).is_err()
+            }
+            _ => false,
+        };
+        self.objects
+            .iter()
+            .filter(undefined)
+            .map(|o| o.id)
+            .collect()
+    }
+
+    /// The places of the points when the formulas of a region ask for some.
+    fn positions_for(&self, area: &GraphArea) -> HashMap<ObjectId, Vec2> {
+        if area.refs.is_empty() {
+            HashMap::new()
+        } else {
+            self.positions()
         }
-        drawn
     }
 }
 
@@ -923,9 +999,9 @@ mod tests {
     fn a_region_is_drawn_above_and_below() {
         let mut c = Construction::new();
         let f = c.add_formula("x^2 - 1").unwrap();
-        c.add_graph_area(area(f, "0", "2")).unwrap();
+        let id = c.add_graph_area(area(f, "0", "2")).unwrap();
         let frame = (Vec2::new(-4.0, -4.0), Vec2::new(4.0, 4.0));
-        let drawn = c.graph_areas(frame, 400);
+        let drawn = c.graph_area(id, frame, 400).unwrap();
         let size = |ring: &[Vec2]| {
             let twice = (0..ring.len()).map(|i| {
                 let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
@@ -933,16 +1009,80 @@ mod tests {
             });
             0.5 * twice.sum::<f64>().abs()
         };
-        let sizes: Vec<(bool, f64)> = (drawn[0].pieces.iter())
+        let sizes: Vec<(bool, f64)> = (drawn.pieces.iter())
             .map(|(below, ring)| (*below, size(ring)))
             .collect();
-        assert_eq!((sizes.len(), drawn[0].ends.len()), (2, 2));
+        assert_eq!((sizes.len(), drawn.ends.len()), (2, 2));
         for ((below, size), (wanted, number)) in sizes
             .into_iter()
             .zip([(true, 2.0 / 3.0), (false, 4.0 / 3.0)])
         {
             assert_eq!(below, wanted);
             assert!((size - number).abs() < 1e-3, "{size} is not {number}");
+        }
+    }
+    #[test]
+    fn narrow_strips_are_drawn_as_one() {
+        let mut c = Construction::new();
+        let f = c.add_formula("x^2 - 1").unwrap();
+        let mut region = area(f, "-2", "2");
+        region.sum = sum(Rule::Middle, "1000");
+        let id = c.add_graph_area(region).unwrap();
+        let drawn = |wide: f64, columns| {
+            let frame = (Vec2::new(-wide, -9.0), Vec2::new(wide, 9.0));
+            let drawn = c.graph_area(id, frame, columns).unwrap();
+            let points: usize = drawn.pieces.iter().map(|(_, ring)| ring.len()).sum();
+            (drawn.pieces.len(), points, drawn.strips)
+        };
+        assert_eq!(drawn(4.0, 400), (3, 4000, false));
+        assert_eq!(drawn(4.0, 4000), (1000, 4000, true));
+    }
+
+    #[test]
+    fn halves_that_cancel_leave_nothing() {
+        let whole = |a: &mut GraphArea| a.to = "2pi".into();
+        assert_eq!(under("2sin(x)", whole), Some(0.0));
+        for rule in [Rule::Left, Rule::Middle, Rule::Trapezoid] {
+            let found = under("2sin(x)", |a| {
+                whole(a);
+                a.sum = sum(rule, "10");
+            });
+            assert_eq!(found, Some(0.0));
+        }
+    }
+
+    #[test]
+    fn a_picture_has_room_for_a_region() {
+        let mut c = Construction::new();
+        let f = c.add_formula("f(x) = x^2/3").unwrap();
+        let id = c.add_graph_area(area(f, "0", "3")).unwrap();
+        let corners = c.graph_area_frame(id).unwrap();
+        assert_eq!(corners, [Vec2::new(0.0, 0.0), Vec2::new(3.0, 3.0)]);
+        let scene = crate::export::build_scene(&c).unwrap();
+        assert!(scene.min.x < 0.0 && scene.max.x > 3.0 && scene.max.y > 3.0);
+        // A strip a pole goes through has no bound, so the picture is only so high.
+        let g = c.add_formula("1/x").unwrap();
+        let pole = c.add_graph_area(area(g, "-1", "1")).unwrap();
+        let [low, high] = c.graph_area_frame(pole).unwrap();
+        assert_eq!((low.y, high.y), (-6.0, 6.0));
+        c.set_graph_area(pole, area(g, "2", "2")).unwrap();
+        assert_eq!(c.graph_area_frame(pole), None);
+        assert_eq!(c.graph_area_frame(g), None);
+    }
+
+    #[test]
+    fn regions_are_of_the_flat_plane() {
+        let mut c = Construction::new();
+        let f = c.add_formula("x^2").unwrap();
+        let id = c.add_graph_area(area(f, "0", "1")).unwrap();
+        for k in [-1.0, 1.0] {
+            assert_eq!(c.bend_blockers(k, false).objects, [f, id]);
+        }
+        for family in [
+            crate::geometry::GeometryFamily::Minkowski,
+            crate::geometry::GeometryFamily::Riemannian,
+        ] {
+            assert!(c.switch_blockers(family).objects.contains(&id));
         }
     }
 }

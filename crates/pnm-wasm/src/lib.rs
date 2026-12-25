@@ -1360,7 +1360,62 @@ impl PnmEngine {
         self.create(|c| c.add_measure(quantity, ids))
     }
 
-    /// What is written before the number of a measurement: `d`, or `u·v` for a dot product.
+    /// Adds a region under a graph or between two, given as the kind of its object in JSON. The names in its formulas are
+    /// looked up in the figure.
+    pub fn add_graph_area(&mut self, kind: &str) -> Result<u32, JsValue> {
+        let area = graph_area(kind)?;
+        self.create(|c| c.add_graph_area(area))
+    }
+
+    /// Gives the region `id` other ends, another rule or another number: `kind` is what it becomes.
+    pub fn set_graph_area(&mut self, id: u32, kind: &str) -> Result<(), JsValue> {
+        let area = graph_area(kind)?;
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| {
+                c.set_graph_area(oid(id), area)
+            })
+            .map_err(js_error)
+    }
+
+    /// The outlines of the region `id` in the box, which is `cols` places wide: each run of points is followed by a NaN and by
+    /// what it is: 0 a piece above, 1 a piece below, 2 and 3 the same for the strips of a sum, 4 the line at an end. Nothing
+    /// while the region has no ends or strips.
+    pub fn graph_area(
+        &self,
+        id: u32,
+        x_min: f64,
+        y_min: f64,
+        x_max: f64,
+        y_max: f64,
+        cols: u32,
+    ) -> Option<Vec<f64>> {
+        let frame = (Vec2::new(x_min, y_min), Vec2::new(x_max, y_max));
+        let drawn = (self.construction).graph_area(oid(id), frame, cols as usize)?;
+        let strip = if drawn.strips { 2.0 } else { 0.0 };
+        let mut flat = Vec::new();
+        for (below, ring) in &drawn.pieces {
+            flat.extend(ring.iter().flat_map(|p| [p.x, p.y]));
+            flat.extend([f64::NAN, strip + f64::from(u8::from(*below))]);
+        }
+        for end in &drawn.ends {
+            flat.extend(end.iter().flat_map(|p| [p.x, p.y]));
+            flat.extend([f64::NAN, 4.0]);
+        }
+        Some(flat)
+    }
+
+    /// Two opposite corners `[x, y, x, y]` of what a view should show of the region `id`.
+    pub fn graph_area_frame(&self, id: u32) -> Option<Vec<f64>> {
+        let corners = self.construction.graph_area_frame(oid(id))?;
+        Some(corners.iter().flat_map(|p| [p.x, p.y]).collect())
+    }
+
+    /// Why the region `id` has no number now.
+    pub fn graph_area_problem(&self, id: u32) -> Option<String> {
+        self.construction.graph_area_problem(oid(id))
+    }
+
+    /// What is written before the number of a measurement: `d`, or `u·v` for a dot product; for a region which number it is.
     pub fn measure_name(&self, id: u32) -> String {
         self.construction.measure_name(oid(id))
     }
@@ -3125,6 +3180,15 @@ impl PnmEngine {
 impl Default for PnmEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The region in the JSON of an object's kind.
+fn graph_area(kind: &str) -> Result<pnm_core::graph_area::GraphArea, JsValue> {
+    let mut kinds = pnm_core::ObjectKind::list_from_json(&format!("[{kind}]")).map_err(js_error)?;
+    match kinds.pop() {
+        Some(pnm_core::ObjectKind::GraphArea(area)) => Ok(area),
+        _ => Err(JsValue::from_str("this is no region under a graph")),
     }
 }
 

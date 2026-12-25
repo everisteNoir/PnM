@@ -283,14 +283,19 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         let Some(object) = shown(measured.id) else {
             continue;
         };
-        let ObjectKind::Measure { quantity, .. } = object.kind else {
-            continue;
+        let quantity = match object.kind {
+            ObjectKind::Measure { quantity, .. } => Some(quantity),
+            ObjectKind::GraphArea(_) => None,
+            _ => continue,
         };
+        if quantity.is_none() && object.style.as_ref().is_some_and(|s| s.size_hidden) {
+            continue;
+        }
         let value = measured.value.unwrap_or(f64::NAN);
         // In spacetime a length is written by its kind: a proper distance, a proper time, or none.
         let spacetime = (construction.geometry.family == GeometryFamily::Minkowski
             || construction.ck_spacetime())
-            && quantity != Quantity::Area;
+            && quantity != Some(Quantity::Area);
         // A number at infinity, or where the model shows nothing (NaN), is not written.
         if !measured.anchor.x.is_finite()
             || measured.anchor.x.abs().max(measured.anchor.y.abs()) > FAR
@@ -309,13 +314,13 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                 text: if spacetime {
                     interval_text(value)
                 } else if let Some(ratio) = construction.cross_ratio(measured.id) {
-                    format!("{} = {}", quantity.symbol(), complex(ratio))
+                    format!("{} = {}", Quantity::CrossRatio.symbol(), complex(ratio))
                 } else {
                     format!(
                         "{} = {}{}",
                         construction.measure_name(measured.id),
                         number(value),
-                        if quantity == Quantity::ParallelAngle {
+                        if quantity == Some(Quantity::ParallelAngle) {
                             "°"
                         } else {
                             ""

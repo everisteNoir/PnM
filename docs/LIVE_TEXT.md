@@ -21,6 +21,9 @@ a² = {BC^2}
 | `{A}`, `{x(A)}`, `{y(A)}` | Where a point is: `(1.5, 2)`, or one of its coordinates |
 | `{s}` | The length of the segment s, or the value of the measurement or angle s, as it is written on the figure |
 | `{k}`, `{f(3)}` | A slider, and a function at a place |
+| `{f'(3)}`, `{f''(x(A))}` | Its derivatives there |
+| `{integral(f, 0, 3)}`, `{integral(x^2, x(A), x(B))}` | The integral of a function, or of a formula in x, from one place to another |
+| `{S}`, `{S:3}` | The number of a region under a graph called S, as it is written on the figure: its integral, its area or its sum |
 | `{2k + 1}`, `{BC^2 + AC^2}`, `{cos(∠BAC)}` | Any formula of these, with the functions listed under **Functions & equations** in the menu |
 | `{BC:2}` | With two decimals, 0 to 10 |
 
@@ -49,6 +52,32 @@ while the text is selected.
 The same names and values can stand in an equation or an inequality, without braces: `x^2 + y^2 = (MF/MH)^2*(x + 2)^2`. `x` and `y` by themselves are
 the coordinates of the plane, and a word the formula language already knew keeps its meaning. The curve is not drawn while one of the values is not
 defined. Deleting an object an equation uses deletes the equation too, as with everything built on it.
+
+## Derivatives and integrals
+
+These work in every formula of PnM, not only in texts. Write a function with a name first, `f(x) = x^2`; the name can also be given under **Name**.
+
+- `f'(x)` is the derivative and `f''(x)` the second one, up to six marks. They follow the rules of differentiation and are exact but for the last
+  digits. Where there is no derivative the value is not defined: the graph of `f'(x)` for `f(x) = |x|` breaks at 0. A few functions have
+  no rule here, such as `gamma`, `x!`, `lambertW` and `median`: their first derivative is measured from both sides, and a second one, which
+  would be rough, is not defined.
+- `integral(f, a, b)` takes a function (`f`, `f'`, `sin`) or a formula in `x` (`integral(x^2 + k, 0, 3)`), and two ends, which are any formulas. From the
+  larger end to the smaller the sign turns round. An integral that does not converge, or whose function has no values on some stretch,
+  is not defined: `integral(1/x, -1, 1)` is `?`. `integral(f, 0, x)` can be plotted.
+- A function cannot be made from itself, by a call or by its derivative or integral.
+- When a function gets another name the formulas that call it take it over; deleting it deletes them, as with everything built on it.
+
+**The region under a graph** (its tool is beside **Function graph**) is an object. Click a graph where the region begins and then where it ends;
+the second click on another graph makes it the region between the two, and a click on a named point makes the end follow the point.
+Properties has its ends and says what its number is:
+
+- the **integral**, in which what lies below the axis, or where the first graph is below the second, counts as negative, or the **area**, in which nothing does;
+- a **sum** of strips of one width instead: `left`, `right`, `middle`, `lower`, `upper` or `trapezoid`. The number of strips is a number or a formula, such as a slider `n`, rounded
+  to a whole number from 1 to 1000. Lower and upper sums take the least and the greatest height on each strip, not only at its sides. The sum of a
+  region that is counted as an area is made of the heights without their signs.
+
+The label on the figure says which number it is, `S: upper sum (n = 6) = 11.38`, and can be hidden. If there is no such number, Properties says why.
+Regions, like graphs, exist in the Euclidean plane only.
 
 ## In space
 

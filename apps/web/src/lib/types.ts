@@ -128,10 +128,14 @@ export interface ImplicitObject { id: number; label?: string; hidden?: boolean; 
 export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; /** What stands between two `$` is a formula. */ math?: boolean; /** It was written when there was something in space. */ space?: boolean; position: Vec2; anchor?: number } }; }
 export interface ParametricObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'parametric'; data: { x: string; y: string; parameter: string; from: number; to: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
+/** Where on its strip a sum of Riemann takes the height. */
+export type SumRule = 'left' | 'right' | 'middle' | 'lower' | 'upper' | 'trapezoid';
+/** The region between a graph and the axis Ox, or the graph of `other`, with its integral, its area or a sum. */
+export interface GraphAreaObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'graph_area'; data: { function: number; other?: number; from: string; to: string; area?: boolean; sum?: { rule: SumRule; parts: string }; refs?: [string, number][] } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
 export type GeometryObject = { layer?: number } & (
-  | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | CircleCompassObject
+  | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | GraphAreaObject | CircleCompassObject
   | CircleRadiusObject
   | TangentObject
   | PerpendicularBisectorObject
@@ -176,7 +180,7 @@ export function isPointObject(object: GeometryObject): boolean {
 /** How far, in pixels each way, a name may be put from its usual place (`MAX_NAME_OFFSET` in the engine). */
 export const NAME_REACH = 120;
 
-const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket']);
+const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket', 'graph_area']);
 
 /** A curve whose name can stand beside it on the figure (`is_named_curve` in the engine). */
 export const isNamedCurve = (object: GeometryObject): boolean => !isPointObject(object) && !UNNAMED_KINDS.has(object.kind.type);
@@ -226,7 +230,7 @@ export type Tool =
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
   | 'boost' | 'light_cone' | 'hole' | 'beam'
-  | 'region_corners' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
+  | 'region_corners' | 'graph_area' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';
 
@@ -312,6 +316,13 @@ export interface PnmEngine {
   measurements(pixelsPerUnit: number): Float64Array;
   /** What is written before the number of a measurement. */
   measure_name(id: number): string;
+  /** A region under a graph or between two; `kind` is the JSON of its `kind`. */
+  add_graph_area(kind: string): number;
+  set_graph_area(id: number, kind: string): void;
+  /** Runs of points, each followed by a NaN and what it is: 0 above, 1 below, 2 and 3 the same for strips, 4 a line at an end. */
+  graph_area(id: number, x_min: number, y_min: number, x_max: number, y_max: number, cols: number): Float64Array | undefined;
+  graph_area_frame(id: number): Float64Array | undefined;
+  graph_area_problem(id: number): string | undefined;
   /** The inner angle between the rays, or the one that opens anticlockwise from the first to the second. */
   add_angle(a: number, vertex: number, b: number, inner: boolean): number;
   set_angle_inner(id: number, inner: boolean): void;
