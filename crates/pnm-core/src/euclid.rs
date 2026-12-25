@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
+use crate::{Construction, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
 
 /// Which centre of a triangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +28,49 @@ impl CentreKind {
             "orthocentre" => Self::Orthocentre,
             _ => return None,
         })
+    }
+}
+
+impl Construction {
+    /// Every angle as `(id, vertex, first arm, anticlockwise sweep)`, in radians.
+    pub(crate) fn flat_angles(&self) -> Vec<(ObjectId, Vec2, f64, f64)> {
+        if !(self.objects.iter()).any(|o| {
+            matches!(
+                o.kind,
+                ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. }
+            )
+        }) {
+            return Vec::new();
+        }
+        let positions = self.positions();
+        let straights = self.straight_geometries();
+        let heading = |d: Vec2| d.y.atan2(d.x);
+        self.objects
+            .iter()
+            .filter_map(|object| {
+                let (vertex, from, to) = match &object.kind {
+                    ObjectKind::Angle { a, vertex, b, .. } => {
+                        let v = *positions.get(vertex)?;
+                        (v, *positions.get(a)? - v, *positions.get(b)? - v)
+                    }
+                    ObjectKind::LineAngle { first, second } => {
+                        let (f, g) = (straights.get(first)?, straights.get(second)?);
+                        let det = f.direction.x * g.direction.y - f.direction.y * g.direction.x;
+                        // Parallel lines have no vertex to draw at.
+                        let t = ((g.origin.x - f.origin.x) * g.direction.y
+                            - (g.origin.y - f.origin.y) * g.direction.x)
+                            / det;
+                        if !t.is_finite() {
+                            return None;
+                        }
+                        (f.origin + f.direction * t, f.direction, g.direction)
+                    }
+                    _ => return None,
+                };
+                let (first, sweep) = object.kind.arc(heading(from), heading(to));
+                Some((object.id, vertex, first, sweep))
+            })
+            .collect()
     }
 }
 

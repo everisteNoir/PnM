@@ -138,9 +138,9 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Ellipse, hyperbola and parabola as hyperbolic loci; constraints (fix, distance, perpendicular, equal length, on a locus); first 3D objects in the Poincaré ball (point, midpoint, segment, line, ray, plane, polygon, sphere) (2026-12-16).
 - [x] Hyperbolic conics meet lines, circles, cycles and each other, carry points and have a tangent at a point (2026-12-19).
 - [x] Hyperbolic space (3D): lines meet planes and spheres, planes meet in lines, points are held on lines, planes and spheres, reflections, rotations and translations, and measurements (2026-12-19).
-- Hyperbolic space has had no way in from the app since 2026-12-20: the 3D view shows the plane on a surface only. The engine (`hsolid.rs`) and its tests are kept. An older document with objects in the ball still opens and keeps them when saved (checked 2026-12-23), but they are not drawn, and the app does not say so.
+- [x] Hyperbolic space is offered again, as **3D space** in the list of 3D models, and has pyramids, cubes, circles, arcs, sectors, perpendiculars, bisectors, tangents, limiting parallels and volumes (2026-12-25).
 - [x] Conic through five points, that of the Klein model (2026-12-23).
-- [ ] Still open: envelope, function graphs; in 3D: circles, arcs, perpendiculars and parallels, tangents and solids.
+- [ ] Still open: envelope, function graphs; in 3D: cones and what planes cut from them. Prisms, vectors and dilations have no single meaning in hyperbolic space, so they are not offered there.
 - [x] Segment of given length in the hyperbolic, spherical and elliptic planes (2026-12-18). Dilation has no meaning there.
 - [x] SVG, PDF, TikZ and PNG export of hyperbolic, spherical and projective documents (2026-12-16).
 - [ ] Export to `.ggb` (GeoGebra has no hyperbolic plane, so this stays refused unless a way to express it is found).
@@ -173,3 +173,19 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Toolbar customisation: hide and reorder tools, kept on the device, with Reset (2026-12-19).
 - [x] A draft store (IndexedDB) for documents too large for localStorage (2026-12-16).
 - [x] Automated UI interaction tests (2026-12-16): placing, dragging, undo/redo, context menu, palette, texts, drafts, video, 3D, the other geometries.
+
+## Nine additions for lessons (started 2026-12-25)
+
+In this order, on the branch `claude/hyperbolic-space`, at least one commit each; nothing is pushed before the owner agrees. For all of them: older
+`.pnm.json` files open and save unchanged (new fields are optional, `schema_version` stays 2, noted in `docs/COMPATIBILITY.md`), geometry stays in `pnm-core`,
+and what is new is in SVG, PDF, TikZ, PNG and embedded figures, in both themes.
+
+- [x] 1. The inner angle: an `Angle` that never passes 180°, the default of the tool; the arc, its number and `{α}` agree in every geometry.
+- [x] 2. Names of segments, lines, rays, vectors, circles and graphs on the figure, off by default, outside the polygon a side belongs to.
+- [x] 3. Marks: one to three arcs or a square on angles, one to three ticks on segments, one or two arrows for parallels. Only to look at.
+- [x] 4. A step for sliders: `n = 3, 1..10, 1`.
+- [x] 5. Points moved by the keyboard, in the app and in embedded figures.
+- [x] 6. Formulas between `$…$` in texts on the figure, with live values as `\val{…}`.
+- [x] 7. Cylinder, circular cone, frustum and solids of revolution, with volume and total area (Euclidean space only).
+- [x] 8. Measures of space in texts: lengths, distances, angles, areas and volumes.
+- [x] 9. Calculus: `f'(x)`, `integral(f, a, b)`, and the region under a graph or between two, with Riemann sums (Euclidean plane only).

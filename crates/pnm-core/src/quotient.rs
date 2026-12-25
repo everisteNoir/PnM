@@ -155,7 +155,7 @@ impl Glue {
         (best.0, best.1)
     }
 
-    fn lift(self, p: Vec2, near: Vec2) -> Vec2 {
+    pub(crate) fn lift(self, p: Vec2, near: Vec2) -> Vec2 {
         self.nearest(p, near).0
     }
 
@@ -944,7 +944,7 @@ fn arms(
     positions: &Positions,
 ) -> Option<(Vec2, Vec2, Vec2)> {
     match &object.kind {
-        ObjectKind::Angle { a, vertex, b } => {
+        ObjectKind::Angle { a, vertex, b, .. } => {
             let v = *positions.get(vertex)?;
             let u = glue.lift(*positions.get(a)?, v) - v;
             let w = glue.lift(*positions.get(b)?, v) - v;
@@ -1267,8 +1267,7 @@ impl Construction {
             .iter()
             .filter_map(|object| {
                 let (vertex, u, v) = arms(glue, &index, object, &positions)?;
-                let first = u.y.atan2(u.x);
-                let sweep = (v.y.atan2(v.x) - first).rem_euclid(TAU);
+                let (first, sweep) = object.kind.arc(u.y.atan2(u.x), v.y.atan2(v.x));
                 Some((object.id, vertex, first, sweep, sweep))
             })
             .collect()
@@ -1462,6 +1461,7 @@ impl Construction {
             polygons: Vec::new(),
             paths: Vec::new(),
             texts: Vec::new(),
+            shapes: Vec::new(),
         };
         let edge = Style {
             width: Some(1.2),

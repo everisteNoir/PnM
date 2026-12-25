@@ -31,6 +31,7 @@ impl ObjectKind {
                     *id = new(*id);
                 }
             }
+            Self::GraphArea(area) => area.map_dependencies(new),
             Self::Line { start: a, end: b }
             | Self::Segment { start: a, end: b }
             | Self::Circle {
@@ -152,7 +153,9 @@ impl ObjectKind {
                 b: c,
             }
             | Self::AngleBisector { a, vertex: b, b: c }
-            | Self::Angle { a, vertex: b, b: c }
+            | Self::Angle {
+                a, vertex: b, b: c, ..
+            }
             | Self::Arc {
                 center: a,
                 start: b,
@@ -335,6 +338,11 @@ impl Construction {
             let mut copy = original.clone();
             copy.id = self.allocate_id()?;
             copy.label = None;
+            copy.style = copy.style.map(|style| crate::Style {
+                name_shown: false,
+                ..style
+            });
+            copy.style = copy.style.filter(|style| !style.is_default());
             copy.kind.map_dependencies(&|id| renamed[&id]);
             if let Some(moved) = copy.kind.shifted(offset) {
                 copy.kind = moved;
@@ -342,7 +350,7 @@ impl Construction {
             renamed.insert(original.id, copy.id);
             self.objects.push(copy);
             // An equation of copies names them as they are called now.
-            self.rename_in_equation(renamed[&original.id]);
+            self.rename_in_formulas(renamed[&original.id]);
             objects.extend(self.objects.last().cloned());
         }
         let copied: Vec<Constraint> = self

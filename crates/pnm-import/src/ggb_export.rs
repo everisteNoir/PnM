@@ -7,6 +7,7 @@
 
 use pnm_core::euclid::CentreKind;
 use pnm_core::measure::Quantity;
+use pnm_core::tex::{has_formulas, plain_text, whole};
 use pnm_core::{Construction, GeometryObject, Meeting, ObjectId, ObjectKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -41,6 +42,23 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
     let mut body = String::new();
     let mut counter = 0usize;
     let mut written_tangents: BTreeSet<(ObjectId, ObjectId)> = BTreeSet::new();
+
+    for (k, slider) in construction.parameters.iter().enumerate() {
+        taken.insert(slider.name.clone());
+        // Without a step GeoGebra chooses one itself.
+        let step = (slider.step).map_or(String::new(), |step| {
+            format!("<animation step=\"{step}\" speed=\"1\" type=\"0\" playing=\"false\"/>")
+        });
+        let _ = writeln!(
+            body,
+            "<element type=\"numeric\" label=\"{}\"><value val=\"{}\"/><show object=\"true\" label=\"true\"/><labelMode val=\"1\"/><slider min=\"{}\" max=\"{}\" absoluteScreenLocation=\"true\" width=\"200\" x=\"20\" y=\"{}\" fixed=\"true\" horizontal=\"true\" showAlgebra=\"true\"/>{step}</element>",
+            escape(&slider.name),
+            slider.value,
+            slider.min,
+            slider.max,
+            40 + 40 * k,
+        );
+    }
 
     let mut name_for = |object: &GeometryObject, taken: &mut BTreeSet<String>| -> String {
         let wanted = object.label.clone().filter(|l| {
@@ -82,6 +100,11 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 dep.0
             ));
             continue;
+        }
+        if (object.style.as_ref()).is_some_and(|s| s.ticks > 0 && s.parallel > 0) {
+            skipped.push(format!(
+                "{tag}: written with its ticks, without its arrows for parallel lines: GeoGebra has one kind of mark on a segment"
+            ));
         }
         let here = construction.point_position(id);
         let step: Option<Step> = match &object.kind {
@@ -193,8 +216,23 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 inputs.push(radius.to_string());
                 Some(cmd("Circle", inputs, "conic"))
             }
-            ObjectKind::Angle { a, vertex, b } => {
-                Some(cmd("Angle", ins(&[*a, *vertex, *b]), "angle"))
+            ObjectKind::Angle {
+                a,
+                vertex,
+                b,
+                inner,
+            } => {
+                // `Angle(A, B, C)` opens anticlockwise from A, so the sides of an inner angle go in the order in which it is one.
+                let at = |id: &ObjectId| construction.point_position(*id);
+                let clockwise = (at(a).zip(at(vertex)).zip(at(b))).is_some_and(|((a, v), b)| {
+                    (a.x - v.x) * (b.y - v.y) < (a.y - v.y) * (b.x - v.x)
+                });
+                let (from, to) = if *inner && clockwise { (b, a) } else { (a, b) };
+                let mut step = cmd("Angle", ins(&[*from, *vertex, *to]), "angle");
+                if *inner {
+                    step.body = "<allowReflexAngle val=\"false\"/>".into();
+                }
+                Some(step)
             }
             ObjectKind::LineAngle { first, second } => {
                 Some(cmd("Angle", ins(&[*first, *second]), "angle"))
@@ -230,7 +268,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 inputs.push(now.unwrap_or(*factor).to_string());
                 if let Some(by) = by {
                     skipped.push(format!(
-                        "{tag}: written with the factor it has now, not with {by}: sliders are not written"
+                        "{tag}: written with the factor it has now, not with the formula {by}"
                     ));
                 }
                 inputs.push(label_of(center));
@@ -406,6 +444,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }
+            | ObjectKind::GraphArea(_)
             | ObjectKind::ConicMatrix { .. } => {
                 skipped.push(format!(
                     "{tag}: this kind of object has no GeoGebra command here"
@@ -428,16 +467,27 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             continue;
         }
         if let ObjectKind::Text {
-            content, anchor, ..
+            content,
+            anchor,
+            math,
+            ..
         } = &object.kind
         {
             let live = construction.live_texts().remove(&id);
-            if live.is_some() {
+            if live.as_ref().is_some_and(|text| text.shown != *content) {
                 skipped.push(format!(
                     "{tag}: written with the values it shows now, which no longer change"
                 ));
             }
             let content = live.map_or(content.clone(), |text| text.shown);
+            // There a text is all words or all one formula.
+            let (content, latex) = if !*math {
+                (content, "")
+            } else if has_formulas(&content) {
+                (whole(&content), "<isLaTeX val=\"true\"/>")
+            } else {
+                (plain_text(&content), "")
+            };
             // GeoGebra's strings cannot hold a straight quote, and a line break must survive XML.
             let words = escape(&content.replace('"', "”")).replace('\n', "&#10;");
             let on_point = anchor
@@ -453,7 +503,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             let _ = write!(
                 body,
                 "<expression label=\"{n}\" exp=\"&quot;{words}&quot;\"/>
-<element type=\"text\" label=\"{n}\">{extras}{start}</element>
+<element type=\"text\" label=\"{n}\">{extras}{latex}{start}</element>
 ",
                 n = escape(&name),
                 extras = extras(object)
@@ -590,13 +640,38 @@ fn hidden_helper(command: &str, inputs: &[String], name: &str, element: &str) ->
 fn extras(object: &GeometryObject) -> String {
     let mut out = String::new();
     let style = object.style.clone().unwrap_or_default();
+    let angle = matches!(
+        object.kind,
+        ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. }
+    );
     let _ = write!(
         out,
         "<show object=\"{}\" label=\"{}\"/>",
         !object.hidden,
-        object.kind.is_point() && !style.name_hidden
+        style.name_shown
+            || object.kind.is_point() && !style.name_hidden
+            || angle && !style.size_hidden
     );
-    if let Some([x, y]) = style.name_offset {
+    if angle {
+        // What stands beside it is its size, not its name.
+        out.push_str("<labelMode val=\"2\"/>");
+        if !style.square {
+            out.push_str("<emphasizeRightAngle val=\"false\"/>");
+        }
+    }
+    let decoration = if angle {
+        style.arcs.saturating_sub(1)
+    } else if style.ticks > 0 {
+        style.ticks
+    } else if style.parallel > 0 {
+        3 + style.parallel
+    } else {
+        0
+    };
+    if decoration > 0 {
+        let _ = write!(out, "<decoration type=\"{decoration}\"/>");
+    }
+    if let Some([x, y]) = style.name_offset.filter(|_| object.kind.is_point()) {
         let _ = write!(out, "<labelOffset x=\"{x:.0}\" y=\"{y:.0}\"/>");
     }
     if let Some(color) = style.color.as_deref() {
@@ -620,7 +695,28 @@ fn extras(object: &GeometryObject) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pnm_core::Vec2;
+    use pnm_core::{Style, Vec2};
+
+    #[test]
+    fn an_inner_angle_keeps_its_size() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let p = c.add_point(Vec2::new(1.0, -3.0)).unwrap();
+        let angle = c.add_angle(b, a, p).unwrap();
+        for (inner, degrees) in [(false, 288.434_949), (true, 71.565_051)] {
+            c.set_angle_inner(angle, inner).unwrap();
+            let xml = export_geogebra(&c).xml;
+            assert_eq!(xml.contains("allowReflexAngle"), inner);
+            let back = crate::geogebra::import(&xml, None).unwrap().construction;
+            let size = back.view_angles(back.view_map())[0].4.to_degrees();
+            assert!((size - degrees).abs() < 1e-5, "{size}");
+            assert!(back
+                .objects
+                .iter()
+                .all(|o| !matches!(o.kind, ObjectKind::Angle { inner: true, .. })));
+        }
+    }
 
     #[test]
     fn the_name_of_a_point_keeps_its_place_and_stays_hidden() {
@@ -645,6 +741,102 @@ mod tests {
                 .collect()
         };
         assert_eq!(styles(&back.construction), styles(&c));
+    }
+
+    #[test]
+    fn the_name_of_a_curve_is_shown_there_and_back() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let shown = c.add_segment(a, b).unwrap();
+        c.add_line(a, b).unwrap();
+        c.show_name(shown, true).unwrap();
+        let xml = export_geogebra(&c).xml;
+        let back = crate::geogebra::import(&xml, None).unwrap().construction;
+        let named: Vec<_> = (back.objects().iter())
+            .filter(|o| o.style.as_ref().is_some_and(|s| s.name_shown))
+            .map(|o| (o.label.as_deref(), &o.kind))
+            .collect();
+        assert!(
+            matches!(named[..], [(Some("a"), ObjectKind::Segment { .. })]),
+            "{named:?}"
+        );
+    }
+
+    #[test]
+    fn marks_go_there_and_back_as_decorations() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let p = c.add_point(Vec2::new(0.0, 3.0)).unwrap();
+        let mark = |ticks, parallel, arcs, square, size_hidden| Style {
+            ticks,
+            parallel,
+            arcs,
+            square,
+            size_hidden,
+            ..Style::default()
+        };
+        let styles = [
+            (c.add_segment(a, b).unwrap(), mark(3, 0, 0, false, false)),
+            (c.add_line(b, p).unwrap(), mark(0, 2, 0, false, false)),
+            (c.add_segment(a, p).unwrap(), Style::default()),
+            (c.add_angle(b, a, p).unwrap(), mark(0, 0, 3, false, true)),
+            (c.add_angle(a, b, p).unwrap(), mark(0, 0, 2, true, false)),
+        ];
+        for (id, style) in &styles {
+            c.set_style(*id, Some(style.clone())).unwrap();
+        }
+        let exported = export_geogebra(&c);
+        assert!(exported.skipped.is_empty(), "{:?}", exported.skipped);
+        for (tag, count) in [
+            ("<decoration type=\"3\"/>", 1),
+            ("<decoration type=\"5\"/>", 1),
+            ("<decoration type=\"2\"/>", 1),
+            ("<decoration type=\"1\"/>", 1),
+            ("<emphasizeRightAngle val=\"false\"/>", 1),
+        ] {
+            assert_eq!(exported.xml.matches(tag).count(), count, "{tag}");
+        }
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        let came: Vec<Style> = (back.construction.objects().iter())
+            .filter(|o| !o.kind.is_point())
+            .map(|o| o.style.clone().unwrap_or_default())
+            .collect();
+        assert_eq!(came, styles.map(|(_, style)| style));
+        // Both on one segment are more than GeoGebra has.
+        let both = c.add_segment(b, p).unwrap();
+        c.set_style(both, Some(mark(1, 1, 0, false, false)))
+            .unwrap();
+        let skipped = export_geogebra(&c).skipped;
+        assert!(
+            matches!(&skipped[..], [one] if one.contains("ticks")),
+            "{skipped:?}"
+        );
+    }
+
+    #[test]
+    fn decorations_that_have_no_mark_here_are_named_in_the_report() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="4" y="0" z="1"/></element>
+          <element type="point" label="C"><coords x="0" y="4" z="1"/></element>
+          <command name="Segment"><input a0="A" a1="B"/><output a0="f"/></command>
+          <element type="segment" label="f"><decoration type="6"/></element>
+          <command name="Angle"><input a0="B" a1="A" a2="C"/><output a0="u"/></command>
+          <element type="angle" label="u"><decoration type="4"/></element>
+        </construction></geogebra>"#;
+        let back = crate::geogebra::import(xml, None).unwrap();
+        let notes = (back.report.diagnostics.iter()).filter(|d| d.message.contains("marks"));
+        assert_eq!(notes.count(), 2, "{:?}", back.report.diagnostics);
+        let style = |label: &str| {
+            let object = back.construction.objects().iter();
+            let mut found = object.filter(|o| o.label.as_deref() == Some(label));
+            found.next().unwrap().style.clone().unwrap()
+        };
+        assert_eq!((style("f").parallel, style("u").arcs), (2, 0));
+        // GeoGebra writes only when a right angle has no square.
+        assert!(style("u").square);
     }
 
     #[test]
@@ -676,6 +868,35 @@ mod tests {
             .unwrap();
         let exported = export_geogebra(&c);
         assert_eq!(exported.skipped.len(), 1);
+    }
+
+    #[test]
+    fn sliders_go_there_and_back_with_their_steps() {
+        let slider = |name: &str, value, min, max, step| pnm_core::Parameter {
+            name: name.into(),
+            value,
+            min,
+            max,
+            step,
+        };
+        let mut c = Construction::new();
+        for one in [
+            slider("n", 3.0, 1.0, 10.0, Some(1.0)),
+            slider("a", 0.3, 0.0, 1.0, Some(0.1)),
+            slider("k", 1.25, -2.0, 3.0, None),
+        ] {
+            c.set_parameter(one).unwrap();
+        }
+        c.add_formula("n x + k").unwrap();
+        // An object of that name in GeoGebra would be the slider.
+        let named = c.add_point(Vec2::new(1.0, 2.0)).unwrap();
+        c.set_label(named, Some("a".into())).unwrap();
+        let exported = export_geogebra(&c);
+        assert!(exported.skipped.is_empty(), "{:?}", exported.skipped);
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
+        assert_eq!(back.construction.parameters, c.parameters);
+        assert_eq!(back.construction.objects().len(), 2);
     }
 
     #[test]
@@ -758,6 +979,37 @@ mod tests {
             }
         ));
         assert!(matches!(kinds[3], ObjectKind::Parametric { parameter, .. } if parameter == "u"));
+    }
+
+    #[test]
+    fn formulas_in_texts_come_back_as_formulas_and_dollars_as_dollars() {
+        let mut c = Construction::new();
+        c.add_text(r"so $\frac{a}{b}$, \$5", Vec2::ZERO, None)
+            .unwrap();
+        c.add_text(r"\$5 and \{7\}", Vec2::new(0.0, 1.0), None)
+            .unwrap();
+        let exported = export_geogebra(&c);
+        assert!(exported.xml.contains(r"\text{so }\frac{a}{b}\text{, \$5}"));
+        assert!(exported.xml.contains("&quot;$5 and {7}&quot;"));
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        let said: Vec<_> = back
+            .construction
+            .objects()
+            .iter()
+            .map(|o| match &o.kind {
+                ObjectKind::Text { content, .. } => pnm_core::tex::plain_text(content),
+                _ => panic!("a text"),
+            })
+            .collect();
+        assert_eq!(said[0], "so a/b, $5");
+        assert_eq!(
+            back.construction
+                .to_svg()
+                .unwrap()
+                .matches("$5 and {7}")
+                .count(),
+            1
+        );
     }
 
     #[test]

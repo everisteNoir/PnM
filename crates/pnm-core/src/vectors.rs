@@ -95,8 +95,10 @@ impl Construction {
         let factor = self.slider_formula(by)?;
         let fixed = {
             let (scope, _) = self.expr_context(None);
-            !expr::Expr::parse_in(by, &scope)?
-                .mentions(&|e| matches!(e, expr::Expr::Var(_) | expr::Expr::User(..)))
+            !expr::Expr::parse_in(by, &scope)?.mentions(&|e| {
+                use expr::Expr::{Derived, User, Var};
+                matches!(e, Var(_) | User(..) | Derived(..))
+            })
         };
         if fixed {
             return self.add_dilation(point, center, factor);
@@ -284,6 +286,7 @@ mod tests {
             value,
             min: -5.0,
             max: 5.0,
+            step: None,
         })
         .unwrap();
     }

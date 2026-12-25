@@ -22,7 +22,7 @@ When the numbers need another plane, K slides there first with the figure on it.
 - **Turns only.** Two reflections one after the other are a turn. With this switch every second copy is left out, and none is a mirror image.
 - **Tiles.** Triangles that are mirror images are tinted, and the mirrors are drawn. The first tile, where the figure belongs, is in the accent colour. The figure may be larger than its tile; then the copies overlap.
 - Names, measurements, angles and texts are written at the figure only. Every copy has the same ones: a copy is the image under a motion of the plane, which keeps all distances and angles.
-- **In 3D** the copies cover the ball, and in hyperbolic geometry the hemisphere, the hyperboloid or the pseudosphere. They can be dragged there too. The switch and the sliders are in the 2D view.
+- **In 3D** the copies cover the ball, and in hyperbolic geometry the hemisphere, the hyperboloid or the pseudosphere. They can be dragged there too. In hyperbolic space they lie in the plane through its middle, and only the figure itself can be dragged. The switch and the sliders are in the 2D view.
 
 ## What is drawn
 

@@ -1,13 +1,18 @@
 <script lang="ts">
+  import FormulaText from './lib/FormulaText.svelte';
+  import { BESIDE_SANS, laidText, paint } from './lib/formula';
   import { toneOfKind } from './lib/palette';
   import { glide } from './lib/motion';
   import { onDestroy, onMount, tick } from 'svelte';
   import { embedded } from './lib/embed';
   import { legibleHex } from './lib/ground';
   import { isManim, onTheme } from './lib/theme';
+  import type { SpaceName } from './lib/curveNames';
   import { readCopies } from './lib/spaceCopies';
-  import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
-  import type { PnmEngine } from './lib/types';
+  import { FADING_SOLIDS, Viewer3D, type GlobeHit, type Laid, type SpaceData, type SpaceItem, type Vec3 } from './lib/viewer3d';
+  import { downloadFile, measured, type PdfFace } from './lib/files';
+  import type { Held } from './lib/keyMoves';
+  import { NAME_REACH, type PnmEngine } from './lib/types';
 
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
   export let engine: PnmEngine | null = null;
@@ -26,11 +31,13 @@
   /** Default colours of the document's objects on the globe, by object id. */
   export let tones: ReadonlyMap<number, string> = new Map();
   /** The texts of a document on the globe. They have no place on it, and stand in the corner of the view. */
-  export let words: { id: number; text: string; color?: string }[] = [];
+  export let words: { id: number; text: string; /** What was written, if it has formulas. */ source?: string; color?: string }[] = [];
   export let onglobe: (phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
   export let filename = 'construction';
   export let onstatus: (text: string) => void = () => {};
   export let onchange: () => void = () => {};
+  /** Something in space moves: called on every step of a drag. */
+  export let onmoving: () => void = () => {};
   /** View switches owned by the shared bars in App. */
   /** Numbers typed next to the dock for the tools that need one (rotation angle, scale factor, sphere radius). */
   export let angle = 90;
@@ -39,6 +46,11 @@
   /** The half-angle of a cone and the tilt of a plane on one, in degrees: numbers or formulas of the sliders. */
   export let half = '30';
   export let tilt = '40';
+  /** The radii of a cylinder or cone (`base`) and of a frustum: numbers or formulas of the sliders. */
+  export let base = '2';
+  export let top = '1';
+  /** A solid of revolution: the graph, its two ends and by how many degrees it is turned. */
+  export let turning = { expression: 'sqrt(x)', from: '0', to: '4', degrees: '360' };
   /** Whether there is a cone in the space, whose figure shows the texts of the document. */
   export let cone = false;
   export let perspective = true;
@@ -54,13 +66,15 @@
   export let tint = true;
   /** Items of the 2D construction, drawn flat on the Oxy plane. */
   export let plane: SpaceItem[] = [];
+  /** The free part of the canvas, `[left, right, top, bottom]` in pixels from its edges. */
+  export let room: () => number[] = () => [0, 0, 0, 0];
   export let onplanemove: (id: number, x: number, y: number, first: boolean) => void = () => {};
   export let onplanedone: (id: number) => void = () => {};
   /** Solid kinds and what body they make; a transform makes the body of what it carries. */
-  const BODIES: Record<string, SpaceItem['body']> = { sphere: 'round', sphere_radius: 'round', dandelin: 'round', cone: 'cone', cube: 'flat', pyramid: 'flat', prism: 'flat', reflect: 'image', rotate: 'image', translate: 'image', dilate: 'image' };
+  const BODIES: Record<string, SpaceItem['body']> = { sphere: 'round', sphere_radius: 'round', dandelin: 'round', cone: 'cone', frustum: 'turned', revolution: 'turned', cube: 'flat', pyramid: 'flat', prism: 'flat', reflect: 'image', rotate: 'image', translate: 'image', dilate: 'image' };
   export let onzoom: (zoom: number) => void = () => {};
 
-  type Cat = 'point' | 'straight' | 'plane' | 'sphere' | 'cone' | 'any';
+  type Cat = 'point' | 'straight' | 'plane' | 'sphere' | 'cone' | 'solid' | 'any';
   interface Tool { id: string; label: string; title: string; picks: Cat[]; hints: string[]; variable?: boolean; param?: 'angle' | 'factor' | 'radius'; build: (ids: number[], param: number) => object[]; /** For a tool whose objects the engine makes together. */ make?: (ids: number[]) => number; }
 
   const kind = (type: string, data: object) => ({ type, data });
@@ -75,7 +89,7 @@
     { id: 'perp_plane', label: 'Perp plane', title: 'Plane through a point, perpendicular to a line direction', picks: ['point', 'point', 'point'], hints: ['Choose the point it passes through', 'choose the start of the direction', 'choose its end'], build: ([through, a, b]) => [kind('perp_plane', { through, a, b })] },
     { id: 'parallel_plane', label: 'Parallel plane', title: 'Plane through a point, parallel to a plane', picks: ['point', 'plane'], hints: ['Choose the point', 'choose the plane'], build: ([through, plane]) => [kind('parallel_plane', { through, plane })] },
     { id: 'perp_line', label: 'Perp line', title: 'Line through a point, perpendicular to a plane', picks: ['point', 'plane'], hints: ['Choose the point', 'choose the plane'], build: ([through, plane]) => [kind('perp_line', { through, plane })] },
-    { id: 'parallel_line', label: 'Parallel line', title: 'Line through a point, parallel to a line', picks: ['point', 'straight'], hints: ['Choose the point', 'choose the line'], build: ([through, line]) => [kind('parallel_line', { through, line })] },
+    { id: 'parallel_line', label: 'Parallel line', title: 'Line through a point, parallel to a line', picks: ['point', 'straight'], hints: ['Choose the point', 'choose the line'], build: ([through, line]) => (ball ? [0, 1].map((index) => kind('limiting_line', { through, line, index })) : [kind('parallel_line', { through, line })]) },
     { id: 'sphere', label: 'Sphere', title: 'Sphere from centre and a point on it', picks: ['point', 'point'], hints: ['Choose the centre', 'choose a point on the sphere'], build: ([center, through]) => [kind('sphere', { center, through })] },
     { id: 'circle', label: 'Circle', title: 'Circle through three points', picks: ['point', 'point', 'point'], hints: ['Choose the first point', 'the second', 'the third'], build: ([a, b, c]) => [kind('circle', { a, b, c })] },
     { id: 'polygon', label: 'Polygon', title: 'Polygon: click vertices, then Enter or the first vertex', picks: ['point'], variable: true, hints: ['Choose the vertices, then press Enter'], build: (ids) => [kind('polygon', { vertices: ids })] },
@@ -98,6 +112,8 @@
     { id: 'cone', label: 'Cone', title: 'Cone of two nappes from its apex, a point on its axis and the angle between them and a generator', picks: ['point', 'point'], hints: ['Choose the apex', 'choose a point on the axis (each nappe is drawn as far)'], build: ([apex, toward]) => [kind('cone', { apex, toward, degrees: 0, by: String(half) })] },
     { id: 'tilted_plane', label: 'Tilted plane', title: 'Plane through a point, tilted from standing across the axis of a cone', picks: ['cone', 'point'], hints: ['Choose the cone', 'choose the point the plane goes through'], build: ([cone, through]) => [kind('tilted_plane', { cone, through, degrees: 0, by: String(tilt) })] },
     { id: 'dandelin', label: 'Dandelin spheres', title: 'Spheres that touch a cone along a circle and a plane at a focus of the section', picks: ['cone', 'plane'], hints: ['Choose the cone', 'choose the plane that cuts it'], build: () => [], make: ([cone, plane]) => engine!.add_dandelin(plane, cone) },
+    ...([['cylinder', 'Cylinder', 'Cylinder on the segment between the centres of its bases', () => [base, base]], ['solid_cone', 'Cone', 'Cone with a base, from the centre of that and its apex', () => [base, '0']], ['frustum', 'Frustum', 'Frustum of a cone, from the centres of its two bases', () => [base, top]]] as [string, string, string, () => string[]][]).map(([id, label, title, radii]): Tool => ({ id, label, title, picks: ['point', 'point'], hints: ['Choose the centre of the base', id === 'solid_cone' ? 'choose the apex' : 'choose the centre of the other base'], build: ([base, top]) => { const [by, top_by] = radii(); return [kind('frustum', { base, top, radius: 0, by, top_radius: 0, top_by })]; } })),
+    { id: 'revolution', label: 'Solid of revolution', title: 'What a graph makes as it turns about Ox', picks: [], hints: ['Write a function and its two ends, then press Turn'], build: () => [] },
     { id: 'measure_distance', label: 'Distance', title: 'Distance between two points', picks: ['point', 'point'], hints: ['Choose the first point', 'choose the second point'], build: (targets) => [kind('measure', { quantity: 'distance', targets })] },
     { id: 'measure_angle', label: 'Angle', title: 'Angle between three points, at the middle one', picks: ['point', 'point', 'point'], hints: ['Choose a point on the first side', 'choose the vertex', 'choose a point on the second side'], build: (targets) => [kind('measure', { quantity: 'angle', targets })] },
     ...(['length', 'perimeter', 'area', 'volume', 'radius'] as const).map((quantity): Tool => ({ id: `measure_${quantity}`, label: quantity[0].toUpperCase() + quantity.slice(1), title: `Measure the ${quantity} of a segment, circle, polygon or solid`, picks: ['any'], hints: [`Choose what to measure the ${quantity} of`], build: (targets) => [kind('measure', { quantity, targets })] })),
@@ -106,17 +122,20 @@
 
   const CATEGORY: Record<string, Cat | 'shape' | 'circle' | 'section'> = {
     point: 'point', midpoint: 'point', line_plane: 'point', line_sphere: 'point',
-    segment: 'straight', line: 'straight', ray: 'straight', parallel_line: 'straight', perp_line: 'straight', plane_plane: 'straight',
+    segment: 'straight', line: 'straight', ray: 'straight', parallel_line: 'straight', limiting_line: 'straight', perp_line: 'straight', plane_plane: 'straight',
     plane: 'plane', perp_plane: 'plane', parallel_plane: 'plane', bisector_plane: 'plane', tangent_plane: 'plane', vector: 'straight',
     angle_bisector: 'straight', reflect: 'point', rotate: 'point', translate: 'point', dilate: 'point',
     sphere: 'sphere', sphere_radius: 'sphere', circle: 'circle', plane_sphere: 'circle',
     polygon: 'shape', pyramid: 'shape', prism: 'shape', cube: 'shape', arc: 'shape', sector: 'shape', semicircle: 'shape',
     point_on: 'point', tangent_line: 'straight',
-    cone: 'cone', tilted_plane: 'plane', dandelin: 'sphere', cone_touch: 'circle', plane_cone: 'section', plane_touch: 'point', line_circle: 'point',
+    cone: 'cone', tilted_plane: 'plane', dandelin: 'sphere', cone_touch: 'circle', plane_cone: 'section', plane_touch: 'point', line_circle: 'point', frustum: 'solid', revolution: 'solid',
   };
 
   /** A right click: `ids` are the objects it is about (none for empty space); `figure` says they are
    *  objects of the plane's figure (on a globe or a surface) rather than objects of space. */
+  /** The keyboard comes to the 3D view, and leaves it. */
+  export let onfocus: (event: FocusEvent) => void = () => {};
+  export let onblur: (event: FocusEvent) => void = () => {};
   export let onmenu: (x: number, y: number, ids: number[], figure: boolean) => void = () => {};
 
   let canvas: HTMLCanvasElement;
@@ -143,6 +162,11 @@
     viewer = new Viewer3D(canvas);
     viewer.handler = { down: onDown, move: onMove, up: onUp };
     viewer.onview = (z) => onzoom(z);
+    viewer.roundEdges = (x, y, z) => engine?.space_edges(x, y, z) ?? [];
+    viewer.placeNames = (width, height, lines) => {
+      const [left, right, top, bottom] = room();
+      return engine?.names_beside(new Float64Array([left, bottom, width - right, height - top]), lines) ?? [];
+    };
     const key = (e: KeyboardEvent) => { if (visible && !globe && !embedded) onKey(e); };
     window.addEventListener('keydown', key);
     let start: { x: number; y: number; t: number } | null = null;
@@ -170,37 +194,52 @@
   onDestroy(() => viewer?.dispose());
 
   /** Re-reads the objects from the engine. `animate` false shows a freshly opened document at once. */
-  type SolidInfo = { id: number; kind: { type: string; data?: unknown }; hidden?: boolean };
+  type SolidInfo = { id: number; kind: { type: string; data?: unknown }; hidden?: boolean; label?: string; name_shown?: boolean; name_offset?: [number, number] };
   let solidsCache: SolidInfo[] | null = null;
+  /** The skin of the ball's sphere, which never changes: read once and kept. */
+  let ballSkin: SpaceItem[] | null = null;
   /** The plane on its quadric whose grid the viewer has. */
   let netOf = '';
+  /** What the engine shows in 3D, with the points it gives as numbers put back in place. */
+  function readSpace(from: PnmEngine): SpaceData {
+    const items: SpaceItem[] = [];
+    const list = (JSON.parse(from.space_json()) as SpaceData).items, numbers = from.space_lines();
+    let i = 0;
+    for (const item of list) {
+      const { kind } = item;
+      if (kind.type !== 'polyline' && kind.type !== 'polygon') { items.push(item); continue; }
+      const runs: Vec3[][] = [];
+      for (let n = numbers[i++]; n > 0; n = numbers[i++]) {
+        const run: Vec3[] = [];
+        for (; n > 0; n--, i += 3) run.push({ x: numbers[i], y: numbers[i + 1], z: numbers[i + 2] });
+        runs.push(run);
+      }
+      if (kind.type === 'polyline') items.push({ ...item, kind: { type: 'polyline', data: { runs } } });
+      else for (const ring of runs) items.push({ ...item, kind: { type: 'polygon', data: { ring } } });
+    }
+    return { items };
+  }
+
   /**
    * `moving` is for a point being dragged: what each object is made of cannot change then, so the definitions are
    * not read and parsed again on every pointer move (only the geometry is). `still` keeps the size of the scene.
    */
   export function sync(animate = true, moving = false, still = false): void {
     if (!engine || !viewer) return;
-    engine.set_skin(isManim());
+    const shaded = isManim();
+    engine.set_skin(shaded && !(ball && ballSkin));
     // The grid of a quadric or a curved surface depends on the plane alone, so it is not made again while a point is dragged.
     const signature = `${engine.surface_reach()}|${engine.signature()}|${engine.surface_state()}`;
     if (signature !== netOf) { netOf = signature; engine.fit_surface(); viewer.setNet(engine.surface_grid(), engine.surface_reach()); viewer.setSheet(engine.surface_mesh()); }
     // Twisted open, the wormhole becomes a staircase that needs more room.
     const twisted = engine.surface_state()[2];
     if (twisted !== undefined) viewer.set({ minExtent: roomFor(surface) + 1.6 * twisted });
-    const data = JSON.parse(engine.space_json()) as SpaceData;
-    data.copies = readCopies(engine.space_copies());
-    const lines = engine.space_lines();
-    if (lines.length) {
-      let i = 0;
-      for (const { kind } of data.items) {
-        if (kind.type !== 'polyline') continue;
-        for (let n = lines[i++]; n > 0; n = lines[i++]) {
-          const run: { x: number; y: number; z: number }[] = [];
-          for (; n > 0; n--, i += 3) run.push({ x: lines[i], y: lines[i + 1], z: lines[i + 2] });
-          kind.data.runs.push(run);
-        }
-      }
+    const data = readSpace(engine);
+    if (ball && shaded) {
+      if (ballSkin) data.items.push(...ballSkin);
+      else ballSkin = data.items.filter((item) => item.label === 'skin');
     }
+    data.copies = readCopies(engine.space_copies());
     const reuse = moving && solidsCache !== null;
     const solids = reuse ? solidsCache! : (JSON.parse(engine.solids_json()) as SolidInfo[]);
     solidsCache = solids;
@@ -210,8 +249,10 @@
       // A plane tilted on a cone moves with the points of the cone.
       for (const s of solids) if (s.kind.type === 'tilted_plane') refs.get((s.kind.data as { cone: number }).cone)?.forEach((id) => refs.get(s.id)!.add(id));
       cone = solids.some((s) => s.kind.type === 'cone');
+      rounded = solids.some((s) => CATEGORY[s.kind.type] === 'solid');
     }
-    planes = data.items.flatMap((item) => {
+    // In the ball planes are curved, and a dragged point is not drawn to them.
+    planes = ball ? [] : data.items.flatMap((item) => {
       if (item.id === undefined || item.id < 0 || item.kind.type !== 'polygon') return [];
       const t = typeOf.get(item.id) ?? '';
       if (!/plane/.test(t) || t === 'plane_sphere' || t === 'plane_plane') return [];
@@ -227,7 +268,7 @@
       free = new Set(solids.filter((s) => s.kind.type === 'point').map((s) => s.id));
       held = new Set(solids.filter((s) => s.kind.type === 'point_on').map((s) => s.id));
       hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
-      if (selected !== null && !kinds.has(selected)) selected = null;
+      if (selected !== null && selected > 0 && !kinds.has(selected)) selected = null;
     }
     // Items without a colour of their own take the colour of their kind: on the globe the items are the document's objects.
     for (const item of data.items) {
@@ -238,29 +279,43 @@
       item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') ?? tones.get(item.id - FADING_SOLIDS) : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
     // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.
-    if (!globe && !ball && !surface) for (const item of data.items) {
-      if (item.id === undefined) continue;
+    for (const item of data.items) {
+      if (item.id === undefined || (globe && item.id < FADING_SOLIDS)) continue;
       const type = typeOf.get(item.id >= FADING_SOLIDS ? item.id - FADING_SOLIDS : item.id) ?? '';
-      item.body = BODIES[type];
+      item.body = item.id >= FADING_SOLIDS || ball ? (BODIES[type] === 'flat' ? 'hull' : BODIES[type]) : BODIES[type];
     }
     data.items.push(...plane);
     // The shades of a surface's skin are those of a grey body, on any ground.
     for (const item of data.items) if (item.color && item.label !== 'skin') item.color = legibleHex(item.color);
-    // A cone is drawn in many pieces and is one object.
-    const cones = new Set<number>();
-    count = data.items.filter((item) => item.body !== 'cone' || (!cones.has(item.id!) && cones.add(item.id!))).length;
+    // What has no name of its own is a shape of an imported file, or the ball's sphere.
+    count = new Set(data.items.flatMap((item) => item.id ?? [])).size + (ball ? 0 : data.items.filter((item) => item.id === undefined).length);
     const fade = engine.surface_fade();
     viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });
     viewer.setData(data, animate && !first, still && !first);
+    // The objects of the plane have ids of their own in the scene, unless it is their surface that is shown.
+    const names = JSON.parse(engine.space_names()) as SpaceName[], idOf = (id: number) => (globe ? id : -(id + 1));
+    viewer.setNames(names.filter((name) => name.plane || !globe).map((name) => (name.plane ? { ...name, id: idOf(name.id), inside: name.inside === null ? null : idOf(name.inside) } : name)));
     viewer.setSelected(selected);
+    if (rounded || lacking) tellLacking();
     first = false;
     canUndo = engine.can_undo_solid();
     canRedo = engine.can_redo_solid();
     viewer.kick();
   }
 
-  /** Shows what the sliders have changed. A figure with a cone keeps its size meanwhile, and what comes and goes on it fades. */
-  export function slid(): void { sync(cone, cone, cone); }
+  /** Whether there is a cylinder, cone, frustum or solid of revolution, and what was said last of those that are not there. */
+  let rounded = false;
+  let lacking = '';
+  function tellLacking(): void {
+    const missing = JSON.parse(engine!.missing_round_solids()) as [number, string][];
+    const told = missing.map(([id, why]) => `${titleOf(id)} is not drawn: ${why}`).join(' · ');
+    if (told === lacking) return;
+    lacking = told;
+    say(told || (current.hints[0] ?? ''));
+  }
+
+  /** Shows what the sliders have changed. A figure with a cone or round solids keeps its size meanwhile, and what comes and goes on it fades. */
+  export function slid(): void { const still = cone || rounded; sync(still, still, still); }
 
   export function fitted(): number { return viewer?.fitted ?? 3; }
   /** The least scene size fitted round a surface: the pseudosphere flares out below and needs more room, and so does the ring. */
@@ -312,7 +367,7 @@
     select: 'select', point: 'point', midpoint: 'midpoint', intersection: 'intersect', line: 'line', segment: 'segment', ray: 'ray',
     perpendicular: 'perp_line', parallel: 'parallel_line', circle: 'sphere', circle_three: 'circle', polygon: 'polygon',
     plane: 'plane', perp_plane: 'perp_plane', parallel_plane: 'parallel_plane', cube: 'cube', pyramid: 'pyramid', prism: 'prism',
-    vector: 'vector', tangent: 'tangent_plane', tangent_line: 'tangent_line', cone: 'cone', tilted_plane: 'tilted_plane', dandelin: 'dandelin', arc: 'arc', sector: 'sector', semicircle: 'semicircle', perpendicular_bisector: 'bisector_plane', angle_bisector: 'angle_bisector', reflect: 'reflect', rotate: 'rotate', translate: 'translate', dilate: 'dilate', circle_radius: 'sphere_radius',
+    vector: 'vector', tangent: 'tangent_plane', tangent_line: 'tangent_line', cone: 'cone', tilted_plane: 'tilted_plane', dandelin: 'dandelin', cylinder: 'cylinder', solid_cone: 'solid_cone', frustum: 'frustum', revolution: 'revolution', arc: 'arc', sector: 'sector', semicircle: 'semicircle', perpendicular_bisector: 'bisector_plane', angle_bisector: 'angle_bisector', reflect: 'reflect', rotate: 'rotate', translate: 'translate', dilate: 'dilate', circle_radius: 'sphere_radius',
     measure_distance: 'measure_distance', angle: 'measure_angle', measure_length: 'measure_length', measure_perimeter: 'measure_perimeter', measure_area: 'measure_area', measure_volume: 'measure_volume', measure_radius: 'measure_radius',
   };
 
@@ -347,7 +402,8 @@
   }
 
   const paramOf = (t: Tool) => (t.param === 'angle' ? angle : t.param === 'factor' ? factor : t.param === 'radius' ? radius : 0);
-  const round = (v: number) => Math.round(v * 100) / 100;
+  /** The ball is one unit wide to each side: its points are placed ten times finer. */
+  const round = (v: number) => (ball ? Math.round(v * 1000) / 1000 : Math.round(v * 100) / 100);
 
   function onClick(x: number, y: number): void {
     if (!engine || !viewer || tool === 'select') return;
@@ -355,7 +411,7 @@
       if (tool === 'point') {
         // On a line, plane, sphere or circle the new point is held on it.
         const under = hit(x, y);
-        const holds = under !== null && under > 0 && ['straight', 'plane', 'sphere', 'circle', 'section'].includes(categoryOf(under) ?? '');
+        const holds = under !== null && under > 0 && ['straight', 'plane', 'sphere', 'circle', 'section', 'solid'].includes(categoryOf(under) ?? '');
         const ray = holds ? viewer.ray(x, y) : null;
         const id = ray ? engine.add_solid_point_on(under!, ray.eye.x, ray.eye.y, ray.eye.z, ray.look.x, ray.look.y, ray.look.z) : pointAt(x, y);
         if (id !== null) { changed(`Created P${id}`); selected = id; viewer.setSelected(id); }
@@ -363,6 +419,7 @@
       }
       if (tool === 'intersect') { intersectClick(x, y); return; }
       const t = current;
+      if (!t.picks.length) { say(t.hints[0]); return; }
       if (t.variable) { variableClick(t, x, y); return; }
       const want = t.picks[picked.length];
       let id: number | null;
@@ -382,6 +439,16 @@
       sync();
       fail(error);
     }
+  }
+
+  /** Makes the solid of revolution that the boxes describe. */
+  export function revolve(): void {
+    if (!engine) return;
+    const { expression, from, to, degrees } = turning;
+    try {
+      selected = engine.add_solid(JSON.stringify(kind('revolution', { expression, from: 0, from_by: from, to: 0, to_by: to, degrees: 0, by: degrees })));
+      changed(`Created ${titleOf(selected).toLowerCase()}`);
+    } catch (error) { fail(error); }
   }
 
   function variableClick(t: Tool, x: number, y: number): void {
@@ -476,6 +543,8 @@
   /** A point of the 2D construction (negative id) being slid across the Oxy plane. */
   let planeDrag: { id: number; moved: boolean } | null = null;
   let zArmed: number | null = null;
+  /** The name of a line being moved: where the press was, its offset then, which ways the offset goes, and where it is now. */
+  let nameDrag: { id: number; x: number; y: number; moved: [number, number]; along: { x: number; y: number }; away: { x: number; y: number }; to: [number, number] | null } | null = null;
 
   function disarm(): void {
     if (zArmed !== null) { zArmed = null; viewer?.setGuide(null); }
@@ -507,12 +576,14 @@
   function onDown(e: PointerEvent, x: number, y: number): boolean {
     if (globe) { globeHeld = onglobe('down', globeProbe(x, y, true)) === true; return globeHeld; }
     if (!viewer || !engine || tool !== 'select') return false;
-    const id = hit(x, y);
+    const named = viewer.nameAt(x, y), id = hit(x, y) ?? named;
     const wasSelected = id !== null && id === selected;
     if (id !== zArmed) disarm();
     selected = id;
     viewer.setSelected(id);
     if (id === null) return false;
+    const hold = id === named && id > 0 && !embedded ? viewer.nameHold(id) : null;
+    if (hold) { nameDrag = { id, x, y, ...hold, to: null }; return true; }
     if (id < 0) { planeDrag = { id: -id - 1, moved: false }; viewer.setGuide({ kind: 'plane', at: { x: 0, y: 0, z: 0 } }); return true; }
     if (held.has(id)) {
       drag = { id, mode: 'held', z: 0, moved: false, wasSelected, lastY: y };
@@ -538,6 +609,14 @@
     if (globe) {
       if (globeHeld) onglobe('move', globeProbe(x, y, false));
       else viewer.hoverLater(x, y);
+      return;
+    }
+    if (nameDrag) {
+      const { id, moved, along, away } = nameDrag, dx = x - nameDrag.x, dy = y - nameDrag.y;
+      if (!nameDrag.to && Math.hypot(dx, dy) < 4) return;
+      const to = [along, away].map((way, i) => Math.round(Math.max(-NAME_REACH, Math.min(NAME_REACH, moved[i] + dx * way.x + dy * way.y)))) as [number, number];
+      nameDrag.to = to;
+      viewer.moveName(id, to);
       return;
     }
     if (planeDrag) {
@@ -571,12 +650,19 @@
       }
       drag.lastY = y;
       sync(true, true);
+      onmoving();
     } catch (error) { fail(error); }
   }
 
   function onUp(): void {
     if (globe) {
       if (globeHeld) { globeHeld = false; globeSpent = true; onglobe('up', { x: 0, y: 0, at: null, point: null, curve: null, world: null }); }
+      return;
+    }
+    if (nameDrag) {
+      const { id, to } = nameDrag;
+      nameDrag = null;
+      if (to) try { engine?.move_solid_name(id, Float64Array.from(to)); changed(); } catch (error) { fail(error); }
       return;
     }
     if (planeDrag) { const d = planeDrag; planeDrag = null; viewer?.setGuide(null); if (d.moved) onplanedone(d.id); return; }
@@ -594,6 +680,68 @@
     }
     if (zArmed === d.id) { const p = pointPosition(d.id); if (p) viewer?.setGuide({ kind: 'axis', at: p }); }
     else viewer?.setGuide(null);
+  }
+
+  // --- With the keyboard ---
+  /** The points of space that can be moved. */
+  export function movable(): number[] { return [...kinds.keys()].filter((id) => (free.has(id) || held.has(id)) && !hiddenIds.has(id)); }
+  export function selection(): number | null { return selected; }
+  /** Selects one object or nothing; a point of the figure on the floor has a negative id. */
+  export function hold(id: number | null): void { disarm(); mark([]); selected = id; viewer?.setSelected(id); }
+  export function setRing(id: number | null): void { viewer?.setRing(id); if (id !== null) viewer?.bringRound(id); }
+  /** On a globe or a surface, the place of the plane that many pixels beside the point with the ring, which is at `from`. */
+  export function besideOnGlobe(from: number[], dx: number, dy: number): number[] {
+    const at = viewer?.ringPlace;
+    if (!at) return from;
+    lastSpot = from;
+    const { world } = globeProbe(at.x + dx, at.y + dy, false);
+    return world ? [world.x, world.y] : from;
+  }
+  /** What the arrow keys move: the selected point, or all free points of a selection. */
+  export function takeByKeys(told: (text: string) => void): Held | null {
+    if (!viewer || !engine) return null;
+    const view = viewer, e = engine;
+    if (selected !== null && selected < 0) {
+      const id = -selected - 1;
+      let moved = false;
+      return {
+        at: () => { const p = onspot(id); return p ? [p.x, p.y] : [0, 0]; },
+        beside: ([x, y], dx, dy) => {
+          const at = view.spot({ x, y, z: 0 }), to = at && view.unproject(at.x + dx, at.y + dy, 0);
+          return to ? [to.x, to.y] : [x, y];
+        },
+        put: ([x, y]) => { onplanemove(id, x, y, !moved); moved = true; },
+        done: () => { if (moved) onplanedone(id); },
+      };
+    }
+    const slides = selected !== null && held.has(selected);
+    const ids = marked.length ? marked.filter((id) => free.has(id)) : selected !== null && (slides || free.has(selected)) ? [selected] : [];
+    if (!ids.length) return null;
+    let moved = false;
+    return {
+      at: () => ids.flatMap((id) => { const p = pointPosition(id); return p ? [p.x, p.y, p.z] : [0, 0, 0]; }),
+      beside: (from, dx, dy) => {
+        const to = view.beside({ x: from[0], y: from[1], z: from[2] }, dx, dy);
+        if (!to) return from;
+        const by = [to.x - from[0], to.y - from[1], to.z - from[2]];
+        return from.map((v, i) => v + by[i % 3]);
+      },
+      put: (to) => {
+        if (!moved) { e.solid_checkpoint(); moved = true; }
+        if (slides) {
+          const at = view.spot({ x: to[0], y: to[1], z: to[2] });
+          if (at) { const { eye, look } = view.ray(at.x, at.y); e.slide_solid_point(ids[0], eye.x, eye.y, eye.z, look.x, look.y, look.z); }
+        } else ids.forEach((id, k) => e.move_solid_point(id, to[3 * k], to[3 * k + 1], to[3 * k + 2]));
+        sync(true, true);
+        onmoving();
+      },
+      done: () => { onchange(); told(ids.length === 1 ? spotSaid(ids[0]) : `Moved ${ids.length} points`); },
+    };
+  }
+  /** The name of a point and where it is. */
+  export function spotSaid(id: number): string {
+    const p = pointPosition(id);
+    return p ? `${titleOf(id)} · (${[p.x, p.y, p.z].map((v) => v.toFixed(2)).join(', ')})` : titleOf(id);
   }
 
   /** Esc, or the Cancel chip on touch screens: drop whatever is half-built. */
@@ -626,7 +774,7 @@
       onmenu(e.clientX, e.clientY, id === null ? [] : [id], true);
       return;
     }
-    const id = hit(x, y);
+    const id = hit(x, y) ?? viewer.nameAt(x, y);
     if (id === null || !kinds.has(id)) { onmenu(e.clientX, e.clientY, [], false); return; }
     const ids = marked.includes(id) ? marked : [id];
     if (ids.length === 1) { mark([]); selected = id; viewer.setSelected(id); }
@@ -665,9 +813,43 @@
   }
 
   export const isHidden = (id: number): boolean => hiddenIds.has(id);
+  const solidOf = (id: number) => solidsCache?.find((s) => s.id === id);
   export function titleOf(id: number): string {
-    const kind = (kinds.get(id) ?? 'object').replace(/_/g, ' ');
-    return `${kind[0].toUpperCase()}${kind.slice(1)} #${id}`;
+    const { type, data } = solidOf(id)?.kind ?? { type: 'object' }, { radius, by, top_radius, top_by } = (data ?? {}) as Record<string, unknown>;
+    const kind = type === 'revolution' ? 'solid of revolution' : type !== 'frustum' ? type.replace(/_/g, ' ') : radius === top_radius && by === top_by ? 'cylinder' : (radius === 0 && !by) || (top_radius === 0 && !top_by) ? 'cone' : 'frustum';
+    return `${kind[0].toUpperCase()}${kind.slice(1)} ${solidOf(id)?.label ?? `#${id}`}`;
+  }
+
+  /** The straight lines among some objects, whose names can stand beside them, and whether all of those are hidden. A polygon or
+   *  a solid lies over the segments that are its sides: for one alone it is those. */
+  export function lines(ids: number[]): { ids: number[]; nameless: boolean; sides: boolean } {
+    const body = ids.length === 1 ? solidOf(ids[0])?.kind : undefined, sides = /^(polygon|pyramid|prism|cube)$/.test(body?.type ?? '');
+    const ring = body?.type === 'polygon' ? (body.data as { vertices: number[] }).vertices : [], corners = refs.get(ids[0]);
+    const isSide = ({ kind: { type, data } }: SolidInfo) => {
+      if (type !== 'segment' && type !== 'vector') return false;
+      const { a, b } = data as { a: number; b: number };
+      return ring.length ? ring.some((id, i) => (id === a && ring[(i + 1) % ring.length] === b) || (id === b && ring[(i + 1) % ring.length] === a)) : !!corners?.has(a) && corners.has(b);
+    };
+    const straight = sides ? (solidsCache ?? []).filter(isSide).map((s) => s.id) : ids.filter((id) => categoryOf(id) === 'straight');
+    return { ids: straight, nameless: straight.every((id) => !solidOf(id)?.name_shown), sides };
+  }
+  export function showNames(ids: number[], shown: boolean): void {
+    if (!engine) return;
+    try { engine.show_solid_names(Uint32Array.from(ids), shown); changed(); } catch (error) { fail(error); }
+  }
+  export function placeNameBack(id: number): void {
+    if (!engine) return;
+    try { engine.move_solid_name(id, new Float64Array()); changed(); } catch (error) { fail(error); }
+  }
+  export const nameMoved = (id: number): boolean => !!solidOf(id)?.name_offset;
+
+  let renaming: { id: number; name: string } | null = null;
+  export function rename(id: number): void { renaming = { id, name: solidOf(id)?.label ?? '' }; }
+  function applyName(): void {
+    const to = renaming;
+    renaming = null;
+    if (!engine || !to || to.name.trim() === (solidOf(to.id)?.label ?? '')) return;
+    try { engine.set_solid_label(to.id, to.name.trim()); changed(); } catch (error) { fail(error); }
   }
 
   function removeMarked(): void {
@@ -699,19 +881,63 @@
     a.href = url; a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  const base = () => filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
+  const bare = () => filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
   /** Lights up objects of the globe's figure; the app owns the selection there. */
   export function select(id: number | null, many: number[] = []): void { viewer?.setSelected(id); viewer?.setMarked(many); }
   export function zoomBy(factor: number): void { viewer?.zoomBy(factor); }
   export function fit(): void { viewer?.reset(); }
   export function getOrbit(): { yaw: number; pitch: number; zoom: number } { return viewer?.getOrbit() ?? { yaw: 0.9, pitch: 0.45, zoom: 1 }; }
   export function setOrbit(yaw: number, pitch: number, zoom: number): void { viewer?.setOrbit(yaw, pitch, zoom); }
-  export function exportSvg(): void { if (viewer) { save(new Blob([viewer.toSvg(words)], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } }
-  export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(words), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
+  /** Draws the view again, when the letters of a formula have come. */
+  export function redraw(): void { viewer?.kick(); }
+  /** The texts with formulas, laid out for a picture. */
+  const formulas = () => [...words.flatMap(({ id, text, source }) => (source === undefined ? [] : [{ id, shown: text, source }])), ...viewer!.formulas()];
+  async function typeset(): Promise<Laid | undefined> {
+    if (!formulas().length || !engine) return undefined;
+    const { asSvg, typesetTexts } = await import('./lib/outlines');
+    return new Map((await typesetTexts(engine, formulas())).map((text) => [text.id, { w: text.w, h: text.h, svg: (x: number, y: number, px: number, ink: string) => asSvg(text, x, y, px, ink) }]));
+  }
+  /** Writes the words of the corner on a video, whose picture is only of the canvas. */
+  export function paintWords(context: CanvasRenderingContext2D): void {
+    const node = canvas.parentElement?.querySelector<HTMLElement>('.globe-words');
+    if (!node) return;
+    const style = getComputedStyle(node), px = parseFloat(style.fontSize), line = parseFloat(style.lineHeight), font = `${px}px ${style.fontFamily}`, manim = style.fontFamily.includes('KaTeX_Main');
+    const { left, top } = canvas.getBoundingClientRect();
+    context.save();
+    context.font = font;
+    context.globalAlpha = +style.opacity;
+    context.textBaseline = 'middle';
+    node.querySelectorAll('p').forEach((p, i) => {
+      const box = p.getBoundingClientRect(), { id, text } = words[i] ?? {};
+      if (text === undefined) return;
+      context.fillStyle = getComputedStyle(p).color;
+      const laid = laidText(id, text, font, px, line, manim ? px : px * BESIDE_SANS);
+      if (laid) paint(context, laid, box.left - left, box.top - top, font);
+      else text.split('\n').forEach((words, row) => context.fillText(words, box.left - left, box.top - top + line * (row + .5)));
+    });
+    context.restore();
+  }
+  export async function exportSvg(): Promise<void> { if (viewer) { try { save(new Blob([viewer.toSvg(words, await typeset())], { type: 'image/svg+xml' }), `${bare()}-3d.svg`); say('3D view exported as SVG'); } catch (error) { fail(error); } } }
+  export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(words, await typeset()), `${bare()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
+
+  /** The view as PDF or TikZ, which the engine writes. */
+  export async function exportFlat(format: 'pdf' | 'tikz', face: PdfFace, font: Uint8Array | null): Promise<void> {
+    if (!viewer || !engine) return;
+    try {
+      const flat = viewer.flat(words, await typeset());
+      const picture = JSON.stringify({ ...flat, words: flat.words.map(({ of, text, at, from_left }) => ({ of, text, at, from_left })) });
+      if (format === 'tikz') downloadFile(engine.picture_tikz(picture), 'text/x-tex;charset=utf-8', `${bare()}-3d.tex`);
+      else {
+        const { forEngine, typesetTexts } = await import('./lib/outlines'), texts = formulas(), own = face === 'custom' && font ? font : undefined;
+        downloadFile(engine.picture_pdf(picture, face, own, texts.length ? forEngine(await typesetTexts(engine, texts, await measured(face, font))) : undefined), 'application/pdf', `${bare()}-3d.pdf`);
+      }
+      say(`3D view exported as ${format === 'pdf' ? 'PDF' : 'TikZ'}`);
+    } catch (error) { fail(error); }
+  }
 
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
-  $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3, globe, surface: !!surface, nearOnly: !surface });
+  $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3, globe, surface: !!surface, nearOnly: !surface, bent: ball });
   $: if (viewer && visible) { follow(globe, ball, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } }
   $: { viewer?.set({ mesh, tint }); viewer?.kick(); }
   /** Reads the scene again when what it is told from outside changes (the arguments are only there to be watched).
@@ -725,15 +951,21 @@
   $: viewer?.setAxes(axes);
 </script>
 
-<canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" oncontextmenu={contextMenu}></canvas>
+<!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
+<canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" role="application" tabindex="0" aria-describedby="canvas-keys" {onfocus} {onblur} oncontextmenu={contextMenu}></canvas>
 
 {#if visible}
   {#if words.length}
     <div class="globe-words" transition:glide={{ y: 0, duration: 200 }}>
-      {#each words as { id, text, color } (id)}<p style:color={color ? legibleHex(color) : null} transition:glide={{ y: 0, duration: 200 }}>{text}</p>{/each}
+      {#each words as { id, text, source, color } (id)}<p style:color={color ? legibleHex(color) : null} transition:glide={{ y: 0, duration: 200 }}>{#if source === undefined}{text}{:else}<FormulaText {id} {text} />{/if}</p>{/each}
     </div>
   {/if}
-  {#if picked.length > 0 || zArmed !== null}
+  {#if renaming}
+    <div class="finish-chip name-chip glass" transition:glide={{ y: 0, duration: 200 }}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="name-input" type="text" maxlength="64" aria-label="Name in space" placeholder={titleOf(renaming.id)} autofocus bind:value={renaming.name} onblur={applyName} onkeydown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); renaming = null; } else if (event.key === 'Enter') applyName(); }} />
+    </div>
+  {:else if picked.length > 0 || zArmed !== null}
     <div class="finish-chip glass" transition:glide={{ y: 0, duration: 200 }}>
       {#if current.variable && picked.length >= 3}<button onclick={finishVariable}>Done</button>{/if}
       <button onclick={cancel}>Cancel</button>

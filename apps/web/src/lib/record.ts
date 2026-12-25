@@ -6,6 +6,8 @@
 export interface RecordingScene {
   /** The canvases to stack, bottom first. They may differ in size; each fills the frame. */
   layers: () => (HTMLCanvasElement | null | undefined)[];
+  /** Drawn over the layers, in pixels of the page. */
+  over?: (context: CanvasRenderingContext2D) => void;
   caption: () => string;
   background: string;
 }
@@ -37,6 +39,12 @@ export function startRecording(scene: RecordingScene): Recording {
     context.fillStyle = scene.background;
     context.fillRect(0, 0, frame.width, frame.height);
     for (const layer of scene.layers()) if (layer?.width) context.drawImage(layer, 0, 0, frame.width, frame.height);
+    if (scene.over) {
+      context.save();
+      context.scale(scale, scale);
+      scene.over(context);
+      context.restore();
+    }
     const caption = scene.caption();
     if (caption) {
       context.font = `${Math.round(18 * scale)}px system-ui, sans-serif`;
@@ -54,16 +62,23 @@ export function startRecording(scene: RecordingScene): Recording {
   const stream = frame.captureStream(30);
   const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8_000_000 });
   const chunks: Blob[] = [];
-  recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-  recorder.start(500);
+  let begun = () => {};
+  const pictures = new Promise<void>((resolve) => { begun = resolve; });
+  recorder.ondataavailable = (event) => {
+    if (event.data.size) chunks.push(event.data);
+    // A single byte comes ahead of the first picture.
+    if (event.data.size > 1) begun();
+  };
+  recorder.start(250);
   return {
-    stop: () => new Promise((resolve) => {
+    // An encoder stopped while it is still starting gives nothing, so the last frame is held until it has given a picture.
+    stop: () => Promise.race([pictures, new Promise((resolve) => setTimeout(resolve, 5000))]).then(() => new Promise((resolve) => {
       recorder.onstop = () => {
         cancelAnimationFrame(handle);
         stream.getTracks().forEach((track) => track.stop());
         resolve({ blob: new Blob(chunks, { type }), extension: type.startsWith('video/mp4') ? 'mp4' : 'webm' });
       };
       recorder.stop();
-    }),
+    })),
   };
 }

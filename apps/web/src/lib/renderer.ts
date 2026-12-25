@@ -1,13 +1,15 @@
+import { BESIDE_SANS, laidText, paint, type Laid } from './formula';
+import { NAME_MS, nameGlides, nameSpotNow, nextNames, smoothStep, type CurveName } from './curveNames';
 import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
 import { behind, legible, legibleHex } from './ground';
-import { curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
+import { belowColor, curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
 import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
 import { fadeEdges } from './edgeFade';
 import { glow, lowQuality } from './quality';
 import { isManim, smooth } from './theme';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
-import { isInequality, isPointObject, isVector, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
+import { isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
 /** Grid lines closer on screen than this are not drawn; they are at full strength twice as far apart. */
@@ -160,10 +162,10 @@ export function clipRunsToView(runs: Map<number, Float64Array>, view: CanvasView
   return out;
 }
 /**
- * An angle of a hyperbolic document: its vertex, where the first arm leaves (radians), how far its arc opens
+ * An angle: its vertex, where the first arm leaves (radians), how far its arc opens
  * counter-clockwise, and what it measures (which is not the arc in a model that bends angles).
  */
-export interface AngleShape { vertex: Vec2; first: number; sweep: number; size: number; }
+export interface AngleShape { vertex: Vec2; first: number; sweep: number; size: number; /** Whether it is a right one. */ right: boolean; }
 let hyperbolicAngleShapes: Map<number, AngleShape> = new Map();
 export function setHyperbolicAngles(angles: Map<number, AngleShape>): void { hyperbolicAngleShapes = angles; }
 
@@ -188,7 +190,7 @@ export const coneMoving = (now: number): boolean => !!cone && now - cone.t0 < (c
 /** Reads the engine's flat `[id, x, y, first, sweep, size, ...]` angle list. */
 export function readHyperbolicAngles(flat: ArrayLike<number>): Map<number, AngleShape> {
   const map = new Map<number, AngleShape>();
-  for (let i = 0; i + 5 < flat.length; i += 6) map.set(flat[i], { vertex: { x: flat[i + 1], y: flat[i + 2] }, first: flat[i + 3], sweep: flat[i + 4], size: flat[i + 5] });
+  for (let i = 0; i + 6 < flat.length; i += 7) map.set(flat[i], { vertex: { x: flat[i + 1], y: flat[i + 2] }, first: flat[i + 3], sweep: flat[i + 4], size: flat[i + 5], right: flat[i + 6] > 0 });
   return map;
 }
 /** Screen polyline of a conic. */
@@ -242,7 +244,7 @@ function viewBox(width: number, height: number, view: CanvasView) {
   const scale = WORLD_SCALE * view.zoom;
   return { scale, xMin: (-width / 2 - view.x) / scale, xMax: (width / 2 - view.x) / scale, yMax: (height / 2 + view.y) / scale, yMin: (height / 2 + view.y - height) / scale };
 }
-const inside = (cache: WorldCache, box: ReturnType<typeof viewBox>) => box.xMin >= cache.lo.x && box.xMax <= cache.hi.x && box.yMin >= cache.lo.y && box.yMax <= cache.hi.y;
+const inside = (cache: Pick<WorldCache, 'lo' | 'hi'>, box: ReturnType<typeof viewBox>) => box.xMin >= cache.lo.x && box.xMax <= cache.hi.x && box.yMin >= cache.lo.y && box.yMax <= cache.hi.y;
 
 /** Screen runs of what `sample` finds in a world box, sampled again only when the view leaves that box. */
 function sampledRuns<Key>(caches: Map<Key, WorldCache>, of: Key, width: number, height: number, view: CanvasView, sample: (lo: Vec2, hi: Vec2, cols: number, rows: number) => Float64Array | null | undefined): Vec2[][] {
@@ -327,6 +329,38 @@ function functionRuns(id: number, width: number, height: number, view: CanvasVie
     cache.screenKey = screenKey;
   }
   return cache.screen;
+}
+
+/** What lies under the graph `id` in a world box, `cols` places wide (`PnmEngine.graph_area`). Set by the app before each frame. */
+type AreaSampler = (id: number, xMin: number, yMin: number, xMax: number, yMax: number, cols: number) => Float64Array | null;
+let areaSampler: AreaSampler | null = null;
+export function setAreaSampler(sampler: AreaSampler | null): void { areaSampler = sampler; }
+interface AreaCache { key: string; lo: Vec2; hi: Vec2; flat: Float64Array; /** Which number is written at it and how it was asked for: another sum has other strips. */ says: string; /** The strips it had before, while they turn into the present ones. */ old: Float64Array | null; t0: number }
+const areaCache = new Map<number, AreaCache>();
+/** The engine joins strips narrower than this many pixels into one outline. */
+const NARROW = 3;
+/** How large the points are whose heights the strips of a sum have. */
+const DOT = 3;
+/** Milliseconds the strips of a sum take to turn into others. */
+const AREA_MS = 200;
+
+/** The outlines of a region, in the world, sampled again only when the document or the zoom changes or the view leaves its box. */
+function areaShape({ id, kind }: GeometryObject, width: number, height: number, view: CanvasView, now: number): AreaCache | undefined {
+  const box = viewBox(width, height, view);
+  const key = `${width}|${height}|${view.zoom}|${implicitRevision}`;
+  const cache = areaCache.get(id);
+  if (cache && cache.key === key && inside(cache, box)) return cache;
+  const over = cache && cache.key === key ? OVERSCAN : 0;
+  const mx = (box.xMax - box.xMin) * over, my = (box.yMax - box.yMin) * over;
+  const lo = { x: box.xMin - mx, y: box.yMin - my }, hi = { x: box.xMax + mx, y: box.yMax + my };
+  const flat = silentCurves.has(id) ? null : areaSampler?.(id, lo.x, lo.y, hi.x, hi.y, Math.round(width * (1 + 2 * over) / (lowQuality() && !(kind.type === 'graph_area' && kind.data.sum) ? 6 : NARROW)));
+  // A deleted region, or one without ends, keeps its last shape while it fades out.
+  if (!flat) return cache;
+  const says = `${measureValues.get(id)?.name} ${JSON.stringify(kind.data)}`;
+  const turned = cache && cache.says !== says;
+  const made = { key, lo, hi, flat, says, old: turned ? cache.flat : cache?.old ?? null, t0: turned ? now : cache?.t0 ?? 0 };
+  areaCache.set(id, made);
+  return made;
 }
 
 export interface CanvasView { x: number; y: number; zoom: number; }
@@ -502,12 +536,12 @@ export interface Pulse { x: number; y: number; t0: number; }
 export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
-export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; }
+export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; }
 export function curveShapes(): CurveShapes {
-  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime };
+  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks };
 }
 function useShapes(shapes: CurveShapes): void {
-  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime } = shapes);
+  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks } = shapes);
 }
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
@@ -527,6 +561,8 @@ export interface Extras {
   indicate?: ReadonlyMap<number, number>;
   /** Manim theme: how far each object is on its way to (1) or from (0) its picked or hovered look, while it moves. */
   levels?: ReadonlyMap<number, number>;
+  /** Drawn last, over the figure. */
+  over?: (context: CanvasRenderingContext2D) => void;
 }
 const NO_EXTRAS: Extras = { hoverId: null, preview: null, pulses: [], reveals: new Map(), now: 0 };
 
@@ -580,13 +616,12 @@ export const REVEAL_MS = 1900;
 /** Manim's default run time: how long Create, Write and the other Manim-style motions take. */
 const MANIM_RUN_MS = 1000;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
-const smoothStep = (t: number) => t * t * (3 - 2 * t);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3.2);
 
 /** The one colour of light that marks what you are touching: a selected, hovered or dragged object. */
 export const ACCENT = legible('127,212,255');
 /** In the Manim theme what you touch turns yellow, as Manim marks things. */
-const accent = () => (isManim() ? MANIM_GOLD : ACCENT);
+export const accent = () => (isManim() ? MANIM_GOLD : ACCENT);
 
 /** The grid's colour and strength: faint starlight in Space, faint parchment lines in the Manim theme. */
 const gridInk = (): [string, number] => (isManim() ? [MANIM_INK, .14] : [WHITE, .07]);
@@ -645,12 +680,14 @@ export function drawConstruction(
 ): void {
   // Layers: higher ones are drawn later (in front); the sort is stable, so equal layers keep their order.
   if (construction.objects.some((o) => o.layer)) construction = { ...construction, objects: [...construction.objects].sort((p, q) => (p.layer ?? 0) - (q.layer ?? 0)) };
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width < 1 || rect.height < 1) return;
+  // On the way back from the 3D view the canvas is shown smaller than it is: its own size counts, not the one it is shown in.
+  const rect = canvas.getBoundingClientRect(), shrunk = Math.abs(rect.width - canvas.clientWidth) > 1;
+  const width = shrunk ? canvas.clientWidth : rect.width, height = shrunk ? canvas.clientHeight : rect.height;
+  if (width < 1 || height < 1) return;
 
   const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
-  const pixelWidth = Math.round(rect.width * dpr);
-  const pixelHeight = Math.round(rect.height * dpr);
+  const pixelWidth = Math.round(width * dpr);
+  const pixelHeight = Math.round(height * dpr);
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;
@@ -661,8 +698,6 @@ export function drawConstruction(
   pinned = fixedPoints(construction.constraints);
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const width = rect.width;
-  const height = rect.height;
   const cx = width / 2 + view.x;
   const cy = height / 2 + view.y;
   const scale = WORLD_SCALE * view.zoom;
@@ -1005,6 +1040,7 @@ export function drawConstruction(
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
   if (!hyperbolicShapes) drawRegions(context, construction, extras, width, height, view);
   for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  drawAreas(context, construction, extras, width, height, view, lit);
   if (neck > 0) drawNeck(context, cx, cy, neck * scale);
   for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(context, hole, width, height, view);
   const layer = curveLayer();
@@ -1058,8 +1094,15 @@ export function drawConstruction(
     }
   }
   lay();
+  drawChosen(context);
+  if (lineMarks.size) for (const object of construction.objects) {
+    if (lineMarks.has(object.id)) drawLineMarks(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), lit(object.id), width, height, view);
+  }
   drawNames(context, dots, width, height, dpr);
-  drawAngles(context, construction, pointPositions, maps.straights, width, height, view, lit);
+  if (curveNames.size) for (const object of construction.objects) {
+    if (curveNames.has(object.id)) drawCurveName(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), width, height, view);
+  }
+  drawAngles(context, construction, width, height, view, lit);
   drawMeasures(context, construction, width, height, view, lit);
   for (const object of construction.objects) {
     const world = object.kind.type === 'text' ? textPositions.get(object.id) : undefined;
@@ -1076,6 +1119,7 @@ export function drawConstruction(
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   if (extras.pins?.size) drawPins(context, construction, pointPositions, extras, width, height, view);
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
+  extras.over?.(context);
   // The dissolve at the edge of the screen stays however slow the machine is, in both themes.
   fadeEdges(context, width, height);
 }
@@ -1374,6 +1418,102 @@ function drawRegions(context: CanvasRenderingContext2D, construction: Constructi
   for (const cache of [regionCache, textureCache]) for (const key of cache.keys()) if (!used.has(key)) cache.delete(key);
 }
 
+/** The runs of a region on the screen, each with what it is. */
+function areaRuns(flat: Float64Array, width: number, height: number, view: CanvasView): { what: number; run: Vec2[] }[] {
+  const runs: { what: number; run: Vec2[] }[] = [];
+  let run: Vec2[] = [];
+  for (let i = 0; i < flat.length; i += 2) {
+    if (Number.isFinite(flat[i])) run.push(screenPoint({ x: flat[i], y: flat[i + 1] }, width, height, view));
+    else { runs.push({ what: flat[i + 1], run }); run = []; }
+  }
+  return runs;
+}
+
+/** What lies under graphs: above the axis in the colour of the region and below it in another one. A new region opens from left to right, and the strips of a sum cross over into those of the next. */
+function drawAreas(context: CanvasRenderingContext2D, construction: Construction, extras: Extras, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+  const present = [...construction.objects.map((object) => ({ object, level: 1 })), ...(extras.ghosts ?? []).flatMap((ghost) => ghost.objects.map((object) => ({ object, level: 1 - smoothStep(Math.min(1, (extras.now - ghost.t0) / GHOST_MS)) })))]
+    .filter(({ object }) => object.kind.type === 'graph_area' && (!silentCurves.has(object.id) || extras.fades?.has(object.id)));
+  const used = new Set<number>();
+  chosenDots.length = 0;
+  for (const { object, level } of present) {
+    used.add(object.id);
+    const on = lit(object.id), alpha = level * visibility(object, extras, on), opened = revealProgress(extras, object.id);
+    if (alpha <= .003 || opened <= 0) continue;
+    const shape = areaShape(object, width, height, view, extras.now);
+    if (!shape) continue;
+    const plain = toned(object), above = rgbOf(plain), below = rgbOf({ color: belowColor(plain?.color) });
+    const fill = isManim() ? (on ? .62 : .5) : on ? .26 : .18;
+    const paint = (flat: Float64Array, share: number) => {
+      const runs = areaRuns(flat, width, height, view), xs = runs.flatMap(({ run }) => run.map((p) => p.x));
+      if (!runs.length || share <= .003) return;
+      context.save();
+      if (opened < 1) {
+        const left = xs.reduce((a, b) => Math.min(a, b)), right = xs.reduce((a, b) => Math.max(a, b));
+        context.beginPath();
+        context.rect(left - 2, 0, (right - left + 4) * opened, height);
+        context.clip();
+      }
+      context.globalAlpha = Math.min(1, alpha * share);
+      for (const [low, ink] of [[0, above], [1, below]] as const) {
+        const pieces = runs.filter(({ what }) => what < 4 && what % 2 === low);
+        if (!pieces.length) continue;
+        context.beginPath();
+        for (const { run } of pieces) { run.forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y))); context.closePath(); }
+        context.fillStyle = `rgba(${ink},${fill})`;
+        context.fill();
+        // Strips that are only a few pixels wide become a region again: their outlines would fill it.
+        const across = pieces[0].run.map((p) => p.x), strip = Math.max(...across) - Math.min(...across), edge = pieces[0].what > 1 ? Math.min(1, Math.max(0, (strip - NARROW) / 5)) : 0;
+        if (edge > 0) {
+          context.lineWidth = object.style?.width ?? (on ? 1.4 : 1);
+          context.lineJoin = 'round';
+          context.strokeStyle = `rgba(${ink},${.85 * edge})`;
+          context.stroke();
+        }
+      }
+      const dots = runs.find(({ what }) => what === 5)?.run ?? [], beside = dots.length > 1 ? Math.abs(dots.at(-1)!.x - dots[0].x) / (dots.length - 1) : Infinity;
+      chosenDots.push({ dots, ink: above, alpha: Math.min(1, alpha * share) * opened * Math.min(1, Math.max(0, (beside - NARROW) / 5)) });
+      context.beginPath();
+      for (const { what, run } of runs) if (what === 4) { context.moveTo(run[0].x, run[0].y); context.lineTo(run[1].x, run[1].y); }
+      context.lineWidth = object.style?.width ?? (on ? 1.8 : 1.2);
+      context.setLineDash(DASH_PATTERNS[object.style?.dash ?? 'solid']);
+      context.strokeStyle = `rgba(${above},.9)`;
+      context.stroke();
+      context.restore();
+    };
+    const turned = shape.old ? smoothStep(Math.min(1, (extras.now - shape.t0) / AREA_MS)) : 1;
+    if (shape.old && turned < 1) paint(shape.old, 1 - turned); else shape.old = null;
+    paint(shape.flat, turned);
+  }
+  for (const id of areaCache.keys()) if (!used.has(id)) areaCache.delete(id);
+}
+
+/** The points on the graphs whose heights the strips of the sums have, as `drawAreas` left them: they lie on the curves, which are drawn after the strips. */
+const chosenDots: { dots: Vec2[]; ink: string; alpha: number }[] = [];
+function drawChosen(context: CanvasRenderingContext2D): void {
+  context.save();
+  for (const { dots, ink, alpha } of chosenDots) {
+    if (alpha <= .003 || !dots.length) continue;
+    context.globalAlpha = alpha;
+    context.fillStyle = `rgba(${ink},1)`;
+    context.beginPath();
+    for (const p of dots) { context.moveTo(p.x + DOT, p.y); context.arc(p.x, p.y, DOT, 0, 2 * Math.PI); }
+    context.fill();
+  }
+  context.restore();
+}
+
+/** The topmost region under a graph that the screen point `(x, y)` lies in. */
+export function hitTestArea(construction: Construction, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
+  for (let i = construction.objects.length - 1; i >= 0; i--) {
+    const { id, hidden } = construction.objects[i], shape = hidden || silentCurves.has(id) ? undefined : areaCache.get(id);
+    if (shape && areaRuns(shape.flat, width, height, view).some(({ what, run }) => what < 4 && run.reduce((within, p, k) => {
+      const q = run[(k + run.length - 1) % run.length];
+      return (p.y > y) !== (q.y > y) && x < p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y) ? !within : within;
+    }, false))) return id;
+  }
+  return null;
+}
+
 function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
   const bloom = progress >= 1 ? 1 : Math.max(0, (progress - .55) / .45);
   if (alpha <= .003 || bloom <= 0 || (object.kind.type !== 'polygon' && object.kind.type !== 'sector')) return;
@@ -1460,48 +1600,118 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
   context.fill();
 }
 
-/** Angles: an arc at the vertex from the first ray anticlockwise to the second, with its size in degrees. */
-function drawAngles(context: CanvasRenderingContext2D, construction: Construction, positions: PointPositions, straights: StraightGeometries, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+/** The arcs of an angle and the side of the square of a right one, as parts of the first arc's radius; the engine has the same for exports. */
+const ARC_GAP = .2, SQUARE = .7;
+/** How an object is marked when nothing moves. An angle: how many arcs, whether it is a square, and whether its size is written. A
+ *  line: how many ticks and arrows. */
+const marksOf = (object: GeometryObject, right = false, { style } = object): number[] => (isAngle(object) ? [style?.arcs || 1, style?.square && right ? 1 : 0, style?.size_hidden ? 0 : 1] : [style?.ticks ?? 0, style?.parallel ?? 0]);
+const TURN = 3;
+/** The parts of marks that were drawn, each on its way to where it is now or there. */
+const markMoves = new Map<number, { t0: number; from: number; to: number }>();
+/** What is drawn now of a part of a mark that goes gently to `to`. The first time it is there at once. */
+function eased(id: number, part: number, to: number): number {
+  const key = id * 4 + part, move = markMoves.get(key), now = performance.now();
+  if (!move) { markMoves.set(key, { t0: -Infinity, from: to, to }); return to; }
+  const at = move.from + (move.to - move.from) * smoothStep(Math.min(1, (now - move.t0) / NAME_MS));
+  if (move.to !== to) markMoves.set(key, { t0: now, from: at, to });
+  return at;
+}
+
+/** The marks at the middle of a line: their strokes, and which way its arrows are to point (1 forth, -1 back). */
+interface LineMarks { turn: number; strokes: Vec2[][]; }
+let lineMarks: ReadonlyMap<number, LineMarks> = new Map();
+/** The lines whose marks are drawn now, as `curve_marks` of the engine takes them. */
+export function marksToPlace(construction: Construction): number[] {
+  const out: number[] = [];
+  for (const object of construction.objects) {
+    if (!isStraight(object) || !(object.style?.ticks || object.style?.parallel || markMoves.has(object.id * 4) || markMoves.has(object.id * 4 + 1))) continue;
+    const [ticks, arrows] = marksOf(object).map((to, i) => eased(object.id, i, to)), last = lineMarks.get(object.id);
+    if (ticks || arrows) out.push(object.id, ticks, arrows, last ? eased(object.id, TURN, last.turn) : NaN);
+  }
+  return out;
+}
+
+/** Takes the strokes the engine made of them. */
+export function setLineMarks(flat: ArrayLike<number>): void {
+  if (!flat.length && !lineMarks.size) return;
+  const next = new Map<number, LineMarks>();
+  for (let i = 0; i < flat.length; i += 3 + 2 * flat[i + 2]) {
+    const run: Vec2[] = [];
+    for (let k = 0; k < flat[i + 2]; k++) run.push({ x: flat[i + 3 + 2 * k], y: flat[i + 4 + 2 * k] });
+    next.set(flat[i], { turn: flat[i + 1], strokes: conicPieces(run) });
+  }
+  lineMarks = next;
+}
+
+function drawLineMarks(context: CanvasRenderingContext2D, object: GeometryObject, alpha: number, on: boolean, width: number, height: number, view: CanvasView): void {
+  const marks = lineMarks.get(object.id);
+  if (!marks || alpha <= .003) return;
+  const { core, rgb } = strokeOf(on, toned(object, on));
+  context.save();
+  context.globalAlpha = Math.min(1, alpha);
+  context.beginPath();
+  for (const stroke of marks.strokes) stroke.forEach((p, i) => {
+    const at = screenPoint(p, width, height, view);
+    if (i) context.lineTo(at.x, at.y); else context.moveTo(at.x, at.y);
+  });
+  context.strokeStyle = `rgb(${rgb})`;
+  context.lineWidth = Math.min(core, isManim() ? 2.4 : 1.8);
+  context.lineCap = context.lineJoin = 'round';
+  context.stroke();
+  context.restore();
+}
+
+/** Angles that open or close to their other form, and the shape each had. */
+const angleMoves = new Map<number, { t0: number; from: AngleShape }>();
+
+/** An angle as it is drawn now: on its way when it was made the inner one, or the one all the way round. */
+function angleNow(id: number): AngleShape | undefined {
+  const shape = (spacetime ?? hyperbolicAngleShapes).get(id), move = angleMoves.get(id);
+  if (!shape || !move) return shape;
+  const t = smoothStep(Math.min(1, (performance.now() - move.t0) / NAME_MS)), of = (a: number, b: number) => a + (b - a) * t;
+  // Both forms have an arm in common, so the arc turns by the shorter way.
+  const turn = (shape.first - move.from.first) % (Math.PI * 2), first = turn > Math.PI ? turn - Math.PI * 2 : turn < -Math.PI ? turn + Math.PI * 2 : turn;
+  return { vertex: shape.vertex, first: move.from.first + first * t, sweep: of(move.from.sweep, shape.sweep), size: of(move.from.size, shape.size), right: shape.right };
+}
+
+/** Angles: an arc at the vertex that opens anticlockwise, with its size in degrees. */
+function drawAngles(context: CanvasRenderingContext2D, construction: Construction, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
   for (const object of construction.objects) {
     if (object.hidden) continue;
-    let vertex: Vec2 | null = null;
-    let first = 0;
-    let sweep = 0;
-    let size: number | null = null;
-    if (hyperbolicShapes || spacetime) {
-      // The engine reads the arms off the geodesics, and says what the angle measures: in a model that keeps
-      // angles that is what is seen.
-      const shape = (spacetime ?? hyperbolicAngleShapes).get(object.id);
-      if (!shape) continue;
-      ({ vertex, first, sweep, size } = shape);
-    } else if (object.kind.type === 'angle') {
-      const { a, vertex: v, b } = object.kind.data;
-      const pa = positions.get(a), pv = positions.get(v), pb = positions.get(b);
-      if (!pa || !pv || !pb) continue;
-      vertex = pv;
-      first = Math.atan2(pa.y - pv.y, pa.x - pv.x);
-      sweep = Math.atan2(pb.y - pv.y, pb.x - pv.x) - first;
-    } else if (object.kind.type === 'line_angle') {
-      const f = straights.get(object.kind.data.first), g = straights.get(object.kind.data.second);
-      if (!f || !g) continue;
-      // Where the two lines cross; parallel lines have no vertex to draw at.
-      const det = f.direction.x * g.direction.y - f.direction.y * g.direction.x;
-      if (Math.abs(det) < 1e-12) continue;
-      const t = ((g.origin.x - f.origin.x) * g.direction.y - (g.origin.y - f.origin.y) * g.direction.x) / det;
-      vertex = { x: f.origin.x + f.direction.x * t, y: f.origin.y + f.direction.y * t };
-      first = Math.atan2(f.direction.y, f.direction.x);
-      sweep = Math.atan2(g.direction.y, g.direction.x) - first;
-    } else continue;
-    sweep = ((sweep % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    // The engine reads the arms, and says what the angle measures: in a model that keeps angles that is what is seen.
+    const shape = angleNow(object.id);
+    if (!shape) continue;
+    const { vertex, first, sweep, size } = shape;
     const v = screenPoint(vertex, width, height, view);
     const manim = isManim();
+    const [arcs, square, written] = marksOf(object, shape.right).map((to, i) => eased(object.id, i, to));
+    /** Goes along the arc of that number, or the first along the square as far as it is one. */
+    const trace = (k: number) => {
+      const reach = radius * (1 + ARC_GAP * k), at = (part: number, distance: number) => context.lineTo(v.x + distance * Math.cos(first + part * sweep), v.y - distance * Math.sin(first + part * sweep));
+      if (!square || k) context.arc(v.x, v.y, reach, -first, -(first + sweep), true);
+      else for (let i = 0; i <= 48; i++) {
+        const side = radius * SQUARE * Math.sin(sweep) / Math.max(Math.sin(i / 48 * sweep), Math.sin((1 - i / 48) * sweep));
+        at(i / 48, reach + (side - reach) * square);
+      }
+    };
+    /** The arcs beside the first, the last one as far as it is there; a square has none. */
+    const others = (lineWidth: number) => {
+      context.lineWidth = lineWidth;
+      for (let k = 1; k < arcs && square < 1; k++) {
+        context.globalAlpha = Math.min(1, arcs - k) * (1 - square);
+        context.beginPath();
+        trace(k);
+        context.stroke();
+      }
+      context.globalAlpha = 1;
+    };
     // The Manim stage marks an angle as a filled jade wedge with a thin edge of the stage's colour, its name inside.
     const radius = manim ? 36 : 26;
     context.save();
     if (manim) {
       context.beginPath();
       context.moveTo(v.x, v.y);
-      context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
+      trace(0);
       context.closePath();
       const own = object.style?.color ? rgbOf(object.style) : MANIM_JADE;
       context.fillStyle = `rgba(${lit(object.id) ? accent() : own},.85)`;
@@ -1509,32 +1719,39 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
       context.strokeStyle = `rgba(${behind('17,17,17')},.9)`;
       context.lineWidth = 1.5;
       context.stroke();
-      if (object.kind.type !== 'measure') {
+      context.strokeStyle = `rgb(${lit(object.id) ? accent() : own})`;
+      others(2.2);
+      context.globalAlpha = written;
+      if (object.kind.type !== 'measure' && written) {
         const mid = first + sweep / 2;
-        const text = object.label ?? `${((size ?? sweep) * 180 / Math.PI).toFixed(0)}°`;
+        const text = object.label ?? `${(size * 180 / Math.PI).toFixed(0)}°`;
         context.fillStyle = `rgb(${behind('17,17,17')})`;
         context.textBaseline = 'middle';
         const px = object.label ? 17 : 12;
         context.font = `${px}px KaTeX_Main, serif`;
         const w = context.measureText(text).width;
-        drawTexName(context, text, v.x + radius * .62 * Math.cos(mid) - w / 2, v.y - radius * .62 * Math.sin(mid), px);
+        // In the middle of the wedge, or of the square.
+        const out = radius * (.62 - .12 * square);
+        drawTexName(context, text, v.x + out * Math.cos(mid) - w / 2, v.y - out * Math.sin(mid), px);
       }
       context.restore();
       continue;
     }
     context.beginPath();
-    context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
+    trace(0);
     context.strokeStyle = `rgba(${inkOf(toned(object, lit(object.id)), lit(object.id))},${lit(object.id) ? 1 : .85})`;
     context.lineWidth = lit(object.id) ? 2 : 1.4;
     context.stroke();
-    const mid = first + sweep / 2;
+    others(context.lineWidth);
+    const mid = first + sweep / 2, out = radius * (1 + ARC_GAP * (arcs - 1) * (1 - square)) + 18;
     // The angle of parallelism is a measurement and writes its own number.
-    if (object.kind.type === 'measure') { context.restore(); continue; }
+    if (object.kind.type === 'measure' || !written) { context.restore(); continue; }
+    context.globalAlpha = written;
     context.fillStyle = `rgba(${inkRgb()},.75)`;
     context.font = uiFont(11);
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(spacetime ? `φ = ${measureNumber(size ?? 0)}` : `${((size ?? sweep) * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
+    context.fillText(spacetime ? `φ = ${measureNumber(size)}` : `${(size * 180 / Math.PI).toFixed(1)}°`, v.x + out * Math.cos(mid), v.y - out * Math.sin(mid));
     context.restore();
   }
 }
@@ -1662,14 +1879,30 @@ const TEXT_LINE = 18;
 const textFont = () => uiFont(14);
 let textWidths: CanvasRenderingContext2D | null = null;
 
+/** The text laid out, if it has formulas. */
+function laidOf(id: number, content: string): Laid | null {
+  const px = isManim() ? 17 : 14;
+  return laidText(id, wordsOf(id, content), textFont(), px, TEXT_LINE, isManim() ? px : px * BESIDE_SANS);
+}
+/** Why a formula in a text cannot be read. */
+export const formulaProblem = (id: number, content: string): string | null => laidOf(id, content)?.wrong ?? null;
+/** Whether every formula can be drawn. */
+export const formulasDrawn = (construction: Construction): boolean => construction.objects.every((o) => o.hidden || o.kind.type !== 'text' || (laidOf(o.id, o.kind.data.content)?.ready ?? true));
+/** Texts whose formulas were not there yet, and when those that were came. */
+const awaited = new Set<number>(), arrivals = new Map<number, number>();
+const ARRIVE_MS = 220;
+
 /** The box a text covers on screen. */
-function textBox(content: string, at: Vec2): { x: number; y: number; w: number; h: number; lines: string[] } {
+function textBox(id: number, content: string, at: Vec2): { x: number; y: number; w: number; h: number; lines: string[]; laid: Laid | null } {
+  const laid = laidOf(id, content);
+  if (laid) return { x: at.x, y: at.y - laid.h - 6, w: laid.w + 12, h: laid.h + 6, lines: [], laid };
+  content = wordsOf(id, content);
   textWidths ??= document.createElement('canvas').getContext('2d');
   const lines = content.split('\n');
   if (textWidths) textWidths.font = textFont();
   const w = Math.max(...lines.map((line) => textWidths?.measureText(line).width ?? line.length * 7)) + 12;
   const h = lines.length * TEXT_LINE + 6;
-  return { x: at.x, y: at.y - h, w, h, lines };
+  return { x: at.x, y: at.y - h, w, h, lines, laid };
 }
 
 /** The texts that show: where each begins in the world, and the size of it on the screen, above and to the right of there. */
@@ -1677,7 +1910,7 @@ export function textFrames(construction: Construction): { at: Vec2; w: number; h
   return construction.objects.flatMap((object) => {
     const at = textPositions.get(object.id);
     if (object.hidden || object.kind.type !== 'text' || !at) return [];
-    const { w, h } = textBox(wordsOf(object.id, object.kind.data.content), at);
+    const { w, h } = textBox(object.id, object.kind.data.content, at);
     return [{ at, w, h }];
   });
 }
@@ -1689,7 +1922,7 @@ export function hitTestText(construction: Construction, x: number, y: number, wi
     if (object.hidden || object.kind.type !== 'text') continue;
     const world = textPositions.get(object.id);
     if (!world) continue;
-    const box = textBox(wordsOf(object.id, object.kind.data.content), screenPoint(world, width, height, view));
+    const box = textBox(object.id, object.kind.data.content, screenPoint(world, width, height, view));
     if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) return object.id;
   }
   return null;
@@ -1699,9 +1932,12 @@ export function hitTestText(construction: Construction, x: number, y: number, wi
  *  fill follows half a step behind. */
 function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at: Vec2, on: boolean, alpha: number, write = 1): void {
   if (object.kind.type !== 'text' || alpha <= .003) return;
-  const box = textBox(wordsOf(object.id, object.kind.data.content), at);
+  const box = textBox(object.id, object.kind.data.content, at), { laid } = box;
+  if (laid && !laid.ready) { awaited.add(object.id); return; }
+  if (awaited.delete(object.id)) arrivals.set(object.id, performance.now());
+  const arrival = arrivals.get(object.id);
   context.save();
-  context.globalAlpha = alpha;
+  context.globalAlpha = arrival === undefined ? alpha : alpha * Math.min(1, (performance.now() - arrival) / ARRIVE_MS);
   context.font = textFont();
   context.textAlign = 'left';
   context.textBaseline = 'middle';
@@ -1725,15 +1961,21 @@ function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at:
     context.clip();
     context.strokeStyle = `rgba(${ink},${1 - fill * .6})`;
     context.lineWidth = .8;
+    if (laid) paint(context, laid, box.x + 6, box.y + 3, textFont(), true);
     each((line, x, y) => context.strokeText(line, x, y));
     context.restore();
     context.fillStyle = `rgba(${ink},${fill})`;
   } else {
     context.fillStyle = `rgba(${ink},${on ? 1 : .92})`;
   }
+  if (laid) paint(context, laid, box.x + 6, box.y + 3, textFont());
   each((line, x, y) => context.fillText(line, x, y));
   context.restore();
 }
+
+/** What the number written at an object that shows is: a region under a graph has one unless it is hidden, and says itself which. */
+const writtenQuantity = (object: GeometryObject): Quantity | null =>
+  object.hidden ? null : object.kind.type === 'measure' ? object.kind.data.quantity : object.kind.type === 'graph_area' && !object.style?.size_hidden ? 'area' : null;
 
 /** The topmost measurement whose number is under the screen point `(x, y)`. */
 export function hitTestMeasure(construction: Construction, x: number, y: number, width: number, height: number, view: CanvasView): number | null {
@@ -1741,7 +1983,8 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
   textWidths ??= document.createElement('canvas').getContext('2d');
   for (let i = construction.objects.length - 1; i >= 0; i--) {
     const object = construction.objects[i];
-    if (object.hidden || object.kind.type !== 'measure') continue;
+    const quantity = writtenQuantity(object);
+    if (!quantity) continue;
     const measured = measureValues.get(object.id);
     if (!measured || !Number.isFinite(measured.x) || !Number.isFinite(measured.y)) continue;
     const at = screenPoint({ x: measured.x, y: measured.y }, width, height, view);
@@ -1751,7 +1994,7 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
       // The number stands just below its line, turned to run along it: test in the frame of the number.
       const path = toScreenRun(measured.dimension.line, width, height, view);
       if (path.length < 2) continue;
-      const text = spacetime ? measureText(object.kind.data.quantity, measured.value, true) : measureNumber(measured.value);
+      const text = spacetime ? measureText(quantity, measured.value, true) : measureNumber(measured.value);
       let angle = dimensionAngle(path, at);
       if (angle > Math.PI / 2 || angle < -Math.PI / 2) angle += Math.PI;
       const dx = x - at.x, dy = y - at.y;
@@ -1760,7 +2003,7 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
       if (Math.abs(u) <= half && v >= 3 && v <= size + 9) return object.id;
       continue;
     }
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
+    const text = measureText(quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
     const half = (textWidths?.measureText(text).width ?? text.length * 7) / 2 + 7;
     if (Math.abs(x - at.x) <= half && Math.abs(y - at.y) <= (size + 8) / 2) return object.id;
   }
@@ -1775,7 +2018,8 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   for (const object of construction.objects) {
-    if (object.hidden || object.kind.type !== 'measure') continue;
+    const quantity = writtenQuantity(object);
+    if (!quantity) continue;
     const measured = measureValues.get(object.id);
     if (!measured) continue;
     const at = screenPoint({ x: measured.x, y: measured.y }, width, height, view);
@@ -1783,11 +2027,11 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
     const on = lit(object.id);
     const size = measureSize(object.style);
     if (measured.dimension) {
-      drawDimension(context, measured, object.kind.data.quantity, at, width, height, view, on, inkOf(object.style, on), size);
+      drawDimension(context, measured, quantity, at, width, height, view, on, inkOf(object.style, on), size);
       continue;
     }
     context.font = uiFont(size);
-    const text = measureText(object.kind.data.quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
+    const text = measureText(quantity, measured.value, !!spacetime, measured.imaginary, measured.name);
     const half = context.measureText(text).width / 2 + 7;
     const tall = size + 8;
     context.beginPath();
@@ -1853,6 +2097,8 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
       } else {
         drawFill(context, maps, object, width, height, view, 1, false, alpha);
         drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
+        drawLineMarks(context, object, alpha, false, width, height, view);
+        drawCurveName(context, object, alpha, width, height, view);
         if (object.style?.arrow && object.kind.type === 'segment') {
           context.globalAlpha = Math.min(1, alpha);
           drawArrowhead(context, maps, object, width, height, view);
@@ -2029,13 +2275,11 @@ function drawDot(context: CanvasRenderingContext2D, dot: Dot): void {
   context.restore();
 }
 
-/** How long a name takes to its new place, or to come and go. */
-const NAME_MS = 260;
 /** Names on their way: where each was (right, down) and how strongly it was drawn. */
 const nameMoves = new Map<number, { t0: number; from: [number, number, number] }>();
-const nameRest = (object: GeometryObject): [number, number, number] => [object.style?.name_offset?.[0] ?? 0, object.style?.name_offset?.[1] ?? 0, object.style?.name_hidden ? 0 : 1];
+const nameRest = (object: GeometryObject): [number, number, number] => [object.style?.name_offset?.[0] ?? 0, object.style?.name_offset?.[1] ?? 0, (isPointObject(object) ? object.style?.name_hidden : !object.style?.name_shown) ? 0 : 1];
 
-/** Where the name of a point stands from its usual place now, right and down, and how strongly it is drawn. */
+/** Where a name stands from its usual place now (that of a point right and down, that of a curve along it and away from it) and how strongly it is drawn. */
 function namePlace(object: GeometryObject): [number, number, number] {
   const rest = nameRest(object), move = nameMoves.get(object.id);
   if (!move) return rest;
@@ -2044,34 +2288,102 @@ function namePlace(object: GeometryObject): [number, number, number] {
   return rest.map((to, i) => move.from[i] + (to - move.from[i]) * smoothStep(Math.max(0, t))) as [number, number, number];
 }
 
-/** Starts the names whose place or visibility differs between two states of the document on their way. */
+/** Starts the names whose place or visibility differs between two states of the document on their way, and the angles of another kind. */
 export function followNames(before: readonly GeometryObject[], after: readonly GeometryObject[]): void {
-  const placed = (object: GeometryObject) => object.style?.name_hidden || object.style?.name_offset;
+  const inner = new Map(before.flatMap((object) => (object.kind.type === 'angle' ? [[object.id, !!object.kind.data.inner]] : [])));
+  for (const object of after) {
+    const from = object.kind.type === 'angle' && inner.has(object.id) && inner.get(object.id) !== !!object.kind.data.inner && angleNow(object.id);
+    if (from) angleMoves.set(object.id, { t0: performance.now(), from });
+  }
+  // What an object was marked by is where its marks start from.
+  const marked = ({ style }: GeometryObject) => !!style && !!(style.ticks || style.parallel || style.arcs || style.square || style.size_hidden);
+  const had = new Map(before.map((object) => [object.id, object]));
+  for (const object of after) {
+    const old = had.get(object.id);
+    if (!old || !(marked(old) || marked(object)) || old.kind.type !== object.kind.type) continue;
+    // Whether an angle was a right one is known where it is drawn.
+    marksOf(old, hyperbolicAngleShapes.get(object.id)?.right).forEach((from, part) => eased(object.id, part, from));
+  }
+  const placed = (object: GeometryObject) => object.style?.name_hidden || object.style?.name_offset || object.style?.name_shown;
   if (!before.some(placed) && !after.some(placed)) return;
   const was = new Map(before.map((object) => [object.id, object]));
   for (const object of after) {
     const old = was.get(object.id);
-    if (!old || !isPointObject(object) || nameRest(old).join() === nameRest(object).join()) continue;
+    if (!old || nameRest(old).join() === nameRest(object).join()) continue;
     nameMoves.set(object.id, { t0: performance.now(), from: namePlace(old) });
   }
 }
 
 /** Whether a name is still on its way. One that is not drawn any more is let go. */
 export function namesMoving(now: number): boolean {
-  for (const [id, move] of nameMoves) if (now - move.t0 > NAME_MS) nameMoves.delete(id);
-  return nameMoves.size > 0;
+  for (const moves of [nameMoves, angleMoves]) for (const [id, move] of moves) if (now - move.t0 > NAME_MS) moves.delete(id);
+  for (const name of curveNames.values()) if (nameGlides(name, now)) return true;
+  for (const move of markMoves.values()) if (now - move.t0 < NAME_MS) return true;
+  for (const [id, t0] of arrivals) if (now - t0 > ARRIVE_MS) arrivals.delete(id);
+  if (arrivals.size) return true;
+  for (const area of areaCache.values()) if (area.old) return true;
+  return nameMoves.size + angleMoves.size > 0;
 }
 
 /** Where a name stands from its point, and the size of its letters. */
 const nameSpot = () => (isManim() ? { out: 12, px: 18 } : { out: 10, px: 11 });
 
-/** The point whose name is under the screen point `(x, y)`, of those that `among` allows. */
+/** Where the names of curves stand on the figure. */
+let curveNames: ReadonlyMap<number, CurveName> = new Map();
+
+/** How wide a name is, in the lettering of the names of points. */
+export function nameWidth(name: string, px: number): number {
+  textWidths ??= document.createElement('canvas').getContext('2d');
+  if (!textWidths) return name.length * px;
+  textWidths.font = isManim() ? `${px}px KaTeX_Main, "Latin Modern Roman", serif` : uiFont(px);
+  return textWidths.measureText(name).width;
+}
+
+/** The names of curves the engine has to place, `[id, half width, half height, along, away, ...]`. */
+export function namesToPlace(construction: Construction): number[] {
+  const out: number[] = [];
+  for (const object of construction.objects) {
+    if (!object.label || isPointObject(object) || !(object.style?.name_shown || nameMoves.has(object.id))) continue;
+    const [along, away, shown] = namePlace(object);
+    if (shown > 0) out.push(object.id, nameWidth(object.label, nameSpot().px) / 2, nameSpot().px / 2, along, away);
+  }
+  return out;
+}
+
+/** Takes the places the engine gave them. */
+export function setCurveNames(flat: ArrayLike<number>, scale: number): void {
+  if (flat.length || curveNames.size) curveNames = nextNames(curveNames, flat, scale);
+}
+
+/** Which way each number of a name's offset moves it on the screen. */
+export function nameAxes(object: GeometryObject): [Vec2, Vec2] {
+  const name = curveNames.get(object.id);
+  return isPointObject(object) || !name ? [{ x: 1, y: 0 }, { x: 0, y: 1 }] : [name.along, name.away];
+}
+
+/** The name of a curve, in the lettering of the names of points. */
+function drawCurveName(context: CanvasRenderingContext2D, object: GeometryObject, alpha: number, width: number, height: number, view: CanvasView): void {
+  const name = curveNames.get(object.id), strength = name && object.label ? alpha * namePlace(object)[2] : 0;
+  if (strength <= .003) return;
+  const { px } = nameSpot(), at = screenPoint(nameSpotNow(name!), width, height, view);
+  setNameInk(context);
+  context.globalAlpha = Math.min(1, strength);
+  const x = at.x - nameWidth(object.label!, px) / 2, y = at.y + px * .35;
+  if (isManim()) drawTexName(context, object.label!, x, y, px);
+  else context.fillText(object.label!, x, y);
+  context.globalAlpha = 1;
+}
+
+/** The object whose name is under the screen point `(x, y)`, of those that `among` allows. */
 export function hitTestName(construction: Construction, positions: PointPositions, x: number, y: number, width: number, height: number, view: CanvasView, among: (object: GeometryObject) => boolean = () => true): number | null {
   const { out, px } = nameSpot();
-  textWidths ??= document.createElement('canvas').getContext('2d');
-  if (textWidths) textWidths.font = isManim() ? `${px}px KaTeX_Main, "Latin Modern Roman", serif` : uiFont(px);
   for (let i = construction.objects.length - 1; i >= 0; i--) {
     const object = construction.objects[i];
+    const written = curveNames.get(object.id);
+    if (object.label && object.style?.name_shown && written && !object.hidden && among(object)) {
+      const at = screenPoint(written, width, height, view);
+      if (Math.abs(x - at.x) <= nameWidth(object.label, px) / 2 + 3 && Math.abs(y - at.y) <= px / 2 + 3) return object.id;
+    }
     if (!isPointObject(object) || object.hidden || object.style?.name_hidden || !among(object)) continue;
     const position = positions.get(object.id);
     if (!position) continue;
@@ -2079,7 +2391,7 @@ export function hitTestName(construction: Construction, positions: PointPosition
     const left = p.x + out + right, base = p.y - out + down;
     if (x < left - 3 || y < base - px || y > base + 5) continue;
     const name = object.label ?? `P${object.id}`;
-    if (x <= left + (textWidths?.measureText(name).width ?? name.length * px) + 3) return object.id;
+    if (x <= left + nameWidth(name, px) + 3) return object.id;
   }
   return null;
 }

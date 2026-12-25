@@ -389,7 +389,7 @@ impl Construction {
             .iter()
             .filter_map(|object| {
                 let (vertex, u, v) = match &object.kind {
-                    ObjectKind::Angle { a, vertex, b } => {
+                    ObjectKind::Angle { a, vertex, b, .. } => {
                         let at = *positions.get(vertex)?;
                         (at, *positions.get(a)? - at, *positions.get(b)? - at)
                     }

@@ -36,6 +36,17 @@ const ggb = (xml) => {
 const FIGURES = {
   'hai điểm.ggb': () => ggb('<geogebra format="5.0"><construction><element type="point" label="A"><coords x="0" y="0" z="1"/></element><element type="point" label="B"><coords x="4" y="0" z="1"/></element><command name="Segment"><input a0="A" a1="B"/><output a0="f"/></command><element type="segment" label="f"/></construction></geogebra>'),
   'triangle.pnm.json': () => file(TRIANGLE, { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'cube.json': () => {
+    const corners = [['A', 0, 0, 0], ['B', 2, 0, 0], ['C', 2, 2, 0], ['D', 0, 2, 0], ["C'", 2, 2, 2]].map(([label, x, y, z], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+    const solids = [...corners, { id: 6, label: 'd', kind: { type: 'line', data: { a: 1, b: 5 } } }, { id: 7, label: 'P', kind: { type: 'plane', data: { a: 1, b: 2, c: 3 } } }, { id: 8, label: 'T', kind: { type: 'cube', data: { a: 1, b: 2, c: 3 } } }];
+    const content = "AC' = {AC':3}, ∠(d, P) = {angle(d, P):3}\nV = {volume(T)}, d(C', P) = {distance(C', P)}";
+    return file([{ id: 1, kind: { type: 'text', data: { content, position: { x: -3, y: 3 }, live: true, space: true } } }], { solids, next_solid_id: 9 });
+  },
+  'round.json': () => file([], { solids: [
+    { id: 1, label: 'O', kind: { type: 'point', data: { position: { x: -3, y: -2, z: 0 } } } }, { id: 2, label: 'S', kind: { type: 'point', data: { position: { x: -3, y: -2, z: 4 } } } },
+    { id: 3, kind: { type: 'frustum', data: { base: 1, top: 2, radius: 1.5, top_radius: 0 } } },
+    { id: 4, kind: { type: 'revolution', data: { expression: '1.2 + cos(x)', from: 0, to: 6, degrees: 360, by: 't' } } },
+  ], next_solid_id: 5, parameters: [{ name: 't', value: 360, min: 0, max: 360 }] }),
   'mixed.json': () => file(TRIANGLE, { solids: [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 1, z: 2 } } } }], next_solid_id: 2 }),
   'broken.json': () => '{ "schema_version": 2, "objects": [',
   'huge.json': () => Buffer.alloc(16 * 1024 * 1024 + 1, ' '),
@@ -43,10 +54,20 @@ const FIGURES = {
   'lesson.json': () => file(LESSON, { parameters: [{ name: 'k', value: 1, min: 0, max: 3 }] }),
   'ground.json': () => file([...TRIANGLE.map((o) => ({ ...o, label: { 1: 'A', 2: 'B', 3: 'C' }[o.id] })), { id: 5, kind: { type: 'measure', data: { quantity: 'distance', targets: [1, 2] } } },
     { id: 6, kind: { type: 'angle', data: { a: 2, vertex: 1, b: 3 } } }, { id: 7, style: { color: '#fff2a8' }, kind: { type: 'text', data: { content: 'pale', position: { x: 1, y: 1 } } } }], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'space.json': () => file([{ ...spot(1, -1, -1), label: 'F' }], { next_solid_id: 6, solids: [
+    ...[[1, 'P', 1, 0, 1], [2, 'Q', 0, 1.5, 0], [3, 'S', 2, 1, 1]].map(([id, label, x, y, z]) => ({ id, label, hidden: label === 'S', kind: { type: 'point', data: { position: { x, y, z } } } })),
+    { id: 4, kind: { type: 'sphere_radius', data: { center: 3, radius: 1 } } },
+    { id: 5, label: 'R', kind: { type: 'point_on', data: { object: 4, at: { x: 0, y: -1, z: 0 } } } },
+  ] }),
   'named.json': () => file([...TRIANGLE.slice(0, 2).map((o, i) => ({ ...o, label: 'AB'[i] })), { id: 3, label: 'M', kind: { type: 'midpoint', data: { a: 1, b: 2 } } }, { ...spot(4, 0, 1), label: 'C' }]),
   'conic.json': () => file([...FOCUS, { id: 9, kind: { type: 'implicit', data: { expression: CONIC, refs: [['F', 1], ['M', 5], ['H', 7]] } } }, { id: 10, label: 'N', kind: { type: 'point_on', data: { curve: 9, parameter: 0, near: { x: 0, y: -1.4 } } } }]),
+  'area.json': () => file([{ id: 1, label: 'f', kind: { type: 'function', data: { expression: 'f(x) = x^2' } } }, { ...spot(2, 3, -1), label: 'B' },
+    { id: 3, label: 'S', kind: { type: 'graph_area', data: { function: 1, from: '0', to: 'x(B)', sum: { rule: 'upper', parts: 'n' }, refs: [['B', 2]] } } },
+    { id: 4, kind: { type: 'text', data: { content: 'S is {S:3}', live: true, position: { x: -4, y: 2 } } } }, { id: 5, label: 'g', kind: { type: 'function', data: { expression: 'g(x) = x - 1' } } },
+    { id: 6, label: 'T', kind: { type: 'graph_area', data: { function: 5, from: '-1', to: '2', area: true } } }], { parameters: [{ name: 'n', value: 6, min: 1, max: 12, step: 1 }] }),
   'veiled.json': () => file([spot(1, -2, -1), spot(2, 2, -1), spot(3, -2, -.97), spot(4, 2, -.97), { id: 5, hidden: true, kind: { type: 'segment', data: { start: 1, end: 2 } } }, { id: 6, kind: { type: 'segment', data: { start: 3, end: 4 } } }, spot(7, 0, 1)]),
   'octant.json': () => globe([0, 0], [1, 0], [0, 1]),
+  'octant-formula.json': () => globe([0, 0], [1, 0], [0, 1]).replace(/"content":"[^"]*"/, () => `"math":true,"content":${JSON.stringify('$\\frac{A + B + C}{2} = \\val{(∠CAB + ∠ABC + ∠BCA)/2}$')}`),
   'slid.json': () => globe([0, 0], [1, 0], [0, 1], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
   'south.json': () => globe([0, 0], [2.6, -.4], [-.3, -.7]),
   'pole.json': () => globe([0, 0], [40, 0], [0, 1]),
@@ -198,7 +219,7 @@ function driver(browser, origin) {
     await mouse('mouseReleased', ...to, { button: 'left', clickCount: 1 });
     await sleep(150);
   };
-  const CODES = { Escape: 27, Delete: 46, Enter: 13, Tab: 9 };
+  const CODES = { Escape: 27, Delete: 46, Enter: 13, Tab: 9, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
   /** `key('p')`, `key('z', 'ctrl')`, `key('Delete')`. */
   const key = async (name, ...held) => {
     const modifiers = (held.includes('ctrl') ? 2 : 0) | (held.includes('shift') ? 8 : 0);
@@ -208,6 +229,12 @@ function driver(browser, origin) {
     await send('Input.dispatchKeyEvent', { type: printable && !modifiers ? 'keyDown' : 'rawKeyDown', ...(printable && !modifiers ? { text: name } : {}), ...event });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
     await sleep(120);
+  };
+  /** Holds a key until it has come `times` times, as a key that is held repeats itself. */
+  const hold = async (name, times, ...held) => {
+    const event = { key: name, code: name, windowsVirtualKeyCode: CODES[name], modifiers: held.includes('shift') ? 8 : 0 };
+    for (let k = 0; k < times; k++) { await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', autoRepeat: k > 0, ...event }); await sleep(30); }
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
   };
   const type = (text) => send('Input.insertText', { text });
   /** Clicks the middle of the first visible element matching `selector` (and containing `text`), once it stands still. */
@@ -244,7 +271,7 @@ function driver(browser, origin) {
       await sleep(100);
     }
   };
-  return { origin, send, evaluate, until, click, drag, key, type, press, load, draft, objects, untilDraft };
+  return { origin, send, evaluate, until, click, drag, key, hold, type, press, load, draft, objects, untilDraft };
 }
 
 const kinds = (list) => list.map((object) => object.kind.type).join(',');
@@ -346,16 +373,35 @@ const WRITTEN = `(() => { window.written = new Set(); const plain = CanvasRender
 const inked = async (page, act) => {
   const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!['/empty', '/around'].includes(location.pathname)) {
     window.words = {};
-    const { fillText, arc, setLineDash } = CanvasRenderingContext2D.prototype;
+    const { fillText, arc, setLineDash, beginPath, moveTo, lineTo, stroke } = CanvasRenderingContext2D.prototype;
     let last = null;
+    // What the last frame stroked on the figure: its lines as [[x, y], ...] and the radii of its arcs.
+    window.strokes = [];
+    let frame = null, path = { lines: [], arcs: [] };
     Object.assign(CanvasRenderingContext2D.prototype, {
+      beginPath() { path = { lines: [], arcs: [] }; return beginPath.call(this); },
+      moveTo(x, y) { path.lines.push([[x, y]]); return moveTo.call(this, x, y); },
+      lineTo(x, y) { if (!path.lines.length) path.lines.push([]); path.lines.at(-1).push([x, y]); return lineTo.call(this, x, y); },
+      stroke(...a) {
+        if (!a.length && this.canvas.classList?.contains('geometry-canvas')) {
+          if (frame !== document.timeline.currentTime) { frame = document.timeline.currentTime; window.strokes = []; }
+          window.strokes.push(path);
+        }
+        return stroke.apply(this, a);
+      },
       fillText(text, x, y, ...more) { window.words[text] = { x, y, width: this.measureText(text).width, ink: this.fillStyle }; return fillText.call(this, text, x, y, ...more); },
-      arc(...a) { last = a; return arc.apply(this, a); },
+      arc(...a) { last = a; path.arcs.push(a[2]); return arc.apply(this, a); },
       setLineDash(dash) { if (dash.join() === '5,6' && last) window.equator = { x: last[0], y: last[1], r: last[2] }; return setLineDash.call(this, dash); },
     });
   }` });
   try { await watched(page, act); } finally { await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
 };
+/** What the keyboard is at: the name of the point with the ring, or `out` when it has left the canvas; and what a reader was told. */
+const KEYBOARD = `
+  window.onCanvas = () => document.activeElement?.tagName === 'CANVAS';
+  window.spoken = () => document.querySelector('p[role="status"]')?.textContent ?? '';
+  window.chosen = () => !onCanvas() ? 'out' : ((document.querySelector('p[role="status"]') ?? document.querySelector('.hint')).textContent.match(/^(?:Point (?:on )?)?([A-Z]) ·/) ?? [])[1];
+`;
 /** The contrast of an ink (as CSS writes it) on a ground `[r, g, b]`, as WCAG has it. */
 const contrast = (ink, ground) => {
   const [r, g, b, a = 1] = ink.startsWith('#') ? [1, 3, 5].map((at) => parseInt(ink.slice(at, at + 2), 16)) : ink.match(/[\d.]+/g).map(Number);
@@ -2638,8 +2684,9 @@ const TESTS = [
     for (const view of ['', '&view=3d']) {
       const app = link(page, 'mixed.json', `&embed=1${view}`), canvas = `frames[0].document.querySelector('${view ? '.space3d' : '.geometry-canvas'}')`;
       await page.load(`/around?frame=${encodeURIComponent(page.origin.replace('127.0.0.1', 'localhost') + app)}`);
-      await wheel(400, 100);
-      await page.until('scrollY > 0', `the page to scroll over the frame of another site${view}`);
+      // A turn of the wheel is lost while that frame is still starting, and it cannot be asked whether it is.
+      for (let i = 0; i < 40 && !(await top()); i++) { await wheel(400, 100); await sleep(250); }
+      expect(await top() > 0, `the page did not scroll over the frame of another site${view}`);
       await page.load(`/around?frame=${encodeURIComponent(app)}`);
       await opened(page, 'frames[0]');
       if (view) await page.until(`!!frames[0].document.querySelector('.app-shell.mode-3d')`, 'the 3D view');
@@ -3179,6 +3226,837 @@ const TESTS = [
     expect(Math.abs(await page.evaluate(SLOPE(3)) - k) < 1e-9, 'the tangent');
     await opened(page);
     expect(await page.evaluate('window.frame !== document.querySelector("canvas[aria-label=\\"Geometry construction canvas\\"]").toDataURL()'), 'the canvas stayed as it was');
+  })],
+  ['builds solids, limiting parallels and tangents in hyperbolic space', (page) => inked(page, async () => {
+    // Opened with something built in it, the 3D view shows the space. The side from A to B goes through the middle of the ball, so it looks straight.
+    const places = [[-.3, 0, 0, 'A'], [.3, 0, 0, 'B'], [0, 0, .4, 'C'], [.1, -.5, -.4, 'D'], [-.5, .1, -.6, 'E'], [.6, .3, -.55, 'F']];
+    const solids = places.map(([x, y, z, label], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+    solids.push({ id: 7, kind: { type: 'line', data: { a: 5, b: 6 } } });
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([], { solids, next_solid_id: 8, geometry: { family: 'hyperbolic', model: 'poincare_disk' } }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`${JSON.stringify(places.map((p) => p[3]))}.every((name) => words[name])`, 'the points in the ball');
+    await still3d(page);
+    expect(await page.evaluate(`document.querySelector('button.view-toggle').textContent`) === '3D space', 'what is built in the space does not open there');
+    expect(await page.evaluate(`document.querySelector('.tag3d').textContent`) === '7 objects', `the bar counts ${await page.evaluate(`document.querySelector('.tag3d').textContent`)}`);
+    const spots = await page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(); return Object.fromEntries(Object.entries(words).map(([name, { x, y }]) => [name, [b.x + x - 9, b.y + y + 9]])); })()`);
+    const between = (p, q, part = .5) => spots[p].map((v, i) => v + part * (spots[q][i] - v));
+    const built = async (count, what) => { await page.until(`JSON.parse(eng.solids_json()).length === ${count}`, what); await still3d(page); return (await page.evaluate('JSON.parse(eng.solids_json())')).at(-1); };
+    // The tools of flat space alone are not offered.
+    const tools = await page.evaluate(`(async () => { const all = []; for (const more of document.querySelectorAll('.dock button')) all.push(more.getAttribute('aria-label')); return all; })()`);
+    expect(!tools.some((name) => /Prism|Dilate|Cone/.test(name)), `the toolbar offers ${tools}`);
+    await pick(page, 'Limiting parallels to a line');
+    await page.click(...spots.D);
+    // The line from E to F bows: it is where the picture is brightest above the straight way between them.
+    const onLine = (part) => page.evaluate(`(() => {
+      const c = document.querySelector('canvas.space3d'), b = c.getBoundingClientRect(), s = c.width / b.width, [x, low] = ${JSON.stringify(between('E', 'F', part))}, high = low - 60;
+      const p = c.getContext('2d').getImageData(Math.round((x - b.x) * s), Math.round((high - b.y) * s), 1, Math.round((low - high) * s)).data;
+      let best = 0;
+      for (let i = 0; i < p.length; i += 4) if (p[i] > p[best]) best = i;
+      return [x, high + best / 4 / s];
+    })()`);
+    await page.click(...await onLine(.5));
+    const limit = await built(9, 'the two limiting parallels');
+    expect(limit.kind.type === 'limiting_line' && limit.kind.data.index === 1 && limit.kind.data.line === 7, JSON.stringify(limit));
+    await page.key('z', 'ctrl');
+    await page.key('z', 'ctrl');
+    await built(7, 'the parallels to be undone');
+    await pick(page, 'Cube (its angles are below 90°)');
+    for (const name of ['A', 'B', 'C']) await page.click(...spots[name]);
+    const cube = await built(8, 'the cube');
+    expect(cube.kind.type === 'cube', JSON.stringify(cube));
+    await pick(page, 'Volume');
+    await page.click(...between('A', 'B', .25));
+    const volume = await built(9, 'its volume');
+    expect(volume.kind.data.targets?.[0] === cube.id, JSON.stringify(volume));
+    // A cube of the flat space with the same side, 2.476 long, would have more than twice the room.
+    const says = await page.evaluate(`Object.keys(words).filter((word) => /^\\d+\\.\\d+$/.test(word))`);
+    expect(says.length === 1 && Number(says[0]) > 1 && Number(says[0]) < 2.476 ** 3 / 2, `the cube is said to have ${says}`);
+    // A point put on the line is held by it, and one of the space does not leave the ball.
+    await page.key('Escape');
+    await page.key('p');
+    await page.click(...await onLine(.7));
+    const held = await built(10, 'a point held on the line');
+    expect(held.kind.type === 'point_on' && held.kind.data.object === 7, JSON.stringify(held));
+    await page.key('v');
+    const aside = [spots.F[0] - 60, spots.F[1] - 10], place = () => page.evaluate(`JSON.parse(eng.solids_json())[5].kind.data.position`);
+    await page.drag(spots.F, aside);
+    await page.until(`JSON.parse(eng.solids_json())[5].kind.data.position.x < .5`, 'F to be dragged');
+    await page.drag(aside, [1270, 400]);
+    await page.until(`document.querySelector('.hint3d')?.textContent === 'A point of hyperbolic space stays inside the ball'`, 'the edge of the ball to be told');
+    const { x, y, z } = await place();
+    expect(Math.hypot(x, y, z) < 1, `F was dragged to ${x}, ${y}, ${z}`);
+  })],
+  ['goes between hyperbolic space and the surfaces of its plane, and keeps what is built in both', async (page) => {
+    await start(page);
+    await page.press('.bend-marks button', 'hyperbolic');
+    await page.key('p');
+    await page.click(600, 380);
+    await page.untilDraft((list) => list.length === 1, 'a point of the plane');
+    await page.press('button[aria-label="Switch to 3D"]');
+    const choose = async (from, to) => {
+      await page.until(`document.querySelector('button.view-toggle')?.textContent === '${from}'`, from);
+      await still3d(page);
+      await page.press('button.view-toggle', from);
+      await page.press('[role="menuitemradio"]', to);
+      await page.until(`document.querySelector('.hint3d')?.textContent.includes('drag to orbit')`, `the ${to}`);
+    };
+    const solids = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? '{}').solids ?? [])`;
+    await choose('Hemisphere', '3D space');
+    await still3d(page);
+    await page.key('p');
+    await page.click(700, 420);
+    await page.until(`${solids}.length === 1`, 'a point of the space');
+    // Points are placed on the work plane, whose height the box beside the name sets.
+    await page.evaluate(`(() => { const box = document.querySelector('.zchip input'); box.value = '.5'; box.dispatchEvent(new Event('input', { bubbles: true })); box.blur(); })()`);
+    await page.click(640, 300);
+    await page.until(`${solids}.length === 2 && ${solids}[1].kind.data.position.z === .5`, 'a point above the plane');
+    await choose('3D space', 'Hyperboloid');
+    await page.key('p');
+    await page.click(640, 400);
+    await page.untilDraft((list) => list.length === 2, 'a point on the hyperboloid');
+    await choose('Hyperboloid', '3D space');
+    expect(await page.evaluate(`${solids}.length`) === 2, 'the points of the space are gone');
+    // Where the drawing is opened again, it shows the space.
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas');
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`document.querySelector('button.view-toggle')?.textContent === '3D space'`, 'the space of the draft');
+  }],
+  ['measures the inner angle, which never passes 180°, and the other way round when asked', (page) => inked(page, async () => {
+    await lesson(page, [{ ...spot(1, -2, 1.5), label: 'A' }, { ...spot(2, 2, 1.5), label: 'B' }, { ...spot(3, -1, -1.5), label: 'C' }]);
+    await pick(page, 'Angle (point, vertex, point)');
+    for (const [x, y] of [[2, 1.5], [-2, 1.5], [-1, -1.5]]) await page.click(...await onScreen(page, x, y));
+    const list = await page.untilDraft((of) => kinds(of).endsWith('angle'), 'the angle');
+    expect(list.at(-1).kind.data.inner === true, 'the tool made another kind of angle');
+    await page.until(`!!words['71.6°']`, 'the size of the inner angle');
+    // Once round the vertex, the number goes up to half a turn and down again.
+    await page.key('Escape'); await page.key('v');
+    const sizes = [], from = await onScreen(page, -1, -1.5);
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from[0], y: from[1], button: 'left', clickCount: 1 });
+    for (let step = 0; step <= 36; step++) {
+      const turn = Math.atan2(-3, 1) + step * Math.PI / 18, [x, y] = await onScreen(page, -2 + 1.4 * Math.cos(turn), 1.5 + 1.4 * Math.sin(turn));
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1 });
+      sizes.push(await page.evaluate(`new Promise((done) => requestAnimationFrame(() => done(eng.hyperbolic_angles()[5] * 180 / Math.PI)))`));
+    }
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from[0], y: from[1], button: 'left', clickCount: 1 });
+    expect(sizes.every((size) => size >= 0 && size <= 180) && Math.max(...sizes) > 170 && Math.min(...sizes) < 10, `the sizes were ${sizes.map(Math.round)}`);
+    expect(sizes.every((size, i) => !i || Math.abs(size - sizes[i - 1]) < 10.5), `the size jumped: ${sizes.map(Math.round)}`);
+    await page.key('z', 'ctrl');
+    await page.evaluate(`words = {}`);
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.press('.inspector .object-row', 'Angle');
+    await page.press('button[aria-label="Inner angle"]');
+    await page.until(`!!words['288.4°']`, 'the angle all the way round');
+    await page.key('z', 'ctrl');
+    await page.evaluate(`words = {}`);
+    await page.until(`!!words['71.6°'] && !words['288.4°']`, 'the inner angle after undo');
+  })],
+  ['shows the names of sides outside their triangle, also turned over, and lets them be moved, in the plane and in space', (page) => inked(page, async () => {
+    const side = (id, start, end) => ({ id, kind: { type: 'segment', data: { start, end } } });
+    await lesson(page, [spot(1, -2, -1), spot(2, 2, -1), spot(3, 0, 1), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } }, side(5, 2, 3), side(6, 1, 3)]);
+    const menu = async (at) => { await page.click(...at, 'right'); await page.press('[role="menuitem"]', 'the name'); };
+    // The polygon lies over its sides: its menu names them all.
+    await menu(await onScreen(page, 1.2, -.2));
+    await page.until('!!words.a && !!words.b', 'the names of two sides');
+    // The third in Properties.
+    await pick(page, 'Segment');
+    await page.click(...await onScreen(page, -2, -1));
+    await page.click(...await onScreen(page, 2, -1));
+    await page.untilDraft((list) => list.length === 7, 'the third side');
+    await page.key('Escape');
+    await page.key('v');
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.press('.inspector .object-row', 'Segment 7');
+    await page.until(`(() => { const b = document.querySelector('button[aria-label="Name on canvas"]'); b?.scrollIntoView({ block: 'center' }); return !!b; })()`, 'the switch of the name');
+    await page.press('button[aria-label="Name on canvas"]');
+    await page.until('!!words.c', 'the names of all sides');
+    expect(JSON.stringify((await page.evaluate('eng.snapshot().objects')).slice(4).map((o) => [o.label, o.style])) === '[["a",{"name_shown":true}],["b",{"name_shown":true}],["c",{"name_shown":true}]]', 'the names are kept in another way');
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.key('Escape');
+    // Where the middle of a name is in the plane.
+    const names = (list) => page.evaluate(`(() => {
+      const c = document.querySelector('.geometry-canvas'), k = 52 * parseInt(document.body.innerText.match(/(\\d+)%/)[1]) / 100;
+      return ${JSON.stringify(list)}.map((n) => words[n] && [(words[n].x + words[n].width / 2 - c.clientWidth / 2) / k, (c.clientHeight / 2 - words[n].y + 3.85) / k]);
+    })()`);
+    const cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    const outside = async (where) => {
+      await still(page);
+      const [A, B, C] = await page.evaluate(`[...eng.point_positions()].reduce((all, v, i) => (i % 3 ? all.at(-1).push(v) : all.push([]), all), [])`);
+      const at = await names(['a', 'b', 'c']);
+      for (const [i, [p, q, r]] of [[B, C, A], [A, C, B], [A, B, C]].entries()) {
+        const n = at[i], off = Math.abs(cross(p, q, n)) / Math.hypot(q[0] - p[0], q[1] - p[1]) * 130; // at 250%
+        expect(n && cross(p, q, n) * cross(p, q, r) < 0 && off > 8 && off < 30, `${where}, the name ${'abc'[i]} is at ${n} beside ${p} and ${q}, ${off} px away`);
+      }
+    };
+    await outside('at first');
+    for (const [to, where] of [[[.5, -2.1], 'turned over'], [[-3, 1], 'turned back']]) {
+      await page.drag(await onScreen(page, ...(where === 'turned over' ? [0, 1] : [.5, -2.1])), await onScreen(page, ...to));
+      await outside(where);
+    }
+    // A name is dragged like that of a point; its place turns with the side.
+    const [c] = await names(['c']), from = await onScreen(page, ...c);
+    await page.drag(from, [from[0] + 30, from[1] + 20]);
+    await page.until(`eng.snapshot().objects[6].style.name_offset?.join() === '30,20'`, 'the place of the name');
+    await page.key('z', 'ctrl');
+    await page.until(`!eng.snapshot().objects[6].style.name_offset`, 'the name to go back');
+
+    // In space, with a polygon seen from above.
+    const point = (id, x, y, z, label) => ({ id, label, kind: { type: 'point', data: { position: { x, y, z } } } });
+    const solid = (id, type, data) => ({ id, kind: { type, data } });
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([], { next_solid_id: 9, solids: [point(1, 0, 0, 0, 'A'), point(2, 2, 0, 0, 'B'), point(3, 0, 2, 0, 'C'), solid(4, 'polygon', { vertices: [1, 2, 3] }), solid(5, 'segment', { a: 1, b: 2 }), solid(6, 'vector', { a: 2, b: 3 }), solid(7, 'line', { a: 1, b: 3 })] }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`!!words.A && !!words.B && !!words.C`, 'the points in space');
+    await still3d(page);
+    const places = () => page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(); return Object.fromEntries(Object.entries(words).map(([n, { x, y, width }]) => [n, 'ABC'.includes(n) ? [b.x + x - 9, b.y + y + 9] : [b.x + x + width / 2, b.y + y - 3.85]])); })()`);
+    const { A, B, C } = await places(), mid = (p, q, t = .5) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+    await menu(mid(A, B)); await page.until('!!words.a && !!words.b', 'the names of the segment and the vector, two sides of the polygon');
+    await menu(mid(A, C, 1.4)); await page.until('!!words.c', 'the name of the line');
+    await page.key('Escape');
+    await still3d(page);
+    await page.evaluate('words = {}');
+    await page.drag([200, 640], [260, 650]);
+    await still3d(page);
+    const seen = await places();
+    for (const [n, p, q, r] of [['a', 'A', 'B', 'C'], ['b', 'B', 'C', 'A']]) expect(cross(seen[p], seen[q], seen[n]) * cross(seen[p], seen[q], seen[r]) < 0, `in space the name ${n} is inside: ${JSON.stringify(seen)}`);
+    expect(Math.abs(cross(seen.A, seen.C, seen.c)) / Math.hypot(seen.C[0] - seen.A[0], seen.C[1] - seen.A[1]) < 30, `the name of the line is not beside it: ${JSON.stringify(seen)}`);
+    await page.drag(seen.a, [seen.a[0] + 25, seen.a[1] + 25]);
+    await page.until(`!!JSON.parse(eng.solids_json())[4].name_offset`, 'the moved name in space');
+    await still3d(page);
+    await page.click(...(await places()).a, 'right');
+    await page.press('[role="menuitem"]', 'Rename');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Name in space'`, 'the box for the name');
+    await page.evaluate('document.activeElement.select()');
+    await page.type('side');
+    await page.key('Enter');
+    await page.until(`!!words.side && JSON.parse(eng.solids_json())[4].label === 'side'`, 'the new name');
+  })],
+  ['marks equal and parallel segments and angles, with a square at 90°, in one size at every zoom', (page) => inked(page, async () => {
+    const side = (id, start, end) => ({ id, kind: { type: 'segment', data: { start, end } } });
+    await lesson(page, [spot(1, -1.5, -1), spot(2, 1.5, -1), spot(3, 1.5, 1), spot(4, -1.5, 1), side(5, 1, 2), side(6, 3, 4), { id: 7, kind: { type: 'angle', data: { a: 2, vertex: 1, b: 4, inner: true } } }]);
+    const choose = async (row, button) => {
+      await page.until(`(() => { const b = [...document.querySelectorAll('.inspector .object-row')].find((e) => e.textContent.includes('${row}')); b?.scrollIntoView({ block: 'center' }); return !!b; })()`, `the row “${row}”`);
+      await page.press('.inspector .object-row', row);
+      await page.until(`(() => { const b = document.querySelector('button[aria-label="${button}"]'); b?.scrollIntoView({ block: 'center' }); return !!b; })()`, `the switch “${button}”`);
+      await page.press(`button[aria-label="${button}"]`);
+      await still(page);
+    };
+    const style = (id) => page.evaluate(`JSON.stringify(eng.snapshot().objects.find((o) => o.id === ${id}).style ?? null)`);
+    // Marks are strokes of two or three points; the arcs of the angle have only a radius.
+    const marks = () => page.evaluate(`strokes.filter((s) => s.lines.length && s.lines.every((l) => l.length === 2 || l.length === 3) && s.lines.some((l) => l.length === 3)).map((s) => s.lines)`);
+    const arcs = () => page.evaluate(`strokes.flatMap((s) => (s.lines.length ? [] : s.arcs)).filter((r) => r > 20 && r < 60)`);
+    const square = () => page.evaluate(`strokes.some((s) => s.lines.some((l) => l.length === 49))`);
+    await still(page);
+    expect((await arcs()).join() === '26' && !await square(), 'an angle of an older drawing is not one arc');
+
+    await page.press('button[aria-label="Objects and properties"]');
+    for (const [row, equal] of [['Segment 5', 'Equal: 2'], ['Segment 6', 'Equal: 2']]) { await choose(row, equal); await choose(row, 'Parallel: 1'); }
+    expect(await style(5) === '{"ticks":2,"parallel":1}' && await style(6) === await style(5), `the marks are kept as ${await style(5)}`);
+    const seen = async (where) => {
+      await still(page);
+      const all = await marks();
+      expect(all.length === 2, `${where}, ${all.length} segments have marks`);
+      for (const [one, two, arrow] of all) {
+        expect(Math.abs(Math.abs(one[0][1] - one[1][1]) - 12) < .01 && Math.abs(Math.abs(two[0][0] - one[0][0]) - 6) < .01, `${where}, the ticks are ${JSON.stringify([one, two])}`);
+        // Both arrows point right, though the segments were drawn opposite ways.
+        expect(arrow[1][0] > arrow[0][0] && arrow[0][0] > two[0][0], `${where}, an arrow goes ${JSON.stringify(arrow)}`);
+      }
+    };
+    await seen('at first');
+    await page.press('button[aria-label="Zoom in"]');
+    await seen('larger');
+
+    await choose('Angle 7', 'Square at 90°');
+    expect(await square() && !(await arcs()).length && await style(7) === '{"square":true}', 'a right angle has no square');
+    await choose('Angle 7', 'Size on canvas');
+    await page.evaluate('words = {}');
+    await choose('Angle 7', 'Equal: 3');
+    expect(await page.evaluate(`!words['90.0°']`), 'the size is still written');
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.key('Escape');
+    await still(page);
+    await page.drag(await onScreen(page, -1.5, 1), await onScreen(page, -1, 1.2));
+    await still(page);
+    expect((await arcs()).map(Math.round).join() === '26,31,36' && !await square(), `an angle of another size has the arcs ${await arcs()}`);
+    await page.key('z', 'ctrl');
+    await still(page);
+    expect(await square() && !(await arcs()).length, `after undoing, there is ${await square() ? 'a' : 'no'} square, and the arcs ${await arcs()}`);
+    // The Angle tool makes such angles.
+    await pick(page, 'Angle (point');
+    for (const at of [[-1.5, 1], [1.5, 1], [1.5, -1]]) await page.click(...await onScreen(page, ...at));
+    await page.untilDraft((list) => list.length === 8, 'an angle');
+    expect(await style(8) === '{"square":true}', `a new angle has the style ${await style(8)}`);
+  })],
+  ['gives a slider a step, which it keeps whether dragged, typed or moved by the keys', (page) => watched(page, async () => {
+    await lesson(page, []);
+    const slider = () => page.evaluate(`JSON.parse(eng.parameters_json())[0]`), box = 'input[aria-label="Value of n"]';
+    const shown = () => page.evaluate(`document.querySelector('${box}').value`);
+    const plot = async (text) => {
+      await pick(page, 'Function graph');
+      await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+      await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Function formula"]'); box.focus(); box.select(); })()`);
+      await page.type(text);
+      await page.key('Enter');
+      await page.until(`!!document.querySelector('input[aria-label="Parameter n"]')`, 'the slider');
+      await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the slider to stay where it is');
+    };
+    await plot('n = 3, 1..10');
+    expect((await slider()).step === undefined, 'a slider has a step nobody asked for');
+    await slide(page, 'n', .43);
+    expect(!Number.isInteger((await slider()).value), 'without a step the slider goes to whole numbers only');
+    await plot('n = 3, 1..10, 1');
+    expect((await slider()).step === 1 && (await slider()).value === 3, `the slider is ${JSON.stringify(await slider())}`);
+    expect(await shown() === '3', `the slider says ${await shown()}`);
+    for (const part of [.71, .13, .48, 1, 0]) {
+      await slide(page, 'n', part);
+      const { value } = await slider();
+      expect(value === Math.round(1 + 9 * part) && await shown() === String(value), `at ${part} of its way the slider is at ${value} and says ${await shown()}`);
+    }
+    await page.evaluate(`document.querySelector('input[aria-label="Parameter n"]').focus()`);
+    for (const [key, to] of [['ArrowRight', 2], ['ArrowRight', 3], ['ArrowLeft', 2], ['End', 10], ['ArrowRight', 10]]) {
+      await page.key(key);
+      expect((await slider()).value === to, `${key} takes the slider to ${(await slider()).value}`);
+    }
+    for (const [typed, to] of [['4.4', 4], ['4.2', 4], ['99', 10]]) {
+      await page.evaluate(`document.querySelector('${box}').focus(); document.querySelector('${box}').select()`);
+      await page.type(typed);
+      await page.evaluate('document.activeElement.blur()');
+      await page.until(`document.querySelector('${box}').value === '${to}'`, `${typed} to become ${to}`);
+      const { value, max } = await slider();
+      expect(value === to && max === 10, `typing ${typed} gives ${value} of ${max}`);
+    }
+    // Only the last place is left out where the range is no whole number of steps; and no tails.
+    await plot('n = 0.3, 0..1, 0.1');
+    expect(await shown() === '0.3', `three steps of 0.1 are written ${await shown()}`);
+    await page.evaluate('document.activeElement.blur()');
+    await page.key('z', 'ctrl');
+    expect((await slider()).step === 1 && (await slider()).max === 10, 'the step before does not come back');
+    await page.key('y', 'ctrl');
+    expect((await slider()).step === .1, 'the step does not come again');
+    // Two values typed alone keep the step and the ends.
+    await plot('n = 0.52');
+    expect((await slider()).value === .5 && (await slider()).step === .1, `n = 0.52 makes ${JSON.stringify(await slider())}`);
+  })],
+  ['moves points with the keys alone, one undo step for each time a key is held', (page) => watched(page, async () => {
+    const layered = (object, layer) => ({ ...object, layer });
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([
+      { ...spot(1, -1, 0), label: 'A' }, layered(spot(2, 0, 1.5), 1), { ...spot(3, 0, -1), hidden: true }, { ...spot(4, 1, 0), label: 'D' }, { id: 5, kind: { type: 'segment', data: { start: 1, end: 4 } } },
+      { id: 6, label: 'E', kind: { type: 'point_on', data: { curve: 5, parameter: .5 } } }, { id: 7, kind: { type: 'midpoint', data: { a: 1, b: 4 } } }, spot(8, 1.5, -1),
+    ], { locked_layers: 2, constraints: [{ type: 'fixed', data: { point: 8, x: 1.5, y: -1 } }] }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    await still(page);
+    await page.evaluate(KEYBOARD);
+    const place = async (id) => (await at(page, id)).map((v) => +v.toFixed(6));
+    // In, from point to point of those that can be moved, and out again; and the way back.
+    for (let k = 0; k < 60 && !await page.evaluate('onCanvas()'); k++) await page.key('Tab');
+    const way = [await page.evaluate('chosen()')];
+    for (let k = 0; k < 12 && await page.evaluate('onCanvas()'); k++) { await page.key('Tab'); way.push(await page.evaluate('chosen()')); }
+    expect(way.join() === 'A,D,E,out', `Tab goes through ${way}`);
+    const back = [];
+    for (let k = 0; k < 3; k++) { await page.key('Tab', 'shift'); back.push(await page.evaluate('chosen()')); }
+    expect(back.join() === 'E,D,A', `Shift and Tab go back through ${back}`);
+    expect(await page.evaluate(`document.querySelector('.hint').textContent.startsWith('A · (−1.00, 0.00)') || document.querySelector('.hint').textContent.startsWith('A · (-1.00, 0.00)')`), 'the name and place of a point are not said');
+    // Ten pixels, one with Shift, and what is built on the point follows.
+    const scale = 52 * await page.evaluate(`parseInt(document.body.innerText.match(/(\\d+)%/)[1]) / 100`), near = (a, b) => Math.abs(a - b) < 1e-5;
+    const settled = () => still(page);
+    await page.key('ArrowUp'); await settled();
+    let [x, y] = await place(1);
+    expect(near(x, -1) && near(y, 10 / scale), `an arrow moves the point to ${x}, ${y}`);
+    await page.key('ArrowLeft', 'shift'); await settled();
+    [x, y] = await place(1);
+    expect(near(x, -1 - 1 / scale) && near(y, 10 / scale), `an arrow with Shift moves the point to ${x}, ${y}`);
+    await page.hold('ArrowRight', 12); await settled();
+    [x, y] = await place(1);
+    expect(near(x, -1 + 119 / scale), `twelve steps to the right lead to ${x}`);
+    const said = await page.evaluate(`document.querySelector('.hint').textContent`);
+    expect(said.includes(x.toFixed(2)), `after a move the line of hints says “${said}”`);
+    // Undone one hold at a time.
+    for (const [ax, ay] of [[-1 - 1 / scale, 10 / scale], [-1, 10 / scale], [-1, 0]]) {
+      await page.key('z', 'ctrl'); await settled();
+      [x, y] = await place(1);
+      expect(near(x, ax) && near(y, ay), `undo leads to ${x}, ${y} instead of ${ax}, ${ay}`);
+    }
+    // A point on a segment runs along it, and not off its end.
+    await page.key('Tab'); await page.key('Tab');
+    expect(await page.evaluate('chosen()') === 'E', 'Tab does not go on after a move');
+    await page.key('ArrowRight'); await settled();
+    [x, y] = await place(6);
+    expect(near(x, 10 / scale) && near(y, 0), `the point on the segment is at ${x}, ${y}`);
+    await page.key('ArrowUp'); await settled();
+    expect(near((await place(6))[1], 0), 'the point left its segment');
+    await page.hold('ArrowRight', 40); await settled();
+    expect(near((await place(6))[0], 1), 'the point does not stop at the end of its segment');
+    // From node to node of the grid.
+    await page.key('g');
+    await page.key('Tab', 'shift');
+    await page.key('ArrowRight'); await settled();
+    expect((await place(4)).join() === '1.5,0', `on the grid the point goes to ${await place(4)}`);
+    await page.key('ArrowDown', 'shift'); await settled();
+    expect((await place(4)).join() === '1.5,-0.5', `on the grid the point goes to ${await place(4)}`);
+    await page.key('g');
+    // The selection goes as one; what is locked stays.
+    await page.key('a', 'ctrl');
+    const before = [await place(1), await place(4), await place(2)];
+    await page.key('ArrowUp'); await settled();
+    const after = [await place(1), await place(4), await place(2)];
+    expect([0, 1].every((k) => near(after[k][0], before[k][0]) && near(after[k][1], before[k][1] + 10 / scale)) && after[2].join() === before[2].join(), `the selection went from ${before.join(' ')} to ${after.join(' ')}`);
+    await page.key('z', 'ctrl'); await settled();
+    expect((await place(4)).join() === before[1].join(), 'undo does not bring the selection back');
+    // Keys in a field and on a slider are theirs.
+    await page.key('Escape');
+    await page.key('ArrowUp'); await settled();
+    expect((await place(4)).join() === before[1].join(), 'an arrow moves something though nothing is selected');
+  })],
+  ['moves points of space with the keys, in the plane that faces the eye', (page) => watched(page, async () => {
+    await page.load(link(page, 'space.json', '&embed=1&view=3d'));
+    await opened(page);
+    await page.evaluate(KEYBOARD);
+    const place = (id) => page.evaluate(`[...eng.space_point(${id})]`);
+    const way = [];
+    for (let k = 0; k < 5; k++) { await page.key('Tab'); way.push(await page.evaluate('chosen()')); }
+    expect(way.join() === 'F,P,Q,R,out', `Tab goes through ${way}`);
+    for (let k = 0; k < 3; k++) await page.key('Tab', 'shift');
+    const from = await place(1);
+    await page.key('ArrowRight'); await still3d(page);
+    const right = await place(1);
+    await page.key('ArrowUp'); await still3d(page);
+    const up = await place(1), one = right.map((v, i) => v - from[i]), two = up.map((v, i) => v - right[i]);
+    const size = (v) => Math.hypot(...v), dot = one.reduce((sum, v, i) => sum + v * two[i], 0);
+    expect(size(one) > .01 && Math.abs(size(one) - size(two)) < .02 * size(one) && Math.abs(dot) < .02 * size(one) ** 2, `the arrows move the point by ${one} and ${two}`);
+    // To the right on the screen nothing goes up, and up goes up.
+    expect(Math.abs(one[2]) < 1e-9 && two[2] > 0, `the arrows move the point by ${one} and ${two}`);
+    expect(/^Point P · \(/.test(await page.evaluate('spoken()')), `a reader is told “${await page.evaluate('spoken()')}”`);
+    // A point held on a sphere stays on it.
+    await page.key('Tab'); await page.key('Tab');
+    const [r0] = [await place(5)];
+    await page.hold('ArrowLeft', 3); await still3d(page);
+    const r1 = await place(5), away = (p) => Math.hypot(p[0] - 2, p[1] - 1, p[2] - 1);
+    expect(size(r1.map((v, i) => v - r0[i])) > .01 && Math.abs(away(r1) - away(r0)) < 1e-6, `the point on the sphere went from ${r0} to ${r1}`);
+    // A point of the figure on the floor stays on the floor.
+    for (let k = 0; k < 3; k++) await page.key('Tab', 'shift');
+    await page.key('ArrowUp'); await still3d(page);
+    const f = await at(page, 1);
+    expect(Math.hypot(f[0] + 1, f[1] + 1) > .01, `the point on the floor is at ${f}`);
+  })],
+  ['moves the points of an embedded figure with Tab, the arrows and Escape, and takes no other key', (page) => watched(page, async () => {
+    await page.load(link(page, 'named.json', '&embed=1'));
+    await opened(page);
+    await page.evaluate(KEYBOARD);
+    const before = await page.evaluate('eng.to_json()');
+    const way = [];
+    for (let k = 0; k < 4; k++) { await page.key('Tab'); way.push(await page.evaluate('chosen()')); }
+    expect(way.join() === 'A,B,C,out', `Tab goes through ${way}`);
+    await page.key('Tab', 'shift');
+    expect(await page.evaluate('chosen()') === 'C' && /^C · \(/.test(await page.evaluate('spoken()')), `a reader is told “${await page.evaluate('spoken()')}”`);
+    for (const key of ['Delete', 'g', 'p', 'Backspace']) await page.key(key);
+    await page.key('d', 'ctrl');
+    expect(await page.evaluate('eng.to_json()') === before, 'a shortcut works in the frame');
+    await page.key('ArrowDown'); await still(page);
+    const moved = await page.evaluate('eng.to_json()');
+    expect(moved !== before, 'an arrow does not move the point');
+    await page.key('z', 'ctrl'); await still(page);
+    expect(await page.evaluate('eng.to_json()') === moved, 'undo works in the frame');
+    // In a page that scrolls, the arrows are taken from it only while a point is selected.
+    await page.load(`/around?frame=${encodeURIComponent(link(page, 'named.json', '&embed=1'))}`);
+    await opened(page, 'frames[0]');
+    const top = () => page.evaluate('Math.round(scrollY)'), third = () => page.evaluate('frames[0].eng.snapshot().objects[0].kind.data.position.y');
+    const start = await third();
+    await page.evaluate(`frames[0].focus()`);
+    for (let k = 0; k < 9 && !await page.evaluate(`frames[0].document.activeElement?.classList.contains('geometry-canvas')`); k++) await page.key('Tab');
+    await page.hold('ArrowDown', 4);
+    await page.until(`frames[0].eng.snapshot().objects[0].kind.data.position.y < ${start} - .05`, 'the point to go down');
+    expect(await top() === 0, 'the page scrolled while a point was moved');
+    await page.key('Escape');
+    await page.hold('ArrowDown', 6);
+    await page.until('scrollY > 20', 'the page to scroll once nothing is selected');
+  })],
+  ['typesets the formulas of texts on the figure, and keeps up while a point is dragged', (page) => watched(page, () => inked(page, async () => {
+    const text = (id, content, x, y, more = { live: true, math: true }) => ({ id, kind: { type: 'text', data: { content, position: { x, y }, ...more } } });
+    await lesson(page, [
+      { ...spot(1, -3, 2), label: 'A' }, { ...spot(2, -3, -1), label: 'B' }, { ...spot(3, 1, -1), label: 'C' },
+      text(4, '$a^2 = \\val{BC^2:2}$', 1.5, 1.5), text(5, '$\\frac{BC}{\\sin A} = \\val{BC/sin(∠BAC):2}$', 1.5, 0), text(6, 'Cost: $5 and $7', 1.5, -2, {}),
+    ]);
+    await page.until(`!!words['16.00'] && !!words['5.00'] && !!words['Cost: $5 and $7']`, 'the formulas and the old text');
+    expect(!await page.evaluate(`Object.keys(words).some((w) => /[\\\\]|\\$a/.test(w))`), 'LaTeX is written on the canvas');
+    // Dragged, the numbers are those of the moment in every frame, and the formula is not set again for each of them.
+    await page.evaluate(`(() => {
+      window.wrote = []; window.racks = 0;
+      const { fillText } = CanvasRenderingContext2D.prototype;
+      let now = null;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...more) {
+        if (/^\\d+\\.\\d\\d$/.test(text)) {
+          if (now !== document.timeline.currentTime) { now = document.timeline.currentTime; wrote.push({ said: eng.live_texts().match(/\\d+\\.\\d\\d(?=})/g), wrote: [] }); }
+          wrote.at(-1).wrote.push(text);
+        }
+        return fillText.call(this, text, ...more);
+      };
+      new MutationObserver((list) => { for (const m of list) if ([...m.addedNodes].some((n) => n.classList?.contains('katex'))) racks += 1; }).observe(document.body, { childList: true, subtree: true });
+    })()`);
+    // The old text stands half a unit to the right of the corner C and one below it.
+    const c = await page.evaluate(`(() => { const { x, y } = words['Cost: $5 and $7'], scale = 52 * parseInt(document.body.innerText.match(/(\\d+)%/)[1]) / 100; return [x - 6 - scale / 2, y + 12 - scale]; })()`), to = [c[0] + 90, c[1] + 16];
+    const mouse = (type, k) => page.send('Input.dispatchMouseEvent', { type, x: c[0] + (to[0] - c[0]) * k / 10, y: c[1] + (to[1] - c[1]) * k / 10, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    await mouse('mousePressed', 0);
+    for (let k = 1; k <= 10; k++) {
+      const before = await page.evaluate('wrote.at(-1)?.wrote[0]');
+      await mouse('mouseMoved', k);
+      await page.until(`wrote.length && wrote.at(-1).wrote[0] !== ${JSON.stringify(before)}`, `another number than ${before} at step ${k}`);
+    }
+    await mouse('mouseReleased', 10);
+    await still(page);
+    const seen = await page.evaluate(`({ wrote, racks })`);
+    for (const frame of seen.wrote) expect(frame.wrote.every((w, i) => w === frame.said[i % 2]), `a picture says ${frame.wrote} while it is ${frame.said}`);
+    expect(seen.racks <= 6, `the formulas were set ${seen.racks} times`);
+    // It is taken by its place on the figure, like other texts. A wrong formula shows as typed, and Properties says why.
+    await page.evaluate('words = {}');
+    await page.click(...to);
+    await page.until(`!!words.s && !!words.n`, 'the sine to be drawn again');
+    await page.click(...await page.evaluate(`[words.n.x, words.n.y - 4]`));
+    await page.until(`document.querySelector('textarea[aria-label="Words of the text"]')?.value.startsWith('$\\\\frac')`, 'the formula to be selected');
+    const write = (words) => page.evaluate(`(() => { const box = document.querySelector('textarea[aria-label="Words of the text"]'); box.value = ${JSON.stringify(words)}; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await write('so $\\frac{a$');
+    await page.until(`/A formula cannot be read: ./.test(document.querySelector('.text-note').textContent) && !!words['$\\\\frac{a$']`, 'the reason and the words as typed');
+    await write('$\\frac{1}{\\val{QQ}}$');
+    await page.until(`document.querySelector('.text-note').textContent.includes('there is nothing called QQ') && !!words['?']`, 'the value that is missing');
+    await write('\\$5, $\\sqrt{\\val{BC}}$');
+    await page.until(`!!words['$5, '] && !document.querySelector('.text-problem')`, 'a dollar sign and a root');
+    // Another name goes into the values.
+    await page.evaluate(`eng.set_label(3, 'K')`);
+    expect(await page.evaluate(`eng.snapshot().objects[4].kind.data.content`) === '\\$5, $\\sqrt{\\val{BK}}$', 'the new name is not in the formula');
+  }))],
+  ['saves formulas in every picture, and typesets them in the corner of the 3D view', (page) => watched(page, async () => {
+    const text = (id, content, x, y, more = { live: true, math: true }) => ({ id, kind: { type: 'text', data: { content, position: { x, y }, ...more } } });
+    await lesson(page, [{ ...spot(1, -3, -1), label: 'B' }, { ...spot(2, 2, -1), label: 'C' }, text(3, 'so $a^2 = \\val{BC^2:2}$ and $\\sqrt{\\frac{a}{b}}$', -2, 1)]);
+    await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (!/font|javascript/.test(blob.type)) blob.arrayBuffer().then((bytes) => saved.push({ type: blob.type, text: new TextDecoder('latin1').decode(bytes), utf: new TextDecoder().decode(bytes) })); return make(blob); }; })()`);
+    const save = async (name, type) => {
+      await page.evaluate('saved = []');
+      await pick(page, `Export ${name}`);
+      await page.until(`saved.some((f) => f.type.startsWith('${type}'))`, `the ${name}`);
+      return page.evaluate(`saved.find((f) => f.type.startsWith('${type}'))`);
+    };
+    const svg = (await save('SVG', 'image/svg')).utf;
+    const paths = svg.split('<path d="').length;
+    expect(svg.includes('>so</text>') || svg.includes('>so </text>'), 'the words are not in the SVG');
+    expect(paths === 9 && !svg.includes('$') && !svg.includes('\\'), `the formula is not drawn in the SVG: ${paths} outlines`);
+    const tex = (await save('TikZ', 'text/x-tex')).utf;
+    expect(tex.includes('so $a^2 = {25.00}$ and $\\sqrt{\\frac{a}{b}}$'), 'the formula is not in the TikZ');
+    const pdf = (await save('PDF', 'application/pdf')).text;
+    expect(pdf.split(' c\n').length > 60 && !pdf.includes('sqrt'), 'the formula is not drawn in the PDF');
+    expect((await save('PNG', 'image/png')).text.slice(1, 4) === 'PNG', 'no PNG');
+    // In a frame KaTeX is only fetched for a figure with a formula.
+    const fetched = () => page.evaluate(`performance.getEntriesByType('resource').some((r) => /katex/i.test(r.name))`);
+    for (const [figure, wanted] of [['octant.json', false], ['octant-formula.json', true]]) {
+      await page.load(link(page, figure, '&embed=1&view=3d'));
+      await page.until(`!!window.eng && !!document.querySelector('.globe-words')`, 'the text in the corner');
+      await still3d(page);
+      expect(await fetched() === wanted, `KaTeX was ${wanted ? 'not ' : ''}fetched for ${figure}`);
+    }
+    const drawn = await page.evaluate(`(() => { const c = document.querySelector('.globe-words canvas'), { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height); let n = 0; for (let i = 3; i < data.length; i += 4) if (data[i] > 60) n += 1; return { n, h: c.clientHeight, words: c.textContent }; })()`);
+    expect(drawn.n > 100 && drawn.h > 24 && drawn.words === '(A + B + C)/2 = 135°', `the corner has ${JSON.stringify(drawn)}`);
+  })],
+  ['builds a cylinder, a cone, a frustum and a solid of revolution, measures them and puts a point on one', (page) => inked(page, async () => {
+    // The centres of the bases, and a point that keeps the view as large as it is.
+    const places = [[0, 0, 0, 'O'], [0, 0, 5, 'T'], [5, -5, 0, 'E']];
+    await page.load('/empty');
+    const points = places.map(([x, y, z, label], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([], { solids: points, next_solid_id: 4, parameters: [{ name: 'r', value: 2, min: -1, max: 3 }] }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`!!words.O && !!words.T && !!words.E`, 'the points in space');
+    await still3d(page);
+    const spots = await page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(); return Object.fromEntries(Object.entries(words).map(([name, { x, y }]) => [name, [b.x + x - 9, b.y + y + 9]])); })()`);
+    const last = async (count, what) => { await page.until(`JSON.parse(eng.solids_json()).length === ${count}`, what); await still3d(page); return page.evaluate('JSON.parse(eng.solids_json()).at(-1)'); };
+    const write = (label, text) => page.evaluate(`(() => { const input = document.querySelector('input[aria-label^="${label}"]'); input.value = '${text}'; input.dispatchEvent(new Event('input', { bubbles: true })); input.blur(); })()`);
+    const side = [(spots.O[0] + spots.T[0]) / 2 + 12, (spots.O[1] + spots.T[1]) / 2];
+    const measured = async (quantity, count, value) => {
+      await page.evaluate('words = {}');
+      await pick(page, `Measure ${quantity}`);
+      await page.click(...side);
+      await last(count, `the ${quantity}`);
+      await page.until(`!!words['${value}']`, `the ${quantity} ${value}`);
+      await page.key('z', 'ctrl');
+      await last(count - 1, `the ${quantity} to be undone`);
+    };
+    // V = πr²h and S = 2πr² + 2πrh for r = 2 and h = 5, then the cone and the frustum on the same axis.
+    for (const [tool, boxes, volume, area, radii] of [
+      ['Cylinder', [['Radius of the base', 'r']], '62.832', '87.965', ['r', 'r']],
+      ['Cone with a base', [['Radius of the base', 'r']], '20.944', '46.402', ['r', undefined]],
+      ['Frustum of a cone', [['Radius of the base', 'r'], ['Radius of the other base', '1']], '36.652', '63.765', ['r', undefined]],
+    ]) {
+      await pick(page, tool);
+      for (const [label, text] of boxes) { await page.until(`!!document.querySelector('input[aria-label^="${label}"]')`, label); await write(label, text); }
+      await page.click(...spots.O);
+      await page.click(...spots.T);
+      const { kind } = await last(4, tool);
+      expect(kind.type === 'frustum' && kind.data.by === radii[0] && kind.data.top_by === radii[1] && kind.data.radius === 2, JSON.stringify(kind));
+      await measured('volume', 5, volume);
+      await measured('area', 5, area);
+      if (tool !== 'Frustum of a cone') { await page.key('z', 'ctrl'); await last(3, 'the solid to be undone'); }
+    }
+    // A point is put on it where the pointer is, and stays on it when the slider makes it thinner.
+    await page.key('Escape');
+    await page.key('p');
+    await page.click(...side);
+    const on = await last(5, 'the point on the frustum');
+    expect(on.kind.type === 'point_on' && on.kind.data.object === 4, JSON.stringify(on));
+    const off = `(() => { const [x, y, z] = eng.space_point(5), r = eng.snapshot().parameters[0].value; return Math.abs(Math.hypot(x, y) - (r + (1 - r) * z / 5)); })()`;
+    expect(await page.evaluate(off) < 1e-6, 'the point is not on the frustum');
+    await slide(page, 'r', .5);
+    await page.until(`eng.snapshot().parameters[0].value === 1`, 'the slider at 1');
+    expect(await page.evaluate(off) < 1e-6, 'the point left the frustum');
+    // A negative radius makes no solid: it goes, and the view says why.
+    await slide(page, 'r', 0);
+    await page.until(`document.querySelector('.hint3d')?.textContent.includes('Frustum #4 is not drawn: a radius has to be')`, 'the reason');
+    await slide(page, 'r', 1);
+    await page.until(`!document.querySelector('.hint3d')?.textContent.includes('not drawn')`, 'the frustum to be back');
+    // A graph is turned from its boxes. One that has no value on the way is refused.
+    await pick(page, 'Solid of revolution about Ox');
+    await page.until(`!!document.querySelector('input[aria-label^="Function whose graph"]')`, 'the boxes of the graph');
+    await write('Function whose graph', 'ln(x)');
+    await page.press('.turning button');
+    await page.until(`document.querySelector('.hint3d')?.textContent.includes('no value at x = 0')`, 'the refusal');
+    await write('Function whose graph', 'sqrt(x)');
+    await write('By how many degrees', '90 r');
+    await page.press('.turning button');
+    const { id, kind } = await last(6, 'the solid of revolution');
+    expect(kind.type === 'revolution' && kind.data.by === '90 r' && kind.data.degrees === 270 && !kind.data.to_by && kind.data.to === 4, JSON.stringify(kind));
+    const V = await page.evaluate(`eng.add_solid(JSON.stringify({ type: 'measure', data: { quantity: 'volume', targets: [${id}] } })), JSON.parse(eng.space_json()).items.at(-1).label`);
+    expect(Math.abs(V - 6 * Math.PI) < 1e-3, `its volume is ${V}`);
+  })],
+  ['shows round solids with their hidden lines from every side, and saves them in every format', (page) => watched(page, async () => {
+    await page.load(link(page, 'round.json', '&embed=1&view=3d'));
+    await page.until(`!!window.eng && !!document.querySelector('canvas.space3d.visible')`, 'the figure');
+    await still3d(page);
+    // Seen from any place, each line that is drawn begins and ends on the solid, and some are hidden.
+    const seen = await page.evaluate(`[[30, 5, 12], [-20, 25, 9], [4, -30, -14], [0.1, 0.1, 60]].map(([x, y, z]) => { const n = eng.space_edges(x, y, z); const kinds = new Map(); for (let i = 0; i < n.length; i += 3 + 3 * n[i + 2]) { const k = kinds.get(n[i]) ?? [0, 0]; k[n[i + 1]]++; kinds.set(n[i], k); } return [...kinds.values()]; })`);
+    for (const solids of seen) expect(solids.length === 2 && solids.every(([shown]) => shown > 0), JSON.stringify(seen));
+    expect(seen.slice(0, 2).every((solids) => solids.every(([, hidden]) => hidden > 0)), `nothing is hidden: ${JSON.stringify(seen)}`);
+    // The slider that turns the graph reshapes the solid without a refit of the view.
+    const faces = `JSON.parse(eng.space_json()).items.length && eng.space_lines().length`;
+    const whole = await page.evaluate(faces);
+    await slide(page, 't', .25);
+    await page.until(`${faces} < ${whole}`, 'a quarter of the turn');
+    // In the app the view is saved, its hidden lines dashed.
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(FIGURES['round.json']())})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+    await still3d(page);
+    await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (!/font|javascript/.test(blob.type)) blob.arrayBuffer().then((bytes) => saved.push({ type: blob.type, text: new TextDecoder('latin1').decode(bytes) })); return make(blob); }; })()`);
+    for (const [name, type, parts] of [['SVG', 'image/svg', ['stroke-dasharray', '<path d="M', '>S</text>']], ['PDF', 'application/pdf', ['%PDF', ' 0 d\n', '(S) Tj', '\nf\nQ']], ['TikZ', 'text/x-tex', ['dash pattern', 'nonzero rule', '{S}']], ['PNG', 'image/png', ['PNG']]]) {
+      await page.evaluate('saved = []');
+      await pick(page, `Export ${name}`);
+      await page.until(`saved.some((f) => f.type.startsWith('${type}'))`, `the ${name}`);
+      const { text } = await page.evaluate(`saved.find((f) => f.type.startsWith('${type}'))`);
+      for (const part of parts) expect(text.includes(part), `${JSON.stringify(part)} is not in the ${name}: ${text.slice(0, 300)}`);
+    }
+  })],
+  ['writes what is measured in space into a text, as it is dragged and renamed', (page) => inked(page, async () => {
+    const corner = (path) => `document.querySelector('.globe-words')?.textContent${path}`;
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(FIGURES['cube.json']())})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(corner(`.includes("AC' = 3.464, ∠(d, P) = 35.264°") && ${corner(".includes(\"V = 8, d(C', P) = 2\")")}`), 'the numbers of the cube');
+    await still3d(page);
+    // Dragged, the corner says in every frame what the figure measures then.
+    const spot = await page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(), { x, y } = words["C'"]; return [b.x + x - 9, b.y + y + 9]; })()`);
+    await page.evaluate(`(() => { window.seen = new Set(); window.wrong = []; const look = () => { const said = ${corner('.match(/= ([\\d.]+), ∠/)?.[1]')}, [x, y, z] = eng.space_point(5); if (said !== undefined) { seen.add(said); if (Math.abs(said - Math.hypot(x, y, z)) > 6e-4) wrong.push([said, Math.hypot(x, y, z)]); } window.looking = requestAnimationFrame(look); }; look(); })()`);
+    await page.drag(spot, [spot[0] + 60, spot[1] + 30]);
+    await page.until(`seen.size > 3`, 'the number to change on the way');
+    await still3d(page);
+    const { wrong, seen } = await page.evaluate(`(cancelAnimationFrame(looking), { wrong, seen: seen.size })`);
+    expect(!wrong.length, `the text says ${JSON.stringify(wrong[0])} in one of ${seen} numbers`);
+    await page.key('z', 'ctrl');
+    await page.until(corner(`.includes("AC' = 3.464")`), 'the drag to be undone');
+    // Another name goes into the text, and back out of it.
+    const written = `eng.snapshot().objects[0].kind.data.content`;
+    await page.evaluate(`words = {}`);
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: spot[0], y: spot[1], button: 'right', buttons: 2, clickCount: 1 });
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: spot[0], y: spot[1], button: 'right', buttons: 0, clickCount: 1 });
+    await page.press('[role="menuitem"]', 'Rename…');
+    await page.until(`document.activeElement?.tagName === 'INPUT'`, 'the box for the name');
+    await page.evaluate(`document.activeElement.select()`);
+    await page.type('S');
+    await page.key('Enter');
+    await page.until(`${written}.startsWith("AC' = {AS:3}, ∠(d, P) = {angle(d, P):3}") && ${written}.includes('{distance(S, P)}')`, 'the new name in the text');
+    await page.until(corner(`.includes("AC' = 3.464")`), 'the same numbers');
+    await page.key('z', 'ctrl');
+    await page.until(`${written}.includes("{AC':3}")`, 'the old name back in the text');
+    // The picture that is saved has the numbers.
+    await page.evaluate(`window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { blob.text().then((text) => window.saved.push(text)); return make(blob); }`);
+    await pick(page, 'Export SVG');
+    await page.until(`saved.some((text) => text.includes('35.264°'))`, 'the SVG with the angle');
+    await pick(page, 'Export TikZ');
+    await page.until(`saved.some((text) => text.includes('tikzpicture') && text.includes('35.264'))`, 'the TikZ with the angle');
+    // On the plane the same words are in the figure, and Properties says why there is a question mark.
+    await page.press('button[aria-label="Switch to 2D"]');
+    await still(page);
+    await page.until(`Object.keys(words).some((w) => w.includes('35.264°'))`, 'the text on the plane');
+    // It is where it was drawn: the plane is as large as before, not the size it had on its way back from the 3D view.
+    await page.click(...await page.evaluate(`(() => { const [, { x, y }] = Object.entries(words).find(([w]) => w.includes('35.264°')); return [x + 6, y - 4]; })()`));
+    await page.until(`!!document.querySelector('textarea[aria-label="Words of the text"]')`, 'the text to be selected');
+    await page.evaluate(`(() => { const box = document.querySelector('textarea[aria-label="Words of the text"]'); box.value = '{area(d)}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await page.until(`document.querySelector('.text-note').textContent.includes('d has no area')`, 'the reason');
+  })],
+  ['shows the measures of space in an embedded figure', (page) => watched(page, async () => {
+    for (const bg of ['191919', 'fcfdff']) {
+      await page.load(link(page, 'cube.json', `&embed=1&view=3d&bg=${bg}`));
+      await page.until(`document.querySelector('.globe-words')?.textContent.includes('∠(d, P) = 35.264°')`, `the numbers on ${bg}`);
+    }
+  })],
+  ['goes by the name a function is written with, and plots its derivatives and its integral', (page) => watched(page, async () => {
+    await lesson(page, [spot(1, -3, 1)]);
+    await pick(page, 'Function graph');
+    await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+    const write = async (text) => {
+      await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Function formula"]'); box.focus(); box.select(); })()`);
+      await page.type(text);
+    };
+    const plot = async (text, count) => {
+      await write(text);
+      await page.key('Enter');
+      await page.until(`eng.snapshot().objects.length === ${count}`, text);
+    };
+    await write("f'(x)");
+    await page.until(`document.querySelector('.formula-error')?.textContent.includes("unknown name 'f'")`, 'f to be missed');
+    await plot('f(x) = x^2', 2);
+    await plot("f'(x)", 3);
+    await plot('integral(f, 0, x)', 4);
+    await plot("g(x) = |x|", 5);
+    await plot("g'(x)", 6);
+    const values = (id, x) => page.evaluate(`eng.function_samples(${id}, ${x}, ${x} + 1, 2)[1]`);
+    expect(await page.evaluate(`eng.snapshot().objects[1].label`) === 'f', 'the graph has no name');
+    expect(await values(3, 3) === 6 && Math.abs(await values(4, 3) - 9) < 1e-9, `f'(3) is ${await values(3, 3)} and the integral ${await values(4, 3)}`);
+    expect(await values(6, -2) === -1 && await values(6, 2) === 1 && await page.evaluate(`Number.isNaN(eng.function_samples(6, 0, 1, 2)[1])`), 'the derivative of |x| has no break at 0');
+    await write('h(x) = h\'(x) + 1');
+    await page.until(`document.querySelector('.formula-error')?.textContent.includes('cannot be made from itself')`, 'the circle to be refused');
+    // Another name of f is taken over by what calls it.
+    await page.key('Escape');
+    await page.evaluate(`eng.set_label(2, 'q')`);
+    expect(await page.evaluate(`eng.snapshot().objects[3].kind.data.expression`) === 'integral(q, 0, x)', 'the integral still calls f');
+  })],
+  ['makes the region under a graph, and counts it as an integral, an area and a sum', (page) => inked(page, async () => {
+    await lesson(page, [{ id: 1, label: 'f', kind: { type: 'function', data: { expression: 'f(x) = x^2' } } }, { ...spot(2, 3, -3), label: 'B' }, { id: 3, label: 'g', kind: { type: 'function', data: { expression: 'x + 1' } } }, { ...spot(4, -3, 3), label: 'C' }], [{ name: 'n', value: 6, min: 1, max: 12, step: 1 }]);
+    const says = (text, what = text) => page.until(`Object.keys(words).includes(${JSON.stringify(text)})`, what);
+    const choose = (label, value) => page.evaluate(`(() => { const box = document.querySelector('[aria-label="${label}"]'); box.value = ${JSON.stringify(value)}; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const press = (label) => page.evaluate(`document.querySelector('button[aria-label="${label}"]').click()`);
+    const tool = 'Region under a graph';
+    // From a number to a point: the region follows the point.
+    await pick(page, tool);
+    await page.click(...await onScreen(page, 1, -2.5));
+    expect(await page.evaluate(`document.body.innerText.includes('Click a graph where the region begins')`), 'an empty place began a region');
+    await page.click(...await onScreen(page, 0, 0));
+    await page.click(...await onScreen(page, 3, -3));
+    await says('integral = 9');
+    expect(await page.evaluate(`JSON.stringify(eng.snapshot().objects.at(-1).kind.data)`) === JSON.stringify({ function: 1, from: '0', to: 'x(B)', refs: [['B', 2]] }), 'the ends are not 0 and x(B)');
+    await page.key('v');
+    // Its strips, as many as the slider says.
+    await page.click(...await onScreen(page, 2.5, 1.5));
+    await page.until(`!!document.querySelector('select[aria-label="Sum of strips"]')`, 'the properties of the region');
+    await choose('Sum of strips', 'lower');
+    await says('lower sum (n = 6) = 6.875');
+    await choose('Sum of strips', 'upper');
+    await says('upper sum (n = 6) = 11.38');
+    await choose('Number of strips: a number or a slider', 'n');
+    await slide(page, 'n', 0);
+    await says('upper sum (n = 1) = 27');
+    // The old strips cross over into the new ones.
+    await page.evaluate(`(() => { window.shades = new Set(); const seen = () => { shades.add(document.querySelector('canvas[aria-label="Geometry construction canvas"]').toDataURL()); if (shades.size < 5) requestAnimationFrame(seen); }; seen(); })()`);
+    await slide(page, 'n', 1);
+    await says('upper sum (n = 12) = 10.16');
+    await page.until('shades.size === 5', 'the strips to turn into others');
+    // The heights are taken where one says: at one place of every strip, at another on each, or anywhere.
+    await choose('Number of strips: a number or a slider', '3');
+    await choose('Sum of strips', 'point');
+    const XI = 'Where ξ is in its strip, from 0 to 1';
+    await page.until(`!!document.querySelector('[aria-label="${XI}"]')`, 'the place of ξ');
+    await choose(XI, '1');
+    await says('sum at chosen points (n = 3) = 14');
+    await choose(XI, 'if(i == 1, 1, 0)');
+    await says('sum at chosen points (n = 3) = 6');
+    const chosen = await page.evaluate(`(() => { const f = eng.graph_area(5, -5, -5, 5, 10, 400), end = f.length - 2; let i = end; while (i > 1 && !Number.isNaN(f[i - 2])) i -= 2; return [...f.slice(i, end)].join(); })()`);
+    expect(chosen === '1,1,1,1,2,4', `the places are ${chosen}`);
+    await page.evaluate('words = {}');
+    await press('Choose every ξ at random');
+    await page.until(`Object.keys(words).some((w) => /n = 3\\) = (?!14$|6$)/.test(w))`, 'other places');
+    await choose(XI, '2');
+    await page.until(`document.querySelector('.text-problem')?.textContent.includes('from 0, its left end, to 1')`, 'the reason why there is no sum');
+    await choose('Sum of strips', 'upper');
+    await choose('Number of strips: a number or a slider', 'n');
+    await says('upper sum (n = 12) = 10.16');
+    // A number that cannot be read is put back, and one that is no number says why.
+    await choose('Number of strips: a number or a slider', 'x + 1');
+    await page.until(`document.querySelector('[aria-label="Number of strips: a number or a slider"]').value === 'n'`, 'the slider to be put back');
+    await choose('Sum of strips', '');
+    await choose('From: a number, a slider or x(A)', '-3');
+    await says('integral = 18');
+    await page.evaluate('words = {}');
+    await page.drag(await onScreen(page, 3, -3), await onScreen(page, 0, -3));
+    await says('integral = 9', 'the region to follow B');
+    // The second click on another graph makes it the region between the two.
+    await pick(page, tool);
+    await page.click(...await onScreen(page, -1, 1));
+    await page.click(...await onScreen(page, 2, 3));
+    await page.until(`eng.snapshot().objects.length === 6 && eng.snapshot().objects[5].kind.data.other === 3`, 'the region between the graphs');
+    await page.until(`!!document.querySelector('[aria-label="Number of the region"]')`, 'its properties');
+    await says('integral = −1.5');
+    await press('Number of the region');
+    await says('area = 2.227');
+    await press('Number on canvas');
+    await still(page);
+    await page.evaluate('words = {}');
+    await page.key('v');
+    await page.drag(await onScreen(page, 0, -3), await onScreen(page, 1, -3));
+    await page.until(`Object.keys(words).some((w) => w.startsWith('integral = 9.33'))`, 'the region to grow');
+    expect(!await page.evaluate(`Object.keys(words).some((w) => w.startsWith('area'))`), 'the number is still on the canvas');
+    // Without f there is nothing under it.
+    await page.click(...await onScreen(page, -1.5, 2.25));
+    await page.key('Delete');
+    await page.until(`eng.snapshot().objects.length === 3`, 'the regions to go with their graph');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.snapshot().objects.length === 6`, 'the figure to come back');
+  })],
+  ['shows a region with its sum on every ground, and saves it in every picture', (page) => inked(page, async () => {
+    for (const theme of ['space', 'manim']) for (const bg of ['191919', 'fcfdff']) {
+      await page.load(link(page, 'area.json', `&embed=1&theme=${theme}&bg=${bg}`));
+      await page.until(`['S: upper sum (n = 6) = 11.38', 'T: area = 2.5', 'S is 11.375'].every((w) => w in words)`, `the numbers in ${theme} on ${bg}`);
+      await opened(page);
+      // Above the axis and below it there are two colours, and neither is the ground.
+      const inks = await page.evaluate(`(() => {
+        const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), box = c.getBoundingClientRect(), part = c.width / box.width, { x, y } = words['T: area = 2.5'];
+        const image = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, seen = {};
+        for (let i = 0; i < image.length; i += 4) if (image[i + 3]) { const key = [image[i], image[i + 1], image[i + 2]].map((v) => v >> 3).join(); seen[key] = (seen[key] ?? 0) + 1; }
+        return Object.values(seen).filter((n) => n > 1500 * part * part).length;
+      })()`);
+      expect(inks >= 2, `${inks} fills in ${theme} on ${bg}`);
+    }
+    await page.load(link(page, 'area.json'));
+    await opened(page);
+    await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (/svg|tex|pdf|json/.test(blob.type)) void blob.text().then((text) => saved.push(text)); return make(blob); }; })()`);
+    for (const [name, sign] of [['SVG', '</svg>'], ['TikZ', 'tikzpicture'], ['PDF', '%PDF']]) {
+      await page.evaluate('saved.length = 0');
+      await pick(page, `Export ${name}`);
+      await page.until(`saved.some((text) => text.includes('${sign}'))`, name);
+      const text = await page.evaluate(`saved.find((text) => text.includes('${sign}'))`);
+      if (name !== 'PDF') for (const part of ['upper sum (n = 6) = 11.38', 'area = 2.5', '11.375', name === 'SVG' ? 'fill="#fc6255"' : 'fill opacity=0.22']) expect(text.includes(part), `the ${name} has no ${part}`);
+    }
   })],
 ];
 

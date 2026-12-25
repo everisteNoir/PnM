@@ -17,6 +17,7 @@
 
 use crate::euclid::CentreKind;
 use crate::geometry::GeometryFamily;
+use crate::marks::angle_mark;
 use crate::scone::{meet_conics, meet_path, sconic};
 use crate::space::Vec3;
 use crate::spherical::SpherePoint;
@@ -897,7 +898,7 @@ fn sector_outline(arc: &SArc, ppu: f64, tol: f64) -> Option<Vec<f64>> {
 /// Vertex of an angle object and the directions (in the plane) of its two arms there.
 fn angle_at(index: &Index, positions: &Positions, kind: &ObjectKind) -> Option<(Vec2, f64, f64)> {
     let (v, ta, tb) = match kind {
-        ObjectKind::Angle { a, vertex, b } => {
+        ObjectKind::Angle { a, vertex, b, .. } => {
             let v = vec(positions, vertex)?;
             (
                 v,
@@ -1220,7 +1221,8 @@ impl Construction {
             .iter()
             .filter_map(|o| {
                 let (vertex, first, second) = angle_at(&index, &positions, &o.kind)?;
-                Some((o.id, vertex, first, (second - first).rem_euclid(TAU)))
+                let (first, sweep) = o.kind.arc(first, second);
+                Some((o.id, vertex, first, sweep))
             })
             .collect()
     }
@@ -1767,16 +1769,21 @@ impl Construction {
                 let toward = plane_tangent(vertex, first + sweep * part)?;
                 Some(vertex.scale(radius.cos()).add(toward.scale(radius.sin())))
             };
-            let arc: Vec<Vec3> = (0..=24)
-                .filter_map(|i| at(f64::from(i) / 24.0, ANGLE_ARC))
-                .collect();
+            let mark = angle_mark(object.style.as_ref(), sweep, self.is_right_angle(sweep));
+            let run = |run: &Vec<(f64, f64)>| {
+                run.iter()
+                    .filter_map(|(part, distance)| at(*part, ANGLE_ARC * distance))
+                    .collect()
+            };
             let color = object.style.as_ref().and_then(|s| s.color.clone());
-            let mut line = Item::polyline(None, vec![arc]);
+            let mut line = Item::polyline(None, mark.runs.iter().map(run).collect());
             line.id = Some(id.0);
             line.color = color.clone();
             line.opacity = 0.85;
             out.push(line);
-            let Some(position) = at(0.5, ANGLE_ARC * ANGLE_WORDS) else {
+            let words = at(0.5, ANGLE_ARC * (ANGLE_WORDS + mark.outward))
+                .filter(|_| object.style.as_ref().is_none_or(|s| !s.size_hidden));
+            let Some(position) = words else {
                 continue;
             };
             out.push(Item {

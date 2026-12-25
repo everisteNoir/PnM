@@ -23,7 +23,8 @@ Before saving:
 - Leave out what the reader does not need. The view fits itself to the figure when it opens.
 - **Points that must stay:** right click on them, choose **Bring forward** to put them on another layer, then **Lock layer**. Points of 3D
   space have no layers and can always be dragged.
-- **Sliders** come along with their ends and values. Type `k = 2` or `k = 2, 0..3` in the bar of the **Function graph** tool to make one.
+- **Sliders** come along with their ends and values. Type `k = 2` or `k = 2, 0..3` in the bar of the **Function graph** tool to
+  make one, and `n = 3, 1..10, 1` for one that takes only whole numbers.
 
 ### 2. Put the file on a server
 
@@ -160,6 +161,10 @@ Function graph tool, puts a point on each corner of a polygon, which a text can 
 curve** gives the tangent there, which is gone where there is none, as at the corner of `abs(x)`. For a secant, draw a **Line** through two
 points of the graph; as one is dragged to the other, it turns into the tangent.
 
+**Integrals and sums.** Take **Region under a graph** in the group of the **Function graph** tool, click the graph where the region begins and
+where it ends, and choose a sum in Properties. With a slider made by `n = 6, 1..100, 1` as its number of strips, readers watch the
+sum come close to the integral. A text such as `{S:3}` or `{integral(f, 0, 3):3}` puts both numbers beside it.
+
 **Vectors.** The **Vectors** group has the sum of two vectors as a parallelogram or tip to tail, a vector times a number, the
 projection of one onto another, and the dot product. The number may be a formula of sliders, such as `k` or `2k`. The results hang on the
 vectors they were made from.
@@ -179,7 +184,16 @@ cone that touch the plane at the foci. The section is a circle at θ = 0°, a pa
 beyond. Texts can say what follows from the sliders, such as the eccentricity `{sind(θ)/cosd(α):2}`; lengths in space are written by the
 tool **Distance**.
 
+## Formulas in texts
+
+A text can hold formulas between dollar signs, `$a^2 = \val{BC^2:2}$`, whose numbers follow the figure (see [LIVE_TEXT.md](LIVE_TEXT.md)). KaTeX is
+fetched only for a figure that has one.
+
 ## In a frame
+
+With the keyboard, Tab goes through the points that can be dragged and the arrow keys move the one with the ring, by 10 pixels or with
+Shift by 1; Escape lets go of it. A screen reader is told its name and place. No other key does anything in the frame, and while no point
+is selected the arrows scroll your page.
 
 Besides dragging points and moving sliders, the reader can zoom, and press **Reset** to go back to the figure as it was opened. The
 toolbar, the menus, the panels, the keyboard shortcuts and dropping files are off, and so are the stars behind the figure.
@@ -188,7 +202,7 @@ toolbar, the menus, the panels, the keyboard shortcuts and dropping files are of
   On a touch screen a finger moved up or down scrolls the page, unless it started on a point; two fingers zoom and move
   the figure.
 - **The sphere.** Seen flat, it is as large as the frame allows with all points and texts in view. In the 3D view the texts of the figure
-  stand still in the top left corner, and so do those of a figure with a cone.
+  stand still in the top left corner, and so do those of a figure with a cone or with a text about space.
 - **Nothing is kept.** An embedded figure reads and writes no draft and no settings on the device.
 - **Not shown.** What a `.ggb` file has that could not be imported is listed only in the whole app, and a presentation
   timeline is not played.

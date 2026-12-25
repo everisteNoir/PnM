@@ -754,7 +754,7 @@ impl Construction {
     }
 
     /// The equations and inequalities that say nothing now, since something they name is not defined or a value they
-    /// make of it is not finite.
+    /// make of it is not finite, and the regions under graphs whose ends or strips are not defined.
     pub fn undefined_equations(&self) -> Vec<ObjectId> {
         let named: Vec<ObjectId> = self
             .objects
@@ -767,7 +767,9 @@ impl Construction {
             let side = self.side(*id, &positions);
             side.map_or(true, |side| side.says_nothing())
         };
-        named.into_iter().filter(silent).collect()
+        let mut silent: Vec<ObjectId> = named.into_iter().filter(silent).collect();
+        silent.extend(self.undefined_graph_areas());
+        silent
     }
 
     /// The inequalities that are shown: together they are one system.
@@ -896,6 +898,7 @@ mod tests {
             value,
             min: -5.0,
             max: 5.0,
+            step: None,
         })
         .unwrap();
     }

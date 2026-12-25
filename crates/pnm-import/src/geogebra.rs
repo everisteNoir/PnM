@@ -13,7 +13,7 @@ use pnm_core::measure::Quantity;
 use pnm_core::metadata::{MAX_SKIPPED_ITEMS, MAX_SKIPPED_XML_BYTES};
 use pnm_core::{
     Construction, Dash, GeometryError, ImportSource, ObjectId, ObjectKind, SkippedItem, Style,
-    Vec2, MAX_ABS_COORDINATE, MAX_NAME_OFFSET, MAX_OBJECTS, MAX_PROJECT_BYTES,
+    Vec2, MAX_ABS_COORDINATE, MAX_NAME_OFFSET, MAX_OBJECTS, MAX_PARALLEL, MAX_PROJECT_BYTES,
 };
 mod space3d;
 
@@ -252,6 +252,44 @@ impl<'x> Run<'x> {
                 Some([read("x")?, read("y")?])
             });
         }
+        // The name itself, and not a caption or a value in its place.
+        let mode = tag("labelMode").and_then(|n| n.attribute("val"));
+        style.name_shown = tag("show").and_then(|show| show.attribute("label")) == Some("true")
+            && matches!(mode, None | Some("0"))
+            && self
+                .construction
+                .get(id)
+                .is_some_and(|o| o.kind.is_named_curve());
+        let kind = self.construction.get(id).map(|o| &o.kind);
+        let angle = matches!(
+            kind,
+            Some(ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. })
+        );
+        if angle {
+            style.square =
+                tag("emphasizeRightAngle").and_then(|n| n.attribute("val")) != Some("false");
+            style.size_hidden =
+                tag("show").is_some_and(|show| show.attribute("label") == Some("false"));
+        }
+        let decoration = tag("decoration")
+            .and_then(|n| n.attribute("type"))
+            .and_then(|v| v.parse::<u8>().ok())
+            .unwrap_or(0);
+        let straight = kind.is_some_and(ObjectKind::is_straight);
+        match decoration {
+            0 => {}
+            1 | 2 if angle => style.arcs = decoration + 1,
+            1..=3 if straight => style.ticks = decoration,
+            4..=6 if straight => style.parallel = (decoration - 3).min(MAX_PARALLEL),
+            _ => {}
+        }
+        if decoration > 2 && angle || decoration > 5 && straight {
+            self.note(
+                Severity::Info,
+                Some(label),
+                "its marks are ones PnM does not have; it has the nearest it does have",
+            );
+        }
         if let Some(color) = tag("objColor") {
             let channel = |name: &str| color.attribute(name).and_then(|v| v.parse::<u8>().ok());
             if let (Some(r), Some(g), Some(b)) = (channel("r"), channel("g"), channel("b")) {
@@ -488,6 +526,16 @@ impl<'x> Run<'x> {
         else {
             return false;
         };
+        let latex = node
+            .children()
+            .any(|n| n.tag_name().name() == "isLaTeX" && n.attribute("val") == Some("true"));
+        let words = if latex {
+            // A formula stands on one line, and its own dollar signs are none of ours.
+            let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("${}$", line.replace("\\$", "$").replace('$', "\\$"))
+        } else {
+            pnm_core::tex::literal(&words)
+        };
         let start = node
             .children()
             .find(|n| n.is_element() && n.tag_name().name() == "startPoint");
@@ -597,12 +645,36 @@ impl<'x> Run<'x> {
             read("min").unwrap_or(-10.0).min(value),
             read("max").unwrap_or(10.0).max(value),
         );
-        let parameter = pnm_core::Parameter {
+        let mut parameter = pnm_core::Parameter {
             name: label.to_string(),
             value,
             min,
             max,
+            step: None,
         };
+        // Every number has a step in the file, but only a slider moves by it.
+        let given = (node.children())
+            .find(|n| n.is_element() && n.tag_name().name() == "animation")
+            .and_then(|n| n.attribute("step"));
+        if let (Some(_), Some(given)) = (slider, given) {
+            let mut stepped = parameter.clone();
+            stepped.step = given.parse().ok();
+            if stepped.step.is_some() && stepped.validate().is_ok() {
+                stepped.settle();
+            }
+            let kept = (stepped.step).is_some_and(|step| {
+                (stepped.value - value).abs() <= pnm_core::PARAMETER_TOLERANCE * step
+            });
+            if kept && stepped.validate().is_ok() {
+                parameter = stepped;
+            } else {
+                self.note(
+                    Severity::Warning,
+                    Some(label),
+                    format!("its step {given} was left out: the slider does not stand on one of its steps"),
+                );
+            }
+        }
         if self.construction.set_parameter(parameter).is_err() {
             return false;
         }
@@ -1775,6 +1847,83 @@ mod live_space_tests {
 </construction></geogebra>"#;
 
     #[test]
+    fn a_slider_keeps_its_step() {
+        let slider = |value: &str, step: &str| {
+            let xml = format!(
+                r#"<geogebra format="5.0"><construction>
+<element type="numeric" label="n"><value val="{value}"/><slider min="1" max="10"/>{step}</element>
+</construction></geogebra>"#
+            );
+            let read = import(&xml, None).unwrap();
+            let notes = read.report.diagnostics.len();
+            (read.construction.parameters[0].clone(), notes)
+        };
+        let (n, notes) = slider("3", r#"<animation step="1" type="0" playing="false"/>"#);
+        assert_eq!((n.value, n.step, notes), (3.0, Some(1.0), 1));
+        // Without a step GeoGebra chooses one by the zoom, as PnM does by the range.
+        let (n, notes) = slider("3", r#"<animation type="0" playing="false"/>"#);
+        assert_eq!((n.value, n.step, notes), (3.0, None, 1));
+        // The figure stays as it was where the slider had been set between two steps, or has no such step here.
+        for step in ["1", "0", "2k", "NaN"] {
+            let (n, notes) = slider("3.5", &format!(r#"<animation step="{step}"/>"#));
+            assert_eq!((n.value, n.step, notes), (3.5, None, 2), "{step}");
+        }
+    }
+
+    #[test]
+    fn cylinders_and_cones_import_as_solids() {
+        let round = |command: &str, inputs: &str| {
+            let xml = format!(
+                r#"<geogebra format="5.0"><construction>
+<element type="numeric" label="r"><value val="2"/><slider min="1" max="4"/></element>
+<element type="point3d" label="A"><show object="true" label="true"/><coords x="0" y="0" z="0" w="1"/></element>
+<element type="point3d" label="B"><show object="true" label="true"/><coords x="0" y="0" z="5" w="1"/></element>
+<element type="conic" label="k"><matrix A0="1" A1="1" A2="-1" A3="0" A4="0" A5="0"/></element>
+<command name="{command}"><input {inputs}/><output a0="a" a1="b" a2="c" a3="d"/></command>
+<element type="quadriclimited" label="a"><show object="true" label="false"/></element>
+<element type="conic3d" label="b"/><element type="conic3d" label="c"/><element type="quadricpart" label="d"/>
+</construction></geogebra>"#
+            );
+            import(&xml, None).unwrap()
+        };
+        let volume = |c: &Construction| {
+            let mut c = c.clone();
+            let targets = vec![c.solids[2].id];
+            c.add_solid(pnm_core::solid::SolidKind::Measure {
+                quantity: pnm_core::solid::SolidQuantity::Volume,
+                targets,
+            })
+            .unwrap();
+            let items = c.solid_items(1.0);
+            let label = items.last().unwrap().label.clone().unwrap();
+            label.parse::<f64>().unwrap()
+        };
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-3, "{a} is not {b}");
+        let pi = std::f64::consts::PI;
+        let cylinder = round("Cylinder", r#"a0="A" a1="B" a2="r""#);
+        assert_eq!(cylinder.construction.solids[2].label.as_deref(), Some("a"));
+        close(volume(&cylinder.construction), 20.0 * pi);
+        let mut wider = cylinder.construction.clone();
+        let mut r = wider.parameters[0].clone();
+        r.value = 3.0;
+        wider.set_parameter(r).unwrap();
+        close(volume(&wider), 45.0 * pi);
+        close(
+            volume(&round("Cone", r#"a0="A" a1="B" a2="3""#).construction),
+            15.0 * pi,
+        );
+        // What cannot be told by two centres and a radius is reported, with its circles and its side.
+        let on_a_circle = round("Cylinder", r#"a0="k" a1="4""#);
+        assert_eq!(on_a_circle.construction.solids.len(), 2);
+        assert_eq!(on_a_circle.report.skipped, 4);
+        let skipped = format!("{:?}", on_a_circle.report.diagnostics);
+        assert!(
+            skipped.contains("Cylinder on a circle is not supported"),
+            "{skipped}"
+        );
+    }
+
+    #[test]
     fn formula_points_import_live_and_follow_sliders() {
         let report = import(XML, Some("live.ggb")).expect("imports");
         let c = &report.construction;
@@ -1788,6 +1937,7 @@ mod live_space_tests {
             value: 1.0,
             min: 0.0,
             max: 1.0,
+            step: None,
         })
         .unwrap();
         assert_eq!(c.solid_point(d), Some(Vec3::new(4.0, 0.0, 1.0)));

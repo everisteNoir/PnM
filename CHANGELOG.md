@@ -6,6 +6,52 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Inner angles.** The Angle tool gives the angle between two rays, from 0° to 180°, whichever ray is clicked first; Properties
+  turns it into the angle that opens anticlockwise, up to 360°, as all were before. The arc, the number beside it and `{α}` in a text
+  say the same in every geometry and on the sphere in 3D. Angles of older drawings and of `.ggb` files stay as they are, and an
+  inner angle goes into a `.ggb` file with its own size.
+- **Names of segments, lines, vectors, circles and graphs on the figure**, turned on in Properties or by a right click; one without
+  a name gets the next free letter. The name of a segment stands beside its middle, outside the polygon it is a side of, also when the
+  polygon is turned over; that of a line, a ray or a graph stands where it leaves the picture. A name keeps clear of its line, can
+  be dragged, and turns with a segment. It is in SVG, PDF, TikZ, PNG and embedded figures, and goes into and out of `.ggb` files.
+  In 3D the lines and vectors of space have names too, and **Rename…** in the menu names any object there.
+- **Formulas in texts on the figure.** What stands between `$…$` in a text is set as LaTeX, among other words and over several lines, with
+  values that follow the figure as `\val{BC^2:2}`. It is drawn on the canvas like the rest: in its place among the objects, in Manim's
+  Write, in videos, in embedded figures and in the corner of the 3D view. SVG, PDF and PNG have it as on the screen, TikZ in LaTeX. A formula
+  that cannot be read shows as typed, with the reason in Properties. `\$` is a dollar sign, and texts of older drawings keep theirs. LaTeX
+  texts go into and out of `.ggb` files.
+- **Points moved with the keys.** Tab goes to the canvas and through the points that can be dragged, with a ring round the one it is at, and
+  on to what comes next. The arrows move that point, or the selection, by 10 pixels, with Shift by 1, or to the next node of the grid
+  while points snap to it; a point on a curve runs along it, and in 3D a point moves in the plane that faces the eye. Holding a key is one
+  undo step. A screen reader is told the point's name and place. Embedded figures have Tab, the arrows and Escape too, and nothing else.
+- **Sliders with a step.** `n = 3, 1..10, 1` in the formula bar makes a slider of whole numbers, and any step will do. Dragged, typed, moved
+  by the keys or driven by a presentation, it stays on its steps and between its ends. Another step can be undone, and `.ggb` files now
+  carry sliders both ways.
+- **Cylinders, cones, frustums and solids of revolution.** Three tools of space take the centres of the two bases and a radius each, a
+  number or a formula of sliders; the fourth turns the graph of a function about Ox, from one `x` to another, by up to 360°, so a slider can
+  sweep it out. They are drawn as solids: the outline follows the eye, and what is behind is dashed. Volume and total area are measured, and a point can be
+  put on the surface. A graph with a gap or a pole on the way is refused, with the place where it breaks; when a slider leads there the solid goes
+  and the view says why. GeoGebra's `Cylinder` and `Cone` of two points and a radius come in from `.ggb` files. Euclidean space only.
+- **Derivatives and integrals.** `f(x) = x^2` is called f from then on, and `f'(x)`, `f''(x)` and `integral(f, a, b)` can be used wherever a formula
+  is read: in graphs, equations, texts, curves, sliders' formulas and solids. Derivatives follow the rules, not small differences, so the
+  second is as exact as the first, and the graph of the derivative of `|x|` breaks at 0. The ends of an integral are any
+  formulas, `x(A)` included; one that does not converge is undefined; and `integral(f, 0, x)` is a graph that keeps up with a drag. A function cannot
+  be made from itself. Formulas take over the new name of a function they call.
+- **The region under a graph,** or between two: click where it begins on a graph, a number or a point, and where it ends. What lies
+  below the axis has another colour. Its number is the integral or, with every part counted as positive, the area, and says which; Properties
+  also makes it a left, right, middle, lower, upper or trapezoid sum of up to 1000 strips, whose number may be a slider. Lower and upper sums
+  take the least and the greatest value on each strip, wherever it is, and **any point ξ** lets you choose the place: one for all strips, which a
+  slider can move, another on every strip, or places at random. Dots on the graph show where the heights are taken. A region called S is `{S:3}` in a text. SVG, PDF,
+  TikZ, PNG and embedded figures have it. Euclidean plane only. See `docs/LIVE_TEXT.md`.
+- **Measures of space in texts.** `{AB}`, `{∠BAC}`, `{z(A)}`, `{area(T)}`, `{volume(T)}` and `{radius(S)}` work for the objects of the 3D view, and
+  `{distance(A, P)}`, `{distance(d, e)}`, `{angle(d, P)}` and `{angle(P, Q)}` give what lies between points, lines and planes, skew lines included. The text
+  stands in the corner of the 3D view, follows every drag and takes over new names. A name that means something on the plane and in space
+  shows `?`, and Properties says why. See `docs/LIVE_TEXT.md`.
+- **PDF and TikZ of the 3D view,** and dashed hidden lines in its SVG and PNG as well, as on the screen.
+- **Marks for equal, parallel and right.** Properties gives a segment one to three ticks, a line one or two arrows in its middle, and an
+  angle one to three arcs; the size of an angle can be hidden while its mark stays. An angle of exactly 90° has a square, which
+  angles of older drawings get when asked. Arrows of parallel lines point the same way however the lines were drawn. The marks are only to
+  look at, keep their size at every zoom, are in SVG, PDF, TikZ, PNG and embedded figures, and go into and out of `.ggb` files.
 - **Figures from a web address, and figures inside other pages.** `?src=` opens a `.pnm.json` or `.ggb` file from the web in
   the app; with `embed=1` as well, only the figure is shown, with its sliders, zoom and a **Reset** button, for an
   `<iframe>`. `view`, `grid`, `axes` and `theme` choose how it is first shown. A figure that is only looked at leaves the
@@ -96,6 +142,11 @@ All notable changes to PnM are documented here.
 - **Points at infinity in the Cayley–Klein planes.** Lines that are parallel in the chart meet there, and lines, circles and
   measures use the point like any other.
 - **Points on arcs and sectors of the Cayley–Klein planes, and on Galilean circles**, and intersections with those arcs.
+- **Hyperbolic space in 3D.** The list of 3D models of a hyperbolic document has **3D space**, the whole of hyperbolic space in the
+  Poincaré ball, which had been taken out of the app. It has nearly all tools of flat space now: new are pyramids and cubes, circles, arcs
+  and sectors, lines and planes perpendicular to one another, bisectors, tangents to a sphere, and the areas, perimeters and volumes of
+  what is built. In place of one parallel through a point there are the two **limiting parallels**, which meet the line at infinity; the
+  angles of a cube are below 90° and get smaller as it grows. Drawings that have objects in space open in it.
 
 ### Changed
 
@@ -118,6 +169,12 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- **Hyperbolic space is quick to drag in:** the many small faces of its bent planes and solids reach the page as numbers instead of text, and
+  the ball itself is worked out once instead of in every frame.
+- Moving K or Time over a figure takes the solver about half the time it took: how a length changes with its ends is a formula now,
+  where it was measured eight times.
+- **The first visit to the web app downloads less:** the engine is 14% smaller (7% compressed), since it had several copies of the code that
+  reads 3D objects.
 - **The solver behind constraints and bending works with the size of a figure instead of its cube.** It takes a figure apart into
   the pieces that hang together, and leaves out of its equations what they do not name. Moving K or Time
   over 200 objects takes about 8 ms of work a frame and over 400 about 13 ms, with all lengths kept, so it stays within a
@@ -130,6 +187,10 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Coming back from the 3D view, the plane was blurred and a little off its place until the pointer moved.
+- TikZ files with a point in the colour of the theme can be compiled: they named a colour that LaTeX does not know.
+- A saved SVG, PDF, TikZ or PNG of a flat figure has room for its texts, which were cut off when they stood outside its points.
+- A short presentation recorded as a video came out empty while the browser was still starting its encoder.
 - **A project in which two points stand on one spot opens again** when a line, a segment or a vector runs between them. It was
   saved, but refused when it was opened.
 - A point on a line, a circle or another curve can be dragged along it.

@@ -1,6 +1,14 @@
 export type DashKind = 'solid' | 'dashed' | 'dotted' | 'dash_dot';
 /** Appearance overrides for one object; absent fields use the theme. */
-export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; text_size?: number; name_hidden?: boolean; name_offset?: [number, number]; }
+export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; text_size?: number; name_hidden?: boolean; name_offset?: [number, number]; name_shown?: boolean;
+  /** Ticks across the middle of a segment (equal ones), and arrows there on a line (parallel ones). */
+  ticks?: number;
+  parallel?: number;
+  /** The arcs of an angle, whether one of 90° has a square, and whether its size is not written. */
+  arcs?: number;
+  square?: boolean;
+  size_hidden?: boolean;
+}
 
 export interface Vec2 {
   x: number;
@@ -111,19 +119,23 @@ export interface ArcObject { id: number; label?: string; hidden?: boolean; style
 export interface SectorObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'sector'; data: { center: number; start: number; end: number } }; }
 export interface SemicircleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'semicircle'; data: { a: number; b: number } }; }
 export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_tangents'; data: { lines: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
-export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number } }; }
+export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number; inner?: boolean } }; }
 export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
 export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string; /** The objects its names mean. */ refs?: [string, number][] } }; }
-export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; position: Vec2; anchor?: number } }; }
+export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; /** What stands between two `$` is a formula. */ math?: boolean; /** It was written when there was something in space. */ space?: boolean; position: Vec2; anchor?: number } }; }
 export interface ParametricObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'parametric'; data: { x: string; y: string; parameter: string; from: number; to: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
+/** Where on its strip a sum of Riemann takes the height. */
+export type SumRule = 'left' | 'right' | 'middle' | 'lower' | 'upper' | 'trapezoid' | 'point';
+/** The region between a graph and the axis Ox, or the graph of `other`, with its integral, its area or a sum. */
+export interface GraphAreaObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'graph_area'; data: { function: number; other?: number; from: string; to: string; area?: boolean; sum?: { rule: SumRule; parts: string; at?: string }; refs?: [string, number][] } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
 export type GeometryObject = { layer?: number } & (
-  | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | CircleCompassObject
+  | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | GraphAreaObject | CircleCompassObject
   | CircleRadiusObject
   | TangentObject
   | PerpendicularBisectorObject
@@ -165,6 +177,19 @@ export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
 }
 
+/** How far, in pixels each way, a name may be put from its usual place (`MAX_NAME_OFFSET` in the engine). */
+export const NAME_REACH = 120;
+
+const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket', 'graph_area']);
+
+/** A curve whose name can stand beside it on the figure (`is_named_curve` in the engine). */
+export const isNamedCurve = (object: GeometryObject): boolean => !isPointObject(object) && !UNNAMED_KINDS.has(object.kind.type);
+
+const STRAIGHT_KINDS = new Set(['line', 'segment', 'ray', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'null_line']);
+/** A line, a segment or a ray, on whose middle marks can stand (`is_straight` in the engine), and an angle, which has marks of its own. */
+export const isStraight = (object: GeometryObject): boolean => STRAIGHT_KINDS.has(object.kind.type);
+export const isAngle = (object: GeometryObject): boolean => object.kind.type === 'angle' || object.kind.type === 'line_angle';
+
 /** An inequality is kept as an equation is, only without the `=` that makes one. */
 export const isInequality = (object: GeometryObject): boolean => object.kind.type === 'implicit' && !/(^|[^<>=!])=(?!=)/.test(object.kind.data.expression);
 
@@ -205,9 +230,9 @@ export type Tool =
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
   | 'boost' | 'light_cone' | 'hole' | 'beam'
-  | 'region_corners' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
+  | 'region_corners' | 'graph_area' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
-  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin';
+  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';
 
 /** What an import produced and what it could not represent. */
 export interface ImportReport {
@@ -237,7 +262,7 @@ export interface ExportOptions { theme: 'print' | 'universe'; grid: boolean; axe
 export interface BendReport { curvature: number; blockers: { objects: number[]; constraints: number[]; solids: number[]; scene: boolean }; /** Drawn lengths that could not be kept as they measured. */ loosened: number }
 
 /** A slider: a named number that formulas read. */
-export interface ParameterInfo { name: string; value: number; min: number; max: number; }
+export interface ParameterInfo { name: string; value: number; min: number; max: number; step?: number; }
 
 export interface PnmEngine {
   snapshot(): Construction;
@@ -245,6 +270,7 @@ export interface PnmEngine {
   load_json(source: string): void;
   reset(): void;
   snap_to_grid(x: number, y: number, step: number): number[];
+  next_on_grid(x: number, y: number, dx: number, dy: number, step: number): Float64Array | number[];
   snap_to_object(x: number, y: number, tolerance: number, exclude?: number): number[];
   add_point(x: number, y: number): number;
   add_line(start: number, end: number): number;
@@ -290,7 +316,19 @@ export interface PnmEngine {
   measurements(pixelsPerUnit: number): Float64Array;
   /** What is written before the number of a measurement. */
   measure_name(id: number): string;
-  add_angle(a: number, vertex: number, b: number): number;
+  /** A region under a graph or between two; `kind` is the JSON of its `kind`. */
+  add_graph_area(kind: string): number;
+  set_graph_area(id: number, kind: string): void;
+  /** Runs of points, each followed by a NaN and what it is: 0 above, 1 below, 2 and 3 the same for strips, 4 a line at an end. */
+  graph_area(id: number, x_min: number, y_min: number, x_max: number, y_max: number, cols: number): Float64Array | undefined;
+  graph_area_frame(id: number): Float64Array | undefined;
+  graph_area_problem(id: number): string | undefined;
+  /** The inner angle between the rays, or the one that opens anticlockwise from the first to the second. */
+  add_angle(a: number, vertex: number, b: number, inner: boolean): number;
+  set_angle_inner(id: number, inner: boolean): void;
+  show_names(ids: Uint32Array, shown: boolean): void;
+  curve_places(frame: Float64Array, pixels_per_unit: number, wanted: Float64Array): Float64Array;
+  curve_marks(frame: Float64Array, pixelsPerUnit: number, wanted: Float64Array): Float64Array;
   add_locus(tracer: number, mover: number): number;
   add_envelope(path: number, mover: number): number;
   conic_geometries(): Float64Array;
@@ -306,6 +344,11 @@ export interface PnmEngine {
   duplicate_solids(ids: Uint32Array, dx: number, dy: number, dz: number): Uint32Array;
   delete_solid(id: number): Uint32Array;
   set_solid_hidden(id: number, hidden: boolean): void;
+  set_solid_label(id: number, label: string): void;
+  show_solid_names(ids: Uint32Array, shown: boolean): void;
+  move_solid_name(id: number, offset: Float64Array): void;
+  space_names(): string;
+  names_beside(frame: Float64Array, lines: Float64Array): Float64Array;
   history_depths(): Uint32Array;
   can_undo_solid(): boolean;
   can_redo_solid(): boolean;
@@ -393,8 +436,12 @@ export interface PnmEngine {
   add_text(content: string, x: number, y: number): number;
   set_text(id: number, content: string): void;
   text_positions(): Float64Array;
-  /** What each text with values in it says now: JSON `[[id, shown, problem | null], ...]`. */
+  /** What each text with values in it says now: JSON `[[id, shown, problem | null, whether of something in space], ...]`. */
   live_texts(): string;
+  /** A text with formulas as plain words. */
+  plain_text(text: string): string;
+  /** The texts in the letters of a TrueType font, as path data in sizes of the letters; `?` for one it cannot write. */
+  letter_outlines(font: Uint8Array, texts: string[]): string[];
   set_layer_state(layer: number, hidden: boolean, locked: boolean): void;
   duplicate(ids: Uint32Array, dx: number, dy: number): Uint32Array;
   export_geogebra(): string;
@@ -405,15 +452,25 @@ export interface PnmEngine {
   suggest(prefix: string, limit: number): string;
   check_expression(source: string): string;
   parameters_json(): string;
-  set_parameter(name: string, value: number, min: number, max: number): void;
+  set_parameter(name: string, value: number, min: number, max: number, step?: number): void;
+  /** Moves a slider: one with a step to the nearest of its places, while the ends of another give way. */
+  slide(name: string, value: number): void;
   /** Makes a slider, or sets the one with this name; making one can be undone. */
-  add_slider(name: string, value: number, min: number, max: number): void;
+  add_slider(name: string, value: number, min: number, max: number, step?: number): void;
   /** Removes a slider, which can be undone. One that a formula needs is refused. */
   remove_parameter(name: string): void;
   space_json(): string;
-  /** The points of the polylines that the last `space_json` left empty (on the quadric of a Cayley–Klein plane), one polyline
-   *  after another: for each run the number of its points and their x, y, z, and a 0 after its last run. */
+  /** The points of the polylines and polygons, which `space_json` leaves empty, one after another: for each run or face the
+   *  number of its points and their x, y, z, and a 0 after its last. */
   space_lines(): Float64Array;
+  /** The lines of the round solids seen from a place: for each piece the number of its solid, whether that hides it (1 or 0),
+   *  how many points it has, and their `x, y, z`. */
+  space_edges(x: number, y: number, z: number): Float64Array;
+  /** Why round solids are not there now: JSON of pairs of the number of one and the reason. */
+  missing_round_solids(): string;
+  /** The 3D view as TikZ or PDF, from what was drawn of it (JSON of `Flat`). */
+  picture_tikz(picture: string): string;
+  picture_pdf(picture: string, face: string, font?: Uint8Array, typeset?: string): Uint8Array;
   /** Whether `space_json` also gives the skin of the surface shown, to shade it (the Manim stage). */
   set_skin(on: boolean): void;
   space_item_count(): number;
@@ -579,9 +636,10 @@ export interface PnmEngine {
   can_undo(): boolean;
   can_redo(): boolean;
   export_svg(): string;
-  export_text(format: 'svg' | 'tikz', theme: string, grid: boolean, axes: boolean, labels: boolean): string;
-  export_pdf(theme: string, grid: boolean, axes: boolean, labels: boolean, face: string): Uint8Array;
-  export_pdf_with_font(theme: string, grid: boolean, axes: boolean, labels: boolean, font: Uint8Array): Uint8Array;
+  /** `typeset`: the texts with formulas as the page lays them out (`lib/outlines.ts`). */
+  export_text(format: 'svg' | 'tikz', theme: string, grid: boolean, axes: boolean, labels: boolean, typeset?: string): string;
+  export_pdf(theme: string, grid: boolean, axes: boolean, labels: boolean, face: string, typeset?: string): Uint8Array;
+  export_pdf_with_font(theme: string, grid: boolean, axes: boolean, labels: boolean, font: Uint8Array, typeset?: string): Uint8Array;
 }
 
 export interface PnmWasmModule {

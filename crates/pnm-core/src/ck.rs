@@ -325,6 +325,36 @@ impl Signature {
         }
     }
 
+    /// How [`Signature::interval`] changes as `a` moves, and as `b` does. `None` where it has no slope, on the light cone
+    /// and between equal points, and at infinity.
+    pub(crate) fn slopes(self, a: Vec2, b: Vec2) -> Option<[Vec2; 2]> {
+        let (p, q) = (Place::from(a), Place::from(b));
+        if p.is_infinite() || q.is_infinite() || !(self.inside(p) && self.inside(q)) {
+            return None;
+        }
+        let (w, size) = self.w(p, q);
+        if w.abs() <= LIGHT * size || (self.k2 > 0.0 && w < 0.0) {
+            return None;
+        }
+        let norm = self.q(p) * self.q(q);
+        let sine = (w.abs() / norm).sqrt();
+        // The interval d has sine² = |W| / N and cosine = B / √N, and moves by cosine · d(sine) − sine · d(cosine):
+        // what comes from N cancels.
+        let (dw, db) = (
+            self.cosine(p, q) / (2.0 * sine * norm),
+            -w.signum() * sine / norm.sqrt(),
+        );
+        let ([area, dx, dy], k) = (line(p, q), self.k1 * self.k2);
+        let slope = |turn: f64, other: Vec2| {
+            Vec2::new(
+                dw * 2.0 * turn * (k * area * other.y - self.k2 * dx) + db * k * other.x,
+                dw * 2.0 * turn * (-k * area * other.x - dy) + db * self.k1 * other.y,
+            )
+        };
+        let out = [slope(1.0, b), slope(-1.0, a)];
+        out.iter().all(|d| d.is_finite()).then_some(out)
+    }
+
     /// The kind of the line from `v` towards `a`: `Plain`, `Space`, `Time`, or `Light` for an isotropic one (a
     /// light line, or at `k2 = 0` a line of simultaneous events).
     pub fn heading(self, v: impl Into<Place>, a: impl Into<Place>) -> Kind {
@@ -1017,6 +1047,42 @@ mod tests {
                             (s.value - t.value).abs() < 1e-2 * (1.0 + s.value),
                             "{k2} {e}"
                         );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_slopes_of_an_interval_are_what_it_changes_by() {
+        const H: f64 = 1e-6;
+        for k1 in [-1.0, -0.3, 0.0, 0.3, 1.0] {
+            for k2 in [-1.0, -0.4, 0.0, 0.6, 1.0] {
+                let plane = sig(k1, k2);
+                for a in POINTS {
+                    for b in POINTS {
+                        let Some(slopes) = plane.slopes(a, b) else {
+                            let kind = plane.separation(a, b).map(|s| s.kind);
+                            assert!(a == b || kind != Some(Kind::Plain), "{k1} {k2} {a:?} {b:?}");
+                            continue;
+                        };
+                        // Near the light cone the slope itself changes too fast for a difference to find it.
+                        if plane.interval(a, b).unwrap().abs() < 0.1 {
+                            continue;
+                        }
+                        let along = |d: Vec2| {
+                            let to = |h: f64| plane.interval(a + d * h, b).unwrap();
+                            let from = |h: f64| plane.interval(a, b + d * h).unwrap();
+                            [to(H) - to(-H), from(H) - from(-H)].map(|v| v / (2.0 * H))
+                        };
+                        let (x, y) = (along(Vec2::new(1.0, 0.0)), along(Vec2::new(0.0, 1.0)));
+                        for i in 0..2 {
+                            let gap = slopes[i] - Vec2::new(x[i], y[i]);
+                            assert!(
+                                gap.length() < 1e-6 * (1.0 + slopes[i].length()),
+                                "{k1} {k2} {a:?} {b:?}"
+                            );
+                        }
                     }
                 }
             }

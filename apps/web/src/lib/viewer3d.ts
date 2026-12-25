@@ -1,6 +1,10 @@
+import { BESIDE_SANS, formulaSource, laidText, paint } from './formula';
+import type { FormulaText } from './outlines';
 import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
 import { legible, legibleHex, onLight } from './ground';
-import { drawTexName } from './renderer';
+import { NAME_MS, nameGlides, nameSpotNow, nextNames, type CurveName, type SpaceName } from './curveNames';
+import { accent, drawTexName, nameWidth } from './renderer';
+import { KeyRing } from './keyMoves';
 import { fadeEdgesWithMask } from './edgeFade';
 import { CurveLayer } from './glLayer';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
@@ -20,8 +24,10 @@ export type SpaceItem = {
   color?: string;
   /** What body this piece belongs to, for the Manim stage's plain grey solids: a ball, a solid with flat faces, an
    *  image of a solid (a ball if it has many facets), or nothing (a figure, or anything on the globe). A cone is
-   *  seen through on both stages, with what is inside it. */
-  body?: 'round' | 'flat' | 'image' | 'cone';
+   *  seen through on both stages, with what is inside it. A `hull` is a solid of hyperbolic space, its bent faces in
+   *  many pieces that go the same way round seen from outside, and `turned` a cylinder, cone, frustum or solid of
+   *  revolution, whose faces go round like that too and whose lines depend on where it is seen from (`roundEdges`). */
+  body?: 'round' | 'flat' | 'image' | 'cone' | 'hull' | 'turned';
   opacity: number;
   /** 0 is always drawn; a finer layer (1, 2) only when the object is large on screen. */
   detail?: number;
@@ -42,7 +48,7 @@ export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
 
 /** A skin less solid than this is glass: seen through, it hides only its own grid, and it is lit like glass. */
 const GLASS = 0.7;
@@ -194,6 +200,19 @@ class SkinLayer {
   }
 }
 
+/** What was drawn of the view, for a picture on paper; places are in pixels from its upper left corner (`Picture` of the engine). */
+type Place = [number, number];
+export interface Flat {
+  width: number; height: number;
+  faces: { rings: Place[][]; color: string; strength: number }[];
+  lines: { points: Place[]; color: string; strength: number; dashed: boolean }[];
+  dots: { at: Place; color: string; label: string }[];
+  /** Lines of words, centred on their place or beginning there; `of` is the text with formulas one belongs to, and its corner. */
+  words: { of: [number, Place] | null; text: string; at: Place; from_left: boolean; size: number; color: string; strength: number }[];
+}
+type CornerWords = { id?: number; text: string; color?: string }[];
+export type Laid = Map<number, { w: number; h: number; svg: (x: number, y: number, px: number, ink: string) => string }>;
+
 /** Lets a tool take over pointer input; return true from `down` to keep the viewer from orbiting. */
 export interface PointerHandler {
   down?(event: PointerEvent, x: number, y: number): boolean;
@@ -336,6 +355,30 @@ export class Viewer3D {
 
   /** Whether a cone is shown: a large thing that is looked into. */
   private cone = false;
+  /** Whether a round solid is shown. */
+  private turned = false;
+  /** Asks the engine for the lines of the round solids seen from a place (`space_edges`). */
+  roundEdges: (x: number, y: number, z: number) => ArrayLike<number> = () => [];
+  /** Those lines as they were last asked for, and for which data and eye; the ones of a solid that goes are kept. */
+  private edges: { of: string; lines: Map<number, { hidden: boolean; points: Vec3[] }[]> } = { of: '', lines: new Map() };
+  private version = 0;
+  private roundLines(): Map<number, { hidden: boolean; points: Vec3[] }[]> {
+    const c = this.pc, of = `${this.version},${c.cy},${c.sy},${c.cp},${c.sp},${c.perspective ? c.distance : 0}`;
+    if (!this.turned || of === this.edges.of) return this.edges.lines;
+    // In an orthographic view the eye is as good as infinitely far.
+    const far = c.perspective ? c.distance : 1e6 * this.extent;
+    const numbers = this.roundEdges(far * c.cp * c.sy, -far * c.cp * c.cy, far * c.sp);
+    const lines: typeof this.edges.lines = new Map();
+    for (let i = 0; i < numbers.length;) {
+      const id = numbers[i], hidden = numbers[i + 1] === 1, points: Vec3[] = [], end = i + 3 + 3 * numbers[i + 2];
+      for (i += 3; i < end; i += 3) points.push({ x: numbers[i], y: numbers[i + 1], z: numbers[i + 2] });
+      const of = lines.get(id);
+      if (of) of.push({ hidden, points }); else lines.set(id, [{ hidden, points }]);
+    }
+    for (const [id, old] of this.edges.lines) if (!lines.has(id) && this.dying.has(id)) lines.set(id, old);
+    this.edges = { of, lines };
+    return lines;
+  }
 
   /** `animate` false (a freshly opened document) shows everything at once; otherwise new objects draw themselves in.
    *  `still` keeps the size of the scene, whatever is shown now. */
@@ -343,6 +386,8 @@ export class Viewer3D {
     const before = this.data;
     this.data = data;
     this.cone = data.items.some((item) => item.body === 'cone');
+    this.turned = data.items.some((item) => item.body === 'turned');
+    this.version++;
     const now = performance.now();
     this.takeCopies(data, now);
     const live = new Set<number>();
@@ -379,6 +424,95 @@ export class Viewer3D {
     else if (this.sheet && veil) this.extent = Math.max(far, this.minExtent);
     else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     this.kick();
+  }
+
+  /** The names beside lines: when each came or, if it is `gone`, began to go; and where they stand, y up. */
+  private names = new Map<number, SpaceName & { t0: number; gone: boolean }>();
+  private nameSpots = new Map<number, CurveName>();
+  /** Asks the engine for the places of names beside lines seen on a screen of that size (`names_beside`). */
+  placeNames: (width: number, height: number, lines: Float64Array) => ArrayLike<number> = () => [];
+
+  setNames(names: SpaceName[]): void {
+    const now = performance.now(), next: typeof this.names = new Map();
+    for (const name of names) {
+      const old = this.names.get(name.id), spot = this.nameSpots.get(name.id);
+      if (old && spot && old.moved.join() !== name.moved.join()) spot.glide = true;
+      next.set(name.id, { ...name, t0: old && !old.gone ? old.t0 : now, gone: false });
+    }
+    for (const [id, old] of this.names) if (!next.has(id) && (!old.gone || now - old.t0 < NAME_MS)) next.set(id, old.gone ? old : { ...old, gone: true, t0: now });
+    this.names = next;
+  }
+
+  private readonly namePx = () => (isManim() ? 17 : 11);
+
+  /** Finds where the names stand in the view as it is now. */
+  private spotNames(): void {
+    if (!this.names.size) { if (this.nameSpots.size) this.nameSpots = new Map(); return; }
+    const { width, height } = this.size(), px = this.namePx(), lines: number[] = [];
+    const shows = (v: Vec3) => { const p = this.project(v); return p && this.seen(v) * this.through(p) > .3 ? p : null; };
+    for (const { id, name, moved, middle, inside } of this.names.values()) {
+      const line = this.data.items.find((item) => item.id === id && item.kind.type === 'polyline' && (!item.hidden || this.showHidden));
+      if (line?.kind.type !== 'polyline') continue;
+      // The longest stretch of it that is seen.
+      let run: Screen[] = [];
+      for (const all of line.kind.data.runs) {
+        const pieces = all.length === 2 ? [this.visibleSegment(all[0], all[1], 0)?.pts ?? []] : all.reduce<Screen[][]>((out, v) => { const p = shows(v); if (p) out[out.length - 1].push(p); else out.push([]); return out; }, [[]]);
+        for (const piece of pieces) if (piece.length > Math.max(1, run.length)) run = piece;
+      }
+      if (!run.length) continue;
+      const corner = inside === null ? undefined : this.data.items.find((item) => item.id === inside && item.kind.type === 'point');
+      const within = corner?.kind.type === 'point' ? this.project(corner.kind.data.position) : null;
+      lines.push(id, nameWidth(name, px) / 2, px / 2, ...moved, middle ? 1 : 0, within ? within.x : NaN, within ? height - within.y : NaN, run.length);
+      for (const p of run) lines.push(p.x, height - p.y);
+    }
+    const spots = nextNames(this.nameSpots, lines.length ? this.placeNames(width, height, Float64Array.from(lines)) : [], 1);
+    // The name of what was deleted goes where it was.
+    for (const [id, name] of this.names) if (name.gone && !spots.has(id) && this.nameSpots.has(id)) spots.set(id, this.nameSpots.get(id)!);
+    this.nameSpots = spots;
+  }
+
+  /** The names as they are seen now: the middle of each, and how strong it is. */
+  private *namesNow(now: number): Generator<{ id: number; text: string; x: number; y: number; strength: number }> {
+    const { height } = this.size();
+    for (const [id, spot] of this.nameSpots) {
+      const name = this.names.get(id);
+      if (!name) continue;
+      const t = smooth(Math.min(1, (now - name.t0) / NAME_MS)), at = nameSpotNow(spot);
+      yield { id, text: name.name, x: at.x, y: height - at.y, strength: name.gone ? 1 - t : t };
+    }
+  }
+
+  private drawNames(ctx: CanvasRenderingContext2D, now: number): boolean {
+    this.spotNames();
+    const manim = isManim(), px = this.namePx();
+    ctx.fillStyle = manim ? `rgba(${MANIM_INK},.95)` : `rgba(${WHITE},.7)`;
+    for (const { text, x, y, strength } of this.namesNow(now)) {
+      ctx.globalAlpha = strength;
+      const left = x - nameWidth(text, px) / 2, base = y + px * .35;
+      if (manim) drawTexName(ctx, text, left, base, px);
+      else ctx.fillText(text, left, base);
+    }
+    ctx.globalAlpha = 1;
+    return [...this.names.values()].some((name) => now - name.t0 < NAME_MS) || [...this.nameSpots.values()].some((spot) => nameGlides(spot, now));
+  }
+
+  /** The line whose name is at a place of the screen. */
+  nameAt(x: number, y: number): number | null {
+    const px = this.namePx();
+    for (const name of this.namesNow(performance.now())) if (Math.abs(x - name.x) <= nameWidth(name.text, px) / 2 + 3 && Math.abs(y - name.y) <= px / 2 + 3 && !this.names.get(name.id)!.gone) return name.id;
+    return null;
+  }
+
+  /** Which way each number of a name's offset moves it, right and down, and that offset. */
+  nameHold(id: number): { moved: [number, number]; along: { x: number; y: number }; away: { x: number; y: number } } | null {
+    const name = this.names.get(id), spot = this.nameSpots.get(id);
+    return name && spot ? { moved: name.moved, along: spot.along, away: spot.away } : null;
+  }
+
+  /** A name follows the pointer that has hold of it. */
+  moveName(id: number, moved: [number, number]): void {
+    const name = this.names.get(id);
+    if (name) { name.moved = moved; this.kick(); }
   }
 
   /** The copies of a kaleidoscope: the groups of `copies` that are there, come (`t0` is when) or go. */
@@ -431,7 +565,7 @@ export class Viewer3D {
   }
 
   /** Tells it several things at once, without assigning to the viewer itself. */
-  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces'>>): void { Object.assign(this, what); }
+  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent'>>): void { Object.assign(this, what); }
 
   /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
   horizon: { from: number; to: number } | null = null;
@@ -715,6 +849,8 @@ export class Viewer3D {
   globe = false;
   /** Whether a hyperbolic plane is shown on a surface (not the globe of a spherical document). */
   surface = false;
+  /** Whether what is shown is hyperbolic space, where planes and faces are bent and come in small flat pieces. */
+  bent = false;
   /** Manim: whether the grid on a model (the globe, a hyperbolic surface) is drawn; the model alone is plain.
    *  Turned on, its lines draw themselves along the surface (Create); turned off, they fade out. */
   get mesh(): boolean { return this.meshOn; }
@@ -792,6 +928,40 @@ export class Viewer3D {
       : { eye: turn(sx, -c.distance, sy), look: turn(0, 1, 0) };
   }
 
+  /** Where a place is on the screen; null behind the eye. */
+  spot(p: Vec3): { x: number; y: number } | null { this.prepare(); return this.project(p); }
+
+  /** The place `dx`, `dy` pixels from `p` on the screen and as far from the eye, in the plane through `p` that faces it. */
+  beside(p: Vec3, dx: number, dy: number): Vec3 | null {
+    this.prepare();
+    const c = this.pc, at = this.project(p);
+    if (!at) return null;
+    const unit = c.perspective ? c.unit * c.distance / (c.distance + at.depth) : c.unit;
+    const across = dx / unit, up = -dy / unit;
+    return { x: p.x + across * c.cy - up * c.sp * c.sy, y: p.y + across * c.sy + up * c.sp * c.cy, z: p.z + up * c.cp };
+  }
+
+  /** The ring round the point the keyboard is at. */
+  private readonly ring = new KeyRing();
+  private ringed: Screen | null = null;
+  setRing(id: number | null): void { this.ring.set(id); this.kick(); }
+
+  /** Where the point `id` was drawn last while it had the ring. */
+  get ringPlace(): { x: number; y: number } | null { return this.ringed; }
+
+  /** A point on the far side of the globe is turned to the front. */
+  private turn: { yaw: number; pitch: number; byYaw: number; byPitch: number; t0: number } | null = null;
+  bringRound(id: number): void {
+    const item = this.data.items.find((i) => i.id === id && i.kind.type === 'point');
+    if (!this.globe || !this.nearOnly || !item) return;
+    const { x, y, z } = (item.kind as { data: { position: Vec3 } }).data.position, { yaw, pitch } = this.camera;
+    this.prepare();
+    if ((this.project({ x, y, z })?.depth ?? 1) <= 0.05) return;
+    const to = Math.atan2(x, -y) - yaw, half = Math.PI;
+    this.turn = { yaw, pitch, byYaw: to - 2 * half * Math.round(to / (2 * half)), byPitch: Math.atan2(z, Math.hypot(x, y)) * .8 - pitch, t0: performance.now() };
+    this.kick();
+  }
+
   /** The point of the horizontal plane `z = z0` under the screen position, or null when the view cannot see it. */
   unproject(px: number, py: number, z0: number): Vec3 | null {
     this.prepare();
@@ -837,6 +1007,7 @@ export class Viewer3D {
       if (d.id === undefined || d.fade < 1 || (d.dim ?? 1) < 0.2) return;
       let dist = Infinity;
       if (d.clear) { if (this.pickFaces && covers(d.pts, px, py)) dist = 0; }
+      else if (d.turned) { if (covers(d.pts, px, py)) dist = 0; }
       else if (d.kind === 'point') dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
       else {
         const pts = d.kind === 'polygon' ? [...d.pts, d.pts[0]] : d.pts;
@@ -845,7 +1016,8 @@ export class Viewer3D {
       if (dist > tolerance) return;
       // Beside a cone, the curves and lines on it come before the faint lines that only show its shape or a sphere's.
       const rank = d.kind === 'point' ? 0 : d.clear ? 3 : d.kind === 'line' && !(d.thin && this.cone) ? 1 : 2;
-      if (!best || rank < best.rank || (rank === best.rank && dist < best.d)) best = { id: d.id, d: dist, rank };
+      // Of two round solids at one place the nearer one, which comes later.
+      if (!best || rank < best.rank || (rank === best.rank && (dist < best.d || (d.turned && dist === best.d)))) best = { id: d.id, d: dist, rank };
     });
     return (best as { id: number } | null)?.id ?? null;
   }
@@ -908,35 +1080,74 @@ export class Viewer3D {
     return { point: (point as { id: number } | null)?.id ?? null, curve: (curve as { id: number } | null)?.id ?? null };
   }
 
-  /** Flat export of the current view as SVG: white background, dark ink, no glow. The `words` stand in its corner. */
-  toSvg(words: { text: string; color?: string }[] = []): string {
+  /** The texts on a surface that have formulas. */
+  formulas(): FormulaText[] {
+    return this.data.items.flatMap(({ id, kind, label }) => {
+      const source = kind.type === 'label' && id != null && label?.includes('$') ? formulaSource(id) : undefined;
+      return source === undefined ? [] : [{ id: id!, shown: label!, source }];
+    });
+  }
+
+  /** The current view flat, for a picture on paper: dark ink, no glow. The `words` stand in its corner; those of a text with
+   *  formulas, which `typeset` may have laid out, know where its lower left corner is. */
+  flat(words: CornerWords = [], typeset: Laid = new Map()): Flat {
     const { width, height } = this.size();
+    const out: Flat = { width, height, faces: [], lines: [], dots: [], words: [] };
+    const at = (p: Screen): Place => [+p.x.toFixed(1), +p.y.toFixed(1)];
+    this.spelled = true;
+    this.forEachDrawable((d) => {
+      if (d.ball) return; // the Manim stage's shaded ball: the paper keeps the sphere's own facets
+      const color = ink(d.color), strength = d.dim ?? 1;
+      if (d.kind === 'polygon') {
+        out.faces.push({ rings: (d.rings ?? [d.pts]).map((ring) => ring.map(at)), color, strength: Math.min(.3, d.opacity * .5) });
+        if (!d.clear && !d.turned && !d.bare) out.lines.push({ points: [...d.pts, d.pts[0]].map(at), color, strength: .5, dashed: false });
+      } else if (d.kind === 'line') out.lines.push({ points: d.pts.map(at), color, strength: Math.max(.05, d.opacity) * strength, dashed: !!d.dashed });
+      else if (d.textOnly) {
+        const p = d.pts[0], lines = (d.label ?? '').split('\n'), t = typeset.get(d.id!), h = t?.h ?? 1.25 * lines.length;
+        const of: [number, Place] | null = d.label?.includes('$') ? [d.id!, at({ ...p, x: p.x - 12 * (t?.w ?? 0) / 2, y: p.y + 6 * h })] : null;
+        lines.forEach((text, row) => out.words.push({ of, text, at: at({ ...p, y: p.y + (row - (lines.length - 1) / 2) * 15 }), from_left: false, size: 12, color, strength }));
+      } else out.dots.push({ at: at(d.pts[0]), color, label: d.label ?? '' });
+    }, false, this.hiddenDashed);
+    this.spelled = false;
+    this.spotNames();
+    for (const { text, x, y, strength } of this.namesNow(performance.now())) if (strength > .5) out.words.push({ of: null, text, at: [+x.toFixed(1), +y.toFixed(1)], from_left: false, size: 12, color: '#111111', strength: 1 });
+    let top = 23;
+    for (const { id, text, color } of words) {
+      const lines = text.split('\n'), t = id === undefined ? undefined : typeset.get(id), h = t ? 14 * t.h + 4 : 18 * lines.length;
+      const of: [number, Place] | null = id !== undefined && text.includes('$') ? [id, [16, top + h - 13]] : null;
+      lines.forEach((line, row) => out.words.push({ of, text: line, at: [16, top + 18 * row], from_left: true, size: 14, color: ink(color), strength: 1 }));
+      top += h;
+    }
+    return out;
+  }
+
+  /** That picture as SVG, on white. */
+  toSvg(words: CornerWords = [], typeset: Laid = new Map()): string {
+    const { width, height, faces, lines, dots, words: written } = this.flat(words, typeset);
     const body: string[] = [];
-    const pts = (a: Screen[]) => a.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-    this.prepare();
+    const pts = (a: Place[]) => a.map((p) => p.join()).join(' '), plain = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
     for (const level of this.netOnScreen()) {
       let d = '';
       for (let i = 0; i < level.pts.length; i += 2) d += Number.isNaN(level.pts[i]) ? 'M' : `${level.pts[i].toFixed(1)} ${level.pts[i + 1].toFixed(1)} `;
       body.push(`<path d="${`M${d}`.replace(/M+/g, 'M').replace(/M$/, '')}" fill="none" stroke="${ink(NET_INK)}" stroke-width="1.4" stroke-opacity="${NET_ALPHA * level.dim}"/>`);
     }
-    this.spelled = true;
-    this.forEachDrawable((d) => {
-      if (d.ball) return; // the Manim stage's shaded ball: the paper keeps the sphere's own facets
-      const color = ink(d.color);
-      if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${d.clear ? 'none' : color}" stroke-opacity=".5"/>`);
-      else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity) * (d.dim ?? 1)}"/>`);
-      else if (d.textOnly) (d.label ?? '').split('\n').forEach((line, row, all) => body.push(`<text x="${d.pts[0].x.toFixed(1)}" y="${(d.pts[0].y + (row - (all.length - 1) / 2) * 15).toFixed(1)}" font-size="12" text-anchor="middle" fill="${color}" fill-opacity="${(d.dim ?? 1).toFixed(2)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`));
-      else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
-    }, false);
-    this.spelled = false;
-    let row = 0;
-    for (const { text, color } of words) for (const line of text.split('\n')) body.push(`<text x="16" y="${28 + 18 * row++}" font-size="14" font-family="sans-serif" fill="${ink(color)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
+    for (const { rings, color, strength } of faces) body.push(`<path d="${rings.map((ring) => `M${pts(ring)}Z`).join('')}" fill="${color}" fill-opacity="${strength}"/>`);
+    for (const { points, color, strength, dashed } of lines) body.push(`<polyline points="${pts(points)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${strength}"${dashed ? ' stroke-dasharray="6 5"' : ''}/>`);
+    for (const { at: [x, y], color, label } of dots) body.push(`<circle cx="${x}" cy="${y}" r="3.5" fill="${color}"/>${label ? `<text x="${x + 7}" y="${y - 7}" font-size="12" font-family="sans-serif">${plain(label)}</text>` : ''}`);
+    const laid = new Set<number>();
+    for (const { of, text, at: [x, y], from_left, size, color, strength } of written) {
+      const t = of ? typeset.get(of[0]) : undefined;
+      if (!t) { body.push(`<text x="${x}" y="${(y + size * .35).toFixed(1)}" font-size="${size}"${from_left ? '' : ' text-anchor="middle"'} font-family="sans-serif" fill="${color}" fill-opacity="${strength.toFixed(2)}">${plain(text)}</text>`); continue; }
+      if (laid.has(of![0])) continue;
+      laid.add(of![0]);
+      body.push(`<g fill-opacity="${strength.toFixed(2)}">${t.svg(...of![1], size, color)}</g>`);
+    }
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
   }
 
   /** The same flat picture as a PNG (twice the canvas size). */
-  toPng(words: { text: string; color?: string }[] = []): Promise<Blob> {
-    const svg = this.toSvg(words);
+  toPng(...words: Parameters<Viewer3D['toSvg']>): Promise<Blob> {
+    const svg = this.toSvg(...words);
     const { width, height } = this.size();
     return new Promise((resolve, reject) => {
       const image = new Image();
@@ -1058,6 +1269,8 @@ export class Viewer3D {
   /** The normals of a skin at its corners, each the sum of the normals of the faces that meet there, so it can be
    *  shaded smoothly; kept until the items change. */
   private skinNormals = new WeakMap<SpaceItem, Vec3[]>();
+  /** The skin of the ball as it was last drawn, and what for. */
+  private ballSkin: { of: string; first: SpaceItem | undefined; list: Drawable[] } | null = null;
   /** Where the skin is drawn: WebGL, made when first needed; null where there is none (then the 2D canvas draws it). */
   private skinLayer: SkinLayer | null | undefined;
   private normalsFor(items: SpaceItem[]): void {
@@ -1234,7 +1447,7 @@ export class Viewer3D {
     }
     const solid = (id: number | undefined) => {
       const body = id === undefined ? undefined : bodies.get(id);
-      return body === 'round' || body === 'flat' || (body === 'image' && (faces.get(id!) ?? 0) > 1);
+      return body === 'round' || body === 'flat' || body === 'hull' || body === 'turned' || (body === 'image' && (faces.get(id!) ?? 0) > 1);
     };
     // A ball is made of many small facets; its rings are only a wireframe. In the Manim theme it is drawn as one
     // smoothly shaded disc over its outline, and its facets only hide what is behind them.
@@ -1276,11 +1489,16 @@ export class Viewer3D {
     const skinned = manim && items.some((item) => item.label === 'skin');
     const modelled = skinned || stage; // a model with a plain shaded surface, whose grid is drawn only when asked
     if (skinned) this.normalsFor(items);
+    // The ball of hyperbolic space looks the same from every side, as its light turns with the eye: its skin is kept
+    // until the ball is shown in another size.
+    const skinOf = `${this.pc.width},${this.pc.height},${this.pc.unit},${this.pc.distance},${this.pc.perspective}`;
+    const firstSkin = skinned && this.bent ? items.find((item) => item.label === 'skin') : undefined;
+    const keptSkin = firstSkin && this.ballSkin?.first === firstSkin && this.ballSkin.of === skinOf ? this.ballSkin.list : null;
     const meshT = this.meshStep(performance.now());
     const meshShown = this.mesh || meshT < 1;
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
-      if (item.label === 'skin' && !manim) continue;
+      if (item.label === 'skin' && (!manim || keptSkin)) continue;
       if (stage && item.id === undefined && item.kind.type !== 'point' && item.kind.type !== 'label' && !(meshShown && item.opacity < 0.3)) continue;
       let fade = 1;
       if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - rate(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
@@ -1325,6 +1543,15 @@ export class Viewer3D {
         const shown = (sw ? sw.shown : fade) * showing;
         const place = (v: Vec3): Screen | null => this.project(sw ? sw.map(v) : v);
         const { size } = item;
+        if (item.body === 'turned') {
+          // The solid itself hides part of these lines, which the engine has worked out; other things are compared as usual.
+          for (const { hidden, points } of this.roundLines().get(item.id!) ?? []) {
+            const pts = points.map(place) as Screen[];
+            if (pts.some((p) => !p)) continue;
+            list.push({ kind: 'line', pts, self: item.id, dashed: (hidden && this.hiddenDashed) || undefined, depth: pts.reduce((a, p) => a + p.depth, 0) / pts.length, fade: shown * (hidden && !this.hiddenDashed ? .4 : 1), id: item.id, color: lineColor, opacity: lineOpacity });
+          }
+          continue;
+        }
         if (item.body === 'cone' && !thin) {
           for (const pts of outlineOfCone(k.data.runs.map((run) => run.map((v) => (sw ? sw.map(v) : v))), (v) => this.project(v))) list.push({ kind: 'line', pts, depth: (pts[0].depth + pts[1].depth) / 2, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity });
         }
@@ -1359,6 +1586,8 @@ export class Viewer3D {
         const n = k.data.ring.length;
         const dim = this.seen(k.data.ring.reduce((a, v) => ({ x: a.x + v.x / n, y: a.y + v.y / n, z: a.z + v.z / n }), { x: 0, y: 0, z: 0 }));
         if (!ok || dim <= 0) continue;
+        // Whatever faces away on a solid is behind it: small pieces sorted by their depth would show through at its edges.
+        if ((item.body === 'hull' || item.body === 'turned') && manim && this.facing(newell(k.data.ring)) < 0) continue;
         const skin = item.label === 'skin';
         const grey = manim && (skin || solid(item.id)), clear = item.body === 'cone';
         // Manim: a solid's faces are near opaque, so what is behind them is hidden (and dashed, see `hiddenDashed`).
@@ -1377,7 +1606,7 @@ export class Viewer3D {
         const shades = normals && ok.length === normals.length ? normals.map((n) => this.lit(n, side, item.opacity < GLASS)) : undefined;
         // How much of a surface that fades out toward its top is there at each corner, so it fades smoothly too.
         const fades = shades ? k.data.ring.map((p) => this.seen(p)) : undefined;
-        list.push({ kind: 'polygon', dim, shades, fades, pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: grey || (manim && clear) ? this.shade(k.data.ring, clear) : item.color, opacity: opacity * (sw ? 1 : t), bare: grey || clear || undefined, clear: clear || undefined, unseen: ball ? true : undefined, skin: skin || undefined });
+        list.push({ kind: 'polygon', dim, shades, fades, pts: ok, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: sw ? sw.shown : fade, id: item.id, color: grey || (manim && clear) ? this.shade(k.data.ring, clear) : item.color, opacity: opacity * (sw ? 1 : t), bare: grey || clear || undefined, clear: clear || undefined, turned: item.body === 'turned' || undefined, unseen: ball ? true : undefined, skin: skin || undefined });
       }
     }
     if (stage) list = this.farSideDashed(list);
@@ -1386,8 +1615,11 @@ export class Viewer3D {
     // all: what it hides is left out or dashed, and the figure on it lies over it.
     const rank = (d: Drawable) => (d.skin ? -1 : d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
+    if (keptSkin) list = [...keptSkin, ...list];
+    else if (firstSkin) this.ballSkin = { of: skinOf, first: firstSkin, list: list.filter((d) => d.skin) };
     if (this.hiddenDashed && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
+    if (this.turned && !manim && (bundle || !animated)) list = roundFaces(list);
     if (bundle && (this.veil || this.sheet)) list = this.bundled(list);
     list.forEach(visit);
   }
@@ -1463,9 +1695,12 @@ export class Viewer3D {
     const faces: Face[] = [];
     let items = 0;
     const skinned = isManim() && list.some((d) => d.skin);
+    // Behind the glass of the ball's sphere the solids of hyperbolic space hide each other as they do in flat space.
+    const solidSkin = skinned && list.some((d) => d.skin && d.opacity >= GLASS);
+    const thin = list.some((d) => d.thin);
     for (const d of list) {
       if (d.kind !== 'polygon') { items += d.pts.length; continue; }
-
+      if (d.skin && d.opacity < GLASS && !thin) continue; // glass hides only its own grid
       const alpha = Math.min(0.28, d.opacity * 0.5) * d.fade;
       if (alpha < (this.hiddenDashed ? 0.005 : 0.02) || d.pts.length < 3 || d.pts.length > 8) continue;
       // The fan below is only right for a convex outline.
@@ -1496,12 +1731,12 @@ export class Viewer3D {
       // by up to about half the face's own depth, and is not hidden by it.
       // A see-through skin (the hyperboloid, the ball's sphere) hides only its own grid behind it, so it reads as one
       // sheet of glass; the figure shows through it.
-      faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
+      faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin || this.bent ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
     }
     // Too much to compare is left unoccluded. A surface's skin is many small faces spread over the screen, which the
     // grid below keeps cheap, so it is judged by the faces over each cell instead of by all of them. So is a figure with
     // a cone, whose spheres come and go: its lines do not turn from dashed to solid with them.
-    const spread = skinned || this.cone;
+    const spread = skinned || this.cone || this.turned;
     if (!faces.length || (!spread && faces.length * items > 1_500_000)) return list;
 
     // Faces are bucketed on a coarse screen grid, so a vertex is only tested against the few faces over its cell.
@@ -1520,12 +1755,12 @@ export class Viewer3D {
       if (items * (load / Math.max(1, filled)) > 400_000) return list;
     }
     let thinNow = false; // whether what is being tested is a faint grid line, which see-through skins hide too
-    const factor = (x: number, y: number, n: number): number => {
+    const factor = (x: number, y: number, n: number, self?: number): number => {
       const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL);
       if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) return 1;
       let f = 1;
       for (const face of grid[gy * cols + gx]) {
-        if (x < face.minX || x > face.maxX || y < face.minY || y > face.maxY || (face.glass && !thinNow)) continue;
+        if (x < face.minX || x > face.maxX || y < face.minY || y > face.maxY || (face.glass && !thinNow) || (self !== undefined && face.src.id === self)) continue;
         for (const t of face.tris) {
           const u = ((t[3] - t[5]) * (x - t[4]) + (t[4] - t[2]) * (y - t[5])) / t[9];
           const v = ((t[5] - t[1]) * (x - t[4]) + (t[0] - t[4]) * (y - t[5])) / t[9];
@@ -1533,7 +1768,7 @@ export class Viewer3D {
           if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
           if (u * t[6] + v * t[7] + w * t[8] > n + eps + face.slack) {
             // Behind a solid skin is simply hidden: no need to look further.
-            if (skinned) return 0;
+            if (solidSkin || (skinned && thinNow)) return 0;
             f *= face.keep;
           }
           break;
@@ -1549,7 +1784,7 @@ export class Viewer3D {
       thinNow = !!d.thin;
       if (d.kind === 'polygon') {
         // Manim: the pieces of a figure on a surface that the surface's skin hides are not drawn.
-        if (skinned && !d.skin && !d.bare && d.id !== undefined) {
+        if (solidSkin && !d.skin && !d.bare && d.id !== undefined) {
           const rings = (d.rings ?? [d.pts]).filter((ring) => {
             const m = ring.reduce((a, p) => ({ x: a.x + p.x / ring.length, y: a.y + p.y / ring.length, depth: a.depth + p.depth / ring.length }), { x: 0, y: 0, depth: 0 });
             return factor(m.x, m.y, near(m)) >= 1;
@@ -1577,7 +1812,7 @@ export class Viewer3D {
         // A face nearer than the edge's nearest end can hide it; one entirely behind the edge cannot.
         const nmin = Math.min(na, nb) - eps;
         const test = (face: Face): void => {
-          if (face.nmax < nmin || face.src === d.own || (face.glass && !d.thin)) return;
+          if (face.nmax < nmin || face.src === d.own || (d.self !== undefined && face.src.id === d.self) || (face.glass && !d.thin)) return;
           if (hix < face.minX || lox > face.maxX || hiy < face.minY || loy > face.maxY) return;
           for (const t of face.tris) hiddenInTriangle(a.x, a.y, b.x, b.y, na, nb, t, eps + face.slack, face.keep, covers);
         };
@@ -1604,7 +1839,7 @@ export class Viewer3D {
         continue;
       }
       const pts = d.pts;
-      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p)); return d.thin ? (v < 1 ? 0.5 : 1) : this.hiddenDashed ? (v < 1 ? 0 : 1) : v; });
+      const f = pts.map((p) => { const v = factor(p.x, p.y, near(p), d.self); return d.thin ? (v < 1 ? 0.5 : 1) : this.hiddenDashed ? (v < 1 ? 0 : 1) : v; });
       if (f.every((v) => v === 1)) { out.push(d); continue; }
       let start = 0;
       for (let i = 1; i <= pts.length; i++) {
@@ -1666,6 +1901,13 @@ export class Viewer3D {
       this.swing = -0.7 * (1 - smooth(p));
       if (p >= 1) this.swingT0 = 0;
     }
+    if (this.turn) {
+      const { yaw, pitch, byYaw, byPitch, t0 } = this.turn, p = smooth(Math.min(1, (now - t0) / 600));
+      this.camera.yaw = yaw + byYaw * p;
+      this.camera.pitch = pitch + byPitch * p;
+      if (p >= 1) this.turn = null;
+    }
+    this.ringed = null;
     this.prepare();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -1871,11 +2113,14 @@ export class Viewer3D {
           // A measurement or a text: only its words, standing where the engine put them.
           ctx.globalAlpha = shown;
           ctx.fillStyle = `rgba(${rgb},${.95 * Math.min(1, d.opacity)})`;
+          const px = manim ? 16 : 11, laid = d.label?.includes('$') ? laidText(d.id!, d.label, ctx.font, px, 17, manim ? px : px * BESIDE_SANS) : null;
+          if (laid) { if (laid.ready) paint(ctx, laid, p.x - laid.w / 2, p.y - laid.h / 2, ctx.font); return; }
           ctx.textAlign = 'center';
           (d.label ?? '').split('\n').forEach((line, row, all) => ctx.fillText(line, p.x, p.y + (row - (all.length - 1) / 2) * 17));
           ctx.textAlign = 'start';
           return;
         }
+        if (d.id !== undefined && d.id === this.ring.id) this.ringed = p;
         const size = (lit ? 40 : 26) * (d.size ?? 1);
         ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity));
         if (light > .01) {
@@ -1919,7 +2164,8 @@ export class Viewer3D {
     layCopies();
     layLines();
     ctx.globalAlpha = 1;
-    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
+    const naming = this.drawNames(ctx, now), ringing = this.ring.draw(ctx, this.ringed, accent());
+    if (naming || ringing || this.turn || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
   }
 
   private lastP = 0;
@@ -2077,6 +2323,21 @@ export class Viewer3D {
     }
     ctx.restore();
   }
+}
+
+/** The faces of a round solid that look the same way are filled as one shape, so that no seams show between them. */
+function roundFaces(list: Drawable[]): Drawable[] {
+  const merged = new Map<string, Drawable>();
+  return list.flatMap((d) => {
+    if (!d.turned) return [d];
+    let area = 0;
+    d.pts.forEach((p, i) => { const q = d.pts[(i + 1) % d.pts.length]; area += p.x * q.y - q.x * p.y; });
+    const key = `${d.id}|${area < 0}`, into = merged.get(key);
+    if (into) { into.rings!.push(d.pts); return []; }
+    const first = { ...d, rings: [d.pts] };
+    merged.set(key, first);
+    return [first];
+  });
 }
 
 function segDistance(px: number, py: number, a: Screen, b: Screen): number {

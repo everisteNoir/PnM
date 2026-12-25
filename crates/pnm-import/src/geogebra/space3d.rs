@@ -69,13 +69,20 @@ impl Run<'_> {
         }
         // Commands by output label.
         let mut commands: HashMap<String, (String, Vec<String>)> = HashMap::new();
+        // A cylinder or a cone is one object here; GeoGebra also has its circles and its side, as further outputs.
+        let mut parts: HashMap<String, String> = HashMap::new();
         for node in construction
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "command")
         {
             let name = node.attribute("name").unwrap_or("").to_string();
             let inputs = attributes(node, "input");
-            for out in attributes(node, "output") {
+            let outputs = attributes(node, "output");
+            if matches!(name.as_str(), "Cylinder" | "Cone") && outputs.len() > 1 {
+                let solid = &outputs[0];
+                parts.extend(outputs.iter().map(|part| (part.clone(), solid.clone())));
+            }
+            for out in outputs {
                 commands.insert(out, (name.clone(), inputs.clone()));
             }
         }
@@ -97,7 +104,7 @@ impl Run<'_> {
             n.attribute("type") == Some("point3d")
                 && (self.expressions.contains_key(*label)
                     || matches!(commands.get(*label), Some((name, _)) if name == "Rotate"))
-        });
+        }) || !parts.is_empty();
         let mut solid_ids: HashMap<String, u32> = HashMap::new();
         if live {
             // Sliders first: a formula needs their values to be accepted.
@@ -126,10 +133,76 @@ impl Run<'_> {
             else {
                 continue;
             };
-            if !THREE_D_TYPES.contains(&kind) {
+            let part = parts.get(label);
+            if !THREE_D_TYPES.contains(&kind) && part.is_none() {
                 continue;
             }
             handled.insert(label.to_string());
+            if let Some(solid) = part {
+                if solid != label {
+                    continue;
+                }
+                let (name, inputs) = &commands[label];
+                let made = (|| {
+                    let [base, top, radius] = inputs.as_slice() else {
+                        return Err(format!(
+                            "{name} on a circle is not supported; one from two centres and a radius is"
+                        ));
+                    };
+                    let point = |name: &String| {
+                        solid_ids
+                            .get(name)
+                            .copied()
+                            .ok_or_else(|| format!("{name} is not a 3D point that was imported"))
+                    };
+                    let (base, top) = (point(base)?, point(top)?);
+                    let text = self.expressions.get(radius).unwrap_or(radius);
+                    let fixed = radius_of(text, &points, elements);
+                    let slider = self.construction.parameters.iter().any(|p| p.name == *text);
+                    let by = (slider || fixed.is_none()).then(|| text.clone());
+                    let flat = if name == "Cone" { None } else { by.clone() };
+                    let radius = fixed.unwrap_or(1.0);
+                    if by.is_none() && text.parse::<f64>().is_err() {
+                        self.note(
+                            Severity::Warning,
+                            Some(label),
+                            "its radius is a length of the figure; it keeps its present size",
+                        );
+                    }
+                    self.construction
+                        .add_solid(pnm_core::solid::SolidKind::Frustum {
+                            base,
+                            top,
+                            radius,
+                            by,
+                            top_radius: if name == "Cone" { 0.0 } else { radius },
+                            top_by: flat,
+                        })
+                        .map_err(|e| e.to_string())
+                })();
+                match made {
+                    Ok(id) => {
+                        let _ = self
+                            .construction
+                            .set_solid_label(id, Some(label.to_string()));
+                        let hidden = child(node, "show")
+                            .is_some_and(|s| s.attribute("object") == Some("false"));
+                        let _ = self.construction.set_solid_hidden(id, hidden);
+                        self.total += 1;
+                        self.imported += 1;
+                    }
+                    Err(reason) => {
+                        let mut all: Vec<String> = parts
+                            .iter()
+                            .filter(|(_, of)| *of == solid)
+                            .map(|(part, _)| part.clone())
+                            .collect();
+                        all.sort();
+                        self.skip(node, &all, None, reason);
+                    }
+                }
+                continue;
+            }
             if live && kind == "point3d" {
                 let expression = match (self.expressions.get(label), commands.get(label)) {
                     (Some(exp), _) => Some(exp.clone()),
@@ -321,7 +394,7 @@ impl Run<'_> {
             self.note(
                 Severity::Info,
                 None,
-                "3D points defined by formulas are live: they follow their points and sliders",
+                "3D points, cylinders and cones are live: they follow their points and sliders",
             );
         }
         if !handled.is_empty() && !live {

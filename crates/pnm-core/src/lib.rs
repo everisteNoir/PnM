@@ -3,6 +3,7 @@
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
 mod bend;
+mod calls;
 pub mod ck;
 mod ckconstruct;
 mod conformal;
@@ -18,6 +19,7 @@ mod export_marks;
 pub mod expr;
 pub mod gconstruct;
 pub mod geometry;
+pub mod graph_area;
 mod hconic;
 mod hconstruct;
 pub mod hilbert;
@@ -28,9 +30,11 @@ mod elliptic;
 pub mod history;
 mod hsurface;
 pub mod hyperbolic;
+mod integral;
 pub mod inversive;
 mod kappa;
 mod live;
+pub mod marks;
 pub mod measure;
 mod meet;
 pub mod metadata;
@@ -39,6 +43,8 @@ mod named;
 pub mod norm;
 mod pconstruct;
 pub mod pdf_font;
+pub mod picture;
+pub mod places;
 pub mod projective;
 mod quotient;
 mod region;
@@ -53,7 +59,10 @@ pub mod spherical;
 pub mod style;
 mod surfaces;
 pub mod symmetry;
+pub mod tex;
 pub mod timeline;
+mod turned;
+pub mod typeset;
 pub mod vecexpr;
 mod vectors;
 mod view;
@@ -67,7 +76,7 @@ pub use history::{BendReport, History};
 pub use meet::Meeting;
 pub use metadata::{ImportSource, Metadata, SkippedItem};
 pub use nconstruct::Ruling;
-pub use style::{Dash, Style, MAX_NAME_OFFSET};
+pub use style::{Dash, Style, MAX_NAME_OFFSET, MAX_PARALLEL};
 
 use serde::{Deserialize, Serialize};
 use std::cell::{OnceCell, RefCell};
@@ -133,6 +142,26 @@ impl Vec2 {
             }
         };
         Self::new(snap(self.x), snap(self.y))
+    }
+
+    /// The next node of a grid of width `step` on the side `toward` points to: along the one of the two axes it is nearer to.
+    pub fn next_node(self, toward: Self, step: f64) -> Self {
+        let next = |value: f64, way: f64| {
+            let at = value / step;
+            // A node that rounding has put a hair to either side is where it stands, not the next one.
+            let beyond = if way > 0.0 {
+                (at + PARAMETER_TOLERANCE).floor() + 1.0
+            } else {
+                (at - PARAMETER_TOLERANCE).ceil() - 1.0
+            };
+            beyond * step
+        };
+        let node = self.snapped(step);
+        if toward.x.abs() >= toward.y.abs() {
+            Self::new(next(self.x, toward.x), node.y).snapped(step)
+        } else {
+            Self::new(node.x, next(self.y, toward.y)).snapped(step)
+        }
     }
 
     pub fn is_valid(self) -> bool {
@@ -399,11 +428,14 @@ pub enum ObjectKind {
         f2: ObjectId,
         through: ObjectId,
     },
-    /// The angle at `vertex` from the ray towards `a` anticlockwise to the ray towards `b`.
+    /// The angle at `vertex` from the ray towards `a` anticlockwise to the ray towards `b`; an `inner` one is the smaller of
+    /// the two angles between the rays, at most half a turn.
     Angle {
         a: ObjectId,
         vertex: ObjectId,
         b: ObjectId,
+        #[serde(default, skip_serializing_if = "is_false")]
+        inner: bool,
     },
     /// The angle from the direction of line `first` anticlockwise to the direction of line `second`, at their crossing.
     LineAngle {
@@ -603,6 +635,12 @@ pub enum ObjectKind {
         /// What stands between braces is a value (see [`live`]). Older texts say their braces.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         live: bool,
+        /// What stands between two `$` is a formula (see [`tex`]). Older texts say their dollar signs.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        math: bool,
+        /// It was written when there was something in space, so its values may be read there (see [`live`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        space: bool,
     },
     /// Euclidean only: the curve `(x, y)` as `parameter` runs from `from` to `to`.
     Parametric {
@@ -612,6 +650,8 @@ pub enum ObjectKind {
         from: f64,
         to: f64,
     },
+    /// What lies between a graph and the axis Ox, or between two graphs; see [`graph_area`].
+    GraphArea(graph_area::GraphArea),
     /// A measured length, area or slope of `targets`; its value is computed on demand.
     Measure {
         quantity: measure::Quantity,
@@ -619,7 +659,29 @@ pub enum ObjectKind {
     },
 }
 
+fn unreadable(error: serde_json::Error) -> GeometryError {
+    GeometryError::InvalidProject(error.to_string())
+}
+
 impl ObjectKind {
+    /// The kinds in a JSON list. They are read as those of a file are: another way to read them would be compiled a second
+    /// time, and the readers are a good part of what a visitor of the web app downloads.
+    pub fn list_from_json(source: &str) -> Result<Vec<Self>, GeometryError> {
+        let value: serde_json::Value = serde_json::from_str(source).map_err(unreadable)?;
+        serde_json::from_value(value).map_err(unreadable)
+    }
+
+    /// How an angle between arms that leave at `from` and `to` radians is drawn and measured: where its arc begins and how
+    /// far it opens anticlockwise, which for an inner angle is the shorter way round.
+    pub(crate) fn arc(&self, from: f64, to: f64) -> (f64, f64) {
+        let sweep = (to - from).rem_euclid(std::f64::consts::TAU);
+        if matches!(self, Self::Angle { inner: true, .. }) && sweep > std::f64::consts::PI {
+            (to, std::f64::consts::TAU - sweep)
+        } else {
+            (from, sweep)
+        }
+    }
+
     /// Objects this object is defined from.
     pub fn dependencies(&self) -> Vec<ObjectId> {
         match self {
@@ -676,7 +738,7 @@ impl ObjectKind {
             Self::CircleThroughThree { a, b, c } => vec![*a, *b, *c],
             Self::Polygon { vertices } => vertices.clone(),
             Self::PointOn { curve, .. } => vec![*curve],
-            Self::Angle { a, vertex, b } => vec![*a, *vertex, *b],
+            Self::Angle { a, vertex, b, .. } => vec![*a, *vertex, *b],
             Self::LineAngle { first, second } => vec![*first, *second],
             Self::Locus { tracer, mover } => vec![*tracer, *mover],
             Self::Envelope { path, mover } => vec![*path, *mover],
@@ -721,6 +783,7 @@ impl ObjectKind {
             }
             Self::Translate { point, from, to } => vec![*point, *from, *to],
             Self::Measure { targets, .. } => targets.clone(),
+            Self::GraphArea(area) => area.dependencies(),
         }
     }
 
@@ -1067,9 +1130,28 @@ pub struct Parameter {
     pub value: f64,
     pub min: f64,
     pub max: f64,
+    /// The value is `min` and a whole number of these; without it, any value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+}
+
+/// How many decimals a number is written with.
+fn decimals(value: f64) -> usize {
+    (value.to_string().split_once('.')).map_or(0, |(_, after)| after.len())
 }
 
 impl Parameter {
+    /// Puts the value of a slider with a step on the nearest of its places: `min` and whole steps from there, up to `max`.
+    pub fn settle(&mut self) {
+        let Some(step) = self.step else { return };
+        let last = ((self.max - self.min) / step * (1.0 + RELATIVE_TOLERANCE)).floor();
+        let steps = ((self.value - self.min) / step).round().clamp(0.0, last);
+        // Three times 0.1 is 0.30000000000000004: a place has no more decimals than what it is made from.
+        let places = decimals(self.min).max(decimals(step));
+        let place = format!("{:.places$}", self.min + steps * step).parse::<f64>();
+        self.value = place.unwrap_or(self.min).min(self.max) + 0.0;
+    }
+
     pub fn validate(&self) -> Result<(), GeometryError> {
         let fail = |m: &str| {
             Err(GeometryError::InvalidProject(format!(
@@ -1096,6 +1178,14 @@ impl Parameter {
             || self.min > self.max
         {
             return fail("value and range must be finite with min <= max");
+        }
+        if (self.step).is_some_and(|step| {
+            !(step.is_finite()
+                && step > 0.0
+                && step <= MAX_ABS_COORDINATE
+                && (self.max - self.min) * RELATIVE_TOLERANCE <= step)
+        }) {
+            return fail("a step must be a positive number, and not too small for the range");
         }
         Ok(())
     }
@@ -1737,7 +1827,26 @@ impl Construction {
         if pa == pv || pb == pv {
             return Err(GeometryError::IdenticalPoints);
         }
-        self.push_object(ObjectKind::Angle { a, vertex, b })
+        self.push_object(ObjectKind::Angle {
+            a,
+            vertex,
+            b,
+            inner: false,
+        })
+    }
+
+    /// Makes an angle the inner one between its rays, or the one opening anticlockwise from the first to the second.
+    pub fn set_angle_inner(&mut self, id: ObjectId, to: bool) -> Result<(), GeometryError> {
+        match self.objects.iter_mut().find(|o| o.id == id) {
+            Some(GeometryObject {
+                kind: ObjectKind::Angle { inner, .. },
+                ..
+            }) => {
+                *inner = to;
+                Ok(())
+            }
+            _ => Err(GeometryError::UnknownObject(id)),
+        }
     }
 
     /// The angle between two lines (or rays or segments), measured from the first one's direction to the second's.
@@ -2197,8 +2306,23 @@ impl Construction {
         } else if expr::is_curve_equation(text) {
             self.add_equation(text.trim().to_string(), Vec::new(), expr::Relation::Equal)
         } else {
-            self.add_function(text)
+            let id = self.add_function(text)?;
+            // `f(x) = x^2` goes by its name from the start, unless something else has it.
+            if let Some(name) = expr::defined_name(text).filter(|name| !self.has_name(name)) {
+                self.set_label(id, Some(name))?;
+            }
+            Ok(id)
         }
+    }
+
+    /// Whether an object or a slider is called `name`.
+    fn has_name(&self, name: &str) -> bool {
+        self.parameters.iter().any(|p| p.name == name)
+            || self
+                .objects
+                .iter()
+                .any(|o| o.label.as_deref() == Some(name))
+            || self.solids.iter().any(|s| s.label.as_deref() == Some(name))
     }
 
     /// Checks what [`Construction::add_formula`] would make of a text, for the word that is wrong in it.
@@ -2306,8 +2430,9 @@ impl Construction {
 
     /// Creates or updates a named parameter (a slider value). Names follow identifier rules and
     /// cannot shadow `x`, constants or built-in functions.
-    pub fn set_parameter(&mut self, parameter: Parameter) -> Result<(), GeometryError> {
+    pub fn set_parameter(&mut self, mut parameter: Parameter) -> Result<(), GeometryError> {
         parameter.validate()?;
+        parameter.settle();
         match self
             .parameters
             .iter_mut()
@@ -2319,13 +2444,26 @@ impl Construction {
                     return Err(GeometryError::InvalidProject("too many parameters".into()));
                 }
                 let name = parameter.name.clone();
-                self.keeping_equations(&name, |c| {
+                self.keeping_equations(&name, None, |c| {
                     c.parameters.push(parameter);
                     Ok(())
                 })?;
             }
         }
         Ok(())
+    }
+
+    /// Moves a slider. One with a step goes to the nearest of its places; the ends of another give way to a value beyond them.
+    pub fn slide(&mut self, name: &str, value: f64) -> Result<(), GeometryError> {
+        let Some(slider) = self.parameters.iter().find(|p| p.name == name) else {
+            return Ok(());
+        };
+        let mut moved = slider.clone();
+        moved.value = value;
+        if moved.step.is_none() {
+            (moved.min, moved.max) = (moved.min.min(value), moved.max.max(value));
+        }
+        self.set_parameter(moved)
     }
 
     /// Removes a slider. One that a formula needs stays, since the formula could not be read without it; a text that names
@@ -2350,27 +2488,13 @@ impl Construction {
         let has = |formula: Result<expr::Expr, expr::ExprError>| {
             formula.is_ok_and(|f| f.mentions(&|e| matches!(e, expr::Expr::Var(v) if v == name)))
         };
-        let needs = |kind: &ObjectKind| match kind {
-            ObjectKind::Function { expression } => has(expr::Expr::parse_in(expression, &scope)),
-            ObjectKind::Implicit { expression, .. } => {
-                has(expr::Expr::parse_relation(expression, &scope).map(|(formula, _)| formula))
-            }
-            ObjectKind::Dilate { by: Some(by), .. } => has(expr::Expr::parse_in(by, &scope)),
-            ObjectKind::Parametric {
-                x, y, parameter, ..
-            } if parameter != name => {
-                let mut scope = scope.clone();
-                scope.params.push(parameter.clone());
-                [x, y]
-                    .into_iter()
-                    .any(|part| has(expr::Expr::parse_in(part, &scope)))
-            }
-            _ => false,
+        let needs = |o: &&GeometryObject| {
+            let own =
+                matches!(&o.kind, ObjectKind::Parametric { parameter, .. } if parameter == name);
+            let formulas = self.formulas_of(o, &scope);
+            !own && formulas.into_iter().any(|f| has(Ok(f)))
         };
-        let object = self
-            .objects
-            .iter()
-            .find(|o| needs(&o.kind) || self.named_equation_uses(o.id, name));
+        let object = self.objects.iter().find(needs);
         object.map(|o| named(&o.label, o.id.0)).or_else(|| {
             let solid = self.solids.iter().find(|s| match &s.kind {
                 solid::SolidKind::ExprPoint { expr, refs } => {
@@ -2378,11 +2502,10 @@ impl Construction {
                         && vecexpr::Expression::parse(expr)
                             .is_ok_and(|e| e.names().iter().any(|n| n == name))
                 }
-                solid::SolidKind::Cone { by: Some(by), .. }
-                | solid::SolidKind::TiltedPlane { by: Some(by), .. } => {
-                    has(expr::Expr::parse_in(by, &scope))
-                }
-                _ => false,
+                kind => kind
+                    .formulas()
+                    .iter()
+                    .any(|by| has(expr::Expr::parse_in(by, &scope))),
             });
             solid.map(|s| named(&s.label, s.id))
         })
@@ -2406,6 +2529,7 @@ impl Construction {
         for parameter in &mut still.parameters {
             if let Some(value) = frame.params.get(&parameter.name) {
                 parameter.value = *value;
+                parameter.settle();
             }
         }
         for object in &mut still.objects {
@@ -3045,6 +3169,8 @@ impl Construction {
                 content,
                 anchor,
                 live,
+                math,
+                space,
                 ..
             } => {
                 let base = match anchor {
@@ -3058,6 +3184,8 @@ impl Construction {
                     position: position - base,
                     anchor,
                     live,
+                    math,
+                    space,
                 }
             }
             // A point on an object slides along it: the target is projected onto the curve.
@@ -3159,8 +3287,14 @@ impl Construction {
 
     pub fn dependency_graph(&self) -> DependencyGraph {
         let mut graph = DependencyGraph::default();
+        let calls = self.calls();
         for object in &self.objects {
-            let parents = object.kind.dependencies();
+            let mut parents = object.kind.dependencies();
+            for (_, function) in calls.iter().filter(|(by, _)| *by == object.id) {
+                if !parents.contains(function) {
+                    parents.push(*function);
+                }
+            }
             for parent in &parents {
                 graph.children.entry(*parent).or_default().push(object.id);
             }
@@ -3494,12 +3628,14 @@ impl Construction {
                 MAX_PROJECT_BYTES / (1024 * 1024)
             )));
         }
-        let mut value: serde_json::Value = serde_json::from_str(source)
-            .map_err(|error| GeometryError::InvalidProject(error.to_string()))?;
+        let mut value: serde_json::Value = serde_json::from_str(source).map_err(unreadable)?;
         migrate(&mut value)?;
-        let construction: Self = serde_json::from_value(value)
-            .map_err(|error| GeometryError::InvalidProject(error.to_string()))?;
+        let mut construction: Self = serde_json::from_value(value).map_err(unreadable)?;
         construction.validate()?;
+        construction
+            .parameters
+            .iter_mut()
+            .for_each(Parameter::settle);
         Ok(construction)
     }
 
@@ -3729,8 +3865,8 @@ impl Construction {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::LineAngle { .. }, _) => {}
-                    // What these are made of is checked with the geometry.
-                    (ObjectKind::Measure { .. }, _) => {}
+                    // What these are made of is checked with the geometry, and with the formulas.
+                    (ObjectKind::Measure { .. } | ObjectKind::GraphArea(_), _) => {}
                     (kind, _) if Self::only_inversive(kind) => {}
                     _ if !kind.is_point() => return Err(GeometryError::ExpectedPoint(dependency)),
                     _ => {}
@@ -3817,8 +3953,9 @@ impl Construction {
                     }
                 }
                 ObjectKind::Implicit { refs, .. } if !refs.is_empty() => {
-                    self.check_named_equation(object.id)?;
+                    self.check_named(object.id)?;
                 }
+                ObjectKind::GraphArea(area) => self.check_graph_area(object.id, area)?,
                 ObjectKind::Implicit { expression, .. } => {
                     let (scope, _) = self.expr_context(Some(object.id));
                     expr::Expr::parse_relation(expression, &scope)?;
@@ -4065,7 +4202,7 @@ impl Construction {
                         ));
                     }
                 }
-                ObjectKind::Angle { a, vertex, b } => {
+                ObjectKind::Angle { a, vertex, b, .. } => {
                     if [a, vertex, b].iter().collect::<BTreeSet<_>>().len() != 3 {
                         return Err(GeometryError::InvalidProject(
                             "an angle needs three different points".into(),
@@ -5227,6 +5364,99 @@ mod tests {
     }
 
     #[test]
+    fn an_inner_angle_never_passes_half_a_turn_and_its_arc_number_and_name_agree() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let p = c.add_point(Vec2::new(1.0, -3.0)).unwrap();
+        for (id, name) in [(a, "A"), (b, "B"), (p, "C")] {
+            c.set_label(id, Some(name.into())).unwrap();
+        }
+        let angle = c.add_angle(b, a, p).unwrap();
+        c.set_label(angle, Some("α".into())).unwrap();
+        let text = c
+            .add_text("{∠BAC:1} {α:1}", Vec2::new(0.0, 1.0), None)
+            .unwrap();
+        let size = |c: &Construction| c.view_angles(c.view_map())[0].4.to_degrees();
+        let said = |c: &Construction| c.live_texts()[&text].shown.clone();
+        assert!((size(&c) - 288.434_949).abs() < 1e-5);
+        assert_eq!(said(&c), "71.6° 288.4°");
+        // As older files have it, and written back as it was.
+        assert!(!c.to_json().unwrap().contains("inner"));
+        c.set_angle_inner(angle, true).unwrap();
+        assert!((size(&c) - 71.565_051).abs() < 1e-5);
+        assert_eq!(said(&c), "71.6° 71.6°");
+        let (_, _, first, sweep, _) = c.view_angles(c.view_map())[0];
+        assert!((first.to_degrees() + 71.565_051).abs() < 1e-5 && sweep > 0.0);
+        assert!(
+            crate::export::to_svg(&c, &crate::export::ExportOptions::default())
+                .unwrap()
+                .contains("71.6°")
+        );
+        let read = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert!(matches!(
+            read.get(angle).unwrap().kind,
+            ObjectKind::Angle { inner: true, .. }
+        ));
+        // Once round: from nothing to half a turn and back, without a jump.
+        let mut before = 0.0;
+        for step in 0..=720 {
+            let turn = f64::from(step) * 0.5;
+            let (y, x) = turn.to_radians().sin_cos();
+            c.move_point(p, Vec2::new(3.0 * x, 3.0 * y)).unwrap();
+            let now = size(&c);
+            assert!((now - turn.min(360.0 - turn)).abs() < 1e-9, "{turn}: {now}");
+            assert!((now - before).abs() < 0.5 + 1e-9);
+            before = now;
+        }
+    }
+
+    #[test]
+    fn an_inner_angle_is_the_smaller_one_in_every_geometry() {
+        use crate::geometry::{GeometryConfig, GeometryFamily as F};
+        for family in [
+            F::Euclidean,
+            F::Hyperbolic,
+            F::Spherical,
+            F::Elliptic,
+            F::Torus,
+            F::Mobius,
+            F::KleinBottle,
+            F::Riemannian,
+            F::Inversive,
+            F::Minkowski,
+            F::CayleyKlein,
+        ] {
+            let mut c = Construction::new();
+            c.geometry = GeometryConfig::new(family);
+            let v = c.add_point(Vec2::new(0.05, 0.02)).unwrap();
+            let a = c.add_point(Vec2::new(0.35, 0.04)).unwrap();
+            let b = c.add_point(Vec2::new(0.25, -0.03)).unwrap();
+            let angle = c.add_angle(a, v, b).unwrap();
+            let shape = |c: &Construction| c.view_angles(c.view_map())[0];
+            let around = shape(&c);
+            c.set_angle_inner(angle, true).unwrap();
+            let inner = shape(&c);
+            assert!(inner.3 <= std::f64::consts::PI, "{family:?}: {inner:?}");
+            if matches!(family, F::Minkowski | F::CayleyKlein) {
+                // Their angles were never more than half a turn.
+                assert_eq!(around, inner);
+                continue;
+            }
+            assert!(
+                (around.4 + inner.4 - 2.0 * std::f64::consts::PI).abs() < 1e-9,
+                "{family:?}"
+            );
+            assert!(
+                (around.2 + around.3 - inner.2)
+                    .rem_euclid(2.0 * std::f64::consts::PI)
+                    .cos()
+                    > 1.0 - 1e-12
+            );
+        }
+    }
+
+    #[test]
     fn angles_need_three_distinct_points_and_follow_deletion() {
         let mut c = Construction::new();
         let a = c.add_point(Vec2::new(1.0, 0.0)).unwrap();
@@ -5335,6 +5565,7 @@ mod tests {
             value,
             min: -5.0,
             max: 5.0,
+            step: None,
         }
     }
 
@@ -6214,6 +6445,15 @@ y"
         assert_eq!(Vec2::new(0.3, 0.7).snapped(0.0), Vec2::new(0.3, 0.7));
         assert_eq!(Vec2::new(0.3, 0.7).snapped(f64::NAN), Vec2::new(0.3, 0.7));
         assert_eq!(Vec2::new(0.3, 0.7).snapped(-1.0), Vec2::new(0.3, 0.7));
+        let node = |x, y, dx, dy| Vec2::new(x, y).next_node(Vec2::new(dx, dy), 0.5);
+        assert_eq!(node(1.0, 2.0, 0.2, 0.0), Vec2::new(1.5, 2.0));
+        assert_eq!(node(1.0, 2.0, 0.0, -0.2), Vec2::new(1.0, 1.5));
+        assert_eq!(node(0.5, 0.0, -0.2, 0.0), Vec2::ZERO);
+        // From between two nodes to the nearer end of that way, never past it.
+        assert_eq!(node(1.1, 2.1, 0.2, 0.0), Vec2::new(1.5, 2.0));
+        assert_eq!(node(1.4, 2.1, 0.2, 0.0), Vec2::new(1.5, 2.0));
+        assert_eq!(node(1.4, 2.1, -0.2, 0.0), Vec2::new(1.0, 2.0));
+        assert_eq!(node(0.1 + 0.2 + 0.2, 0.0, 0.2, 0.0), Vec2::new(1.0, 0.0));
         let once = Vec2::new(3.17159, 2.61828).snapped(0.25);
         assert_eq!(once.snapped(0.25), once);
     }
@@ -6535,6 +6775,85 @@ y"
     }
 
     #[test]
+    fn a_slider_with_a_step_is_always_on_one_of_its_places() {
+        let slider = |value, min, max, step| Parameter {
+            name: "n".into(),
+            value,
+            min,
+            max,
+            step: Some(step),
+        };
+        let settled = |value, min, max, step| {
+            let mut c = Construction::new();
+            c.set_parameter(slider(value, min, max, step)).unwrap();
+            c.parameters[0].value
+        };
+        assert_eq!(settled(3.4, 1.0, 10.0, 1.0), 3.0);
+        // The last place is not the end where the range is no whole number of steps, and nothing goes beyond.
+        assert_eq!(settled(10.0, 1.0, 10.0, 2.0), 9.0);
+        assert_eq!(settled(9.9, 0.0, 9.9, 2.0), 8.0);
+        assert_eq!(settled(50.0, 1.0, 10.0, 1.0), 10.0);
+        assert_eq!(settled(-50.0, 1.0, 10.0, 1.0), 1.0);
+        assert_eq!(settled(5.0, 1.0, 1.0, 1.0), 1.0);
+        // No tails, though 3 · 0.1 is 0.30000000000000004, and 0.3 / 0.1 falls short of 3.
+        assert_eq!(settled(0.31, 0.0, 1.0, 0.1).to_string(), "0.3");
+        assert_eq!(settled(9.0, 0.0, 0.3, 0.1).to_string(), "0.3");
+        assert_eq!(settled(0.01, -0.3, 0.3, 0.1).to_string(), "0");
+        assert_eq!(settled(1.0, 0.25, 3.0, 0.1).to_string(), "1.05");
+        for k in 0..=1000 {
+            let value = settled(f64::from(k) * 0.001, 0.0, 1.0, 0.001);
+            assert!(value.to_string().len() <= 5, "{value}");
+        }
+        // A step that no decimals write out still ends where the range does.
+        let pi = std::f64::consts::PI;
+        assert_eq!(settled(9.0, 0.0, 2.0 * pi, pi / 6.0), 2.0 * pi);
+
+        let mut c = Construction::new();
+        for step in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e-300] {
+            assert!(c.set_parameter(slider(3.0, 1.0, 10.0, step)).is_err());
+        }
+        c.set_parameter(slider(3.0, 1.0, 10.0, 1.0)).unwrap();
+        let text = c.add_text("n = {n}", Vec2::ZERO, None).unwrap();
+        let says = |c: &Construction| c.live_texts()[&text].shown.clone();
+        assert_eq!(says(&c), "n = 3");
+        // The number of an integer slider is written out, where a measurement has four digits.
+        c.set_parameter(slider(12_345.0, 0.0, 1e6, 1.0)).unwrap();
+        assert_eq!(says(&c), "n = 12345");
+        c.set_parameter(slider(3.0, 1.0, 10.0, 1.0)).unwrap();
+        c.slide("n", 7.6).unwrap();
+        assert_eq!(c.parameters[0], slider(8.0, 1.0, 10.0, 1.0));
+        c.slide("n", 12.0).unwrap();
+        assert_eq!(c.parameters[0], slider(10.0, 1.0, 10.0, 1.0));
+        // Without a step a slider is as it was: its ends give way.
+        c.parameters[0].step = None;
+        c.slide("n", 12.25).unwrap();
+        assert_eq!(c.parameters[0].max, 12.25);
+        assert!(!c.to_json().unwrap().contains("step"));
+
+        // In a file, and in a still frame of a presentation.
+        c.set_parameter(slider(3.0, 1.0, 10.0, 1.0)).unwrap();
+        let file = c.to_json().unwrap();
+        assert_eq!(Construction::from_json(&file).unwrap(), c);
+        let between = file.replace("\"value\": 3.0", "\"value\": 3.2");
+        assert_ne!(between, file);
+        assert_eq!(Construction::from_json(&between).unwrap(), c);
+        c.set_timeline(vec![timeline::Step {
+            action: timeline::Action::Param,
+            targets: vec![],
+            duration_ms: 1000,
+            camera: None,
+            orbit: None,
+            caption: None,
+            param: Some("n".into()),
+            from: Some(1.0),
+            to: Some(10.0),
+            easing: Some(timeline::Easing::Linear),
+        }])
+        .unwrap();
+        assert_eq!(c.at_time(480).parameters[0].value, 5.0);
+    }
+
+    #[test]
     fn parameter_steps_drive_still_frames_and_survive_edits() {
         use timeline::{Action, Step};
         let mut c = Construction::new();
@@ -6544,6 +6863,7 @@ y"
             value: 5.0,
             min: 0.0,
             max: 10.0,
+            step: None,
         })
         .unwrap();
         c.set_timeline(vec![Step {

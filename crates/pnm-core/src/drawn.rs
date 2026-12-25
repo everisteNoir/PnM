@@ -35,11 +35,14 @@ impl Construction {
             position,
             anchor,
             live: live::is_live(content),
+            math: content.contains('$'),
+            space: live::is_live(content) && !self.solids.is_empty(),
         })
     }
 
     /// Changes what a text says.
     pub fn set_text(&mut self, id: ObjectId, content: &str) -> Result<(), GeometryError> {
+        let with_space = !self.solids.is_empty();
         let object = self
             .objects
             .iter_mut()
@@ -49,6 +52,8 @@ impl Construction {
             content: slot,
             position,
             live: slot_live,
+            math,
+            space,
             ..
         } = &mut object.kind
         else {
@@ -57,6 +62,8 @@ impl Construction {
         check_text(content, *position)?;
         *slot = content.into();
         *slot_live = live::is_live(content);
+        *math = content.contains('$');
+        *space = *slot_live && with_space;
         Ok(())
     }
 
@@ -161,14 +168,17 @@ impl Construction {
                 };
                 let (mut scope, earlier) = self.expr_context(Some(object.id));
                 scope.params.push(parameter.clone());
-                let x = expr::Expr::parse_in(x, &scope).ok()?;
-                let y = expr::Expr::parse_in(y, &scope).ok()?;
-                let mut env = self.expr_env(&earlier);
+                let env = self.expr_env(&earlier);
+                let [x, y] = [x, y].map(|part| {
+                    let formula = expr::Expr::parse_in(part, &scope).ok()?;
+                    Some(formula.program_along(parameter, &env))
+                });
+                let (x, y) = (x?, y?);
+                let (x, y) = (x.along(), y.along());
                 let run = (0..=CURVE_STEPS)
                     .map(|i| {
                         let t = from + (to - from) * f64::from(i) / f64::from(CURVE_STEPS);
-                        env.params.insert(parameter.as_str(), t);
-                        let p = Vec2::new(x.eval_in(0.0, &env), y.eval_in(0.0, &env));
+                        let p = Vec2::new(x(t), y(t));
                         if p.is_valid() {
                             p
                         } else {
@@ -214,6 +224,21 @@ mod tests {
         assert_eq!(back, c);
         c.remove_object(a).unwrap();
         assert!(c.get(held).is_none() && c.get(free).is_some());
+    }
+
+    #[test]
+    fn a_curve_may_be_made_of_integrals_and_derivatives() {
+        let mut c = Construction::new();
+        c.add_formula("f(x) = x^3").unwrap();
+        // The spiral of Cornu, and a curve whose integrand has the parameter in it.
+        let spiral = ("integral(cos(x^2), 0, t)", "integral(sin(x^2), 0, t)");
+        c.add_parametric(spiral.0, spiral.1, "t", 0.0, 2.0).unwrap();
+        c.add_parametric("f'(t)", "integral(t x, 0, 1) + t", "t", 0.0, 2.0)
+            .unwrap();
+        let runs = c.parametric_runs();
+        let end = |k: usize| *runs[k].1.last().unwrap();
+        assert!(end(0).distance(Vec2::new(0.461_461_462, 0.804_776_489)) < 1e-8);
+        assert!(end(1).distance(Vec2::new(12.0, 3.0)) < 1e-9);
     }
 
     #[test]

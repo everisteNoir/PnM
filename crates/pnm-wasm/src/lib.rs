@@ -3,6 +3,8 @@ use pnm_core::geometry::{
     SurfaceKind,
 };
 use pnm_core::inversive::{FlowKind, MotionConfig};
+use pnm_core::places::Drawn;
+use pnm_core::space::{Item, ItemKind, Space};
 use pnm_core::symmetry::{Deck, SymmetryConfig};
 use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Ruling, Vec2};
 use wasm_bindgen::prelude::*;
@@ -23,8 +25,12 @@ pub struct PnmEngine {
     surface: Option<pnm_core::Lift>,
     /// Whether the 3D view wants the skin of its surfaces, to shade them (the Manim stage).
     skin: bool,
-    /// The lines left out of the last [`Self::space_json`], for [`Self::space_lines`].
+    /// The points left out of the last [`Self::space_json`], for [`Self::space_lines`].
     lines: Vec<f64>,
+    /// The round solids as they were last given to the page, for [`Self::space_edges`].
+    round: Vec<pnm_core::solid::RoundSolid>,
+    /// The curves as they were last given to the page, on which [`Self::curve_places`] finds places.
+    drawn: Vec<(pnm_core::ObjectId, Vec<f64>)>,
     /// The unit of length a flat quadric is shown in, chosen by [`Self::fit_surface`].
     unit: f64,
     /// How far the wormhole of the 3D view is twisted, from the catenoid (0) to the helicoid (1).
@@ -53,7 +59,9 @@ impl PnmEngine {
             show_stored: false,
             surface: None,
             skin: false,
+            drawn: Vec::new(),
             lines: Vec::new(),
+            round: Vec::new(),
             unit: 1.0,
             twist: 0.0,
             front: f64::MAX,
@@ -97,6 +105,20 @@ impl PnmEngine {
         let p = match map.conformal() {
             Some(_) => map.point(map.back(Vec2::new(x, y)).snapped(step)),
             None => Vec2::new(x, y).snapped(step),
+        };
+        vec![p.x, p.y]
+    }
+
+    /// The node of that grid next to `(x, y)` on the side `(dx, dy)` points to; returns `[x, y]`.
+    pub fn next_on_grid(&self, x: f64, y: f64, dx: f64, dy: f64, step: f64) -> Vec<f64> {
+        let map = self.view();
+        let (p, toward) = (Vec2::new(x, y), Vec2::new(dx, dy));
+        let p = match map.conformal() {
+            Some(_) => {
+                let at = map.back(p);
+                map.point(at.next_node(map.back(p + toward) - at, step))
+            }
+            None => p.next_node(toward, step),
         };
         vec![p.x, p.y]
     }
@@ -150,7 +172,10 @@ impl PnmEngine {
 
     /// The angle between two lines, from the first one's direction to the second's.
     pub fn add_line_angle(&mut self, first: u32, second: u32) -> Result<u32, JsValue> {
-        self.create(|c| c.add_line_angle(pnm_core::ObjectId(first), pnm_core::ObjectId(second)))
+        self.create(|c| {
+            let id = c.add_line_angle(oid(first), oid(second))?;
+            squared(c, id)
+        })
     }
 
     pub fn add_segment(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
@@ -825,7 +850,7 @@ impl PnmEngine {
     /// Adds objects that only inversive geometry has, given as a JSON list of their kinds, in one undo step; a flow takes the
     /// place of the one there is. Returns their IDs.
     pub fn add_inversive(&mut self, kinds_json: &str) -> Result<Vec<u32>, JsValue> {
-        let kinds: Vec<ObjectKind> = serde_json::from_str(kinds_json).map_err(js_error)?;
+        let kinds = ObjectKind::list_from_json(kinds_json).map_err(js_error)?;
         let made = self
             .history
             .add_inversive(&mut self.construction, kinds)
@@ -1126,28 +1151,133 @@ impl PnmEngine {
     /// Lines, segments and polygon outlines of a hyperbolic or spherical document as polylines, flat:
     /// `[id, count, x0, y0, x1, y1, ..., id, count, ...]`. `pixels_per_unit` is the screen
     /// scale; the polyline stays within `tolerance_px` of the true geodesic.
-    pub fn hyperbolic_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
+    pub fn hyperbolic_curves(&mut self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
         let curves = self
             .construction
             .view_curves(self.view(), pixels_per_unit, tolerance_px);
         let mut out = Vec::new();
-        for (id, points) in curves {
+        for (id, points) in &curves {
             out.push(f64::from(id.0));
             out.push((points.len() / 2) as f64);
             out.extend(points);
         }
+        self.drawn = curves;
         out
     }
 
-    /// Every angle of a hyperbolic or spherical document as `[id, vertex_x, vertex_y, first, sweep, size, ...]`:
+    /// Where the names of curves stand in a picture of the rectangle `frame` (`[x0, y0, x1, y1]`). `wanted` is `[id, half
+    /// width, half height, along, away, ...]`: the size of each name and how far it was moved, in pixels. The answer is `[id, x, y,
+    /// along, side, ...]`: the middle of the name, the direction of the curve beside it in radians, and 1 if it stands to the
+    /// left of the curve or -1. A curve that is not seen has none. Where lines are not straight, the curves are those of the
+    /// last [`Self::hyperbolic_curves`].
+    pub fn curve_places(&self, frame: &[f64], pixels_per_unit: f64, wanted: &[f64]) -> Vec<f64> {
+        let Some(drawn) = self.picture(frame, pixels_per_unit) else {
+            return Vec::new();
+        };
+        wanted
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .filter_map(|w| {
+                let place = drawn.name(oid(w[0] as u32), Vec2::new(w[1], w[2]), [w[3], w[4]])?;
+                Some([w[0], place.at.x, place.at.y, place.along, place.side])
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// The strokes of the marks at the middle of lines, in the picture of [`Self::curve_places`]. `wanted` is `[id, ticks, arrows, turn,
+    /// ...]`: how many there are, parts of one too while it grows, and which way the arrows point, from 1 for forth to -1 for
+    /// back, or NaN for as they are to. The answer is `[id, turn, n, x1, y1, ... xn, yn, ...]`: which way they are to point, and the strokes, with NaN between two.
+    pub fn curve_marks(&self, frame: &[f64], pixels_per_unit: f64, wanted: &[f64]) -> Vec<f64> {
+        let Some(drawn) = self.picture(frame, pixels_per_unit) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for [id, ticks, arrows, turn] in wanted.as_chunks::<4>().0 {
+            let marks = drawn.marks(
+                oid(*id as u32),
+                *ticks,
+                *arrows,
+                (!turn.is_nan()).then_some(*turn),
+            );
+            let Some((usual, strokes)) = marks else {
+                continue;
+            };
+            let points = strokes.join(&Vec2::new(f64::NAN, f64::NAN));
+            out.extend([*id, usual, points.len() as f64]);
+            out.extend(points.iter().flat_map(|p| [p.x, p.y]));
+        }
+        out
+    }
+
+    /// Where the names of [`Self::space_names`] stand in the rectangle `frame` (`[x0, y0, x1, y1]`) of the screen, in pixels, y up. `lines` is
+    /// `[id, half width, half height, along, away, middle, x inside, y inside, n, x1, y1, ... xn, yn, ...]`, each line as it is seen,
+    /// and the answer is that of [`Self::curve_places`].
+    pub fn names_beside(&self, frame: &[f64], lines: &[f64]) -> Vec<f64> {
+        let [x0, y0, x1, y1] = *frame else {
+            return Vec::new();
+        };
+        let frame = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        let (mut rest, mut out) = (lines, Vec::new());
+        while let [id, w, h, forth, away, middle, x, y, n, points @ ..] = rest {
+            let Some((flat, next)) = points.split_at_checked(2 * *n as usize) else {
+                break;
+            };
+            rest = next;
+            let run = flat
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| Vec2::new(p[0], p[1]))
+                .collect();
+            let name = pnm_core::places::Name {
+                half: Vec2::new(*w, *h),
+                moved: [*forth, *away],
+                middle: *middle != 0.0,
+                inside: Some(Vec2::new(*x, *y)).filter(|p| p.is_finite()),
+            };
+            if let Some(place) = name.beside(&[run], frame, 1.0) {
+                out.extend([*id, place.at.x, place.at.y, place.along, place.side]);
+            }
+        }
+        out
+    }
+
+    /// The names that stand beside lines in the 3D view, as JSON.
+    pub fn space_names(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.space_names()).map_err(js_error)
+    }
+
+    /// Shows or hides the names of curves on the figure. One without a name gets the next free letter.
+    pub fn show_names(&mut self, ids: Vec<u32>, shown: bool) -> Result<(), JsValue> {
+        for id in ids.into_iter().map(oid) {
+            self.history
+                .record_edit(&mut self.construction, id, |c| c.show_name(id, shown))
+                .map_err(js_error)?;
+        }
+        Ok(())
+    }
+
+    /// Every angle as `[id, vertex_x, vertex_y, first, sweep, size, right, ...]`:
     /// the first arm leaves at `first` radians and the arc opens counter-clockwise by `sweep` radians; `size`
-    /// is what the angle measures, which differs from `sweep` in a model that bends angles.
+    /// is what the angle measures, which differs from `sweep` in a model that bends angles; `right` is 1 for a right
+    /// angle and 0 for any other.
     pub fn hyperbolic_angles(&self) -> Vec<f64> {
         self.construction
             .view_angles(self.view())
             .into_iter()
             .flat_map(|(id, vertex, first, sweep, size)| {
-                [f64::from(id.0), vertex.x, vertex.y, first, sweep, size]
+                let right = f64::from(self.construction.is_right_angle(size));
+                [
+                    f64::from(id.0),
+                    vertex.x,
+                    vertex.y,
+                    first,
+                    sweep,
+                    size,
+                    right,
+                ]
             })
             .collect()
     }
@@ -1230,7 +1360,66 @@ impl PnmEngine {
         self.create(|c| c.add_measure(quantity, ids))
     }
 
-    /// What is written before the number of a measurement: `d`, or `u·v` for a dot product.
+    /// Adds a region under a graph or between two, given as the kind of its object in JSON. The names in its formulas are
+    /// looked up in the figure.
+    pub fn add_graph_area(&mut self, kind: &str) -> Result<u32, JsValue> {
+        let area = graph_area(kind)?;
+        self.create(|c| c.add_graph_area(area))
+    }
+
+    /// Gives the region `id` other ends, another rule or another number: `kind` is what it becomes.
+    pub fn set_graph_area(&mut self, id: u32, kind: &str) -> Result<(), JsValue> {
+        let area = graph_area(kind)?;
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| {
+                c.set_graph_area(oid(id), area)
+            })
+            .map_err(js_error)
+    }
+
+    /// The outlines of the region `id` in the box, which is `cols` places wide: each run of points is followed by a NaN and by
+    /// what it is: 0 a piece above, 1 a piece below, 2 and 3 the same for the strips of a sum, 4 the line at an end, 5 the
+    /// points whose heights the strips have. Nothing while the region has no ends or strips.
+    pub fn graph_area(
+        &self,
+        id: u32,
+        x_min: f64,
+        y_min: f64,
+        x_max: f64,
+        y_max: f64,
+        cols: u32,
+    ) -> Option<Vec<f64>> {
+        let frame = (Vec2::new(x_min, y_min), Vec2::new(x_max, y_max));
+        let drawn = (self.construction).graph_area(oid(id), frame, cols as usize)?;
+        let strip = if drawn.strips { 2.0 } else { 0.0 };
+        let mut flat = Vec::new();
+        for (below, ring) in &drawn.pieces {
+            flat.extend(ring.iter().flat_map(|p| [p.x, p.y]));
+            flat.extend([f64::NAN, strip + f64::from(u8::from(*below))]);
+        }
+        for end in &drawn.ends {
+            flat.extend(end.iter().flat_map(|p| [p.x, p.y]));
+            flat.extend([f64::NAN, 4.0]);
+        }
+        if !drawn.chosen.is_empty() {
+            flat.extend(drawn.chosen.iter().flat_map(|p| [p.x, p.y]));
+            flat.extend([f64::NAN, 5.0]);
+        }
+        Some(flat)
+    }
+
+    /// Two opposite corners `[x, y, x, y]` of what a view should show of the region `id`.
+    pub fn graph_area_frame(&self, id: u32) -> Option<Vec<f64>> {
+        let corners = self.construction.graph_area_frame(oid(id))?;
+        Some(corners.iter().flat_map(|p| [p.x, p.y]).collect())
+    }
+
+    /// Why the region `id` has no number now.
+    pub fn graph_area_problem(&self, id: u32) -> Option<String> {
+        self.construction.graph_area_problem(oid(id))
+    }
+
+    /// What is written before the number of a measurement: `d`, or `u·v` for a dot product; for a region which number it is.
     pub fn measure_name(&self, id: u32) -> String {
         self.construction.measure_name(oid(id))
     }
@@ -1338,14 +1527,33 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// What each text with values in it says now, as JSON `[[id, shown, problem], ...]`; `problem` says why there is a
-    /// `?` in it, or is null.
+    /// A text with formulas as plain words.
+    pub fn plain_text(&self, text: &str) -> String {
+        pnm_core::tex::plain_text(text)
+    }
+
+    /// Each of `texts` in the letters of the TrueType file `font`, as SVG path data in sizes of the letters; `?` where the
+    /// font does not have them all.
+    pub fn letter_outlines(
+        &self,
+        font: Vec<u8>,
+        texts: Vec<String>,
+    ) -> Result<Vec<String>, JsValue> {
+        let font = pnm_core::pdf_font::TrueType::parse(font).map_err(|e| JsValue::from_str(&e))?;
+        Ok(texts
+            .iter()
+            .map(|text| font.written(text).unwrap_or_else(|| "?".into()))
+            .collect())
+    }
+
+    /// What each text with values in it says now, as JSON `[[id, shown, problem, space], ...]`; `problem` says why there is a
+    /// `?` in it, or is null, and `space` whether it writes a value of something in space.
     pub fn live_texts(&self) -> Result<String, JsValue> {
         let texts: Vec<_> = self
             .construction
             .live_texts()
             .into_iter()
-            .map(|(id, text)| (id.0, text.shown, text.problem))
+            .map(|(id, text)| (id.0, text.shown, text.problem, text.space))
             .collect();
         serde_json::to_string(&texts).map_err(js_error)
     }
@@ -1402,6 +1610,8 @@ impl PnmEngine {
         self.export_time = (time_ms >= 0.0).then_some(time_ms as u32);
     }
 
+    /// `typeset` holds the texts with formulas as the page has laid them out (JSON of `pnm_core::typeset::Typeset`);
+    /// without it they are read as plain words.
     pub fn export_text(
         &self,
         format: &str,
@@ -1409,8 +1619,9 @@ impl PnmEngine {
         grid: bool,
         axes: bool,
         labels: bool,
+        typeset: Option<String>,
     ) -> Result<String, JsValue> {
-        let options = export_options(theme, grid, axes, labels);
+        let options = export_options(theme, grid, axes, labels, typeset)?;
         match format {
             "svg" => pnm_core::export::to_svg(&self.export_source(), &options),
             "tikz" => pnm_core::export::to_tikz(&self.export_source(), &options),
@@ -1427,13 +1638,10 @@ impl PnmEngine {
         axes: bool,
         labels: bool,
         face: &str,
+        typeset: Option<String>,
     ) -> Result<Vec<u8>, JsValue> {
-        let mut options = export_options(theme, grid, axes, labels);
-        options.face = match face {
-            "times" => pnm_core::export::PdfFace::Times,
-            "courier" => pnm_core::export::PdfFace::Courier,
-            _ => pnm_core::export::PdfFace::Helvetica,
-        };
+        let mut options = export_options(theme, grid, axes, labels, typeset)?;
+        options.face = pdf_face(face);
         pnm_core::export::to_pdf(&self.export_source(), &options).map_err(js_error)
     }
 
@@ -1445,14 +1653,42 @@ impl PnmEngine {
         axes: bool,
         labels: bool,
         font: Vec<u8>,
+        typeset: Option<String>,
     ) -> Result<Vec<u8>, JsValue> {
         let font = pnm_core::pdf_font::TrueType::parse(font).map_err(|e| JsValue::from_str(&e))?;
         pnm_core::export::to_pdf_embedded(
             &self.export_source(),
-            &export_options(theme, grid, axes, labels),
+            &export_options(theme, grid, axes, labels, typeset)?,
             &font,
         )
         .map_err(js_error)
+    }
+
+    /// The 3D view as TikZ, from what the page has drawn of it (JSON of `pnm_core::picture::Picture`).
+    pub fn picture_tikz(&self, picture: &str) -> Result<String, JsValue> {
+        let picture: pnm_core::picture::Picture =
+            serde_json::from_str(picture).map_err(js_error)?;
+        let options = export_options("print", false, false, true, None)?;
+        picture.to_tikz(&options).map_err(js_error)
+    }
+
+    /// The same as PDF; `face`, `font` and `typeset` are as for a figure of the plane.
+    pub fn picture_pdf(
+        &self,
+        picture: &str,
+        face: &str,
+        font: Option<Vec<u8>>,
+        typeset: Option<String>,
+    ) -> Result<Vec<u8>, JsValue> {
+        let picture: pnm_core::picture::Picture =
+            serde_json::from_str(picture).map_err(js_error)?;
+        let mut options = export_options("print", false, false, true, typeset)?;
+        options.face = pdf_face(face);
+        let font = font
+            .map(pnm_core::pdf_font::TrueType::parse)
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e))?;
+        picture.to_pdf(&options, font.as_ref()).map_err(js_error)
     }
 
     /// Replaces the document with a GeoGebra construction (`geogebra.xml` text). Returns the
@@ -1501,8 +1737,21 @@ impl PnmEngine {
         self.create(|c| c.add_ellipse(oid(f1), oid(f2), oid(through)))
     }
 
-    pub fn add_angle(&mut self, a: u32, vertex: u32, b: u32) -> Result<u32, JsValue> {
-        self.create(|c| c.add_angle(oid(a), oid(vertex), oid(b)))
+    /// The angle at `vertex`: the inner one between the rays to `a` and `b`, or the one anticlockwise from the first to the second.
+    pub fn add_angle(&mut self, a: u32, vertex: u32, b: u32, inner: bool) -> Result<u32, JsValue> {
+        self.create(|c| {
+            let id = c.add_angle(oid(a), oid(vertex), oid(b))?;
+            c.set_angle_inner(id, inner)?;
+            squared(c, id)
+        })
+    }
+
+    pub fn set_angle_inner(&mut self, id: u32, inner: bool) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| {
+                c.set_angle_inner(oid(id), inner)
+            })
+            .map_err(js_error)
     }
 
     pub fn add_locus(&mut self, tracer: u32, mover: u32) -> Result<u32, JsValue> {
@@ -1709,6 +1958,7 @@ impl PnmEngine {
         value: f64,
         min: f64,
         max: f64,
+        step: Option<f64>,
     ) -> Result<(), JsValue> {
         self.construction
             .set_parameter(pnm_core::Parameter {
@@ -1716,23 +1966,31 @@ impl PnmEngine {
                 value,
                 min,
                 max,
+                step,
             })
             .map_err(js_error)
     }
 
-    /// Makes a slider, or sets the one with this name; making one can be undone.
+    /// Moves a slider: one with a step to the nearest of its places, while the ends of another give way.
+    pub fn slide(&mut self, name: &str, value: f64) -> Result<(), JsValue> {
+        self.construction.slide(name, value).map_err(js_error)
+    }
+
+    /// Makes a slider, or sets the one with this name; all but another value can be undone.
     pub fn add_slider(
         &mut self,
         name: &str,
         value: f64,
         min: f64,
         max: f64,
+        step: Option<f64>,
     ) -> Result<(), JsValue> {
         let slider = pnm_core::Parameter {
             name: name.to_string(),
             value,
             min,
             max,
+            step,
         };
         self.history
             .record_slider(&mut self.construction, slider)
@@ -1747,75 +2005,84 @@ impl PnmEngine {
     }
 
     /// The 3D items of the document as JSON: imported static geometry plus the live objects
-    /// (those carry an `id`). On the quadric of a Cayley–Klein plane its polylines are empty, and
-    /// [`Self::space_lines`] gives their points.
+    /// (those carry an `id`). Its polylines and polygons are empty, and [`Self::space_lines`] gives their points;
+    /// polygons that differ in nothing else are one there.
     pub fn space_json(&mut self) -> Result<String, JsValue> {
+        // Thousands of points on every move of the pointer: as text they cost more than everything else.
+        self.lines.clear();
+        self.round = self.construction.round_solids();
+        let mut items: Vec<Item> = Vec::new();
+        for mut item in self.space_items() {
+            let runs = match &mut item.kind {
+                ItemKind::Polyline { runs } => std::mem::take(runs),
+                ItemKind::Polygon { ring } => vec![std::mem::take(ring)],
+                _ => Vec::new(),
+            };
+            let face = matches!(item.kind, ItemKind::Polygon { .. });
+            let drawn = face || matches!(item.kind, ItemKind::Polyline { .. });
+            if face && items.last() == Some(&item) {
+                self.lines.pop(); // one more face of the same
+            } else {
+                items.push(item);
+            }
+            for run in runs.iter().filter(|run| !run.is_empty()) {
+                self.lines.push(run.len() as f64);
+                self.lines.extend(run.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+            if drawn {
+                self.lines.push(0.0);
+            }
+        }
+        serde_json::to_string(&Space { items }).map_err(js_error)
+    }
+
+    fn space_items(&self) -> Vec<Item> {
         if let Some(lift) = self.lift() {
             // The plane on a surface, with the space fading while the ball comes or goes.
-            let mut space = pnm_core::space::Space {
-                items: self.construction.hyperbolic_surface_items(lift),
-            };
+            let mut items = self.construction.hyperbolic_surface_items(lift);
             if self.skin {
-                space.items.extend(lift.skin());
+                items.extend(lift.skin());
             }
-            return serde_json::to_string(&space).map_err(js_error);
+            return items;
         }
         let curved = self.construction.on_curved_surface();
         if !curved && !self.construction.glued_domain().is_empty() {
-            let space = pnm_core::space::Space {
-                items: self.construction.glued_surface_items(),
-            };
-            return serde_json::to_string(&space).map_err(js_error);
+            return self.construction.glued_surface_items();
         }
-        let ball = self.construction.is_inversive();
-        if ball || curved || self.construction.on_quadric() {
-            // A curved surface, a Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite
-            // points, or the Riemann sphere above the flat picture.
-            let mut space = pnm_core::space::Space {
-                items: if ball {
-                    let mut items = self.construction.riemann_sphere_items();
-                    items.extend(self.construction.riemann_sphere_shadow());
-                    items
-                } else if curved {
-                    self.construction.curved_surface_items(self.twist)
-                } else {
-                    self.construction.ck_surface_items(self.unit)
-                },
-            };
-            // Thousands of points on every move of the pointer: as text they cost more than everything else.
-            self.lines.clear();
-            for item in &mut space.items {
-                if let pnm_core::space::ItemKind::Polyline { runs } = &mut item.kind {
-                    for run in runs.drain(..) {
-                        self.lines.push(run.len() as f64);
-                        self.lines.extend(run.iter().flat_map(|p| [p.x, p.y, p.z]));
-                    }
-                    self.lines.push(0.0);
-                }
-            }
-            return serde_json::to_string(&space).map_err(js_error);
+        // A curved surface, a Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite
+        // points, or the Riemann sphere above the flat picture.
+        if self.construction.is_inversive() {
+            let mut items = self.construction.riemann_sphere_items();
+            items.extend(self.construction.riemann_sphere_shadow());
+            return items;
         }
-        let mut space = self.construction.space.clone();
+        if curved {
+            return self.construction.curved_surface_items(self.twist);
+        }
+        if self.construction.on_quadric() {
+            return self.construction.ck_surface_items(self.unit);
+        }
+        let mut items = self.construction.space.items.clone();
         let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
-        space.items.extend(self.construction.solid_items(reach));
+        items.extend(self.construction.solid_items(reach));
         if self.construction.geometry.family == GeometryFamily::Hyperbolic {
             // The boundary of the ball the space is shown in.
-            space.items.push(pnm_core::hyperbolic_boundary());
+            items.push(pnm_core::hyperbolic_boundary());
             if self.skin {
-                space.items.extend(pnm_core::ball_skin());
+                items.extend(pnm_core::ball_skin());
             }
         }
         if self.construction.geometry.family == GeometryFamily::Spherical {
             // A spherical document is shown as a globe: the sphere's graticule with the figure on it.
-            space.items.extend(self.construction.spherical_items());
+            items.extend(self.construction.spherical_items());
         } else if self.construction.geometry.family == GeometryFamily::Elliptic {
             // An elliptic one as a hemisphere whose rim is glued to itself.
-            space.items.extend(self.construction.elliptic_items());
+            items.extend(self.construction.elliptic_items());
         } else if self.construction.geometry.family == GeometryFamily::Projective {
             // A projective one as the sphere model: points are pairs of opposite points, lines great circles.
-            space.items.extend(self.construction.projective_items());
+            items.extend(self.construction.projective_items());
         }
-        serde_json::to_string(&space).map_err(js_error)
+        items
     }
 
     /// The copies of a kaleidoscope on the surface shown, for the graphics card: how many groups there are, for each its ID
@@ -1840,10 +2107,33 @@ impl PnmEngine {
         out
     }
 
-    /// The polylines left out of the last [`Self::space_json`], one after another: for each run the number of its
-    /// points and their `x, y, z`, and a 0 after the last run of each.
+    /// The polylines and polygons left out of the last [`Self::space_json`], one after another: for each run or face
+    /// the number of its points and their `x, y, z`, and a 0 after the last of each.
     pub fn space_lines(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.lines)
+    }
+
+    /// The lines of the round solids of the last [`Self::space_json`] as they are seen from a place: for each piece the
+    /// number of its solid, whether that solid hides it (1 or 0), how many points it has, and their `x, y, z`.
+    pub fn space_edges(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
+        let eye = pnm_core::space::Vec3::new(x, y, z);
+        let mut out = Vec::new();
+        for round in &self.round {
+            for run in round.edges(eye) {
+                out.extend([
+                    f64::from(round.id),
+                    f64::from(u8::from(run.hidden)),
+                    run.points.len() as f64,
+                ]);
+                out.extend(run.points.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+        }
+        out
+    }
+
+    /// Why round solids are not there now: JSON of pairs of the number of one and the reason.
+    pub fn missing_round_solids(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.missing_round_solids()).map_err(js_error)
     }
 
     /// Whether `space_json` also gives the skin of the surface shown (polygons labelled `skin`), for a view
@@ -1982,7 +2272,7 @@ impl PnmEngine {
             return shown.count();
         }
         self.construction.space.items.len()
-            + self.construction.solid_items(1.0e5).len()
+            + self.construction.solids.len()
             + match self.construction.geometry.family {
                 GeometryFamily::Spherical => self.construction.spherical_items().len(),
                 GeometryFamily::Projective => self.construction.projective_items().len(),
@@ -2026,7 +2316,7 @@ impl PnmEngine {
 
     /// Adds a live 3D object given as JSON (`{"type":"segment","data":{"a":1,"b":2}}`).
     pub fn add_solid(&mut self, kind_json: &str) -> Result<u32, JsValue> {
-        let kind: pnm_core::solid::SolidKind = serde_json::from_str(kind_json).map_err(js_error)?;
+        let kind = pnm_core::solid::SolidKind::from_json(kind_json).map_err(js_error)?;
         self.solid_edit(|c| c.add_solid(kind))
     }
 
@@ -2138,16 +2428,23 @@ impl PnmEngine {
     }
 
     pub fn set_solid_hidden(&mut self, id: u32, hidden: bool) -> Result<(), JsValue> {
-        let before = (
-            self.construction.solids.clone(),
-            self.construction.next_solid_id,
-        );
-        self.construction
-            .set_solid_hidden(id, hidden)
-            .map_err(js_error)?;
-        self.solid_undo.push(before);
-        self.solid_redo.clear();
-        Ok(())
+        self.solid_edit(|c| c.set_solid_hidden(id, hidden))
+    }
+
+    /// Names a 3D object; an empty name takes its name away.
+    pub fn set_solid_label(&mut self, id: u32, label: Option<String>) -> Result<(), JsValue> {
+        let label = label.filter(|text| !text.is_empty());
+        self.solid_edit(|c| c.set_solid_label(id, label))
+    }
+
+    /// Shows or hides the names of lines of space. One without a name gets the next free letter.
+    pub fn show_solid_names(&mut self, ids: Vec<u32>, shown: bool) -> Result<(), JsValue> {
+        self.solid_edit(|c| ids.iter().try_for_each(|id| c.show_solid_name(*id, shown)))
+    }
+
+    /// Moves the name of a line of space `[along, away]` from its usual place, or puts it back there.
+    pub fn move_solid_name(&mut self, id: u32, offset: &[f64]) -> Result<(), JsValue> {
+        self.solid_edit(|c| c.move_solid_name(id, offset.try_into().ok()))
     }
 
     /// How many steps each undo stack holds: `[2D, 3D]`, so the page can interleave them in time order.
@@ -2167,11 +2464,7 @@ impl PnmEngine {
         let Some((solids, next)) = self.solid_undo.pop() else {
             return false;
         };
-        let now = (
-            std::mem::replace(&mut self.construction.solids, solids),
-            self.construction.next_solid_id,
-        );
-        self.construction.next_solid_id = next;
+        let now = self.construction.swap_solids(solids, next);
         self.solid_redo.push(now);
         true
     }
@@ -2180,11 +2473,7 @@ impl PnmEngine {
         let Some((solids, next)) = self.solid_redo.pop() else {
             return false;
         };
-        let now = (
-            std::mem::replace(&mut self.construction.solids, solids),
-            self.construction.next_solid_id,
-        );
-        self.construction.next_solid_id = next;
+        let now = self.construction.swap_solids(solids, next);
         self.solid_undo.push(now);
         true
     }
@@ -2757,6 +3046,16 @@ fn flat_runs(runs: Vec<Vec<Vec2>>) -> Vec<f64> {
     flat
 }
 
+/// A new angle has a square where it is a right one; those of older drawings have none.
+fn squared(c: &mut Construction, id: ObjectId) -> Result<ObjectId, GeometryError> {
+    let style = pnm_core::Style {
+        square: true,
+        ..Default::default()
+    };
+    c.set_style(id, Some(style))?;
+    Ok(id)
+}
+
 fn oid(id: u32) -> pnm_core::ObjectId {
     pnm_core::ObjectId(id)
 }
@@ -2766,8 +3065,10 @@ fn export_options(
     grid: bool,
     axes: bool,
     labels: bool,
-) -> pnm_core::export::ExportOptions {
-    pnm_core::export::ExportOptions {
+    typeset: Option<String>,
+) -> Result<pnm_core::export::ExportOptions, JsValue> {
+    let typeset = typeset.map(|text| serde_json::from_str(&text));
+    Ok(pnm_core::export::ExportOptions {
         theme: match theme {
             "universe" => pnm_core::export::Theme::Universe,
             "manim" => pnm_core::export::Theme::Manim,
@@ -2777,6 +3078,15 @@ fn export_options(
         grid,
         axes,
         labels,
+        typeset: typeset.transpose().map_err(js_error)?.unwrap_or_default(),
+    })
+}
+
+fn pdf_face(name: &str) -> pnm_core::export::PdfFace {
+    match name {
+        "times" => pnm_core::export::PdfFace::Times,
+        "courier" => pnm_core::export::PdfFace::Courier,
+        _ => pnm_core::export::PdfFace::Helvetica,
     }
 }
 
@@ -2785,6 +3095,26 @@ impl PnmEngine {
     fn lift(&self) -> Option<pnm_core::Lift> {
         self.surface
             .filter(|_| self.construction.geometry.family == GeometryFamily::Hyperbolic)
+    }
+
+    /// The curves as they are drawn in a picture of the rectangle `frame` (`[x0, y0, x1, y1]`).
+    fn picture(&self, frame: &[f64], pixels_per_unit: f64) -> Option<Drawn<'_>> {
+        let [x0, y0, x1, y1] = *frame else {
+            return None;
+        };
+        let curves: &[_] = if self.construction.is_drawn_straight() {
+            &[]
+        } else {
+            &self.drawn
+        };
+        let frame = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        Some(Drawn::new(
+            &self.construction,
+            self.view(),
+            frame,
+            pixels_per_unit,
+            curves,
+        ))
     }
 
     /// The view positions and curves are given in just now.
@@ -2815,18 +3145,18 @@ impl PnmEngine {
         shown
     }
 
-    fn solid_edit(
+    fn solid_edit<T>(
         &mut self,
-        build: impl FnOnce(&mut Construction) -> Result<u32, GeometryError>,
-    ) -> Result<u32, JsValue> {
+        build: impl FnOnce(&mut Construction) -> Result<T, GeometryError>,
+    ) -> Result<T, JsValue> {
         let before = (
             self.construction.solids.clone(),
             self.construction.next_solid_id,
         );
-        let id = build(&mut self.construction).map_err(js_error)?;
+        let made = build(&mut self.construction).map_err(js_error)?;
         self.solid_undo.push(before);
         self.solid_redo.clear();
-        Ok(id)
+        Ok(made)
     }
 
     /// Several objects made together: one undo step, and nothing at all when it fails.
@@ -2854,6 +3184,15 @@ impl PnmEngine {
 impl Default for PnmEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The region in the JSON of an object's kind.
+fn graph_area(kind: &str) -> Result<pnm_core::graph_area::GraphArea, JsValue> {
+    let mut kinds = pnm_core::ObjectKind::list_from_json(&format!("[{kind}]")).map_err(js_error)?;
+    match kinds.pop() {
+        Some(pnm_core::ObjectKind::GraphArea(area)) => Ok(area),
+        _ => Err(JsValue::from_str("this is no region under a graph")),
     }
 }
 

@@ -487,15 +487,16 @@ export function nextModel(geometry: string, id: string): ModelInfo {
   return models[(models.findIndex((m) => m.id === id) + 1) % models.length] ?? modelOf(id);
 }
 
-/** Where the plane of a hyperbolic document is shown: flat (`ball`, the engine's name for the plane as it is
- *  kept, used outside the 3D view), or on one of the surfaces the 3D view offers. */
+/** What the 3D view of a hyperbolic document shows: the space itself (`ball`, also the engine's name for the plane as
+ *  it is kept, used outside the 3D view), or the plane on a surface. */
 export type SurfaceId = 'ball' | 'hemisphere' | 'hyperboloid' | 'pseudosphere';
 
-/** The models of the plane the 3D view offers. */
+/** The models of the plane the 3D view offers, then hyperbolic space, which the menu sets apart. */
 export const SURFACES: { id: SurfaceId; name: string; note: string }[] = [
   { id: 'hemisphere', name: 'Hemisphere', note: 'lines are upright half circles' },
   { id: 'hyperboloid', name: 'Hyperboloid', note: 'the plane in space-time' },
   { id: 'pseudosphere', name: 'Pseudosphere', note: 'part of the plane, curved as it is' },
+  { id: 'ball', name: '3D space', note: 'hyperbolic space in the Poincaré ball' },
 ];
 
 export const surfaceOf = (id: SurfaceId) => SURFACES.find((s) => s.id === id) ?? SURFACES[0];

@@ -125,10 +125,7 @@
     presentCaption = frameData.caption ?? '';
     const driven = Object.entries((frameData.params ?? {}) as Record<string, number>).filter(([name]) => parameters.some((p) => p.name === name));
     if (driven.length) {
-      for (const [name, value] of driven) {
-        const p = parameters.find((q) => q.name === name)!;
-        try { engine.set_parameter(name, value, Math.min(p.min, value), Math.max(p.max, value)); } catch { /* a slider that no longer exists */ }
-      }
+      for (const [name, value] of driven) { try { engine.slide(name, value); } catch { /* a slider that no longer exists */ } }
       readParameters();
       invalidateImplicit();
       readGeometry();
@@ -147,6 +144,7 @@
     try {
       recording = startRecording({
         layers: () => [cosmosCanvas, mode === '3d' ? document.querySelector<HTMLCanvasElement>('canvas.space3d') : canvas],
+        over: (context) => { if (mode === '3d') space3d?.paintWords(context); },
         caption: () => presentCaption,
         background: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#000000',
       });
@@ -193,7 +191,7 @@
     viewTarget = null;
     if (mode === '3d') space3d?.setOrbit(baseOrbit.yaw, baseOrbit.pitch, baseOrbit.zoom);
     if (engine && baseParameters.length) {
-      for (const p of baseParameters) { try { engine.set_parameter(p.name, p.value, p.min, p.max); } catch { /* removed meanwhile */ } }
+      for (const p of baseParameters) { try { engine.set_parameter(p.name, p.value, p.min, p.max, p.step); } catch { /* removed meanwhile */ } }
       readParameters();
       invalidateImplicit();
       readGeometry();

@@ -45,10 +45,11 @@ enum Operation {
     /// Several objects that changed together, each before and after.
     ReplaceMany(Vec<(GeometryObject, GeometryObject)>),
     /// A slider that was made, or removed from its place in the list. Its value is no part of what is undone.
+    /// A slider made, removed, or given another range or step.
     Slider {
-        slider: Parameter,
+        before: Option<Parameter>,
+        after: Option<Parameter>,
         at: usize,
-        made: bool,
     },
     /// A constraint edit or solve, with the free points it moved (id, from, to).
     Constraints {
@@ -107,17 +108,22 @@ pub struct History {
 }
 
 /// Puts a slider back in its place, unless there is one with its name again, or takes it away.
-fn put_slider(construction: &mut Construction, slider: &Parameter, at: usize, there: bool) {
-    if !there {
+fn put_slider(
+    construction: &mut Construction,
+    was: &Option<Parameter>,
+    now: &Option<Parameter>,
+    at: usize,
+) {
+    let sliders = &mut construction.parameters;
+    match (was, now) {
         // What needed it was made after it, and is gone.
-        let _ = construction.remove_parameter(&slider.name);
-    } else if !construction
-        .parameters
-        .iter()
-        .any(|p| p.name == slider.name)
-    {
-        let at = at.min(construction.parameters.len());
-        construction.parameters.insert(at, slider.clone());
+        (Some(was), None) => drop(construction.remove_parameter(&was.name)),
+        (_, Some(now)) => match sliders.iter_mut().find(|p| p.name == now.name) {
+            Some(slider) if was.is_some() => *slider = now.clone(),
+            Some(_) => {}
+            None => sliders.insert(at.min(sliders.len()), now.clone()),
+        },
+        (None, None) => {}
     }
 }
 
@@ -205,19 +211,23 @@ impl History {
         Ok(made)
     }
 
-    /// Makes a slider as one undoable step. For one there is already, only its value and its ends change.
+    /// Makes a slider, or gives the one with its name another range or step, as one undoable step. Its value alone is no step.
     pub fn record_slider(
         &mut self,
         construction: &mut Construction,
         slider: Parameter,
     ) -> Result<(), GeometryError> {
-        let at = construction.parameters.len();
-        construction.set_parameter(slider.clone())?;
-        if construction.parameters.len() > at {
+        let sliders = &construction.parameters;
+        let at = (sliders.iter().position(|p| p.name == slider.name)).unwrap_or(sliders.len());
+        let before = sliders.get(at).cloned();
+        construction.set_parameter(slider)?;
+        let after = construction.parameters[at].clone();
+        let shape = |p: &Parameter| (p.min, p.max, p.step);
+        if before.as_ref().map(shape) != Some(shape(&after)) {
             self.push(Operation::Slider {
-                slider,
+                before,
+                after: Some(after),
                 at,
-                made: true,
             });
         }
         Ok(())
@@ -235,9 +245,9 @@ impl History {
         let slider = construction.parameters[at].clone();
         construction.remove_parameter(name)?;
         self.push(Operation::Slider {
-            slider,
+            before: Some(slider),
+            after: None,
             at,
-            made: false,
         });
         Ok(())
     }
@@ -442,7 +452,7 @@ impl History {
         id: ObjectId,
         label: Option<String>,
     ) -> Result<(), GeometryError> {
-        if !construction.is_written(id) {
+        if !construction.is_written(id) && !construction.is_called(id) {
             return self.record_edit(construction, id, |c| c.set_label(id, label));
         }
         let mut after = construction.clone();
@@ -644,8 +654,8 @@ impl History {
                 let _ = shift_all(construction, from, Vec2::ZERO);
             }
             Operation::Bend { before, .. } => replace_document(construction, before),
-            Operation::Slider { slider, at, made } => {
-                put_slider(construction, slider, *at, !*made);
+            Operation::Slider { before, after, at } => {
+                put_slider(construction, after, before, *at);
             }
         }
         self.redo.push(operation);
@@ -701,7 +711,9 @@ impl History {
                 let _ = shift_all(construction, from, *by);
             }
             Operation::Bend { after, .. } => replace_document(construction, after),
-            Operation::Slider { slider, at, made } => put_slider(construction, slider, *at, *made),
+            Operation::Slider { before, after, at } => {
+                put_slider(construction, before, after, *at);
+            }
         }
         self.undo.push(operation);
         true
@@ -1338,6 +1350,7 @@ mod tests {
             value: 2.0,
             min: 0.0,
             max: 3.0,
+            step: None,
         };
         c.set_parameter(slider.clone()).unwrap();
         assert!(history.undo(&mut c));
@@ -1347,12 +1360,42 @@ mod tests {
     }
 
     #[test]
+    fn another_step_of_a_slider_can_be_undone() {
+        let slider = |value, max, step| Parameter {
+            name: "n".into(),
+            value,
+            min: 1.0,
+            max,
+            step,
+        };
+        let mut c = Construction::new();
+        let mut h = History::new();
+        h.record_slider(&mut c, slider(3.4, 10.0, None)).unwrap();
+        h.record_slider(&mut c, slider(3.4, 10.0, Some(1.0)))
+            .unwrap();
+        assert_eq!(c.parameters, [slider(3.0, 10.0, Some(1.0))]);
+        c.slide("n", 7.0).unwrap();
+        h.record_slider(&mut c, slider(7.0, 20.0, Some(0.5)))
+            .unwrap();
+        assert_eq!(h.undo_len(), 3);
+        assert!(h.undo(&mut c));
+        assert_eq!(c.parameters, [slider(7.0, 10.0, Some(1.0))]);
+        assert!(h.undo(&mut c));
+        assert_eq!(c.parameters, [slider(3.4, 10.0, None)]);
+        assert!(h.redo(&mut c) && h.redo(&mut c));
+        assert_eq!(c.parameters, [slider(7.0, 20.0, Some(0.5))]);
+        assert!(h.undo(&mut c) && h.undo(&mut c) && h.undo(&mut c));
+        assert!(c.parameters.is_empty());
+    }
+
+    #[test]
     fn a_slider_in_use_stays_and_no_undo_leaves_a_formula_without_one() {
         let slider = |value| Parameter {
             name: "k".into(),
             value,
             min: 0.0,
             max: 9.0,
+            step: None,
         };
         let opens = |c: &Construction| Construction::from_json(&c.to_json().unwrap()).unwrap();
         let mut c = Construction::new();

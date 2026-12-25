@@ -6,7 +6,7 @@
   import { isTransform, layerBit, objectDetails as detailsOf, objectSymbol, objectTitle } from './lib/objects';
   import { movesPoints } from './lib/geometries';
   import { ICONS } from './lib/icons';
-  import { isPointObject, type Construction, type DashKind, type GeometryObject, type ObjectStyle, type PnmEngine, type PointPositions, type SolveReport, type Tool } from './lib/types';
+  import { isAngle, isNamedCurve, isPointObject, isStraight, type Construction, type DashKind, type GeometryObject, type GraphAreaObject, type ObjectStyle, type PnmEngine, type PointPositions, type SolveReport, type SumRule, type Tool } from './lib/types';
 
   // --- What App holds ---
   export let engine: PnmEngine | null;
@@ -17,6 +17,8 @@
   export let tool: Tool;
   export let pinnedPoints: ReturnType<typeof fixedPoints>;
   export let open: boolean;
+  /** Whether an angle can be more than half a turn: not in spacetime or in a Cayley–Klein plane. */
+  export let turnsRound: boolean;
   /** Why the selected text shows a `?` in the place of a value. */
   export let textProblem: string | undefined;
   export let selectedId: number | null;
@@ -68,16 +70,28 @@
   $: styleTargets = marqueeIds.length ? marqueeIds : selectedId !== null ? [selectedId] : [];
   $: currentStyle = (snapshot.objects.find((object) => object.id === styleTargets[0])?.style ?? {}) as ObjectStyle;
 
-  /** Applies a partial style to the selection (one undo step per object). */
-  function applyStyle(patch: Partial<ObjectStyle> | null): void {
-    if (!engine || !styleTargets.length) return;
+  /** Applies a partial style to what of the selection it suits (one undo step per object). Each object keeps the rest of its own. */
+  function applyStyle(patch: Partial<ObjectStyle> | null, suits: (object: GeometryObject) => boolean = () => true): void {
+    if (!engine) return;
     try {
-      const next = patch === null ? null : { ...currentStyle, ...patch };
-      engine.set_style(styleTargets, next ? JSON.stringify(next) : 'null');
+      const chosen = new Set(styleTargets);
+      for (const object of snapshot.objects) if (chosen.has(object.id) && suits(object)) engine.set_style([object.id], patch === null ? 'null' : JSON.stringify({ ...object.style, ...patch }));
       refresh();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
+  }
+
+  interface MarkRow { label: string; field: 'ticks' | 'parallel' | 'arcs'; first: number; count: number; path: (n: number) => string; suits: (object: GeometryObject) => boolean; }
+  const isSegment = (object: GeometryObject) => object.kind.type === 'segment';
+  /** The marks an object can have, with the little picture of each: only to look at, as `marks` of the engine draws them. */
+  function marksFor(object: GeometryObject): MarkRow[] {
+    const spread = (n: number, gap: number, one: (x: number) => string) => Array.from({ length: n }, (_, i) => one(12 + (i - (n - 1) / 2) * gap)).join('');
+    if (isAngle(object)) return [{ label: 'Equal', field: 'arcs', first: 1, count: 3, suits: isAngle, path: (n) => `M22 13H3L18 1${Array.from({ length: n }, (_, i) => `M${10 + 3.4 * i} 13A${7 + 3.4 * i} ${7 + 3.4 * i} 0 0 0 ${3 + (7 + 3.4 * i) * .78} ${13 - (7 + 3.4 * i) * .625}`).join('')}` }];
+    return [
+      ...(isSegment(object) ? [{ label: 'Equal', field: 'ticks', first: 0, count: 3, suits: isSegment, path: (n) => `M1 7H23${spread(n, 4, (x) => `M${x} 2V12`)}` } satisfies MarkRow] : []),
+      ...(isStraight(object) ? [{ label: 'Parallel', field: 'parallel', first: 0, count: 2, suits: isStraight, path: (n) => `M1 7H23${spread(n, 5, (x) => `M${x - 2} 3L${x + 2} 7L${x - 2} 11`)}` } satisfies MarkRow] : []),
+    ];
   }
 
   // --- Objects list: grouping modes ---
@@ -125,6 +139,22 @@
       update(next: { shown: number; more: () => void }) { more = next.more; observer.unobserve(node); observer.observe(node); },
       destroy() { observer.disconnect(); },
     };
+  }
+
+  const SUMS: readonly (readonly [SumRule | '', string])[] = [['', 'none'], ['left', 'left'], ['right', 'right'], ['middle', 'middle'], ['lower', 'lower'], ['upper', 'upper'], ['trapezoid', 'trapezoid'], ['point', 'any point ξ']];
+  /** Why the region that is selected has no number. */
+  $: areaProblem = positions && selectedObject?.kind.type === 'graph_area' ? engine?.graph_area_problem(selectedObject.id) : undefined;
+  /** Changes the region that is selected; what cannot be read is put back in its box. */
+  function changeArea(change: Partial<GraphAreaObject['kind']['data']>, box?: HTMLInputElement, before = ''): void {
+    if (selectedObject?.kind.type !== 'graph_area') return;
+    const { refs: _, ...data } = selectedObject.kind.data;
+    try {
+      engine?.set_graph_area(selectedObject.id, JSON.stringify({ type: 'graph_area', data: { ...data, ...change } }));
+      refresh();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+      if (box) box.value = before;
+    }
   }
 
   $: hiddenLayers = snapshot.hidden_layers ?? 0;
@@ -223,10 +253,42 @@
             {#if currentStyle.name_offset}<button class="mini-toggle" transition:glide={{ y: 0, duration: 160 }} onclick={() => applyStyle({ name_offset: undefined })}>Put back</button>{/if}
             <button class="mini-toggle" aria-label="Name on canvas" aria-pressed={!currentStyle.name_hidden} onclick={() => applyStyle({ name_hidden: !currentStyle.name_hidden })}>{currentStyle.name_hidden ? 'hidden' : 'shown'}</button>
           </span></div>
+        {:else if isNamedCurve(selectedObject)}
+          <div class="property-row"><span>Name on canvas</span><span class="name-tools">
+            {#if currentStyle.name_offset}<button class="mini-toggle" transition:glide={{ y: 0, duration: 160 }} onclick={() => applyStyle({ name_offset: undefined })}>Put back</button>{/if}
+            <button class="mini-toggle" aria-label="Name on canvas" aria-pressed={!!currentStyle.name_shown} onclick={() => { engine?.show_names(new Uint32Array([selectedObject!.id]), !currentStyle.name_shown); refresh(); }}>{currentStyle.name_shown ? 'shown' : 'hidden'}</button>
+          </span></div>
         {/if}
         {#if selectedObject.kind.type === 'text'}
           <textarea class="name-input text-content" rows="3" maxlength="2000" aria-label="Words of the text" value={selectedObject.kind.data.content} onchange={(event) => { try { engine?.set_text(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}></textarea>
-          <p class="text-note">{#if textProblem}<span class="text-problem" role="status">? · {textProblem}</span>{:else}Values go in braces: <code>{'{BC}'}</code> <code>{'{angle(BAC)}'}</code> <code>{'{area(ABC)}'}</code> <code>{'{BC^2:2}'}</code>{/if}</p>
+          <p class="text-note">{#if textProblem}<span class="text-problem" role="status">{textProblem}</span>{:else}Values go in braces: <code>{'{BC}'}</code> <code>{'{angle(BAC)}'}</code> <code>{'{area(ABC)}'}</code> <code>{'{BC^2:2}'}</code><br>Formulas go between dollar signs: <code>{'$a^2 = \\val{BC^2:2}$'}</code>{/if}</p>
+        {/if}
+        {#if selectedObject.kind.type === 'angle' && turnsRound}
+          {@const inner = !!selectedObject.kind.data.inner}
+          <div class="property-row"><span>Measured</span><button class="mini-toggle" aria-label="Inner angle" aria-pressed={inner} data-tip={inner ? 'The smaller angle, up to 180°' : 'Anticlockwise from the first side, up to 360°'} onclick={() => { try { engine?.set_angle_inner(selectedObject!.id, !inner); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}>{inner ? 'inside' : 'anticlockwise'}</button></div>
+        {/if}
+        {#if selectedObject.kind.type === 'graph_area'}
+          {@const { area, sum, from, to } = selectedObject.kind.data}
+          <div class="property-row"><span>Number</span><button class="mini-toggle" aria-label="Number of the region" data-tip={area ? 'Every part counts as positive' : 'What lies below counts as negative'} onclick={() => changeArea({ area: !area || undefined })}>{area ? 'area' : 'integral'}</button></div>
+          {#each [['From', 'from', from], ['To', 'to', to]] as const as [title, key, written] (key)}
+            <div class="property-row"><span>{title}</span><input class="name-input" type="text" maxlength="512" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="{title}: a number, a slider or x(A)" value={written} onchange={(event) => changeArea({ [key]: event.currentTarget.value }, event.currentTarget, written)} /></div>
+          {/each}
+          <div class="property-row"><span>Sum</span><select class="name-input" aria-label="Sum of strips" value={sum?.rule ?? ''} onchange={(event) => changeArea({ sum: event.currentTarget.value ? { rule: event.currentTarget.value as SumRule, parts: sum?.parts ?? '6', ...(event.currentTarget.value === 'point' ? { at: '0.3' } : {}) } : undefined })}>{#each SUMS as [rule, title] (rule)}<option value={rule}>{title}</option>{/each}</select></div>
+          {#if sum}
+            <div class="property-row" transition:glide={{ y: -4, duration: 180 }}><span>Strips</span><input class="name-input" type="text" maxlength="512" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Number of strips: a number or a slider" value={sum.parts} onchange={(event) => changeArea({ sum: { ...sum, parts: event.currentTarget.value } }, event.currentTarget, sum.parts)} /></div>
+          {/if}
+          {#if sum?.at !== undefined}
+            <div transition:glide={{ y: -4, duration: 180 }}>
+              <div class="property-row"><span>ξ in its strip</span><input class="name-input" type="text" maxlength="512" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Where ξ is in its strip, from 0 to 1" value={sum.at} onchange={(event) => changeArea({ sum: { ...sum, at: event.currentTarget.value } }, event.currentTarget, sum.at)} /></div>
+              <div class="property-row"><span class="text-note">From 0, the left end, to 1, the right one: a number, a slider, or a formula with <code>i</code>, the number of the strip.</span><button class="mini-toggle" aria-label="Choose every ξ at random" data-tip="Another place on every strip" onclick={() => changeArea({ sum: { ...sum, at: `abs(fractionalPart(1000sin(i + ${Math.floor(Math.random() * 1000)})))` } })}>random</button></div>
+            </div>
+          {/if}
+          <div class="property-row"><span>Number on canvas</span><button class="mini-toggle" aria-label="Number on canvas" aria-pressed={!currentStyle.size_hidden} onclick={() => applyStyle({ size_hidden: !currentStyle.size_hidden || undefined })}>{currentStyle.size_hidden ? 'hidden' : 'shown'}</button></div>
+          {#if areaProblem}<p class="text-note" transition:glide={{ y: -4, duration: 180 }}><span class="text-problem" role="status">{areaProblem}</span></p>{/if}
+        {/if}
+        {#if isAngle(selectedObject)}
+          <div class="property-row"><span>Size on canvas</span><button class="mini-toggle" aria-label="Size on canvas" aria-pressed={!currentStyle.size_hidden} onclick={() => applyStyle({ size_hidden: !currentStyle.size_hidden || undefined }, isAngle)}>{currentStyle.size_hidden ? 'hidden' : 'shown'}</button></div>
+          <div class="property-row"><span>At 90°</span><button class="mini-toggle" aria-label="Square at 90°" aria-pressed={!!currentStyle.square} onclick={() => applyStyle({ square: !currentStyle.square || undefined }, isAngle)}>{currentStyle.square ? 'square' : 'arc'}</button></div>
         {/if}
         <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
         {#if selectedObject.kind.type === 'point'}
@@ -256,12 +318,21 @@
               </button>
             {/each}
           </div>
+          {#each marksFor(selectedObject) as { label, field, count, first, path, suits } (field)}
+            <div class="mark-row" role="group" aria-label={label}><span>{label}</span>
+              {#each Array.from({ length: count - first + 1 }, (_, i) => first + i) as n (n)}
+                <button class="dash-chip" class:on={Math.max(first, currentStyle[field] ?? 0) === n} aria-label="{label}: {n || 'none'}" onclick={() => applyStyle({ [field]: n > first ? n : undefined }, suits)}>
+                  <svg viewBox="0 0 24 14"><path d={path(n)} /></svg>
+                </button>
+              {/each}
+            </div>
+          {/each}
           <label class="slider-row"><span>Thickness</span><input type="range" min="0.5" max="8" step="0.1" value={currentStyle.width ?? 1.7} oninput={(event) => applyStyle({ width: Number(event.currentTarget.value) })} /></label>
           <label class="slider-row"><span>Opacity</span><input type="range" min="0.1" max="1" step="0.05" value={currentStyle.opacity ?? 1} oninput={(event) => applyStyle({ opacity: Number(event.currentTarget.value) })} /></label>
           {#if isTransform(selectedObject)}
             <button class="mini-toggle" onclick={() => startMorph(selectedObject!.id)}>Replay the transformation</button>
           {/if}
-          {#if selectedObject.kind.type === 'measure'}
+          {#if selectedObject.kind.type === 'measure' || selectedObject.kind.type === 'graph_area'}
             <label class="slider-row"><span>Text size</span><input type="range" min="8" max="40" step="1" value={currentStyle.text_size ?? 12} oninput={(event) => applyStyle({ text_size: Number(event.currentTarget.value) })} /></label>
           {/if}
           {#if isPointObject(selectedObject)}

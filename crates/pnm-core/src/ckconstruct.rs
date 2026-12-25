@@ -13,6 +13,7 @@ use crate::conic::{Conic, ConicKind};
 use crate::export_marks::{interval_text, number};
 use crate::geometry::{GeometryConfig, GeometryFamily, SignatureConfig};
 use crate::hyperbolic::MAX_TESSELLATION_SEGMENTS;
+use crate::marks::angle_mark;
 use crate::measure::{lower_side, Dimension, Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::space::{Item, ItemKind, Vec3};
 use crate::view::{self, ViewMap};
@@ -1203,7 +1204,7 @@ impl Construction {
             .iter()
             .filter_map(|object| {
                 let (vertex, a, mut b) = match &object.kind {
-                    ObjectKind::Angle { a, vertex, b } => {
+                    ObjectKind::Angle { a, vertex, b, .. } => {
                         let vertex = *solved.points.get(vertex)?;
                         let arm = |id| Some(plane.seen(vertex, *solved.points.get(id)?));
                         (vertex, arm(a)?, arm(b)?)
@@ -1607,7 +1608,6 @@ const QUADRIC_GRID: f64 = 0.4;
 /// drawn with, and how far a dimension line stands off what it measures.
 const ANGLE_ARC: f64 = 0.24;
 const ANGLE_WORDS: f64 = 1.7;
-const ANGLE_STEPS: u32 = 24;
 const DIMENSION_OFFSET: f64 = 0.18;
 
 /// The coefficients of `X², Y², W²` in the quadric of the plane, `k1 k2 X² + k1 Y² + W² = 1`, and which of the
@@ -2166,20 +2166,33 @@ impl Construction {
                 let (along, _) = lifted_direction(plane, vertex, Vec2::new(cos, sin))?;
                 Some(middle.add(along.scale(radius)))
             };
-            let arc: Vec<Vec3> = (0..=ANGLE_STEPS)
-                .filter_map(|i| at(f64::from(i) / f64::from(ANGLE_STEPS), ANGLE_ARC))
-                .collect();
-            let mut line = Item::polyline(None, both_ways(vec![arc]));
+            let spacetime = self.is_minkowski() || self.ck_spacetime();
+            let style = object.style.as_ref();
+            let mark = angle_mark(style, sweep, self.is_right_angle(size));
+            let run = |run: &Vec<(f64, f64)>| {
+                run.iter()
+                    .filter_map(|(part, distance)| at(*part, ANGLE_ARC * distance))
+                    .collect()
+            };
+            let mut line = Item::polyline(None, both_ways(mark.runs.iter().map(run).collect()));
             line.id = Some(id.0);
             line.color = object.style.as_ref().and_then(|s| s.color.clone());
             line.opacity = 0.85;
             out.push(line);
-            let words = if self.is_minkowski() || self.ck_spacetime() {
+            if style.is_some_and(|s| s.size_hidden) {
+                continue;
+            }
+            let words = if spacetime {
                 format!("φ = {}", number(size))
             } else {
                 format!("{:.1}°", size.to_degrees())
             };
-            push_words(object, words, at(0.5, ANGLE_ARC * ANGLE_WORDS), out);
+            push_words(
+                object,
+                words,
+                at(0.5, ANGLE_ARC * (ANGLE_WORDS + mark.outward)),
+                out,
+            );
         }
     }
 
