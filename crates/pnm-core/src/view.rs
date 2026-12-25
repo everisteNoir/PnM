@@ -9,6 +9,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::ck::{Place, Signature};
+use crate::ckconstruct::ck_rim;
 use crate::elliptic::{PEN_DOWN, PEN_UP};
 use crate::geometry::{GeometryFamily, GeometryModel};
 use crate::hyperbolic::{HPoint, IDEAL_TOLERANCE};
@@ -134,7 +136,7 @@ fn drawable(model: GeometryModel, p: Vec2) -> bool {
 }
 
 /// How far `p` is from the segment `a b`.
-fn off_chord(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+pub(crate) fn off_chord(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let ab = b - a;
     let length = ab.x * ab.x + ab.y * ab.y;
     let t = if length > 0.0 {
@@ -164,6 +166,8 @@ pub struct ViewMap {
     chart: f64,
     /// How the picture of an inversive plane is moved (see `inversive`). Nothing else changes it then.
     moved: Option<Mobius>,
+    /// The Cayley–Klein plane that is drawn. Its pictures are those of [`Signature::pictured`].
+    plane: Option<Signature>,
 }
 
 impl ViewMap {
@@ -174,6 +178,7 @@ impl ViewMap {
         t: 1.0,
         chart: 1.0,
         moved: None,
+        plane: None,
     };
 
     /// `fraction` of the way from one model to another of the same geometry.
@@ -184,7 +189,17 @@ impl ViewMap {
             t: fraction.clamp(0.0, 1.0),
             chart: 1.0,
             moved: None,
+            plane: None,
         }
+    }
+
+    /// The Cayley–Klein plane that is drawn otherwise than in its chart, and the share the picture that keeps its
+    /// angles has in what is seen. At `K = 0` that picture is the chart.
+    pub fn conformal(self) -> Option<(Signature, f64)> {
+        let share = self.weight(GeometryModel::CayleyKleinConformal);
+        self.plane
+            .filter(|plane| plane.k1 != 0.0 && share > 0.0)
+            .map(|plane| (plane, share))
     }
 
     /// How the picture of an inversive plane is moved.
@@ -210,7 +225,8 @@ impl ViewMap {
 
     /// Whether this map leaves every position where it is.
     pub fn is_plain(self) -> bool {
-        !moves(self.to)
+        self.conformal().is_none()
+            && !moves(self.to)
             && (!moves(self.from) || self.t >= 1.0)
             && self.factor() == 1.0
             && self.moved.is_none()
@@ -234,6 +250,9 @@ impl ViewMap {
         }
         if let Some(moved) = self.moved {
             return moved.point(p);
+        }
+        if let Some((plane, share)) = self.conformal() {
+            return plane.pictured(p.into(), share);
         }
         let (from, to) = self.ends();
         let at = if from == to {
@@ -355,6 +374,9 @@ impl ViewMap {
         };
         if let Some(moved) = self.moved {
             return moved.inverse_point(v);
+        }
+        if let Some((plane, _)) = self.conformal() {
+            return plane.unpictured(v).map_or(v, Place::chart);
         }
         let v = v * (1.0 / self.chart);
         match self.to {
@@ -493,6 +515,9 @@ impl ViewMap {
     /// The boundary of the model as a polyline where it is not the unit circle: empty when the model has none
     /// that can be drawn, `None` when the unit circle is it.
     pub fn boundary(self, pixels_per_unit: f64, tolerance_px: f64) -> Option<Vec<f64>> {
+        if self.plane.is_some() {
+            return Some(ck_rim(self, pixels_per_unit, tolerance_px));
+        }
         let (from, to) = self.ends();
         let elsewhere = |model| {
             matches!(
@@ -554,7 +579,10 @@ impl Construction {
     pub fn view_map(&self) -> ViewMap {
         if matches!(
             self.geometry.family,
-            GeometryFamily::Hyperbolic | GeometryFamily::Spherical | GeometryFamily::Elliptic
+            GeometryFamily::Hyperbolic
+                | GeometryFamily::Spherical
+                | GeometryFamily::Elliptic
+                | GeometryFamily::CayleyKlein
         ) {
             self.view_between(self.geometry.model, self.geometry.model, 1.0)
         } else {
@@ -576,6 +604,10 @@ impl Construction {
         };
         ViewMap {
             chart,
+            plane: self
+                .geometry
+                .signature
+                .and_then(|s| Signature::new(s.k1, s.k2)),
             ..ViewMap::between(from, to, fraction)
         }
     }
@@ -665,7 +697,7 @@ impl Construction {
             return self.kappa_curves(pixels_per_unit, tolerance_px);
         }
         if self.geometry.family == GeometryFamily::CayleyKlein {
-            return self.ck_curves(pixels_per_unit, tolerance_px);
+            return self.ck_view_curves(map, pixels_per_unit, tolerance_px);
         }
         if self.is_riemannian() {
             return self.riemann_curves(pixels_per_unit, tolerance_px);
@@ -805,7 +837,7 @@ impl Construction {
             return self.minkowski_angles();
         }
         if self.geometry.family == GeometryFamily::CayleyKlein {
-            return self.ck_angles();
+            return self.ck_view_angles(map);
         }
         if self.is_riemannian() {
             return self.riemann_angles();
@@ -853,6 +885,9 @@ impl Construction {
         }
         if map.is_plain() {
             return self.measurements(pixels_per_unit);
+        }
+        if map.conformal().is_some() {
+            return self.ck_view_measurements(map, pixels_per_unit);
         }
         // Sizes on screen are given in pixels, and the view magnifies what is measured.
         let middle = if moves(map.to) { MIDDLE_STRETCH } else { 1.0 };

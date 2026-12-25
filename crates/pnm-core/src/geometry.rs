@@ -77,6 +77,9 @@ pub enum GeometryModel {
     ProjectiveDisk,
     /// A Cayley–Klein plane in its projective chart, where every line is straight.
     CayleyKleinChart,
+    /// A Cayley–Klein plane drawn so that its angles look as they do in the flat plane with the same angles. The same
+    /// document as the chart, drawn differently.
+    CayleyKleinConformal,
     /// A normed plane, drawn as the plane it is: only its circles and distances differ.
     NormedPlane,
     /// A Hilbert or Funk geometry, drawn as its domain.
@@ -424,6 +427,10 @@ impl GeometryConfig {
             (GeometryFamily::Projective, GeometryModel::ProjectiveDisk)
                 | (GeometryFamily::Hyperbolic, GeometryModel::KleinDisk)
                 | (GeometryFamily::Hyperbolic, GeometryModel::UpperHalfPlane)
+                | (
+                    GeometryFamily::CayleyKlein,
+                    GeometryModel::CayleyKleinConformal
+                )
                 | (
                     GeometryFamily::Spherical | GeometryFamily::Elliptic,
                     GeometryModel::Gnomonic

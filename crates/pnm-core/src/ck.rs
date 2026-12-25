@@ -20,15 +20,112 @@
 //! | `k2 = 0` | co-Minkowski (expanding Newton–Hooke) | Galilean | co-Euclidean (oscillating Newton–Hooke) |
 //! | `k2 < 0` | de Sitter | Minkowski | anti-de Sitter |
 //!
+//! The chart has a line at infinity, and where `Q > 0` its points are points of the plane like any other: the
+//! kernel works on the homogeneous coordinates `(w, x, y)` of a [`Place`], where `w = 0` there.
+//!
 //! Lines are straight in the chart. Distances are computed from `W`, the part of `Q(a)Q(b) − B(a,b)²` that
 //! is left after taking out `k1`, so that they stay accurate, and continuous, as `k1` goes through zero. A
 //! point where `Q ≤ 0` is outside the absolute and has no metric.
 
+use crate::pconstruct::INFINITE_REACH;
 use crate::{Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
 
 /// What is this close to the light cone (or, at `k2 = 0`, to simultaneity), relative to the size of the
 /// pair, is on it; the same margin as `minkowski`.
 const LIGHT: f64 = 1.0e3 * RELATIVE_TOLERANCE;
+
+/// A place of the chart farther out than this is at infinity: well inside where a document reports such a point.
+const AT_INFINITY: f64 = INFINITE_REACH / 2.0;
+
+/// A place of the chart: the point `at` where `w = 1`, and where `w = 0` the point at infinity in the direction `at`,
+/// of length 1. The opposite direction leads to the same point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub w: f64,
+    pub at: Vec2,
+}
+
+impl From<Vec2> for Place {
+    fn from(p: Vec2) -> Self {
+        if p.length() >= AT_INFINITY {
+            Self::toward(p)
+        } else {
+            Self { w: 1.0, at: p }
+        }
+    }
+}
+
+impl Place {
+    /// The point at infinity in the direction `d`.
+    pub fn toward(d: Vec2) -> Self {
+        Self {
+            w: 0.0,
+            at: d * (1.0 / d.length()),
+        }
+    }
+
+    /// The place with these homogeneous coordinates, of any size; `None` where they are all zero or not finite.
+    pub fn settled(self) -> Option<Self> {
+        let at = if self.w < 0.0 {
+            self.at * -1.0
+        } else {
+            self.at
+        };
+        let out = if at.length() >= AT_INFINITY * self.w.abs() {
+            Self::toward(at)
+        } else {
+            Self {
+                w: 1.0,
+                at: at * (1.0 / self.w.abs()),
+            }
+        };
+        out.at.is_finite().then_some(out)
+    }
+
+    pub fn is_infinite(self) -> bool {
+        self.w == 0.0
+    }
+
+    /// The same place with its homogeneous coordinates the other way round, which other places see on the other side.
+    pub(crate) fn opposite(self) -> Self {
+        Self {
+            w: -self.w,
+            at: self.at * -1.0,
+        }
+    }
+
+    /// Where the document reports it: at [`INFINITE_REACH`] in its direction when it is at infinity.
+    pub fn chart(self) -> Vec2 {
+        if self.is_infinite() {
+            self.at * INFINITE_REACH
+        } else {
+            self.at
+        }
+    }
+
+    /// `self + other * t`, as homogeneous coordinates.
+    pub(crate) fn plus(self, other: Self, t: f64) -> Self {
+        Self {
+            w: self.w + other.w * t,
+            at: self.at + other.at * t,
+        }
+    }
+}
+
+/// The line through two places as `(c, dx, dy)`: `(dx, dy)` runs along it.
+fn line(a: Place, b: Place) -> [f64; 3] {
+    let d = b.at * a.w - a.at * b.w;
+    [cross(a.at, b.at), d.x, d.y]
+}
+
+/// The determinant of three places: positive when they turn anticlockwise in the chart.
+fn turn_of(a: Place, b: Place, c: Place) -> f64 {
+    if a.w == 0.0 {
+        b.w * cross(c.at, a.at) + c.w * cross(a.at, b.at)
+    } else {
+        a.w * cross(b.at - a.at * (b.w / a.w), c.at - a.at * (c.w / a.w))
+    }
+}
 
 /// The two numbers that choose one of the nine planes, each in `[-1, 1]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -121,46 +218,84 @@ impl Signature {
     }
 
     /// The form on points, `Q(p)`.
-    pub fn q(self, p: Vec2) -> f64 {
-        1.0 + self.k1 * (self.k2 * p.x * p.x + p.y * p.y)
+    pub fn q(self, p: impl Into<Place>) -> f64 {
+        let p = p.into();
+        self.b(p, p)
     }
 
     /// The bilinear form of `Q`.
-    fn b(self, p: Vec2, q: Vec2) -> f64 {
-        1.0 + self.k1 * (self.k2 * p.x * q.x + p.y * q.y)
+    fn b(self, p: Place, q: Place) -> f64 {
+        p.w * q.w + self.k1 * (self.k2 * p.at.x * q.at.x + p.at.y * q.at.y)
     }
 
     /// Whether `p` is inside the absolute, where the metric lives.
-    pub fn inside(self, p: Vec2) -> bool {
-        let size = 1.0 + self.k1.abs() * (p.x * p.x + p.y * p.y);
-        p.is_finite() && self.q(p) > RELATIVE_TOLERANCE * size
+    pub fn inside(self, p: impl Into<Place>) -> bool {
+        let p = p.into();
+        let size = p.w * p.w + self.k1.abs() * (p.at.x * p.at.x + p.at.y * p.at.y);
+        p.at.is_finite() && self.b(p, p) > RELATIVE_TOLERANCE * size
+    }
+
+    /// The form on lines (see [`line`]), divided by `k1` as the form of the points it goes through.
+    fn star(self, l: [f64; 3], m: [f64; 3]) -> f64 {
+        self.k2 * l[1] * m[1] + l[2] * m[2] + self.k1 * self.k2 * l[0] * m[0]
     }
 
     /// `(Q(a)Q(b) − B(a,b)²) / k1`, written so that it has a meaning at `k1 = 0`, and a size to measure it
     /// against.
-    fn w(self, a: Vec2, b: Vec2) -> (f64, f64) {
-        let d = b - a;
-        let c = cross(a, b);
-        let w = self.k2 * d.x * d.x + d.y * d.y + self.k1 * self.k2 * c * c;
-        (w, d.x * d.x + d.y * d.y + self.k1.abs() * c * c)
+    fn w(self, a: Place, b: Place) -> (f64, f64) {
+        let l = line(a, b);
+        let size = l[1] * l[1] + l[2] * l[2] + self.k1.abs() * l[0] * l[0];
+        (self.star(l, l), size)
+    }
+
+    /// The cosine-like function of the distance from `a` to `b`. A place at infinity is reached both ways along the
+    /// line: the shorter one counts.
+    fn cosine(self, a: Place, b: Place) -> f64 {
+        let c = self.b(a, b) / (self.q(a) * self.q(b)).sqrt();
+        if a.is_infinite() || b.is_infinite() {
+            c.abs()
+        } else {
+            c
+        }
+    }
+
+    /// The one of the two directions to the place at infinity `to` that is the shorter way from `from`; a place
+    /// that is not at infinity is itself.
+    pub fn facing(self, from: Place, to: Place) -> Place {
+        if to.is_infinite() && self.b(from, to) < 0.0 {
+            Place::toward(to.at * -1.0)
+        } else {
+            to
+        }
+    }
+
+    /// `to`, or its [`Place::opposite`], as it is seen from `from` along the segment between them.
+    pub(crate) fn seen(self, from: Place, to: Place) -> Place {
+        if (from.is_infinite() || to.is_infinite()) && self.b(from, to) < 0.0 {
+            to.opposite()
+        } else {
+            to
+        }
     }
 
     /// The distance from `a` to `b`, with its kind; `None` when either point is outside the absolute, or the
     /// two are not joined by a segment of the plane (on two sheets, or past the end of a closed line).
-    pub fn separation(self, a: Vec2, b: Vec2) -> Option<Separation> {
+    pub fn separation(self, a: impl Into<Place>, b: impl Into<Place>) -> Option<Separation> {
+        let (a, b) = (a.into(), b.into());
         if !(self.inside(a) && self.inside(b)) {
             return None;
         }
-        let (qa, qb) = (self.q(a), self.q(b));
         let (w, size) = self.w(a, b);
-        let norm = qa * qb;
-        let c = self.b(a, b) / norm.sqrt();
+        let norm = self.q(a) * self.q(b);
+        let c = self.cosine(a, b);
         let flat = w.abs() <= LIGHT * size;
         let (kind, value) = if self.k2 > 0.0 {
             (Kind::Plain, length(self.k1, w / norm, c)?)
         } else if flat && self.k2 == 0.0 {
-            // Simultaneous: W / k2 tends to Δx²·Q while k2 tends to zero (both points have one Q).
-            (Kind::Simultaneous, (b.x - a.x).abs() / qa.sqrt())
+            // Simultaneous: W / k2 as k2 tends to zero.
+            let [c, dx, _] = line(a, b);
+            let apart = dx * dx + self.k1 * c * c;
+            (Kind::Simultaneous, (apart / norm).max(0.0).sqrt())
         } else if flat {
             (Kind::Light, 0.0)
         } else if w > 0.0 {
@@ -175,13 +310,14 @@ impl Signature {
     /// The distance from `a` to `b` as one number that changes continuously with the signature: a plain or
     /// time-like length, minus a space-like one, zero on a light line (and between simultaneous events, which
     /// the plane only measures in the limit `k2 → 0`). `None` where [`Signature::separation`] has none.
-    pub fn interval(self, a: Vec2, b: Vec2) -> Option<f64> {
+    pub fn interval(self, a: impl Into<Place>, b: impl Into<Place>) -> Option<f64> {
+        let (a, b) = (a.into(), b.into());
         if !(self.inside(a) && self.inside(b)) {
             return None;
         }
         let norm = self.q(a) * self.q(b);
         let (w, _) = self.w(a, b);
-        let c = self.b(a, b) / norm.sqrt();
+        let c = self.cosine(a, b);
         if self.k2 > 0.0 || w >= 0.0 {
             length(self.k1, w / norm, c)
         } else {
@@ -189,23 +325,15 @@ impl Signature {
         }
     }
 
-    /// The metric at `v` on two directions, up to a positive factor: `Q(v)·(k2 uₓvₓ + u_y v_y) − k1·(…)(…)`.
-    fn g(self, v: Vec2, u: Vec2, w: Vec2) -> f64 {
-        let lean = |d: Vec2| self.k2 * v.x * d.x + v.y * d.y;
-        self.q(v) * (self.k2 * u.x * w.x + u.y * w.y) - self.k1 * lean(u) * lean(w)
-    }
-
-    /// The kind of the direction `u` at `v`: `Plain`, `Space`, `Time`, or `Light` for an isotropic one (a
+    /// The kind of the line from `v` towards `a`: `Plain`, `Space`, `Time`, or `Light` for an isotropic one (a
     /// light line, or at `k2 = 0` a line of simultaneous events).
-    pub fn direction_kind(self, v: Vec2, u: Vec2) -> Kind {
-        let guu = self.g(v, u, u);
-        let size = self.q(v).abs() * (u.x * u.x + u.y * u.y)
-            + self.k1.abs() * (v.x * u.x + v.y * u.y).powi(2);
+    pub fn heading(self, v: impl Into<Place>, a: impl Into<Place>) -> Kind {
+        let (w, size) = self.w(v.into(), a.into());
         if self.k2 > 0.0 {
             Kind::Plain
-        } else if guu.abs() <= LIGHT * size {
+        } else if w.abs() <= LIGHT * size {
             Kind::Light
-        } else if guu > 0.0 {
+        } else if w > 0.0 {
             Kind::Time
         } else {
             Kind::Space
@@ -238,84 +366,117 @@ impl Signature {
             return None;
         }
         let [a, b] = out;
-        Some(if self.direction_kind(v, a + b) == Kind::Time {
+        Some(if self.heading(v, Place::toward(a + b)) == Kind::Time {
             [a, b]
         } else {
             [a, b * -1.0]
         })
     }
 
-    /// The angle at `v` from the direction `u` to `w`: in `[0, π]` when angles turn; a rapidity, or at
-    /// `k2 = 0` a difference of speeds, between two directions of one kind on the same side otherwise.
-    pub fn angle(self, v: Vec2, u: Vec2, w: Vec2) -> Option<f64> {
+    /// The angle at `v` from the line towards `a` to the one towards `b`: in `[0, π]` when angles turn; a rapidity, or
+    /// at `k2 = 0` a difference of speeds, between two directions of one kind on the same side otherwise.
+    pub fn angle(
+        self,
+        v: impl Into<Place>,
+        a: impl Into<Place>,
+        b: impl Into<Place>,
+    ) -> Option<f64> {
+        let (v, a, b) = (v.into(), a.into(), b.into());
         if !self.inside(v) {
             return None;
         }
-        let (ku, kw) = (self.direction_kind(v, u), self.direction_kind(v, w));
-        if ku == Kind::Light || ku != kw {
+        let kind = self.heading(v, a);
+        if kind == Kind::Light || kind != self.heading(v, b) {
             return None;
         }
-        let (guu, gww, guw) = (self.g(v, u, u), self.g(v, w, w), self.g(v, u, w));
-        let norm = guu * gww;
+        let (l, m) = (line(v, a), line(v, b));
+        let (ll, mm, lm) = (self.star(l, l), self.star(m, m), self.star(l, m));
+        let norm = ll * mm;
         if norm <= 0.0 {
             return None;
         }
         // The determinant of the metric is k2 / Q³, so this is the sine-like function squared.
-        let s2 = self.q(v) * cross(u, w).powi(2) / norm;
-        let c = guw * guu.signum() / norm.sqrt();
+        let s2 = self.q(v) * turn_of(v, a, b).powi(2) / norm;
+        let c = lm * ll.signum() / norm.sqrt();
         length(self.k2, s2, c)
     }
 
-    /// The pole of the line through `origin` along `direction` with respect to the absolute, as a homogeneous
-    /// `(x0, x, y)`, and the form of that line `Q*(l)`.
-    fn pole(self, origin: Vec2, direction: Vec2) -> ([f64; 3], f64) {
-        let (a, b) = (direction.y, -direction.x);
-        let c = -(a * origin.x + b * origin.y);
-        let pole = [self.k1 * self.k2 * c, a, self.k2 * b];
+    /// The pole of the line through `origin` along `direction` with respect to the absolute, not settled, and the
+    /// form of that line `Q*(l)`.
+    fn pole(self, origin: Place, direction: Vec2) -> (Place, f64) {
+        let (a, b) = (origin.w * direction.y, -origin.w * direction.x);
+        let c = -cross(origin.at, direction);
+        let pole = Place {
+            w: self.k1 * self.k2 * c,
+            at: Vec2::new(a, self.k2 * b),
+        };
         (pole, self.k1 * self.k2 * c * c + a * a + self.k2 * b * b)
     }
 
-    /// The direction of the line through `p` perpendicular to the line through `origin` along `direction`:
-    /// the line from `p` to the pole. `None` when the line is isotropic (its own perpendicular), or `p` is its
-    /// pole.
-    pub fn perpendicular(self, p: Vec2, origin: Vec2, direction: Vec2) -> Option<Vec2> {
-        let ([x0, x, y], _) = self.pole(origin, direction);
-        let out = Vec2::new(x - x0 * p.x, y - x0 * p.y);
+    /// The line through `p` perpendicular to the line through `origin` along `direction`, the one from `p` to the
+    /// pole, as a place on it and its direction. `None` when the line is isotropic (its own perpendicular), or `p`
+    /// is its pole.
+    pub fn perpendicular(
+        self,
+        p: impl Into<Place>,
+        origin: impl Into<Place>,
+        direction: Vec2,
+    ) -> Option<(Place, Vec2)> {
+        let (p, (pole, _)) = (p.into(), self.pole(origin.into(), direction));
+        if p.is_infinite() {
+            let from = pole.settled()?;
+            let along = if from.is_infinite() { from.at } else { p.at };
+            let from = if from.is_infinite() { p } else { from };
+            let apart = cross(p.at, pole.at).abs() + pole.w.abs();
+            return (apart > LIGHT * direction.length()).then_some((from, along));
+        }
+        let out = pole.at - p.at * pole.w;
         let size = out.length() * direction.length();
-        (size > 0.0 && cross(out, direction).abs() > LIGHT * size && out.is_finite()).then_some(out)
+        (size > 0.0 && cross(out, direction).abs() > LIGHT * size && out.is_finite())
+            .then_some((p, out))
     }
 
     /// `p` reflected in the line through `origin` along `direction`: the harmonic homology whose centre is the
-    /// pole of the line and whose axis is the line. `None` for an isotropic line, or an image at infinity.
-    pub fn reflect(self, p: Vec2, origin: Vec2, direction: Vec2) -> Option<Vec2> {
-        let ([x0, x, y], form) = self.pole(origin, direction);
+    /// pole of the line and whose axis is the line. `None` for an isotropic line.
+    pub fn reflect(
+        self,
+        p: impl Into<Place>,
+        origin: impl Into<Place>,
+        direction: Vec2,
+    ) -> Option<Place> {
+        let (p, origin) = (p.into(), origin.into());
+        let (pole, form) = self.pole(origin, direction);
         let size = direction.x * direction.x + direction.y * direction.y;
-        if form.abs() <= LIGHT * size * (1.0 + self.k1.abs() * origin.length().powi(2)) {
+        let reach = origin.w + self.k1.abs() * origin.at.length().powi(2);
+        if form.abs() <= LIGHT * size * reach {
             return None;
         }
-        let on = cross(direction, p - origin);
-        // l·p over l·pole, l = (c, a, b) with (a, b) = (dy, -dx).
-        let t = 2.0 * (-on) / form;
-        let h = [1.0 - t * x0, p.x - t * x, p.y - t * y];
-        let out = Vec2::new(h[1] / h[0], h[2] / h[0]);
-        out.is_valid().then_some(out)
+        let on = cross(direction, p.at * origin.w - origin.at * p.w);
+        p.plus(pole, 2.0 * on / form).settled()
     }
 
     /// The midpoint of the segment from `a` to `b`: `a/√Q(a) + b/√Q(b)`. `None` outside the absolute.
-    pub fn midpoint(self, a: Vec2, b: Vec2) -> Option<Vec2> {
+    pub fn midpoint(self, a: impl Into<Place>, b: impl Into<Place>) -> Option<Place> {
+        let (a, b) = (a.into(), b.into());
         if !(self.inside(a) && self.inside(b)) {
             return None;
         }
+        // The shorter way to a place at infinity.
+        let b = self.facing(a, b);
+        let a = self.facing(b, a);
         let (sa, sb) = (1.0 / self.q(a).sqrt(), 1.0 / self.q(b).sqrt());
-        let w = sa + sb;
-        let out = (a * sa + b * sb) * (1.0 / w);
-        out.is_valid().then_some(out)
+        let nothing = Place {
+            w: 0.0,
+            at: Vec2::ZERO,
+        };
+        nothing.plus(a, sa).plus(b, sb).settled()
     }
 
     /// The circle with centre `center` through `through`: the points at the same distance, of the same kind.
     /// `None` for a light-like (or simultaneous) radius, a centre outside the absolute, or a circle with no
     /// real point.
-    pub fn circle(self, center: Vec2, through: Vec2) -> Option<Ring> {
+    pub fn circle(self, center: impl Into<Place>, through: impl Into<Place>) -> Option<Ring> {
+        let (center, through) = (center.into(), through.into());
         let s = self.separation(center, through)?;
         if matches!(s.kind, Kind::Light | Kind::Simultaneous) || s.value <= 0.0 {
             return None;
@@ -323,17 +484,17 @@ impl Signature {
         // r2·Q(c) where r2 = W / (Q(t) Q(c)): the same sine-like value at every point of the circle.
         let rq = self.w(through, center).0 / self.q(through);
         let (k1, k2) = (self.k1, self.k2);
-        let (cx, cy) = (center.x, center.y);
+        let (cw, cx, cy) = (center.w, center.at.x, center.at.y);
         if k2 == 0.0 {
-            // (1 − rq k1) y² − 2 cy y + cy² − rq = 0: two lines of simultaneous events.
-            return levels(1.0 - rq * k1, -2.0 * cy, cy * cy - rq);
+            // (cw² − rq k1) y² − 2 cw cy y + cy² − rq = 0: two lines of simultaneous events.
+            return levels(cw * cw - rq * k1, -2.0 * cw * cy, cy * cy - rq);
         }
         Some(Ring::Conic([
-            k2 + k1 * k2 * cy * cy - rq * k1 * k2,
+            k2 * cw * cw + k1 * k2 * cy * cy - rq * k1 * k2,
             -2.0 * k1 * k2 * cx * cy,
-            1.0 + k1 * k2 * cx * cx - rq * k1,
-            -2.0 * k2 * cx,
-            -2.0 * cy,
+            cw * cw + k1 * k2 * cx * cx - rq * k1,
+            -2.0 * k2 * cw * cx,
+            -2.0 * cw * cy,
             k2 * cx * cx + cy * cy - rq,
         ]))
     }
@@ -348,7 +509,17 @@ impl Signature {
     /// linear, so this is a conic. Written with `b = 1 + k1 β` it can be divided by `k1²`, and has a meaning at
     /// `k1 = 0`:
     /// `(β1 − β2)² = S² (k2 x² + y² − β1 − β2 − k1 β1β2) − S⁴ b1b2 / (1 + C)²`.
-    pub fn focal(self, f1: Vec2, f2: Vec2, through: Vec2, sum: bool) -> Option<Ring> {
+    pub fn focal(
+        self,
+        f1: impl Into<Place>,
+        f2: impl Into<Place>,
+        through: impl Into<Place>,
+        sum: bool,
+    ) -> Option<Ring> {
+        // The shorter way between a place at infinity and the others.
+        let f1 = f1.into();
+        let through = self.facing(f1, through.into());
+        let (f1, f2) = (self.facing(through, f1), self.facing(through, f2.into()));
         let kinds = [f1, f2].map(|f| self.separation(f, through).map(|s| s.kind));
         let kind = kinds[0]?;
         if kinds[1] != kinds[0] || matches!(kind, Kind::Light | Kind::Simultaneous) {
@@ -370,9 +541,13 @@ impl Signature {
         }
         // β = u x + v y + w for each focus.
         let [(u1, v1, w1), (u2, v2, w2)] = [f1, f2].map(|f| {
-            let root = self.q(f).sqrt();
-            let size = k2 * f.x * f.x + f.y * f.y;
-            (k2 * f.x / root, f.y / root, -size / (root * (1.0 + root)))
+            let (root, at) = (self.q(f).sqrt(), f.at);
+            let low = if f.is_infinite() {
+                -1.0 / k1
+            } else {
+                -(k2 * at.x * at.x + at.y * at.y) / (root * (1.0 + root))
+            };
+            (k2 * at.x / root, at.y / root, low)
         });
         let ss = sign * s * s;
         let g = ss * ss / (1.0 + c).powi(2);
@@ -411,33 +586,48 @@ impl Signature {
     }
 
     /// `p` turned half way round `x`: the harmonic homology with centre `x` and axis its polar, which in the
-    /// homogeneous `(1, x, y)` with the form of `Q` is `v − 2 B(v, x) / Q(x) · x`. `None` for `x` on or past the
-    /// absolute, or an image at infinity.
-    pub fn half_turn(self, p: Vec2, x: Vec2) -> Option<Vec2> {
-        if !self.inside(x) {
-            return None;
-        }
-        let t = 2.0 * self.b(p, x) / self.q(x);
-        let h = [1.0 - t, p.x - t * x.x, p.y - t * x.y];
-        let out = Vec2::new(h[1] / h[0], h[2] / h[0]);
-        out.is_valid().then_some(out)
+    /// homogeneous `(w, x, y)` with the form of `Q` is `v − 2 B(v, x) / Q(x) · x`. Not settled.
+    fn half_turned(self, p: Place, x: Place) -> Place {
+        p.plus(x, -2.0 * self.b(p, x) / self.q(x))
     }
 
     /// `p` moved along the line from `from` to `to` by the interval between them: the half turn about `from`,
-    /// then about the midpoint, which takes `from` to `to`. `None` where a point is outside the absolute, the
-    /// midpoint does not exist, or the image is at infinity.
-    pub fn translate(self, p: Vec2, from: Vec2, to: Vec2) -> Option<Vec2> {
-        if (to - from).length() == 0.0 {
+    /// then about the midpoint, which takes `from` to `to`. `None` where a point is outside the absolute or the
+    /// midpoint does not exist.
+    pub fn translate(
+        self,
+        p: impl Into<Place>,
+        from: impl Into<Place>,
+        to: impl Into<Place>,
+    ) -> Option<Place> {
+        self.carried(p.into(), from.into(), to.into())?.settled()
+    }
+
+    /// [`Self::translate`], not settled.
+    fn carried(self, p: Place, from: Place, to: Place) -> Option<Place> {
+        if from == to {
             return Some(p);
         }
         let middle = self.midpoint(from, to)?;
-        self.half_turn(self.half_turn(p, from)?, middle)
+        self.inside(from)
+            .then(|| self.half_turned(self.half_turned(p, from), middle))
     }
 
     /// `p` turned about `center` by the angle `angle` of the plane (radians when angles turn, a rapidity for a
     /// boost, a difference of speeds for a Galilean shear), anticlockwise. About the origin it is the linear
     /// map keeping `k2 x² + y²`; about another centre it is that, carried there by a translation.
-    pub fn rotate(self, p: Vec2, center: Vec2, angle: f64) -> Option<Vec2> {
+    pub fn rotate(
+        self,
+        p: impl Into<Place>,
+        center: impl Into<Place>,
+        angle: f64,
+    ) -> Option<Place> {
+        self.swung(p.into(), center.into(), angle)?.settled()
+    }
+
+    /// [`Self::rotate`], not settled: as the angle grows the coordinates change smoothly, and `w` changes sign where
+    /// the point goes through infinity.
+    pub(crate) fn swung(self, p: Place, center: Place, angle: f64) -> Option<Place> {
         if !self.inside(center) || !angle.is_finite() {
             return None;
         }
@@ -455,30 +645,35 @@ impl Signature {
         } else {
             (1.0, angle)
         };
-        let turn = |v: Vec2| Vec2::new(c * v.x - s * v.y, c * v.y + k * s * v.x);
-        let out = if center.length() == 0.0 {
-            turn(p)
-        } else {
-            let there = self.translate(p, center, Vec2::ZERO)?;
-            self.translate(turn(there), Vec2::ZERO, center)?
+        let turn = |v: Place| Place {
+            w: v.w,
+            at: Vec2::new(c * v.at.x - s * v.at.y, c * v.at.y + k * s * v.at.x),
         };
-        out.is_valid().then_some(out)
+        let origin = Place::from(Vec2::ZERO);
+        let there = self.carried(p, center, origin)?;
+        let out = self.carried(turn(there), origin, center)?;
+        (out.w.is_finite() && out.at.is_finite()).then_some(out)
     }
 
     /// The turn about `center` that takes `start` onto the side of `end`, as an angle for [`Self::rotate`]. Where
     /// angles turn it is anticlockwise, less than a whole turn; a boost or a shear goes the one way there is, and
     /// there is none between directions of two kinds or on two sides, nor along a light direction.
-    pub fn sweep(self, center: Vec2, start: Vec2, end: Vec2) -> Option<f64> {
-        let (u, w) = (start - center, end - center);
-        let size = self.angle(center, u, w)?;
-        let left = cross(u, w) >= 0.0;
+    pub fn sweep(
+        self,
+        center: impl Into<Place>,
+        start: impl Into<Place>,
+        end: impl Into<Place>,
+    ) -> Option<f64> {
+        let (center, start, end) = (center.into(), start.into(), end.into());
+        let size = self.angle(center, start, end)?;
+        let left = turn_of(center, start, end) >= 0.0;
         let sweep = if self.k2 > 0.0 {
             if left {
                 size
             } else {
                 std::f64::consts::TAU / self.k2.sqrt() - size
             }
-        } else if left == (self.direction_kind(center, u) != Kind::Space) {
+        } else if left == (self.heading(center, start) != Kind::Space) {
             // A boost moves the space-like directions the other way round.
             size
         } else {
@@ -487,21 +682,15 @@ impl Signature {
         (sweep != 0.0).then_some(sweep)
     }
 
-    /// Whether two chart points on one circle about `center` are on the same side of the chart's line at
-    /// infinity as seen from there: a circle that runs through infinity changes side.
-    pub fn same_side(self, center: Vec2, a: Vec2, b: Vec2) -> bool {
-        self.b(center, a) * self.b(center, b) > 0.0
-    }
-
     /// Where the line `origin + t direction` meets the absolute, as `[t0, t1]` with `t0 < t1`; `None` at
     /// `k1 = 0` (the absolute is at infinity) or where they do not meet in two points.
-    pub fn absolute_meets(self, origin: Vec2, direction: Vec2) -> Option<[f64; 2]> {
+    pub fn absolute_meets(self, origin: Place, direction: Vec2) -> Option<[f64; 2]> {
         if self.k1 == 0.0 {
             return None;
         }
         // Q(o + t d) = a t² + 2 b t + c.
         let a = self.k1 * (self.k2 * direction.x * direction.x + direction.y * direction.y);
-        let b = self.k1 * (self.k2 * origin.x * direction.x + origin.y * direction.y);
+        let b = self.k1 * (self.k2 * origin.at.x * direction.x + origin.at.y * direction.y);
         let c = self.q(origin);
         let disc = b * b - a * c;
         if a == 0.0 || disc.is_nan() || disc <= 0.0 {
@@ -510,6 +699,50 @@ impl Signature {
         let root = disc.sqrt();
         let (t0, t1) = ((-b - root) / a, (-b + root) / a);
         Some(if t0 < t1 { [t0, t1] } else { [t1, t0] })
+    }
+
+    /// Where a place, given by homogeneous coordinates of any size, is drawn `share` of the way from the chart to the
+    /// picture that keeps angles.
+    ///
+    /// The plane is the quadric `W² + k1 (k2 X² + Y²) = 1`, seen from its centre in the chart. Seen from the point
+    /// `(0, 0, −1)` of it (stereographic projection) it is `2 (x, y) / (w + √Q)`: there the metric is that of the
+    /// flat plane with the same angles, `k2 dx² + dy²`, up to a factor, so angles and light lines look as they do
+    /// there. On the way the eye moves from the one point to the other. The chart's line at infinity comes to
+    /// `k1 (k2 x² + y²) = 4`, where opposite points are one, and the absolute to `k1 (k2 x² + y²) = −4`. Beyond the
+    /// absolute, where there is no metric to keep, the chart goes on, twice as large.
+    pub(crate) fn pictured(self, p: Place, share: f64) -> Vec2 {
+        let root = self.b(p, p).max(0.0).sqrt();
+        let below = p.w.abs() + share * root;
+        let top = p.at * ((1.0 + share) * if p.w < 0.0 { -1.0 } else { 1.0 });
+        if top.length() >= INFINITE_REACH * below {
+            top * (INFINITE_REACH / top.length())
+        } else {
+            top * (1.0 / below)
+        }
+    }
+
+    /// The direction in the picture of [`Self::pictured`] in which `p` sets out towards `a`, and how fast.
+    pub(crate) fn pushed(self, p: Place, a: Place, share: f64) -> Vec2 {
+        let root = self.b(p, p).max(0.0).sqrt();
+        let below = p.w + share * root;
+        let gain = if root > 0.0 {
+            share * self.b(p, a) / root
+        } else {
+            0.0
+        };
+        (a.at - p.at * ((a.w + gain) / below)) * ((1.0 + share) / below)
+    }
+
+    /// The place drawn at `v` in the picture that keeps angles. Past where that has the chart's line at infinity there
+    /// is nothing more: the place there in the direction of `v`.
+    pub(crate) fn unpictured(self, v: Vec2) -> Option<Place> {
+        let s = self.k1 * (self.k2 * v.x * v.x + v.y * v.y) / 4.0;
+        // Past the absolute the chart is twice as large.
+        Place {
+            w: if s > -1.0 { (1.0 - s).max(0.0) } else { 2.0 },
+            at: v,
+        }
+        .settled()
     }
 
     /// The absolute in the chart as `A x² + B xy + C y² + D x + E y + F = 0`; `None` at `k1 = 0`, where it
@@ -553,7 +786,7 @@ mod tests {
                 plane.interval(ta, tb).unwrap(),
             );
             assert!((before - after).abs() < 1e-9, "{k1} {k2}: {before} {after}");
-            assert!(plane.translate(from, from, to).unwrap().distance(to) < 1e-9);
+            assert!(plane.translate(from, from, to).unwrap().at.distance(to) < 1e-9);
             let c = Vec2::new(0.08, -0.04);
             let (ra, rb) = (
                 plane.rotate(a, c, 0.3).unwrap(),
@@ -561,10 +794,10 @@ mod tests {
             );
             let after = plane.interval(ra, rb).unwrap();
             assert!((before - after).abs() < 1e-9, "{k1} {k2}: {before} {after}");
-            assert!(plane.rotate(c, c, 0.3).unwrap().distance(c) < 1e-9);
+            assert!(plane.rotate(c, c, 0.3).unwrap().at.distance(c) < 1e-9);
             // It turns by the angle the plane measures.
-            if plane.direction_kind(c, a - c) == plane.direction_kind(c, ra - c) {
-                let turned = plane.angle(c, a - c, ra - c).unwrap();
+            if plane.heading(c, a) == plane.heading(c, ra) {
+                let turned = plane.angle(c, a, ra).unwrap();
                 assert!((turned - 0.3).abs() < 1e-9, "{k1} {k2}: {turned}");
             }
         }
@@ -617,15 +850,17 @@ mod tests {
         }
         let (u, w) = (Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0));
         close(
-            e.angle(POINTS[0], u, w).unwrap(),
+            e.angle(POINTS[0], Place::toward(u), Place::toward(w))
+                .unwrap(),
             std::f64::consts::FRAC_PI_4,
             1e-12,
         );
         let d = e
             .perpendicular(POINTS[1], POINTS[0], Vec2::new(2.0, 1.0))
-            .unwrap();
+            .unwrap()
+            .1;
         close(d.x * 2.0 + d.y, 0.0, 1e-12);
-        let m = e.midpoint(POINTS[0], POINTS[2]).unwrap();
+        let m = e.midpoint(POINTS[0], POINTS[2]).unwrap().at;
         close(m.x, 0.175, 1e-12);
         close(m.y, -0.175, 1e-12);
     }
@@ -645,13 +880,13 @@ mod tests {
             }
         }
         let (v, a, b) = (POINTS[0], POINTS[1], POINTS[3]);
-        let angle = h.angle(v, a - v, b - v).unwrap();
+        let angle = h.angle(v, a, b).unwrap();
         close(
             angle,
             poincare(v).angle(poincare(a), poincare(b)).unwrap(),
             1e-10,
         );
-        let m = h.midpoint(a, b).unwrap();
+        let m = h.midpoint(a, b).unwrap().at;
         let pm = poincare(a).midpoint(poincare(b)).position();
         close(poincare(m).position().x, pm.x, 1e-10);
         close(poincare(m).position().y, pm.y, 1e-10);
@@ -671,7 +906,7 @@ mod tests {
             }
         }
         let (a, b) = (POINTS[2], POINTS[3]);
-        let m = s.midpoint(a, b).unwrap();
+        let m = s.midpoint(a, b).unwrap().at;
         let sm = up(a).midpoint(up(b)).unwrap().vector();
         close(m.x, sm.x / sm.z, 1e-12);
         close(m.y, sm.y / sm.z, 1e-12);
@@ -701,13 +936,14 @@ mod tests {
         assert!(m.angle(Vec2::ZERO, up, Vec2::new(1.0, 0.0)).is_none());
         let d = m
             .perpendicular(Vec2::ZERO, Vec2::ZERO, Vec2::new(3.0, 1.0))
-            .unwrap();
+            .unwrap()
+            .1;
         close(crate::minkowski::dot(d, Vec2::new(3.0, 1.0)), 0.0, 1e-12);
         assert!(m
             .perpendicular(Vec2::ZERO, Vec2::ZERO, Vec2::new(1.0, 1.0))
             .is_none());
         let p = Vec2::new(2.0, 3.0);
-        let image = m.reflect(p, Vec2::ZERO, Vec2::new(4.0, 1.0)).unwrap();
+        let image = m.reflect(p, Vec2::ZERO, Vec2::new(4.0, 1.0)).unwrap().at;
         let expected = crate::minkowski::reflect(p, Vec2::ZERO, Vec2::new(4.0, 1.0)).unwrap();
         close(image.x, expected.x, 1e-12);
         close(image.y, expected.y, 1e-12);
@@ -719,14 +955,14 @@ mod tests {
             let g = sig(k1, k2);
             let v = Vec2::new(0.2, -0.3);
             for d in g.light(v).unwrap() {
-                assert_eq!(g.direction_kind(v, d), Kind::Light, "({k1}, {k2})");
+                assert_eq!(g.heading(v, Place::toward(d)), Kind::Light, "({k1}, {k2})");
             }
         }
         for (k1, k2) in [(0.0, -1.0), (1.0, -1.0), (-1.0, -0.5)] {
             let g = sig(k1, k2);
             let v = Vec2::new(0.2, -0.3);
             let [a, b] = g.light(v).unwrap();
-            assert_eq!(g.direction_kind(v, a + b), Kind::Time);
+            assert_eq!(g.heading(v, Place::toward(a + b)), Kind::Time);
         }
         assert!(sig(0.0, 0.0).light(Vec2::ZERO).is_none());
         assert!(sig(0.0, 1.0).light(Vec2::ZERO).is_none());
@@ -744,12 +980,16 @@ mod tests {
         assert_eq!(s.kind, Kind::Simultaneous);
         close(s.value, 3.0, 1e-12);
         // Every perpendicular is a line of simultaneous events; such a line has none.
-        let d = g.perpendicular(a, b, Vec2::new(1.0, 3.0)).unwrap();
+        let d = g.perpendicular(a, b, Vec2::new(1.0, 3.0)).unwrap().1;
         assert_eq!(d.y, 0.0);
         assert!(g.perpendicular(a, b, Vec2::new(1.0, 0.0)).is_none());
         // An angle is a difference of speeds.
         let speed = g
-            .angle(a, Vec2::new(0.5, 1.0), Vec2::new(2.0, 1.0))
+            .angle(
+                a,
+                Place::toward(Vec2::new(0.5, 1.0)),
+                Place::toward(Vec2::new(2.0, 1.0)),
+            )
             .unwrap();
         close(speed, 1.5, 1e-12);
         // A circle is two lines of simultaneous events.
@@ -800,7 +1040,7 @@ mod tests {
                     close(s.value, t.value, 1e-9);
                 }
                 // A reflection twice is no reflection.
-                let back = g.reflect(g.reflect(a, o, d).unwrap(), o, d).unwrap();
+                let back = g.reflect(g.reflect(a, o, d).unwrap(), o, d).unwrap().at;
                 close(back.x, a.x, 1e-10);
                 close(back.y, a.y, 1e-10);
             }
@@ -823,14 +1063,15 @@ mod tests {
                     close(g.separation(a, m).unwrap().value, s.value / 2.0, 1e-9);
                     close(g.separation(m, b).unwrap().value, s.value / 2.0, 1e-9);
                     let p = Vec2::new(0.02, 0.33);
-                    if let Some(d) = g.perpendicular(p, a, b - a) {
+                    if let Some((_, d)) = g.perpendicular(p, a, b - a) {
                         // The foot of the perpendicular, where the metric there makes the two square.
                         let (t, e) = (b - a, d);
                         let det = cross(t, e);
                         let foot = a + t * (cross(p - a, e) / det);
                         let size = g.q(foot).abs() * t.length() * e.length();
+                        let [t, e] = [t, e].map(|d| line(foot.into(), Place { w: 0.0, at: d }));
                         assert!(
-                            g.g(foot, t, e).abs() <= 1e-9 * size.max(1e-300),
+                            g.star(t, e).abs() <= 1e-9 * size.max(1e-300),
                             "({k1}, {k2})"
                         );
                     }
@@ -856,9 +1097,10 @@ mod tests {
                 (Vec2::new(0.4, 1.0), Vec2::new(-0.3, 1.0)),
                 (Vec2::new(0.2, 1.0), Vec2::new(0.7, 1.0)),
             ] {
-                let (Some(angle), Some(apart)) =
-                    (g.angle(v, u, w), dual.separation(point_of(u), point_of(w)))
-                else {
+                let (Some(angle), Some(apart)) = (
+                    g.angle(v, Place::toward(u), Place::toward(w)),
+                    dual.separation(point_of(u), point_of(w)),
+                ) else {
                     continue;
                 };
                 // Lines have no direction: the angle is one of the two that the pair of lines makes.
@@ -929,5 +1171,143 @@ mod tests {
         assert!(sig(-1.0, -1.0).inside(Vec2::new(0.0, 0.9)));
         assert!(!sig(-1.0, -1.0).inside(Vec2::new(0.0, 1.1)));
         assert!(sig(-1.0, -1.0).inside(Vec2::new(5.0, 1.1)));
+    }
+
+    #[test]
+    fn a_point_at_infinity_is_measured_like_one_that_a_motion_brings_near() {
+        for (k1, k2, d) in [
+            (1.0, 1.0, (0.6, 0.8)),
+            (0.7, 0.4, (0.9, -0.3)),
+            (1.0, 0.0, (0.3, 1.0)),
+            (1.0, -1.0, (0.2, 1.0)),
+            (-1.0, -1.0, (1.0, 0.3)),
+            (-0.5, -0.8, (1.0, -0.2)),
+        ] {
+            let g = Signature::new(k1, k2).unwrap();
+            let far = Place::toward(Vec2::new(d.0, d.1));
+            assert!(g.inside(far), "({k1}, {k2})");
+            let near = [(0.1, 0.05), (-0.2, 0.1), (0.05, -0.25)]
+                .map(|(x, y)| Place::from(Vec2::new(x, y)));
+            // Turned half way round a point off the origin, the point at infinity comes near the opposite side of it.
+            let x = g.midpoint(near[0], far).unwrap();
+            let moved = |p: Place| g.half_turned(p, x).settled().unwrap();
+            assert!(!moved(far).is_infinite() && moved(near[0]).is_infinite());
+            let same = |a: Option<Separation>, b: Option<Separation>, what: &str| {
+                match (a, b) {
+                    (None, None) => {}
+                    (Some(a), Some(b)) => {
+                        assert_eq!(a.kind, b.kind, "({k1}, {k2}) {what}");
+                        // On a closed line the chart may take the other way round.
+                        let whole = if k1 > 0.0 {
+                            std::f64::consts::PI / k1.sqrt()
+                        } else {
+                            f64::INFINITY
+                        };
+                        let short = |v: f64| v.min((whole - v).abs());
+                        assert!(
+                            (short(a.value) - short(b.value)).abs() < 1e-9,
+                            "({k1}, {k2}) {what}"
+                        );
+                    }
+                    other => panic!("({k1}, {k2}) {what}: {other:?}"),
+                }
+            };
+            for p in near {
+                same(
+                    g.separation(p, far),
+                    g.separation(moved(p), moved(far)),
+                    "separation",
+                );
+                let (m, n) = (g.midpoint(p, far), g.midpoint(moved(p), moved(far)));
+                if let (Some(m), Some(n)) = (m, n) {
+                    // One of the two middles of a closed line.
+                    let there = moved(m);
+                    let gap = g.separation(there, n).unwrap().value;
+                    let half = std::f64::consts::FRAC_PI_2 / k1.abs().sqrt();
+                    assert!(
+                        gap < 1e-6 || (gap - half).abs() < 1e-6,
+                        "({k1}, {k2}) {gap}"
+                    );
+                }
+                // A turn about the point at infinity keeps the distance to it.
+                if let Some(turned) = g.rotate(p, far, 0.4) {
+                    same(g.separation(turned, far), g.separation(p, far), "turn");
+                }
+            }
+            let seen = |v: Place, a: Place, b: Place| g.angle(v, g.seen(v, a), g.seen(v, b));
+            let (a, b) = (
+                seen(far, near[0], near[1]),
+                seen(moved(far), moved(near[0]), moved(near[1])),
+            );
+            match (a, b) {
+                (Some(a), Some(b)) => {
+                    let short = |v: f64| {
+                        if k2 > 0.0 {
+                            v.min(std::f64::consts::PI / k2.sqrt() - v)
+                        } else {
+                            v
+                        }
+                    };
+                    assert!((short(a) - short(b)).abs() < 1e-9, "({k1}, {k2}) {a} {b}");
+                }
+                (None, None) => {}
+                other => panic!("({k1}, {k2}): {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_picture_that_keeps_angles_goes_there_and_back() {
+        for (k1, k2) in [
+            (1.0, 1.0),
+            (-1.0, 1.0),
+            (1.0, -1.0),
+            (-1.0, -1.0),
+            (1.0, 0.0),
+            (-0.6, 0.0),
+        ] {
+            let g = Signature::new(k1, k2).unwrap();
+            for (x, y) in [
+                (0.1, 0.2),
+                (-0.4, 0.3),
+                (0.3, -0.5),
+                (2.0, 0.4),
+                (0.4, 2.0),
+                (-3.0, 3.0),
+            ] {
+                let p = Place::from(Vec2::new(x, y));
+                let back = g.unpictured(g.pictured(p, 1.0)).unwrap();
+                assert!(
+                    back.at.distance(p.at) < 1e-9 * p.at.length().max(1.0),
+                    "({k1}, {k2}) {p:?} {back:?}"
+                );
+                assert!(g.pictured(p, 0.0).distance(p.at) < 1e-12);
+                // The direction a line sets out in is the slope of its picture.
+                let to = Place::from(Vec2::new(0.7, -0.1));
+                for share in [0.0, 0.4, 1.0] {
+                    let step = 1e-6;
+                    let gap = g.pictured(p.plus(to, step), share) - g.pictured(p, share);
+                    let push = g.pushed(p, to, share) * step;
+                    if g.inside(p) {
+                        assert!(
+                            gap.distance(push) < 1e-4 * push.length().max(1e-9),
+                            "({k1}, {k2}) {p:?} {share}"
+                        );
+                    }
+                }
+            }
+            // Inside the absolute the picture is the flat plane's up to scale: two directions make the angle there
+            // that they make in the plane.
+            let v = Place::from(Vec2::new(0.2, 0.1));
+            let (a, b) = (
+                Place::toward(Vec2::new(0.1, 1.0)),
+                Place::toward(Vec2::new(-0.2, 1.0)),
+            );
+            let flat = Signature::new(0.0, k2).unwrap();
+            let [u, w] = [a, b].map(|d| Place::toward(g.pushed(v, d, 1.0)));
+            let origin = Place::from(Vec2::ZERO);
+            let (there, here) = (flat.angle(origin, u, w).unwrap(), g.angle(v, a, b).unwrap());
+            assert!((there - here).abs() < 1e-9, "({k1}, {k2}) {there} {here}");
+        }
     }
 }

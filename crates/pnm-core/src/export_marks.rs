@@ -67,10 +67,10 @@ pub(crate) fn angles(construction: &Construction) -> Vec<(ObjectId, Vec2, f64, f
         | GeometryFamily::Mobius
         | GeometryFamily::KleinBottle
         | GeometryFamily::Riemannian
-        | GeometryFamily::Inversive => construction.view_angles(construction.view_map()),
+        | GeometryFamily::Inversive
+        | GeometryFamily::CayleyKlein => construction.view_angles(construction.view_map()),
         GeometryFamily::Projective | GeometryFamily::Normed | GeometryFamily::Hilbert => Vec::new(),
         GeometryFamily::Minkowski => construction.minkowski_angles(),
-        GeometryFamily::CayleyKlein => construction.ck_angles(),
         GeometryFamily::Euclidean => {
             let positions = construction.positions();
             let straights = construction.straight_geometries();

@@ -543,13 +543,17 @@ export interface PnmEngine {
   set_signature(k1: number, k2: number): number;
   signature(): Float64Array;
   /** The absolute as a polyline `[x0, y0, ...]`, NaN between pieces; empty when it has no real point. */
-  ck_absolute(): Float64Array;
+  ck_absolute(pixelsPerUnit: number): Float64Array;
+  /** The square grid as the conformal model bends it: a NaN and 0 or 1 before each line, 1 for every other one; empty in the chart. */
+  ck_grid(step: number, reach: number, pixelsPerUnit: number): Float64Array;
+  /** How far the two axes reach from the origin in the model shown, `[x, y]`. */
+  ck_axis_ends(): Float64Array;
   /** The points outside the absolute, which have no metric. */
   ck_outside(): Uint32Array;
   /** The two light directions `[x0, y0, x1, y1]` at a point; empty where there are none. */
   ck_light(x: number, y: number): Float64Array;
   /** The circle with centre `(cx, cy)` through `(x, y)` as a polyline, NaN between pieces. */
-  ck_circle_preview(cx: number, cy: number, x: number, y: number): Float64Array;
+  ck_circle_preview(cx: number, cy: number, x: number, y: number, pixelsPerUnit: number): Float64Array;
   /** Shows the plane at curvature `k` without changing the document; ended by `end_turn`. */
   bend_preview(k: number, elliptic: boolean): void;
   curvature_rim(): number | undefined;

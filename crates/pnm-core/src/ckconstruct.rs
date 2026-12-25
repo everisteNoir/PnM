@@ -8,19 +8,20 @@
 //! other, but has no metric: what would measure from it is undefined.
 
 use crate::bend::LengthPlan;
-use crate::ck::{Kind, Ring, Separation, Signature};
+use crate::ck::{Kind, Place, Ring, Separation, Signature};
 use crate::conic::{Conic, ConicKind};
 use crate::export_marks::{interval_text, number};
 use crate::geometry::{GeometryConfig, GeometryFamily, SignatureConfig};
 use crate::hyperbolic::MAX_TESSELLATION_SEGMENTS;
-use crate::measure::{Measurement, Quantity, DIMENSION_OFFSET_PX};
+use crate::measure::{lower_side, Dimension, Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::space::{Item, ItemKind, Vec3};
+use crate::view::{self, ViewMap};
 use crate::{
     curve_of, Construction, Curve, Figure, GeometryError, GeometryObject, ObjectId, ObjectKind,
     StraightGeometry, Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE,
 };
 use std::collections::{BTreeMap, HashMap};
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// How far an endless line is drawn from its origin, in world units.
 const REACH: f64 = 1.0e4;
@@ -28,21 +29,126 @@ const REACH: f64 = 1.0e4;
 /// The least number of steps an arc is drawn with.
 const ARC_STEPS: f64 = 48.0;
 
+/// A line of the chart, or a part of one: the places `from + t·along` for `t` in `min..=max`, where an endless `t` is the
+/// point at infinity in the direction `along`.
 #[derive(Debug, Clone, Copy)]
 struct Straight {
-    origin: Vec2,
-    direction: Vec2,
+    /// Not at infinity, unless this is the chart's line at infinity.
+    from: Place,
+    along: Vec2,
     min: f64,
     max: f64,
 }
 
 impl Straight {
+    fn whole(from: Place, along: Vec2) -> Self {
+        Self {
+            from,
+            along,
+            min: f64::NEG_INFINITY,
+            max: f64::INFINITY,
+        }
+    }
+
+    /// The segment from `a` to `b`: the shorter way towards a point at infinity.
+    fn between(plane: Signature, a: Place, b: Place) -> Self {
+        let (start, end) = (ObjectId(0), ObjectId(0));
+        Self::through(plane, &ObjectKind::Segment { start, end }, a, b)
+    }
+
+    /// The line, segment or ray `kind` from `a` to `b`. Towards a point at infinity a segment goes the shorter way.
+    fn through(plane: Signature, kind: &ObjectKind, a: Place, b: Place) -> Self {
+        let segment = matches!(kind, ObjectKind::Segment { .. });
+        let half = |from: Place, to: Place| Self {
+            min: 0.0,
+            ..Self::whole(from, plane.facing(from, to).at)
+        };
+        match (a.is_infinite(), b.is_infinite()) {
+            (false, false) => {
+                let (min, max) = match kind {
+                    ObjectKind::Line { .. } => (f64::NEG_INFINITY, f64::INFINITY),
+                    ObjectKind::Segment { .. } => (0.0, 1.0),
+                    _ => (0.0, f64::INFINITY),
+                };
+                Self {
+                    from: a,
+                    along: b.at - a.at,
+                    min,
+                    max,
+                }
+            }
+            (true, false) if segment => half(b, a),
+            // A ray from infinity comes in through `b` and goes on to infinity again.
+            (true, false) => Self::whole(b, a.at),
+            (_, true) if matches!(kind, ObjectKind::Line { .. }) => Self::whole(a, b.at),
+            (_, true) => half(a, b),
+        }
+    }
+
+    /// Whether the places of the line have a direction at all: `from` is not itself the point at infinity it goes to.
+    fn exists(self) -> bool {
+        let apart = if self.from.is_infinite() {
+            cross(self.from.at, self.along).abs() > RELATIVE_TOLERANCE * self.along.length()
+        } else {
+            self.along.length() > 0.0
+        };
+        apart && self.along.is_finite()
+    }
+
+    /// The turns in which [`Self::turned`] runs over it.
+    fn angles(self) -> (f64, f64) {
+        (self.min.atan(), self.max.atan())
+    }
+
+    /// Its place at `t = tan(angle)`, as homogeneous coordinates: a whole line, through its point at infinity, is half
+    /// a turn.
+    fn turned(self, angle: f64) -> Place {
+        let (sin, cos) = angle.sin_cos();
+        Place {
+            w: self.from.w * cos,
+            at: self.from.at * cos + self.along * sin,
+        }
+    }
+
     fn holds(self, t: f64) -> bool {
+        if t.is_infinite() {
+            return self.min.is_infinite() || self.max.is_infinite();
+        }
         t >= self.min - PARAMETER_TOLERANCE && t <= self.max + PARAMETER_TOLERANCE
     }
 
-    fn at(self, t: f64) -> Vec2 {
-        self.origin + self.direction * t
+    fn at(self, t: f64) -> Option<Place> {
+        if t.is_infinite() {
+            return Some(Place::toward(self.along));
+        }
+        Place {
+            w: self.from.w,
+            at: self.from.at + self.along * t,
+        }
+        .settled()
+    }
+
+    /// Where the point at infinity in the direction `d` is on the chart's line at infinity.
+    fn toward(self, d: Vec2) -> f64 {
+        cross(self.from.at, d) / cross(d, self.along)
+    }
+
+    /// Where the whole lines `self` and `other` cross, on each and in the chart; `None` for one line twice.
+    fn crossing(self, other: Self) -> Option<(f64, f64, Place)> {
+        let (d, e) = (self.along, other.along);
+        match (self.from.is_infinite(), other.from.is_infinite()) {
+            (true, true) => return None,
+            (true, false) => return Some((self.toward(e), f64::INFINITY, Place::toward(e))),
+            (false, true) => return Some((f64::INFINITY, other.toward(d), Place::toward(d))),
+            (false, false) => {}
+        }
+        let (det, gap) = (cross(d, e), other.from.at - self.from.at);
+        if det.abs() <= RELATIVE_TOLERANCE * d.length() * e.length() {
+            let apart = cross(gap, d).abs() > PARAMETER_TOLERANCE * gap.length() * d.length();
+            return apart.then_some((f64::INFINITY, f64::INFINITY, Place::toward(d)));
+        }
+        let (s, t) = (cross(gap, e) / det, cross(gap, d) / det);
+        Some((s, t, self.at(s)?))
     }
 }
 
@@ -55,7 +161,7 @@ enum Round {
 
 #[derive(Debug, Clone, Copy)]
 struct Circle {
-    center: Vec2,
+    center: Place,
     round: Round,
     radius: Separation,
 }
@@ -63,10 +169,12 @@ struct Circle {
 /// The arc or sector about `center` from `start`, turned by `sweep` (see [`Signature::sweep`]).
 #[derive(Debug, Clone, Copy)]
 struct Arc {
-    center: Vec2,
-    start: Vec2,
+    center: Place,
+    start: Place,
     sweep: f64,
     sector: bool,
+    /// The whole circle.
+    round: Round,
 }
 
 impl Arc {
@@ -74,21 +182,26 @@ impl Arc {
     /// it is a sector's; none for a sector that runs through infinity, which has no inside in the chart.
     fn run(self, plane: Signature, pixels_per_unit: f64, tolerance_px: f64) -> Option<Vec<f64>> {
         let turn = self.sweep.abs() * plane.k2.abs().sqrt();
-        let size = (self.start - self.center).length() * pixels_per_unit;
+        let ends = [self.center, self.start];
+        if self.sector && ends.iter().any(|p| p.is_infinite()) {
+            return None;
+        }
+        let size = (self.start.at - self.center.at).length() * pixels_per_unit;
         let steps = (turn * (size / tolerance_px).sqrt()).ceil();
         let steps = steps.clamp(ARC_STEPS, MAX_TESSELLATION_SEGMENTS as f64) as usize;
         let mut out = Vec::with_capacity(2 * steps + 6);
         if self.sector {
-            out.extend([self.center.x, self.center.y]);
+            out.extend([self.center.at.x, self.center.at.y]);
         }
-        let mut last: Option<Vec2> = None;
+        let mut last: Option<Place> = None;
         for i in 0..=steps {
             let angle = self.sweep * i as f64 / steps as f64;
             let at = plane
-                .rotate(self.start, self.center, angle)
-                .filter(|p| p.length() <= REACH);
+                .swung(self.start, self.center, angle)
+                .filter(|p| p.at.length() <= REACH * p.w.abs());
             let joined = match (last, at) {
-                (Some(a), Some(b)) => plane.same_side(self.center, a, b),
+                // Through infinity the coordinate w changes sign.
+                (Some(a), Some(b)) => a.w * b.w > 0.0,
                 (None, Some(_)) => i == 0,
                 _ => false,
             };
@@ -99,21 +212,67 @@ impl Arc {
                 out.extend([f64::NAN, f64::NAN]);
             }
             if let Some(p) = at {
-                out.extend([p.x, p.y]);
+                out.extend([p.at.x / p.w, p.at.y / p.w]);
             }
             last = at;
         }
         if self.sector {
-            out.extend([self.center.x, self.center.y]);
+            out.extend([self.center.at.x, self.center.at.y]);
         }
         Some(out)
+    }
+
+    /// The turns of its points from its start, in order.
+    fn range(self) -> (f64, f64) {
+        (self.sweep.min(0.0), self.sweep.max(0.0))
+    }
+
+    /// Whether `p`, a point of its circle, is on it.
+    fn holds(self, plane: Signature, p: Place) -> bool {
+        let Some(size) = plane.angle(self.center, self.start, p) else {
+            return false;
+        };
+        let (min, max) = self.range();
+        size <= PARAMETER_TOLERANCE
+            || plane
+                .sweep(self.center, self.start, p)
+                .is_some_and(|t| t >= min - PARAMETER_TOLERANCE && t <= max + PARAMETER_TOLERANCE)
+    }
+
+    /// The turn of the point of it nearest to `near` in the chart.
+    fn nearest(self, plane: Signature, near: Vec2) -> f64 {
+        let (min, max) = self.range();
+        let step = (max - min) / ARC_STEPS;
+        let gap = |t: f64| match plane.rotate(self.start, self.center, t) {
+            Some(p) => p.chart().distance(near),
+            None => f64::INFINITY,
+        };
+        let steps = 0..=ARC_STEPS as usize;
+        let mut best = steps
+            .map(|i| (min + step * i as f64).min(max))
+            .min_by(|a, b| gap(*a).total_cmp(&gap(*b)))
+            .unwrap_or(min);
+        let (mut low, mut high) = ((best - step).max(min), (best + step).min(max));
+        for _ in 0..60 {
+            let (a, b) = (low + (high - low) / 3.0, high - (high - low) / 3.0);
+            if gap(a) < gap(b) {
+                high = b;
+            } else {
+                low = a;
+            }
+        }
+        let middle = (low + high) / 2.0;
+        if gap(middle) < gap(best) {
+            best = middle;
+        }
+        best
     }
 }
 
 /// Everything a Cayley–Klein document evaluates to, computed in ID order.
 #[derive(Default)]
 struct Solution {
-    points: HashMap<ObjectId, Vec2>,
+    points: HashMap<ObjectId, Place>,
     lines: HashMap<ObjectId, Straight>,
     circles: HashMap<ObjectId, Circle>,
     /// Conics through five points (the chart is a projective one, so they are the conics of the plane it is drawn
@@ -124,7 +283,7 @@ struct Solution {
 
 /// Where the line `origin + t direction` meets the horizontal line `y = y`.
 fn meet_level(line: Straight, y: f64) -> Option<f64> {
-    let t = (y - line.origin.y) / line.direction.y;
+    let t = (y - line.from.at.y) / line.along.y;
     (t.is_finite() && line.holds(t)).then_some(t)
 }
 
@@ -137,6 +296,27 @@ impl Round {
         match ring {
             Ring::Conic(co) => Conic::from_coefficients(co).map(Self::Conic),
             Ring::Pair(y0, y1) => Some(Self::Pair(y0, y1)),
+        }
+    }
+
+    /// The point at parameter `t`. Two lines of simultaneous events are one curve, closed through the point at
+    /// infinity they share: the upper one for `t` in `0..π`, the lower one in `−π..0`.
+    fn point(self, t: f64) -> Vec2 {
+        match self {
+            Self::Conic(c) => c.point(t),
+            Self::Pair(y0, _) if t < 0.0 => Vec2::new((t + FRAC_PI_2).tan(), y0),
+            Self::Pair(_, y1) => Vec2::new((t - FRAC_PI_2).tan(), y1),
+        }
+    }
+
+    /// The parameter of its point nearest to `near` in the chart.
+    fn nearest(self, near: Vec2) -> f64 {
+        match self {
+            Self::Conic(c) => c.nearest_param(near),
+            Self::Pair(y0, y1) if (near.y - y0).abs() < (near.y - y1).abs() => {
+                near.x.atan() - FRAC_PI_2
+            }
+            Self::Pair(..) => near.x.atan() + FRAC_PI_2,
         }
     }
 
@@ -156,26 +336,319 @@ impl Round {
     }
 }
 
-impl Solution {
-    /// The circle or conic `id`.
-    fn round(&self, id: &ObjectId) -> Option<Round> {
-        let circle = self.circles.get(id).map(|c| c.round);
-        circle.or_else(|| self.conics.get(id).copied())
+/// The steps a straight is cut into before each is halved as often as its picture bends.
+const PICTURE_STEPS: usize = 8;
+/// The same of a whole conic or an arc.
+const CONIC_STEPS: usize = 32;
+/// The most often a step of an outline is halved: as it bends, and to find where it goes through infinity.
+const PICTURE_HALVINGS: u32 = 24;
+const INFINITY_HALVINGS: u32 = 52;
+/// The most lines of a grid on either side of the middle.
+const MOST_GRID_LINES: i32 = 200;
+/// The steps of a dimension line in a picture in which it bends.
+const DIMENSION_STEPS: usize = 24;
+
+/// A picture of the plane between its chart and the one that keeps angles (see [`Signature::pictured`]), being drawn.
+struct Picture {
+    plane: Signature,
+    share: f64,
+    /// How far a chord may be from the outline it stands for.
+    slack: f64,
+    /// The runs so far, NaN between two.
+    out: Vec<Vec2>,
+}
+
+impl Picture {
+    fn new(plane: Signature, share: f64, pixels_per_unit: f64, tolerance_px: f64) -> Self {
+        Self {
+            plane,
+            share,
+            slack: tolerance_px / pixels_per_unit,
+            out: Vec::new(),
+        }
     }
 
-    /// The `index`-th meet of two curves: one for two lines, two for a line and a circle, four for two circles.
-    fn meet(&self, first: ObjectId, second: ObjectId, index: u8) -> Option<Vec2> {
-        let index = usize::from(index);
-        match (self.lines.get(&first), self.lines.get(&second)) {
-            (Some(a), Some(b)) => {
-                let det = cross(a.direction, b.direction);
-                let size = a.direction.length() * b.direction.length();
-                if index != 0 || det.abs() <= RELATIVE_TOLERANCE * size {
-                    return None;
+    fn at(&self, p: Place) -> Vec2 {
+        self.plane.pictured(p, self.share)
+    }
+
+    fn done(self) -> Vec<f64> {
+        flat(&self.out)
+    }
+
+    /// Goes on with the outline from `a` to `b`, or begins another run where it does not join the last one.
+    fn stroke(&mut self, a: Vec2, b: Vec2) {
+        match self.out.last() {
+            Some(last) if last.distance(a) <= self.slack => {}
+            Some(_) => self.out.extend([Vec2::new(f64::NAN, f64::NAN), a]),
+            None => self.out.push(a),
+        }
+        self.out.push(b);
+    }
+
+    /// Follows `place` through the turns `ts`, broken where it goes through the chart's infinity: there it goes on
+    /// from the opposite side.
+    fn follow(&mut self, place: &dyn Fn(f64) -> Place, ts: &[f64]) {
+        for pair in ts.windows(2) {
+            let (from, to) = (place(pair[0]), place(pair[1]));
+            let (a, b) = ((pair[0], self.at(from)), (pair[1], self.at(to)));
+            if from.w * to.w >= 0.0 {
+                self.piece(place, a, b, 0);
+                continue;
+            }
+            let (mut low, mut high) = (pair[0], pair[1]);
+            for _ in 0..INFINITY_HALVINGS {
+                let middle = 0.5 * (low + high);
+                if (place(middle).w > 0.0) == (from.w > 0.0) {
+                    low = middle;
+                } else {
+                    high = middle;
                 }
-                let gap = b.origin - a.origin;
-                let (s, t) = (cross(gap, b.direction) / det, cross(gap, a.direction) / det);
-                (a.holds(s) && b.holds(t)).then(|| a.at(s))
+            }
+            let (c, d) = (self.at(place(low)), self.at(place(high)));
+            self.piece(place, a, (low, c), 0);
+            self.piece(place, (high, d), b, 0);
+        }
+    }
+
+    /// Draws the piece between two turns and their places on the picture, halving it while it bends.
+    fn piece(&mut self, place: &dyn Fn(f64) -> Place, a: (f64, Vec2), b: (f64, Vec2), depth: u32) {
+        let near = |p: Vec2| p.length() <= REACH;
+        let whole = near(a.1) && near(b.1);
+        if !near(a.1) && !near(b.1) && depth >= 4 || !whole && depth >= PICTURE_HALVINGS {
+            return;
+        }
+        let t = 0.5 * (a.0 + b.0);
+        let middle = self.at(place(t));
+        let straight =
+            view::off_chord(middle, a.1, b.1) <= self.slack || depth >= PICTURE_HALVINGS / 2;
+        if whole && straight {
+            self.stroke(a.1, b.1);
+        } else {
+            self.piece(place, a, (t, middle), depth + 1);
+            self.piece(place, (t, middle), b, depth + 1);
+        }
+    }
+
+    /// Draws `line`, or draws it `back` from its other end.
+    fn straight(&mut self, line: Straight, back: bool) {
+        let ordered = |mut ts: Vec<f64>| {
+            if back {
+                ts.reverse();
+            }
+            ts
+        };
+        if line.from.is_infinite() {
+            // The chart's line at infinity is drawn twice: opposite places there are one.
+            let (from, to) = line.angles();
+            let ts = ordered(steps(from, to, CONIC_STEPS));
+            self.follow(&|t| line.turned(t), &ts);
+            self.follow(&|t| line.turned(t).opposite(), &ts);
+            return;
+        }
+        let line = Even::of(self.plane, line);
+        let ts = ordered(line.steps(self.plane));
+        self.follow(&|t| line.place(t), &ts);
+    }
+
+    fn round(&mut self, round: Round) {
+        match round {
+            Round::Conic(c) => {
+                let place = |t: f64| {
+                    let [w, x, y] = c.homogeneous(t);
+                    Place {
+                        w,
+                        at: Vec2::new(x, y),
+                    }
+                };
+                self.follow(&place, &steps(0.0, TAU, CONIC_STEPS));
+            }
+            Round::Pair(y0, y1) => {
+                for y in [y0, y1] {
+                    let level = Place::from(Vec2::new(0.0, y));
+                    self.straight(Straight::whole(level, Vec2::new(1.0, 0.0)), false);
+                }
+            }
+        }
+    }
+
+    fn arc(&mut self, arc: Arc) {
+        let nowhere = Place {
+            w: f64::NAN,
+            at: arc.start.at,
+        };
+        let plane = self.plane;
+        let place = |t: f64| plane.swung(arc.start, arc.center, t).unwrap_or(nowhere);
+        let side = |to: Place| Straight::between(plane, arc.center, to);
+        if arc.sector {
+            self.straight(side(arc.start), false);
+        }
+        self.follow(&place, &steps(0.0, arc.sweep, CONIC_STEPS));
+        if let Some(end) = place(arc.sweep).settled().filter(|_| arc.sector) {
+            self.straight(side(end), true);
+        }
+    }
+
+    /// The dimension line of the segment from `a` to `b`, standing off by `offset`.
+    fn dimension(&self, a: Place, b: Place, offset: f64) -> Option<Dimension> {
+        let segment = Straight::between(self.plane, a, b);
+        if segment.from.is_infinite() || !segment.exists() {
+            return None;
+        }
+        let line = Even::of(self.plane, segment);
+        let (from, to) = (line.angle(segment.min), line.angle(segment.max));
+        let step = (to - from) * 1.0e-3;
+        let (first, last) = (self.at(line.place(from)), self.at(line.place(to)));
+        let along = last - first;
+        let side = if lower_side(Vec2::ZERO, Vec2::new(-along.y, along.x)) {
+            1.0
+        } else {
+            -1.0
+        };
+        // Off the place at `t` by `k` times the offset, square to the segment there.
+        let off = |t: f64, k: f64| {
+            let (back, on) = ((t - step).max(from), (t + step).min(to));
+            let d = self.at(line.place(on)) - self.at(line.place(back));
+            self.at(line.place(t)) + Vec2::new(-d.y, d.x) * (side * offset * k / d.length())
+        };
+        // Its number is in the middle of what is seen of it: of the chart's segment, or of the turns.
+        let half = 0.5 * (from + to);
+        let chart = if segment.max.is_finite() {
+            line.angle(0.5 * (segment.min + segment.max))
+        } else {
+            half
+        };
+        let middle = off(chart + (half - chart) * self.share, 1.0);
+        let run = steps(from, to, DIMENSION_STEPS);
+        let dimension = Dimension {
+            line: run.into_iter().map(|t| off(t, 1.0)).collect(),
+            feet: [vec![first, off(from, 1.15)], vec![last, off(to, 1.15)]],
+            middle,
+        };
+        let near = |p: &Vec2| p.length() <= REACH;
+        let drawn = dimension.line.iter().all(near)
+            && dimension.feet.iter().flatten().all(near)
+            && near(&dimension.middle);
+        drawn.then_some(dimension)
+    }
+}
+
+/// A straight whose turns are spread over it about as evenly as the plane is measured, whatever its two points are.
+struct Even {
+    line: Straight,
+    /// Its place nearest to the origin of the chart, its direction, of length 1, and the length half a quarter turn
+    /// covers from there.
+    foot: Vec2,
+    along: Vec2,
+    reach: f64,
+}
+
+impl Even {
+    /// `line` is not the chart's line at infinity, and the plane is not flat.
+    fn of(plane: Signature, line: Straight) -> Self {
+        let along = line.along * (1.0 / line.along.length());
+        let back = line.from.at.x * along.x + line.from.at.y * along.y;
+        let foot = line.from.at - along * back;
+        let bend = plane.k1.abs() * plane.k2.abs().max(1.0);
+        Self {
+            line,
+            foot,
+            along,
+            reach: (1.0 / bend + foot.x * foot.x + foot.y * foot.y).sqrt(),
+        }
+    }
+
+    /// The turn of the place at the parameter `t` of the line.
+    fn angle(&self, t: f64) -> f64 {
+        let gap = self.line.from.at - self.foot;
+        let start = gap.x * self.along.x + gap.y * self.along.y;
+        ((start + t * self.line.along.length()) / self.reach).atan()
+    }
+
+    fn place(&self, angle: f64) -> Place {
+        let (sin, cos) = angle.sin_cos();
+        Place {
+            w: cos,
+            at: self.foot * cos + self.along * (self.reach * sin),
+        }
+    }
+
+    /// The turns to follow it through: among them those where it meets the absolute, where its picture has a corner.
+    fn steps(&self, plane: Signature) -> Vec<f64> {
+        let (from, to) = (self.angle(self.line.min), self.angle(self.line.max));
+        let mut out = steps(from, to, PICTURE_STEPS);
+        let meets = plane.absolute_meets(self.line.from, self.line.along);
+        out.extend(meets.into_iter().flatten().map(|t| self.angle(t)));
+        out.retain(|t| *t >= from && *t <= to);
+        out.sort_by(f64::total_cmp);
+        out
+    }
+}
+
+/// `count` even steps from `from` to `to`.
+fn steps(from: f64, to: f64, count: usize) -> Vec<f64> {
+    let share = |i: usize| i as f64 / count as f64;
+    (0..=count)
+        .map(|i| from * (1.0 - share(i)) + to * share(i))
+        .collect()
+}
+
+fn flat(points: &[Vec2]) -> Vec<f64> {
+    points.iter().flat_map(|p| [p.x, p.y]).collect()
+}
+
+/// Where the chart's line at infinity is in the picture `map` gives, as polylines with NaN between two: empty in the
+/// chart itself, and where it is outside the absolute.
+pub(crate) fn ck_rim(map: ViewMap, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
+    let Some((plane, share)) = map.conformal() else {
+        return Vec::new();
+    };
+    let mut picture = Picture::new(plane, share, pixels_per_unit, tolerance_px);
+    let far = Place::toward(Vec2::new(1.0, 0.0));
+    picture.straight(Straight::whole(far, Vec2::new(0.0, 1.0)), false);
+    picture.done()
+}
+
+impl Solution {
+    /// The two ends of the length or distance `kind` measures.
+    fn measured(
+        &self,
+        index: &HashMap<ObjectId, &GeometryObject>,
+        kind: &ObjectKind,
+    ) -> Option<(Place, Place)> {
+        let ObjectKind::Measure { quantity, targets } = kind else {
+            return None;
+        };
+        let at = |id: &ObjectId| self.points.get(id).copied();
+        match (quantity, index.get(&targets[0]).map(|o| &o.kind)) {
+            (Quantity::Distance, _) => at(&targets[0]).zip(at(targets.get(1)?)),
+            (Quantity::Length, Some(ObjectKind::Segment { start, end })) => at(start).zip(at(end)),
+            _ => None,
+        }
+    }
+
+    /// The circle or conic `id`, or the whole circle an arc or the arc of a sector is on.
+    fn round(&self, id: &ObjectId) -> Option<Round> {
+        let circle = self.circles.get(id).map(|c| c.round);
+        circle
+            .or_else(|| self.conics.get(id).copied())
+            .or_else(|| self.arcs.get(id).map(|a| a.round))
+    }
+
+    /// The `index`-th meet of two curves: one for two lines, two for a line and a circle, four for two circles. An arc
+    /// has the meets of its circle that are on it, under the same index.
+    fn meet(
+        &self,
+        plane: Signature,
+        first: ObjectId,
+        second: ObjectId,
+        index: u8,
+    ) -> Option<Place> {
+        let index = usize::from(index);
+        let found = match (self.lines.get(&first), self.lines.get(&second)) {
+            (Some(a), Some(b)) => {
+                let (s, t, at) = a.crossing(*b)?;
+                (index == 0 && a.holds(s) && b.holds(t)).then_some(at)
             }
             (Some(line), None) => self.line_meets(*line, self.round(&second)?, index),
             (None, Some(line)) => self.line_meets(*line, self.round(&first)?, index),
@@ -186,28 +659,37 @@ impl Solution {
                     | (Round::Conic(c), Round::Pair(y0, y1)) => {
                         let mut out = Vec::new();
                         for y in [y0, y1] {
-                            let level = Straight {
-                                origin: Vec2::new(0.0, y),
-                                direction: Vec2::new(1.0, 0.0),
-                                min: f64::NEG_INFINITY,
-                                max: f64::INFINITY,
-                            };
-                            let hits = c.line_hits(level.origin, level.direction);
-                            out.extend(hits.into_iter().map(|t| level.at(t)));
+                            let (origin, along) = (Vec2::new(0.0, y), Vec2::new(1.0, 0.0));
+                            let hits = c.line_hits(origin, along);
+                            out.extend(hits.into_iter().map(|t| origin + along * t));
                         }
                         out
                     }
                     (Round::Pair(..), Round::Pair(..)) => Vec::new(),
                 };
-                found.get(index).copied()
+                found.get(index).map(|p| Place::from(*p))
             }
-        }
+        }?;
+        [first, second]
+            .iter()
+            .filter_map(|id| self.arcs.get(id))
+            .all(|arc| arc.holds(plane, found))
+            .then_some(found)
     }
 
-    fn line_meets(&self, line: Straight, round: Round, index: usize) -> Option<Vec2> {
+    fn line_meets(&self, line: Straight, round: Round, index: usize) -> Option<Place> {
+        if line.from.is_infinite() {
+            // The points of the curve at infinity.
+            let d = match round {
+                Round::Conic(c) => *c.endless().get(index)?,
+                Round::Pair(..) if index == 0 => Vec2::new(1.0, 0.0),
+                Round::Pair(..) => return None,
+            };
+            return line.holds(line.toward(d)).then(|| Place::toward(d));
+        }
         let t = match round {
             Round::Conic(c) => {
-                let hits = c.line_hits(line.origin, line.direction);
+                let hits = c.line_hits(line.from.at, line.along);
                 // A tangent touches once.
                 if hits.len() == 2 && index == 1 && (hits[1] - hits[0]).abs() <= PARAMETER_TOLERANCE
                 {
@@ -217,7 +699,10 @@ impl Solution {
             }
             Round::Pair(y0, y1) => meet_level(line, [y0, y1][index.min(1)])?,
         };
-        (index <= 1 && line.holds(t)).then(|| line.at(t))
+        if index > 1 || !line.holds(t) {
+            return None;
+        }
+        line.at(t)
     }
 
     fn solve(construction: &Construction, plane: Signature) -> Self {
@@ -227,41 +712,24 @@ impl Solution {
         for object in ordered {
             let at = |id: &ObjectId| solved.points.get(id).copied();
             let mut line = None;
-            let found: Option<Vec2> = match &object.kind {
-                ObjectKind::Point { position } => Some(*position),
+            let found: Option<Place> = match &object.kind {
+                ObjectKind::Point { position } => Some(Place::from(*position)),
                 ObjectKind::Line { start, end }
                 | ObjectKind::Segment { start, end }
                 | ObjectKind::Ray {
                     start,
                     through: end,
                 } => {
-                    let (min, max) = match object.kind {
-                        ObjectKind::Line { .. } => (f64::NEG_INFINITY, f64::INFINITY),
-                        ObjectKind::Segment { .. } => (0.0, 1.0),
-                        _ => (0.0, f64::INFINITY),
-                    };
                     if let (Some(a), Some(b)) = (at(start), at(end)) {
-                        if (b - a).length() > 0.0 {
-                            line = Some(Straight {
-                                origin: a,
-                                direction: b - a,
-                                min,
-                                max,
-                            });
-                        }
+                        line = Some(Straight::through(plane, &object.kind, a, b));
                     }
                     None
                 }
                 ObjectKind::Perpendicular { through, reference } => {
                     if let (Some(p), Some(r)) = (at(through), solved.lines.get(reference)) {
                         line = plane
-                            .perpendicular(p, r.origin, r.direction)
-                            .map(|direction| Straight {
-                                origin: p,
-                                direction,
-                                min: f64::NEG_INFINITY,
-                                max: f64::INFINITY,
-                            });
+                            .perpendicular(p, r.from, r.along)
+                            .map(|(from, along)| Straight::whole(from, along));
                     }
                     None
                 }
@@ -284,13 +752,15 @@ impl Solution {
                 ObjectKind::Arc { center, start, end }
                 | ObjectKind::Sector { center, start, end } => {
                     if let (Some(c), Some(s), Some(e)) = (at(center), at(start), at(end)) {
-                        if let Some(sweep) = plane.sweep(c, s, e) {
+                        let round = plane.circle(c, s).and_then(Round::of);
+                        if let (Some(round), Some(sweep)) = (round, plane.sweep(c, s, e)) {
                             let sector = matches!(object.kind, ObjectKind::Sector { .. });
                             let arc = Arc {
                                 center: c,
                                 start: s,
                                 sweep,
                                 sector,
+                                round,
                             };
                             if arc.run(plane, 1.0, 1.0).is_some() {
                                 solved.arcs.insert(object.id, arc);
@@ -304,8 +774,11 @@ impl Solution {
                     _ => None,
                 },
                 ObjectKind::ConicFive { points } => {
-                    let corners: Option<Vec<Vec2>> = points.iter().map(at).collect();
-                    if let Some(conic) = corners.and_then(|c| Conic::through_points(&c)) {
+                    let corners: Option<Vec<(f64, Vec2)>> = points
+                        .iter()
+                        .map(|id| at(id).map(|p| (p.w, p.at)))
+                        .collect();
+                    if let Some(conic) = corners.and_then(|c| Conic::through_places(&c)) {
                         solved.conics.insert(object.id, Round::Conic(conic));
                     }
                     None
@@ -326,22 +799,24 @@ impl Solution {
                     second,
                     index,
                     ..
-                } => solved.meet(*first, *second, *index),
+                } => solved.meet(plane, *first, *second, *index),
                 ObjectKind::PointOn {
                     curve, parameter, ..
                 } => {
                     if let Some(l) = solved.lines.get(curve) {
-                        Some(l.at(parameter.clamp(l.min, l.max)))
+                        l.at(parameter.clamp(l.min, l.max))
+                    } else if let Some(arc) = solved.arcs.get(curve) {
+                        let (min, max) = arc.range();
+                        plane.rotate(arc.start, arc.center, parameter.clamp(min, max))
                     } else {
-                        match solved.round(curve) {
-                            Some(Round::Conic(c)) => Some(c.point(*parameter)),
-                            _ => None,
-                        }
+                        solved
+                            .round(curve)
+                            .map(|round| Place::from(round.point(*parameter)))
                     }
                 }
                 ObjectKind::Reflect { point, mirror } => {
                     match (at(point), solved.lines.get(mirror)) {
-                        (Some(p), Some(m)) => plane.reflect(p, m.origin, m.direction),
+                        (Some(p), Some(m)) => plane.reflect(p, m.from, m.along),
                         _ => None,
                     }
                 }
@@ -370,35 +845,65 @@ impl Solution {
                         _ => None,
                     };
                     if let (Some(p), Some(r)) = (at(through), solved.lines.get(reference)) {
-                        let direction = match (index, plane.k1 == 0.0) {
-                            (None, true) => Some(r.direction),
-                            (Some(i), false) => plane
-                                .absolute_meets(r.origin, r.direction)
-                                .map(|t| r.at(t[i]) - p),
+                        line = match (index, plane.k1 == 0.0) {
+                            (None, true) => Some(Straight::whole(p, r.along)),
+                            (Some(i), false) => {
+                                let whole = ObjectKind::Line {
+                                    start: *through,
+                                    end: *through,
+                                };
+                                plane
+                                    .absolute_meets(r.from, r.along)
+                                    .and_then(|t| r.at(t[i]))
+                                    .map(|m| Straight::through(plane, &whole, p, m))
+                            }
                             _ => None,
                         };
-                        if let Some(d) = direction.filter(|d| d.length() > 0.0) {
-                            line = Some(Straight {
-                                origin: p,
-                                direction: d,
-                                min: f64::NEG_INFINITY,
-                                max: f64::INFINITY,
-                            });
-                        }
                     }
                     None
                 }
                 _ => None,
             };
-            if let Some(l) = line.filter(|l| l.origin.is_valid() && l.direction.is_finite()) {
+            if let Some(l) = line.filter(|l| l.exists()) {
                 solved.lines.insert(object.id, l);
             }
-            if let Some(p) = found.filter(|p| p.is_valid()) {
+            if let Some(p) = found.filter(|p| p.at.is_finite()) {
                 solved.points.insert(object.id, p);
             }
         }
         solved
     }
+}
+
+/// An angle of the figure: from the line towards `a` to the one towards `b`, as seen from the vertex.
+struct Corner {
+    id: ObjectId,
+    vertex: Place,
+    a: Place,
+    b: Place,
+    size: f64,
+}
+
+/// The homogeneous coordinates of a place, as `(w, x, y)`.
+fn coordinates(p: Place) -> [f64; 3] {
+    [p.w, p.at.x, p.at.y]
+}
+
+/// The outline through these corners in the chart. To a corner at infinity its sides run out of any view, and are
+/// joined there.
+fn outline(corners: &[Place]) -> Vec<Vec2> {
+    let mut out = Vec::new();
+    for (i, corner) in corners.iter().enumerate() {
+        if !corner.is_infinite() {
+            out.push(corner.at);
+            continue;
+        }
+        let beside = [i.checked_sub(1), Some(i + 1)];
+        for near in beside.into_iter().flatten().filter_map(|j| corners.get(j)) {
+            out.push(near.at * near.w + corner.at * REACH);
+        }
+    }
+    out
 }
 
 /// The arc drawn for an angle from `u` to `v` (less than a half turn, either way) as `(first, sweep)`.
@@ -597,14 +1102,16 @@ impl Construction {
     }
 
     pub(crate) fn ck_positions(&self) -> HashMap<ObjectId, Vec2> {
-        self.ck_solution().points
+        let points = self.ck_solution().points;
+        points.into_iter().map(|(id, p)| (id, p.chart())).collect()
     }
 
     /// The points that are outside the absolute, where there is no metric.
     pub fn ck_outside(&self) -> Vec<ObjectId> {
         let plane = self.plane();
         let mut out: Vec<ObjectId> = self
-            .ck_positions()
+            .ck_solution()
+            .points
             .into_iter()
             .filter(|(_, p)| !plane.inside(*p))
             .map(|(id, _)| id)
@@ -618,6 +1125,7 @@ impl Construction {
         solved.lines.contains_key(&id)
             || solved.circles.contains_key(&id)
             || solved.conics.contains_key(&id)
+            || solved.arcs.contains_key(&id)
     }
 
     /// Whether the geometry of the object `id` exists with the current points. Other kinds always do.
@@ -645,7 +1153,7 @@ impl Construction {
                 vertices.iter().all(|v| solved.points.contains_key(v))
             }
             ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
-                self.ck_angles().iter().any(|a| a.0 == id)
+                self.ck_corners().iter().any(|corner| corner.id == id)
             }
             kind if kind.is_point() => solved.points.contains_key(&id),
             _ => true,
@@ -653,22 +1161,25 @@ impl Construction {
     }
 
     pub(crate) fn ck_curves_meet(&self, first: ObjectId, second: ObjectId, index: u8) -> bool {
-        self.ck_solution().meet(first, second, index).is_some()
+        let plane = self.plane();
+        self.ck_solution()
+            .meet(plane, first, second, index)
+            .is_some()
     }
 
     /// The parameter of the point of `curve` nearest to `near`.
     pub(crate) fn ck_project(&self, curve: ObjectId, near: Vec2) -> Option<f64> {
         let solved = self.ck_solution();
         if let Some(l) = solved.lines.get(&curve) {
-            let d = l.direction;
-            let t =
-                ((near - l.origin).x * d.x + (near - l.origin).y * d.y) / (d.x * d.x + d.y * d.y);
-            return t.is_finite().then(|| t.clamp(l.min, l.max));
+            let d = l.along;
+            let gap = near - l.from.at;
+            let t = (gap.x * d.x + gap.y * d.y) / (d.x * d.x + d.y * d.y);
+            return (t.is_finite() && !l.from.is_infinite()).then(|| t.clamp(l.min, l.max));
         }
-        match solved.round(&curve)? {
-            Round::Conic(c) => Some(c.nearest_param(near)),
-            Round::Pair(..) => None,
+        if let Some(arc) = solved.arcs.get(&curve) {
+            return Some(arc.nearest(self.plane(), near));
         }
+        solved.round(&curve).map(|round| round.nearest(near))
     }
 
     pub(crate) fn ck_parameter_range(&self, id: ObjectId) -> Option<(f64, f64)> {
@@ -676,47 +1187,76 @@ impl Construction {
         if let Some(l) = solved.lines.get(&id) {
             return Some((l.min.max(-10.0), l.max.min(10.0)));
         }
+        if let Some(arc) = solved.arcs.get(&id) {
+            return Some(arc.range());
+        }
         match solved.round(&id)? {
-            Round::Conic(c) if c.kind == ConicKind::Ellipse => Some((-PI, PI)),
-            Round::Conic(_) => Some((-6.0, 6.0)),
-            Round::Pair(..) => None,
+            Round::Conic(c) if c.kind != ConicKind::Ellipse => Some((-6.0, 6.0)),
+            _ => Some((-PI, PI)),
         }
     }
 
-    /// Every angle as `(id, vertex, arc start, arc sweep, size)`.
-    pub fn ck_angles(&self) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
+    fn ck_corners(&self) -> Vec<Corner> {
         let plane = self.plane();
         let solved = self.ck_solution();
         self.objects
             .iter()
             .filter_map(|object| {
-                let (vertex, u, mut v) = match &object.kind {
+                let (vertex, a, mut b) = match &object.kind {
                     ObjectKind::Angle { a, vertex, b } => {
-                        let at = *solved.points.get(vertex)?;
-                        (at, *solved.points.get(a)? - at, *solved.points.get(b)? - at)
+                        let vertex = *solved.points.get(vertex)?;
+                        let arm = |id| Some(plane.seen(vertex, *solved.points.get(id)?));
+                        (vertex, arm(a)?, arm(b)?)
                     }
                     ObjectKind::LineAngle { first, second } => {
                         let (f, g) = (solved.lines.get(first)?, solved.lines.get(second)?);
-                        let det = cross(f.direction, g.direction);
-                        let t = cross(g.origin - f.origin, g.direction) / det;
-                        if !t.is_finite() {
-                            return None;
-                        }
-                        (f.at(t), f.direction, g.direction)
+                        let (_, _, vertex) = f.crossing(*g)?;
+                        // Parallel lines meet at infinity: seen from there each comes from a place on it.
+                        let arm = |l: &Straight| match vertex.is_infinite() && !l.from.is_infinite()
+                        {
+                            true => l.from,
+                            false => Place::toward(l.along),
+                        };
+                        (vertex, arm(f), arm(g))
                     }
                     _ => return None,
                 };
                 if matches!(object.kind, ObjectKind::LineAngle { .. }) && plane.k2 <= 0.0 {
                     // A line points both ways: take the end of the second on the side of the first.
-                    if plane.angle(vertex, u, v).is_none()
-                        && plane.angle(vertex, u, v * -1.0).is_some()
+                    if plane.angle(vertex, a, b).is_none()
+                        && plane.angle(vertex, a, b.opposite()).is_some()
                     {
-                        v = v * -1.0;
+                        b = b.opposite();
                     }
                 }
-                let size = plane.angle(vertex, u, v)?;
-                let (first, sweep) = arc(u, v);
-                Some((object.id, vertex, first, sweep, size))
+                Some(Corner {
+                    id: object.id,
+                    vertex,
+                    a,
+                    b,
+                    size: plane.angle(vertex, a, b)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Every angle as `(id, vertex, arc start, arc sweep, size)`, but those with their vertex at infinity.
+    pub fn ck_angles(&self) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
+        self.ck_view_angles(ViewMap::PLAIN)
+    }
+
+    /// [`Self::ck_angles`] in the picture `map` gives, where infinity may be in sight.
+    pub(crate) fn ck_view_angles(&self, map: ViewMap) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
+        let (plane, share) = map.conformal().unwrap_or((self.plane(), 0.0));
+        let corners = self.ck_corners();
+        corners
+            .into_iter()
+            .filter(|corner| share > 0.0 || !corner.vertex.is_infinite())
+            .map(|corner| {
+                let [a, b] = [corner.a, corner.b].map(|p| plane.pushed(corner.vertex, p, share));
+                let (first, sweep) = arc(a, b);
+                let vertex = plane.pictured(corner.vertex, share);
+                (corner.id, vertex, first, sweep, corner.size)
             })
             .collect()
     }
@@ -729,10 +1269,11 @@ impl Construction {
         self.ck_solution()
             .lines
             .into_iter()
+            .filter(|(_, l)| !l.from.is_infinite())
             .map(|(id, l)| {
                 let straight = StraightGeometry {
-                    origin: l.origin,
-                    direction: l.direction,
+                    origin: l.from.at,
+                    direction: l.along,
                     min: l.min,
                     max: l.max,
                 };
@@ -744,26 +1285,27 @@ impl Construction {
     pub fn ck_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<(ObjectId, Vec<f64>)> {
         let plane = self.plane();
         let solved = self.ck_solution();
-        let flat = |points: &[Vec2]| points.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f64>>();
         self.objects
             .iter()
             .filter_map(|object| {
                 let points = if let Some(l) = solved.lines.get(&object.id) {
-                    let unit = REACH / l.direction.length();
+                    if l.from.is_infinite() {
+                        return None;
+                    }
+                    let unit = REACH / l.along.length();
                     let (lo, hi) = (l.min.max(-unit), l.max.min(unit));
-                    flat(&[l.at(lo), l.at(hi)])
-                } else if let Some(round) = solved.round(&object.id) {
-                    round.run(|c| c.samples_at(pixels_per_unit, tolerance_px))
+                    flat(&[lo, hi].map(|t| l.from.at + l.along * t))
                 } else if let Some(arc) = solved.arcs.get(&object.id) {
                     arc.run(plane, pixels_per_unit, tolerance_px)?
+                } else if let Some(round) = solved.round(&object.id) {
+                    round.run(|c| c.samples_at(pixels_per_unit, tolerance_px))
                 } else if let ObjectKind::Polygon { vertices } = &object.kind {
-                    let corners: Option<Vec<Vec2>> = vertices
+                    let corners: Option<Vec<Place>> = vertices
                         .iter()
+                        .chain(vertices.first())
                         .map(|v| solved.points.get(v).copied())
                         .collect();
-                    let mut corners = corners?;
-                    corners.push(corners[0]);
-                    flat(&corners)
+                    flat(&outline(&corners?))
                 } else {
                     return None;
                 };
@@ -772,35 +1314,65 @@ impl Construction {
             .collect()
     }
 
+    /// [`Self::ck_curves`] in the picture `map` gives.
+    pub(crate) fn ck_view_curves(
+        &self,
+        map: ViewMap,
+        pixels_per_unit: f64,
+        tolerance_px: f64,
+    ) -> Vec<(ObjectId, Vec<f64>)> {
+        let Some((plane, share)) = map.conformal() else {
+            return self.ck_curves(pixels_per_unit, tolerance_px);
+        };
+        let solved = self.ck_solution();
+        let outline = |object: &GeometryObject| {
+            let mut picture = Picture::new(plane, share, pixels_per_unit, tolerance_px);
+            if let Some(l) = solved.lines.get(&object.id) {
+                picture.straight(*l, false);
+            } else if let Some(arc) = solved.arcs.get(&object.id) {
+                picture.arc(*arc);
+            } else if let Some(round) = solved.round(&object.id) {
+                picture.round(round);
+            } else if let ObjectKind::Polygon { vertices } = &object.kind {
+                for (i, a) in vertices.iter().enumerate() {
+                    let b = &vertices[(i + 1) % vertices.len()];
+                    let (a, b) = (*solved.points.get(a)?, *solved.points.get(b)?);
+                    // From a corner at infinity the segment is kept the other way round.
+                    let back = a.is_infinite() && !b.is_infinite();
+                    picture.straight(Straight::between(plane, a, b), back);
+                }
+            }
+            let run = picture.done();
+            (run.len() >= 4).then_some((object.id, run))
+        };
+        self.objects.iter().filter_map(outline).collect()
+    }
+
     /// The absolute of the plane as polylines, NaN between two pieces; empty at `k1 = 0`, where it is the
     /// line at infinity, and where it has no real point.
-    pub fn ck_absolute(&self) -> Vec<f64> {
+    pub fn ck_absolute(&self, map: ViewMap, pixels_per_unit: f64) -> Vec<f64> {
         let plane = self.plane();
-        let Some(co) = plane.absolute() else {
-            return Vec::new();
-        };
-        if plane.k2 == 0.0 {
+        let round = if plane.k2 == 0.0 {
             // 1 + k1 y² = 0: two lines of simultaneous events, real when k1 < 0.
-            if plane.k1 >= 0.0 {
-                return Vec::new();
-            }
-            let y = 1.0 / (-plane.k1).sqrt();
-            return vec![
-                -REACH,
-                -y,
-                REACH,
-                -y,
-                f64::NAN,
-                f64::NAN,
-                -REACH,
-                y,
-                REACH,
-                y,
-            ];
-        }
-        Conic::from_coefficients(co).map_or_else(Vec::new, |c| {
-            c.samples().into_iter().flat_map(|p| [p.x, p.y]).collect()
-        })
+            (plane.k1 < 0.0).then(|| {
+                let y = 1.0 / (-plane.k1).sqrt();
+                Round::Pair(-y, y)
+            })
+        } else {
+            let conic = plane.absolute().and_then(Conic::from_coefficients);
+            conic.map(Round::Conic)
+        };
+        round.map_or_else(Vec::new, |round| self.ck_round(round, map, pixels_per_unit))
+    }
+
+    /// The whole of a curve in the picture `map` gives.
+    fn ck_round(&self, round: Round, map: ViewMap, pixels_per_unit: f64) -> Vec<f64> {
+        let Some((plane, share)) = map.conformal() else {
+            return round.run(|c| c.samples());
+        };
+        let mut picture = Picture::new(plane, share, pixels_per_unit, 0.25);
+        picture.round(round);
+        picture.done()
     }
 
     pub(crate) fn ck_measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
@@ -817,33 +1389,40 @@ impl Construction {
             };
             let target = targets[0];
             let kind = index.get(&target).map(|o| &o.kind);
-            let ends = match (quantity, kind) {
-                (Quantity::Distance, _) => targets.get(1).and_then(|b| at(&target).zip(at(b))),
-                (Quantity::Length, Some(ObjectKind::Segment { start, end })) => {
-                    at(start).zip(at(end))
-                }
-                _ => None,
-            };
+            let ends = solved.measured(&index, &object.kind);
             let mut dimension = None;
             let (value, anchor) = match quantity {
                 Quantity::Distance | Quantity::Length => match ends {
                     Some((a, b)) => {
-                        dimension = self.flat_dimension(a, b, offset);
+                        let far = a.is_infinite() || b.is_infinite();
+                        if !far {
+                            dimension = self.flat_dimension(a.at, b.at, offset);
+                        }
                         (
                             plane.separation(a, b).map(Separation::signed),
-                            Some((a + b) * 0.5),
+                            if far {
+                                // Without a middle it is written at the end that is on the screen.
+                                let near = if a.is_infinite() { b } else { a };
+                                Some(plane.midpoint(a, b).unwrap_or(near).chart())
+                            } else {
+                                Some((a.at + b.at) * 0.5)
+                            },
                         )
                     }
                     None => (None, None),
                 },
                 Quantity::Radius => match solved.circles.get(&target) {
-                    Some(c) => (Some(c.radius.signed()), Some(c.center)),
+                    Some(c) => (Some(c.radius.signed()), Some(c.center.chart())),
                     None => (None, None),
                 },
                 // The area of a flat plane is the area of the chart: shears and boosts have determinant one.
                 Quantity::Area => match kind {
                     Some(ObjectKind::Polygon { vertices }) => {
-                        let corners: Option<Vec<Vec2>> = vertices.iter().map(at).collect();
+                        // One with a corner at infinity has none that is worked out here.
+                        let corners: Option<Vec<Vec2>> = vertices
+                            .iter()
+                            .map(|v| at(v).filter(|p| !p.is_infinite()).map(|p| p.at))
+                            .collect();
                         match corners {
                             Some(corners) => {
                                 let sum = corners.iter().fold(Vec2::ZERO, |sum, c| sum + *c);
@@ -873,6 +1452,34 @@ impl Construction {
         out
     }
 
+    /// [`Self::measurements`] in the picture `map` gives.
+    pub(crate) fn ck_view_measurements(
+        &self,
+        map: ViewMap,
+        pixels_per_unit: f64,
+    ) -> Vec<Measurement> {
+        let mut out = self.measurements(pixels_per_unit);
+        let Some((plane, share)) = map.conformal() else {
+            return out;
+        };
+        let solved = self.ck_solution();
+        let index: HashMap<ObjectId, &GeometryObject> =
+            self.objects.iter().map(|o| (o.id, o)).collect();
+        let picture = Picture::new(plane, share, pixels_per_unit, 0.25);
+        let offset = DIMENSION_OFFSET_PX / pixels_per_unit.max(f64::MIN_POSITIVE);
+        for m in &mut out {
+            m.dimension = index
+                .get(&m.id)
+                .and_then(|o| solved.measured(&index, &o.kind))
+                .and_then(|(a, b)| picture.dimension(a, b, offset));
+            m.anchor = match &m.dimension {
+                Some(dimension) => dimension.middle,
+                None => map.point(m.anchor),
+            };
+        }
+        out
+    }
+
     /// Whether lengths here come in kinds, written as a proper distance `σ` or a proper time `τ`, and angles
     /// are rapidities or speeds rather than turns.
     pub(crate) fn ck_spacetime(&self) -> bool {
@@ -880,18 +1487,101 @@ impl Construction {
     }
 
     /// The circle a circle would be with its centre and a point on it where they are given, as a polyline with
-    /// a NaN point between two pieces; empty where there is none.
-    pub fn ck_circle_preview(&self, center: Vec2, through: Vec2) -> Vec<f64> {
+    /// a NaN point between two pieces, in the picture `map` gives; empty where there is none.
+    pub fn ck_circle_preview(
+        &self,
+        center: Vec2,
+        through: Vec2,
+        map: ViewMap,
+        pixels_per_unit: f64,
+    ) -> Vec<f64> {
         let round = self.plane().circle(center, through).and_then(Round::of);
-        round.map_or_else(Vec::new, |round| round.run(|c| c.samples()))
+        round.map_or_else(Vec::new, |round| self.ck_round(round, map, pixels_per_unit))
     }
 
-    /// The two light directions at `p` in a Cayley–Klein spacetime; `None` where there are none.
-    pub fn ck_light(&self, p: Vec2) -> Option<[Vec2; 2]> {
-        if !self.is_ck() {
+    /// The line, segment or ray `kind` from `a` to `b` in the picture `map` gives; empty in the chart, where it is
+    /// straight.
+    pub fn ck_straight_preview(
+        &self,
+        kind: &str,
+        a: Vec2,
+        b: Vec2,
+        map: ViewMap,
+        pixels_per_unit: f64,
+    ) -> Vec<f64> {
+        let Some((plane, share)) = map.conformal() else {
+            return Vec::new();
+        };
+        let (start, end) = (ObjectId(0), ObjectId(0));
+        let kind = match kind {
+            "segment" => ObjectKind::Segment { start, end },
+            "ray" => ObjectKind::Ray {
+                start,
+                through: end,
+            },
+            _ => ObjectKind::Line { start, end },
+        };
+        let line = Straight::through(plane, &kind, a.into(), b.into());
+        let mut picture = Picture::new(plane, share, pixels_per_unit, 0.25);
+        if line.exists() {
+            picture.straight(line, false);
+        }
+        picture.done()
+    }
+
+    /// The two light directions at `p` in a Cayley–Klein spacetime, in the picture `map` gives; `None` where there are
+    /// none.
+    pub fn ck_light(&self, p: Vec2, map: ViewMap) -> Option<[Vec2; 2]> {
+        if !self.is_ck() || Place::from(p).is_infinite() {
             return None;
         }
-        self.plane().light(p)
+        let light = self.plane().light(p)?;
+        Some(match map.conformal() {
+            Some((plane, share)) => light.map(|d| plane.pushed(p.into(), Place::toward(d), share)),
+            None => light,
+        })
+    }
+
+    /// The lines `x = n step` and `y = n step` of the chart in the picture `map` gives, as far as they are apart there and
+    /// within `reach` of its middle: `[x0, y0, ...]`, each line after a NaN point whose second number is 1 for every
+    /// other line. Empty in the chart itself, whose lines the canvas draws.
+    pub fn ck_grid(
+        &self,
+        map: ViewMap,
+        step: f64,
+        reach: f64,
+        pixels_per_unit: f64,
+        least_px: f64,
+    ) -> Vec<f64> {
+        let Some((plane, share)) = map.conformal() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for [across, along] in [[1.0, 0.0], [0.0, 1.0]] {
+            let (across, along) = (Vec2::new(across, along), Vec2::new(along, across));
+            let at = |n: i32| plane.pictured((across * (step * f64::from(n))).into(), share);
+            for n in 0..MOST_GRID_LINES {
+                let here = at(n).length();
+                if here > reach || (at(n + 1).length() - here) * pixels_per_unit < least_px {
+                    break;
+                }
+                for side in if n == 0 { &[1.0][..] } else { &[1.0, -1.0] } {
+                    let mut picture = Picture::new(plane, share, pixels_per_unit, 0.5);
+                    let from = across * (side * step * f64::from(n));
+                    picture.straight(Straight::whole(from.into(), along), false);
+                    let odd = f64::from(n % 2);
+                    out.extend([f64::NAN, odd]);
+                    for p in &picture.out {
+                        out.extend(if p.x.is_nan() {
+                            [f64::NAN, odd]
+                        } else {
+                            [p.x, p.y]
+                        });
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// The kind of the distance from `a` to `b`, for the status line; `None` without a metric.
@@ -1219,12 +1909,10 @@ fn both_ways(runs: Vec<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
 /// A straight piece of the chart from `t = min` to `max` as homogeneous points: `t = tan θ`, so a whole line,
 /// through its point at infinity, is `θ` over half a turn.
 fn straight_on_quadric(plane: Signature, l: &Straight) -> Vec<Vec<Vec3>> {
-    let (from, to) = (l.min.atan(), l.max.atan());
+    let (from, to) = l.angles();
     let steps = ((to - from) / PI * LINE_STEPS as f64).ceil().max(1.0) as usize;
     traced(from, to, steps, &|a| {
-        let (s, c) = a.sin_cos();
-        let p = l.origin * c + l.direction * s;
-        lifted(plane, [c, p.x, p.y])
+        lifted(plane, coordinates(l.turned(a)))
     })
 }
 
@@ -1245,19 +1933,18 @@ fn round_on_quadric(plane: Signature, round: Round) -> Vec<Vec<Vec3>> {
 
 /// An arc on the quadric, with the two sides of a sector; none for a sector that has no inside in the chart.
 fn arc_on_quadric(plane: Signature, arc: Arc) -> Option<Vec<Vec<Vec3>>> {
-    let at = |angle: f64| {
-        plane
-            .rotate(arc.start, arc.center, angle)
-            .map(|p| [1.0, p.x, p.y])
-    };
+    let at = |angle: f64| plane.swung(arc.start, arc.center, angle).map(coordinates);
     let mut runs = traced(0.0, 1.0, QUADRIC_STEPS, &|t| {
         lifted(plane, at(arc.sweep * t)?)
     });
     if arc.sector {
         arc.run(plane, 1.0, 1.0)?;
-        let center = [1.0, arc.center.x, arc.center.y];
-        for end in [Some([1.0, arc.start.x, arc.start.y]), at(arc.sweep)] {
-            runs.extend(lifted_run(plane, &[center, end?]));
+        for end in [
+            Some(arc.start),
+            plane.rotate(arc.start, arc.center, arc.sweep),
+        ] {
+            let side = [arc.center, end?].map(coordinates);
+            runs.extend(lifted_run(plane, &side));
         }
     }
     Some(runs)
@@ -1278,14 +1965,23 @@ impl Solution {
             Round::Conic(c) => (c.center, c.a, c.b) = (c.center * s, c.a * s, c.b * s),
             Round::Pair(y0, y1) => (*y0, *y1) = (*y0 * s, *y1 * s),
         };
-        self.points.values_mut().for_each(|p| *p = *p * s);
+        // What is at infinity stays there.
+        let place = |p: &mut Place| {
+            if !p.is_infinite() {
+                p.at = p.at * s;
+            }
+        };
+        self.points.values_mut().for_each(place);
         for l in self.lines.values_mut() {
-            (l.origin, l.direction) = (l.origin * s, l.direction * s);
+            place(&mut l.from);
+            l.along = l.along * s;
         }
         self.circles.values_mut().for_each(|c| round(&mut c.round));
         self.conics.values_mut().for_each(round);
         for a in self.arcs.values_mut() {
-            (a.center, a.start) = (a.center * s, a.start * s);
+            place(&mut a.center);
+            place(&mut a.start);
+            round(&mut a.round);
         }
         self
     }
@@ -1311,8 +2007,9 @@ impl Construction {
         if !self.is_minkowski() {
             return self.ck_solution();
         }
+        let positions = self.positions();
         let mut out = Solution {
-            points: self.positions(),
+            points: positions.iter().map(|(id, p)| (*id, (*p).into())).collect(),
             lines: HashMap::new(),
             circles: HashMap::new(),
             conics: HashMap::new(),
@@ -1320,7 +2017,7 @@ impl Construction {
         };
         let index = Figure::of(self);
         for object in &self.objects {
-            match curve_of(&index, object.id, &out.points, true) {
+            match curve_of(&index, object.id, &positions, true) {
                 Some(Curve::Straight {
                     origin,
                     direction,
@@ -1328,8 +2025,8 @@ impl Construction {
                     max,
                 }) => {
                     let line = Straight {
-                        origin,
-                        direction,
+                        from: origin.into(),
+                        along: direction,
                         min,
                         max,
                     };
@@ -1398,15 +2095,15 @@ impl Construction {
             let opacity = object.style.as_ref().and_then(|s| s.opacity);
             let runs = if let Some(l) = solved.lines.get(&object.id) {
                 Some(straight_on_quadric(plane, l))
-            } else if let Some(round) = solved.round(&object.id) {
-                Some(round_on_quadric(plane, round))
             } else if let Some(arc) = solved.arcs.get(&object.id) {
                 arc_on_quadric(plane, *arc)
+            } else if let Some(round) = solved.round(&object.id) {
+                Some(round_on_quadric(plane, round))
             } else if let ObjectKind::Polygon { vertices } = &object.kind {
                 let corners: Option<Vec<[f64; 3]>> = vertices
                     .iter()
                     .chain(vertices.first())
-                    .map(|v| solved.points.get(v).map(|p| [1.0, p.x, p.y]))
+                    .map(|v| solved.points.get(v).copied().map(coordinates))
                     .collect();
                 corners.map(|corners| lifted_run(plane, &corners))
             } else {
@@ -1416,7 +2113,7 @@ impl Construction {
             if let Some(runs) = runs {
                 items.push(Item::polyline(None, both_ways(runs)));
             } else if let Some(p) = solved.points.get(&object.id) {
-                if let Some(up) = lifted(plane, [1.0, p.x, p.y]) {
+                if let Some(up) = lifted(plane, coordinates(*p)) {
                     for at in [up, up.scale(-1.0)] {
                         let mut point = Item::point(Some(format!("P{}", object.id.0)), at);
                         point.label = object.label.clone().or(point.label);
@@ -1508,18 +2205,19 @@ impl Construction {
                 _ => targets.get(1).map(|b| (targets[0], *b)),
             }
             .filter(|_| m.dimension.is_some())
-            .and_then(|(a, b)| solved.points.get(&a).zip(solved.points.get(&b)));
-            let anchor = m.anchor * (1.0 / unit);
-            let mut place = lifted(plane, [1.0, anchor.x, anchor.y]);
+            .and_then(|(a, b)| solved.points.get(&a).zip(solved.points.get(&b)))
+            .map(|(a, b)| (a.at, b.at));
+            let anchor = Place::from(m.anchor * (1.0 / unit));
+            let mut place = lifted(plane, coordinates(anchor));
             if let Some((a, b)) = ends {
                 // It is on the side the chart has it.
                 let side = self
-                    .flat_dimension(*a, *b, 1.0)
-                    .map_or(Vec2::ZERO, |d| d.middle - (*a + *b) * 0.5);
+                    .flat_dimension(a, b, 1.0)
+                    .map_or(Vec2::ZERO, |d| d.middle - (a + b) * 0.5);
                 let off = |t: f64, by: f64| {
-                    let at = *a + (*b - *a) * t;
+                    let at = a + (b - a) * t;
                     let up = lifted(plane, [1.0, at.x, at.y])?;
-                    let (along, _) = lifted_direction(plane, at, *b - *a)?;
+                    let (along, _) = lifted_direction(plane, at, b - a)?;
                     let (toward, _) = lifted_direction(plane, at, side)?;
                     let across = toward.sub(along.scale(toward.dot(along))).normalized()?;
                     Some(up.add(across.scale(DIMENSION_OFFSET * by)))
@@ -1598,6 +2296,7 @@ impl Construction {
 mod tests {
     use super::*;
     use crate::export::{to_pdf, to_svg, to_tikz, ExportOptions};
+    use crate::geometry::GeometryModel;
     use crate::space::ItemKind;
 
     fn point(c: &mut Construction, x: f64, y: f64) -> ObjectId {
@@ -1892,12 +2591,13 @@ mod tests {
     #[test]
     fn a_large_figure_keeps_its_reach_when_the_plane_changes() {
         let mut c = Construction::new_cayley_klein(0.0, 1.0).unwrap();
-        let ids: Vec<ObjectId> = (0..20)
+        // More points than the solver is asked about in every frame.
+        let ids: Vec<ObjectId> = (0..300)
             .map(|i| {
                 let a = f64::from(i) * 0.31;
                 point(
                     &mut c,
-                    0.4 * a.cos() * (1.0 + 0.02 * f64::from(i)),
+                    0.4 * a.cos() * (1.0 + 0.001 * f64::from(i)),
                     0.4 * a.sin(),
                 )
             })
@@ -1916,7 +2616,7 @@ mod tests {
             assert!((now - was).abs() < 1e-6, "{was} {now}");
         }
         // The sides themselves are not all kept, and that is said.
-        assert!(loosened > 0 && loosened <= 19);
+        assert!(loosened > 0 && loosened <= 299);
     }
 
     #[test]
@@ -2346,7 +3046,7 @@ mod tests {
         assert_eq!(measured(&c)[&e], None);
         assert_eq!(c.ck_outside(), vec![far]);
         assert!(c.set_signature(2.0, 0.0).is_err());
-        assert!(!c.ck_absolute().is_empty());
+        assert!(!c.ck_absolute(ViewMap::PLAIN, 50.0).is_empty());
     }
 
     #[test]
@@ -2461,6 +3161,185 @@ mod tests {
         }
     }
 
+    /// The planes of the table, and two between them.
+    const PLANES: [(f64, f64); 11] = [
+        (1.0, 1.0),
+        (0.0, 1.0),
+        (-1.0, 1.0),
+        (1.0, 0.0),
+        (0.0, 0.0),
+        (-1.0, 0.0),
+        (1.0, -1.0),
+        (0.0, -1.0),
+        (-1.0, -1.0),
+        (0.4, 0.3),
+        (-0.5, -0.2),
+    ];
+
+    #[test]
+    fn a_point_runs_along_an_arc_from_end_to_end() {
+        for (k1, k2) in PLANES {
+            let plane = Signature::new(k1, k2).unwrap();
+            let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+            let o = point(&mut c, 0.12, -0.1);
+            let (s, e) = (point(&mut c, 0.05, 0.45), point(&mut c, -0.1, 0.3));
+            for id in [c.add_arc(o, s, e).unwrap(), c.add_sector(o, s, e).unwrap()] {
+                let (from, to) = c.ck_parameter_range(id).unwrap();
+                let at = c.positions();
+                let radius = plane.separation(at[&o], at[&s]).unwrap().value;
+                for share in [0.0, 0.3, 1.0] {
+                    let wanted = from + (to - from) * share;
+                    let place = plane.rotate(at[&s], at[&o], wanted).unwrap().at;
+                    let on = c.add_point_on(id, place).unwrap();
+                    let found = c.positions()[&on];
+                    assert!(found.distance(place) < 1e-6, "{k1} {k2} {share}: {found:?}");
+                    let here = plane.separation(at[&o], found).unwrap().value;
+                    assert!((here - radius).abs() < 1e-9, "{k1} {k2} {share}");
+                }
+                // Dragged far beside the arc it stops at an end, or is somewhere between.
+                let on = c.add_point_on(id, Vec2::new(-3.0, 0.2)).unwrap();
+                let ObjectKind::PointOn { parameter, .. } = c.get(on).unwrap().kind else {
+                    panic!("a point on the arc");
+                };
+                assert!(parameter >= from && parameter <= to, "{k1} {k2}");
+            }
+            let text = c.to_json().unwrap();
+            assert_eq!(Construction::from_json(&text).unwrap(), c);
+        }
+    }
+
+    #[test]
+    fn an_arc_is_met_only_where_it_runs() {
+        for (k1, k2) in PLANES {
+            let plane = Signature::new(k1, k2).unwrap();
+            let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+            let o = point(&mut c, 0.12, -0.1);
+            let (s, e) = (point(&mut c, 0.05, 0.45), point(&mut c, -0.1, 0.3));
+            let arc = c.add_arc(o, s, e).unwrap();
+            let ring = c.add_circle(o, s).unwrap();
+            let sweep = plane.sweep(
+                Vec2::new(0.12, -0.1),
+                Vec2::new(0.05, 0.45),
+                Vec2::new(-0.1, 0.3),
+            );
+            // A line from the centre through the arc meets the circle on both sides, the arc on one.
+            let half = plane
+                .rotate(
+                    Vec2::new(0.05, 0.45),
+                    Vec2::new(0.12, -0.1),
+                    sweep.unwrap() / 2.0,
+                )
+                .unwrap()
+                .at;
+            let through = c.add_point(half).unwrap();
+            let line = c.add_line(o, through).unwrap();
+            let met: Vec<ObjectId> = (0..2)
+                .filter_map(|i| c.add_intersection(line, arc, i).ok())
+                .collect();
+            let on_arc: Vec<Vec2> = met.iter().map(|id| c.positions()[id]).collect();
+            let on_ring = (0..2)
+                .filter(|i| c.add_intersection(line, ring, *i).is_ok())
+                .count();
+            assert_eq!((on_arc.len(), on_ring), (1, 2), "{k1} {k2}");
+            assert!(on_arc[0].distance(half) < 1e-7, "{k1} {k2} {:?}", on_arc[0]);
+            assert!(c.add_intersection(line, arc, 2).is_err());
+        }
+    }
+
+    #[test]
+    fn a_point_runs_along_a_galilean_circle() {
+        let mut c = Construction::new_cayley_klein(0.0, 0.0).unwrap();
+        let (o, p) = (point(&mut c, 0.0, 1.0), point(&mut c, 3.0, 3.0));
+        let ring = c.add_circle(o, p).unwrap();
+        for near in [Vec2::new(-7.0, 2.5), Vec2::new(4.0, -2.0)] {
+            let on = c.add_point_on(ring, near).unwrap();
+            let y = if near.y > 1.0 { 3.0 } else { -1.0 };
+            assert!(c.positions()[&on].distance(Vec2::new(near.x, y)) < 1e-9);
+        }
+    }
+
+    fn at_infinity(p: Vec2) -> bool {
+        Place::from(p).is_infinite()
+    }
+
+    #[test]
+    fn lines_with_one_direction_in_the_chart_meet_at_infinity() {
+        for (k1, k2) in PLANES {
+            let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+            let (o, a) = (point(&mut c, 0.0, 0.0), point(&mut c, 0.1, 0.3));
+            let (p, q) = (point(&mut c, 0.2, 0.0), point(&mut c, 0.3, 0.3));
+            let (l, m) = (c.add_line(o, a).unwrap(), c.add_line(p, q).unwrap());
+            let far = c.add_intersection(l, m, 0).unwrap();
+            let at = c.positions()[&far];
+            assert!(at_infinity(at), "{k1} {k2}: {at:?}");
+            assert!(cross(at * (1.0 / at.length()), Vec2::new(0.1, 0.3)).abs() < 1e-12);
+            // It is a point of the plane where it is inside the absolute, and only there.
+            let plane = c.plane();
+            let inside = k1 * (k2 * 0.01 + 0.09) > 0.0;
+            assert_eq!(plane.inside(at), inside, "{k1} {k2}");
+            assert_eq!(c.ck_outside().contains(&far), !inside, "{k1} {k2}");
+            // The join with it is the line in that direction, and two such points give the chart's line at infinity.
+            let r = point(&mut c, -0.2, 0.1);
+            let join = c.add_line(r, far).unwrap();
+            let on = c.add_point_on(join, Vec2::new(-0.1, 0.4)).unwrap();
+            assert!(c.positions()[&on].distance(Vec2::new(-0.1, 0.4)) < 1e-9);
+            let other = c.add_line(o, q).unwrap();
+            let level = c.add_line(p, a).unwrap();
+            let shifted = c.add_line(far, p).unwrap();
+            assert!(c.add_intersection(shifted, join, 0).is_ok(), "{k1} {k2}");
+            assert!(c.add_intersection(other, level, 0).is_ok());
+            // A distance to it that has no middle is written at the other end.
+            let distance = c.add_measure(Quantity::Distance, vec![r, far]).unwrap();
+            let measures = c.measurements(50.0);
+            let anchor = measures.iter().find(|m| m.id == distance).unwrap().anchor;
+            let middle = plane.midpoint(Vec2::new(-0.2, 0.1), at);
+            let place = middle.map_or(Vec2::new(-0.2, 0.1), Place::chart);
+            assert!(anchor.distance(place) < 1e-9, "{k1} {k2}: {anchor:?}");
+            let text = c.to_json().unwrap();
+            assert_eq!(Construction::from_json(&text).unwrap(), c);
+        }
+    }
+
+    #[test]
+    fn a_figure_on_the_sphere_reaches_through_infinity() {
+        // The centre of the chart and the point a quarter of the way round, which the chart has at infinity.
+        let mut c = Construction::new_cayley_klein(1.0, 1.0).unwrap();
+        let o = point(&mut c, 0.0, 0.0);
+        let far = c.add_point(Vec2::new(crate::pconstruct::INFINITE_REACH, 0.0));
+        let far = far.unwrap();
+        let up = point(&mut c, 0.0, 1.0);
+        let segment = c.add_segment(o, far).unwrap();
+        let length = c.add_measure(Quantity::Distance, vec![o, far]).unwrap();
+        assert!((measured(&c)[&length].unwrap() - FRAC_PI_2).abs() < 1e-12);
+        let middle = c.add_midpoint(o, far).unwrap();
+        assert!(c.positions()[&middle].distance(Vec2::new(1.0, 0.0)) < 1e-12);
+        // The three are a right angle apart in pairs, or half of one: the triangle has two right angles.
+        let angle = c.add_angle(o, far, up).unwrap();
+        assert!(c.ck_object_defined(angle));
+        let corner = c.ck_corners().into_iter().find(|a| a.id == angle).unwrap();
+        assert!(
+            (corner.size - FRAC_PI_2 / 2.0).abs() < 1e-12,
+            "{}",
+            corner.size
+        );
+        // A circle about a point at infinity runs round it: a hyperbola of the chart.
+        // One a quarter of the way round is a line twice over, and none is made.
+        assert!(c.add_circle(far, up).is_err());
+        let near = point(&mut c, 2.0, 0.5);
+        let round = c.add_circle(far, near).unwrap();
+        let on = c.add_point_on(round, Vec2::new(-2.0, 1.0)).unwrap();
+        let away = |p| {
+            let plane = Signature::new(1.0, 1.0).unwrap();
+            plane.separation(c.positions()[&far], p).unwrap().value
+        };
+        let radius = away(Vec2::new(2.0, 0.5));
+        assert!((away(c.positions()[&on]) - radius).abs() < 1e-9);
+        // A half turn about the middle takes one end of the segment to the other.
+        let turned = c.add_rotation(o, middle, 180.0).unwrap();
+        assert!(at_infinity(c.positions()[&turned]));
+        assert!(c.ck_curves(50.0, 0.1).iter().any(|(id, _)| *id == segment));
+    }
+
     #[test]
     fn no_arc_is_made_where_no_turn_reaches_its_end() {
         let mut c = Construction::new_cayley_klein(0.0, -1.0).unwrap();
@@ -2547,5 +3426,219 @@ mod tests {
         let circle = euclid.add_circle_three(p, q, r).unwrap();
         let blockers = euclid.switch_blockers(GeometryFamily::CayleyKlein);
         assert_eq!(blockers.objects, vec![circle]);
+    }
+
+    const CURVED: [(f64, f64); 8] = [
+        (1.0, 1.0),
+        (-1.0, 1.0),
+        (1.0, 0.0),
+        (-1.0, 0.0),
+        (1.0, -1.0),
+        (-1.0, -1.0),
+        (0.4, 0.3),
+        (-0.5, -0.2),
+    ];
+
+    /// A document in the picture that keeps angles, and the map to it.
+    fn conformal(k1: f64, k2: f64) -> Construction {
+        let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+        c.set_model(GeometryModel::CayleyKleinConformal).unwrap();
+        c
+    }
+
+    fn pairs(run: &[f64]) -> Vec<Vec2> {
+        run.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect()
+    }
+
+    #[test]
+    fn the_angle_true_picture_shows_the_same_figure() {
+        for (k1, k2) in CURVED {
+            let mut c = conformal(k1, k2);
+            let map = c.view_map();
+            let (a, b) = (point(&mut c, 0.1, -0.2), point(&mut c, 0.3, 0.35));
+            let o = point(&mut c, -0.1, 0.05);
+            let line = c.add_line(a, b).unwrap();
+            let triangle = c.add_polygon(&[a, b, o]).unwrap();
+            let seen = c.view_positions(map);
+            for (id, at) in c.positions() {
+                assert!(map.back(seen[&id]).distance(at) < 1e-9, "{k1} {k2}");
+            }
+            let curves: HashMap<_, _> = c.view_curves(map, 80.0, 0.1).into_iter().collect();
+            // Taken back, each run is on the chart's straight line, and the triangle closes.
+            for p in pairs(&curves[&line]).into_iter().filter(|p| !p.x.is_nan()) {
+                let back = map.back(p);
+                if back.length() < 50.0 {
+                    let off = cross(back - Vec2::new(0.1, -0.2), Vec2::new(0.2, 0.55));
+                    assert!(off.abs() < 1e-6 * (1.0 + back.length()), "{k1} {k2} {p:?}");
+                }
+            }
+            let sides = pairs(&curves[&triangle]);
+            assert!(sides.iter().all(|p| p.is_finite()));
+            assert!(sides[0].distance(sides[sides.len() - 1]) < 1e-9);
+            let text = c.to_json().unwrap();
+            assert_eq!(Construction::from_json(&text).unwrap(), c);
+            assert!(to_svg(&c, &ExportOptions::default()).is_ok());
+        }
+        // The picture is of these planes only.
+        let mut plane = Construction::new();
+        assert!(plane
+            .set_model(GeometryModel::CayleyKleinConformal)
+            .is_err());
+    }
+
+    #[test]
+    fn the_picture_keeps_angles_and_makes_circles_round() {
+        for k1 in [1.0, -1.0, 0.3] {
+            let mut c = conformal(k1, 1.0);
+            let (o, p) = (point(&mut c, 0.3, -0.2), point(&mut c, 0.1, 0.35));
+            let q = point(&mut c, -0.4, -0.1);
+            let ring = c.add_circle(o, p).unwrap();
+            let angle = c.add_angle(p, o, q).unwrap();
+            let map = c.view_map();
+            let curves: HashMap<_, _> = c.view_curves(map, 80.0, 0.1).into_iter().collect();
+            let run = pairs(&curves[&ring]);
+            let third = run.len() / 3;
+            let round = crate::circumcircle(run[0], run[third], run[2 * third]).unwrap();
+            for p in &run {
+                assert!((p.distance(round.0) - round.1).abs() < 1e-9, "{k1} {p:?}");
+            }
+            let drawn = c.view_angles(map).into_iter().find(|a| a.0 == angle);
+            let (_, at, _, sweep, size) = drawn.unwrap();
+            assert!(at.distance(c.view_positions(map)[&o]) < 1e-12);
+            assert!((sweep.abs() - size).abs() < 1e-9, "{k1}: {sweep} {size}");
+        }
+    }
+
+    #[test]
+    fn light_is_straight_in_the_picture() {
+        for (k1, k2) in [(1.0, -1.0), (-1.0, -1.0), (0.6, -0.25)] {
+            let c = conformal(k1, k2);
+            let map = c.view_map();
+            for p in [
+                Vec2::new(0.0, 0.0),
+                Vec2::new(0.3, -0.2),
+                Vec2::new(-0.1, 0.5),
+            ] {
+                for d in c.ck_light(p, map).unwrap() {
+                    let slope = (d.y / d.x).abs();
+                    assert!((slope - (-k2).sqrt()).abs() < 1e-9, "{k1} {k2} {slope}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_goes_through_the_rim_and_on_from_the_other_side() {
+        let mut c = conformal(1.0, 1.0);
+        let map = c.view_map();
+        // The rim is the circle of radius 2, and there is none where infinity is outside the absolute.
+        let rim = pairs(&map.boundary(80.0, 0.1).unwrap());
+        assert!(rim.len() > 30);
+        assert!(rim
+            .iter()
+            .all(|p| (p.length() - 2.0).abs() < 1e-9 || p.x.is_nan()));
+        assert!(conformal(-1.0, 1.0)
+            .view_map()
+            .boundary(80.0, 0.1)
+            .unwrap()
+            .is_empty());
+        let (a, b) = (point(&mut c, 0.2, 0.5), point(&mut c, 0.4, 0.4));
+        let line = c.add_line(a, b).unwrap();
+        // A ray outwards ends at the rim.
+        let ray = c.add_ray(a, b).unwrap();
+        let curves: HashMap<_, _> = c.view_curves(map, 80.0, 0.1).into_iter().collect();
+        for id in [line, ray] {
+            let run = pairs(&curves[&id]);
+            assert!(run.iter().all(|p| p.length() <= 2.0 + 1e-9), "{run:?}");
+            assert!((run[run.len() - 1].length() - 2.0).abs() < 1e-9);
+        }
+        let run = pairs(&curves[&line]);
+        assert!(run[0].distance(run[run.len() - 1] * -1.0) < 1e-6);
+        // A circle about a point near the rim goes through it: two runs, each from rim to rim.
+        let (o, p) = (point(&mut c, 3.0, 0.0), point(&mut c, 1.0, 0.0));
+        let ring = c.add_circle(o, p).unwrap();
+        let curves: HashMap<_, _> = c.view_curves(map, 80.0, 0.1).into_iter().collect();
+        let run = pairs(&curves[&ring]);
+        assert!(run.iter().any(|p| p.x.is_nan()));
+        assert!(run.iter().all(|p| p.x.is_nan() || p.length() <= 2.0 + 1e-9));
+        // What is dragged past the rim stays on it.
+        let past = map.back(Vec2::new(0.0, 3.0));
+        assert!(at_infinity(past) && map.point(past).distance(Vec2::new(0.0, 2.0)) < 1e-12);
+    }
+
+    #[test]
+    fn the_picture_grows_out_of_the_chart() {
+        for (k1, k2) in CURVED {
+            let mut c = conformal(k1, k2);
+            let (a, b) = (point(&mut c, 0.1, -0.2), point(&mut c, 0.3, 0.35));
+            let o = point(&mut c, -0.1, 0.05);
+            let long = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+            let segment = c.add_segment(a, b).unwrap();
+            c.add_angle(a, o, b).ok();
+            let chart = GeometryModel::CayleyKleinChart;
+            let there = GeometryModel::CayleyKleinConformal;
+            let (start, first) = (
+                c.view_between(chart, there, 0.0),
+                c.view_between(chart, there, 1e-6),
+            );
+            assert!(start.is_plain() && !first.is_plain());
+            let of = |map: ViewMap| {
+                let m = c.view_measurements(map, 60.0);
+                m.into_iter().find(|m| m.id == long).unwrap()
+            };
+            let (m, n) = (of(start), of(first));
+            assert_eq!(m.value, n.value);
+            assert!(m.anchor.distance(n.anchor) < 1e-4, "{k1} {k2} {m:?} {n:?}");
+            let (d, e) = (m.dimension.unwrap(), n.dimension.unwrap());
+            for (p, q) in [
+                (d.line[0], e.line[0]),
+                (d.line[1], *e.line.last().unwrap()),
+                (d.feet[1][1], e.feet[1][1]),
+            ] {
+                assert!(p.distance(q) < 1e-4, "{k1} {k2} {p:?} {q:?}");
+            }
+            for (p, q) in c.view_angles(start).iter().zip(c.view_angles(first)) {
+                assert!(p.1.distance(q.1) < 1e-4 && (p.2 - q.2).abs() < 1e-4);
+                assert!((p.3 - q.3).abs() < 1e-4);
+            }
+            // At K = 0 the two pictures are one, and nearly there nearly one.
+            let almost = Signature::new(1e-7, k2).unwrap();
+            let p = Vec2::new(3.0, -2.0);
+            assert!(almost.pictured(p.into(), 1.0).distance(p) < 1e-4);
+            c.set_signature(0.0, k2).unwrap();
+            assert!(c.view_map().is_plain());
+            assert!(c
+                .view_curves(c.view_map(), 60.0, 0.1)
+                .iter()
+                .any(|r| r.0 == segment));
+        }
+    }
+
+    #[test]
+    fn the_grid_of_the_picture_is_that_of_the_chart() {
+        for (k1, k2) in CURVED {
+            let c = conformal(k1, k2);
+            let map = c.view_map();
+            let grid = c.ck_grid(map, 0.25, 6.0, 80.0, 5.0);
+            let points = pairs(&grid);
+            assert!(
+                points[0].x.is_nan() && points.len() > 100,
+                "{k1} {k2} {}",
+                points.len()
+            );
+            assert!(points.len() < 20_000, "{k1} {k2} {}", points.len());
+            // Each point is on a line of the chart whose x or y is a whole number of steps.
+            for p in points.iter().filter(|p| !p.x.is_nan() && p.length() < 5.0) {
+                let q = map.back(*p);
+                let off = |v: f64| (v / 0.25 - (v / 0.25).round()).abs();
+                assert!(
+                    q.length() > 100.0 || off(q.x).min(off(q.y)) < 1e-5,
+                    "{k1} {k2} {q:?}"
+                );
+            }
+        }
+        let mut c = conformal(1.0, 1.0);
+        c.set_model(GeometryModel::CayleyKleinChart).unwrap();
+        assert!(c.ck_grid(c.view_map(), 0.25, 6.0, 80.0, 5.0).is_empty());
     }
 }

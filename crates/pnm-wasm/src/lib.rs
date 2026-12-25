@@ -91,9 +91,13 @@ impl PnmEngine {
         self.create(|c| c.add_point(position))
     }
 
-    /// Rounds a position to the nearest multiple of `step`; returns `[x, y]`.
+    /// Rounds a position to the nearest multiple of `step`, on the grid as the model shown bends it; returns `[x, y]`.
     pub fn snap_to_grid(&self, x: f64, y: f64, step: f64) -> Vec<f64> {
-        let p = Vec2::new(x, y).snapped(step);
+        let map = self.view();
+        let p = match map.conformal() {
+            Some(_) => map.point(map.back(Vec2::new(x, y)).snapped(step)),
+            None => Vec2::new(x, y).snapped(step),
+        };
         vec![p.x, p.y]
     }
 
@@ -173,8 +177,13 @@ impl PnmEngine {
     /// `min`/`max` may be infinite.
     pub fn straight_geometries(&self) -> Vec<f64> {
         // The lines of a Cayley–Klein chart are drawn like those of the plane, as far as the canvas shows.
+        // In its other picture they bend, and are among the curves.
         let straights = if self.construction.is_ck() {
-            self.construction.ck_straights()
+            if self.view().is_plain() {
+                self.construction.ck_straights()
+            } else {
+                Default::default()
+            }
         } else if self.construction.is_normed() || self.construction.is_hilbert() {
             self.construction.metric_straights()
         } else {
@@ -1031,22 +1040,47 @@ impl PnmEngine {
 
     /// The absolute of a Cayley–Klein plane as a polyline `[x0, y0, ...]`, NaN between two pieces; empty
     /// when it has no real point in the chart.
-    pub fn ck_absolute(&self) -> Vec<f64> {
-        self.construction.ck_absolute()
+    pub fn ck_absolute(&self, pixels_per_unit: f64) -> Vec<f64> {
+        self.construction.ck_absolute(self.view(), pixels_per_unit)
+    }
+
+    /// The square grid of a Cayley–Klein chart in the picture that keeps angles, as far as `reach` from its middle:
+    /// `[x0, y0, ...]`, a NaN and 0 or 1 before each line, 1 for every other one. Empty in the chart itself.
+    pub fn ck_grid(&self, step: f64, reach: f64, pixels_per_unit: f64) -> Vec<f64> {
+        self.construction
+            .ck_grid(self.view(), step, reach, pixels_per_unit, 5.0)
+    }
+
+    /// How far the two axes of a Cayley–Klein plane reach from the origin in the model shown, `[x, y]`.
+    pub fn ck_axis_ends(&self) -> Vec<f64> {
+        let far = pnm_core::MAX_ABS_COORDINATE;
+        let ends = [Vec2::new(far, 0.0), Vec2::new(0.0, far)];
+        ends.map(|p| self.view().point(p).length()).to_vec()
     }
 
     /// The circle of a Cayley–Klein plane with centre `(cx, cy)` through `(x, y)` as a polyline `[x0, y0, ...]`,
     /// NaN between two pieces; empty where there is none.
-    pub fn ck_circle_preview(&self, cx: f64, cy: f64, x: f64, y: f64) -> Vec<f64> {
-        self.construction
-            .ck_circle_preview(Vec2::new(cx, cy), Vec2::new(x, y))
+    pub fn ck_circle_preview(
+        &self,
+        cx: f64,
+        cy: f64,
+        x: f64,
+        y: f64,
+        pixels_per_unit: f64,
+    ) -> Vec<f64> {
+        self.construction.ck_circle_preview(
+            self.pointed(cx, cy),
+            self.pointed(x, y),
+            self.view(),
+            pixels_per_unit,
+        )
     }
 
     /// The two light directions `[x0, y0, x1, y1]` at `(x, y)` in a Cayley–Klein spacetime; empty where
     /// there are none.
     pub fn ck_light(&self, x: f64, y: f64) -> Vec<f64> {
         self.construction
-            .ck_light(Vec2::new(x, y))
+            .ck_light(self.pointed(x, y), self.view())
             .map_or_else(Vec::new, |[a, b]| vec![a.x, a.y, b.x, b.y])
     }
 
@@ -1133,6 +1167,12 @@ impl PnmEngine {
         let (a, b) = (self.pointed(x0, y0), self.pointed(x1, y1));
         if self.construction.geometry.family == GeometryFamily::Projective {
             return Construction::projective_disk_preview(a, b);
+        }
+        if self.construction.is_ck() {
+            let view = self.view();
+            return self
+                .construction
+                .ck_straight_preview(kind, a, b, view, pixels_per_unit);
         }
         if self.construction.geometry.family == GeometryFamily::Elliptic {
             let segment = kind == "segment";
