@@ -671,7 +671,7 @@ impl<'x> Run<'x> {
                 self.note(
                     Severity::Warning,
                     Some(label),
-                    &format!("its step {given} was left out: the slider does not stand on one of its steps"),
+                    format!("its step {given} was left out: the slider does not stand on one of its steps"),
                 );
             }
         }

@@ -1126,7 +1126,7 @@ fn worked_out(kind: &SolidKind, at: &HashMap<SolidId, HValue>, scale: f64) -> Op
             _ => return None,
         })
     };
-    let valid = match found() {
+    match found() {
         Some(HValue::Point(p)) if inside(p) => Some(HValue::Point(p)),
         Some(HValue::Point(_)) => None,
         Some(HValue::Number {
@@ -1140,8 +1140,7 @@ fn worked_out(kind: &SolidKind, at: &HashMap<SolidId, HValue>, scale: f64) -> Op
         }),
         Some(HValue::Number { .. }) => None,
         other => other,
-    };
-    valid
+    }
 }
 
 fn item(solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
