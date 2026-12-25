@@ -36,6 +36,11 @@ const ggb = (xml) => {
 const FIGURES = {
   'hai điểm.ggb': () => ggb('<geogebra format="5.0"><construction><element type="point" label="A"><coords x="0" y="0" z="1"/></element><element type="point" label="B"><coords x="4" y="0" z="1"/></element><command name="Segment"><input a0="A" a1="B"/><output a0="f"/></command><element type="segment" label="f"/></construction></geogebra>'),
   'triangle.pnm.json': () => file(TRIANGLE, { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'round.json': () => file([], { solids: [
+    { id: 1, label: 'O', kind: { type: 'point', data: { position: { x: -3, y: -2, z: 0 } } } }, { id: 2, label: 'S', kind: { type: 'point', data: { position: { x: -3, y: -2, z: 4 } } } },
+    { id: 3, kind: { type: 'frustum', data: { base: 1, top: 2, radius: 1.5, top_radius: 0 } } },
+    { id: 4, kind: { type: 'revolution', data: { expression: '1.2 + cos(x)', from: 0, to: 6, degrees: 360, by: 't' } } },
+  ], next_solid_id: 5, parameters: [{ name: 't', value: 360, min: 0, max: 360 }] }),
   'mixed.json': () => file(TRIANGLE, { solids: [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 1, z: 2 } } } }], next_solid_id: 2 }),
   'broken.json': () => '{ "schema_version": 2, "objects": [',
   'huge.json': () => Buffer.alloc(16 * 1024 * 1024 + 1, ' '),
@@ -3747,6 +3752,107 @@ const TESTS = [
     }
     const drawn = await page.evaluate(`(() => { const c = document.querySelector('.globe-words canvas'), { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height); let n = 0; for (let i = 3; i < data.length; i += 4) if (data[i] > 60) n += 1; return { n, h: c.clientHeight, words: c.textContent }; })()`);
     expect(drawn.n > 100 && drawn.h > 24 && drawn.words === '(A + B + C)/2 = 135°', `the corner has ${JSON.stringify(drawn)}`);
+  })],
+  ['builds a cylinder, a cone, a frustum and a solid of revolution, measures them and puts a point on one', (page) => inked(page, async () => {
+    // The centres of the bases, and a point that keeps the view as large as it is.
+    const places = [[0, 0, 0, 'O'], [0, 0, 5, 'T'], [5, -5, 0, 'E']];
+    await page.load('/empty');
+    const points = places.map(([x, y, z, label], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([], { solids: points, next_solid_id: 4, parameters: [{ name: 'r', value: 2, min: -1, max: 3 }] }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`!!words.O && !!words.T && !!words.E`, 'the points in space');
+    await still3d(page);
+    const spots = await page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(); return Object.fromEntries(Object.entries(words).map(([name, { x, y }]) => [name, [b.x + x - 9, b.y + y + 9]])); })()`);
+    const last = async (count, what) => { await page.until(`JSON.parse(eng.solids_json()).length === ${count}`, what); await still3d(page); return page.evaluate('JSON.parse(eng.solids_json()).at(-1)'); };
+    const write = (label, text) => page.evaluate(`(() => { const input = document.querySelector('input[aria-label^="${label}"]'); input.value = '${text}'; input.dispatchEvent(new Event('input', { bubbles: true })); input.blur(); })()`);
+    const side = [(spots.O[0] + spots.T[0]) / 2 + 12, (spots.O[1] + spots.T[1]) / 2];
+    const measured = async (quantity, count, value) => {
+      await page.evaluate('words = {}');
+      await pick(page, `Measure ${quantity}`);
+      await page.click(...side);
+      await last(count, `the ${quantity}`);
+      await page.until(`!!words['${value}']`, `the ${quantity} ${value}`);
+      await page.key('z', 'ctrl');
+      await last(count - 1, `the ${quantity} to be undone`);
+    };
+    // V = πr²h and S = 2πr² + 2πrh for r = 2 and h = 5, then the cone and the frustum on the same axis.
+    for (const [tool, boxes, volume, area, radii] of [
+      ['Cylinder', [['Radius of the base', 'r']], '62.832', '87.965', ['r', 'r']],
+      ['Cone with a base', [['Radius of the base', 'r']], '20.944', '46.402', ['r', undefined]],
+      ['Frustum of a cone', [['Radius of the base', 'r'], ['Radius of the other base', '1']], '36.652', '63.765', ['r', undefined]],
+    ]) {
+      await pick(page, tool);
+      for (const [label, text] of boxes) { await page.until(`!!document.querySelector('input[aria-label^="${label}"]')`, label); await write(label, text); }
+      await page.click(...spots.O);
+      await page.click(...spots.T);
+      const { kind } = await last(4, tool);
+      expect(kind.type === 'frustum' && kind.data.by === radii[0] && kind.data.top_by === radii[1] && kind.data.radius === 2, JSON.stringify(kind));
+      await measured('volume', 5, volume);
+      await measured('area', 5, area);
+      if (tool !== 'Frustum of a cone') { await page.key('z', 'ctrl'); await last(3, 'the solid to be undone'); }
+    }
+    // A point is put on it where the pointer is, and stays on it when the slider makes it thinner.
+    await page.key('Escape');
+    await page.key('p');
+    await page.click(...side);
+    const on = await last(5, 'the point on the frustum');
+    expect(on.kind.type === 'point_on' && on.kind.data.object === 4, JSON.stringify(on));
+    const off = `(() => { const [x, y, z] = eng.space_point(5), r = eng.snapshot().parameters[0].value; return Math.abs(Math.hypot(x, y) - (r + (1 - r) * z / 5)); })()`;
+    expect(await page.evaluate(off) < 1e-6, 'the point is not on the frustum');
+    await slide(page, 'r', .5);
+    await page.until(`eng.snapshot().parameters[0].value === 1`, 'the slider at 1');
+    expect(await page.evaluate(off) < 1e-6, 'the point left the frustum');
+    // A negative radius makes no solid: it goes, and the view says why.
+    await slide(page, 'r', 0);
+    await page.until(`document.querySelector('.hint3d')?.textContent.includes('Frustum #4 is not drawn: a radius has to be')`, 'the reason');
+    await slide(page, 'r', 1);
+    await page.until(`!document.querySelector('.hint3d')?.textContent.includes('not drawn')`, 'the frustum to be back');
+    // A graph is turned from its boxes. One that has no value on the way is refused.
+    await pick(page, 'Solid of revolution about Ox');
+    await page.until(`!!document.querySelector('input[aria-label^="Function whose graph"]')`, 'the boxes of the graph');
+    await write('Function whose graph', 'ln(x)');
+    await page.press('.turning button');
+    await page.until(`document.querySelector('.hint3d')?.textContent.includes('no value at x = 0')`, 'the refusal');
+    await write('Function whose graph', 'sqrt(x)');
+    await write('By how many degrees', '90 r');
+    await page.press('.turning button');
+    const { id, kind } = await last(6, 'the solid of revolution');
+    expect(kind.type === 'revolution' && kind.data.by === '90 r' && kind.data.degrees === 270 && !kind.data.to_by && kind.data.to === 4, JSON.stringify(kind));
+    const V = await page.evaluate(`eng.add_solid(JSON.stringify({ type: 'measure', data: { quantity: 'volume', targets: [${id}] } })), JSON.parse(eng.space_json()).items.at(-1).label`);
+    expect(Math.abs(V - 6 * Math.PI) < 1e-3, `its volume is ${V}`);
+  })],
+  ['shows round solids with their hidden lines from every side, and saves them in every format', (page) => watched(page, async () => {
+    await page.load(link(page, 'round.json', '&embed=1&view=3d'));
+    await page.until(`!!window.eng && !!document.querySelector('canvas.space3d.visible')`, 'the figure');
+    await still3d(page);
+    // Seen from any place, each line that is drawn begins and ends on the solid, and some are hidden.
+    const seen = await page.evaluate(`[[30, 5, 12], [-20, 25, 9], [4, -30, -14], [0.1, 0.1, 60]].map(([x, y, z]) => { const n = eng.space_edges(x, y, z); const kinds = new Map(); for (let i = 0; i < n.length; i += 3 + 3 * n[i + 2]) { const k = kinds.get(n[i]) ?? [0, 0]; k[n[i + 1]]++; kinds.set(n[i], k); } return [...kinds.values()]; })`);
+    for (const solids of seen) expect(solids.length === 2 && solids.every(([shown]) => shown > 0), JSON.stringify(seen));
+    expect(seen.slice(0, 2).every((solids) => solids.every(([, hidden]) => hidden > 0)), `nothing is hidden: ${JSON.stringify(seen)}`);
+    // The slider that turns the graph reshapes the solid without a refit of the view.
+    const faces = `JSON.parse(eng.space_json()).items.length && eng.space_lines().length`;
+    const whole = await page.evaluate(faces);
+    await slide(page, 't', .25);
+    await page.until(`${faces} < ${whole}`, 'a quarter of the turn');
+    // In the app the view is saved, its hidden lines dashed.
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(FIGURES['round.json']())})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+    await still3d(page);
+    await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (!/font|javascript/.test(blob.type)) blob.arrayBuffer().then((bytes) => saved.push({ type: blob.type, text: new TextDecoder('latin1').decode(bytes) })); return make(blob); }; })()`);
+    for (const [name, type, parts] of [['SVG', 'image/svg', ['stroke-dasharray', '<path d="M', '>S</text>']], ['PDF', 'application/pdf', ['%PDF', ' 0 d\n', '(S) Tj', '\nf\nQ']], ['TikZ', 'text/x-tex', ['dash pattern', 'nonzero rule', '{S}']], ['PNG', 'image/png', ['PNG']]]) {
+      await page.evaluate('saved = []');
+      await pick(page, `Export ${name}`);
+      await page.until(`saved.some((f) => f.type.startsWith('${type}'))`, `the ${name}`);
+      const { text } = await page.evaluate(`saved.find((f) => f.type.startsWith('${type}'))`);
+      for (const part of parts) expect(text.includes(part), `${JSON.stringify(part)} is not in the ${name}: ${text.slice(0, 300)}`);
+    }
   })],
 ];
 

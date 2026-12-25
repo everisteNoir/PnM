@@ -4,9 +4,11 @@
 
 use crate::round_cone::{tilted_normal, tilted_ring, Cone, Section};
 use crate::space::{circle_run, Item, ItemKind, Vec3};
+use crate::turned::{EdgeRun, Given, Turned};
 use crate::{expr, Construction, GeometryError, PARAMETER_TOLERANCE};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 pub type SolidId = u32;
 
@@ -257,7 +259,38 @@ pub enum SolidKind {
         line: SolidId,
         circle: SolidId,
     },
+    /// The solid between a circle of the radius `radius` about `base` and one of the radius `top_radius` about `top`, both
+    /// across the line of the two points: a cylinder when the radii are the same, a cone when one of them is 0, else a
+    /// frustum of a cone. The formulas `by` and `top_by` of the sliders give the radii where they are set.
+    Frustum {
+        base: SolidId,
+        top: SolidId,
+        radius: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        top_radius: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        top_by: Option<String>,
+    },
+    /// What lies between the graph of `y = expression` and the axis Ox from `from` to `to`, turned by `degrees` about that
+    /// axis. The expression may use the functions of the document; the formulas `from_by`, `to_by` and `by` of the
+    /// sliders give the numbers where they are set.
+    Revolution {
+        expression: String,
+        from: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_by: Option<String>,
+        to: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_by: Option<String>,
+        degrees: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
 }
+
+/// A number of an object, the formula of the sliders that gives it, and whether it is an angle.
+type Dial<'a> = (&'a mut f64, &'a mut Option<String>, bool);
 
 /// What a 3D measurement measures, and the objects it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,6 +364,20 @@ pub struct SpaceName {
     pub middle: bool,
     /// A point on the side where the name does not stand: a corner of the polygon the line is a side of.
     pub inside: Option<u32>,
+}
+
+/// A cylinder, cone, frustum or solid of revolution as it is now.
+#[derive(Debug, Clone)]
+pub struct RoundSolid {
+    pub id: SolidId,
+    solid: Rc<Turned>,
+}
+
+impl RoundSolid {
+    /// The lines that are drawn of it as seen from `eye`, each cut where the solid itself begins to hide it.
+    pub fn edges(&self, eye: Vec3) -> Vec<EdgeRun> {
+        self.solid.edges(eye)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -460,6 +507,8 @@ impl SolidKind {
             ConeTouch { cone, sphere } => vec![(*cone, Cat::Cone), (*sphere, Cat::Sphere)],
             PlaneTouch { plane, sphere } => vec![(*plane, Cat::Plane), (*sphere, Cat::Sphere)],
             LineCircle { line, circle } => vec![(*line, Cat::Straight), (*circle, Cat::Circle)],
+            Frustum { base, top, .. } => vec![(*base, p), (*top, p)],
+            Revolution { .. } => vec![],
         }
     }
 
@@ -512,17 +561,69 @@ impl SolidKind {
             ConeTouch { cone, sphere } => vec![cone, sphere],
             PlaneTouch { plane, sphere } => vec![plane, sphere],
             LineCircle { line, circle } => vec![line, circle],
+            Frustum { base, top, .. } => vec![base, top],
+            Revolution { .. } => vec![],
         };
         for id in ids {
             *id = f(*id);
         }
     }
 
-    /// The formula of the sliders that gives an angle of this object.
-    fn formula(&self) -> Option<&str> {
+    /// Whether it is a cylinder, cone, frustum or solid of revolution.
+    fn is_round(&self) -> bool {
+        matches!(self, Self::Frustum { .. } | Self::Revolution { .. })
+    }
+
+    /// The numbers of this object that a formula of the sliders may give.
+    fn dials(&mut self) -> Vec<Dial<'_>> {
         match self {
-            SolidKind::Cone { by, .. } | SolidKind::TiltedPlane { by, .. } => by.as_deref(),
-            _ => None,
+            SolidKind::Cone { degrees, by, .. } | SolidKind::TiltedPlane { degrees, by, .. } => {
+                vec![(degrees, by, true)]
+            }
+            SolidKind::Frustum {
+                radius,
+                by,
+                top_radius,
+                top_by,
+                ..
+            } => vec![(radius, by, false), (top_radius, top_by, false)],
+            SolidKind::Revolution {
+                from,
+                from_by,
+                to,
+                to_by,
+                degrees,
+                by,
+                ..
+            } => vec![
+                (from, from_by, false),
+                (to, to_by, false),
+                (degrees, by, true),
+            ],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The formulas of the sliders, and for a solid of revolution of `x`, that this object is made with.
+    pub(crate) fn formulas(&self) -> Vec<&str> {
+        match self {
+            SolidKind::Cone { by, .. } | SolidKind::TiltedPlane { by, .. } => {
+                by.iter().map(String::as_str).collect()
+            }
+            SolidKind::Frustum { by, top_by, .. } => {
+                by.iter().chain(top_by).map(String::as_str).collect()
+            }
+            SolidKind::Revolution {
+                expression,
+                from_by,
+                to_by,
+                by,
+                ..
+            } => std::iter::once(expression)
+                .chain(from_by.iter().chain(to_by).chain(by))
+                .map(String::as_str)
+                .collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -562,6 +663,7 @@ enum Value {
     },
     Cone(Cone),
     Section(Section),
+    Turned(Rc<Turned>),
     Shape {
         faces: Vec<Vec<Vec3>>,
         edges: Vec<Vec<Vec3>>,
@@ -694,9 +796,11 @@ fn measure(
                 centroid(faces.first()?),
                 false,
             )),
+            Value::Turned(solid) => Some((solid.area()?, solid.middle(), false)),
             _ => None,
         },
         SolidQuantity::Volume => match one()? {
+            Value::Turned(solid) => Some((solid.volume()?, solid.middle(), false)),
             Value::Sphere { center, radius } => {
                 Some((4.0 / 3.0 * PI * radius.powi(3), *center, false))
             }
@@ -725,10 +829,10 @@ pub(crate) fn label_number(value: f64) -> String {
     }
 }
 
-fn solve(solids: &[Solid], params: &HashMap<String, f64>) -> HashMap<SolidId, Value> {
+fn solve(solids: &[Solid], given: &Given) -> HashMap<SolidId, Value> {
     let mut out: HashMap<SolidId, Value> = HashMap::new();
     for solid in solids {
-        if let Some(value) = evaluate(&solid.kind, &out, params) {
+        if let Some(value) = evaluate(&solid.kind, &out, given) {
             out.insert(solid.id, value);
         }
     }
@@ -774,6 +878,7 @@ fn held_point(host: &Value, at: Vec3) -> Option<Vec3> {
             Some(center.add(flat.scale(*radius)))
         }
         Value::Section(section) => section.held(at),
+        Value::Turned(solid) => solid.held(at),
         _ => None,
     }
 }
@@ -827,6 +932,7 @@ fn attach(host: &Value, eye: Vec3, look: Vec3) -> Option<Vec3> {
             out.sub(n.scale(out.dot(n))).normalized()
         }
         Value::Section(section) => section.attach(eye, look),
+        Value::Turned(solid) => solid.attach(eye, look),
         _ => None,
     }
 }
@@ -847,11 +953,58 @@ fn slider_value(source: &str, params: &HashMap<String, f64>) -> Option<f64> {
     (value.abs() <= MAX_TRANSFORM_PARAMETER).then_some(value)
 }
 
-fn evaluate(
-    kind: &SolidKind,
-    at: &HashMap<SolidId, Value>,
-    params: &HashMap<String, f64>,
-) -> Option<Value> {
+/// The round solid `kind` now, or why there is none.
+fn turned(kind: &SolidKind, at: &HashMap<SolidId, Value>, given: &Given) -> Result<Turned, String> {
+    let number = |value: &f64, by: &Option<String>| match by {
+        Some(by) => {
+            slider_value(by, &given.numbers).ok_or_else(|| format!("{by} has no value now"))
+        }
+        None => Ok(*value),
+    };
+    let (expression, from, from_by, to, to_by, degrees, by) = match kind {
+        SolidKind::Frustum {
+            base,
+            top,
+            radius,
+            by,
+            top_radius,
+            top_by,
+        } => {
+            let (Some(Value::Point(base)), Some(Value::Point(top))) = (at.get(base), at.get(top))
+            else {
+                return Err("a point of its axis is not there".into());
+            };
+            let (first, second) = (number(radius, by)?, number(top_radius, top_by)?);
+            return Turned::frustum(*base, *top, first, second);
+        }
+        SolidKind::Revolution {
+            expression,
+            from,
+            from_by,
+            to,
+            to_by,
+            degrees,
+            by,
+        } => (expression, from, from_by, to, to_by, degrees, by),
+        _ => return Err("it is no round solid".into()),
+    };
+    let scope = expr::Scope {
+        params: given.numbers.keys().cloned().collect(),
+        functions: given.functions.iter().map(|(n, _)| n.clone()).collect(),
+        allow_y: false,
+    };
+    let formula = expr::Expr::parse_in(expression, &scope).map_err(|e| e.message)?;
+    Turned::graph(
+        formula,
+        given,
+        number(from, from_by)?,
+        number(to, to_by)?,
+        number(degrees, by)?,
+    )
+}
+
+fn evaluate(kind: &SolidKind, at: &HashMap<SolidId, Value>, given: &Given) -> Option<Value> {
+    let params = &given.numbers;
     use SolidKind::*;
     let point = |id: &SolidId| match at.get(id)? {
         Value::Point(p) => Some(*p),
@@ -886,9 +1039,9 @@ fn evaluate(
         let (center, normal, _) = plane(p)?;
         Some(Section::new(cone(c)?, center, normal))
     };
-    let degrees = |degrees: &f64, by: &Option<String>| match by {
+    let dial = |value: &f64, by: &Option<String>| match by {
         Some(by) => slider_value(by, params),
-        None => Some(*degrees),
+        None => Some(*value),
     };
     let two = |a: Vec3, b: Vec3, min: f64, max: f64| {
         let dir = b.sub(a);
@@ -1310,7 +1463,7 @@ fn evaluate(
         } => Value::Cone(crate::round_cone::Cone::new(
             point(apex)?,
             point(toward)?,
-            degrees(half, by)?,
+            dial(half, by)?,
         )?),
         TiltedPlane {
             cone: c,
@@ -1319,7 +1472,7 @@ fn evaluate(
             by,
         } => {
             let (cone, through) = (cone(c)?, point(through)?);
-            let normal = tilted_normal(&cone, degrees(tilt, by)?.to_radians());
+            let normal = tilted_normal(&cone, dial(tilt, by)?.to_radians());
             let far = tilted_ring(&cone, through, normal);
             Value::Plane {
                 center: through,
@@ -1383,6 +1536,7 @@ fn evaluate(
             (on && t >= min - PARAMETER_TOLERANCE && t <= max + PARAMETER_TOLERANCE)
                 .then_some(Value::Point(hit))?
         }
+        Frustum { .. } | Revolution { .. } => Value::Turned(Rc::new(turned(kind, at, given).ok()?)),
     };
     let valid = match &value {
         Value::Point(p) => p.is_valid(),
@@ -1397,6 +1551,7 @@ fn evaluate(
         Value::Shape { faces, .. } => faces.iter().flatten().all(|p| p.is_valid()),
         Value::Cone(cone) => cone.apex.is_valid() && cone.rim() <= crate::MAX_ABS_COORDINATE,
         Value::Section(_) => true, // between the rims of its cone
+        Value::Turned(solid) => solid.is_valid(),
         Value::Number { value, anchor, .. } => value.is_finite() && anchor.is_valid(),
     };
     valid.then_some(value)
@@ -1442,11 +1597,22 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
             {
                 return bad("an angle is out of range")
             }
+            SolidKind::Frustum {
+                radius: x,
+                top_radius: y,
+                ..
+            } if !(x.is_finite() && y.is_finite()) => return bad("a radius is out of range"),
+            SolidKind::Revolution {
+                from, to, degrees, ..
+            } if !(from.is_finite() && to.is_finite() && degrees.is_finite()) => {
+                return bad("a solid of revolution is out of range")
+            }
             _ if kind
-                .formula()
-                .is_some_and(|by| by.chars().count() > expr::MAX_EXPRESSION_CHARS) =>
+                .formulas()
+                .iter()
+                .any(|by| by.chars().count() > expr::MAX_EXPRESSION_CHARS) =>
             {
-                return bad("the formula of an angle is too long")
+                return bad("a formula is too long")
             }
             SolidKind::Polygon { vertices } if !(3..=MAX_BASE).contains(&vertices.len()) => {
                 return bad("a polygon needs 3 to 64 points")
@@ -1475,6 +1641,8 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
     Ok(())
 }
 
+/// Fill opacity of the faces of a round solid: seen through, but with more body than a sphere.
+const ROUND_FACE_OPACITY: f64 = 0.26;
 /// Fill opacity of a sphere's faces and of its grid lines (faint, like the ground grid).
 const SPHERE_FACE_OPACITY: f64 = 0.22;
 const SPHERE_GRID_OPACITY: f64 = 0.2;
@@ -1530,11 +1698,47 @@ fn item(id: SolidId, solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
 }
 
 impl Construction {
-    /// Slider values by name, for formulas.
-    fn parameter_values(&self) -> HashMap<String, f64> {
-        self.parameters
+    /// What the formulas of 3D objects may use. The functions of the document are only read when a graph is turned.
+    fn given(&self) -> Given {
+        let turns = |s: &Solid| matches!(s.kind, SolidKind::Revolution { .. });
+        Given {
+            numbers: self
+                .parameters
+                .iter()
+                .map(|p| (p.name.clone(), p.value))
+                .collect(),
+            functions: Rc::new(if self.solids.iter().any(turns) {
+                self.expr_context(None).1
+            } else {
+                Vec::new()
+            }),
+        }
+    }
+
+    /// The round solids there are now, whose lines depend on where they are seen from.
+    pub fn round_solids(&self) -> Vec<RoundSolid> {
+        if !self.solids.iter().any(|s| s.kind.is_round()) {
+            return Vec::new();
+        }
+        let values = solve(&self.solids, &self.given());
+        let solid = |s: &Solid| match values.get(&s.id) {
+            Some(Value::Turned(solid)) => Some(RoundSolid {
+                id: s.id,
+                solid: solid.clone(),
+            }),
+            _ => None,
+        };
+        self.solids.iter().filter_map(solid).collect()
+    }
+
+    /// Why round solids are not there now, with the number of each.
+    pub fn missing_round_solids(&self) -> Vec<(SolidId, String)> {
+        let given = self.given();
+        let values = solve(&self.solids, &given);
+        self.solids
             .iter()
-            .map(|p| (p.name.clone(), p.value))
+            .filter(|s| s.kind.is_round() && !values.contains_key(&s.id))
+            .filter_map(|s| Some((s.id, turned(&s.kind, &values, &given).err()?)))
             .collect()
     }
 
@@ -1554,6 +1758,7 @@ impl Construction {
         let mut uses: HashMap<&str, usize> = HashMap::new();
         let mut stack = vec![id];
         let mut seen = BTreeSet::new();
+        let scope = self.expr_context(None).0;
         while let Some(at) = stack.pop() {
             if !seen.insert(at) {
                 continue;
@@ -1567,11 +1772,10 @@ impl Construction {
                     }
                 }
             }
-            if let Some(formula) = solid
-                .kind
-                .formula()
-                .and_then(|by| self.angle_formula(by).ok())
-            {
+            for formula in solid.kind.formulas() {
+                let Ok(formula) = expr::Expr::parse_in(formula, &scope) else {
+                    continue;
+                };
                 for parameter in &self.parameters {
                     if formula
                         .mentions(&|e| matches!(e, expr::Expr::Var(v) if *v == parameter.name))
@@ -1587,12 +1791,12 @@ impl Construction {
             .iter()
             .filter(|p| uses.contains_key(p.name.as_str()) && p.max > p.min)
             .max_by_key(|p| uses[p.name.as_str()])?;
-        let mut values = self.parameter_values();
+        let mut values = self.given();
         let mut run = Vec::new();
         const STEPS: u32 = 96;
         for k in 0..=STEPS {
             let v = driver.min + (driver.max - driver.min) * f64::from(k) / f64::from(STEPS);
-            values.insert(driver.name.clone(), v);
+            values.numbers.insert(driver.name.clone(), v);
             if let Some(Value::Point(p)) = solve(&self.solids, &values).get(&id) {
                 run.push(*p);
             }
@@ -1640,9 +1844,8 @@ impl Construction {
             self.next_solid_id = id + 1;
             return Ok(id);
         }
-        let params = self.parameter_values();
         let ok = validate(&self.solids).is_ok()
-            && (solve(&self.solids, &params).contains_key(&id)
+            && (solve(&self.solids, &self.given()).contains_key(&id)
                 || self.solids.last().is_some_and(|s| s.kind.may_wait()));
         if !ok {
             let error = validate(&self.solids)
@@ -1662,8 +1865,16 @@ impl Construction {
         if let SolidKind::SphereRadius { radius, .. } = &mut kind {
             *radius /= self.length_scale();
         }
-        self.fix_angle(&mut kind)?;
+        self.fix_dials(&mut kind)?;
         self.check_sphere(&kind)?;
+        if let SolidKind::Revolution { expression, .. } = &mut kind {
+            *expression = expression.trim().to_string();
+        }
+        if kind.is_round() {
+            let mut given = self.given();
+            given.functions = Rc::new(self.expr_context(None).1);
+            turned(&kind, &solve(&self.solids, &given), &given).map_err(GeometryError::Refused)?;
+        }
         let missing = match kind {
             SolidKind::Cone { .. } => {
                 "a cone needs two different points and an angle between 0° and 90°"
@@ -1694,7 +1905,7 @@ impl Construction {
                 made.push(self.add_solid(SolidKind::ConeTouch { cone, sphere })?);
                 made.push(self.add_solid(SolidKind::PlaneTouch { plane, sphere })?);
             }
-            let values = solve(&self.solids, &self.parameter_values());
+            let values = solve(&self.solids, &self.given());
             if made.iter().any(|id| values.contains_key(id)) {
                 return Ok(());
             }
@@ -1709,11 +1920,15 @@ impl Construction {
         done.map(|()| made)
     }
 
-    /// Reads the formula of an angle in degrees, made of numbers and sliders.
-    fn angle_formula(&self, source: &str) -> Result<expr::Expr, GeometryError> {
+    /// Reads the formula of a length or an angle in degrees, made of numbers and sliders.
+    fn dial_formula(&self, source: &str, angle: bool) -> Result<expr::Expr, GeometryError> {
         let refused = |message: &str| Err(GeometryError::Refused(message.into()));
         if source.contains('°') {
-            return refused("the angle is in degrees already: write it without °");
+            return refused(if angle {
+                "the angle is in degrees already: write it without °"
+            } else {
+                "a length has no °"
+            });
         }
         let scope = expr::Scope {
             params: self.parameters.iter().map(|p| p.name.clone()).collect(),
@@ -1721,28 +1936,34 @@ impl Construction {
         };
         let formula = expr::Expr::parse_in(source, &scope)?;
         if formula.mentions(&|e| matches!(e, expr::Expr::X)) {
-            return refused("an angle is made of numbers and sliders, not of x");
+            return refused(if angle {
+                "an angle is made of numbers and sliders, not of x"
+            } else {
+                "a length is made of numbers and sliders, not of x"
+            });
         }
         Ok(formula)
     }
 
-    /// Checks the formula of an angle and works out its value now; one without a slider becomes a plain number.
-    fn fix_angle(&self, kind: &mut SolidKind) -> Result<(), GeometryError> {
-        let (SolidKind::Cone { degrees, by, .. } | SolidKind::TiltedPlane { degrees, by, .. }) =
-            kind
-        else {
-            return Ok(());
-        };
-        let Some(source) = by.take() else {
-            return Ok(());
-        };
-        let text = source.trim();
-        let text = text.strip_suffix('°').unwrap_or(text).trim_end();
-        let formula = self.angle_formula(text)?;
-        *degrees = slider_value(text, &self.parameter_values())
-            .ok_or_else(|| GeometryError::Refused(format!("{text} has no value now")))?;
-        if formula.mentions(&|e| matches!(e, expr::Expr::Var(_))) {
-            *by = Some(text.to_string());
+    /// Checks the formulas of the numbers of an object and works out their values now; one without a slider becomes a plain
+    /// number.
+    fn fix_dials(&self, kind: &mut SolidKind) -> Result<(), GeometryError> {
+        for (number, by, angle) in kind.dials() {
+            let Some(source) = by.take() else {
+                continue;
+            };
+            let text = source.trim();
+            let text = if angle {
+                text.strip_suffix('°').unwrap_or(text).trim_end()
+            } else {
+                text
+            };
+            let formula = self.dial_formula(text, angle)?;
+            *number = slider_value(text, &self.given().numbers)
+                .ok_or_else(|| GeometryError::Refused(format!("{text} has no value now")))?;
+            if formula.mentions(&|e| matches!(e, expr::Expr::Var(_))) {
+                *by = Some(text.to_string());
+            }
         }
         Ok(())
     }
@@ -1752,7 +1973,7 @@ impl Construction {
         let SolidKind::Dandelin { plane, cone, .. } = kind else {
             return Ok(());
         };
-        let values = solve(&self.solids, &self.parameter_values());
+        let values = solve(&self.solids, &self.given());
         match (values.get(plane), values.get(cone)) {
             (Some(Value::Plane { center, normal, .. }), Some(Value::Cone(cone)))
                 if Section::new(*cone, *center, *normal).through_apex() =>
@@ -1806,13 +2027,13 @@ impl Construction {
         let found = if self.is_hyperbolic() {
             self.hyperbolic_held_at(object, eye, look)
         } else {
-            solve(&self.solids, &self.parameter_values())
+            solve(&self.solids, &self.given())
                 .get(&object)
                 .and_then(|host| attach(host, eye, look))
         };
         found.filter(|at| at.is_valid()).ok_or_else(|| {
             GeometryError::InvalidProject(
-                "a point goes on a line, segment, ray, plane, sphere, circle or section of a cone"
+                "a point goes on a line, segment, ray, plane, sphere, circle, round solid or section of a cone"
                     .into(),
             )
         })
@@ -1922,7 +2143,7 @@ impl Construction {
             let there: BTreeSet<SolidId> = if hyperbolic {
                 self.hyperbolic_there()
             } else {
-                let values = solve(&self.solids, &self.parameter_values());
+                let values = solve(&self.solids, &self.given());
                 values.into_keys().collect()
             };
             // What is not there now, such as the far sphere of a parabola, has a copy that is not there either.
@@ -2026,7 +2247,7 @@ impl Construction {
         let points: HashMap<SolidId, Vec3> = if self.is_hyperbolic() {
             self.hyperbolic_solid_points()
         } else {
-            let values = solve(&self.solids, &self.parameter_values());
+            let values = solve(&self.solids, &self.given());
             let point = |(id, value)| match value {
                 Value::Point(p) => Some((id, p)),
                 _ => None,
@@ -2098,7 +2319,7 @@ impl Construction {
         if self.is_hyperbolic() {
             return self.hyperbolic_solid_point(id);
         }
-        match solve(&self.solids, &self.parameter_values()).get(&id)? {
+        match solve(&self.solids, &self.given()).get(&id)? {
             Value::Point(p) => Some(*p),
             _ => None,
         }
@@ -2110,7 +2331,7 @@ impl Construction {
         if self.is_hyperbolic() {
             return self.hyperbolic_solid_items();
         }
-        let values = solve(&self.solids, &self.parameter_values());
+        let values = solve(&self.solids, &self.given());
         let mut out = Vec::new();
         for solid in self.solids.iter().filter(|s| s.trace && !s.hidden) {
             if let Some(run) = self.trail(solid.id) {
@@ -2257,6 +2478,15 @@ impl Construction {
                             circle_run(center, cone.axis, cone.rim(), 96)
                         })
                         .collect();
+                    out.push(item(id, solid, ItemKind::Polyline { runs }, 1.0));
+                }
+                Value::Turned(round) => {
+                    for ring in round.pieces() {
+                        let face = ItemKind::Polygon { ring };
+                        out.push(item(id, solid, face, ROUND_FACE_OPACITY));
+                    }
+                    // The view draws the lines it has from where it looks (see `RoundSolid::edges`) in place of these.
+                    let runs = round.rims();
                     out.push(item(id, solid, ItemKind::Polyline { runs }, 1.0));
                 }
                 Value::Section(section) => {
@@ -2880,7 +3110,7 @@ mod tests {
             assert_eq!(runs.len(), pieces, "at {tilt}°");
             let whole = runs[0][0].sub(*runs[0].last().unwrap()).length() < 1e-9;
             assert_eq!(whole, closed, "at {tilt}°");
-            let values = solve(&c.solids, &c.parameter_values());
+            let values = solve(&c.solids, &c.given());
             let normal = v(0.0, -tilt.to_radians().sin(), tilt.to_radians().cos());
             for p in runs.iter().flatten() {
                 assert!((p.z * p.z - 3.0 * (p.x * p.x + p.y * p.y)).abs() < 1e-9);
@@ -3186,7 +3416,7 @@ mod formula_tests {
                     index,
                 })
                 .unwrap();
-            let values = solve(&c.solids, &c.parameter_values());
+            let values = solve(&c.solids, &c.given());
             let Some(Value::Straight { origin, dir, .. }) = values.get(&tangent) else {
                 panic!("a line");
             };
@@ -3228,7 +3458,7 @@ mod formula_tests {
                 toward: b,
             })
             .unwrap();
-        let values = solve(&c.solids, &c.parameter_values());
+        let values = solve(&c.solids, &c.given());
         let run = |id| match values.get(&id) {
             Some(Value::Shape { edges, .. }) => edges[0].clone(),
             _ => panic!("a shape"),
@@ -3241,5 +3471,317 @@ mod formula_tests {
         for p in run(half) {
             assert!((p.sub(v(1.0, 0.0, 0.0)).length() - 1.0).abs() < 1e-9 && p.z >= -1e-9);
         }
+    }
+}
+
+#[cfg(test)]
+mod round_tests {
+    use super::*;
+
+    fn v(x: f64, y: f64, z: f64) -> Vec3 {
+        Vec3::new(x, y, z)
+    }
+
+    /// A cylinder, a cone or a frustum on the z axis.
+    fn round(first: f64, second: f64, height: f64) -> (Construction, SolidId) {
+        let mut c = Construction::new();
+        let base = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let top = c.add_solid_point(v(0.0, 0.0, height)).unwrap();
+        let solid = c.add_solid(frustum(base, top, first, second)).unwrap();
+        (c, solid)
+    }
+
+    fn frustum(base: SolidId, top: SolidId, radius: f64, top_radius: f64) -> SolidKind {
+        SolidKind::Frustum {
+            base,
+            top,
+            radius,
+            by: None,
+            top_radius,
+            top_by: None,
+        }
+    }
+
+    fn revolved(expression: &str, from: f64, to: f64, degrees: f64) -> SolidKind {
+        SolidKind::Revolution {
+            expression: expression.into(),
+            from,
+            from_by: None,
+            to,
+            to_by: None,
+            degrees,
+            by: None,
+        }
+    }
+
+    fn measured(c: &Construction, quantity: SolidQuantity, id: SolidId) -> f64 {
+        measure(quantity, &[id], &solve(&c.solids, &c.given()))
+            .unwrap()
+            .0
+    }
+
+    fn lateral(c: &Construction, id: SolidId) -> f64 {
+        match &solve(&c.solids, &c.given())[&id] {
+            Value::Turned(solid) => solid.lateral().unwrap(),
+            _ => panic!("a round solid"),
+        }
+    }
+
+    fn near(got: f64, expected: f64) {
+        assert!(
+            (got - expected).abs() <= 1e-6 * expected.abs().max(1.0),
+            "{got}, expected {expected}"
+        );
+    }
+
+    #[test]
+    fn round_solids_have_their_volume_and_area() {
+        use std::f64::consts::PI;
+        for (first, second, height, volume, area) in [
+            (2.0, 2.0, 5.0, 20.0, 28.0),
+            (3.0, 0.0, 4.0, 12.0, 24.0),
+            (0.0, 3.0, 4.0, 12.0, 24.0),
+            (5.0, 2.0, 4.0, 52.0, 64.0),
+        ] {
+            let (c, solid) = round(first, second, height);
+            near(measured(&c, SolidQuantity::Volume, solid), volume * PI);
+            near(measured(&c, SolidQuantity::Area, solid), area * PI);
+        }
+        let mut c = Construction::new();
+        let root = c.add_solid(revolved("sqrt(x)", 0.0, 4.0, 360.0)).unwrap();
+        near(measured(&c, SolidQuantity::Volume, root), 8.0 * PI);
+        assert!((lateral(&c, root) - 36.177).abs() < 5e-4);
+        near(
+            measured(&c, SolidQuantity::Area, root),
+            lateral(&c, root) + 4.0 * PI,
+        );
+        // Half a turn has half of it all, and the two flat faces of the cut.
+        let half = c.add_solid(revolved("sqrt(x)", 0.0, 4.0, 180.0)).unwrap();
+        near(measured(&c, SolidQuantity::Volume, half), 4.0 * PI);
+        near(
+            measured(&c, SolidQuantity::Area, half),
+            0.5 * lateral(&c, root) + 2.0 * PI + 32.0 / 3.0,
+        );
+        // A ball, whose graph stands upright at both ends; the ends may be given the other way round.
+        let ball = c.add_solid(revolved("sqrt(4 - x^2)", 2.0, -2.0, 360.0));
+        let ball = ball.unwrap();
+        near(measured(&c, SolidQuantity::Volume, ball), 32.0 * PI / 3.0);
+        near(measured(&c, SolidQuantity::Area, ball), 16.0 * PI);
+        // The graph goes through the axis: two solids that touch, and no part counts against the other.
+        let wave = c
+            .add_solid(revolved("sin(x)", 0.0, 2.0 * PI, 360.0))
+            .unwrap();
+        near(measured(&c, SolidQuantity::Volume, wave), PI * PI);
+        // A graph with a corner.
+        let roof = c
+            .add_solid(revolved("abs(x - 1)", 0.0, 3.0, 360.0))
+            .unwrap();
+        near(measured(&c, SolidQuantity::Volume, roof), 3.0 * PI);
+        near(lateral(&c, roof), 5.0 * 2f64.sqrt() * PI);
+    }
+
+    #[test]
+    fn a_graph_that_makes_no_solid_is_refused_with_the_reason() {
+        let mut c = Construction::new();
+        for (expression, from, to, degrees, reason) in [
+            ("sqrt(x)", -1.0, 4.0, 360.0, "no value at x = -1"),
+            ("sqrt(x^2 - 1)", -2.0, 2.0, 360.0, "no value at x = "),
+            ("ln(x)", 0.0, 1.0, 360.0, "no value at x = 0"),
+            ("1/x", -1.0, 2.0, 360.0, "x = 0"),
+            ("1/(x - 0.3)^2", 0.0, 2.0, 360.0, "x = 0.3"),
+            ("floor(x)", 0.5, 2.5, 360.0, "broken at x = "),
+            ("0 x", 0.0, 1.0, 360.0, "on the axis"),
+            ("x", 1.0, 1.0, 360.0, "two different ends"),
+            ("x", 0.0, 1.0, 400.0, "0° to 360°"),
+            ("q(x)", 0.0, 1.0, 360.0, "q"),
+        ] {
+            let error = c.add_solid(revolved(expression, from, to, degrees));
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains(reason), "{expression}: {error}");
+        }
+        assert!(c.solids.is_empty());
+        // One hole does not matter, and neither does a steep or a wavy graph.
+        for (expression, from, to) in [
+            ("sin(x)/x", -3.0, 3.0),
+            ("1000 x", 0.0, 1.0),
+            ("sin(40x) + 2", 0.0, 6.0),
+            ("cbrt(x)", -1.0, 1.0),
+        ] {
+            c.add_solid(revolved(expression, from, to, 360.0)).unwrap();
+        }
+        // Points and radii that make nothing.
+        let a = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let b = c.add_solid_point(v(0.0, 0.0, 1.0)).unwrap();
+        for (first, second) in [(0.0, 0.0), (-1.0, 2.0), (f64::NAN, 1.0)] {
+            assert!(c.add_solid(frustum(a, b, first, second)).is_err());
+        }
+        assert!(c.add_solid(frustum(a, a, 1.0, 1.0)).is_err());
+    }
+
+    #[test]
+    fn sliders_and_functions_shape_round_solids() {
+        use std::f64::consts::PI;
+        let mut c = Construction::new();
+        let f = c.add_function("sqrt(x)").unwrap();
+        c.set_label(f, Some("f".into())).unwrap();
+        for (name, value) in [("r", 2.0), ("t", 360.0), ("b", 4.0)] {
+            c.set_parameter(crate::Parameter {
+                name: name.into(),
+                value,
+                min: -10.0,
+                max: 360.0,
+                step: None,
+            })
+            .unwrap();
+        }
+        let a = c.add_solid_point(v(0.0, 0.0, 0.0)).unwrap();
+        let top = c.add_solid_point(v(0.0, 0.0, 5.0)).unwrap();
+        let by = |text: &str| Some(text.to_string());
+        let cylinder = c
+            .add_solid(SolidKind::Frustum {
+                base: a,
+                top,
+                radius: 0.0,
+                by: by(" r "),
+                top_radius: 0.0,
+                top_by: by("r"),
+            })
+            .unwrap();
+        let solid = c
+            .add_solid(SolidKind::Revolution {
+                expression: "f(x)".into(),
+                from: 0.0,
+                from_by: by("1 - 1"),
+                to: 0.0,
+                to_by: by("b"),
+                degrees: 0.0,
+                by: by("t°"),
+            })
+            .unwrap();
+        near(measured(&c, SolidQuantity::Volume, cylinder), 20.0 * PI);
+        near(measured(&c, SolidQuantity::Volume, solid), 8.0 * PI);
+        let json = c.to_json().unwrap();
+        assert!(json.contains(r#""by": "r""#) && json.contains(r#""to_by": "b""#));
+        assert!(!json.contains("from_by"), "a plain number needs no formula");
+        assert_eq!(Construction::from_json(&json).unwrap(), c);
+        let set = |c: &mut Construction, name: &str, value: f64| c.slide(name, value).unwrap();
+        set(&mut c, "r", 1.0);
+        set(&mut c, "t", 90.0);
+        near(measured(&c, SolidQuantity::Volume, cylinder), 5.0 * PI);
+        near(measured(&c, SolidQuantity::Volume, solid), 2.0 * PI);
+        // Not turned at all it is the flat region.
+        set(&mut c, "t", 0.0);
+        near(measured(&c, SolidQuantity::Volume, solid), 0.0);
+        assert_eq!(c.missing_round_solids(), vec![]);
+        // Beyond where the function has values there is no solid, and the reason is told.
+        set(&mut c, "b", -1.0);
+        let missing = c.missing_round_solids();
+        assert_eq!((missing.len(), missing[0].0), (1, solid));
+        assert!(missing[0].1.contains("no value at x = -1"));
+        set(&mut c, "r", -1.0);
+        assert!(!c.solid_items(10.0).iter().any(|i| i.id == Some(cylinder)));
+        // The sliders are needed.
+        for (name, user) in [("r", cylinder), ("b", solid)] {
+            let error = c.remove_parameter(name).unwrap_err().to_string();
+            assert!(error.contains(&format!("used by #{user}")), "{error}");
+        }
+        // An angle and x are no lengths.
+        for wrong in ["30°", "x"] {
+            let kind = SolidKind::Frustum {
+                base: a,
+                top,
+                radius: 1.0,
+                by: by(wrong),
+                top_radius: 1.0,
+                top_by: None,
+            };
+            assert!(c.add_solid(kind).is_err());
+        }
+    }
+
+    #[test]
+    fn points_on_a_round_solid_stay_on_it() {
+        let (mut c, solid) = round(3.0, 0.0, 4.0);
+        // From far along -x the ray meets the side at x = -1.5 where z = 2.
+        let ray = |c: &mut Construction, id, eye: Vec3, look: Vec3| {
+            let p = c.add_solid_point_on(id, eye, look).unwrap();
+            (p, c.solid_point(p).unwrap())
+        };
+        let (on, at) = ray(&mut c, solid, v(-20.0, 0.0, 2.0), v(1.0, 0.0, 0.0));
+        assert!(at.sub(v(-1.5, 0.0, 2.0)).length() < 1e-9, "{at:?}");
+        // On the base from below, and beside the solid on its outline.
+        let (_, under) = ray(&mut c, solid, v(1.0, 0.5, -9.0), v(0.0, 0.0, 1.0));
+        assert!(under.sub(v(1.0, 0.5, 0.0)).length() < 1e-9, "{under:?}");
+        let (_, beside) = ray(&mut c, solid, v(-20.0, 9.0, 0.0), v(1.0, 0.0, 0.0));
+        assert!((beside.x.hypot(beside.y) - 3.0).abs() < 1e-6 && beside.y > 2.9);
+        // It keeps its part of the way up when the solid grows.
+        c.move_solid_point(2, v(0.0, 0.0, 8.0)).unwrap();
+        let at = c.solid_point(on).unwrap();
+        assert!(at.sub(v(-1.5, 0.0, 4.0)).length() < 1e-9, "{at:?}");
+
+        // On a solid of revolution the point keeps to the graph itself, on either side of the axis.
+        let mut c = Construction::new();
+        let wave = c.add_solid(revolved("sin(x)", 0.0, 6.0, 360.0)).unwrap();
+        for x in [0.7, 1.9, 4.0, 5.5] {
+            let (_, at) = ray(&mut c, wave, v(x, 0.3, 30.0), v(0.0, 0.0, -1.0));
+            assert!((at.y.hypot(at.z) - at.x.sin().abs()).abs() < 1e-9, "{at:?}");
+            assert!((at.x - x).abs() < 1e-3 && at.z > 0.0, "{at:?}");
+        }
+        // The flat face of a quarter of a turn.
+        let part = c.add_solid(revolved("2", 0.0, 6.0, 90.0)).unwrap();
+        let (_, at) = ray(&mut c, part, v(3.0, 1.0, -30.0), v(0.0, 0.0, 1.0));
+        assert!(at.sub(v(3.0, 1.0, 0.0)).length() < 1e-9, "{at:?}");
+        assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
+    }
+
+    /// How long the shown and the hidden lines of a solid are, seen from `eye`.
+    fn drawn(c: &Construction, eye: Vec3) -> (f64, f64) {
+        let mut sums = (0.0, 0.0);
+        for run in c.round_solids()[0].edges(eye) {
+            let long: f64 = run.points.windows(2).map(|w| w[1].sub(w[0]).length()).sum();
+            *(if run.hidden { &mut sums.1 } else { &mut sums.0 }) += long;
+        }
+        sums
+    }
+
+    #[test]
+    fn the_lines_of_a_round_solid_follow_the_eye() {
+        use std::f64::consts::{PI, TAU};
+        // A circle is drawn as 96 lines, a little shorter than it is.
+        let near = |got: f64, expected: f64| {
+            assert!((got - expected).abs() < 0.01, "{got}, expected {expected}");
+        };
+        // From a little above, far away, a cylinder shows its upper rim, half of the lower one and two sides.
+        let (c, _) = round(2.0, 2.0, 5.0);
+        let far = 1e6;
+        let (shown, hidden) = drawn(&c, v(far, 0.0, 0.3 * far));
+        near(shown, (4.0 + 2.0) * PI + 10.0);
+        near(hidden, 2.0 * PI);
+        // From right above there is one circle, the other below it.
+        let (shown, _) = drawn(&c, v(0.0, 0.0, far));
+        near(shown, 4.0 * PI);
+        // A cone seen from above, steeper than it is, has no side lines; from beside it has two.
+        let (c, _) = round(3.0, 0.0, 4.0);
+        near(drawn(&c, v(0.1 * far, 0.0, far)).0, 6.0 * PI);
+        let (shown, hidden) = drawn(&c, v(far, 0.0, 0.1 * far));
+        assert!(shown > 10.0 + 3.0 * PI && hidden > 2.0 && shown + hidden < 10.0 + 6.0 * PI + 1e-6);
+        // The outline of a ball is one great circle, all of it in sight; with a waist part of the line is hidden.
+        let mut c = Construction::new();
+        c.add_solid(revolved("sqrt(4 - x^2)", -2.0, 2.0, 360.0))
+            .unwrap();
+        let (shown, hidden) = drawn(&c, v(0.3 * far, 0.5 * far, 0.4 * far));
+        assert!((shown - 2.0 * TAU).abs() < 0.03, "{shown}");
+        assert!(hidden < 0.2, "{hidden}");
+        let mut c = Construction::new();
+        c.add_solid(revolved("1.2 + cos(x)", 0.0, TAU, 360.0))
+            .unwrap();
+        let (_, hidden) = drawn(&c, v(far, 0.35 * far, 0.0));
+        assert!(hidden > TAU * 2.2 / 2.0 + 0.5, "{hidden}");
+        // A quarter of a turn has its two cuts and the axis.
+        let mut c = Construction::new();
+        c.add_solid(revolved("2", 0.0, 5.0, 90.0)).unwrap();
+        let (shown, hidden) = drawn(&c, v(-0.2 * far, -far, -0.7 * far));
+        // Seen onto the axis: the near end, both cuts, and what is behind of the far end.
+        assert!(shown > 5.0 + 4.0 && hidden > 0.0, "{shown} {hidden}");
     }
 }

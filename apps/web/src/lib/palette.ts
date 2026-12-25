@@ -51,7 +51,7 @@ const KINDS: Record<Tone, string[]> = {
   built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'null_line', 'orthogonal', 'apollonius', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane', 'tilted_plane'],
   circle: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle', 'steiner_chain', 'gasket', 'sphere', 'sphere_radius', 'plane_sphere', 'dandelin', 'cone_touch'],
   conic: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'conic_matrix', 'plane_cone'],
-  polygon: ['polygon', 'cube', 'pyramid', 'prism', 'cone'],
+  polygon: ['polygon', 'cube', 'pyramid', 'prism', 'cone', 'frustum', 'revolution'],
   curve: ['function', 'implicit'],
   trace: ['locus', 'envelope', 'flow'],
   light: ['hole', 'beam'],

@@ -38,6 +38,15 @@ Lessons that cost time: a sample or a cut point must get its nearness by interpo
 depth along the screen segment (that is wrong in perspective and marks coplanar edges as hidden). `visibleSegment` has the
 same rule.
 
+### Round solids
+
+A cylinder, a cone, a frustum and a solid of revolution are turned outlines (`turned.rs`), so what is an edge depends on the eye: the two
+circles, the corners of the graph, the sides of a turn that is not a whole one, and the **outline**, where the line of sight touches the surface. The
+engine works these lines out for a place of the eye (`Turned::edges`, `space_edges` in the bridge) and cuts each where the solid itself begins
+to cover it, by solving for the crossings of the line of sight with the surface and not by its facets. The page asks again when the eye or the solid
+moves, not on every frame. The facets (`Turned::pieces`) only shade the solid, take clicks and cover what is behind: a solid never hides
+its own lines by them, which would make a circle flicker between its facets.
+
 ### Grid on a surface
 
 Items with opacity under 0.3 (a sphere's meridians and parallels) are "thin": hairlines, never dashed, and dimmed to one
@@ -64,6 +73,6 @@ and noisy timings; compare ratios, not absolutes.
 ## Limits
 
 - Faces with more than 8 vertices or a concave outline are ignored as occluders.
-- SVG/PNG export of the 3D view draws no hidden-edge dashes yet; the interval solver is the part to reuse for that (a port
-  to `pnm-core` would be needed for the PDF and TikZ exporters).
+- SVG, PNG, PDF and TikZ show the view as it is on the screen, with its dashes: the page lays the picture out (`flat` in `viewer3d.ts`) and
+  `pnm-core::picture` writes PDF and TikZ from it.
 - Above the `faces * items` guard the pass is skipped and edges are drawn undimmed.

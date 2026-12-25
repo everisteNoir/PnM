@@ -27,6 +27,8 @@ pub struct PnmEngine {
     skin: bool,
     /// The points left out of the last [`Self::space_json`], for [`Self::space_lines`].
     lines: Vec<f64>,
+    /// The round solids as they were last given to the page, for [`Self::space_edges`].
+    round: Vec<pnm_core::solid::RoundSolid>,
     /// The curves as they were last given to the page, on which [`Self::curve_places`] finds places.
     drawn: Vec<(pnm_core::ObjectId, Vec<f64>)>,
     /// The unit of length a flat quadric is shown in, chosen by [`Self::fit_surface`].
@@ -59,6 +61,7 @@ impl PnmEngine {
             skin: false,
             drawn: Vec::new(),
             lines: Vec::new(),
+            round: Vec::new(),
             unit: 1.0,
             twist: 0.0,
             front: f64::MAX,
@@ -1579,11 +1582,7 @@ impl PnmEngine {
         typeset: Option<String>,
     ) -> Result<Vec<u8>, JsValue> {
         let mut options = export_options(theme, grid, axes, labels, typeset)?;
-        options.face = match face {
-            "times" => pnm_core::export::PdfFace::Times,
-            "courier" => pnm_core::export::PdfFace::Courier,
-            _ => pnm_core::export::PdfFace::Helvetica,
-        };
+        options.face = pdf_face(face);
         pnm_core::export::to_pdf(&self.export_source(), &options).map_err(js_error)
     }
 
@@ -1604,6 +1603,33 @@ impl PnmEngine {
             &font,
         )
         .map_err(js_error)
+    }
+
+    /// The 3D view as TikZ, from what the page has drawn of it (JSON of `pnm_core::picture::Picture`).
+    pub fn picture_tikz(&self, picture: &str) -> Result<String, JsValue> {
+        let picture: pnm_core::picture::Picture =
+            serde_json::from_str(picture).map_err(js_error)?;
+        let options = export_options("print", false, false, true, None)?;
+        picture.to_tikz(&options).map_err(js_error)
+    }
+
+    /// The same as PDF; `face`, `font` and `typeset` are as for a figure of the plane.
+    pub fn picture_pdf(
+        &self,
+        picture: &str,
+        face: &str,
+        font: Option<Vec<u8>>,
+        typeset: Option<String>,
+    ) -> Result<Vec<u8>, JsValue> {
+        let picture: pnm_core::picture::Picture =
+            serde_json::from_str(picture).map_err(js_error)?;
+        let mut options = export_options("print", false, false, true, typeset)?;
+        options.face = pdf_face(face);
+        let font = font
+            .map(pnm_core::pdf_font::TrueType::parse)
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e))?;
+        picture.to_pdf(&options, font.as_ref()).map_err(js_error)
     }
 
     /// Replaces the document with a GeoGebra construction (`geogebra.xml` text). Returns the
@@ -1925,6 +1951,7 @@ impl PnmEngine {
     pub fn space_json(&mut self) -> Result<String, JsValue> {
         // Thousands of points on every move of the pointer: as text they cost more than everything else.
         self.lines.clear();
+        self.round = self.construction.round_solids();
         let mut items: Vec<Item> = Vec::new();
         for mut item in self.space_items() {
             let runs = match &mut item.kind {
@@ -2025,6 +2052,29 @@ impl PnmEngine {
     /// the number of its points and their `x, y, z`, and a 0 after the last of each.
     pub fn space_lines(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.lines)
+    }
+
+    /// The lines of the round solids of the last [`Self::space_json`] as they are seen from a place: for each piece the
+    /// number of its solid, whether that solid hides it (1 or 0), how many points it has, and their `x, y, z`.
+    pub fn space_edges(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
+        let eye = pnm_core::space::Vec3::new(x, y, z);
+        let mut out = Vec::new();
+        for round in &self.round {
+            for run in round.edges(eye) {
+                out.extend([
+                    f64::from(round.id),
+                    f64::from(u8::from(run.hidden)),
+                    run.points.len() as f64,
+                ]);
+                out.extend(run.points.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+        }
+        out
+    }
+
+    /// Why round solids are not there now: JSON of pairs of the number of one and the reason.
+    pub fn missing_round_solids(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.missing_round_solids()).map_err(js_error)
     }
 
     /// Whether `space_json` also gives the skin of the surface shown (polygons labelled `skin`), for a view
@@ -2979,6 +3029,14 @@ fn export_options(
         labels,
         typeset: typeset.transpose().map_err(js_error)?.unwrap_or_default(),
     })
+}
+
+fn pdf_face(name: &str) -> pnm_core::export::PdfFace {
+    match name {
+        "times" => pnm_core::export::PdfFace::Times,
+        "courier" => pnm_core::export::PdfFace::Courier,
+        _ => pnm_core::export::PdfFace::Helvetica,
+    }
 }
 
 impl PnmEngine {

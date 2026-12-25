@@ -353,13 +353,14 @@ fn measured(f: impl Fn(f64) -> f64, x: f64, here: f64, from: f64) -> Option<f64>
         .map(|(_, slope)| slope)
 }
 
-/// The slope of `y = e(x)` at `x`; `None` where the graph has no tangent that can be written `y = m x + c`.
-pub(crate) fn slope(e: &Expr, x: f64, env: &Env) -> Option<f64> {
+/// The slopes with which `y = e(x)` runs to `x` from the left and from the right, which may be infinite; `None` for a side
+/// from which it does not run to its value there.
+pub(crate) fn sides(e: &Expr, x: f64, env: &Env) -> [Option<f64>; 2] {
     let here = e.eval_in(x, env);
     if !here.is_finite() {
-        return None;
+        return [None, None];
     }
-    let toward = |from: f64| {
+    [-1.0, 1.0].map(|from: f64| {
         let side = Place {
             x,
             from,
@@ -374,8 +375,14 @@ pub(crate) fn slope(e: &Expr, x: f64, env: &Env) -> Option<f64> {
         } else {
             measured(|x| e.eval_in(x, env), x, here, from)
         }
+    })
+}
+
+/// The slope of `y = e(x)` at `x`; `None` where the graph has no tangent that can be written `y = m x + c`.
+pub(crate) fn slope(e: &Expr, x: f64, env: &Env) -> Option<f64> {
+    let [Some(left), Some(right)] = sides(e, x, env) else {
+        return None;
     };
-    let (left, right) = (toward(-1.0)?, toward(1.0)?);
     (left.is_finite() && right.is_finite() && left.abs() <= MAX_ABS_COORDINATE && same(left, right))
         .then_some((left + right) / 2.0)
 }

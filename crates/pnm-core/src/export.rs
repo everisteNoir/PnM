@@ -101,10 +101,12 @@ pub struct ScenePolygon {
     pub style: Style,
 }
 
-/// The region of an inequality: closed outlines, filled by the even-odd rule and `strength` strong.
+/// The region of an inequality: closed outlines, filled by the even-odd rule and `strength` strong. As a `whole` they are
+/// pieces that may lie over each other and are filled together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneRegion {
     pub rings: Vec<Vec<Vec2>>,
+    pub whole: bool,
     pub strength: f64,
     pub style: Style,
 }
@@ -431,6 +433,7 @@ fn regions(construction: &Construction, min: Vec2, max: Vec2) -> Vec<SceneRegion
         let style = construction.get(id)?.style.clone().unwrap_or_default();
         (!rings.is_empty()).then_some(SceneRegion {
             rings,
+            whole: false,
             strength: 0.05 * style.opacity.unwrap_or(1.0),
             style,
         })
@@ -842,9 +845,10 @@ pub fn to_svg(
             })
             .collect();
         svg.push_str(&format!(
-            "<path d=\"{path}\" fill=\"{}\" fill-opacity=\"{}\" fill-rule=\"evenodd\"/>\n",
+            "<path d=\"{path}\" fill=\"{}\" fill-opacity=\"{}\" fill-rule=\"{}\"/>\n",
             region.style.color.as_deref().unwrap_or(colors.ink),
-            num(region.strength)
+            num(region.strength),
+            if region.whole { "nonzero" } else { "evenodd" }
         ));
     }
     for texture in &scene.textures {
@@ -1062,7 +1066,10 @@ pub fn to_tikz(
     options: &ExportOptions,
 ) -> Result<String, GeometryError> {
     let scene = scene_for(construction, options)?;
-    let options = &options_for(construction, options);
+    Ok(write_tikz(&scene, &options_for(construction, options)))
+}
+
+pub(crate) fn write_tikz(scene: &Scene, options: &ExportOptions) -> String {
     let unit = (12.0 / scene.width()).min(16.0 / scene.height());
     let pair = |p: Vec2| format!("({},{})", num(p.x), num(p.y));
     let universe = options.theme == Theme::Universe;
@@ -1112,10 +1119,7 @@ pub fn to_tikz(
         ));
     }
     for region in &scene.regions {
-        let color = region
-            .style
-            .rgb()
-            .map_or("currentColor".to_string(), tikz_color);
+        let color = region.style.rgb().map_or(".".to_string(), tikz_color);
         let rings: Vec<String> = region
             .rings
             .iter()
@@ -1125,8 +1129,9 @@ pub fn to_tikz(
             })
             .collect();
         out.push_str(&format!(
-            "  \\fill[fill={color},fill opacity={},even odd rule] {};\n",
+            "  \\fill[fill={color},fill opacity={},{} rule] {};\n",
             num(region.strength),
+            if region.whole { "nonzero" } else { "even odd" },
             rings.join(" ")
         ));
     }
@@ -1145,7 +1150,7 @@ pub fn to_tikz(
     for polygon in &scene.polygons {
         let path: Vec<String> = polygon.corners.iter().map(|p| pair(*p)).collect();
         out.push_str(&format!(
-            "  \\filldraw[fill=currentColor,fill opacity=0.08,{}] {} -- cycle;\n",
+            "  \\filldraw[fill=.,fill opacity=0.08,{}] {} -- cycle;\n",
             tikz_style(&polygon.style),
             path.join(" -- ")
         ));
@@ -1171,7 +1176,7 @@ pub fn to_tikz(
             let points: Vec<String> = run.iter().map(|p| pair(*p)).collect();
             if path.filled {
                 out.push_str(&format!(
-                    "  \\filldraw[fill=currentColor,fill opacity=0.08,{}] {} -- cycle;\n",
+                    "  \\filldraw[fill=.,fill opacity=0.08,{}] {} -- cycle;\n",
                     tikz_style(&path.style),
                     points.join(" -- ")
                 ));
@@ -1188,7 +1193,7 @@ pub fn to_tikz(
         let fill = match (point.derived, universe) {
             (true, true) => "black",
             (true, false) => "white",
-            _ => "currentColor",
+            _ => ".",
         };
         out.push_str(&format!(
             "  \\filldraw[fill={fill}] {} circle (1.8pt)",
@@ -1230,7 +1235,7 @@ pub fn to_tikz(
         ));
     }
     out.push_str("\\end{tikzpicture}\n");
-    Ok(out)
+    out
 }
 
 fn tikz_color(color: [f64; 3]) -> String {
@@ -1320,7 +1325,8 @@ pub fn to_pdf(
     construction: &Construction,
     options: &ExportOptions,
 ) -> Result<Vec<u8>, GeometryError> {
-    build_pdf(construction, options, None)
+    let scene = scene_for(construction, options)?;
+    Ok(write_pdf(scene, &options_for(construction, options), None))
 }
 
 /// The same PDF with `font` embedded and used for the labels (any character the font has).
@@ -1329,17 +1335,17 @@ pub fn to_pdf_embedded(
     options: &ExportOptions,
     font: &crate::pdf_font::TrueType,
 ) -> Result<Vec<u8>, GeometryError> {
-    build_pdf(construction, options, Some(font))
+    let scene = scene_for(construction, options)?;
+    let options = &options_for(construction, options);
+    Ok(write_pdf(scene, options, Some(font)))
 }
 
-fn build_pdf(
-    construction: &Construction,
+pub(crate) fn write_pdf(
+    mut scene: Scene,
     options: &ExportOptions,
     font: Option<&crate::pdf_font::TrueType>,
-) -> Result<Vec<u8>, GeometryError> {
+) -> Vec<u8> {
     let mut used: std::collections::BTreeMap<u16, i32> = std::collections::BTreeMap::new();
-    let mut scene = scene_for(construction, options)?;
-    let options = &options_for(construction, options);
     let colors = palette(options.theme);
     let margin = 20.0;
     let scale = (480.0 / scene.width()).min(720.0 / scene.height());
@@ -1450,7 +1456,7 @@ fn build_pdf(
             }
             c.push_str("h\n");
         }
-        c.push_str("f*\nQ\n");
+        c.push_str(if region.whole { "f\nQ\n" } else { "f*\nQ\n" });
     }
     for texture in &scene.textures {
         stroke_state(&mut c, &texture.style);
@@ -1689,7 +1695,7 @@ fn build_pdf(
         )
         .as_bytes(),
     );
-    Ok(pdf)
+    pdf
 }
 
 /// Appends a circle as four Bézier curves; `paint` is a PDF painting operator (`S`, `f` or `B`).

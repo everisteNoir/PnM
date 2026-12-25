@@ -1871,6 +1871,59 @@ mod live_space_tests {
     }
 
     #[test]
+    fn cylinders_and_cones_import_as_solids() {
+        let round = |command: &str, inputs: &str| {
+            let xml = format!(
+                r#"<geogebra format="5.0"><construction>
+<element type="numeric" label="r"><value val="2"/><slider min="1" max="4"/></element>
+<element type="point3d" label="A"><show object="true" label="true"/><coords x="0" y="0" z="0" w="1"/></element>
+<element type="point3d" label="B"><show object="true" label="true"/><coords x="0" y="0" z="5" w="1"/></element>
+<element type="conic" label="k"><matrix A0="1" A1="1" A2="-1" A3="0" A4="0" A5="0"/></element>
+<command name="{command}"><input {inputs}/><output a0="a" a1="b" a2="c" a3="d"/></command>
+<element type="quadriclimited" label="a"><show object="true" label="false"/></element>
+<element type="conic3d" label="b"/><element type="conic3d" label="c"/><element type="quadricpart" label="d"/>
+</construction></geogebra>"#
+            );
+            import(&xml, None).unwrap()
+        };
+        let volume = |c: &Construction| {
+            let mut c = c.clone();
+            let targets = vec![c.solids[2].id];
+            c.add_solid(pnm_core::solid::SolidKind::Measure {
+                quantity: pnm_core::solid::SolidQuantity::Volume,
+                targets,
+            })
+            .unwrap();
+            let items = c.solid_items(1.0);
+            let label = items.last().unwrap().label.clone().unwrap();
+            label.parse::<f64>().unwrap()
+        };
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-3, "{a} is not {b}");
+        let pi = std::f64::consts::PI;
+        let cylinder = round("Cylinder", r#"a0="A" a1="B" a2="r""#);
+        assert_eq!(cylinder.construction.solids[2].label.as_deref(), Some("a"));
+        close(volume(&cylinder.construction), 20.0 * pi);
+        let mut wider = cylinder.construction.clone();
+        let mut r = wider.parameters[0].clone();
+        r.value = 3.0;
+        wider.set_parameter(r).unwrap();
+        close(volume(&wider), 45.0 * pi);
+        close(
+            volume(&round("Cone", r#"a0="A" a1="B" a2="3""#).construction),
+            15.0 * pi,
+        );
+        // What cannot be told by two centres and a radius is reported, with its circles and its side.
+        let on_a_circle = round("Cylinder", r#"a0="k" a1="4""#);
+        assert_eq!(on_a_circle.construction.solids.len(), 2);
+        assert_eq!(on_a_circle.report.skipped, 4);
+        let skipped = format!("{:?}", on_a_circle.report.diagnostics);
+        assert!(
+            skipped.contains("Cylinder on a circle is not supported"),
+            "{skipped}"
+        );
+    }
+
+    #[test]
     fn formula_points_import_live_and_follow_sliders() {
         let report = import(XML, Some("live.ggb")).expect("imports");
         let c = &report.construction;

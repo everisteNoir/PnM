@@ -228,7 +228,7 @@ export type Tool =
   | 'boost' | 'light_cone' | 'hole' | 'beam'
   | 'region_corners' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
-  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin';
+  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';
 
 /** What an import produced and what it could not represent. */
 export interface ImportReport {
@@ -452,6 +452,14 @@ export interface PnmEngine {
   /** The points of the polylines and polygons, which `space_json` leaves empty, one after another: for each run or face the
    *  number of its points and their x, y, z, and a 0 after its last. */
   space_lines(): Float64Array;
+  /** The lines of the round solids seen from a place: for each piece the number of its solid, whether that hides it (1 or 0),
+   *  how many points it has, and their `x, y, z`. */
+  space_edges(x: number, y: number, z: number): Float64Array;
+  /** Why round solids are not there now: JSON of pairs of the number of one and the reason. */
+  missing_round_solids(): string;
+  /** The 3D view as TikZ or PDF, from what was drawn of it (JSON of `Flat`). */
+  picture_tikz(picture: string): string;
+  picture_pdf(picture: string, face: string, font?: Uint8Array, typeset?: string): Uint8Array;
   /** Whether `space_json` also gives the skin of the surface shown, to shade it (the Manim stage). */
   set_skin(on: boolean): void;
   space_item_count(): number;

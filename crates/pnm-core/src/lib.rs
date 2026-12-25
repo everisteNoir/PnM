@@ -28,6 +28,7 @@ mod elliptic;
 pub mod history;
 mod hsurface;
 pub mod hyperbolic;
+mod integral;
 pub mod inversive;
 mod kappa;
 mod live;
@@ -40,6 +41,7 @@ mod named;
 pub mod norm;
 mod pconstruct;
 pub mod pdf_font;
+pub mod picture;
 pub mod places;
 pub mod projective;
 mod quotient;
@@ -57,6 +59,7 @@ mod surfaces;
 pub mod symmetry;
 pub mod tex;
 pub mod timeline;
+mod turned;
 pub mod typeset;
 pub mod vecexpr;
 mod vectors;
@@ -2490,11 +2493,10 @@ impl Construction {
                         && vecexpr::Expression::parse(expr)
                             .is_ok_and(|e| e.names().iter().any(|n| n == name))
                 }
-                solid::SolidKind::Cone { by: Some(by), .. }
-                | solid::SolidKind::TiltedPlane { by: Some(by), .. } => {
-                    has(expr::Expr::parse_in(by, &scope))
-                }
-                _ => false,
+                kind => kind
+                    .formulas()
+                    .iter()
+                    .any(|by| has(expr::Expr::parse_in(by, &scope))),
             });
             solid.map(|s| named(&s.label, s.id))
         })

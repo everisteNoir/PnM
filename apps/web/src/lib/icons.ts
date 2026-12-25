@@ -152,4 +152,8 @@ export const ICONS3D: Record<string, string> = {
   cone: `<ellipse cx="12" cy="4.5" rx="7" ry="2"/><path d="M5 19.5a7 2 0 0 0 14 0M5 4.5l14 15M19 4.5l-14 15"/><path d="M5 19.5a7 2 0 0 1 14 0" opacity=".5"/>${dot(12, 12, 1.5)}`,
   tilted_plane: '<path d="M3 17l5-10 13 3-5 10z" stroke-linejoin="round"/><path d="M12 13.5V2.5" stroke-dasharray="2.2 1.6"/><path d="M12 6.5a7 7 0 0 1 4.2 1.4" opacity=".7"/>',
   dandelin: `<path d="M3.5 3L12 21 20.5 3" stroke-linejoin="round"/><circle cx="12" cy="13.6" r="3.1"/><circle cx="12" cy="5.8" r="4"/><path d="M5.5 10.6l13-1.4"/>`,
+  cylinder: '<ellipse cx="12" cy="5" rx="6.500" ry="2.200"/><path d="M5.500 5v14a6.500 2.200 0 0 0 13 0V5"/><path d="M5.500 19a6.500 2.200 0 0 1 13 0" stroke-dasharray="2 1.700" opacity=".6"/>',
+  solid_cone: '<path d="M4.500 18.500L12 3l7.500 15.500M4.500 18.500a7.500 2.400 0 0 0 15 0" stroke-linejoin="round"/><path d="M4.500 18.500a7.500 2.400 0 0 1 15 0" stroke-dasharray="2 1.700" opacity=".6"/>',
+  frustum: '<ellipse cx="12" cy="6" rx="4" ry="1.500"/><path d="M8 6L4.500 18.500a7.500 2.400 0 0 0 15 0L16 6" stroke-linejoin="round"/><path d="M4.500 18.500a7.500 2.400 0 0 1 15 0" stroke-dasharray="2 1.700" opacity=".6"/>',
+  revolution: '<path d="M2 12h20" opacity=".5"/><path d="M5 9c4-1 6-4 13-4M5 15c4 1 6 4 13 4" /><ellipse cx="18" cy="12" rx="2.200" ry="7"/><path d="M5 9a1.200 3 0 0 0 0 6"/>',
 };

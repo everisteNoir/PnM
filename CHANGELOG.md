@@ -27,6 +27,12 @@ All notable changes to PnM are documented here.
 - **Sliders with a step.** `n = 3, 1..10, 1` in the formula bar makes a slider of whole numbers, and any step will do. Dragged, typed, moved
   by the keys or driven by a presentation, it stays on its steps and between its ends. Another step can be undone, and `.ggb` files now
   carry sliders both ways.
+- **Cylinders, cones, frustums and solids of revolution.** Three tools of space take the centres of the two bases and a radius each, a
+  number or a formula of sliders; the fourth turns the graph of a function about Ox, from one `x` to another, by up to 360°, so a slider can
+  sweep it out. They are drawn as solids: the outline follows the eye, and what is behind is dashed. Volume and total area are measured, and a point can be
+  put on the surface. A graph with a gap or a pole on the way is refused, with the place where it breaks; when a slider leads there the solid goes
+  and the view says why. GeoGebra's `Cylinder` and `Cone` of two points and a radius come in from `.ggb` files. Euclidean space only.
+- **PDF and TikZ of the 3D view,** and dashed hidden lines in its SVG and PNG as well, as on the screen.
 - **Marks for equal, parallel and right.** Properties gives a segment one to three ticks, a line one or two arrows in its middle, and an
   angle one to three arcs; the size of an angle can be hidden while its mark stays. An angle of exactly 90° has a square, which
   angles of older drawings get when asked. Arrows of parallel lines point the same way however the lines were drawn. The marks are only to
@@ -166,6 +172,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- TikZ files with a point in the colour of the theme can be compiled: they named a colour that LaTeX does not know.
 - A saved SVG, PDF, TikZ or PNG of a flat figure has room for its texts, which were cut off when they stood outside its points.
 - A short presentation recorded as a video came out empty while the browser was still starting its encoder.
 - **A project in which two points stand on one spot opens again** when a line, a segment or a vector runs between them. It was

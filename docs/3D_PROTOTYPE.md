@@ -14,7 +14,7 @@ The 3D view works like the 2D one: free points carry `(x, y, z)`, every other ob
 
 Press **3D** (top right). Tools are on the left: click empty space to place points on the work plane (height `z` in the bar), click existing points to reuse them. **Move** drags points on their horizontal plane; hold Shift to move up and down. Drag empty space to orbit, scroll to zoom. Delete removes the selected object and everything built from it. Polygon, pyramid and prism take points until Enter (pyramid and prism then take the apex or the translated first vertex).
 
-Export writes the view as SVG or PNG with a white background and no glow.
+Export writes the view as SVG, PDF, TikZ or PNG with a white background and no glow.
 
 ## Not done
 

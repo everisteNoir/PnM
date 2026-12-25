@@ -33,7 +33,7 @@ export type PdfFace = 'helvetica' | 'times' | 'courier' | 'custom';
 const bare = (filename: string) => filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
 
 /** The letters a PDF is written in, as the page has them to measure words with. */
-async function measured(face: PdfFace, font: Uint8Array | null): Promise<string | undefined> {
+export async function measured(face: PdfFace, font: Uint8Array | null): Promise<string | undefined> {
   if (face !== 'custom' || !font) return { times: '"Times New Roman", Times, serif', courier: '"Courier New", Courier, monospace', helvetica: undefined, custom: undefined }[face];
   document.fonts.add(await new FontFace('PnM labels', font as BufferSource).load());
   return '"PnM labels"';

@@ -174,12 +174,16 @@
     { id: 'cone', label: 'Cone of two nappes', shortcut: '' },
     { id: 'tilted_plane', label: 'Plane tilted on a cone', shortcut: '' },
     { id: 'dandelin', label: 'Dandelin spheres (cone, plane)', shortcut: '' },
+    { id: 'cylinder', label: 'Cylinder', shortcut: '' },
+    { id: 'solid_cone', label: 'Cone with a base', shortcut: '' },
+    { id: 'frustum', label: 'Frustum of a cone', shortcut: '' },
+    { id: 'revolution', label: 'Solid of revolution about Ox', shortcut: '' },
   ];
   /** Tools that exist only in the 3D view, and the 2D tools that have a 3D behaviour. */
-  const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cone', 'tilted_plane', 'dandelin', 'measure_volume', 'tangent_line'];
+  const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cylinder', 'solid_cone', 'frustum', 'revolution', 'cone', 'tilted_plane', 'dandelin', 'measure_volume', 'tangent_line'];
   const IN_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'perpendicular', 'parallel', 'circle', 'circle_three', 'polygon', 'function', 'vector', 'tangent', 'perpendicular_bisector', 'angle_bisector', 'angle', 'reflect', 'rotate', 'translate', 'dilate', 'circle_radius', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'arc', 'sector', 'semicircle', ...SPACE_ONLY]);
   /** What hyperbolic space (the ball) leaves out: planes are not parallel in one way there, and nothing keeps its shape when it is moved along itself or scaled. */
-  const FLAT_3D_ONLY = new Set<DockItem>(['function', 'parallel_plane', 'prism', 'vector', 'dilate', 'cone', 'tilted_plane', 'dandelin']);
+  const FLAT_3D_ONLY = new Set<DockItem>(['function', 'parallel_plane', 'prism', 'vector', 'dilate', 'cylinder', 'solid_cone', 'frustum', 'revolution', 'cone', 'tilted_plane', 'dandelin']);
   const LABELS_BALL: Record<string, string> = { parallel: 'Limiting parallels to a line', cube: 'Cube (its angles are below 90°)' };
   const LABELS_3D: Record<string, string> = {
     intersection: 'Intersect (line, plane, sphere, cone)', perpendicular: 'Line perpendicular to a plane', parallel: 'Line parallel to a line',
@@ -200,7 +204,7 @@
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'text'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'invert', 'mobius_map', 'flow', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
-    { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cone', 'tilted_plane', 'dandelin'] },
+    { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cylinder', 'solid_cone', 'frustum', 'revolution', 'cone', 'tilted_plane', 'dandelin'] },
     { id: 'functions', label: 'Function', tools: ['function', 'region_corners'] },
   ];
   let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
@@ -2108,10 +2112,13 @@
   let sidesValue = 5;
   let distanceValue = 3;
   let solveReport: SolveReport | null = null;
-  // In 3D the three tools that need a number take it from the same boxes; those of a cone have boxes of their own.
-  const PARAM_3D: Partial<Record<Tool, 'angle' | 'factor' | 'radius' | 'half' | 'tilt'>> = { rotate: 'angle', dilate: 'factor', circle_radius: 'radius', cone: 'half', tilted_plane: 'tilt' };
+  // In 3D the three tools that need a number take it from the same boxes; those of a cone and of round solids have boxes of their own.
+  const PARAM_3D: Partial<Record<Tool, 'angle' | 'factor' | 'radius' | 'half' | 'tilt' | 'base' | 'radii' | 'turning'>> = { rotate: 'angle', dilate: 'factor', circle_radius: 'radius', cone: 'half', tilted_plane: 'tilt', cylinder: 'base', solid_cone: 'base', frustum: 'radii', revolution: 'turning' };
   /** The angles of a cone and of a plane on it, in degrees: numbers or formulas of the sliders. */
   let halfAngle = '30', tiltAngle = '40';
+  /** The radii of a cylinder, cone or frustum, and the graph a solid of revolution is made of. */
+  let baseRadius = '2', topRadius = '1';
+  let revolved = { expression: 'sqrt(x)', from: '0', to: '4', degrees: '360' };
   let spaceCone = false;
   $: multi = mode === '3d' && !round ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
@@ -3941,7 +3948,7 @@
     if (mode === '3d') {
       if (format === 'svg') void space3d?.exportSvg();
       else if (format === 'png') void space3d?.exportPng();
-      else status = 'PDF and TikZ export are for the 2D view';
+      else void space3d?.exportFlat(format, pdfFace, customFont);
       return;
     }
     try {
@@ -4381,7 +4388,7 @@
     ></canvas>
     <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
     {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
-    <Space3D bind:this={space3d} {engine} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') ? textWords : []} half={halfAngle} tilt={tiltAngle} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -4690,6 +4697,16 @@
         <label class="param" transition:glide={{ y: 0, duration: 180 }}>half-angle <input type="text" class="formula" bind:value={halfAngle} aria-label="Half-angle of the cone in degrees: a number or a formula of sliders" spellcheck="false" autocapitalize="off" />°</label>
       {:else if multi?.param === 'tilt'}
         <label class="param" transition:glide={{ y: 0, duration: 180 }}>tilt <input type="text" class="formula" bind:value={tiltAngle} aria-label="Tilt of the plane in degrees: a number or a formula of sliders" spellcheck="false" autocapitalize="off" />°</label>
+      {:else if multi?.param === 'base' || multi?.param === 'radii'}
+        <label class="param" transition:glide={{ y: 0, duration: 180 }}>radius <input type="text" class="formula" bind:value={baseRadius} aria-label="Radius of the base: a number or a formula of sliders" spellcheck="false" autocapitalize="off" /></label>
+        {#if multi.param === 'radii'}<label class="param" transition:glide={{ y: 0, duration: 180 }}>other radius <input type="text" class="formula" bind:value={topRadius} aria-label="Radius of the other base: a number or a formula of sliders" spellcheck="false" autocapitalize="off" /></label>{/if}
+      {:else if multi?.param === 'turning'}
+        <span class="formula turning" transition:glide={{ y: 0, duration: 180 }}>
+          {#each [['y =', 'expression', 'Function whose graph is turned'], ['from x =', 'from', 'Where it begins: a number or a formula of sliders'], ['to', 'to', 'Where it ends: a number or a formula of sliders'], ['by', 'degrees', 'By how many degrees it is turned: a number or a formula of sliders']] as [name, key, title] (key)}
+            <label class="param">{name} <input type="text" class:short={key !== 'expression'} bind:value={revolved[key as keyof typeof revolved]} aria-label={title} maxlength="512" autocomplete="off" spellcheck="false" autocapitalize="off" onkeydown={(event) => { if (event.key === 'Enter') space3d?.revolve(); }} />{key === 'degrees' ? '°' : ''}</label>
+          {/each}
+          <button class="param-go" onclick={() => space3d?.revolve()}>Turn</button>
+        </span>
       {/if}
     </div>
 
