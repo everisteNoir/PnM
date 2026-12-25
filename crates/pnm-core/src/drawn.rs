@@ -36,11 +36,13 @@ impl Construction {
             anchor,
             live: live::is_live(content),
             math: content.contains('$'),
+            space: live::is_live(content) && !self.solids.is_empty(),
         })
     }
 
     /// Changes what a text says.
     pub fn set_text(&mut self, id: ObjectId, content: &str) -> Result<(), GeometryError> {
+        let with_space = !self.solids.is_empty();
         let object = self
             .objects
             .iter_mut()
@@ -51,6 +53,7 @@ impl Construction {
             position,
             live: slot_live,
             math,
+            space,
             ..
         } = &mut object.kind
         else {
@@ -60,6 +63,7 @@ impl Construction {
         *slot = content.into();
         *slot_live = live::is_live(content);
         *math = content.contains('$');
+        *space = *slot_live && with_space;
         Ok(())
     }
 

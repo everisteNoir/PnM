@@ -60,6 +60,7 @@ These are new kinds of content in fields and objects there already were, so the 
 - In the `style` of a curve, `"name_shown": true` writes its `label` beside it. `name_offset` moves that name along the curve and away from it, in pixels; for a point it is right and down, as before. A straight object of `solids` has the same two fields of its own.
 - Marks are in the `style` too: `ticks` (0 to 3) across the middle of a segment, `parallel` (0 to 2) arrows on a line, `arcs` (1 to 3) of an angle, `"square": true` for a square where the angle is 90°, and `"size_hidden": true` for an angle without its number. Without them an angle is one arc with its number, as before.
 - In `solids`: `cone`, `tilted_plane`, `plane_cone`, `dandelin`, `cone_touch`, `plane_touch` and `line_circle`, only in a Euclidean document. `by` on a `cone` or a `tilted_plane` takes its angle from a formula of sliders.
+- `"space": true` on a `text` with `live` says that it was written when there was something in space, so a name that means something on the plane and in space is refused in it instead of being read on the plane.
 - In `solids`, also only in a Euclidean document: `frustum` (`base` and `top`, the points at the centres of its bases, with `radius` and `top_radius`; equal it is a cylinder, one of them 0 a cone) and `revolution` (the graph of `expression` turned about Ox, `from` one x `to` another, by `degrees`). Next to each number an optional formula of sliders: `by` and `top_by`, or `from_by`, `to_by` and `by`.
 
 ## GeoGebra `.ggb` — what is supported (Phase 3)

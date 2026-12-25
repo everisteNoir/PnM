@@ -1487,14 +1487,14 @@ impl PnmEngine {
             .collect())
     }
 
-    /// What each text with values in it says now, as JSON `[[id, shown, problem], ...]`; `problem` says why there is a
-    /// `?` in it, or is null.
+    /// What each text with values in it says now, as JSON `[[id, shown, problem, space], ...]`; `problem` says why there is a
+    /// `?` in it, or is null, and `space` whether it writes a value of something in space.
     pub fn live_texts(&self) -> Result<String, JsValue> {
         let texts: Vec<_> = self
             .construction
             .live_texts()
             .into_iter()
-            .map(|(id, text)| (id.0, text.shown, text.problem))
+            .map(|(id, text)| (id.0, text.shown, text.problem, text.space))
             .collect();
         serde_json::to_string(&texts).map_err(js_error)
     }
@@ -2405,11 +2405,7 @@ impl PnmEngine {
         let Some((solids, next)) = self.solid_undo.pop() else {
             return false;
         };
-        let now = (
-            std::mem::replace(&mut self.construction.solids, solids),
-            self.construction.next_solid_id,
-        );
-        self.construction.next_solid_id = next;
+        let now = self.construction.swap_solids(solids, next);
         self.solid_redo.push(now);
         true
     }
@@ -2418,11 +2414,7 @@ impl PnmEngine {
         let Some((solids, next)) = self.solid_redo.pop() else {
             return false;
         };
-        let now = (
-            std::mem::replace(&mut self.construction.solids, solids),
-            self.construction.next_solid_id,
-        );
-        self.construction.next_solid_id = next;
+        let now = self.construction.swap_solids(solids, next);
         self.solid_undo.push(now);
         true
     }

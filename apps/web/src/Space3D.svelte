@@ -36,6 +36,8 @@
   export let filename = 'construction';
   export let onstatus: (text: string) => void = () => {};
   export let onchange: () => void = () => {};
+  /** Something in space moves: called on every step of a drag. */
+  export let onmoving: () => void = () => {};
   /** View switches owned by the shared bars in App. */
   /** Numbers typed next to the dock for the tools that need one (rotation angle, scale factor, sphere radius). */
   export let angle = 90;
@@ -648,6 +650,7 @@
       }
       drag.lastY = y;
       sync(true, true);
+      onmoving();
     } catch (error) { fail(error); }
   }
 
@@ -730,6 +733,7 @@
           if (at) { const { eye, look } = view.ray(at.x, at.y); e.slide_solid_point(ids[0], eye.x, eye.y, eye.z, look.x, look.y, look.z); }
         } else ids.forEach((id, k) => e.move_solid_point(id, to[3 * k], to[3 * k + 1], to[3 * k + 2]));
         sync(true, true);
+        onmoving();
       },
       done: () => { onchange(); told(ids.length === 1 ? spotSaid(ids[0]) : `Moved ${ids.length} points`); },
     };

@@ -32,6 +32,10 @@ All notable changes to PnM are documented here.
   sweep it out. They are drawn as solids: the outline follows the eye, and what is behind is dashed. Volume and total area are measured, and a point can be
   put on the surface. A graph with a gap or a pole on the way is refused, with the place where it breaks; when a slider leads there the solid goes
   and the view says why. GeoGebra's `Cylinder` and `Cone` of two points and a radius come in from `.ggb` files. Euclidean space only.
+- **Measures of space in texts.** `{AB}`, `{∠BAC}`, `{z(A)}`, `{area(T)}`, `{volume(T)}` and `{radius(S)}` work for the objects of the 3D view, and
+  `{distance(A, P)}`, `{distance(d, e)}`, `{angle(d, P)}` and `{angle(P, Q)}` give what lies between points, lines and planes, skew lines included. The text
+  stands in the corner of the 3D view, follows every drag and takes over new names. A name that means something on the plane and in space
+  shows `?`, and Properties says why. See `docs/LIVE_TEXT.md`.
 - **PDF and TikZ of the 3D view,** and dashed hidden lines in its SVG and PNG as well, as on the screen.
 - **Marks for equal, parallel and right.** Properties gives a segment one to three ticks, a line one or two arrows in its middle, and an
   angle one to three arcs; the size of an angle can be hidden while its mark stays. An angle of exactly 90° has a square, which
@@ -172,6 +176,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Coming back from the 3D view, the plane was blurred and a little off its place until the pointer moved.
 - TikZ files with a point in the colour of the theme can be compiled: they named a colour that LaTeX does not know.
 - A saved SVG, PDF, TikZ or PNG of a flat figure has room for its texts, which were cut off when they stood outside its points.
 - A short presentation recorded as a video came out empty while the browser was still starting its encoder.

@@ -736,374 +736,412 @@ fn measure(
 fn values(solids: &[Solid], scale: f64) -> HashMap<SolidId, HValue> {
     let mut at: HashMap<SolidId, HValue> = HashMap::new();
     for solid in solids {
-        let point = |id: &SolidId| match at.get(id)? {
-            HValue::Point(p) => Some(*p),
-            _ => None,
-        };
-        let straight = |id: &SolidId| match at.get(id)? {
-            HValue::Straight { a, b, from, to } => Some((*a, *b, *from, *to)),
-            _ => None,
-        };
-        let plane = |id: &SolidId| match at.get(id)? {
-            HValue::Plane { normal, offset, .. } => Some((*normal, *offset)),
-            _ => None,
-        };
-        let sphere = |id: &SolidId| match at.get(id)? {
-            HValue::Sphere { center, radius } => Some((*center, *radius)),
-            _ => None,
-        };
-        let found = || -> Option<HValue> {
-            Some(match &solid.kind {
-                SolidKind::Point { position } => HValue::Point(*position),
-                SolidKind::Midpoint { a, b } => HValue::Point(midpoint(point(a)?, point(b)?)),
-                SolidKind::Segment { a, b }
-                | SolidKind::Line { a, b }
-                | SolidKind::Ray { a, b } => {
-                    let (a, b) = (to_klein(point(a)?), to_klein(point(b)?));
-                    let (low, high) = inner_ends(a, b)?;
-                    let (from, to) = match solid.kind {
-                        SolidKind::Line { .. } => (low, high),
-                        SolidKind::Ray { .. } => (0.0, high),
-                        _ => (0.0, 1.0),
-                    };
-                    HValue::Straight { a, b, from, to }
-                }
-                SolidKind::Plane { a, b, c } => {
-                    let (a, b, c) = (point(a)?, point(b)?, point(c)?);
-                    let (normal, offset) = klein_plane(a, b, c)?;
-                    let middle = to_klein(a)
-                        .add(to_klein(b))
-                        .add(to_klein(c))
-                        .scale(1.0 / 3.0);
-                    HValue::Plane {
-                        normal,
-                        offset,
-                        middle,
-                    }
-                }
-                SolidKind::Sphere { center, through } => {
-                    let center = point(center)?;
-                    HValue::Sphere {
-                        center,
-                        radius: distance(center, point(through)?),
-                    }
-                }
-                SolidKind::SphereRadius { center, radius } => HValue::Sphere {
-                    center: point(center)?,
-                    radius: *radius,
-                },
-                SolidKind::Polygon { vertices } => {
-                    HValue::Polygon(vertices.iter().map(point).collect::<Option<_>>()?)
-                }
-                SolidKind::Pyramid { base, apex } => {
-                    let ring = base.iter().map(point).collect::<Option<Vec<Vec3>>>()?;
-                    let peak = point(apex)?;
-                    let mut faces = vec![ring.clone()];
-                    for (i, a) in ring.iter().enumerate() {
-                        faces.push(vec![ring[(i + 1) % ring.len()], *a, peak]);
-                    }
-                    let mut corners = ring;
-                    corners.push(peak);
-                    let middle = among(&corners);
-                    body(faces, middle)
-                }
-                SolidKind::Cube { a, b, c } => cube(point(a)?, point(b)?, point(c)?)?,
-                SolidKind::Circle { a, b, c } => {
-                    let (a, b, c) = (point(a)?, point(b)?, point(c)?);
-                    let ((n1, d1), (n2, d2)) = (bisector(a, b)?, bisector(a, c)?);
-                    let (n3, d3) = klein_plane(a, b, c)?;
-                    let size = n1.dot(n2.cross(n3));
-                    if size.abs() <= RELATIVE_TOLERANCE {
-                        return None;
-                    }
-                    let middle = n2
-                        .cross(n3)
-                        .scale(d1)
-                        .add(n3.cross(n1).scale(d2))
-                        .add(n1.cross(n2).scale(d3))
-                        .scale(1.0 / size);
-                    // Otherwise they lie on a horocycle or on a curve as far from a line everywhere.
-                    let center = (middle.dot(middle) < 1.0).then(|| from_klein(middle))?;
-                    if !inside(center) {
-                        return None;
-                    }
-                    let start = heading(center, a)?;
-                    HValue::Circle {
-                        center,
-                        axis: facing(center, n3, d3)?,
-                        radius: distance(center, a),
-                        start,
-                        sweep: std::f64::consts::TAU,
-                        part: Part::Circle,
-                    }
-                }
-                SolidKind::Arc { center, start, end } => {
-                    arc(point(center)?, point(start)?, point(end)?, None, Part::Arc)?
-                }
-                SolidKind::Sector { center, start, end } => {
-                    let (center, start, end) = (point(center)?, point(start)?, point(end)?);
-                    arc(center, start, end, None, Part::Sector)?
-                }
-                SolidKind::Semicircle { a, b, toward } => {
-                    let (a, b) = (point(a)?, point(b)?);
-                    let half = Some(std::f64::consts::PI);
-                    arc(midpoint(a, b), a, point(toward)?, half, Part::Arc)?
-                }
-                SolidKind::LimitingLine {
-                    through,
-                    line,
-                    index,
-                } => {
-                    let (a, b, ..) = straight(line)?;
-                    let (low, high) = ends(a, b)?;
-                    let end = a.add(b.sub(a).scale(if *index == 0 { low } else { high }));
-                    let p = to_klein(point(through)?);
-                    whole(p, end.sub(p))?
-                }
-                SolidKind::PerpLine { through, plane: p } => {
-                    let (normal, offset) = plane(p)?;
-                    let k = to_klein(point(through)?);
-                    whole(k, upright(k, normal, offset))?
-                }
-                SolidKind::PerpPlane { through, a, b } => {
-                    let p = point(through)?;
-                    let (normal, offset) = across(p, point(a)?, point(b)?)?;
-                    HValue::Plane {
-                        normal,
-                        offset,
-                        middle: to_klein(p),
-                    }
-                }
-                SolidKind::BisectorPlane { a, b } => {
-                    let (a, b) = (point(a)?, point(b)?);
-                    let (normal, offset) = bisector(a, b)?;
-                    HValue::Plane {
-                        normal,
-                        offset,
-                        middle: to_klein(midpoint(a, b)),
-                    }
-                }
-                SolidKind::AngleBisector { a, vertex, b } => {
-                    let v = point(vertex)?;
-                    let sum = heading(v, point(a)?)?.add(heading(v, point(b)?)?);
-                    // Opposite arms bisect in a whole plane of directions: no single line.
-                    if sum.length() <= RELATIVE_TOLERANCE.sqrt() {
-                        return None;
-                    }
-                    line_from(v, sum.normalized()?)?
-                }
-                SolidKind::TangentPlane {
-                    sphere: s,
-                    point: p,
-                } => {
-                    let (center, radius) = sphere(s)?;
-                    let p = point(p)?;
-                    let slack = PARAMETER_TOLERANCE * radius.max(1.0);
-                    if (distance(center, p) - radius).abs() > slack {
-                        return None;
-                    }
-                    let (normal, offset) = across(p, center, p)?;
-                    HValue::Plane {
-                        normal,
-                        offset,
-                        middle: to_klein(p),
-                    }
-                }
-                SolidKind::TangentLine {
-                    sphere: s,
-                    from,
-                    toward,
-                    index,
-                } => {
-                    let (center, radius) = sphere(s)?;
-                    let (from, toward) = (point(from)?, point(toward)?);
-                    let sine = radius.sinh() / distance(from, center).sinh();
-                    // From inside the sphere nothing touches it.
-                    if sine.is_nan() || sine > 1.0 + PARAMETER_TOLERANCE {
-                        return None;
-                    }
-                    let sine = sine.min(1.0);
-                    let ahead = heading(from, center)?;
-                    let side = beside(heading(from, toward)?, ahead)?;
-                    let side = side.scale(if *index == 0 { sine } else { -sine });
-                    line_from(from, ahead.scale((1.0 - sine * sine).sqrt()).add(side))?
-                }
-                SolidKind::PlaneSphere {
-                    plane: p,
-                    sphere: s,
-                } => {
-                    let (normal, offset) = plane(p)?;
-                    let (from, radius) = sphere(s)?;
-                    let center = foot(from, normal, offset);
-                    let cosh = radius.cosh() / distance(from, center).cosh();
-                    if cosh <= 1.0 + RELATIVE_TOLERANCE {
-                        return None;
-                    }
-                    let axis = facing(center, normal, offset)?;
-                    HValue::Circle {
-                        center,
-                        axis,
-                        radius: cosh.acosh(),
-                        start: basis(axis).0,
-                        sweep: std::f64::consts::TAU,
-                        part: Part::Circle,
-                    }
-                }
-                SolidKind::LinePlane { line, plane: p } => {
-                    let (a, b, from, to) = straight(line)?;
-                    let (normal, offset) = plane(p)?;
-                    let along = normal.dot(b.sub(a));
-                    if along.abs() <= RELATIVE_TOLERANCE {
-                        return None;
-                    }
-                    let s = (offset - normal.dot(a)) / along;
-                    let tolerance = crate::PARAMETER_TOLERANCE;
-                    if s < from - tolerance || s > to + tolerance {
-                        return None;
-                    }
-                    HValue::Point(from_klein(a.add(b.sub(a).scale(s))))
-                }
-                SolidKind::PlanePlane { a, b } => {
-                    let ((n1, d1), (n2, d2)) = (plane(a)?, plane(b)?);
-                    let u = n1.cross(n2);
-                    let size = u.dot(u);
-                    if size <= RELATIVE_TOLERANCE {
-                        return None;
-                    }
-                    let on = n2
-                        .cross(u)
-                        .scale(d1)
-                        .add(u.cross(n1).scale(d2))
-                        .scale(1.0 / size);
-                    // Start from the point of the line nearest the centre, which is inside when any is.
-                    let u = u.scale(1.0 / size.sqrt());
-                    let foot = on.sub(u.scale(on.dot(u)));
-                    let (from, to) = inner_ends(foot, foot.add(u))?;
-                    HValue::Straight {
-                        a: foot,
-                        b: foot.add(u),
-                        from,
-                        to,
-                    }
-                }
-                SolidKind::LineSphere {
-                    line,
-                    sphere: s,
-                    index,
-                } => {
-                    let (a, b, from, to) = straight(line)?;
-                    let (center, radius) = sphere(s)?;
-                    let (low, high) = inner_ends(a, b)?;
-                    let (from, to) = (from.max(low), to.min(high));
-                    let at = |s: f64| from_klein(a.add(b.sub(a).scale(s)));
-                    let gap = |s: f64| distance(center, at(s)) - radius;
-                    // Along a line the distance from a point falls and then rises.
-                    let (mut lo, mut hi) = (from, to);
-                    for _ in 0..100 {
-                        let third = (hi - lo) / 3.0;
-                        if gap(lo + third) < gap(hi - third) {
-                            hi -= third;
-                        } else {
-                            lo += third;
-                        }
-                    }
-                    let nearest = (lo + hi) / 2.0;
-                    if gap(nearest) > 0.0 {
-                        return None;
-                    }
-                    let outer = if *index == 0 { from } else { to };
-                    if gap(outer) < 0.0 {
-                        return None;
-                    }
-                    let (mut inner, mut outer) = (nearest, outer);
-                    for _ in 0..80 {
-                        let mid = (inner + outer) / 2.0;
-                        if gap(mid) < 0.0 {
-                            inner = mid;
-                        } else {
-                            outer = mid;
-                        }
-                    }
-                    HValue::Point(at(outer))
-                }
-                SolidKind::PointOn { object, at: held } => HValue::Point(match at.get(object)? {
-                    HValue::Straight { a, b, from, to } => {
-                        let s = held.x.clamp(*from, *to);
-                        from_klein(a.add(b.sub(*a).scale(s)))
-                    }
-                    HValue::Plane { normal, middle, .. } => {
-                        let offset = held.sub(normal.scale(held.dot(*normal)));
-                        let k = middle.add(offset);
-                        if k.dot(k) >= 1.0 {
-                            return None;
-                        }
-                        from_klein(k)
-                    }
-                    HValue::Sphere { center, radius } => {
-                        add(*center, held.normalized()?.scale((radius / 2.0).tanh()))
-                    }
-                    HValue::Circle {
-                        center,
-                        axis,
-                        radius,
-                        part: Part::Circle,
-                        ..
-                    } => round(*center, *axis, *radius, beside(*held, *axis)?, 0.0),
-                    _ => return None,
-                }),
-                SolidKind::Reflect { point: p, plane: q } => {
-                    let (normal, offset) = plane(q)?;
-                    HValue::Point(reflect(point(p)?, normal, offset)?)
-                }
-                SolidKind::Rotate {
-                    point: p,
-                    axis,
-                    degrees,
-                } => {
-                    let (a, b, ..) = straight(axis)?;
-                    // Move a point of the axis to the centre, turn about the diameter it has become, and back.
-                    let m = from_klein(a);
-                    let direction = add(m.scale(-1.0), from_klein(b)).normalized()?;
-                    let moved = add(m.scale(-1.0), point(p)?);
-                    HValue::Point(add(m, turn(moved, direction, degrees.to_radians())))
-                }
-                SolidKind::Translate { point: p, from, to } => {
-                    // Along the line from `from` to `to`, as far as they are apart.
-                    let (f, t) = (point(from)?, point(to)?);
-                    let v = add(f.scale(-1.0), t);
-                    HValue::Point(add(f, add(v, add(f.scale(-1.0), point(p)?))))
-                }
-                SolidKind::Measure { quantity, targets } => {
-                    let (value, anchor, degrees) = measure(*quantity, targets, &at, scale)?;
-                    HValue::Number {
-                        value,
-                        anchor,
-                        degrees,
-                    }
-                }
-                _ => return None,
-            })
-        };
-        let valid = match found() {
-            Some(HValue::Point(p)) if inside(p) => Some(HValue::Point(p)),
-            Some(HValue::Point(_)) => None,
-            Some(HValue::Number {
-                value,
-                anchor,
-                degrees,
-            }) if value.is_finite() && anchor.is_valid() => Some(HValue::Number {
-                value,
-                anchor,
-                degrees,
-            }),
-            Some(HValue::Number { .. }) => None,
-            other => other,
-        };
-        if let Some(value) = valid {
+        if let Some(value) = worked_out(&solid.kind, &at, scale) {
             at.insert(solid.id, value);
         }
     }
     at
+}
+
+/// Everything worked out, to be asked for measures (see [`crate::solid::Solved`]).
+pub(crate) struct Solved {
+    at: HashMap<SolidId, HValue>,
+    scale: f64,
+}
+
+impl Solved {
+    pub fn defined(&self, id: SolidId) -> bool {
+        self.at.contains_key(&id)
+    }
+
+    pub fn point(&self, id: SolidId) -> Option<Vec3> {
+        match self.at.get(&id)? {
+            HValue::Point(p) => Some(*p),
+            _ => None,
+        }
+    }
+
+    /// Puts an object that is not in the document at `id`.
+    pub fn set(&mut self, id: SolidId, kind: SolidKind) {
+        self.at.remove(&id);
+        if let Some(value) = worked_out(&kind, &self.at, self.scale) {
+            self.at.insert(id, value);
+        }
+    }
+
+    pub fn measure(
+        &self,
+        quantity: SolidQuantity,
+        targets: &[SolidId],
+    ) -> Option<(f64, Vec3, bool)> {
+        measure(quantity, targets, &self.at, self.scale)
+    }
+}
+
+/// One object worked out from those it is built on.
+fn worked_out(kind: &SolidKind, at: &HashMap<SolidId, HValue>, scale: f64) -> Option<HValue> {
+    let point = |id: &SolidId| match at.get(id)? {
+        HValue::Point(p) => Some(*p),
+        _ => None,
+    };
+    let straight = |id: &SolidId| match at.get(id)? {
+        HValue::Straight { a, b, from, to } => Some((*a, *b, *from, *to)),
+        _ => None,
+    };
+    let plane = |id: &SolidId| match at.get(id)? {
+        HValue::Plane { normal, offset, .. } => Some((*normal, *offset)),
+        _ => None,
+    };
+    let sphere = |id: &SolidId| match at.get(id)? {
+        HValue::Sphere { center, radius } => Some((*center, *radius)),
+        _ => None,
+    };
+    let found = || -> Option<HValue> {
+        Some(match kind {
+            SolidKind::Point { position } => HValue::Point(*position),
+            SolidKind::Midpoint { a, b } => HValue::Point(midpoint(point(a)?, point(b)?)),
+            SolidKind::Segment { a, b } | SolidKind::Line { a, b } | SolidKind::Ray { a, b } => {
+                let (a, b) = (to_klein(point(a)?), to_klein(point(b)?));
+                let (low, high) = inner_ends(a, b)?;
+                let (from, to) = match kind {
+                    SolidKind::Line { .. } => (low, high),
+                    SolidKind::Ray { .. } => (0.0, high),
+                    _ => (0.0, 1.0),
+                };
+                HValue::Straight { a, b, from, to }
+            }
+            SolidKind::Plane { a, b, c } => {
+                let (a, b, c) = (point(a)?, point(b)?, point(c)?);
+                let (normal, offset) = klein_plane(a, b, c)?;
+                let middle = to_klein(a)
+                    .add(to_klein(b))
+                    .add(to_klein(c))
+                    .scale(1.0 / 3.0);
+                HValue::Plane {
+                    normal,
+                    offset,
+                    middle,
+                }
+            }
+            SolidKind::Sphere { center, through } => {
+                let center = point(center)?;
+                HValue::Sphere {
+                    center,
+                    radius: distance(center, point(through)?),
+                }
+            }
+            SolidKind::SphereRadius { center, radius } => HValue::Sphere {
+                center: point(center)?,
+                radius: *radius,
+            },
+            SolidKind::Polygon { vertices } => {
+                HValue::Polygon(vertices.iter().map(point).collect::<Option<_>>()?)
+            }
+            SolidKind::Pyramid { base, apex } => {
+                let ring = base.iter().map(point).collect::<Option<Vec<Vec3>>>()?;
+                let peak = point(apex)?;
+                let mut faces = vec![ring.clone()];
+                for (i, a) in ring.iter().enumerate() {
+                    faces.push(vec![ring[(i + 1) % ring.len()], *a, peak]);
+                }
+                let mut corners = ring;
+                corners.push(peak);
+                let middle = among(&corners);
+                body(faces, middle)
+            }
+            SolidKind::Cube { a, b, c } => cube(point(a)?, point(b)?, point(c)?)?,
+            SolidKind::Circle { a, b, c } => {
+                let (a, b, c) = (point(a)?, point(b)?, point(c)?);
+                let ((n1, d1), (n2, d2)) = (bisector(a, b)?, bisector(a, c)?);
+                let (n3, d3) = klein_plane(a, b, c)?;
+                let size = n1.dot(n2.cross(n3));
+                if size.abs() <= RELATIVE_TOLERANCE {
+                    return None;
+                }
+                let middle = n2
+                    .cross(n3)
+                    .scale(d1)
+                    .add(n3.cross(n1).scale(d2))
+                    .add(n1.cross(n2).scale(d3))
+                    .scale(1.0 / size);
+                // Otherwise they lie on a horocycle or on a curve as far from a line everywhere.
+                let center = (middle.dot(middle) < 1.0).then(|| from_klein(middle))?;
+                if !inside(center) {
+                    return None;
+                }
+                let start = heading(center, a)?;
+                HValue::Circle {
+                    center,
+                    axis: facing(center, n3, d3)?,
+                    radius: distance(center, a),
+                    start,
+                    sweep: std::f64::consts::TAU,
+                    part: Part::Circle,
+                }
+            }
+            SolidKind::Arc { center, start, end } => {
+                arc(point(center)?, point(start)?, point(end)?, None, Part::Arc)?
+            }
+            SolidKind::Sector { center, start, end } => {
+                let (center, start, end) = (point(center)?, point(start)?, point(end)?);
+                arc(center, start, end, None, Part::Sector)?
+            }
+            SolidKind::Semicircle { a, b, toward } => {
+                let (a, b) = (point(a)?, point(b)?);
+                let half = Some(std::f64::consts::PI);
+                arc(midpoint(a, b), a, point(toward)?, half, Part::Arc)?
+            }
+            SolidKind::LimitingLine {
+                through,
+                line,
+                index,
+            } => {
+                let (a, b, ..) = straight(line)?;
+                let (low, high) = ends(a, b)?;
+                let end = a.add(b.sub(a).scale(if *index == 0 { low } else { high }));
+                let p = to_klein(point(through)?);
+                whole(p, end.sub(p))?
+            }
+            SolidKind::PerpLine { through, plane: p } => {
+                let (normal, offset) = plane(p)?;
+                let k = to_klein(point(through)?);
+                whole(k, upright(k, normal, offset))?
+            }
+            SolidKind::PerpPlane { through, a, b } => {
+                let p = point(through)?;
+                let (normal, offset) = across(p, point(a)?, point(b)?)?;
+                HValue::Plane {
+                    normal,
+                    offset,
+                    middle: to_klein(p),
+                }
+            }
+            SolidKind::BisectorPlane { a, b } => {
+                let (a, b) = (point(a)?, point(b)?);
+                let (normal, offset) = bisector(a, b)?;
+                HValue::Plane {
+                    normal,
+                    offset,
+                    middle: to_klein(midpoint(a, b)),
+                }
+            }
+            SolidKind::AngleBisector { a, vertex, b } => {
+                let v = point(vertex)?;
+                let sum = heading(v, point(a)?)?.add(heading(v, point(b)?)?);
+                // Opposite arms bisect in a whole plane of directions: no single line.
+                if sum.length() <= RELATIVE_TOLERANCE.sqrt() {
+                    return None;
+                }
+                line_from(v, sum.normalized()?)?
+            }
+            SolidKind::TangentPlane {
+                sphere: s,
+                point: p,
+            } => {
+                let (center, radius) = sphere(s)?;
+                let p = point(p)?;
+                let slack = PARAMETER_TOLERANCE * radius.max(1.0);
+                if (distance(center, p) - radius).abs() > slack {
+                    return None;
+                }
+                let (normal, offset) = across(p, center, p)?;
+                HValue::Plane {
+                    normal,
+                    offset,
+                    middle: to_klein(p),
+                }
+            }
+            SolidKind::TangentLine {
+                sphere: s,
+                from,
+                toward,
+                index,
+            } => {
+                let (center, radius) = sphere(s)?;
+                let (from, toward) = (point(from)?, point(toward)?);
+                let sine = radius.sinh() / distance(from, center).sinh();
+                // From inside the sphere nothing touches it.
+                if sine.is_nan() || sine > 1.0 + PARAMETER_TOLERANCE {
+                    return None;
+                }
+                let sine = sine.min(1.0);
+                let ahead = heading(from, center)?;
+                let side = beside(heading(from, toward)?, ahead)?;
+                let side = side.scale(if *index == 0 { sine } else { -sine });
+                line_from(from, ahead.scale((1.0 - sine * sine).sqrt()).add(side))?
+            }
+            SolidKind::PlaneSphere {
+                plane: p,
+                sphere: s,
+            } => {
+                let (normal, offset) = plane(p)?;
+                let (from, radius) = sphere(s)?;
+                let center = foot(from, normal, offset);
+                let cosh = radius.cosh() / distance(from, center).cosh();
+                if cosh <= 1.0 + RELATIVE_TOLERANCE {
+                    return None;
+                }
+                let axis = facing(center, normal, offset)?;
+                HValue::Circle {
+                    center,
+                    axis,
+                    radius: cosh.acosh(),
+                    start: basis(axis).0,
+                    sweep: std::f64::consts::TAU,
+                    part: Part::Circle,
+                }
+            }
+            SolidKind::LinePlane { line, plane: p } => {
+                let (a, b, from, to) = straight(line)?;
+                let (normal, offset) = plane(p)?;
+                let along = normal.dot(b.sub(a));
+                if along.abs() <= RELATIVE_TOLERANCE {
+                    return None;
+                }
+                let s = (offset - normal.dot(a)) / along;
+                let tolerance = crate::PARAMETER_TOLERANCE;
+                if s < from - tolerance || s > to + tolerance {
+                    return None;
+                }
+                HValue::Point(from_klein(a.add(b.sub(a).scale(s))))
+            }
+            SolidKind::PlanePlane { a, b } => {
+                let ((n1, d1), (n2, d2)) = (plane(a)?, plane(b)?);
+                let u = n1.cross(n2);
+                let size = u.dot(u);
+                if size <= RELATIVE_TOLERANCE {
+                    return None;
+                }
+                let on = n2
+                    .cross(u)
+                    .scale(d1)
+                    .add(u.cross(n1).scale(d2))
+                    .scale(1.0 / size);
+                // Start from the point of the line nearest the centre, which is inside when any is.
+                let u = u.scale(1.0 / size.sqrt());
+                let foot = on.sub(u.scale(on.dot(u)));
+                let (from, to) = inner_ends(foot, foot.add(u))?;
+                HValue::Straight {
+                    a: foot,
+                    b: foot.add(u),
+                    from,
+                    to,
+                }
+            }
+            SolidKind::LineSphere {
+                line,
+                sphere: s,
+                index,
+            } => {
+                let (a, b, from, to) = straight(line)?;
+                let (center, radius) = sphere(s)?;
+                let (low, high) = inner_ends(a, b)?;
+                let (from, to) = (from.max(low), to.min(high));
+                let at = |s: f64| from_klein(a.add(b.sub(a).scale(s)));
+                let gap = |s: f64| distance(center, at(s)) - radius;
+                // Along a line the distance from a point falls and then rises.
+                let (mut lo, mut hi) = (from, to);
+                for _ in 0..100 {
+                    let third = (hi - lo) / 3.0;
+                    if gap(lo + third) < gap(hi - third) {
+                        hi -= third;
+                    } else {
+                        lo += third;
+                    }
+                }
+                let nearest = (lo + hi) / 2.0;
+                if gap(nearest) > 0.0 {
+                    return None;
+                }
+                let outer = if *index == 0 { from } else { to };
+                if gap(outer) < 0.0 {
+                    return None;
+                }
+                let (mut inner, mut outer) = (nearest, outer);
+                for _ in 0..80 {
+                    let mid = (inner + outer) / 2.0;
+                    if gap(mid) < 0.0 {
+                        inner = mid;
+                    } else {
+                        outer = mid;
+                    }
+                }
+                HValue::Point(at(outer))
+            }
+            SolidKind::PointOn { object, at: held } => HValue::Point(match at.get(object)? {
+                HValue::Straight { a, b, from, to } => {
+                    let s = held.x.clamp(*from, *to);
+                    from_klein(a.add(b.sub(*a).scale(s)))
+                }
+                HValue::Plane { normal, middle, .. } => {
+                    let offset = held.sub(normal.scale(held.dot(*normal)));
+                    let k = middle.add(offset);
+                    if k.dot(k) >= 1.0 {
+                        return None;
+                    }
+                    from_klein(k)
+                }
+                HValue::Sphere { center, radius } => {
+                    add(*center, held.normalized()?.scale((radius / 2.0).tanh()))
+                }
+                HValue::Circle {
+                    center,
+                    axis,
+                    radius,
+                    part: Part::Circle,
+                    ..
+                } => round(*center, *axis, *radius, beside(*held, *axis)?, 0.0),
+                _ => return None,
+            }),
+            SolidKind::Reflect { point: p, plane: q } => {
+                let (normal, offset) = plane(q)?;
+                HValue::Point(reflect(point(p)?, normal, offset)?)
+            }
+            SolidKind::Rotate {
+                point: p,
+                axis,
+                degrees,
+            } => {
+                let (a, b, ..) = straight(axis)?;
+                // Move a point of the axis to the centre, turn about the diameter it has become, and back.
+                let m = from_klein(a);
+                let direction = add(m.scale(-1.0), from_klein(b)).normalized()?;
+                let moved = add(m.scale(-1.0), point(p)?);
+                HValue::Point(add(m, turn(moved, direction, degrees.to_radians())))
+            }
+            SolidKind::Translate { point: p, from, to } => {
+                // Along the line from `from` to `to`, as far as they are apart.
+                let (f, t) = (point(from)?, point(to)?);
+                let v = add(f.scale(-1.0), t);
+                HValue::Point(add(f, add(v, add(f.scale(-1.0), point(p)?))))
+            }
+            SolidKind::Measure { quantity, targets } => {
+                let (value, anchor, degrees) = measure(*quantity, targets, at, scale)?;
+                HValue::Number {
+                    value,
+                    anchor,
+                    degrees,
+                }
+            }
+            _ => return None,
+        })
+    };
+    let valid = match found() {
+        Some(HValue::Point(p)) if inside(p) => Some(HValue::Point(p)),
+        Some(HValue::Point(_)) => None,
+        Some(HValue::Number {
+            value,
+            anchor,
+            degrees,
+        }) if value.is_finite() && anchor.is_valid() => Some(HValue::Number {
+            value,
+            anchor,
+            degrees,
+        }),
+        Some(HValue::Number { .. }) => None,
+        other => other,
+    };
+    valid
 }
 
 fn item(solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
@@ -1388,6 +1426,13 @@ pub fn boundary() -> Item {
 impl Construction {
     fn hyperbolic_values(&self) -> HashMap<SolidId, HValue> {
         values(&self.solids, self.length_scale())
+    }
+
+    pub(crate) fn hyperbolic_solved(&self) -> Solved {
+        Solved {
+            at: self.hyperbolic_values(),
+            scale: self.length_scale(),
+        }
     }
 
     /// The 3D objects that are defined now.

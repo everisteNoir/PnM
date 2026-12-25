@@ -2600,14 +2600,17 @@
   let texts = new Map<number, Vec2>();
   /** Why a text shows a `?`, or a formula as it was typed. */
   let textProblems = new Map<number, string>();
-  /** What the texts say, for the globe, which has no place for them. */
+  /** Whether a text writes a value of something in space. */
+  let spaceTexts = false;
+  /** What the texts say, for the globe and for space, which have no place for them. */
   let textWords: { id: number; text: string; source?: string; color?: string }[] = [];
   function readTexts(): void {
     const flat = engine!.text_positions();
     texts = new Map();
     for (let i = 0; i + 2 < flat.length; i += 3) texts.set(flat[i], { x: flat[i + 1], y: flat[i + 2] });
     setTextPositions(texts);
-    const live = snapshot.objects.some((o) => o.kind.type === 'text' && o.kind.data.live) ? JSON.parse(engine!.live_texts()) as [number, string, string | null][] : [];
+    const live = liveTexts() ? JSON.parse(engine!.live_texts()) as [number, string, string | null, boolean][] : [];
+    spaceTexts = live.some(([, , , space]) => space);
     const said = new Map(live.map(([id, shown]) => [id, shown]));
     for (const o of snapshot.objects) if (o.kind.type === 'text') setLiveText(o.id, said.get(o.id) ?? null);
     const formulas = new Map(snapshot.objects.flatMap((o) => (o.kind.type === 'text' && o.kind.data.math ? [[o.id, o.kind.data.content]] : [])));
@@ -2618,6 +2621,17 @@
       const wrong = formulaProblem(id, source);
       if (wrong) textProblems.set(id, `A formula cannot be read: ${wrong}`);
     }
+  }
+  const liveTexts = () => snapshot.objects.some((o) => o.kind.type === 'text' && o.kind.data.live);
+  /** What has been done in space may be a new value for a text, or a new name in it. */
+  function spaceChanged(): void {
+    scheduleSave();
+    if (!engine) return;
+    spaceItems = engine.space_item_count() + plane3d.length;
+    if (!liveTexts()) return;
+    snapshot = engine.snapshot();
+    readTexts();
+    kick();
   }
   /** Where the pointer took hold of the text being dragged, from its corner. */
   let textGrab: Vec2 | null = null;
@@ -4388,7 +4402,7 @@
     ></canvas>
     <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
     {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
-    <Space3D bind:this={space3d} {engine} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>

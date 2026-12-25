@@ -198,7 +198,7 @@ toolbar, the menus, the panels, the keyboard shortcuts and dropping files are of
   On a touch screen a finger moved up or down scrolls the page, unless it started on a point; two fingers zoom and move
   the figure.
 - **The sphere.** Seen flat, it is as large as the frame allows with all points and texts in view. In the 3D view the texts of the figure
-  stand still in the top left corner, and so do those of a figure with a cone.
+  stand still in the top left corner, and so do those of a figure with a cone or with a text about space.
 - **Nothing is kept.** An embedded figure reads and writes no draft and no settings on the device.
 - **Not shown.** What a `.ggb` file has that could not be imported is listed only in the whole app, and a presentation
   timeline is not played.

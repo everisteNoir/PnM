@@ -34,7 +34,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Function graphs** `y = f(x)` with a formula language, autocompletion and sliders (type `k = 2`, or `n = 3, 1..10, 1` for whole numbers only), and points, tangents and secants on them, and the points where they meet lines and each other.
 - **Inequalities** in x and y and systems of them, with the common region hatched, the rest crossed out, and points on its corners.
 - **Vectors:** sums (parallelogram and tip to tail), multiples, projections and dot products that follow the vectors they were made from.
-- **Values in a text:** `a² = {BC^2}` always says what the figure measures, and formulas in LaTeX stand between dollar signs, as in `$a^2 = \val{BC^2}$`. See [docs/LIVE_TEXT.md](docs/LIVE_TEXT.md).
+- **Values in a text:** `a² = {BC^2}` always says what the figure measures, also in space, and formulas in LaTeX stand between dollar signs, as in `$a^2 = \val{BC^2}$`. See [docs/LIVE_TEXT.md](docs/LIVE_TEXT.md).
 - **Objects tab** grouped by type, creation order, dependency tree, layer or visibility; with the Function tool the plotted functions are listed under the formula bar.
 - **Equations of curves** such as `x^2 + y^2 = 1` or `x*y = 1`, drawn live, with points that run on them; an equation can use the points of the figure, as in `x^2 + y^2 = (MF/MH)^2*(x + 2)^2`; *Functions & equations* in the menu lists every function the formula language understands.
 - **Constraints** solved live while dragging, with explanations for under- and over-constrained constructions; smart snapping to objects and the grid.

@@ -636,6 +636,9 @@ pub enum ObjectKind {
         /// What stands between two `$` is a formula (see [`tex`]). Older texts say their dollar signs.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         math: bool,
+        /// It was written when there was something in space, so its values may be read there (see [`live`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        space: bool,
     },
     /// Euclidean only: the curve `(x, y)` as `parameter` runs from `from` to `to`.
     Parametric {
@@ -3161,6 +3164,7 @@ impl Construction {
                 anchor,
                 live,
                 math,
+                space,
                 ..
             } => {
                 let base = match anchor {
@@ -3175,6 +3179,7 @@ impl Construction {
                     anchor,
                     live,
                     math,
+                    space,
                 }
             }
             // A point on an object slides along it: the target is projected onto the curve.

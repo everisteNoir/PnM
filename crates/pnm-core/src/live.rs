@@ -10,8 +10,12 @@ use std::f64::consts::{PI, TAU};
 use crate::export_marks::number;
 use crate::expr::{is_reserved, Expr, Op, Scope};
 use crate::measure::Quantity;
+use crate::solid::SolidId;
 use crate::tex::formulas;
 use crate::{drawn, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
+
+mod space;
+use space::Space;
 
 /// What a text says now.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +24,8 @@ pub struct LiveText {
     pub shown: String,
     /// Why there is a `?` in it, if there is one.
     pub problem: Option<String>,
+    /// Whether it writes a value of something in space.
+    pub space: bool,
 }
 
 /// What a value begins with in a formula of LaTeX.
@@ -39,13 +45,16 @@ pub(crate) enum Ask {
     Angle(ObjectId),
     X(ObjectId),
     Y(ObjectId),
+    /// A number of space, and whether it is an angle.
+    Known(f64, bool),
 }
 
 impl Ask {
-    /// What is asked about.
-    pub(crate) fn of(&self) -> ObjectId {
+    /// What is asked about in the plane.
+    pub(crate) fn of(&self) -> Option<ObjectId> {
         match self {
-            Self::Measured(id) | Self::Angle(id) | Self::X(id) | Self::Y(id) => *id,
+            Self::Measured(id) | Self::Angle(id) | Self::X(id) | Self::Y(id) => Some(*id),
+            Self::Known(..) => None,
         }
     }
 }
@@ -60,6 +69,8 @@ enum Piece {
 /// A formula in which every name of an object has become a name of a value.
 enum Reading {
     Place(ObjectId, Option<usize>),
+    /// Where a point of space is, as it is written, if it is defined.
+    Spot(Option<String>),
     Value(Expr, Option<usize>),
 }
 
@@ -97,10 +108,68 @@ pub(crate) fn written_names(figure: &Construction) -> HashMap<String, Vec<Object
 
 /// The name of an object, if it can stand in a formula: `my point` cannot.
 pub(crate) fn word_for(object: &GeometryObject) -> Option<String> {
-    object.written_name().filter(|name| {
-        let name: Vec<char> = name.chars().collect();
-        !name.is_empty() && word_at(&name, 0) == name.len()
-    })
+    object.written_name().filter(|name| is_word(name))
+}
+
+fn is_word(name: &str) -> bool {
+    let name: Vec<char> = name.chars().collect();
+    !name.is_empty() && word_at(&name, 0) == name.len()
+}
+
+/// Why a word is not the names of so many points.
+enum Split {
+    Nothing,
+    Twice,
+}
+
+impl Split {
+    fn said(&self, word: &str) -> String {
+        match self {
+            Self::Nothing => format!("there is nothing called {word}"),
+            Self::Twice => format!("{word} can be read in more than one way"),
+        }
+    }
+}
+
+/// `word` as the names of points one after the other, each with where it begins; the number of them must be `wanted`.
+fn split(
+    word: &str,
+    point: impl Fn(&str) -> bool,
+    wanted: impl Fn(usize) -> bool,
+) -> Result<Vec<(usize, String)>, Split> {
+    let chars: Vec<char> = word.chars().collect();
+    let n = chars.len();
+    if n > crate::MAX_LABEL_CHARS {
+        return Err(Split::Nothing);
+    }
+    let part = |from: usize, to: usize| chars[from..to].iter().collect::<String>();
+    // How many ways there are, up to two, to read what follows a place as so many points.
+    let mut ways = vec![vec![0_u8; n + 1]; n + 1];
+    ways[n][0] = 1;
+    for from in (0..n).rev() {
+        for to in from + 1..=n {
+            if point(&part(from, to)) {
+                for k in 0..n {
+                    ways[from][k + 1] = (ways[from][k + 1] + ways[to][k]).min(2);
+                }
+            }
+        }
+    }
+    let counts: Vec<usize> = (1..=n).filter(|k| wanted(*k) && ways[0][*k] > 0).collect();
+    let mut left = match counts.as_slice() {
+        [] => return Err(Split::Nothing),
+        [k] if ways[0][*k] == 1 => *k,
+        _ => return Err(Split::Twice),
+    };
+    let (mut from, mut found) = (0, Vec::new());
+    while left > 0 {
+        let to = (from + 1..=n)
+            .find(|to| point(&part(from, *to)) && ways[*to][left - 1] > 0)
+            .expect("there is a way");
+        found.push((from, part(from, to)));
+        (from, left) = (to, left - 1);
+    }
+    Ok(found)
 }
 
 pub(crate) struct Reader<'a> {
@@ -112,6 +181,7 @@ pub(crate) struct Reader<'a> {
     asked: Construction,
     asks: Vec<Ask>,
     references: Vec<Reference>,
+    space: Space,
 }
 
 impl<'a> Reader<'a> {
@@ -123,6 +193,7 @@ impl<'a> Reader<'a> {
             asked: figure.clone(),
             asks: Vec::new(),
             references: Vec::new(),
+            space: Space::of(&figure.solids),
         }
     }
 
@@ -135,6 +206,7 @@ impl<'a> Reader<'a> {
         Self {
             names,
             equation: Some(scope.functions.clone()),
+            space: Space::default(),
             ..Self::new(figure)
         }
     }
@@ -188,53 +260,23 @@ impl<'a> Reader<'a> {
         at: usize,
         wanted: impl Fn(usize) -> bool,
     ) -> Result<Vec<ObjectId>, String> {
-        let chars: Vec<char> = word.chars().collect();
-        let n = chars.len();
-        if n > crate::MAX_LABEL_CHARS {
-            return Err(format!("there is nothing called {word}"));
-        }
-        let point = |from: usize, to: usize| -> Option<&Vec<ObjectId>> {
-            let ids = self
-                .names
-                .get(&chars[from..to].iter().collect::<String>())?;
-            ids.iter()
-                .all(|id| self.kind(*id).is_point())
-                .then_some(ids)
-        };
-        // How many ways there are, up to two, to read what follows a place as so many points.
-        let mut ways = vec![vec![0_u8; n + 1]; n + 1];
-        ways[n][0] = 1;
-        for from in (0..n).rev() {
-            for to in from + 1..=n {
-                if point(from, to).is_some() {
-                    for k in 0..n {
-                        ways[from][k + 1] = (ways[from][k + 1] + ways[to][k]).min(2);
-                    }
-                }
-            }
-        }
-        let counts: Vec<usize> = (1..=n).filter(|k| wanted(*k) && ways[0][*k] > 0).collect();
-        let mut left = match counts.as_slice() {
-            [] => return Err(format!("there is nothing called {word}")),
-            [k] if ways[0][*k] == 1 => *k,
-            _ => return Err(format!("{word} can be read in more than one way")),
-        };
-        let (mut from, mut found) = (0, Vec::new());
-        while left > 0 {
-            let to = (from + 1..=n)
-                .find(|to| point(from, *to).is_some() && ways[*to][left - 1] > 0)
-                .expect("there is a way");
-            match point(from, to).expect("a point").as_slice() {
-                [id] => found.push((at + from, at + to, *id)),
-                _ => {
-                    let name: String = chars[from..to].iter().collect();
-                    return Err(format!("more than one object is called {name}"));
-                }
-            }
-            (from, left) = (to, left - 1);
+        let parts =
+            split(word, |name| self.is_point(name), wanted).map_err(|error| error.said(word))?;
+        let mut found = Vec::new();
+        for (from, name) in parts {
+            let [id] = self.names[&name][..] else {
+                return Err(format!("more than one object is called {name}"));
+            };
+            found.push((at + from, at + from + name.chars().count(), id));
         }
         self.references.extend(&found);
         Ok(found.into_iter().map(|(.., id)| id).collect())
+    }
+
+    /// Whether `name` is that of points of the plane.
+    fn is_point(&self, name: &str) -> bool {
+        let ids = self.names.get(name);
+        ids.is_some_and(|ids| ids.iter().all(|id| self.kind(*id).is_point()))
     }
 
     fn add(&mut self, kind: ObjectKind) -> ObjectId {
@@ -327,17 +369,10 @@ impl<'a> Reader<'a> {
                 }
                 ids.into_iter().flatten().collect()
             }
-            (Ok(_), [(name, at)]) => {
-                let points = match word {
-                    "angle" => self.points(name, *at, |n| n == 3),
-                    "distance" | "length" => self.points(name, *at, |n| n == 2),
-                    _ => self.points(name, *at, |n| n > 2),
-                };
-                match points {
-                    Ok(points) => points,
-                    Err(error) => return Some(Err(error)),
-                }
-            }
+            (Ok(_), [(name, at)]) => match self.points(name, *at, space::corners(word)) {
+                Ok(points) => points,
+                Err(error) => return Some(Err(error)),
+            },
             (Ok(ids), _) => {
                 let at = ids.iter().position(Option::is_none).expect("one is none");
                 return Some(Err(format!("there is nothing called {}", arguments[at].0)));
@@ -377,6 +412,11 @@ impl<'a> Reader<'a> {
                 let from = i + 1;
                 let to = word_at(chars, from);
                 let word: String = chars[from..to].iter().collect();
+                if let Some(answer) = self.space_angle(&word, at + from)? {
+                    out += &answer;
+                    i = to;
+                    continue;
+                }
                 let points = self.points(&word, at + from, |n| n == 3).map_err(|e| {
                     format!("{e}; an angle needs three points, the vertex in the middle: ∠BAC")
                 })?;
@@ -411,6 +451,11 @@ impl<'a> Reader<'a> {
                     from += part.len() + 1;
                 }
                 if !self.calls(&word, &arguments) {
+                    if let Some(answer) = self.space_call(&word, &arguments)? {
+                        out += &answer;
+                        i = close + 1;
+                        continue;
+                    }
                     if let Some(answer) = self.call(&word, &arguments) {
                         out += &answer?;
                         i = close + 1;
@@ -420,6 +465,11 @@ impl<'a> Reader<'a> {
             }
             if self.known(&word) {
                 out += &word;
+                i = end;
+                continue;
+            }
+            if let Some(answer) = self.space_word(&word, at + i)? {
+                out += &answer;
                 i = end;
                 continue;
             }
@@ -465,6 +515,9 @@ impl<'a> Reader<'a> {
         let name = name.trim();
         if name.is_empty() {
             return Err("write a value between { and }".into());
+        }
+        if let Some(place) = self.space_place(name, at + lead, decimals)? {
+            return Ok(place);
         }
         if let Some(id) = self.exact(name).unwrap_or_default() {
             if self.kind(id).is_point() {
@@ -582,6 +635,7 @@ pub(crate) fn answers(
                 Ask::X(id) => positions.get(id).map(|p| p.x),
                 Ask::Y(id) => positions.get(id).map(|p| p.y),
                 Ask::Angle(id) => turned.get(id).copied(),
+                Ask::Known(value, angle) => return (*value, *angle),
             };
             let angle = matches!(ask, Ask::Angle(..)) && !plain;
             (value.unwrap_or(f64::NAN), angle)
@@ -625,7 +679,7 @@ fn unit(e: &Expr, angles: &BTreeSet<String>) -> Result<Unit, String> {
 }
 
 /// A number as measurements are written, or with so many decimals.
-fn written(value: f64, decimals: Option<usize>) -> String {
+fn written_number(value: f64, decimals: Option<usize>) -> String {
     let Some(n) = decimals else {
         return number(value);
     };
@@ -658,15 +712,16 @@ impl GeometryObject {
 }
 
 impl Construction {
-    /// The texts with values in them, and whether they have formulas too.
-    fn live_contents(&self) -> impl Iterator<Item = (ObjectId, &str, bool)> {
+    /// The texts with values in them, whether they have formulas too, and whether they were written with something in space.
+    fn live_contents(&self) -> impl Iterator<Item = (ObjectId, &str, bool, bool)> {
         self.objects.iter().filter_map(|o| match &o.kind {
             ObjectKind::Text {
                 content,
                 live: true,
                 math,
+                space,
                 ..
-            } => Some((o.id, content.as_str(), *math)),
+            } => Some((o.id, content.as_str(), *math, *space)),
             _ => None,
         })
     }
@@ -680,7 +735,7 @@ impl Construction {
         let digits = slider.value.abs().to_string();
         let after = digits.split_once('.').map_or(0, |(_, after)| after.len());
         (slider.step.is_some() && after <= MOST_DECIMALS)
-            .then(|| written(slider.value, Some(after)))
+            .then(|| written_number(slider.value, Some(after)))
     }
 
     /// What every text with values in it says now.
@@ -689,9 +744,13 @@ impl Construction {
             return BTreeMap::new();
         }
         let mut reader = Reader::new(self);
-        let texts: Vec<(ObjectId, Vec<Piece>)> = self
+        let texts: Vec<(ObjectId, Vec<Piece>, bool)> = self
             .live_contents()
-            .map(|(id, content, math)| (id, reader.pieces(content, math)))
+            .map(|(id, content, math, strict)| {
+                (reader.space.strict, reader.space.used) = (strict, false);
+                let pieces = reader.pieces(content, math);
+                (id, pieces, reader.space.used)
+            })
             .collect();
         let Reader { asked, asks, .. } = reader;
         let positions = self.positions();
@@ -710,9 +769,10 @@ impl Construction {
             match reading? {
                 Reading::Place(id, decimals) => {
                     let p = positions.get(&id).ok_or_else(gone)?;
-                    let [x, y] = [p.x, p.y].map(|v| written(v, decimals));
+                    let [x, y] = [p.x, p.y].map(|v| written_number(v, decimals));
                     Ok(format!("({x}, {y})"))
                 }
+                Reading::Spot(place) => place.ok_or_else(gone),
                 Reading::Value(formula, decimals) => {
                     let degrees = unit(&formula, &in_degrees)? == Unit::Angle;
                     let value = formula.eval_in(f64::NAN, &env);
@@ -721,21 +781,22 @@ impl Construction {
                     }
                     let full = self.written_in_full(&formula);
                     Ok(if degrees {
-                        format!("{}°", written(value.to_degrees(), decimals))
+                        format!("{}°", written_number(value.to_degrees(), decimals))
                     } else if let (None, Some(full)) = (decimals, full) {
                         full
                     } else {
-                        written(value, decimals)
+                        written_number(value, decimals)
                     })
                 }
             }
         };
         texts
             .into_iter()
-            .map(|(id, pieces)| {
+            .map(|(id, pieces, space)| {
                 let mut text = LiveText {
                     shown: String::new(),
                     problem: None,
+                    space,
                 };
                 for piece in pieces {
                     let (reading, tex) = match piece {
@@ -777,27 +838,66 @@ impl Construction {
             .collect()
     }
 
-    /// Where the texts name the object `id`: each text with the stretches of its content, in order.
-    fn references_to(&self, id: ObjectId) -> Vec<(ObjectId, Vec<(usize, usize)>)> {
+    /// Where the texts name an object, as `found` picks from what a reader noted: each text with the stretches of its
+    /// content, in order.
+    fn places_in_texts(
+        &self,
+        found: impl Fn(&Reader) -> Vec<(usize, usize)>,
+    ) -> Vec<(ObjectId, Vec<(usize, usize)>)> {
         if self.live_contents().next().is_none() {
             return Vec::new();
         }
         let mut reader = Reader::new(self);
         self.live_contents()
-            .filter_map(|(text, content, math)| {
+            .filter_map(|(text, content, math, strict)| {
                 reader.references.clear();
+                reader.space.references.clear();
+                reader.space.strict = strict;
                 reader.pieces(content, math);
-                let mut at: Vec<(usize, usize)> = reader
-                    .references
-                    .iter()
-                    .filter(|(.., of)| *of == id)
-                    .map(|(from, to, _)| (*from, *to))
-                    .collect();
+                let mut at = found(&reader);
                 at.sort_unstable();
                 at.dedup();
                 (!at.is_empty()).then_some((text, at))
             })
             .collect()
+    }
+
+    fn references_to(&self, id: ObjectId) -> Vec<(ObjectId, Vec<(usize, usize)>)> {
+        self.places_in_texts(|reader| {
+            let named = reader.references.iter().filter(|(.., of)| *of == id);
+            named.map(|(from, to, _)| (*from, *to)).collect()
+        })
+    }
+
+    /// The same of an object of space.
+    pub(crate) fn references_to_solid(&self, id: SolidId) -> Vec<(ObjectId, Vec<(usize, usize)>)> {
+        self.places_in_texts(|reader| {
+            let named = reader.space.references.iter().filter(|(.., of)| *of == id);
+            named.map(|(from, to, _)| (*from, *to)).collect()
+        })
+    }
+
+    /// Writes `name` in the texts at `places`. A name such as `my point` cannot stand in a formula; they keep the old one then.
+    pub(crate) fn rename_in_texts(
+        &mut self,
+        places: Vec<(ObjectId, Vec<(usize, usize)>)>,
+        name: Option<String>,
+    ) {
+        let Some(name) = name.filter(|name| is_word(name)) else {
+            return;
+        };
+        for (text, at) in places {
+            let object = self.objects.iter_mut().find(|o| o.id == text);
+            if let Some(ObjectKind::Text { content, .. }) = object.map(|o| &mut o.kind) {
+                let mut chars: Vec<char> = content.chars().collect();
+                for (from, to) in at.into_iter().rev() {
+                    chars.splice(from..to, name.chars());
+                }
+                if chars.len() <= drawn::MAX_TEXT_CHARS {
+                    *content = chars.into_iter().collect();
+                }
+            }
+        }
     }
 
     /// Names an object, and changes its name in the texts that write a value of it and in the equations that use it.
@@ -823,23 +923,8 @@ impl Construction {
             .find(|object| object.id == id)
             .ok_or(GeometryError::UnknownObject(id))?;
         object.label = label;
-        // A name such as `my point` cannot stand in a formula; the texts keep the old one then.
-        let Some(name) = word_for(object) else {
-            return Ok(());
-        };
-        let name: Vec<char> = name.chars().collect();
-        for (text, at) in places {
-            let object = self.objects.iter_mut().find(|o| o.id == text);
-            if let Some(ObjectKind::Text { content, .. }) = object.map(|o| &mut o.kind) {
-                let mut chars: Vec<char> = content.chars().collect();
-                for (from, to) in at.into_iter().rev() {
-                    chars.splice(from..to, name.iter().copied());
-                }
-                if chars.len() <= drawn::MAX_TEXT_CHARS {
-                    *content = chars.into_iter().collect();
-                }
-            }
-        }
+        let name = word_for(object);
+        self.rename_in_texts(places, name);
         Ok(())
     }
 }
@@ -887,6 +972,7 @@ mod tests {
         c.live_texts().remove(&id).unwrap_or(LiveText {
             shown: content.into(),
             problem: None,
+            space: false,
         })
     }
 
@@ -1214,5 +1300,219 @@ mod tests {
         // The angles of a triangle add up to less there.
         assert_eq!(says(&c, "{∠BAC}"), "90°");
         assert_ne!(says(&c, "{∠BAC + ∠ABC + ∠ACB}"), "180°");
+    }
+
+    /// The cube ABCD.A'B'C'D' of side 2 with what the lessons ask about it.
+    fn cube() -> Construction {
+        use crate::solid::SolidKind;
+        let mut c = Construction::new();
+        let mut at = HashMap::new();
+        for (name, x, y, z) in [
+            ("A", 0.0, 0.0, 0.0),
+            ("B", 2.0, 0.0, 0.0),
+            ("C", 2.0, 2.0, 0.0),
+            ("D", 0.0, 2.0, 0.0),
+            ("A'", 0.0, 0.0, 2.0),
+            ("B'", 2.0, 0.0, 2.0),
+            ("C'", 2.0, 2.0, 2.0),
+            ("D'", 0.0, 2.0, 2.0),
+        ] {
+            let id = c.add_solid_point(crate::space::Vec3::new(x, y, z)).unwrap();
+            c.set_solid_label(id, Some(name.into())).unwrap();
+            at.insert(name, id);
+        }
+        let mut add = |name: &str, kind: SolidKind| {
+            let id = c.add_solid(kind).unwrap();
+            c.set_solid_label(id, Some(name.into())).unwrap();
+        };
+        let line = |a, b| SolidKind::Line { a: at[a], b: at[b] };
+        let plane = |a, b, c| SolidKind::Plane {
+            a: at[a],
+            b: at[b],
+            c: at[c],
+        };
+        add("d", line("A", "C'"));
+        add("e", line("A", "B'"));
+        // A segment stands for its whole line.
+        add(
+            "g",
+            SolidKind::Segment {
+                a: at["B"],
+                b: at["C'"],
+            },
+        );
+        add("h", line("A'", "B'"));
+        add("P", plane("A", "B", "C"));
+        add("Q", plane("A'", "B", "D"));
+        add("R", plane("A'", "B'", "C'"));
+        add(
+            "T",
+            SolidKind::Cube {
+                a: at["A"],
+                b: at["B"],
+                c: at["C"],
+            },
+        );
+        add(
+            "S",
+            SolidKind::Sphere {
+                center: at["A"],
+                through: at["B"],
+            },
+        );
+        c
+    }
+
+    #[test]
+    fn a_text_measures_a_cube() {
+        let c = cube();
+        for (text, said) in [
+            ("{angle(d, P):3}", "35.264°"),
+            ("{angle(P, d):3}", "35.264°"),
+            ("{angle(e, g)}", "60°"),
+            ("{distance(e, g):4}", "1.1547"),
+            ("{angle(Q, P):3}", "54.736°"),
+            ("{distance(A, Q):4}", "1.1547"),
+            ("{AC'^2}", "12"),
+            ("{∠BAC}, {angle(B, A, C)}", "45°, 45°"),
+            ("{C'} {x(C')} {y(B')} {z(B')}", "(2, 2, 2) 2 0 2"),
+            ("{area(ABC)} {area(ABCD)} {perimeter(ABCD)}", "2 4 8"),
+            ("{area(T)} {volume(T)}", "24 8"),
+            ("{radius(S)} {volume(S)/pi:3}", "2 10.667"),
+            // Parallel things, and things that meet.
+            (
+                "{distance(h, P)} {distance(P, R)} {distance(C, h)}",
+                "2 2 2.828",
+            ),
+            (
+                "{distance(d, P)} {distance(P, Q)} {distance(d, e)}",
+                "0 0 0",
+            ),
+            ("{angle(h, P)} {angle(P, R)} {angle(d, Q)}", "0° 0° 90°"),
+            ("{g} {length(g)} {2g^2}", "2.828 2.828 16"),
+        ] {
+            assert_eq!(says(&c, text), said, "{text}");
+        }
+        for (text, reason) in [
+            ("{AX}", "there is nothing called AX"),
+            ("{area(d)}", "d has no area"),
+            ("{volume(P)}", "P has no volume"),
+            ("{radius(T)}", "T has no radius"),
+            (
+                "{distance(A, T)}",
+                "a distance is between two points, lines or planes",
+            ),
+            (
+                "{angle(A, P)}",
+                "an angle is that of three points, or between two lines or planes",
+            ),
+            (
+                "{A + 1}",
+                "A is a point: write x(A), y(A), z(A) or a distance",
+            ),
+            ("{T}", "write area(T) or volume(T)"),
+            ("{z(X)}", "there is nothing called X"),
+            ("{slope(d)}", "there is no slope in space"),
+        ] {
+            let text = read(&c, text);
+            assert!(text.shown.contains('?'), "{}", text.shown);
+            assert_eq!(text.problem.as_deref(), Some(reason));
+        }
+    }
+
+    #[test]
+    fn a_new_name_in_space_is_carried_into_the_texts() {
+        let mut c = cube();
+        let text = c
+            .add_text("{AB'} {∠BAC} {angle(d, P):1} {z(A)} {A}", Vec2::ZERO, None)
+            .unwrap();
+        let said = c.live_texts()[&text].shown.clone();
+        let before = (c.solids.clone(), c.next_solid_id);
+        c.set_solid_label(1, Some("M'".into())).unwrap();
+        // Undone and done again, the texts go with it.
+        let after = c.swap_solids(before.0, before.1);
+        let written = |c: &Construction| match &c.get(text).unwrap().kind {
+            ObjectKind::Text { content, .. } => content.clone(),
+            _ => panic!(),
+        };
+        assert!(written(&c).starts_with("{AB'} {∠BAC}"));
+        c.swap_solids(after.0, after.1);
+        assert!(written(&c).starts_with("{M'B'} {∠BM'C}"));
+        let line = c.solids.iter().find(|s| s.label.as_deref() == Some("d"));
+        c.set_solid_label(line.unwrap().id, Some("m_1".into()))
+            .unwrap();
+        assert_eq!(written(&c), "{M'B'} {∠BM'C} {angle(m_1, P):1} {z(M')} {M'}");
+        assert_eq!(c.live_texts()[&text].shown, said);
+        // What is not defined now is a question mark, and so is what has gone.
+        c.move_solid_point(3, crate::space::Vec3::new(4.0, 0.0, 0.0))
+            .unwrap();
+        let text = c.live_texts()[&text].clone();
+        assert!(text.shown.starts_with("2.828 0° ?"), "{}", text.shown);
+        assert_eq!(text.problem.as_deref(), Some("it is not defined now"));
+    }
+
+    #[test]
+    fn a_name_of_the_plane_and_of_space_is_not_guessed_at() {
+        // Written while there was nothing in space: the plane.
+        let (mut c, _) = triangle();
+        let old = c.add_text("{AB}, {∠ABC}, {A}", Vec2::ZERO, None).unwrap();
+        let before = c.live_texts()[&old].clone();
+        assert_eq!(before.shown, "3, 90°, (0, 3)");
+        for (name, x) in [("A", 1.0), ("B", 2.0), ("E", 7.0)] {
+            let id = c
+                .add_solid_point(crate::space::Vec3::new(x, 0.0, 0.0))
+                .unwrap();
+            c.set_solid_label(id, Some(name.into())).unwrap();
+        }
+        assert_eq!(c.live_texts()[&old], before);
+        let kept = c.to_json().unwrap();
+        assert!(!kept.contains("\"space\": true"));
+        // Written now: both are told, and nothing is guessed.
+        let new = read(&c, "{AB}");
+        assert_eq!(new.shown, "?");
+        let reason = new.problem.unwrap();
+        assert!(
+            reason.starts_with("AB means something in the plane and in space"),
+            "{reason}"
+        );
+        assert!(read(&c, "{A}")
+            .problem
+            .unwrap()
+            .starts_with("A means something"));
+        assert_eq!(says(&c, "{AE}, {BC}, {x(E)}, {x(C)}"), "6, 4, 7, 4");
+        assert_eq!(
+            read(&c, "{z(C)}").problem.as_deref(),
+            Some("C is in the plane, and only space has a z")
+        );
+        // Written again, the old text is a new one.
+        c.set_text(old, "{AB}").unwrap();
+        assert_eq!(c.live_texts()[&old].shown, "?");
+        assert!(c.to_json().unwrap().contains("\"space\": true"));
+    }
+
+    #[test]
+    fn a_text_measures_hyperbolic_space() {
+        use crate::solid::{SolidKind, SolidQuantity};
+        let mut c = Construction::new_hyperbolic();
+        let mut ids = Vec::new();
+        for (name, x, y, z) in [
+            ("A", 0.0, 0.0, 0.0),
+            ("B", 0.5, 0.0, 0.0),
+            ("C", 0.0, 0.0, 0.5),
+        ] {
+            let id = c.add_solid_point(crate::space::Vec3::new(x, y, z)).unwrap();
+            c.set_solid_label(id, Some(name.into())).unwrap();
+            ids.push(id);
+        }
+        // The distance from the middle of the ball is 2 artanh r.
+        assert_eq!(says(&c, "{AB:6} {∠BAC}"), "1.098612 90°");
+        let triangle = c.add_solid(SolidKind::Polygon { vertices: ids }).unwrap();
+        c.set_solid_label(triangle, Some("T".into())).unwrap();
+        c.add_solid(SolidKind::Measure {
+            quantity: SolidQuantity::Area,
+            targets: vec![triangle],
+        })
+        .unwrap();
+        assert_eq!(says(&c, "{area(ABC) - area(T)}"), "0");
     }
 }

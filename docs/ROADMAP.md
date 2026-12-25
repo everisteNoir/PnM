@@ -187,5 +187,5 @@ and what is new is in SVG, PDF, TikZ, PNG and embedded figures, in both themes.
 - [x] 5. Points moved by the keyboard, in the app and in embedded figures.
 - [x] 6. Formulas between `$…$` in texts on the figure, with live values as `\val{…}`.
 - [x] 7. Cylinder, circular cone, frustum and solids of revolution, with volume and total area (Euclidean space only).
-- [ ] 8. Measures of space in texts: lengths, distances, angles, areas and volumes.
+- [x] 8. Measures of space in texts: lengths, distances, angles, areas and volumes.
 - [ ] 9. Calculus: `f'(x)`, `integral(f, a, b)`, and the region under a graph or between two, with Riemann sums (Euclidean plane only).

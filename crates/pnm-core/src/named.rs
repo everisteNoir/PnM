@@ -243,7 +243,7 @@ impl Construction {
             .zip(&reading.asks)
             .enumerate()
             .map(|(k, ((value, _), ask))| {
-                let known = !gone.contains(&ask.of());
+                let known = !ask.of().is_some_and(|id| gone.contains(&id));
                 (live::answer_name(k), if known { value } else { f64::NAN })
             })
             .collect();

@@ -648,12 +648,14 @@ export function drawConstruction(
 ): void {
   // Layers: higher ones are drawn later (in front); the sort is stable, so equal layers keep their order.
   if (construction.objects.some((o) => o.layer)) construction = { ...construction, objects: [...construction.objects].sort((p, q) => (p.layer ?? 0) - (q.layer ?? 0)) };
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width < 1 || rect.height < 1) return;
+  // On the way back from the 3D view the canvas is shown smaller than it is: its own size counts, not the one it is shown in.
+  const rect = canvas.getBoundingClientRect(), shrunk = Math.abs(rect.width - canvas.clientWidth) > 1;
+  const width = shrunk ? canvas.clientWidth : rect.width, height = shrunk ? canvas.clientHeight : rect.height;
+  if (width < 1 || height < 1) return;
 
   const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
-  const pixelWidth = Math.round(rect.width * dpr);
-  const pixelHeight = Math.round(rect.height * dpr);
+  const pixelWidth = Math.round(width * dpr);
+  const pixelHeight = Math.round(height * dpr);
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;
@@ -664,8 +666,6 @@ export function drawConstruction(
   pinned = fixedPoints(construction.constraints);
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const width = rect.width;
-  const height = rect.height;
   const cx = width / 2 + view.x;
   const cy = height / 2 + view.y;
   const scale = WORLD_SCALE * view.zoom;

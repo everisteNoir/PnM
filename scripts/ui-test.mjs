@@ -36,6 +36,12 @@ const ggb = (xml) => {
 const FIGURES = {
   'hai điểm.ggb': () => ggb('<geogebra format="5.0"><construction><element type="point" label="A"><coords x="0" y="0" z="1"/></element><element type="point" label="B"><coords x="4" y="0" z="1"/></element><command name="Segment"><input a0="A" a1="B"/><output a0="f"/></command><element type="segment" label="f"/></construction></geogebra>'),
   'triangle.pnm.json': () => file(TRIANGLE, { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
+  'cube.json': () => {
+    const corners = [['A', 0, 0, 0], ['B', 2, 0, 0], ['C', 2, 2, 0], ['D', 0, 2, 0], ["C'", 2, 2, 2]].map(([label, x, y, z], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+    const solids = [...corners, { id: 6, label: 'd', kind: { type: 'line', data: { a: 1, b: 5 } } }, { id: 7, label: 'P', kind: { type: 'plane', data: { a: 1, b: 2, c: 3 } } }, { id: 8, label: 'T', kind: { type: 'cube', data: { a: 1, b: 2, c: 3 } } }];
+    const content = "AC' = {AC':3}, ∠(d, P) = {angle(d, P):3}\nV = {volume(T)}, d(C', P) = {distance(C', P)}";
+    return file([{ id: 1, kind: { type: 'text', data: { content, position: { x: -3, y: 3 }, live: true, space: true } } }], { solids, next_solid_id: 9 });
+  },
   'round.json': () => file([], { solids: [
     { id: 1, label: 'O', kind: { type: 'point', data: { position: { x: -3, y: -2, z: 0 } } } }, { id: 2, label: 'S', kind: { type: 'point', data: { position: { x: -3, y: -2, z: 4 } } } },
     { id: 3, kind: { type: 'frustum', data: { base: 1, top: 2, radius: 1.5, top_radius: 0 } } },
@@ -3852,6 +3858,62 @@ const TESTS = [
       await page.until(`saved.some((f) => f.type.startsWith('${type}'))`, `the ${name}`);
       const { text } = await page.evaluate(`saved.find((f) => f.type.startsWith('${type}'))`);
       for (const part of parts) expect(text.includes(part), `${JSON.stringify(part)} is not in the ${name}: ${text.slice(0, 300)}`);
+    }
+  })],
+  ['writes what is measured in space into a text, as it is dragged and renamed', (page) => inked(page, async () => {
+    const corner = (path) => `document.querySelector('.globe-words')?.textContent${path}`;
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(FIGURES['cube.json']())})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(corner(`.includes("AC' = 3.464, ∠(d, P) = 35.264°") && ${corner(".includes(\"V = 8, d(C', P) = 2\")")}`), 'the numbers of the cube');
+    await still3d(page);
+    // Dragged, the corner says in every frame what the figure measures then.
+    const spot = await page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(), { x, y } = words["C'"]; return [b.x + x - 9, b.y + y + 9]; })()`);
+    await page.evaluate(`(() => { window.seen = new Set(); window.wrong = []; const look = () => { const said = ${corner('.match(/= ([\\d.]+), ∠/)?.[1]')}, [x, y, z] = eng.space_point(5); if (said !== undefined) { seen.add(said); if (Math.abs(said - Math.hypot(x, y, z)) > 6e-4) wrong.push([said, Math.hypot(x, y, z)]); } window.looking = requestAnimationFrame(look); }; look(); })()`);
+    await page.drag(spot, [spot[0] + 60, spot[1] + 30]);
+    await page.until(`seen.size > 3`, 'the number to change on the way');
+    await still3d(page);
+    const { wrong, seen } = await page.evaluate(`(cancelAnimationFrame(looking), { wrong, seen: seen.size })`);
+    expect(!wrong.length, `the text says ${JSON.stringify(wrong[0])} in one of ${seen} numbers`);
+    await page.key('z', 'ctrl');
+    await page.until(corner(`.includes("AC' = 3.464")`), 'the drag to be undone');
+    // Another name goes into the text, and back out of it.
+    const written = `eng.snapshot().objects[0].kind.data.content`;
+    await page.evaluate(`words = {}`);
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: spot[0], y: spot[1], button: 'right', buttons: 2, clickCount: 1 });
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: spot[0], y: spot[1], button: 'right', buttons: 0, clickCount: 1 });
+    await page.press('[role="menuitem"]', 'Rename…');
+    await page.until(`document.activeElement?.tagName === 'INPUT'`, 'the box for the name');
+    await page.evaluate(`document.activeElement.select()`);
+    await page.type('S');
+    await page.key('Enter');
+    await page.until(`${written}.startsWith("AC' = {AS:3}, ∠(d, P) = {angle(d, P):3}") && ${written}.includes('{distance(S, P)}')`, 'the new name in the text');
+    await page.until(corner(`.includes("AC' = 3.464")`), 'the same numbers');
+    await page.key('z', 'ctrl');
+    await page.until(`${written}.includes("{AC':3}")`, 'the old name back in the text');
+    // The picture that is saved has the numbers.
+    await page.evaluate(`window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { blob.text().then((text) => window.saved.push(text)); return make(blob); }`);
+    await pick(page, 'Export SVG');
+    await page.until(`saved.some((text) => text.includes('35.264°'))`, 'the SVG with the angle');
+    await pick(page, 'Export TikZ');
+    await page.until(`saved.some((text) => text.includes('tikzpicture') && text.includes('35.264'))`, 'the TikZ with the angle');
+    // On the plane the same words are in the figure, and Properties says why there is a question mark.
+    await page.press('button[aria-label="Switch to 2D"]');
+    await still(page);
+    await page.until(`Object.keys(words).some((w) => w.includes('35.264°'))`, 'the text on the plane');
+    // It is where it was drawn: the plane is as large as before, not the size it had on its way back from the 3D view.
+    await page.click(...await page.evaluate(`(() => { const [, { x, y }] = Object.entries(words).find(([w]) => w.includes('35.264°')); return [x + 6, y - 4]; })()`));
+    await page.until(`!!document.querySelector('textarea[aria-label="Words of the text"]')`, 'the text to be selected');
+    await page.evaluate(`(() => { const box = document.querySelector('textarea[aria-label="Words of the text"]'); box.value = '{area(d)}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await page.until(`document.querySelector('.text-note').textContent.includes('d has no area')`, 'the reason');
+  })],
+  ['shows the measures of space in an embedded figure', (page) => watched(page, async () => {
+    for (const bg of ['191919', 'fcfdff']) {
+      await page.load(link(page, 'cube.json', `&embed=1&view=3d&bg=${bg}`));
+      await page.until(`document.querySelector('.globe-words')?.textContent.includes('∠(d, P) = 35.264°')`, `the numbers on ${bg}`);
     }
   })],
 ];

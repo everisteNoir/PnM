@@ -125,7 +125,7 @@ export interface MeasureObject { id: number; label?: string; hidden?: boolean; s
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string; /** The objects its names mean. */ refs?: [string, number][] } }; }
-export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; /** What stands between two `$` is a formula. */ math?: boolean; position: Vec2; anchor?: number } }; }
+export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; /** What stands between two `$` is a formula. */ math?: boolean; /** It was written when there was something in space. */ space?: boolean; position: Vec2; anchor?: number } }; }
 export interface ParametricObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'parametric'; data: { x: string; y: string; parameter: string; from: number; to: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
@@ -425,7 +425,7 @@ export interface PnmEngine {
   add_text(content: string, x: number, y: number): number;
   set_text(id: number, content: string): void;
   text_positions(): Float64Array;
-  /** What each text with values in it says now: JSON `[[id, shown, problem | null], ...]`. */
+  /** What each text with values in it says now: JSON `[[id, shown, problem | null, whether of something in space], ...]`. */
   live_texts(): string;
   /** A text with formulas as plain words. */
   plain_text(text: string): string;

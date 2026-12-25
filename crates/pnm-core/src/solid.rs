@@ -352,6 +352,14 @@ pub struct Solid {
     pub name_offset: Option<[f64; 2]>,
 }
 
+impl Solid {
+    /// The name it goes by: its own, or, for a point, the one it is drawn with.
+    pub(crate) fn written_name(&self) -> Option<String> {
+        let drawn = || self.kind.is_point().then(|| format!("P{}", self.id));
+        self.label.clone().or_else(drawn)
+    }
+}
+
 /// The name of an object that the 3D view writes beside its line.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SpaceName {
@@ -397,6 +405,10 @@ impl SolidKind {
     pub fn from_json(source: &str) -> Result<Self, GeometryError> {
         let value: serde_json::Value = serde_json::from_str(source).map_err(crate::unreadable)?;
         serde_json::from_value(value).map_err(crate::unreadable)
+    }
+
+    pub(crate) fn is_point(&self) -> bool {
+        self.category() == Some(Cat::Point)
     }
 
     fn category(&self) -> Option<Cat> {
@@ -639,7 +651,7 @@ impl SolidKind {
 
 /// A solved object.
 #[derive(Debug, Clone)]
-enum Value {
+pub(crate) enum Value {
     Point(Vec3),
     Straight {
         origin: Vec3,
@@ -708,6 +720,167 @@ fn centroid(points: &[Vec3]) -> Vec3 {
         .scale(1.0 / points.len().max(1) as f64)
 }
 
+/// What an object lies on when its distance from another or its angle with it is asked for: a point, a whole line (also
+/// that of a segment) or a whole plane (also that of a polygon or a circle), by a place and a unit direction or normal.
+enum Carrier {
+    Point(Vec3),
+    Line(Vec3, Vec3),
+    Plane(Vec3, Vec3),
+}
+
+impl Carrier {
+    fn of(value: &Value) -> Option<Self> {
+        Some(match value {
+            Value::Point(p) => Self::Point(*p),
+            Value::Straight { origin, dir, .. } => Self::Line(*origin, dir.normalized()?),
+            Value::Plane { center, normal, .. } | Value::Circle { center, normal, .. } => {
+                Self::Plane(*center, normal.normalized()?)
+            }
+            Value::Shape {
+                faces,
+                volume: None,
+                ..
+            } => {
+                let face = faces.first()?;
+                Self::Plane(centroid(face), vector_area(face).1)
+            }
+            _ => return None,
+        })
+    }
+
+    fn place(&self) -> Vec3 {
+        match self {
+            Self::Point(p) | Self::Line(p, _) | Self::Plane(p, _) => *p,
+        }
+    }
+
+    /// The least distance between the two, 0 where they meet.
+    fn distance_to(&self, other: &Self) -> f64 {
+        use Carrier::{Line, Plane, Point};
+        let off = other.place().sub(self.place());
+        let across = |dir: &Vec3| off.sub(dir.scale(off.dot(*dir))).length();
+        let far = match (self, other) {
+            (Point(_), Point(_)) => off.length(),
+            (Point(_), Line(_, dir)) | (Line(_, dir), Point(_)) => across(dir),
+            (Point(_), Plane(_, normal)) | (Plane(_, normal), Point(_)) => off.dot(*normal).abs(),
+            (Line(_, u), Line(_, v)) => {
+                let common = u.cross(*v);
+                if common.length() <= PARAMETER_TOLERANCE {
+                    across(u)
+                } else {
+                    off.dot(common).abs() / common.length()
+                }
+            }
+            (Line(_, dir), Plane(_, normal)) | (Plane(_, normal), Line(_, dir)) => {
+                let parallel = dir.dot(*normal).abs() <= PARAMETER_TOLERANCE;
+                if parallel {
+                    off.dot(*normal).abs()
+                } else {
+                    0.0
+                }
+            }
+            (Plane(_, n), Plane(_, m)) => {
+                let parallel = n.cross(*m).length() <= PARAMETER_TOLERANCE;
+                if parallel {
+                    off.dot(*n).abs()
+                } else {
+                    0.0
+                }
+            }
+        };
+        let size = self.place().length().max(other.place().length());
+        no_noise(far, size)
+    }
+
+    /// The angle between two lines or planes, from 0 to a right angle, in radians.
+    fn angle_to(&self, other: &Self) -> Option<f64> {
+        use Carrier::{Line, Plane};
+        let (u, v, crossed) = match (self, other) {
+            (Line(_, u), Line(_, v)) | (Plane(_, u), Plane(_, v)) => (u, v, false),
+            (Line(_, u), Plane(_, v)) | (Plane(_, v), Line(_, u)) => (u, v, true),
+            _ => return None,
+        };
+        let (sine, cosine) = (u.cross(*v).length(), u.dot(*v).abs());
+        let (sine, cosine) = if crossed {
+            (cosine, sine)
+        } else {
+            (sine, cosine)
+        };
+        Some(no_noise(sine, 1.0).atan2(no_noise(cosine, 1.0)))
+    }
+}
+
+/// `value`, or 0 where it is only what rounding left of numbers as large as `size`.
+fn no_noise(value: f64, size: f64) -> f64 {
+    if value.abs() <= crate::RELATIVE_TOLERANCE * size {
+        0.0
+    } else {
+        value
+    }
+}
+
+/// Everything in space worked out, to be asked for measures.
+pub(crate) enum Solved {
+    Flat(HashMap<SolidId, Value>),
+    Curved(crate::hsolid::Solved),
+}
+
+impl Solved {
+    /// Whether space is Euclidean.
+    pub fn is_flat(&self) -> bool {
+        matches!(self, Self::Flat(_))
+    }
+
+    pub fn defined(&self, id: SolidId) -> bool {
+        match self {
+            Self::Flat(at) => at.contains_key(&id),
+            Self::Curved(at) => at.defined(id),
+        }
+    }
+
+    pub fn point(&self, id: SolidId) -> Option<Vec3> {
+        let p = match self {
+            Self::Flat(at) => match at.get(&id)? {
+                Value::Point(p) => *p,
+                _ => return None,
+            },
+            Self::Curved(at) => at.point(id)?,
+        };
+        let size = p.length();
+        Some(Vec3::new(
+            no_noise(p.x, size),
+            no_noise(p.y, size),
+            no_noise(p.z, size),
+        ))
+    }
+
+    /// The polygon with these corners, which is not in the document.
+    pub fn polygon(&mut self, vertices: Vec<SolidId>) -> SolidId {
+        // No object has a number this large.
+        let id = SolidId::MAX;
+        let kind = SolidKind::Polygon { vertices };
+        match self {
+            Self::Flat(at) => {
+                at.remove(&id);
+                if let Some(value) = evaluate(&kind, at, &Given::default()) {
+                    at.insert(id, value);
+                }
+            }
+            Self::Curved(at) => at.set(id, kind),
+        }
+        id
+    }
+
+    /// The value of a measurement, an angle in radians.
+    pub fn measure(&self, quantity: SolidQuantity, targets: &[SolidId]) -> Option<f64> {
+        let (value, _, degrees) = match self {
+            Self::Flat(at) => measure(quantity, targets, at)?,
+            Self::Curved(at) => at.measure(quantity, targets)?,
+        };
+        Some(if degrees { value.to_radians() } else { value })
+    }
+}
+
 /// A 3D measurement: its value, the place for its label and whether it is in degrees. `None` when
 /// the objects do not suit the quantity.
 fn measure(
@@ -721,6 +894,19 @@ fn measure(
         _ => None,
     };
     let one = || at.get(targets.first()?);
+    // Of two objects that are not both points: how far apart or at what angle the lines and planes they lie on are.
+    if let (SolidQuantity::Distance | SolidQuantity::Angle, [a, b]) = (quantity, targets) {
+        let (a, b) = (at.get(a)?, at.get(b)?);
+        if !matches!((a, b), (Value::Point(_), Value::Point(_))) {
+            let (a, b) = (Carrier::of(a)?, Carrier::of(b)?);
+            let anchor = a.place().add(b.place()).scale(0.5);
+            return Some(if quantity == SolidQuantity::Angle {
+                (a.angle_to(&b)?.to_degrees(), anchor, true)
+            } else {
+                (a.distance_to(&b), anchor, false)
+            });
+        }
+    }
     let needed = match quantity {
         SolidQuantity::Distance => 2,
         SolidQuantity::Angle => 3,
@@ -2197,13 +2383,45 @@ impl Construction {
         if let Some(text) = &label {
             crate::check_label(text)?;
         }
+        let places = self.references_to_solid(id);
         let s = self
             .solids
             .iter_mut()
             .find(|s| s.id == id)
             .ok_or_else(|| GeometryError::InvalidProject("no such 3D object".into()))?;
         s.label = label;
+        let name = s.written_name();
+        self.rename_in_texts(places, name);
         Ok(())
+    }
+
+    /// Puts other objects in space, as undo and redo do, and returns those that were there. A name that is another one then
+    /// is so in the texts too.
+    pub fn swap_solids(&mut self, solids: Vec<Solid>, next: u32) -> (Vec<Solid>, u32) {
+        let renamed: Vec<(SolidId, Option<String>)> = solids
+            .iter()
+            .filter(|s| {
+                let now = self.solids.iter().find(|now| now.id == s.id);
+                now.is_some_and(|now| now.label != s.label)
+            })
+            .map(|s| (s.id, s.written_name()))
+            .collect();
+        for (id, name) in renamed {
+            self.rename_in_texts(self.references_to_solid(id), name);
+        }
+        (
+            std::mem::replace(&mut self.solids, solids),
+            std::mem::replace(&mut self.next_solid_id, next),
+        )
+    }
+
+    /// Everything in space worked out now, to be asked for measures.
+    pub(crate) fn solved_solids(&self) -> Solved {
+        if self.is_hyperbolic() {
+            Solved::Curved(self.hyperbolic_solved())
+        } else {
+            Solved::Flat(solve(&self.solids, &self.given()))
+        }
     }
 
     /// Shows or hides the name of a straight line of space; one without a name gets the next free letter.

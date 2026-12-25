@@ -52,8 +52,27 @@ defined. Deleting an object an equation uses deletes the equation too, as with e
 
 ## In space
 
-The texts of a figure with a cone stand in the top left corner of the 3D view. They know sliders and formulas, not the points of space: the
-tool **Distance** writes a length there.
+The objects of the 3D view are measured in the same words, by the same code as its measuring tools:
+
+| Write | It says |
+| --- | --- |
+| `{AB}`, `{∠BAC}`, `{area(ABC)}`, `{perimeter(ABCD)}` | As on the plane, for points of space |
+| `{A}`, `{x(A)}`, `{y(A)}`, `{z(A)}` | Where a point is: `(2, 0, 1.5)`, or one of its coordinates |
+| `{area(T)}`, `{volume(T)}` | The area of a polygon, a circle or a sphere, the total area of a solid, and the volume of a sphere or a solid |
+| `{radius(S)}`, `{length(s)}`, `{s}` | A radius of a sphere or a circle, the length of a segment or a circle, and the value of a segment or a measurement |
+| `{distance(A, d)}`, `{distance(A, P)}` | From a point to a line or to a plane |
+| `{distance(d, e)}`, `{distance(d, P)}`, `{distance(P, Q)}` | Between two lines, a line and a plane, or two planes: the shortest way across, 0 when they meet |
+| `{angle(d, e)}`, `{angle(d, P)}`, `{angle(P, Q)}` | The angle between them, from 0° to 90° |
+
+In `distance` and `angle` a segment, a ray or a vector stands for the whole line it lies on, and a polygon or a circle for its plane, as in the
+exercises. In hyperbolic space distances are between points and angles at a point.
+
+**Which object is meant.** Each value is read among the objects of the plane or among those of space, never across the two: `{AB}` is not the
+distance of a point of the plane from one of space. Where a name means something in both, or is also a slider, nothing is guessed: the text shows `?`
+and Properties says which name it is, so that one of the two can be given another. A text that was written before there was anything in space keeps to
+the plane, so older drawings say what they said.
+
+A figure with a cone, or with a text about space, shows its texts in the top left corner of the 3D view, and in the pictures saved from it.
 
 ## Formulas
 
