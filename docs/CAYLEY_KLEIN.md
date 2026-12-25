@@ -31,6 +31,22 @@ and the points with `Q = 0` form the **absolute**, a conic that may be empty, a 
 
 Lines of the chart are straight lines of the plane. That is why the two sliders can move the figure without moving any point: what changes is what the points measure.
 
+## The picture with true angles
+
+The button beside the geometry changes between two pictures, **Chart** and **Conformal**. The second one is for K ≠ 0 what the Poincaré disk is to the Klein disk: a point is drawn at
+
+```
+2 (x, y) / (1 + √Q)
+```
+
+so angles on the screen are the angles of the plane: turns for Time > 0, boosts for Time < 0, whose light lines all have the slope √−Time again, and shears for Time = 0. Lines are arcs of circles or hyperbolas there. The line at infinity of the chart becomes a rim, `κ₁ (κ₂x² + y²) = 4`, on which opposite points are one point, so a line that leaves on one side comes back on the other. It is drawn dashed. What is beyond the absolute has no such place, so it is drawn from the absolute outwards at twice its size in the chart. At K = 0 both pictures are the chart, and the button rests.
+
+A change of picture moves nothing in the document: points keep their places in the chart, and only how they are shown is saved. Points are placed and dragged in either picture.
+
+## Points at infinity
+
+The chart is a projective plane, so it has a line at infinity, and points on it are points like any other. Two parallels of the Galilean plane meet there, and so do the lines of any other cell that are parallel in the chart. Such a point has a direction and no place: in the chart it is hollow, at the edge of the view, as in projective geometry, and with true angles it is on the rim. Lines go through it, and it is measured where the plane gives it a distance (for K > 0 it is as near as any point). A free point cannot be put there; it comes from a construction.
+
 ## What each number does
 
 - **Time = 0 (Galilean row).** Time is absolute. Two events at the same height are simultaneous and are measured by their distance in space; any other two are measured by the time between them. A perpendicular is vertical, and a circle is two lines of simultaneous events.
@@ -43,13 +59,15 @@ Swapping the two numbers swaps points and lines. Euclidean and co-Euclidean, Min
 
 ## Moving K and Time
 
-Both sliders keep the lengths drawn (segments, the sides of polygons, the radii of circles and measured distances) as they measured when the drag began. The points move as little as they must, and a point that nothing joins to another keeps its place. Where the new plane has no room for all of them, the status line says how many could not be kept. In the Galilean plane time is absolute, so the times along the sides of a triangle must add up. A space-like interval has no counterpart in a plane whose angles turn. A drag of a slider is one undo step.
+Both sliders keep the lengths drawn (segments, the sides of polygons, the radii of circles and measured distances) as they measured when the drag began, in a figure of up to 250 points and 400 lengths. In a larger one, or one so tangled that finding out what fits would take too long, each point keeps its distance from the origin instead, moving along its ray from there. The points move as little as they must, and a point that nothing joins to another keeps its place. Where the new plane has no room for all of them, the status line says how many could not be kept. In the Galilean plane time is absolute, so the times along the sides of a triangle must add up. A space-like interval has no counterpart in a plane whose angles turn. A drag of a slider is one undo step.
 
 ## Tools
 
-Point, line, segment, ray, midpoint, intersection, perpendicular, centre, circle, ellipse and hyperbola from two foci, conic through five points, polygon, the two angle tools, reflection in a line, rotation, translation, the parallel and the limiting parallels, the distance, length, area and radius measures, and text.
+Point, line, segment, ray, midpoint, intersection, perpendicular, centre, circle, arc, sector, ellipse and hyperbola from two foci, conic through five points, polygon, the two angle tools, reflection in a line, rotation, translation, the parallel and the limiting parallels, the distance, length, area and radius measures, and text.
 
 A **rotation** turns by an angle of the plane: degrees when angles turn, a rapidity (in the same units) for a boost, a difference of speeds for a Galilean shear. A **translation** moves along the line from its first point to its second by the interval between them; it is two half turns, so it exists in all nine planes. Where K = 0 a line has one **parallel** through a point. Where the absolute is real, the two **limiting parallels** run from the point to where the line meets the absolute, as in the Klein disk.
+
+An **arc** or a **sector** goes the way a turn about its centre does, so where angles do not turn it needs both ends on one side of the centre and of one kind. Points are put on arcs, and curves meet them, only where the arc runs. A Galilean circle is two lines of simultaneous events, and a point on it stays on its line.
 
 **Ellipse and hyperbola** are measured from their foci, so like a circle they look different in every cell: the points whose two distances to the foci have the same sum, or the same difference, as at the point given. Each is one conic of the chart. In the boost row that conic can touch a light line through a focus, and there the sum turns into the difference: both arcs are drawn. The point must be time-like from both foci or space-like from both; otherwise there is no sum to keep, and the status line says so. In the Galilean row only times count, so an ellipse is two lines of simultaneous events outside its foci, and a hyperbola two between them.
 
@@ -61,10 +79,7 @@ The area of a polygon is the integral of `dx dy / Q^(3/2)` over it. At K = 0 tha
 
 ## Limits of this first version
 
-- A point at infinity is undefined.
-- A point cannot be placed on a Galilean circle (a pair of lines).
-- All lengths are kept only in a document of at most 16 points. In a larger one each point keeps its distance from the origin, moving along its ray from there, and the panel says how many of the lengths drawn change.
-- Arcs, sectors, parabolas, loci, constraints and GeoGebra export are not available.
+- Parabolas, tangents, loci, constraints and GeoGebra export are not available.
 - In 3D the plane is shown on its quadric, but solids cannot be built there.
 
 The work still open is listed in [the roadmap](ROADMAP.md).
@@ -72,5 +87,6 @@ The work still open is listed in [the roadmap](ROADMAP.md).
 ## Code
 
 - `crates/pnm-core/src/ck.rs`: the kernel. Distances, angles, poles, perpendiculars, reflections, midpoints, circles, the absolute and light directions, cross-checked against the hyperbolic, spherical and Minkowski kernels.
-- `crates/pnm-core/src/ckconstruct.rs`: the constructions, measures and drawing.
+- `crates/pnm-core/src/ckconstruct.rs`: the constructions, measures and drawing, in both pictures.
+- `crates/pnm-core/src/bend.rs` and `constraints.rs`: what a slider keeps, and the solver that keeps it.
 - `apps/web/src/lib/geometries.ts`: `CK_CELLS`, the table.

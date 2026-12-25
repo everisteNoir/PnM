@@ -106,7 +106,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Inversive geometry: circles and lines as one kind, Möbius maps, touching circles, chains and packings, a flow between two poles, and the Riemann sphere (2026-12-24).
 - [x] Normed planes and Hilbert geometry: circles at equal steps about the chosen point, a grid of the domain that crowds towards its edge, and smooth changes of unit circle and domain (2026-12-24).
 - [x] Cayley–Klein: arcs and sectors, where a turn of the plane reaches from one end to the other (2026-12-23).
-- [ ] Cayley–Klein, still open: a conformal disk model for K ≠ 0; points at infinity; points on arcs.
+- [x] Cayley–Klein: a picture with true angles for K ≠ 0, points at infinity, points on arcs, sectors and Galilean circles (2026-12-25).
 - [x] Minkowski spacetime: intervals, rapidities, boosts and light lines (2026-12-17), and a 3D view on its two flat sheets (2026-12-23).
 - [x] Torus, Möbius strip and Klein bottle: their rectangle on the canvas, 3D for the first two, and switching between them and the plane with the construction kept (2026-12-17).
 - [x] Arcs, sectors, half circles, tangent lines, loci and constraints on those three, over their sides (2026-12-24).
@@ -124,7 +124,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Ellipse, hyperbola and parabola by foci and directrix on the sphere and in the elliptic plane, drawn in 2D and on the globe or hemisphere.
 - [x] A polar grid above K = 0 that cross-fades with the square grid; the curvature slider travels with a bend chosen by name.
 - [x] Spherical and elliptic conics: by five points, intersections with lines, circles and other conics, tangents at a point and points held on them (2026-12-19).
-- [ ] Keeping every length when the figure has more than 16 free points. Since 2026-12-19 each point keeps its distance from the origin exactly (a secant search along its ray, about 2 ms a frame at 1000 points) and the panel counts the lengths that change; keeping all of them needs a sparse solver, possibly with the decision spread over several frames.
+- [x] Keeping every length in figures of up to 250 free points and 400 lengths, with a sparse solver (2026-12-25). In larger ones each point keeps its distance from the origin exactly and the panel counts the lengths that change.
 - [x] Interaction tests (`scripts/ui-test.mjs`) for the new tools in the curved planes: centres, a measured distance, a fixed point and text on the sphere kept through a bend, and conics on the sphere, in the elliptic and in the hyperbolic plane (2026-12-19).
 - [x] A document opened at K > 0 shows the polar grid at once instead of cross-fading from the square one (2026-12-19).
 
