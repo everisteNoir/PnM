@@ -3180,6 +3180,106 @@ const TESTS = [
     await opened(page);
     expect(await page.evaluate('window.frame !== document.querySelector("canvas[aria-label=\\"Geometry construction canvas\\"]").toDataURL()'), 'the canvas stayed as it was');
   })],
+  ['builds solids, limiting parallels and tangents in hyperbolic space', (page) => inked(page, async () => {
+    // Opened with something built in it, the 3D view shows the space. The side from A to B goes through the middle of the ball, so it looks straight.
+    const places = [[-.3, 0, 0, 'A'], [.3, 0, 0, 'B'], [0, 0, .4, 'C'], [.1, -.5, -.4, 'D'], [-.5, .1, -.6, 'E'], [.6, .3, -.55, 'F']];
+    const solids = places.map(([x, y, z, label], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+    solids.push({ id: 7, kind: { type: 'line', data: { a: 5, b: 6 } } });
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([], { solids, next_solid_id: 8, geometry: { family: 'hyperbolic', model: 'poincare_disk' } }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`${JSON.stringify(places.map((p) => p[3]))}.every((name) => words[name])`, 'the points in the ball');
+    await still3d(page);
+    expect(await page.evaluate(`document.querySelector('button.view-toggle').textContent`) === '3D space', 'what is built in the space does not open there');
+    expect(await page.evaluate(`document.querySelector('.tag3d').textContent`) === '7 objects', `the bar counts ${await page.evaluate(`document.querySelector('.tag3d').textContent`)}`);
+    const spots = await page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(); return Object.fromEntries(Object.entries(words).map(([name, { x, y }]) => [name, [b.x + x - 9, b.y + y + 9]])); })()`);
+    const between = (p, q, part = .5) => spots[p].map((v, i) => v + part * (spots[q][i] - v));
+    const built = async (count, what) => { await page.until(`JSON.parse(eng.solids_json()).length === ${count}`, what); await still3d(page); return (await page.evaluate('JSON.parse(eng.solids_json())')).at(-1); };
+    // The tools of flat space alone are not offered.
+    const tools = await page.evaluate(`(async () => { const all = []; for (const more of document.querySelectorAll('.dock button')) all.push(more.getAttribute('aria-label')); return all; })()`);
+    expect(!tools.some((name) => /Prism|Dilate|Cone/.test(name)), `the toolbar offers ${tools}`);
+    await pick(page, 'Limiting parallels to a line');
+    await page.click(...spots.D);
+    // The line from E to F bows: it is where the picture is brightest above the straight way between them.
+    const onLine = (part) => page.evaluate(`(() => {
+      const c = document.querySelector('canvas.space3d'), b = c.getBoundingClientRect(), s = c.width / b.width, [x, low] = ${JSON.stringify(between('E', 'F', part))}, high = low - 60;
+      const p = c.getContext('2d').getImageData(Math.round((x - b.x) * s), Math.round((high - b.y) * s), 1, Math.round((low - high) * s)).data;
+      let best = 0;
+      for (let i = 0; i < p.length; i += 4) if (p[i] > p[best]) best = i;
+      return [x, high + best / 4 / s];
+    })()`);
+    await page.click(...await onLine(.5));
+    const limit = await built(9, 'the two limiting parallels');
+    expect(limit.kind.type === 'limiting_line' && limit.kind.data.index === 1 && limit.kind.data.line === 7, JSON.stringify(limit));
+    await page.key('z', 'ctrl');
+    await page.key('z', 'ctrl');
+    await built(7, 'the parallels to be undone');
+    await pick(page, 'Cube (its angles are below 90°)');
+    for (const name of ['A', 'B', 'C']) await page.click(...spots[name]);
+    const cube = await built(8, 'the cube');
+    expect(cube.kind.type === 'cube', JSON.stringify(cube));
+    await pick(page, 'Volume');
+    await page.click(...between('A', 'B', .25));
+    const volume = await built(9, 'its volume');
+    expect(volume.kind.data.targets?.[0] === cube.id, JSON.stringify(volume));
+    // A cube of the flat space with the same side, 2.476 long, would have more than twice the room.
+    const says = await page.evaluate(`Object.keys(words).filter((word) => /^\\d+\\.\\d+$/.test(word))`);
+    expect(says.length === 1 && Number(says[0]) > 1 && Number(says[0]) < 2.476 ** 3 / 2, `the cube is said to have ${says}`);
+    // A point put on the line is held by it, and one of the space does not leave the ball.
+    await page.key('Escape');
+    await page.key('p');
+    await page.click(...await onLine(.7));
+    const held = await built(10, 'a point held on the line');
+    expect(held.kind.type === 'point_on' && held.kind.data.object === 7, JSON.stringify(held));
+    await page.key('v');
+    const aside = [spots.F[0] - 60, spots.F[1] - 10], place = () => page.evaluate(`JSON.parse(eng.solids_json())[5].kind.data.position`);
+    await page.drag(spots.F, aside);
+    await page.until(`JSON.parse(eng.solids_json())[5].kind.data.position.x < .5`, 'F to be dragged');
+    await page.drag(aside, [1270, 400]);
+    await page.until(`document.querySelector('.hint3d')?.textContent === 'A point of hyperbolic space stays inside the ball'`, 'the edge of the ball to be told');
+    const { x, y, z } = await place();
+    expect(Math.hypot(x, y, z) < 1, `F was dragged to ${x}, ${y}, ${z}`);
+  })],
+  ['goes between hyperbolic space and the surfaces of its plane, and keeps what is built in both', async (page) => {
+    await start(page);
+    await page.press('.bend-marks button', 'hyperbolic');
+    await page.key('p');
+    await page.click(600, 380);
+    await page.untilDraft((list) => list.length === 1, 'a point of the plane');
+    await page.press('button[aria-label="Switch to 3D"]');
+    const choose = async (from, to) => {
+      await page.until(`document.querySelector('button.view-toggle')?.textContent === '${from}'`, from);
+      await still3d(page);
+      await page.press('button.view-toggle', from);
+      await page.press('[role="menuitemradio"]', to);
+      await page.until(`document.querySelector('.hint3d')?.textContent.includes('drag to orbit')`, `the ${to}`);
+    };
+    const solids = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? '{}').solids ?? [])`;
+    await choose('Hemisphere', '3D space');
+    await still3d(page);
+    await page.key('p');
+    await page.click(700, 420);
+    await page.until(`${solids}.length === 1`, 'a point of the space');
+    // Points are placed on the work plane, whose height the box beside the name sets.
+    await page.evaluate(`(() => { const box = document.querySelector('.zchip input'); box.value = '.5'; box.dispatchEvent(new Event('input', { bubbles: true })); box.blur(); })()`);
+    await page.click(640, 300);
+    await page.until(`${solids}.length === 2 && ${solids}[1].kind.data.position.z === .5`, 'a point above the plane');
+    await choose('3D space', 'Hyperboloid');
+    await page.key('p');
+    await page.click(640, 400);
+    await page.untilDraft((list) => list.length === 2, 'a point on the hyperboloid');
+    await choose('Hyperboloid', '3D space');
+    expect(await page.evaluate(`${solids}.length`) === 2, 'the points of the space are gone');
+    // Where the drawing is opened again, it shows the space.
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas');
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`document.querySelector('button.view-toggle')?.textContent === '3D space'`, 'the space of the draft');
+  }],
 ];
 
 async function main() {

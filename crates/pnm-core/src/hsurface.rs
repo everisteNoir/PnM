@@ -662,13 +662,12 @@ fn skin_face(out: &mut Vec<Item>, ring: Vec<Vec3>, opacity: f64) {
     out.push(face);
 }
 
-/// The skin of one half of the unit sphere that bounds the ball: bands of latitude and longitude.
-fn shell_skin(out: &mut Vec<Item>, upper: bool, opacity: f64) {
-    const BANDS: u32 = 8;
+/// The skin of one half of the unit sphere that bounds the ball: `bands` of latitude, and longitude.
+fn shell_skin(out: &mut Vec<Item>, upper: bool, opacity: f64, bands: u32) {
     const SIDES: u32 = 64;
     let side = if upper { 1.0 } else { -1.0 };
     let at = |band: u32, k: u32| {
-        let latitude = side * PI / 2.0 * f64::from(band) / f64::from(BANDS);
+        let latitude = side * PI / 2.0 * f64::from(band) / f64::from(bands);
         let longitude = TAU * f64::from(k) / f64::from(SIDES);
         Vec3::new(
             latitude.cos() * longitude.cos(),
@@ -676,10 +675,10 @@ fn shell_skin(out: &mut Vec<Item>, upper: bool, opacity: f64) {
             latitude.sin(),
         )
     };
-    for band in 0..BANDS {
+    for band in 0..bands {
         for k in 0..SIDES {
             let mut ring = vec![at(band, k), at(band, k + 1), at(band + 1, k + 1)];
-            if band + 1 < BANDS {
+            if band + 1 < bands {
                 ring.push(at(band + 1, k));
             }
             // Both halves go round the same way seen from outside, so their faces agree where they meet.
@@ -695,11 +694,14 @@ fn shell_skin(out: &mut Vec<Item>, upper: bool, opacity: f64) {
 /// space is seen through it.
 pub fn ball_skin() -> Vec<Item> {
     let mut out = Vec::new();
-    shell_skin(&mut out, true, BALL_SKIN);
-    shell_skin(&mut out, false, BALL_SKIN);
+    // It stands still, so it can be as round as it looks.
+    shell_skin(&mut out, true, BALL_SKIN, 2 * BANDS);
+    shell_skin(&mut out, false, BALL_SKIN, 2 * BANDS);
     out
 }
 
+/// Bands of latitude on the skin of a half sphere.
+const BANDS: u32 = 8;
 /// How solid the skin of the ball's sphere is: the space inside is seen through it.
 const BALL_SKIN: f64 = 0.45;
 /// How solid the skin of a surface the plane is shown on is.
@@ -734,11 +736,13 @@ impl Lift {
             ),
         };
         let mut out = Vec::new();
+        // The whole ball shows its outline, so it is rounder than a half sphere that is built on.
+        let bands = if low > 0.0 { BANDS * 3 / 2 } else { BANDS };
         if up > 0.0 {
-            shell_skin(&mut out, true, up);
+            shell_skin(&mut out, true, up, bands);
         }
         if low > 0.0 {
-            shell_skin(&mut out, false, low);
+            shell_skin(&mut out, false, low, bands);
         }
         // A face is left out where the surface does not reach one of its corners.
         let quad = |out: &mut Vec<Item>, corners: &[Vec2], opacity: f64| {

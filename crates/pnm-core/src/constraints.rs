@@ -795,12 +795,38 @@ impl System {
         out
     }
 
+    /// The row of a distance between two points of a Cayley–Klein plane, which a bend asks for of every length drawn and in
+    /// every frame; `None` for any other constraint.
+    fn slopes(&self, part: &Part, slot: &[usize], x: &[f64]) -> Option<Row> {
+        let (Some(plane), Constraint::Distance { a, b, .. }) = (self.signature, &part.constraint)
+        else {
+            return None;
+        };
+        let at = |id: &ObjectId| match part.named.iter().find(|(named, _)| named == id)?.1 {
+            Source::Unknown(i) => Some(self.place(x, i)),
+            Source::Held(at) => Some(at),
+            Source::Built => None,
+        };
+        let slopes = plane.slopes(at(a)?, at(b)?)?;
+        self.work.set(self.work.get() + 1);
+        let of = |i: &usize| slopes[usize::from(self.ids[*i] == *b)];
+        let row = part.points.iter().flat_map(|i| {
+            let (at, slope) = (2 * slot[*i], of(i));
+            [(at, slope.x), (at + 1, slope.y)]
+        });
+        Some(row.collect())
+    }
+
     /// The rows of the Jacobian of a piece, by central differences, with the part each belongs to. The unknowns are
     /// numbered by the points of the piece, among which `slot` has the place of each point.
     fn jacobian(&self, piece: &Piece, slot: &[usize], x: &mut [f64]) -> Vec<(usize, Row)> {
         let mut rows: Vec<(usize, Row)> = Vec::new();
         let (mut plus, mut minus) = (Vec::new(), Vec::new());
         for part in &piece.parts {
+            if let Some(row) = self.slopes(&self.parts[*part], slot, x) {
+                rows.push((*part, row));
+                continue;
+            }
             let first = rows.len();
             for i in &self.parts[*part].points {
                 for axis in 0..2 {

@@ -619,7 +619,18 @@ pub enum ObjectKind {
     },
 }
 
+fn unreadable(error: serde_json::Error) -> GeometryError {
+    GeometryError::InvalidProject(error.to_string())
+}
+
 impl ObjectKind {
+    /// The kinds in a JSON list. They are read as those of a file are: another way to read them would be compiled a second
+    /// time, and the readers are a good part of what a visitor of the web app downloads.
+    pub fn list_from_json(source: &str) -> Result<Vec<Self>, GeometryError> {
+        let value: serde_json::Value = serde_json::from_str(source).map_err(unreadable)?;
+        serde_json::from_value(value).map_err(unreadable)
+    }
+
     /// Objects this object is defined from.
     pub fn dependencies(&self) -> Vec<ObjectId> {
         match self {
@@ -3494,11 +3505,9 @@ impl Construction {
                 MAX_PROJECT_BYTES / (1024 * 1024)
             )));
         }
-        let mut value: serde_json::Value = serde_json::from_str(source)
-            .map_err(|error| GeometryError::InvalidProject(error.to_string()))?;
+        let mut value: serde_json::Value = serde_json::from_str(source).map_err(unreadable)?;
         migrate(&mut value)?;
-        let construction: Self = serde_json::from_value(value)
-            .map_err(|error| GeometryError::InvalidProject(error.to_string()))?;
+        let construction: Self = serde_json::from_value(value).map_err(unreadable)?;
         construction.validate()?;
         Ok(construction)
     }

@@ -47,6 +47,13 @@ pub enum SolidKind {
         through: SolidId,
         line: SolidId,
     },
+    /// The line of hyperbolic space through `through` that meets the straight object `line` at infinity; `index` (0 or 1)
+    /// picks the end of `line` it goes to.
+    LimitingLine {
+        through: SolidId,
+        line: SolidId,
+        index: u8,
+    },
     /// Line through `through` perpendicular to `plane`.
     PerpLine {
         through: SolidId,
@@ -303,6 +310,12 @@ enum Cat {
 }
 
 impl SolidKind {
+    /// The kind given as JSON, read as [`crate::ObjectKind::list_from_json`] reads its list.
+    pub fn from_json(source: &str) -> Result<Self, GeometryError> {
+        let value: serde_json::Value = serde_json::from_str(source).map_err(crate::unreadable)?;
+        serde_json::from_value(value).map_err(crate::unreadable)
+    }
+
     fn category(&self) -> Option<Cat> {
         use SolidKind::*;
         match self {
@@ -322,6 +335,7 @@ impl SolidKind {
             | Line { .. }
             | Ray { .. }
             | ParallelLine { .. }
+            | LimitingLine { .. }
             | PerpLine { .. }
             | PlanePlane { .. }
             | AngleBisector { .. }
@@ -361,7 +375,9 @@ impl SolidKind {
             Midpoint { a, b } | Segment { a, b } | Line { a, b } | Ray { a, b } => {
                 vec![(*a, p), (*b, p)]
             }
-            ParallelLine { through, line } => vec![(*through, p), (*line, Cat::Straight)],
+            ParallelLine { through, line } | LimitingLine { through, line, .. } => {
+                vec![(*through, p), (*line, Cat::Straight)]
+            }
             PerpLine { through, plane } | ParallelPlane { through, plane } => {
                 vec![(*through, p), (*plane, Cat::Plane)]
             }
@@ -433,7 +449,9 @@ impl SolidKind {
             | PlanePlane { a, b }
             | BisectorPlane { a, b }
             | Vector { a, b } => vec![a, b],
-            ParallelLine { through, line } => vec![through, line],
+            ParallelLine { through, line } | LimitingLine { through, line, .. } => {
+                vec![through, line]
+            }
             PerpLine { through, plane } | ParallelPlane { through, plane } => vec![through, plane],
             Plane { a, b, c } | Circle { a, b, c } | Cube { a, b, c } => vec![a, b, c],
             PerpPlane { through, a, b } => vec![through, a, b],
@@ -950,6 +968,7 @@ fn evaluate(
         }
         Line { a, b } => two(point(a)?, point(b)?, f64::NEG_INFINITY, f64::INFINITY)?,
         Ray { a, b } => two(point(a)?, point(b)?, 0.0, f64::INFINITY)?,
+        LimitingLine { .. } => return None, // the flat space has none
         ParallelLine { through, line } => {
             let (_, dir, ..) = straight(line)?;
             Value::Straight {
@@ -1370,6 +1389,7 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
             SolidKind::PointOn { at, .. } if !at.is_valid() => return bad("point out of range"),
             SolidKind::LineSphere { index, .. }
             | SolidKind::TangentLine { index, .. }
+            | SolidKind::LimitingLine { index, .. }
             | SolidKind::Dandelin { index, .. }
                 if *index > 1 =>
             {
@@ -1769,8 +1789,8 @@ impl Construction {
             return Err(GeometryError::InvalidCoordinate);
         }
         if self.is_hyperbolic() && !crate::hsolid::supports(&SolidKind::Point { position }) {
-            return Err(GeometryError::InvalidProject(
-                "a point of hyperbolic space stays inside the ball".into(),
+            return Err(GeometryError::Refused(
+                "A point of hyperbolic space stays inside the ball".into(),
             ));
         }
         match self.solids.iter_mut().find(|s| s.id == id) {
@@ -1789,8 +1809,8 @@ impl Construction {
     }
 
     /// Copies the 3D objects `ids` with everything they are built from, so that the copy moves on its
-    /// own; the free points of the copy are shifted by `offset` (or by its opposite, or not at all, when
-    /// that would take a point out of hyperbolic space). Labels are not copied. Returns the copies of
+    /// own; the free points of the copy are shifted by `offset`, in hyperbolic space as the motion that takes the centre
+    /// there (or by its opposite, or not at all, when that would take a point out of the space). Labels are not copied. Returns the copies of
     /// `ids`, in their order; nothing changes when the copy cannot be made.
     pub fn duplicate_solids(
         &mut self,
@@ -1822,10 +1842,18 @@ impl Construction {
             .cloned()
             .collect();
         let hyperbolic = self.is_hyperbolic();
+        // In hyperbolic space the copy is moved as a whole there, so that it keeps its lengths and angles.
+        let moved = |p: Vec3, d: Vec3| {
+            if hyperbolic {
+                crate::hsolid::add(d, p)
+            } else {
+                p.add(d)
+            }
+        };
         let fits = |d: Vec3| {
             originals.iter().all(|s| match s.kind {
                 SolidKind::Point { position } => {
-                    let position = position.add(d);
+                    let position = moved(position, d);
                     position.is_valid()
                         && (!hyperbolic || crate::hsolid::supports(&SolidKind::Point { position }))
                 }
@@ -1845,17 +1873,22 @@ impl Construction {
             copy.label = None;
             copy.kind.map_ids(&|id| renamed[&id]);
             if let SolidKind::Point { position } = &mut copy.kind {
-                *position = position.add(offset);
+                *position = moved(*position, offset);
             }
             renamed.insert(original.id, copy.id);
             self.solids.push(copy);
         }
         let solved = validate(&self.solids).is_ok() && {
-            let values = solve(&self.solids, &self.parameter_values());
+            let there: BTreeSet<SolidId> = if hyperbolic {
+                self.hyperbolic_there()
+            } else {
+                let values = solve(&self.solids, &self.parameter_values());
+                values.into_keys().collect()
+            };
             // What is not there now, such as the far sphere of a parabola, has a copy that is not there either.
             renamed
                 .iter()
-                .all(|(from, to)| values.contains_key(to) || !values.contains_key(from))
+                .all(|(from, to)| there.contains(to) || !there.contains(from))
         };
         if !solved {
             self.solids.truncate(before.0);

@@ -3,6 +3,7 @@ use pnm_core::geometry::{
     SurfaceKind,
 };
 use pnm_core::inversive::{FlowKind, MotionConfig};
+use pnm_core::space::{Item, ItemKind, Space};
 use pnm_core::symmetry::{Deck, SymmetryConfig};
 use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Ruling, Vec2};
 use wasm_bindgen::prelude::*;
@@ -23,7 +24,7 @@ pub struct PnmEngine {
     surface: Option<pnm_core::Lift>,
     /// Whether the 3D view wants the skin of its surfaces, to shade them (the Manim stage).
     skin: bool,
-    /// The lines left out of the last [`Self::space_json`], for [`Self::space_lines`].
+    /// The points left out of the last [`Self::space_json`], for [`Self::space_lines`].
     lines: Vec<f64>,
     /// The unit of length a flat quadric is shown in, chosen by [`Self::fit_surface`].
     unit: f64,
@@ -825,7 +826,7 @@ impl PnmEngine {
     /// Adds objects that only inversive geometry has, given as a JSON list of their kinds, in one undo step; a flow takes the
     /// place of the one there is. Returns their IDs.
     pub fn add_inversive(&mut self, kinds_json: &str) -> Result<Vec<u32>, JsValue> {
-        let kinds: Vec<ObjectKind> = serde_json::from_str(kinds_json).map_err(js_error)?;
+        let kinds = ObjectKind::list_from_json(kinds_json).map_err(js_error)?;
         let made = self
             .history
             .add_inversive(&mut self.construction, kinds)
@@ -1747,75 +1748,83 @@ impl PnmEngine {
     }
 
     /// The 3D items of the document as JSON: imported static geometry plus the live objects
-    /// (those carry an `id`). On the quadric of a Cayley–Klein plane its polylines are empty, and
-    /// [`Self::space_lines`] gives their points.
+    /// (those carry an `id`). Its polylines and polygons are empty, and [`Self::space_lines`] gives their points;
+    /// polygons that differ in nothing else are one there.
     pub fn space_json(&mut self) -> Result<String, JsValue> {
+        // Thousands of points on every move of the pointer: as text they cost more than everything else.
+        self.lines.clear();
+        let mut items: Vec<Item> = Vec::new();
+        for mut item in self.space_items() {
+            let runs = match &mut item.kind {
+                ItemKind::Polyline { runs } => std::mem::take(runs),
+                ItemKind::Polygon { ring } => vec![std::mem::take(ring)],
+                _ => Vec::new(),
+            };
+            let face = matches!(item.kind, ItemKind::Polygon { .. });
+            let drawn = face || matches!(item.kind, ItemKind::Polyline { .. });
+            if face && items.last() == Some(&item) {
+                self.lines.pop(); // one more face of the same
+            } else {
+                items.push(item);
+            }
+            for run in runs.iter().filter(|run| !run.is_empty()) {
+                self.lines.push(run.len() as f64);
+                self.lines.extend(run.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+            if drawn {
+                self.lines.push(0.0);
+            }
+        }
+        serde_json::to_string(&Space { items }).map_err(js_error)
+    }
+
+    fn space_items(&self) -> Vec<Item> {
         if let Some(lift) = self.lift() {
             // The plane on a surface, with the space fading while the ball comes or goes.
-            let mut space = pnm_core::space::Space {
-                items: self.construction.hyperbolic_surface_items(lift),
-            };
+            let mut items = self.construction.hyperbolic_surface_items(lift);
             if self.skin {
-                space.items.extend(lift.skin());
+                items.extend(lift.skin());
             }
-            return serde_json::to_string(&space).map_err(js_error);
+            return items;
         }
         let curved = self.construction.on_curved_surface();
         if !curved && !self.construction.glued_domain().is_empty() {
-            let space = pnm_core::space::Space {
-                items: self.construction.glued_surface_items(),
-            };
-            return serde_json::to_string(&space).map_err(js_error);
+            return self.construction.glued_surface_items();
         }
-        let ball = self.construction.is_inversive();
-        if ball || curved || self.construction.on_quadric() {
-            // A curved surface, a Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite
-            // points, or the Riemann sphere above the flat picture.
-            let mut space = pnm_core::space::Space {
-                items: if ball {
-                    let mut items = self.construction.riemann_sphere_items();
-                    items.extend(self.construction.riemann_sphere_shadow());
-                    items
-                } else if curved {
-                    self.construction.curved_surface_items(self.twist)
-                } else {
-                    self.construction.ck_surface_items(self.unit)
-                },
-            };
-            // Thousands of points on every move of the pointer: as text they cost more than everything else.
-            self.lines.clear();
-            for item in &mut space.items {
-                if let pnm_core::space::ItemKind::Polyline { runs } = &mut item.kind {
-                    for run in runs.drain(..) {
-                        self.lines.push(run.len() as f64);
-                        self.lines.extend(run.iter().flat_map(|p| [p.x, p.y, p.z]));
-                    }
-                    self.lines.push(0.0);
-                }
-            }
-            return serde_json::to_string(&space).map_err(js_error);
+        // A curved surface, a Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite
+        // points, or the Riemann sphere above the flat picture.
+        if self.construction.is_inversive() {
+            let mut items = self.construction.riemann_sphere_items();
+            items.extend(self.construction.riemann_sphere_shadow());
+            return items;
         }
-        let mut space = self.construction.space.clone();
+        if curved {
+            return self.construction.curved_surface_items(self.twist);
+        }
+        if self.construction.on_quadric() {
+            return self.construction.ck_surface_items(self.unit);
+        }
+        let mut items = self.construction.space.items.clone();
         let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
-        space.items.extend(self.construction.solid_items(reach));
+        items.extend(self.construction.solid_items(reach));
         if self.construction.geometry.family == GeometryFamily::Hyperbolic {
             // The boundary of the ball the space is shown in.
-            space.items.push(pnm_core::hyperbolic_boundary());
+            items.push(pnm_core::hyperbolic_boundary());
             if self.skin {
-                space.items.extend(pnm_core::ball_skin());
+                items.extend(pnm_core::ball_skin());
             }
         }
         if self.construction.geometry.family == GeometryFamily::Spherical {
             // A spherical document is shown as a globe: the sphere's graticule with the figure on it.
-            space.items.extend(self.construction.spherical_items());
+            items.extend(self.construction.spherical_items());
         } else if self.construction.geometry.family == GeometryFamily::Elliptic {
             // An elliptic one as a hemisphere whose rim is glued to itself.
-            space.items.extend(self.construction.elliptic_items());
+            items.extend(self.construction.elliptic_items());
         } else if self.construction.geometry.family == GeometryFamily::Projective {
             // A projective one as the sphere model: points are pairs of opposite points, lines great circles.
-            space.items.extend(self.construction.projective_items());
+            items.extend(self.construction.projective_items());
         }
-        serde_json::to_string(&space).map_err(js_error)
+        items
     }
 
     /// The copies of a kaleidoscope on the surface shown, for the graphics card: how many groups there are, for each its ID
@@ -1840,8 +1849,8 @@ impl PnmEngine {
         out
     }
 
-    /// The polylines left out of the last [`Self::space_json`], one after another: for each run the number of its
-    /// points and their `x, y, z`, and a 0 after the last run of each.
+    /// The polylines and polygons left out of the last [`Self::space_json`], one after another: for each run or face
+    /// the number of its points and their `x, y, z`, and a 0 after the last of each.
     pub fn space_lines(&mut self) -> Vec<f64> {
         std::mem::take(&mut self.lines)
     }
@@ -1982,7 +1991,7 @@ impl PnmEngine {
             return shown.count();
         }
         self.construction.space.items.len()
-            + self.construction.solid_items(1.0e5).len()
+            + self.construction.solids.len()
             + match self.construction.geometry.family {
                 GeometryFamily::Spherical => self.construction.spherical_items().len(),
                 GeometryFamily::Projective => self.construction.projective_items().len(),
@@ -2026,7 +2035,7 @@ impl PnmEngine {
 
     /// Adds a live 3D object given as JSON (`{"type":"segment","data":{"a":1,"b":2}}`).
     pub fn add_solid(&mut self, kind_json: &str) -> Result<u32, JsValue> {
-        let kind: pnm_core::solid::SolidKind = serde_json::from_str(kind_json).map_err(js_error)?;
+        let kind = pnm_core::solid::SolidKind::from_json(kind_json).map_err(js_error)?;
         self.solid_edit(|c| c.add_solid(kind))
     }
 

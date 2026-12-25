@@ -6,7 +6,7 @@
   import { legibleHex } from './lib/ground';
   import { isManim, onTheme } from './lib/theme';
   import { readCopies } from './lib/spaceCopies';
-  import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem } from './lib/viewer3d';
+  import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem, type Vec3 } from './lib/viewer3d';
   import type { PnmEngine } from './lib/types';
 
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
@@ -75,7 +75,7 @@
     { id: 'perp_plane', label: 'Perp plane', title: 'Plane through a point, perpendicular to a line direction', picks: ['point', 'point', 'point'], hints: ['Choose the point it passes through', 'choose the start of the direction', 'choose its end'], build: ([through, a, b]) => [kind('perp_plane', { through, a, b })] },
     { id: 'parallel_plane', label: 'Parallel plane', title: 'Plane through a point, parallel to a plane', picks: ['point', 'plane'], hints: ['Choose the point', 'choose the plane'], build: ([through, plane]) => [kind('parallel_plane', { through, plane })] },
     { id: 'perp_line', label: 'Perp line', title: 'Line through a point, perpendicular to a plane', picks: ['point', 'plane'], hints: ['Choose the point', 'choose the plane'], build: ([through, plane]) => [kind('perp_line', { through, plane })] },
-    { id: 'parallel_line', label: 'Parallel line', title: 'Line through a point, parallel to a line', picks: ['point', 'straight'], hints: ['Choose the point', 'choose the line'], build: ([through, line]) => [kind('parallel_line', { through, line })] },
+    { id: 'parallel_line', label: 'Parallel line', title: 'Line through a point, parallel to a line', picks: ['point', 'straight'], hints: ['Choose the point', 'choose the line'], build: ([through, line]) => (ball ? [0, 1].map((index) => kind('limiting_line', { through, line, index })) : [kind('parallel_line', { through, line })]) },
     { id: 'sphere', label: 'Sphere', title: 'Sphere from centre and a point on it', picks: ['point', 'point'], hints: ['Choose the centre', 'choose a point on the sphere'], build: ([center, through]) => [kind('sphere', { center, through })] },
     { id: 'circle', label: 'Circle', title: 'Circle through three points', picks: ['point', 'point', 'point'], hints: ['Choose the first point', 'the second', 'the third'], build: ([a, b, c]) => [kind('circle', { a, b, c })] },
     { id: 'polygon', label: 'Polygon', title: 'Polygon: click vertices, then Enter or the first vertex', picks: ['point'], variable: true, hints: ['Choose the vertices, then press Enter'], build: (ids) => [kind('polygon', { vertices: ids })] },
@@ -106,7 +106,7 @@
 
   const CATEGORY: Record<string, Cat | 'shape' | 'circle' | 'section'> = {
     point: 'point', midpoint: 'point', line_plane: 'point', line_sphere: 'point',
-    segment: 'straight', line: 'straight', ray: 'straight', parallel_line: 'straight', perp_line: 'straight', plane_plane: 'straight',
+    segment: 'straight', line: 'straight', ray: 'straight', parallel_line: 'straight', limiting_line: 'straight', perp_line: 'straight', plane_plane: 'straight',
     plane: 'plane', perp_plane: 'plane', parallel_plane: 'plane', bisector_plane: 'plane', tangent_plane: 'plane', vector: 'straight',
     angle_bisector: 'straight', reflect: 'point', rotate: 'point', translate: 'point', dilate: 'point',
     sphere: 'sphere', sphere_radius: 'sphere', circle: 'circle', plane_sphere: 'circle',
@@ -172,35 +172,50 @@
   /** Re-reads the objects from the engine. `animate` false shows a freshly opened document at once. */
   type SolidInfo = { id: number; kind: { type: string; data?: unknown }; hidden?: boolean };
   let solidsCache: SolidInfo[] | null = null;
+  /** The skin of the ball's sphere, which never changes: read once and kept. */
+  let ballSkin: SpaceItem[] | null = null;
   /** The plane on its quadric whose grid the viewer has. */
   let netOf = '';
+  /** What the engine shows in 3D, with the points it gives as numbers put back in place. */
+  function readSpace(from: PnmEngine): SpaceData {
+    const items: SpaceItem[] = [];
+    const list = (JSON.parse(from.space_json()) as SpaceData).items, numbers = from.space_lines();
+    let i = 0;
+    for (const item of list) {
+      const { kind } = item;
+      if (kind.type !== 'polyline' && kind.type !== 'polygon') { items.push(item); continue; }
+      const runs: Vec3[][] = [];
+      for (let n = numbers[i++]; n > 0; n = numbers[i++]) {
+        const run: Vec3[] = [];
+        for (; n > 0; n--, i += 3) run.push({ x: numbers[i], y: numbers[i + 1], z: numbers[i + 2] });
+        runs.push(run);
+      }
+      if (kind.type === 'polyline') items.push({ ...item, kind: { type: 'polyline', data: { runs } } });
+      else for (const ring of runs) items.push({ ...item, kind: { type: 'polygon', data: { ring } } });
+    }
+    return { items };
+  }
+
   /**
    * `moving` is for a point being dragged: what each object is made of cannot change then, so the definitions are
    * not read and parsed again on every pointer move (only the geometry is). `still` keeps the size of the scene.
    */
   export function sync(animate = true, moving = false, still = false): void {
     if (!engine || !viewer) return;
-    engine.set_skin(isManim());
+    const shaded = isManim();
+    engine.set_skin(shaded && !(ball && ballSkin));
     // The grid of a quadric or a curved surface depends on the plane alone, so it is not made again while a point is dragged.
     const signature = `${engine.surface_reach()}|${engine.signature()}|${engine.surface_state()}`;
     if (signature !== netOf) { netOf = signature; engine.fit_surface(); viewer.setNet(engine.surface_grid(), engine.surface_reach()); viewer.setSheet(engine.surface_mesh()); }
     // Twisted open, the wormhole becomes a staircase that needs more room.
     const twisted = engine.surface_state()[2];
     if (twisted !== undefined) viewer.set({ minExtent: roomFor(surface) + 1.6 * twisted });
-    const data = JSON.parse(engine.space_json()) as SpaceData;
-    data.copies = readCopies(engine.space_copies());
-    const lines = engine.space_lines();
-    if (lines.length) {
-      let i = 0;
-      for (const { kind } of data.items) {
-        if (kind.type !== 'polyline') continue;
-        for (let n = lines[i++]; n > 0; n = lines[i++]) {
-          const run: { x: number; y: number; z: number }[] = [];
-          for (; n > 0; n--, i += 3) run.push({ x: lines[i], y: lines[i + 1], z: lines[i + 2] });
-          kind.data.runs.push(run);
-        }
-      }
+    const data = readSpace(engine);
+    if (ball && shaded) {
+      if (ballSkin) data.items.push(...ballSkin);
+      else ballSkin = data.items.filter((item) => item.label === 'skin');
     }
+    data.copies = readCopies(engine.space_copies());
     const reuse = moving && solidsCache !== null;
     const solids = reuse ? solidsCache! : (JSON.parse(engine.solids_json()) as SolidInfo[]);
     solidsCache = solids;
@@ -211,7 +226,8 @@
       for (const s of solids) if (s.kind.type === 'tilted_plane') refs.get((s.kind.data as { cone: number }).cone)?.forEach((id) => refs.get(s.id)!.add(id));
       cone = solids.some((s) => s.kind.type === 'cone');
     }
-    planes = data.items.flatMap((item) => {
+    // In the ball planes are curved, and a dragged point is not drawn to them.
+    planes = ball ? [] : data.items.flatMap((item) => {
       if (item.id === undefined || item.id < 0 || item.kind.type !== 'polygon') return [];
       const t = typeOf.get(item.id) ?? '';
       if (!/plane/.test(t) || t === 'plane_sphere' || t === 'plane_plane') return [];
@@ -238,17 +254,16 @@
       item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') ?? tones.get(item.id - FADING_SOLIDS) : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
     // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.
-    if (!globe && !ball && !surface) for (const item of data.items) {
-      if (item.id === undefined) continue;
+    for (const item of data.items) {
+      if (item.id === undefined || (globe && item.id < FADING_SOLIDS)) continue;
       const type = typeOf.get(item.id >= FADING_SOLIDS ? item.id - FADING_SOLIDS : item.id) ?? '';
-      item.body = BODIES[type];
+      item.body = item.id >= FADING_SOLIDS || ball ? (BODIES[type] === 'flat' ? 'hull' : BODIES[type]) : BODIES[type];
     }
     data.items.push(...plane);
     // The shades of a surface's skin are those of a grey body, on any ground.
     for (const item of data.items) if (item.color && item.label !== 'skin') item.color = legibleHex(item.color);
-    // A cone is drawn in many pieces and is one object.
-    const cones = new Set<number>();
-    count = data.items.filter((item) => item.body !== 'cone' || (!cones.has(item.id!) && cones.add(item.id!))).length;
+    // What has no name of its own is a shape of an imported file, or the ball's sphere.
+    count = new Set(data.items.flatMap((item) => item.id ?? [])).size + (ball ? 0 : data.items.filter((item) => item.id === undefined).length);
     const fade = engine.surface_fade();
     viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });
     viewer.setData(data, animate && !first, still && !first);
@@ -347,7 +362,8 @@
   }
 
   const paramOf = (t: Tool) => (t.param === 'angle' ? angle : t.param === 'factor' ? factor : t.param === 'radius' ? radius : 0);
-  const round = (v: number) => Math.round(v * 100) / 100;
+  /** The ball is one unit wide to each side: its points are placed ten times finer. */
+  const round = (v: number) => (ball ? Math.round(v * 1000) / 1000 : Math.round(v * 100) / 100);
 
   function onClick(x: number, y: number): void {
     if (!engine || !viewer || tool === 'select') return;
@@ -711,7 +727,7 @@
 
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
-  $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3, globe, surface: !!surface, nearOnly: !surface });
+  $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3, globe, surface: !!surface, nearOnly: !surface, bent: ball });
   $: if (viewer && visible) { follow(globe, ball, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } }
   $: { viewer?.set({ mesh, tint }); viewer?.kick(); }
   /** Reads the scene again when what it is told from outside changes (the arguments are only there to be watched).

@@ -96,6 +96,11 @@ All notable changes to PnM are documented here.
 - **Points at infinity in the Cayley–Klein planes.** Lines that are parallel in the chart meet there, and lines, circles and
   measures use the point like any other.
 - **Points on arcs and sectors of the Cayley–Klein planes, and on Galilean circles**, and intersections with those arcs.
+- **Hyperbolic space in 3D.** The list of 3D models of a hyperbolic document has **3D space**, the whole of hyperbolic space in the
+  Poincaré ball, which had been taken out of the app. It has nearly all tools of flat space now: new are pyramids and cubes, circles, arcs
+  and sectors, lines and planes perpendicular to one another, bisectors, tangents to a sphere, and the areas, perimeters and volumes of
+  what is built. In place of one parallel through a point there are the two **limiting parallels**, which meet the line at infinity; the
+  angles of a cube are below 90° and get smaller as it grows. Drawings that have objects in space open in it.
 
 ### Changed
 
@@ -118,6 +123,12 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- **Hyperbolic space is quick to drag in:** the many small faces of its bent planes and solids reach the page as numbers instead of text, and
+  the ball itself is worked out once instead of in every frame.
+- Moving K or Time over a figure takes the solver about half the time it took: how a length changes with its ends is a formula now,
+  where it was measured eight times.
+- **The first visit to the web app downloads less:** the engine is 14% smaller (7% compressed), since it had several copies of the code that
+  reads 3D objects.
 - **The solver behind constraints and bending works with the size of a figure instead of its cube.** It takes a figure apart into
   the pieces that hang together, and leaves out of its equations what they do not name. Moving K or Time
   over 200 objects takes about 8 ms of work a frame and over 400 about 13 ms, with all lengths kept, so it stays within a

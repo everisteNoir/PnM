@@ -176,8 +176,9 @@
   /** Tools that exist only in the 3D view, and the 2D tools that have a 3D behaviour. */
   const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cone', 'tilted_plane', 'dandelin', 'measure_volume', 'tangent_line'];
   const IN_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'perpendicular', 'parallel', 'circle', 'circle_three', 'polygon', 'function', 'vector', 'tangent', 'perpendicular_bisector', 'angle_bisector', 'angle', 'reflect', 'rotate', 'translate', 'dilate', 'circle_radius', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'arc', 'sector', 'semicircle', ...SPACE_ONLY]);
-  /** What hyperbolic space (the ball) offers so far. */
-  const HYPERBOLIC_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'line', 'segment', 'ray', 'plane', 'polygon', 'circle', 'circle_radius']);
+  /** What hyperbolic space (the ball) leaves out: planes are not parallel in one way there, and nothing keeps its shape when it is moved along itself or scaled. */
+  const FLAT_3D_ONLY = new Set<DockItem>(['function', 'parallel_plane', 'prism', 'vector', 'dilate', 'cone', 'tilted_plane', 'dandelin']);
+  const LABELS_BALL: Record<string, string> = { parallel: 'Limiting parallels to a line', cube: 'Cube (its angles are below 90°)' };
   const LABELS_3D: Record<string, string> = {
     intersection: 'Intersect (line, plane, sphere, cone)', perpendicular: 'Line perpendicular to a plane', parallel: 'Line parallel to a line',
     vector: 'Vector', tangent: 'Tangent plane to a sphere', perpendicular_bisector: 'Bisector plane of a segment', angle_bisector: 'Angle bisector (line)', angle: 'Angle between three points', reflect: 'Reflect in plane', rotate: 'Rotate about a line', circle_radius: 'Sphere with radius',
@@ -238,7 +239,7 @@
   $: noGrid = traits.grid === null && !isPlain(family, model);
   /** The documents shown in 3D as a sphere with the figure on it, not as a room of solids. */
   $: round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
-  // The surface the 3D view of a hyperbolic document shows the plane on, built on
+  // What the 3D view of a hyperbolic document shows: the space, or the plane on a surface, which is built on
   // like a globe. `onSurface` also holds while one turns into another.
   let surface: SurfaceId = 'hemisphere';
   let onSurface = false;
@@ -259,7 +260,7 @@
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: offered = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' && !round ? HYPERBOLIC_3D.has(id) : !toolAvailable(family, id, surfaceKind) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' && !round ? IN_3D.has(id) && !FLAT_3D_ONLY.has(id) : !toolAvailable(family, id, surfaceKind) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
     .filter((group) => group.tools.length > 0);
   /** The toolbar as the user arranged it (Customize toolbar): hidden tools left out, the rest in their order. */
   let toolbarPrefs: ToolbarPrefs = embedded ? DEFAULT_TOOLBAR : loadToolbar();
@@ -272,8 +273,8 @@
   }
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
-  const labelOf = (id: DockItem, view: string) => (view === '3d' ? LABELS_3D[id] ?? toolMeta(id).label : toolMeta(id).label);
-  const iconOf = (id: DockItem, view: string) => (view === '3d' && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
+  const labelOf = (id: DockItem, view: string) => (view === '2d' ? undefined : (view === 'ball' ? LABELS_BALL[id] : undefined) ?? LABELS_3D[id]) ?? toolMeta(id).label;
+  const iconOf = (id: DockItem, view: string) => (view !== '2d' && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
   const groupOf = (id: DockItem) => TOOL_GROUPS.find((group) => group.tools.includes(id))!;
   const isActive = (id: DockItem) => tool === id;
   $: activeGroupId = groupOf(tool).id;
@@ -289,7 +290,7 @@
   // On a globe or a surface the app builds, so its words go where the 3D view shows its own.
   $: if (onGlobe) space3d?.announce(status);
   /** Which set of tool names and icons the dock shows: the globe is built with the plane's tools. */
-  $: dockView = mode === '3d' && !round ? '3d' : '2d';
+  $: dockView = mode !== '3d' || round ? '2d' : hyper ? 'ball' : '3d';
   /** Whether the 3D view shows objects of space (not the plane's figure on a globe or a surface). */
   $: solids3d = mode === '3d' && !round && !(hyper && onSurface) && !traits.sheet;
   $: if (onGlobe) space3d?.select(selectedId, marqueeIds);
@@ -399,6 +400,7 @@
         ready = true;
         refresh();
         settleGrid();
+        settleSpace();
         // `?bench=1000` builds a repeatable scene and times redraws (PLAN.md §9.4).
         const benchCount = Number(new URLSearchParams(window.location.search).get('bench'));
         if (benchCount > 0 && engine) {
@@ -1710,6 +1712,7 @@
 
   /** What is said on arriving at a surface. */
   function surfaceStatus(): string {
+    if (surface === 'ball') return 'Hyperbolic space in the Poincaré ball · straight lines and planes bow towards its centre · the flat disk is your 2D construction · drag to orbit';
     const hidden = engine?.surface_hidden_points() ?? 0;
     const about = surface === 'hyperboloid' ? 'The hyperboloid · the plane as a sheet of space-time, lines cut by planes through the point below'
       : surface === 'pseudosphere' ? 'The pseudosphere · a strip of the plane rolled into a horn, lines wind round it'
@@ -3796,6 +3799,8 @@
   /** After a whole document was replaced: reset the selection and show it in the view that has something to show. */
   /** A document that opens bent shows the grid of its curvature as it is, without cross-fading from the square one. */
   function settleGrid(): void { polarP = documentK > 0 ? 1 : 0; }
+  /** What is built in hyperbolic space is shown there in 3D, a figure of the plane alone on the hemisphere. */
+  function settleSpace(): void { surface = engine?.solids_json() === '[]' ? 'hemisphere' : 'ball'; }
 
   function finishOpen(): void {
     redoOrder = [];
@@ -3805,8 +3810,9 @@
     refresh();
     settleGrid();
     fitView();
+    settleSpace();
     if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
-    else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; useStored(false); kick(); } else space3d?.reloaded(); }
+    else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; useStored(false); kick(); } else { useStored(true); space3d?.reloaded(); } }
   }
 
   /** Opens the figure the address names. What goes wrong is told on the canvas: embedded, there is no other place. */
@@ -4104,7 +4110,7 @@
   /** Every action and every tool available now, for the command palette. */
   function commandList(): Command[] {
     const action = (id: string, label: string, run: () => void, keys?: string, group = 'Action'): Command => ({ id, label, run, keys, group });
-    const tools = groups.flatMap((group) => group.tools.map((id) => action(`tool-${id}`, labelOf(id, mode), () => setTool(id as Tool), TOOL_META.find((t) => t.id === id)?.shortcut || undefined, group.label)));
+    const tools = groups.flatMap((group) => group.tools.map((id) => action(`tool-${id}`, labelOf(id, dockView), () => setTool(id as Tool), TOOL_META.find((t) => t.id === id)?.shortcut || undefined, group.label)));
     const flat = mode !== '3d';
     return [
       action('new', 'New construction', newProject),
@@ -4257,7 +4263,7 @@
       <span class="file-name">{filename.replace(/\.pnm\.json$/i, '')}</span>
       {#if mode === '3d'}
         <span class="file-name tag3d">{round ? snapshot.objects.length : spaceItems} {(round ? snapshot.objects.length : spaceItems) === 1 ? 'object' : 'objects'}</span>
-        {#if !round}<label class="zchip" data-tip="Height of the plane new points are placed on">z <input type="number" step="0.5" bind:value={workZ3d} aria-label="Work plane height" /></label>{/if}
+        {#if !round}<label class="zchip" data-tip="Height of the plane new points are placed on">z <input type="number" step={hyper ? 0.1 : 0.5} bind:value={workZ3d} aria-label="Work plane height" /></label>{/if}
       {/if}
       <input bind:this={fontInput} class="visually-hidden" type="file" accept=".ttf,font/ttf" onchange={handleFontFile} />
       <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,.ggb,application/json" onchange={handleFileOpen} />
@@ -4277,6 +4283,7 @@
             <div class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
               <p class="menu-keys curv-title">Model</p>
               {#each SURFACES as info (info.id)}
+                {#if info.id === 'ball'}<p class="menu-keys curv-title">Space</p>{/if}
                 <button role="menuitemradio" aria-checked={info.id === surface} class:current={info.id === surface} onclick={() => switchSurface(info.id)}>
                   <span>{info.name}<small>{info.note}</small></span>
                 </button>
@@ -4287,7 +4294,7 @@
       {/if}
       {#if MODELS[geometry.id] && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={`${modelOf(model).name} model · switch to the ${nextModel(family, model).name} model`} disabled={family === 'cayley_klein' && documentK === 0} data-tip={family === 'cayley_klein' && documentK === 0 ? 'At K = 0 one picture has straight lines and true angles' : `${modelOf(model).note} · click for ${nextModel(family, model).name}`} onclick={() => switchModel(nextModel(family, model).id)}>{modelOf(model).name}</button>{/if}
       {#if proj && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={projDisk ? 'Disk view · switch to the affine chart' : 'Chart view · switch to the disk'} data-tip={projDisk ? 'The whole plane · click for the affine chart' : 'The plane z = 1 · click for the disk'} onclick={toggleProjectiveView}>{projDisk ? 'Disk' : 'Chart'}</button>{/if}
-      {#if traits.space !== false}<button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : hyper ? 'Click for the plane on a surface' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
+      {#if traits.space !== false}<button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
       <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
     </div>
 

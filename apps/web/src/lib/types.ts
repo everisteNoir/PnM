@@ -411,8 +411,8 @@ export interface PnmEngine {
   /** Removes a slider, which can be undone. One that a formula needs is refused. */
   remove_parameter(name: string): void;
   space_json(): string;
-  /** The points of the polylines that the last `space_json` left empty (on the quadric of a Cayley–Klein plane), one polyline
-   *  after another: for each run the number of its points and their x, y, z, and a 0 after its last run. */
+  /** The points of the polylines and polygons, which `space_json` leaves empty, one after another: for each run or face the
+   *  number of its points and their x, y, z, and a 0 after its last. */
   space_lines(): Float64Array;
   /** Whether `space_json` also gives the skin of the surface shown, to shade it (the Manim stage). */
   set_skin(on: boolean): void;

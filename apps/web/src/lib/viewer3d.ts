@@ -20,8 +20,9 @@ export type SpaceItem = {
   color?: string;
   /** What body this piece belongs to, for the Manim stage's plain grey solids: a ball, a solid with flat faces, an
    *  image of a solid (a ball if it has many facets), or nothing (a figure, or anything on the globe). A cone is
-   *  seen through on both stages, with what is inside it. */
-  body?: 'round' | 'flat' | 'image' | 'cone';
+   *  seen through on both stages, with what is inside it. A `hull` is a solid of hyperbolic space, its bent faces in
+   *  many pieces that go the same way round seen from outside. */
+  body?: 'round' | 'flat' | 'image' | 'cone' | 'hull';
   opacity: number;
   /** 0 is always drawn; a finer layer (1, 2) only when the object is large on screen. */
   detail?: number;
@@ -431,7 +432,7 @@ export class Viewer3D {
   }
 
   /** Tells it several things at once, without assigning to the viewer itself. */
-  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces'>>): void { Object.assign(this, what); }
+  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent'>>): void { Object.assign(this, what); }
 
   /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
   horizon: { from: number; to: number } | null = null;
@@ -715,6 +716,8 @@ export class Viewer3D {
   globe = false;
   /** Whether a hyperbolic plane is shown on a surface (not the globe of a spherical document). */
   surface = false;
+  /** Whether what is shown is hyperbolic space, where planes and faces are bent and come in small flat pieces. */
+  bent = false;
   /** Manim: whether the grid on a model (the globe, a hyperbolic surface) is drawn; the model alone is plain.
    *  Turned on, its lines draw themselves along the surface (Create); turned off, they fade out. */
   get mesh(): boolean { return this.meshOn; }
@@ -1058,6 +1061,8 @@ export class Viewer3D {
   /** The normals of a skin at its corners, each the sum of the normals of the faces that meet there, so it can be
    *  shaded smoothly; kept until the items change. */
   private skinNormals = new WeakMap<SpaceItem, Vec3[]>();
+  /** The skin of the ball as it was last drawn, and what for. */
+  private ballSkin: { of: string; first: SpaceItem | undefined; list: Drawable[] } | null = null;
   /** Where the skin is drawn: WebGL, made when first needed; null where there is none (then the 2D canvas draws it). */
   private skinLayer: SkinLayer | null | undefined;
   private normalsFor(items: SpaceItem[]): void {
@@ -1234,7 +1239,7 @@ export class Viewer3D {
     }
     const solid = (id: number | undefined) => {
       const body = id === undefined ? undefined : bodies.get(id);
-      return body === 'round' || body === 'flat' || (body === 'image' && (faces.get(id!) ?? 0) > 1);
+      return body === 'round' || body === 'flat' || body === 'hull' || (body === 'image' && (faces.get(id!) ?? 0) > 1);
     };
     // A ball is made of many small facets; its rings are only a wireframe. In the Manim theme it is drawn as one
     // smoothly shaded disc over its outline, and its facets only hide what is behind them.
@@ -1276,11 +1281,16 @@ export class Viewer3D {
     const skinned = manim && items.some((item) => item.label === 'skin');
     const modelled = skinned || stage; // a model with a plain shaded surface, whose grid is drawn only when asked
     if (skinned) this.normalsFor(items);
+    // The ball of hyperbolic space looks the same from every side, as its light turns with the eye: its skin is kept
+    // until the ball is shown in another size.
+    const skinOf = `${this.pc.width},${this.pc.height},${this.pc.unit},${this.pc.distance},${this.pc.perspective}`;
+    const firstSkin = skinned && this.bent ? items.find((item) => item.label === 'skin') : undefined;
+    const keptSkin = firstSkin && this.ballSkin?.first === firstSkin && this.ballSkin.of === skinOf ? this.ballSkin.list : null;
     const meshT = this.meshStep(performance.now());
     const meshShown = this.mesh || meshT < 1;
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
-      if (item.label === 'skin' && !manim) continue;
+      if (item.label === 'skin' && (!manim || keptSkin)) continue;
       if (stage && item.id === undefined && item.kind.type !== 'point' && item.kind.type !== 'label' && !(meshShown && item.opacity < 0.3)) continue;
       let fade = 1;
       if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - rate(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
@@ -1359,6 +1369,8 @@ export class Viewer3D {
         const n = k.data.ring.length;
         const dim = this.seen(k.data.ring.reduce((a, v) => ({ x: a.x + v.x / n, y: a.y + v.y / n, z: a.z + v.z / n }), { x: 0, y: 0, z: 0 }));
         if (!ok || dim <= 0) continue;
+        // Whatever faces away on a solid is behind it: small pieces sorted by their depth would show through at its edges.
+        if (item.body === 'hull' && manim && this.facing(newell(k.data.ring)) < 0) continue;
         const skin = item.label === 'skin';
         const grey = manim && (skin || solid(item.id)), clear = item.body === 'cone';
         // Manim: a solid's faces are near opaque, so what is behind them is hidden (and dashed, see `hiddenDashed`).
@@ -1386,6 +1398,8 @@ export class Viewer3D {
     // all: what it hides is left out or dashed, and the figure on it lies over it.
     const rank = (d: Drawable) => (d.skin ? -1 : d.head ? 3 : d.kind === 'polygon' ? 0 : d.kind === 'line' ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b) || b.depth - a.depth);
+    if (keptSkin) list = [...keptSkin, ...list];
+    else if (firstSkin) this.ballSkin = { of: skinOf, first: firstSkin, list: list.filter((d) => d.skin) };
     if (this.hiddenDashed && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
     if (bundle && (this.veil || this.sheet)) list = this.bundled(list);
@@ -1463,9 +1477,12 @@ export class Viewer3D {
     const faces: Face[] = [];
     let items = 0;
     const skinned = isManim() && list.some((d) => d.skin);
+    // Behind the glass of the ball's sphere the solids of hyperbolic space hide each other as they do in flat space.
+    const solidSkin = skinned && list.some((d) => d.skin && d.opacity >= GLASS);
+    const thin = list.some((d) => d.thin);
     for (const d of list) {
       if (d.kind !== 'polygon') { items += d.pts.length; continue; }
-
+      if (d.skin && d.opacity < GLASS && !thin) continue; // glass hides only its own grid
       const alpha = Math.min(0.28, d.opacity * 0.5) * d.fade;
       if (alpha < (this.hiddenDashed ? 0.005 : 0.02) || d.pts.length < 3 || d.pts.length > 8) continue;
       // The fan below is only right for a convex outline.
@@ -1496,7 +1513,7 @@ export class Viewer3D {
       // by up to about half the face's own depth, and is not hidden by it.
       // A see-through skin (the hyperboloid, the ball's sphere) hides only its own grid behind it, so it reads as one
       // sheet of glass; the figure shows through it.
-      faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
+      faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin || this.bent ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
     }
     // Too much to compare is left unoccluded. A surface's skin is many small faces spread over the screen, which the
     // grid below keeps cheap, so it is judged by the faces over each cell instead of by all of them. So is a figure with
@@ -1533,7 +1550,7 @@ export class Viewer3D {
           if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
           if (u * t[6] + v * t[7] + w * t[8] > n + eps + face.slack) {
             // Behind a solid skin is simply hidden: no need to look further.
-            if (skinned) return 0;
+            if (solidSkin || (skinned && thinNow)) return 0;
             f *= face.keep;
           }
           break;
@@ -1549,7 +1566,7 @@ export class Viewer3D {
       thinNow = !!d.thin;
       if (d.kind === 'polygon') {
         // Manim: the pieces of a figure on a surface that the surface's skin hides are not drawn.
-        if (skinned && !d.skin && !d.bare && d.id !== undefined) {
+        if (solidSkin && !d.skin && !d.bare && d.id !== undefined) {
           const rings = (d.rings ?? [d.pts]).filter((ring) => {
             const m = ring.reduce((a, p) => ({ x: a.x + p.x / ring.length, y: a.y + p.y / ring.length, depth: a.depth + p.depth / ring.length }), { x: 0, y: 0, depth: 0 });
             return factor(m.x, m.y, near(m)) >= 1;

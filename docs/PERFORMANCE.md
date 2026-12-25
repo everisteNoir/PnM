@@ -179,3 +179,22 @@ With the solver before, which kept no lengths at that size, 200 objects took 7.4
 - A chain of 50 points takes 0.6–0.9 ms a frame in the engine (native, release), a net of 50 points and 119 lengths 1–2 ms, a net of 100 points 3–4 ms.
 - Keeping distances from the origin that nearly follow from the lengths made the solver crawl (17 ms for the chain of 50). They are asked for only where a tenth of their equation is new.
 - Which lengths fit is decided once, with the slider at a new place that has no room for them, and then kept while the drag goes on.
+
+## Hyperbolic space, the solver's slopes and the size of the engine (2026-12-25)
+
+**Online or on this machine.** The web app at its address runs as fast as a local build: the engine takes 3.3 ms for a step of K in both, and a frame of 200 objects 9–10 ms. What differs is the first visit, 4.5 s against 2.8 s, nearly all of it the download of the engine; later visits take 1.5 s in both. So two things were done: the engine became smaller, and a frame shorter everywhere.
+
+- **Size.** 4.95 MB (1,446 kB compressed) became 4.23 MB (1,350 kB). The code that reads a 3D object from JSON was compiled four times, for text and for values and in two crates. Everything is read through `serde_json::Value` in `pnm-core` now. Built for size (`opt-level = "s"`) the engine would be 1,213 kB, but a step of K would take a quarter longer, so it is not.
+- **The solver.** Of a step of K over 200 objects, half went into measuring every length eight times for its slopes. `Signature::slopes` has them as a formula: 2.23 → 1.26 ms a step at 200 objects and 5.48 → 2.75 ms at 400 (de Sitter, conformal; the engine alone, in Node).
+- **Hyperbolic space.** The bent planes and solids of the ball are up to 800 small faces each. As text they were 752 kB a frame; as numbers in `space_lines`, with equal faces told once, the text is 2 kB. A volume is integrated by Gauss's rule of eight points instead of Simpson's (1.4 → 0.2 ms for a cube). In the Manim theme the glass of the ball is worked out once for each size it is shown in, since it looks the same from every side.
+
+A corner dragged in the ball that a cube with its volume, a pyramid, a sphere, two planes and their sections hang on, work of the main thread per move in ms:
+
+| | Before | After |
+|---|---|---|
+| `space_json` | 9.1 | 2.0 |
+| Reading it | 4.3 | 0.1 |
+| All, Space theme | 23 | 14 |
+| All, Manim theme | 32 | 17 |
+
+Both columns are of a quick build (`opt-level = 1`); as released, `space_json` takes 1.6 ms. The middle between frames is one frame of the display.
