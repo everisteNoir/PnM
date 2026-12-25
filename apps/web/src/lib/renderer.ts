@@ -1,3 +1,4 @@
+import { BESIDE_SANS, laidText, paint, type Laid } from './formula';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, smoothStep, type CurveName } from './curveNames';
 import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
 import { behind, legible, legibleHex } from './ground';
@@ -1748,14 +1749,30 @@ const TEXT_LINE = 18;
 const textFont = () => uiFont(14);
 let textWidths: CanvasRenderingContext2D | null = null;
 
+/** The text laid out, if it has formulas. */
+function laidOf(id: number, content: string): Laid | null {
+  const px = isManim() ? 17 : 14;
+  return laidText(id, wordsOf(id, content), textFont(), px, TEXT_LINE, isManim() ? px : px * BESIDE_SANS);
+}
+/** Why a formula in a text cannot be read. */
+export const formulaProblem = (id: number, content: string): string | null => laidOf(id, content)?.wrong ?? null;
+/** Whether every formula can be drawn. */
+export const formulasDrawn = (construction: Construction): boolean => construction.objects.every((o) => o.hidden || o.kind.type !== 'text' || (laidOf(o.id, o.kind.data.content)?.ready ?? true));
+/** Texts whose formulas were not there yet, and when those that were came. */
+const awaited = new Set<number>(), arrivals = new Map<number, number>();
+const ARRIVE_MS = 220;
+
 /** The box a text covers on screen. */
-function textBox(content: string, at: Vec2): { x: number; y: number; w: number; h: number; lines: string[] } {
+function textBox(id: number, content: string, at: Vec2): { x: number; y: number; w: number; h: number; lines: string[]; laid: Laid | null } {
+  const laid = laidOf(id, content);
+  if (laid) return { x: at.x, y: at.y - laid.h - 6, w: laid.w + 12, h: laid.h + 6, lines: [], laid };
+  content = wordsOf(id, content);
   textWidths ??= document.createElement('canvas').getContext('2d');
   const lines = content.split('\n');
   if (textWidths) textWidths.font = textFont();
   const w = Math.max(...lines.map((line) => textWidths?.measureText(line).width ?? line.length * 7)) + 12;
   const h = lines.length * TEXT_LINE + 6;
-  return { x: at.x, y: at.y - h, w, h, lines };
+  return { x: at.x, y: at.y - h, w, h, lines, laid };
 }
 
 /** The texts that show: where each begins in the world, and the size of it on the screen, above and to the right of there. */
@@ -1763,7 +1780,7 @@ export function textFrames(construction: Construction): { at: Vec2; w: number; h
   return construction.objects.flatMap((object) => {
     const at = textPositions.get(object.id);
     if (object.hidden || object.kind.type !== 'text' || !at) return [];
-    const { w, h } = textBox(wordsOf(object.id, object.kind.data.content), at);
+    const { w, h } = textBox(object.id, object.kind.data.content, at);
     return [{ at, w, h }];
   });
 }
@@ -1775,7 +1792,7 @@ export function hitTestText(construction: Construction, x: number, y: number, wi
     if (object.hidden || object.kind.type !== 'text') continue;
     const world = textPositions.get(object.id);
     if (!world) continue;
-    const box = textBox(wordsOf(object.id, object.kind.data.content), screenPoint(world, width, height, view));
+    const box = textBox(object.id, object.kind.data.content, screenPoint(world, width, height, view));
     if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) return object.id;
   }
   return null;
@@ -1785,9 +1802,12 @@ export function hitTestText(construction: Construction, x: number, y: number, wi
  *  fill follows half a step behind. */
 function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at: Vec2, on: boolean, alpha: number, write = 1): void {
   if (object.kind.type !== 'text' || alpha <= .003) return;
-  const box = textBox(wordsOf(object.id, object.kind.data.content), at);
+  const box = textBox(object.id, object.kind.data.content, at), { laid } = box;
+  if (laid && !laid.ready) { awaited.add(object.id); return; }
+  if (awaited.delete(object.id)) arrivals.set(object.id, performance.now());
+  const arrival = arrivals.get(object.id);
   context.save();
-  context.globalAlpha = alpha;
+  context.globalAlpha = arrival === undefined ? alpha : alpha * Math.min(1, (performance.now() - arrival) / ARRIVE_MS);
   context.font = textFont();
   context.textAlign = 'left';
   context.textBaseline = 'middle';
@@ -1811,12 +1831,14 @@ function drawText(context: CanvasRenderingContext2D, object: GeometryObject, at:
     context.clip();
     context.strokeStyle = `rgba(${ink},${1 - fill * .6})`;
     context.lineWidth = .8;
+    if (laid) paint(context, laid, box.x + 6, box.y + 3, textFont(), true);
     each((line, x, y) => context.strokeText(line, x, y));
     context.restore();
     context.fillStyle = `rgba(${ink},${fill})`;
   } else {
     context.fillStyle = `rgba(${ink},${on ? 1 : .92})`;
   }
+  if (laid) paint(context, laid, box.x + 6, box.y + 3, textFont());
   each((line, x, y) => context.fillText(line, x, y));
   context.restore();
 }
@@ -2161,6 +2183,8 @@ export function namesMoving(now: number): boolean {
   for (const moves of [nameMoves, angleMoves]) for (const [id, move] of moves) if (now - move.t0 > NAME_MS) moves.delete(id);
   for (const name of curveNames.values()) if (nameGlides(name, now)) return true;
   for (const move of markMoves.values()) if (now - move.t0 < NAME_MS) return true;
+  for (const [id, t0] of arrivals) if (now - t0 > ARRIVE_MS) arrivals.delete(id);
+  if (arrivals.size) return true;
   return nameMoves.size + angleMoves.size > 0;
 }
 

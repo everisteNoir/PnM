@@ -47,6 +47,7 @@ This matrix is a roadmap and audit record. An empty status does not mean a forma
 These are new kinds of content in fields and objects there already were, so the schema version stays 2. A project without them is written as before; an older build refuses one that has them, or cannot read its formula.
 
 - A `text` with `"live": true` writes the values between its braces. Without the field it says its `content` as it is, braces included.
+- A `text` with `"math": true` has formulas in LaTeX between dollar signs, and values in them as `\val{…}`. Without the field a dollar sign is a dollar sign.
 - An `implicit` object whose `expression` has one of `<`, `<=`, `>`, `>=` is an inequality. A `function` such as `x >= 0` from an older project is still the graph of 0 and 1 it was.
 - A slider of `parameters` may have a `step`: its value is then `min` and a whole number of steps, never beyond `max`. A value in a file that stands between two steps goes to the nearest. Without `step` a slider takes any value, as before.
 - A `dilate` with `"by": "2k"` takes its factor from that formula of sliders; `factor` is what it was when it was made.

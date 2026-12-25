@@ -5,6 +5,8 @@
 //! user-provided markup is ever embedded verbatim.
 
 use crate::geometry::GeometryFamily;
+use crate::tex::latex_line;
+use crate::typeset::{SceneShape, Stroke, Typeset};
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
 
 /// Look of an export. `Print` is dark ink on white; `Universe` mirrors the on-screen black theme; `Manim` is white
@@ -39,13 +41,15 @@ impl PdfFace {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExportOptions {
     pub theme: Theme,
     pub face: PdfFace,
     pub grid: bool,
     pub axes: bool,
     pub labels: bool,
+    /// The texts with formulas as the page has typeset them; without that they are written as plain words.
+    pub typeset: Vec<Typeset>,
 }
 
 impl Default for ExportOptions {
@@ -56,6 +60,7 @@ impl Default for ExportOptions {
             grid: true,
             axes: true,
             labels: true,
+            typeset: Vec::new(),
         }
     }
 }
@@ -115,12 +120,18 @@ pub struct SceneTexture {
 /// anticlockwise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneText {
+    /// The text object it is a line of, and where that stands.
+    pub of: Option<(crate::ObjectId, Vec2)>,
+    /// The line with its formulas, for a text that has them.
+    pub tex: Option<String>,
     /// The name of an object, which is left out with those of the points.
     pub name: bool,
     pub position: Vec2,
     pub rotation: f64,
     pub text: String,
     pub from_left: bool,
+    /// Whether it stands among letters of a formula.
+    pub serif: bool,
     /// How much larger than usual it is written (a measurement's text size; 1 otherwise).
     pub scale: f64,
 }
@@ -138,6 +149,7 @@ pub struct Scene {
     pub polygons: Vec<ScenePolygon>,
     pub paths: Vec<ScenePath>,
     pub texts: Vec<SceneText>,
+    pub shapes: Vec<SceneShape>,
 }
 
 impl Scene {
@@ -218,6 +230,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     let pad_x = ((hi.x - lo.x) * 0.1).max(least);
     let pad_y = ((hi.y - lo.y) * 0.1).max(least);
     let (min, max) = (lo - Vec2::new(pad_x, pad_y), hi + Vec2::new(pad_x, pad_y));
+    let (min, max) = crate::export_marks::with_texts(construction, min, max);
 
     let mut scene = Scene {
         min,
@@ -230,6 +243,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         polygons: Vec::new(),
         paths: Vec::new(),
         texts: Vec::new(),
+        shapes: Vec::new(),
     };
     for object in construction.objects.iter().filter(|o| !o.hidden) {
         let style = || object.style.clone().unwrap_or_default();
@@ -745,7 +759,7 @@ fn options_for(construction: &Construction, options: &ExportOptions) -> ExportOp
     ExportOptions {
         grid: options.grid && flat,
         axes: options.axes && flat,
-        ..*options
+        ..options.clone()
     }
 }
 
@@ -754,11 +768,13 @@ pub fn to_svg(
     construction: &Construction,
     options: &ExportOptions,
 ) -> Result<String, GeometryError> {
-    let scene = scene_for(construction, options)?;
+    let mut scene = scene_for(construction, options)?;
     let options = &options_for(construction, options);
     let colors = palette(options.theme);
     const WIDTH: f64 = 1200.0;
+    const TEXT: f64 = 15.0;
     let scale = WIDTH / scene.width();
+    scene.typeset(&options.typeset, TEXT / scale);
     let height = (scene.height() * scale).round().max(1.0);
     let x = |v: f64| (v - scene.min.x) * scale;
     let y = |v: f64| (scene.max.y - v) * scale;
@@ -953,14 +969,48 @@ pub fn to_svg(
             )
         };
         svg.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" text-anchor=\"{}\" dominant-baseline=\"central\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"{}\" fill=\"{}\" stroke=\"none\"{}>{}</text>\n",
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"{}\" dominant-baseline=\"central\" font-family=\"{}\" font-size=\"{}\" fill=\"{}\" stroke=\"none\"{}>{}</text>\n",
             num(tx),
             num(ty),
             if text.from_left { "start" } else { "middle" },
-            num(15.0 * text.scale),
+            if text.serif {
+                "Times New Roman, Times, serif"
+            } else {
+                "Helvetica, Arial, sans-serif"
+            },
+            num(TEXT * text.scale),
             colors.text,
             turn,
             escape_xml(&text.text)
+        ));
+    }
+    for (k, shape) in scene.shapes.iter().enumerate() {
+        let (left, top) = (x(shape.corner.x), y(shape.corner.y));
+        let at = |[u, v]: [f64; 2]| format!("{} {}", num(left + u * TEXT), num(top + v * TEXT));
+        let d: Vec<String> = shape
+            .outline
+            .iter()
+            .map(|stroke| match *stroke {
+                Stroke::Move(p) => format!("M{}", at(p)),
+                Stroke::Line(p) => format!("L{}", at(p)),
+                Stroke::Curve([a, b, p]) => format!("C{} {} {}", at(a), at(b), at(p)),
+                Stroke::Close => "Z".into(),
+            })
+            .collect();
+        let clip = shape.clip.map_or_else(String::new, |[u, v, w, h]| {
+            svg.push_str(&format!(
+                "<clipPath id=\"formula{k}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/></clipPath>\n",
+                num(left + u * TEXT),
+                num(top + v * TEXT),
+                num(w * TEXT),
+                num(h * TEXT)
+            ));
+            format!(" clip-path=\"url(#formula{k})\"")
+        });
+        svg.push_str(&format!(
+            "<path d=\"{}\" fill=\"{}\" stroke=\"none\"{clip}/>\n",
+            d.concat(),
+            shape.color.as_deref().unwrap_or(colors.text)
         ));
     }
     svg.push_str("</g>\n</svg>");
@@ -1173,7 +1223,10 @@ pub fn to_tikz(
             },
             num(text.rotation.to_degrees()),
             pair(text.position),
-            escape_latex(&text.text)
+            text.tex.as_ref().map_or_else(
+                || escape_latex(&text.text),
+                |line| latex_line(line, escape_latex)
+            )
         ));
     }
     out.push_str("\\end{tikzpicture}\n");
@@ -1285,11 +1338,14 @@ fn build_pdf(
     font: Option<&crate::pdf_font::TrueType>,
 ) -> Result<Vec<u8>, GeometryError> {
     let mut used: std::collections::BTreeMap<u16, i32> = std::collections::BTreeMap::new();
-    let scene = scene_for(construction, options)?;
+    let mut scene = scene_for(construction, options)?;
     let options = &options_for(construction, options);
     let colors = palette(options.theme);
     let margin = 20.0;
     let scale = (480.0 / scene.width()).min(720.0 / scene.height());
+    /// The size of the letters of a text.
+    const SIZE: f64 = 9.5;
+    scene.typeset(&options.typeset, SIZE / scale);
     let (w, h) = (scene.width() * scale, scene.height() * scale);
     let x = |v: f64| margin + (v - scene.min.x) * scale;
     let y = |v: f64| margin + (v - scene.min.y) * scale;
@@ -1505,7 +1561,6 @@ fn build_pdf(
             c.push_str(&format!("{} rg\n", rgb(colors.ink)));
         }
     }
-    const SIZE: f64 = 9.5;
     for text in scene.texts.iter().filter(|t| options.labels || !t.name) {
         let size = SIZE * text.scale;
         let written = pdf_writable(&text.text, font);
@@ -1543,6 +1598,31 @@ fn build_pdf(
             num(tx - back * cos + down * sin),
             num(ty - back * sin - down * cos),
         ));
+    }
+    for shape in &scene.shapes {
+        let (left, bottom) = (x(shape.corner.x), y(shape.corner.y));
+        let at = |[u, v]: [f64; 2]| format!("{} {}", num(left + u * SIZE), num(bottom - v * SIZE));
+        c.push_str(&format!(
+            "q {} rg\n",
+            rgb(shape.color.as_deref().unwrap_or(colors.text))
+        ));
+        if let Some([u, v, w, h]) = shape.clip {
+            c.push_str(&format!(
+                "{} {} {} re W n\n",
+                at([u, v + h]),
+                num(w * SIZE),
+                num(h * SIZE)
+            ));
+        }
+        for stroke in &shape.outline {
+            c.push_str(&match *stroke {
+                Stroke::Move(p) => format!("{} m\n", at(p)),
+                Stroke::Line(p) => format!("{} l\n", at(p)),
+                Stroke::Curve([a, b, p]) => format!("{} {} {} c\n", at(a), at(b), at(p)),
+                Stroke::Close => "h\n".into(),
+            });
+        }
+        c.push_str("f Q\n");
     }
     c.push_str("Q\n");
 
@@ -1876,6 +1956,55 @@ mod tests {
 #[cfg(test)]
 mod path_tests {
     use super::*;
+
+    #[test]
+    fn formulas_are_drawn_as_the_page_typesets_them_and_else_read_plainly() {
+        let mut c = Construction::new();
+        c.add_point(Vec2::new(-4.0, -3.0)).unwrap();
+        let far = c.add_point(Vec2::new(4.0, 3.0)).unwrap();
+        c.set_label(far, Some("Q".into())).unwrap();
+        let id = c
+            .add_text("so $a^2 = \\val{x(Q)^2}$\n$\\frac{a}{b}$", Vec2::ZERO, None)
+            .unwrap();
+        let mut options = ExportOptions::default();
+        let svg = to_svg(&c, &options).unwrap();
+        assert!(svg.contains(">so a² = 16</text>") && svg.contains(">a/b</text>"));
+        assert!(!svg.contains('$') && !svg.contains('\\'));
+        let tikz = to_tikz(&c, &options).unwrap();
+        assert!(tikz.contains("{so $a^2 = {16}$}") && tikz.contains(r"{$\frac{a}{b}$}"));
+        // As the page has typeset it.
+        let words = |text: &str, x: f64| crate::typeset::Words {
+            text: text.into(),
+            x,
+            y: -0.5,
+            serif: None,
+        };
+        options.typeset = vec![crate::typeset::Typeset {
+            id,
+            words: vec![words("so", 0.4)],
+            shapes: vec![crate::typeset::Shape {
+                d: "M0 0H100V-100z".into(),
+                matrix: [0.01, 0.0, 0.0, 0.01, 2.0, -0.5],
+                clip: Some([2.0, -1.0, 0.5, 0.5]),
+                color: Some("#ff0000".into()),
+            }],
+        }];
+        let svg = to_svg(&c, &options).unwrap();
+        assert!(svg.contains(">so</text>") && !svg.contains("a²") && !svg.contains("a/b"));
+        assert!(svg.contains("clip-path=\"url(#formula0)\"") && svg.contains("fill=\"#ff0000\""));
+        // A triangle one letter high and wide.
+        let path = svg.split("<path d=\"").last().unwrap();
+        let numbers: Vec<f64> = path
+            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .filter_map(|n| n.parse().ok())
+            .take(6)
+            .collect();
+        let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+        assert!(near(numbers[2] - numbers[0], 15.0) && near(numbers[3], numbers[1]));
+        assert!(near(numbers[5] - numbers[1], -15.0) && near(numbers[4], numbers[2]));
+        let pdf = String::from_utf8_lossy(&to_pdf(&c, &options).unwrap()).into_owned();
+        assert!(pdf.contains(" re W n\n") && pdf.contains("h\nf Q\n") && pdf.contains("(so) Tj"));
+    }
 
     #[test]
     fn arcs_sectors_and_functions_reach_every_format() {

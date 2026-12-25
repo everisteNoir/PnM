@@ -1461,6 +1461,7 @@ impl Construction {
             polygons: Vec::new(),
             paths: Vec::new(),
             texts: Vec::new(),
+            shapes: Vec::new(),
         };
         let edge = Style {
             width: Some(1.2),

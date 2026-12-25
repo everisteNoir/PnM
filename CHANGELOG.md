@@ -15,6 +15,11 @@ All notable changes to PnM are documented here.
   polygon is turned over; that of a line, a ray or a graph stands where it leaves the picture. A name keeps clear of its line, can
   be dragged, and turns with a segment. It is in SVG, PDF, TikZ, PNG and embedded figures, and goes into and out of `.ggb` files.
   In 3D the lines and vectors of space have names too, and **Rename…** in the menu names any object there.
+- **Formulas in texts on the figure.** What stands between `$…$` in a text is set as LaTeX, among other words and over several lines, with
+  values that follow the figure as `\val{BC^2:2}`. It is drawn on the canvas like the rest: in its place among the objects, in Manim's
+  Write, in videos, in embedded figures and in the corner of the 3D view. SVG, PDF and PNG have it as on the screen, TikZ in LaTeX. A formula
+  that cannot be read shows as typed, with the reason in Properties. `\$` is a dollar sign, and texts of older drawings keep theirs. LaTeX
+  texts go into and out of `.ggb` files.
 - **Points moved with the keys.** Tab goes to the canvas and through the points that can be dragged, with a ring round the one it is at, and
   on to what comes next. The arrows move that point, or the selection, by 10 pixels, with Shift by 1, or to the next node of the grid
   while points snap to it; a point on a curve runs along it, and in 3D a point moves in the plane that faces the eye. Holding a key is one
@@ -161,6 +166,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- A saved SVG, PDF, TikZ or PNG of a flat figure has room for its texts, which were cut off when they stood outside its points.
 - A short presentation recorded as a video came out empty while the browser was still starting its encoder.
 - **A project in which two points stand on one spot opens again** when a line, a segment or a vector runs between them. It was
   saved, but refused when it was opened.

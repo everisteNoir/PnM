@@ -1,3 +1,5 @@
+import { BESIDE_SANS, formulaSource, laidText, paint } from './formula';
+import type { FormulaText } from './outlines';
 import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
 import { legible, legibleHex, onLight } from './ground';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, type CurveName, type SpaceName } from './curveNames';
@@ -1036,8 +1038,17 @@ export class Viewer3D {
     return { point: (point as { id: number } | null)?.id ?? null, curve: (curve as { id: number } | null)?.id ?? null };
   }
 
-  /** Flat export of the current view as SVG: white background, dark ink, no glow. The `words` stand in its corner. */
-  toSvg(words: { text: string; color?: string }[] = []): string {
+  /** The texts on a surface that have formulas. */
+  formulas(): FormulaText[] {
+    return this.data.items.flatMap(({ id, kind, label }) => {
+      const source = kind.type === 'label' && id != null && label?.includes('$') ? formulaSource(id) : undefined;
+      return source === undefined ? [] : [{ id: id!, shown: label!, source }];
+    });
+  }
+
+  /** Flat export of the current view as SVG: white background, dark ink, no glow. The `words` stand in its corner, and those that
+   *  have formulas are written as `typeset` lays them out. */
+  toSvg(words: { id?: number; text: string; color?: string }[] = [], typeset: Map<number, { w: number; h: number; svg: (x: number, y: number, px: number, ink: string) => string }> = new Map()): string {
     const { width, height } = this.size();
     const body: string[] = [];
     const pts = (a: Screen[]) => a.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
@@ -1053,20 +1064,25 @@ export class Viewer3D {
       const color = ink(d.color);
       if (d.kind === 'polygon') body.push(`<polygon points="${pts(d.pts)}" fill="${color}" fill-opacity="${Math.min(.3, d.opacity * .5)}" stroke="${d.clear ? 'none' : color}" stroke-opacity=".5"/>`);
       else if (d.kind === 'line') body.push(`<polyline points="${pts(d.pts)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${Math.max(.05, d.opacity) * (d.dim ?? 1)}"/>`);
+      else if (d.textOnly && d.label?.includes('$') && typeset.has(d.id!)) { const t = typeset.get(d.id!)!; body.push(`<g fill-opacity="${(d.dim ?? 1).toFixed(2)}">${t.svg(d.pts[0].x - 12 * t.w / 2, d.pts[0].y + 6 * t.h, 12, color)}</g>`); }
       else if (d.textOnly) (d.label ?? '').split('\n').forEach((line, row, all) => body.push(`<text x="${d.pts[0].x.toFixed(1)}" y="${(d.pts[0].y + (row - (all.length - 1) / 2) * 15).toFixed(1)}" font-size="12" text-anchor="middle" fill="${color}" fill-opacity="${(d.dim ?? 1).toFixed(2)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`));
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
     }, false);
     this.spelled = false;
     this.spotNames();
     for (const { text, x, y, strength } of this.namesNow(performance.now())) if (strength > .5) body.push(`<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" font-size="12" text-anchor="middle" font-family="sans-serif">${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
-    let row = 0;
-    for (const { text, color } of words) for (const line of text.split('\n')) body.push(`<text x="16" y="${28 + 18 * row++}" font-size="14" font-family="sans-serif" fill="${ink(color)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
+    let top = 28;
+    for (const { id, text, color } of words) {
+      const t = id === undefined ? undefined : typeset.get(id);
+      if (t) { body.push(t.svg(16, top - 14 + 14 * t.h, 14, ink(color))); top += 14 * t.h + 4; continue; }
+      for (const line of text.split('\n')) { body.push(`<text x="16" y="${top}" font-size="14" font-family="sans-serif" fill="${ink(color)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`); top += 18; }
+    }
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
   }
 
   /** The same flat picture as a PNG (twice the canvas size). */
-  toPng(words: { text: string; color?: string }[] = []): Promise<Blob> {
-    const svg = this.toSvg(words);
+  toPng(...words: Parameters<Viewer3D['toSvg']>): Promise<Blob> {
+    const svg = this.toSvg(...words);
     const { width, height } = this.size();
     return new Promise((resolve, reject) => {
       const image = new Image();
@@ -2022,6 +2038,8 @@ export class Viewer3D {
           // A measurement or a text: only its words, standing where the engine put them.
           ctx.globalAlpha = shown;
           ctx.fillStyle = `rgba(${rgb},${.95 * Math.min(1, d.opacity)})`;
+          const px = manim ? 16 : 11, laid = d.label?.includes('$') ? laidText(d.id!, d.label, ctx.font, px, 17, manim ? px : px * BESIDE_SANS) : null;
+          if (laid) { if (laid.ready) paint(ctx, laid, p.x - laid.w / 2, p.y - laid.h / 2, ctx.font); return; }
           ctx.textAlign = 'center';
           (d.label ?? '').split('\n').forEach((line, row, all) => ctx.fillText(line, p.x, p.y + (row - (all.length - 1) / 2) * 17));
           ctx.textAlign = 'start';

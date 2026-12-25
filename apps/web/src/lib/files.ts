@@ -1,6 +1,7 @@
 import { writeDraft } from './draftStore';
 import { readGeogebraXml, writeGgb } from './ggb';
 import { pngFromSvg } from './png';
+import type { FormulaText } from './outlines';
 import type { ExportFormat, ImportReport, PnmEngine } from './types';
 
 // Reading and writing files and the local draft. What the app shows afterwards is left to it.
@@ -31,17 +32,29 @@ export type PdfFace = 'helvetica' | 'times' | 'courier' | 'custom';
 
 const bare = (filename: string) => filename.replace(/\.pnm\.json$/i, '').replace(/\.json$/i, '') || 'construction';
 
-/** Exports the 2D figure and hands it over as a download. */
-export async function saveFigure(engine: PnmEngine, format: ExportFormat, filename: string, preset: PresetId, face: PdfFace, font: Uint8Array | null): Promise<void> {
+/** The letters a PDF is written in, as the page has them to measure words with. */
+async function measured(face: PdfFace, font: Uint8Array | null): Promise<string | undefined> {
+  if (face !== 'custom' || !font) return { times: '"Times New Roman", Times, serif', courier: '"Courier New", Courier, monospace', helvetica: undefined, custom: undefined }[face];
+  document.fonts.add(await new FontFace('PnM labels', font as BufferSource).load());
+  return '"PnM labels"';
+}
+
+/** Exports the 2D figure and hands it over as a download. `formulas` are its texts with formulas, as they read now. */
+export async function saveFigure(engine: PnmEngine, format: ExportFormat, filename: string, preset: PresetId, face: PdfFace, font: Uint8Array | null, formulas: FormulaText[]): Promise<void> {
   const name = bare(filename);
   const { theme, grid, axes, labels } = PRESETS[preset];
+  let typeset: string | undefined;
+  if (formulas.length && format !== 'tikz') {
+    const { forEngine, typesetTexts } = await import('./outlines');
+    typeset = forEngine(await typesetTexts(engine, formulas, format === 'pdf' ? await measured(face, font) : undefined));
+  }
   if (format === 'pdf') {
-    const bytes = face === 'custom' && font ? engine.export_pdf_with_font(theme, grid, axes, labels, font) : engine.export_pdf(theme, grid, axes, labels, face === 'custom' ? 'helvetica' : face);
+    const bytes = face === 'custom' && font ? engine.export_pdf_with_font(theme, grid, axes, labels, font, typeset) : engine.export_pdf(theme, grid, axes, labels, face === 'custom' ? 'helvetica' : face, typeset);
     downloadFile(bytes, 'application/pdf', `${name}.pdf`);
   } else if (format === 'png') {
-    downloadFile(await pngFromSvg(engine.export_text('svg', theme, grid, axes, labels), 2), 'image/png', `${name}.png`);
+    downloadFile(await pngFromSvg(engine.export_text('svg', theme, grid, axes, labels, typeset), 2), 'image/png', `${name}.png`);
   } else {
-    const text = engine.export_text(format, theme, grid, axes, labels);
+    const text = engine.export_text(format, theme, grid, axes, labels, typeset);
     downloadFile(text, format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'text/x-tex;charset=utf-8', `${name}.${format === 'svg' ? 'svg' : 'tex'}`);
   }
 }

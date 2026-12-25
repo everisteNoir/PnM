@@ -144,6 +144,7 @@
     try {
       recording = startRecording({
         layers: () => [cosmosCanvas, mode === '3d' ? document.querySelector<HTMLCanvasElement>('canvas.space3d') : canvas],
+        over: (context) => { if (mode === '3d') space3d?.paintWords(context); },
         caption: () => presentCaption,
         background: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#000000',
       });

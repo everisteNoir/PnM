@@ -1465,6 +1465,25 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// A text with formulas as plain words.
+    pub fn plain_text(&self, text: &str) -> String {
+        pnm_core::tex::plain_text(text)
+    }
+
+    /// Each of `texts` in the letters of the TrueType file `font`, as SVG path data in sizes of the letters; `?` where the
+    /// font does not have them all.
+    pub fn letter_outlines(
+        &self,
+        font: Vec<u8>,
+        texts: Vec<String>,
+    ) -> Result<Vec<String>, JsValue> {
+        let font = pnm_core::pdf_font::TrueType::parse(font).map_err(|e| JsValue::from_str(&e))?;
+        Ok(texts
+            .iter()
+            .map(|text| font.written(text).unwrap_or_else(|| "?".into()))
+            .collect())
+    }
+
     /// What each text with values in it says now, as JSON `[[id, shown, problem], ...]`; `problem` says why there is a
     /// `?` in it, or is null.
     pub fn live_texts(&self) -> Result<String, JsValue> {
@@ -1529,6 +1548,8 @@ impl PnmEngine {
         self.export_time = (time_ms >= 0.0).then_some(time_ms as u32);
     }
 
+    /// `typeset` holds the texts with formulas as the page has laid them out (JSON of `pnm_core::typeset::Typeset`);
+    /// without it they are read as plain words.
     pub fn export_text(
         &self,
         format: &str,
@@ -1536,8 +1557,9 @@ impl PnmEngine {
         grid: bool,
         axes: bool,
         labels: bool,
+        typeset: Option<String>,
     ) -> Result<String, JsValue> {
-        let options = export_options(theme, grid, axes, labels);
+        let options = export_options(theme, grid, axes, labels, typeset)?;
         match format {
             "svg" => pnm_core::export::to_svg(&self.export_source(), &options),
             "tikz" => pnm_core::export::to_tikz(&self.export_source(), &options),
@@ -1554,8 +1576,9 @@ impl PnmEngine {
         axes: bool,
         labels: bool,
         face: &str,
+        typeset: Option<String>,
     ) -> Result<Vec<u8>, JsValue> {
-        let mut options = export_options(theme, grid, axes, labels);
+        let mut options = export_options(theme, grid, axes, labels, typeset)?;
         options.face = match face {
             "times" => pnm_core::export::PdfFace::Times,
             "courier" => pnm_core::export::PdfFace::Courier,
@@ -1572,11 +1595,12 @@ impl PnmEngine {
         axes: bool,
         labels: bool,
         font: Vec<u8>,
+        typeset: Option<String>,
     ) -> Result<Vec<u8>, JsValue> {
         let font = pnm_core::pdf_font::TrueType::parse(font).map_err(|e| JsValue::from_str(&e))?;
         pnm_core::export::to_pdf_embedded(
             &self.export_source(),
-            &export_options(theme, grid, axes, labels),
+            &export_options(theme, grid, axes, labels, typeset)?,
             &font,
         )
         .map_err(js_error)
@@ -2940,8 +2964,10 @@ fn export_options(
     grid: bool,
     axes: bool,
     labels: bool,
-) -> pnm_core::export::ExportOptions {
-    pnm_core::export::ExportOptions {
+    typeset: Option<String>,
+) -> Result<pnm_core::export::ExportOptions, JsValue> {
+    let typeset = typeset.map(|text| serde_json::from_str(&text));
+    Ok(pnm_core::export::ExportOptions {
         theme: match theme {
             "universe" => pnm_core::export::Theme::Universe,
             "manim" => pnm_core::export::Theme::Manim,
@@ -2951,7 +2977,8 @@ fn export_options(
         grid,
         axes,
         labels,
-    }
+        typeset: typeset.transpose().map_err(js_error)?.unwrap_or_default(),
+    })
 }
 
 impl PnmEngine {

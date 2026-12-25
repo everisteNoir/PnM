@@ -35,6 +35,7 @@ impl Construction {
             position,
             anchor,
             live: live::is_live(content),
+            math: content.contains('$'),
         })
     }
 
@@ -49,6 +50,7 @@ impl Construction {
             content: slot,
             position,
             live: slot_live,
+            math,
             ..
         } = &mut object.kind
         else {
@@ -57,6 +59,7 @@ impl Construction {
         check_text(content, *position)?;
         *slot = content.into();
         *slot_live = live::is_live(content);
+        *math = content.contains('$');
         Ok(())
     }
 

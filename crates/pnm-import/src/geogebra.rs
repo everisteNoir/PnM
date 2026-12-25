@@ -526,6 +526,16 @@ impl<'x> Run<'x> {
         else {
             return false;
         };
+        let latex = node
+            .children()
+            .any(|n| n.tag_name().name() == "isLaTeX" && n.attribute("val") == Some("true"));
+        let words = if latex {
+            // A formula stands on one line, and its own dollar signs are none of ours.
+            let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("${}$", line.replace("\\$", "$").replace('$', "\\$"))
+        } else {
+            pnm_core::tex::literal(&words)
+        };
         let start = node
             .children()
             .find(|n| n.is_element() && n.tag_name().name() == "startPoint");

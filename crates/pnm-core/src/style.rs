@@ -102,6 +102,12 @@ fn is_solid(dash: &Dash) -> bool {
     *dash == Dash::Solid
 }
 
+/// Whether `text` is a colour as `#rrggbb`.
+pub(crate) fn is_color(text: &str) -> bool {
+    text.strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 impl Style {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
@@ -110,10 +116,7 @@ impl Style {
     pub fn validate(&self) -> Result<(), GeometryError> {
         let bad = |message: &str| Err(GeometryError::InvalidProject(message.into()));
         if let Some(color) = &self.color {
-            let ok = color.len() == 7
-                && color.starts_with('#')
-                && color[1..].chars().all(|c| c.is_ascii_hexdigit());
-            if !ok {
+            if !is_color(color) {
                 return bad("style colour must look like #rrggbb");
             }
         }

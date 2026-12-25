@@ -52,6 +52,7 @@ const FIGURES = {
   'conic.json': () => file([...FOCUS, { id: 9, kind: { type: 'implicit', data: { expression: CONIC, refs: [['F', 1], ['M', 5], ['H', 7]] } } }, { id: 10, label: 'N', kind: { type: 'point_on', data: { curve: 9, parameter: 0, near: { x: 0, y: -1.4 } } } }]),
   'veiled.json': () => file([spot(1, -2, -1), spot(2, 2, -1), spot(3, -2, -.97), spot(4, 2, -.97), { id: 5, hidden: true, kind: { type: 'segment', data: { start: 1, end: 2 } } }, { id: 6, kind: { type: 'segment', data: { start: 3, end: 4 } } }, spot(7, 0, 1)]),
   'octant.json': () => globe([0, 0], [1, 0], [0, 1]),
+  'octant-formula.json': () => globe([0, 0], [1, 0], [0, 1]).replace(/"content":"[^"]*"/, () => `"math":true,"content":${JSON.stringify('$\\frac{A + B + C}{2} = \\val{(∠CAB + ∠ABC + ∠BCA)/2}$')}`),
   'slid.json': () => globe([0, 0], [1, 0], [0, 1], { parameters: [{ name: 'a', value: 1, min: 0, max: 5 }] }),
   'south.json': () => globe([0, 0], [2.6, -.4], [-.3, -.7]),
   'pole.json': () => globe([0, 0], [40, 0], [0, 1]),
@@ -3663,6 +3664,89 @@ const TESTS = [
     await page.key('Escape');
     await page.hold('ArrowDown', 6);
     await page.until('scrollY > 20', 'the page to scroll once nothing is selected');
+  })],
+  ['typesets the formulas of texts on the figure, and keeps up while a point is dragged', (page) => watched(page, () => inked(page, async () => {
+    const text = (id, content, x, y, more = { live: true, math: true }) => ({ id, kind: { type: 'text', data: { content, position: { x, y }, ...more } } });
+    await lesson(page, [
+      { ...spot(1, -3, 2), label: 'A' }, { ...spot(2, -3, -1), label: 'B' }, { ...spot(3, 1, -1), label: 'C' },
+      text(4, '$a^2 = \\val{BC^2:2}$', 1.5, 1.5), text(5, '$\\frac{BC}{\\sin A} = \\val{BC/sin(∠BAC):2}$', 1.5, 0), text(6, 'Cost: $5 and $7', 1.5, -2, {}),
+    ]);
+    await page.until(`!!words['16.00'] && !!words['5.00'] && !!words['Cost: $5 and $7']`, 'the formulas and the old text');
+    expect(!await page.evaluate(`Object.keys(words).some((w) => /[\\\\]|\\$a/.test(w))`), 'LaTeX is written on the canvas');
+    // Dragged, the numbers are those of the moment in every frame, and the formula is not set again for each of them.
+    await page.evaluate(`(() => {
+      window.wrote = []; window.racks = 0;
+      const { fillText } = CanvasRenderingContext2D.prototype;
+      let now = null;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...more) {
+        if (/^\\d+\\.\\d\\d$/.test(text)) {
+          if (now !== document.timeline.currentTime) { now = document.timeline.currentTime; wrote.push({ said: eng.live_texts().match(/\\d+\\.\\d\\d(?=})/g), wrote: [] }); }
+          wrote.at(-1).wrote.push(text);
+        }
+        return fillText.call(this, text, ...more);
+      };
+      new MutationObserver((list) => { for (const m of list) if ([...m.addedNodes].some((n) => n.classList?.contains('katex'))) racks += 1; }).observe(document.body, { childList: true, subtree: true });
+    })()`);
+    // The old text stands half a unit to the right of the corner C and one below it.
+    const c = await page.evaluate(`(() => { const { x, y } = words['Cost: $5 and $7'], scale = 52 * parseInt(document.body.innerText.match(/(\\d+)%/)[1]) / 100; return [x - 6 - scale / 2, y + 12 - scale]; })()`), to = [c[0] + 90, c[1] + 16];
+    const mouse = (type, k) => page.send('Input.dispatchMouseEvent', { type, x: c[0] + (to[0] - c[0]) * k / 10, y: c[1] + (to[1] - c[1]) * k / 10, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    await mouse('mousePressed', 0);
+    for (let k = 1; k <= 10; k++) {
+      const before = await page.evaluate('wrote.at(-1)?.wrote[0]');
+      await mouse('mouseMoved', k);
+      await page.until(`wrote.length && wrote.at(-1).wrote[0] !== ${JSON.stringify(before)}`, `another number than ${before} at step ${k}`);
+    }
+    await mouse('mouseReleased', 10);
+    await still(page);
+    const seen = await page.evaluate(`({ wrote, racks })`);
+    for (const frame of seen.wrote) expect(frame.wrote.every((w, i) => w === frame.said[i % 2]), `a picture says ${frame.wrote} while it is ${frame.said}`);
+    expect(seen.racks <= 6, `the formulas were set ${seen.racks} times`);
+    // It is taken by its place on the figure, like other texts. A wrong formula shows as typed, and Properties says why.
+    await page.evaluate('words = {}');
+    await page.click(...to);
+    await page.until(`!!words.s && !!words.n`, 'the sine to be drawn again');
+    await page.click(...await page.evaluate(`[words.n.x, words.n.y - 4]`));
+    await page.until(`document.querySelector('textarea[aria-label="Words of the text"]')?.value.startsWith('$\\\\frac')`, 'the formula to be selected');
+    const write = (words) => page.evaluate(`(() => { const box = document.querySelector('textarea[aria-label="Words of the text"]'); box.value = ${JSON.stringify(words)}; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await write('so $\\frac{a$');
+    await page.until(`/A formula cannot be read: ./.test(document.querySelector('.text-note').textContent) && !!words['$\\\\frac{a$']`, 'the reason and the words as typed');
+    await write('$\\frac{1}{\\val{QQ}}$');
+    await page.until(`document.querySelector('.text-note').textContent.includes('there is nothing called QQ') && !!words['?']`, 'the value that is missing');
+    await write('\\$5, $\\sqrt{\\val{BC}}$');
+    await page.until(`!!words['$5, '] && !document.querySelector('.text-problem')`, 'a dollar sign and a root');
+    // Another name goes into the values.
+    await page.evaluate(`eng.set_label(3, 'K')`);
+    expect(await page.evaluate(`eng.snapshot().objects[4].kind.data.content`) === '\\$5, $\\sqrt{\\val{BK}}$', 'the new name is not in the formula');
+  }))],
+  ['saves formulas in every picture, and typesets them in the corner of the 3D view', (page) => watched(page, async () => {
+    const text = (id, content, x, y, more = { live: true, math: true }) => ({ id, kind: { type: 'text', data: { content, position: { x, y }, ...more } } });
+    await lesson(page, [{ ...spot(1, -3, -1), label: 'B' }, { ...spot(2, 2, -1), label: 'C' }, text(3, 'so $a^2 = \\val{BC^2:2}$ and $\\sqrt{\\frac{a}{b}}$', -2, 1)]);
+    await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (!/font|javascript/.test(blob.type)) blob.arrayBuffer().then((bytes) => saved.push({ type: blob.type, text: new TextDecoder('latin1').decode(bytes), utf: new TextDecoder().decode(bytes) })); return make(blob); }; })()`);
+    const save = async (name, type) => {
+      await page.evaluate('saved = []');
+      await pick(page, `Export ${name}`);
+      await page.until(`saved.some((f) => f.type.startsWith('${type}'))`, `the ${name}`);
+      return page.evaluate(`saved.find((f) => f.type.startsWith('${type}'))`);
+    };
+    const svg = (await save('SVG', 'image/svg')).utf;
+    const paths = svg.split('<path d="').length;
+    expect(svg.includes('>so</text>') || svg.includes('>so </text>'), 'the words are not in the SVG');
+    expect(paths === 9 && !svg.includes('$') && !svg.includes('\\'), `the formula is not drawn in the SVG: ${paths} outlines`);
+    const tex = (await save('TikZ', 'text/x-tex')).utf;
+    expect(tex.includes('so $a^2 = {25.00}$ and $\\sqrt{\\frac{a}{b}}$'), 'the formula is not in the TikZ');
+    const pdf = (await save('PDF', 'application/pdf')).text;
+    expect(pdf.split(' c\n').length > 60 && !pdf.includes('sqrt'), 'the formula is not drawn in the PDF');
+    expect((await save('PNG', 'image/png')).text.slice(1, 4) === 'PNG', 'no PNG');
+    // In a frame KaTeX is only fetched for a figure with a formula.
+    const fetched = () => page.evaluate(`performance.getEntriesByType('resource').some((r) => /katex/i.test(r.name))`);
+    for (const [figure, wanted] of [['octant.json', false], ['octant-formula.json', true]]) {
+      await page.load(link(page, figure, '&embed=1&view=3d'));
+      await page.until(`!!window.eng && !!document.querySelector('.globe-words')`, 'the text in the corner');
+      await still3d(page);
+      expect(await fetched() === wanted, `KaTeX was ${wanted ? 'not ' : ''}fetched for ${figure}`);
+    }
+    const drawn = await page.evaluate(`(() => { const c = document.querySelector('.globe-words canvas'), { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height); let n = 0; for (let i = 3; i < data.length; i += 4) if (data[i] > 60) n += 1; return { n, h: c.clientHeight, words: c.textContent }; })()`);
+    expect(drawn.n > 100 && drawn.h > 24 && drawn.words === '(A + B + C)/2 = 135°', `the corner has ${JSON.stringify(drawn)}`);
   })],
 ];
 

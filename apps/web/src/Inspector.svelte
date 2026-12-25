@@ -245,7 +245,7 @@
         {/if}
         {#if selectedObject.kind.type === 'text'}
           <textarea class="name-input text-content" rows="3" maxlength="2000" aria-label="Words of the text" value={selectedObject.kind.data.content} onchange={(event) => { try { engine?.set_text(selectedObject!.id, event.currentTarget.value); refresh(); } catch (error) { status = error instanceof Error ? error.message : String(error); } }}></textarea>
-          <p class="text-note">{#if textProblem}<span class="text-problem" role="status">? · {textProblem}</span>{:else}Values go in braces: <code>{'{BC}'}</code> <code>{'{angle(BAC)}'}</code> <code>{'{area(ABC)}'}</code> <code>{'{BC^2:2}'}</code>{/if}</p>
+          <p class="text-note">{#if textProblem}<span class="text-problem" role="status">{textProblem}</span>{:else}Values go in braces: <code>{'{BC}'}</code> <code>{'{angle(BAC)}'}</code> <code>{'{area(ABC)}'}</code> <code>{'{BC^2:2}'}</code><br>Formulas go between dollar signs: <code>{'$a^2 = \\val{BC^2:2}$'}</code>{/if}</p>
         {/if}
         {#if selectedObject.kind.type === 'angle' && turnsRound}
           {@const inner = !!selectedObject.kind.data.inner}

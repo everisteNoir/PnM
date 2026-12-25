@@ -1,4 +1,6 @@
 <script lang="ts">
+  import FormulaText from './lib/FormulaText.svelte';
+  import { BESIDE_SANS, laidText, paint } from './lib/formula';
   import { toneOfKind } from './lib/palette';
   import { glide } from './lib/motion';
   import { onDestroy, onMount, tick } from 'svelte';
@@ -28,7 +30,7 @@
   /** Default colours of the document's objects on the globe, by object id. */
   export let tones: ReadonlyMap<number, string> = new Map();
   /** The texts of a document on the globe. They have no place on it, and stand in the corner of the view. */
-  export let words: { id: number; text: string; color?: string }[] = [];
+  export let words: { id: number; text: string; /** What was written, if it has formulas. */ source?: string; color?: string }[] = [];
   export let onglobe: (phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
   export let filename = 'construction';
   export let onstatus: (text: string) => void = () => {};
@@ -848,8 +850,37 @@
   export function fit(): void { viewer?.reset(); }
   export function getOrbit(): { yaw: number; pitch: number; zoom: number } { return viewer?.getOrbit() ?? { yaw: 0.9, pitch: 0.45, zoom: 1 }; }
   export function setOrbit(yaw: number, pitch: number, zoom: number): void { viewer?.setOrbit(yaw, pitch, zoom); }
-  export function exportSvg(): void { if (viewer) { save(new Blob([viewer.toSvg(words)], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } }
-  export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(words), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
+  /** Draws the view again, when the letters of a formula have come. */
+  export function redraw(): void { viewer?.kick(); }
+  /** The texts with formulas, laid out for a picture. */
+  async function typeset(): Promise<Parameters<Viewer3D['toSvg']>[1]> {
+    const formulas = [...words.flatMap(({ id, text, source }) => (source === undefined ? [] : [{ id, shown: text, source }])), ...viewer!.formulas()];
+    if (!formulas.length || !engine) return undefined;
+    const { asSvg, typesetTexts } = await import('./lib/outlines');
+    return new Map((await typesetTexts(engine, formulas)).map((text) => [text.id, { w: text.w, h: text.h, svg: (x: number, y: number, px: number, ink: string) => asSvg(text, x, y, px, ink) }]));
+  }
+  /** Writes the words of the corner on a video, whose picture is only of the canvas. */
+  export function paintWords(context: CanvasRenderingContext2D): void {
+    const node = canvas.parentElement?.querySelector<HTMLElement>('.globe-words');
+    if (!node) return;
+    const style = getComputedStyle(node), px = parseFloat(style.fontSize), line = parseFloat(style.lineHeight), font = `${px}px ${style.fontFamily}`, manim = style.fontFamily.includes('KaTeX_Main');
+    const { left, top } = canvas.getBoundingClientRect();
+    context.save();
+    context.font = font;
+    context.globalAlpha = +style.opacity;
+    context.textBaseline = 'middle';
+    node.querySelectorAll('p').forEach((p, i) => {
+      const box = p.getBoundingClientRect(), { id, text } = words[i] ?? {};
+      if (text === undefined) return;
+      context.fillStyle = getComputedStyle(p).color;
+      const laid = laidText(id, text, font, px, line, manim ? px : px * BESIDE_SANS);
+      if (laid) paint(context, laid, box.left - left, box.top - top, font);
+      else text.split('\n').forEach((words, row) => context.fillText(words, box.left - left, box.top - top + line * (row + .5)));
+    });
+    context.restore();
+  }
+  export async function exportSvg(): Promise<void> { if (viewer) { try { save(new Blob([viewer.toSvg(words, await typeset())], { type: 'image/svg+xml' }), `${base()}-3d.svg`); say('3D view exported as SVG'); } catch (error) { fail(error); } } }
+  export async function exportPng(): Promise<void> { if (viewer) { try { save(await viewer.toPng(words, await typeset()), `${base()}-3d.png`); say('3D view exported as PNG'); } catch (error) { fail(error); } } }
 
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
@@ -873,7 +904,7 @@
 {#if visible}
   {#if words.length}
     <div class="globe-words" transition:glide={{ y: 0, duration: 200 }}>
-      {#each words as { id, text, color } (id)}<p style:color={color ? legibleHex(color) : null} transition:glide={{ y: 0, duration: 200 }}>{text}</p>{/each}
+      {#each words as { id, text, source, color } (id)}<p style:color={color ? legibleHex(color) : null} transition:glide={{ y: 0, duration: 200 }}>{#if source === undefined}{text}{:else}<FormulaText {id} {text} />{/if}</p>{/each}
     </div>
   {/if}
   {#if renaming}

@@ -55,10 +55,26 @@ defined. Deleting an object an equation uses deletes the equation too, as with e
 The texts of a figure with a cone stand in the top left corner of the 3D view. They know sliders and formulas, not the points of space: the
 tool **Distance** writes a length there.
 
-## Braces and older drawings
+## Formulas
 
-`\{` and `\}` write plain braces. A text from a project made before texts had values says exactly what it said, braces
-included, until its words are edited.
+What stands between two dollar signs is a formula in LaTeX, among other words or by itself:
+
+```text
+so $a^2 = \val{BC^2:2}$ and
+$\frac{BC}{\sin A} = \val{BC/sin(∠BAC):2}$
+```
+
+Braces belong to LaTeX there, so a value is written `\val{…}` instead of `{…}`; everything else about values is the same, names included.
+A formula stands on one line, and a text can have several lines. PnM sets the formulas KaTeX knows. One it cannot read is shown as it was
+typed, and Properties says what is wrong with it. `\$` writes a dollar sign; one by itself on its line is a dollar sign too.
+
+SVG, PDF and PNG have the formulas as they are on the screen, as outlines, so they need no font. TikZ has them in LaTeX with the numbers of
+the moment; some need `\usepackage{amsmath,amssymb}`. A `.ggb` file gets a LaTeX text, and a LaTeX text of a `.ggb` file becomes a formula.
+
+## Braces, dollar signs and older drawings
+
+`\{` and `\}` write plain braces. A text from a project made before texts had values or formulas says exactly what it said, braces and
+dollar signs included, until its words are edited: "Cost: $5 and $7" stays that, and typed today it is written `Cost: \$5 and \$7`.
 
 The values are those of the geometry that is open: on the hyperbolic plane `{AB}` is the hyperbolic distance. A `.ggb` file gets the words
 as they are when it is written, which its report says.

@@ -7,6 +7,7 @@
 
 use pnm_core::euclid::CentreKind;
 use pnm_core::measure::Quantity;
+use pnm_core::tex::{has_formulas, plain_text, whole};
 use pnm_core::{Construction, GeometryObject, Meeting, ObjectId, ObjectKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -465,16 +466,27 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             continue;
         }
         if let ObjectKind::Text {
-            content, anchor, ..
+            content,
+            anchor,
+            math,
+            ..
         } = &object.kind
         {
             let live = construction.live_texts().remove(&id);
-            if live.is_some() {
+            if live.as_ref().is_some_and(|text| text.shown != *content) {
                 skipped.push(format!(
                     "{tag}: written with the values it shows now, which no longer change"
                 ));
             }
             let content = live.map_or(content.clone(), |text| text.shown);
+            // There a text is all words or all one formula.
+            let (content, latex) = if !*math {
+                (content, "")
+            } else if has_formulas(&content) {
+                (whole(&content), "<isLaTeX val=\"true\"/>")
+            } else {
+                (plain_text(&content), "")
+            };
             // GeoGebra's strings cannot hold a straight quote, and a line break must survive XML.
             let words = escape(&content.replace('"', "”")).replace('\n', "&#10;");
             let on_point = anchor
@@ -490,7 +502,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             let _ = write!(
                 body,
                 "<expression label=\"{n}\" exp=\"&quot;{words}&quot;\"/>
-<element type=\"text\" label=\"{n}\">{extras}{start}</element>
+<element type=\"text\" label=\"{n}\">{extras}{latex}{start}</element>
 ",
                 n = escape(&name),
                 extras = extras(object)
@@ -966,6 +978,37 @@ mod tests {
             }
         ));
         assert!(matches!(kinds[3], ObjectKind::Parametric { parameter, .. } if parameter == "u"));
+    }
+
+    #[test]
+    fn formulas_in_texts_come_back_as_formulas_and_dollars_as_dollars() {
+        let mut c = Construction::new();
+        c.add_text(r"so $\frac{a}{b}$, \$5", Vec2::ZERO, None)
+            .unwrap();
+        c.add_text(r"\$5 and \{7\}", Vec2::new(0.0, 1.0), None)
+            .unwrap();
+        let exported = export_geogebra(&c);
+        assert!(exported.xml.contains(r"\text{so }\frac{a}{b}\text{, \$5}"));
+        assert!(exported.xml.contains("&quot;$5 and {7}&quot;"));
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        let said: Vec<_> = back
+            .construction
+            .objects()
+            .iter()
+            .map(|o| match &o.kind {
+                ObjectKind::Text { content, .. } => pnm_core::tex::plain_text(content),
+                _ => panic!("a text"),
+            })
+            .collect();
+        assert_eq!(said[0], "so a/b, $5");
+        assert_eq!(
+            back.construction
+                .to_svg()
+                .unwrap()
+                .matches("$5 and {7}")
+                .count(),
+            1
+        );
     }
 
     #[test]

@@ -25,7 +25,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { accent, drawConstruction, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { accent, drawConstruction, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -33,6 +33,7 @@
   import { runBenchmark } from './lib/bench';
   import { ARROWS, KeyMoves, KeyRing, type Held } from './lib/keyMoves';
   import { noteFrame, glowMoving, onLag } from './lib/quality';
+  import { formulasReady, onFormulas, setFormulaTexts, setPlainReader } from './lib/formula';
   import { asked, embedded, fetchFigure, forgetLink, linked, scrollsPage, source } from './lib/embed';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
@@ -364,6 +365,7 @@
     // The Manim look has no sky; the drawing is redrawn in the new look as soon as it changes.
     // Default colours depend on the look, so everything that shows them is worked out again.
     // A new look brings its own grid and axes; they fold away or spread out as they do when toggled.
+    const stopFormulas = onFormulas(() => { if (engine) { readTexts(); kick(); space3d?.redraw(); } });
     const stopTheme = onTheme((next) => { const changed = next !== look; look = next; if (changed) readGuides(); snapshot = snapshot; if (next === 'space') skyStopped = false; kick(); });
 
     const start = async () => {
@@ -373,6 +375,7 @@
         await wasmModule.default();
         if (!active) return;
         engine = new wasmModule.PnmEngine();
+        setPlainReader((text) => engine!.plain_text(text));
         if (import.meta.env.DEV) (window as unknown as { __pnmEngine?: PnmEngine }).__pnmEngine = engine; // for trying things from the console
         try {
           readGuides();
@@ -542,6 +545,7 @@
       stopCosmos();
       stopLag();
       stopTheme();
+      stopFormulas();
       cancelAnimationFrame(raf);
       draft.cancel();
       window.removeEventListener('pagehide', draft.flush);
@@ -2587,10 +2591,10 @@
 
   /** Remembers what is about to disappear so it can fade out instead of vanishing. */
   let texts = new Map<number, Vec2>();
-  /** Why a text with values in it shows a `?`. */
+  /** Why a text shows a `?`, or a formula as it was typed. */
   let textProblems = new Map<number, string>();
   /** What the texts say, for the globe, which has no place for them. */
-  let textWords: { id: number; text: string; color?: string }[] = [];
+  let textWords: { id: number; text: string; source?: string; color?: string }[] = [];
   function readTexts(): void {
     const flat = engine!.text_positions();
     texts = new Map();
@@ -2599,8 +2603,14 @@
     const live = snapshot.objects.some((o) => o.kind.type === 'text' && o.kind.data.live) ? JSON.parse(engine!.live_texts()) as [number, string, string | null][] : [];
     const said = new Map(live.map(([id, shown]) => [id, shown]));
     for (const o of snapshot.objects) if (o.kind.type === 'text') setLiveText(o.id, said.get(o.id) ?? null);
-    textWords = snapshot.objects.flatMap((o) => (o.kind.type === 'text' && !o.hidden ? [{ id: o.id, text: said.get(o.id) ?? o.kind.data.content, color: o.style?.color }] : []));
-    textProblems = new Map(live.flatMap(([id, , problem]) => (problem ? [[id, problem]] : [])));
+    const formulas = new Map(snapshot.objects.flatMap((o) => (o.kind.type === 'text' && o.kind.data.math ? [[o.id, o.kind.data.content]] : [])));
+    setFormulaTexts(formulas);
+    textWords = snapshot.objects.flatMap((o) => (o.kind.type === 'text' && !o.hidden ? [{ id: o.id, text: said.get(o.id) ?? o.kind.data.content, source: formulas.get(o.id), color: o.style?.color }] : []));
+    textProblems = new Map(live.flatMap(([id, , problem]) => (problem ? [[id, `? · ${problem}`]] : [])));
+    for (const [id, source] of formulas) {
+      const wrong = formulaProblem(id, source);
+      if (wrong) textProblems.set(id, `A formula cannot be read: ${wrong}`);
+    }
   }
   /** Where the pointer took hold of the text being dragged, from its corner. */
   let textGrab: Vec2 | null = null;
@@ -3929,7 +3939,7 @@
   async function exportAs(format: ExportFormat): Promise<void> {
     if (!engine) return;
     if (mode === '3d') {
-      if (format === 'svg') space3d?.exportSvg();
+      if (format === 'svg') void space3d?.exportSvg();
       else if (format === 'png') void space3d?.exportPng();
       else status = 'PDF and TikZ export are for the 2D view';
       return;
@@ -3937,7 +3947,7 @@
     try {
       // While presenting, exports are still frames of the current timeline position.
       engine.set_export_time(presenting ? presentTime : -1);
-      await saveFigure(engine, format, filename, exportPreset, pdfFace, customFont);
+      await saveFigure(engine, format, filename, exportPreset, pdfFace, customFont, textWords.flatMap(({ id, text, source }) => (source === undefined ? [] : [{ id, shown: text, source }])));
       status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}${presenting ? ` · frame at ${(presentTime / 1000).toFixed(1)} s` : ''}${engine.export_leaves_copies_out() ? ' · without the smallest copies' : ''}`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -3999,7 +4009,11 @@
       status = openError = error instanceof Error ? error.message : String(error);
     }
     original = engine.to_json();
-    if (embedded) { await tick(); fitView(); } // the sliders and the buttons are on the page now, and take their room
+    if (embedded) {
+      await tick(); // the sliders and the buttons are on the page now, and take their room
+      await formulasReady(() => formulasDrawn(snapshot));
+      fitView();
+    }
   }
 
   function showLinked(): void {

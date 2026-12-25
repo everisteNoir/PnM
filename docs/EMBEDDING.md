@@ -180,6 +180,11 @@ cone that touch the plane at the foci. The section is a circle at θ = 0°, a pa
 beyond. Texts can say what follows from the sliders, such as the eccentricity `{sind(θ)/cosd(α):2}`; lengths in space are written by the
 tool **Distance**.
 
+## Formulas in texts
+
+A text can hold formulas between dollar signs, `$a^2 = \val{BC^2:2}$`, whose numbers follow the figure (see [LIVE_TEXT.md](LIVE_TEXT.md)). KaTeX is
+fetched only for a figure that has one.
+
 ## In a frame
 
 With the keyboard, Tab goes through the points that can be dragged and the arrow keys move the one with the ring, by 10 pixels or with

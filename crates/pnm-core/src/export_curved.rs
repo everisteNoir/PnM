@@ -230,6 +230,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
         polygons: Vec::<ScenePolygon>::new(),
         paths: Vec::new(),
         texts: Vec::new(),
+        shapes: Vec::new(),
     };
     if half_plane {
         scene.lines.push(SceneLine {

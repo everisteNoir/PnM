@@ -1,6 +1,6 @@
 //! Texts with values of the figure in them: `a² = {BC^2}` always says what the square is now.
 //!
-//! Between braces stands a formula of the formula language ([`crate::expr`]) that may also name objects: `BC` is a
+//! Between braces, or in a formula of LaTeX in `\\val{…}`, stands a formula of the formula language ([`crate::expr`]) that may also name objects: `BC` is a
 //! distance, `∠BAC` an angle, `area(ABC)` an area. Every name is looked up here and measured by the same code as the
 //! measurements on the canvas, on a copy of the document that holds what is asked for. The formula then sees numbers.
 
@@ -10,16 +10,20 @@ use std::f64::consts::{PI, TAU};
 use crate::export_marks::number;
 use crate::expr::{is_reserved, Expr, Op, Scope};
 use crate::measure::Quantity;
+use crate::tex::formulas;
 use crate::{drawn, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 
 /// What a text says now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveText {
+    /// Its words. In a text with formulas these stay between dollar signs, with each value in a `\val{…}`.
     pub shown: String,
     /// Why there is a `?` in it, if there is one.
     pub problem: Option<String>,
 }
 
+/// What a value begins with in a formula of LaTeX.
+const VALUE: [char; 5] = ['\\', 'v', 'a', 'l', '{'];
 /// The most decimals that may be asked for.
 const MOST_DECIMALS: usize = 10;
 /// Enough for the measured values, which do not depend on it.
@@ -49,6 +53,8 @@ impl Ask {
 enum Piece {
     Words(String),
     Formula(Result<Reading, String>),
+    /// The same within a formula of LaTeX.
+    InTex(Result<Reading, String>),
 }
 
 /// A formula in which every name of an object has become a name of a value.
@@ -478,22 +484,49 @@ impl<'a> Reader<'a> {
         Ok(Reading::Value(formula, decimals))
     }
 
-    /// The parts of what is written in a text. `\{` and `\}` are plain braces.
-    fn pieces(&mut self, content: &str) -> Vec<Piece> {
+    /// The parts of what is written in a text, with formulas of LaTeX if `math`. `\{` and `\}` are plain braces.
+    fn pieces(&mut self, content: &str, math: bool) -> Vec<Piece> {
         let chars: Vec<char> = content.chars().collect();
+        let mut formulas = if math { formulas(&chars) } else { Vec::new() }
+            .into_iter()
+            .peekable();
         let mut pieces = Vec::new();
         let (mut words, mut i) = (String::new(), 0);
         while i < chars.len() {
+            if let Some((from, to)) = formulas.next_if(|(from, _)| *from == i) {
+                // There braces are LaTeX, and a value stands in `\val{…}`.
+                while i < to {
+                    let after = &chars[i..to];
+                    let value = after
+                        .starts_with(&VALUE)
+                        .then(|| after.iter().position(|c| *c == '}'));
+                    if let Some(Some(long)) = value {
+                        let start = i + VALUE.len();
+                        pieces.push(Piece::Words(std::mem::take(&mut words)));
+                        pieces.push(Piece::InTex(self.read(&chars[start..i + long], start)));
+                        i += long + 1;
+                    } else {
+                        // `\\` and `\{` stay whole.
+                        let whole = if chars[i] == '\\' { 2 } else { 1 }.min(to - i);
+                        words.extend(&chars[i..i + whole]);
+                        i += whole;
+                    }
+                }
+                debug_assert!(from <= to);
+                continue;
+            }
             match (chars[i], chars.get(i + 1)) {
                 ('\\', Some(brace @ ('{' | '}'))) => {
                     words.push(*brace);
                     i += 2;
                 }
                 ('{', _) => {
-                    let Some(long) = chars[i..].iter().position(|c| *c == '}') else {
+                    let end = formulas.peek().map_or(chars.len(), |(from, _)| from - 1);
+                    let Some(long) = chars[i..end].iter().position(|c| *c == '}') else {
                         // Not closed: it is taken as it stands.
-                        words.extend(&chars[i..]);
-                        break;
+                        words.extend(&chars[i..end]);
+                        i = end;
+                        continue;
                     };
                     pieces.push(Piece::Words(std::mem::take(&mut words)));
                     pieces.push(Piece::Formula(self.read(&chars[i + 1..i + long], i + 1)));
@@ -605,6 +638,11 @@ fn written(value: f64, decimals: Option<usize>) -> String {
     }
 }
 
+/// `value` as LaTeX writes it.
+fn in_tex(value: &str) -> String {
+    value.replace('−', "-").replace('°', "^\\circ")
+}
+
 /// Whether a text of this content has values or plain braces in it.
 pub(crate) fn is_live(content: &str) -> bool {
     content.contains(['{', '}'])
@@ -620,13 +658,15 @@ impl GeometryObject {
 }
 
 impl Construction {
-    fn live_contents(&self) -> impl Iterator<Item = (ObjectId, &str)> {
+    /// The texts with values in them, and whether they have formulas too.
+    fn live_contents(&self) -> impl Iterator<Item = (ObjectId, &str, bool)> {
         self.objects.iter().filter_map(|o| match &o.kind {
             ObjectKind::Text {
                 content,
                 live: true,
+                math,
                 ..
-            } => Some((o.id, content.as_str())),
+            } => Some((o.id, content.as_str(), *math)),
             _ => None,
         })
     }
@@ -651,7 +691,7 @@ impl Construction {
         let mut reader = Reader::new(self);
         let texts: Vec<(ObjectId, Vec<Piece>)> = self
             .live_contents()
-            .map(|(id, content)| (id, reader.pieces(content)))
+            .map(|(id, content, math)| (id, reader.pieces(content, math)))
             .collect();
         let Reader { asked, asks, .. } = reader;
         let positions = self.positions();
@@ -698,16 +738,23 @@ impl Construction {
                     problem: None,
                 };
                 for piece in pieces {
-                    match piece {
-                        Piece::Words(words) => text.shown += &words,
-                        Piece::Formula(reading) => match say(reading) {
-                            Ok(value) => text.shown += &value,
-                            Err(problem) => {
-                                text.shown.push('?');
-                                text.problem.get_or_insert(problem);
-                            }
-                        },
-                    }
+                    let (reading, tex) = match piece {
+                        Piece::Words(words) => {
+                            text.shown += &words;
+                            continue;
+                        }
+                        Piece::Formula(reading) => (reading, false),
+                        Piece::InTex(reading) => (reading, true),
+                    };
+                    let value = say(reading).unwrap_or_else(|problem| {
+                        text.problem.get_or_insert(problem);
+                        "?".into()
+                    });
+                    text.shown += &if tex {
+                        format!("\\val{{{}}}", in_tex(&value))
+                    } else {
+                        value
+                    };
                 }
                 (id, text)
             })
@@ -737,9 +784,9 @@ impl Construction {
         }
         let mut reader = Reader::new(self);
         self.live_contents()
-            .filter_map(|(text, content)| {
+            .filter_map(|(text, content, math)| {
                 reader.references.clear();
-                reader.pieces(content);
+                reader.pieces(content, math);
                 let mut at: Vec<(usize, usize)> = reader
                     .references
                     .iter()
@@ -1020,6 +1067,72 @@ mod tests {
         assert!(old.live_texts().is_empty());
         assert!(old.to_svg().unwrap().contains(">{BC}</text>"));
         assert!(!old.to_json().unwrap().contains("\"live\""));
+    }
+
+    #[test]
+    fn formulas_write_values_in_their_own_way() {
+        let (mut c, [a, b, corner]) = triangle();
+        let square = c
+            .add_text(r"so $a^2 = \val{BC^2:2}$ and {BC}", Vec2::ZERO, None)
+            .unwrap();
+        let sine = r"$\frac{BC}{\sin A} = \val{BC/sin(∠BAC):2}$";
+        let sines = c.add_text(sine, Vec2::ZERO, None).unwrap();
+        let said = |c: &Construction, id| c.live_texts()[&id].shown.clone();
+        assert_eq!(said(&c, square), r"so $a^2 = \val{16.00}$ and 4");
+        assert_eq!(said(&c, sines), r"$\frac{BC}{\sin A} = \val{5.00}$");
+        c.move_point(corner, Vec2::new(5.0, 0.0)).unwrap();
+        assert_eq!(said(&c, square), r"so $a^2 = \val{25.00}$ and 5");
+        // Another name: the values take it over, and what LaTeX says is left alone.
+        let mut history = History::default();
+        history.record_label(&mut c, a, Some("M".into())).unwrap();
+        history.record_label(&mut c, b, Some("O".into())).unwrap();
+        let content = |id| match &c.get(id).unwrap().kind {
+            ObjectKind::Text { content, .. } => content.clone(),
+            _ => panic!("a text"),
+        };
+        assert_eq!(
+            content(sines),
+            r"$\frac{BC}{\sin A} = \val{OC/sin(∠OMC):2}$"
+        );
+        assert_eq!(content(square), r"so $a^2 = \val{OC^2:2}$ and {OC}");
+        // Signs, degrees, points, and what is not defined.
+        for (text, shown) in [
+            (r"$\val{x(M) - 1.5}$", r"$\val{-1.5}$"),
+            (r"$\val{∠MOC}$", r"$\val{90^\circ}$"),
+            (r"$M\val{M:1}$", r"$M\val{(0.0, 3.0)}$"),
+            (r"$\frac{1}{\val{QQ}}$", r"$\frac{1}{\val{?}}$"),
+            // Braces of LaTeX are no values, and a brace that is not closed does not reach into a formula.
+            (
+                r"{ $\{\frac{a}{b}\}\\val{OC}$",
+                r"{ $\{\frac{a}{b}\}\\val{OC}$",
+            ),
+            (
+                r"it costs \$5 and {OC}, not $$",
+                r"it costs \$5 and 5, not $$",
+            ),
+        ] {
+            c.set_text(square, text).unwrap();
+            assert_eq!(said(&c, square), shown, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_old_text_keeps_its_dollar_signs() {
+        let old = r#"{"schema_version":2,"next_id":2,"metadata":{},"objects":[{"id":1,"kind":{"type":"text","data":{"content":"Cost: $5 and $7","position":{"x":0.0,"y":0.0}}}}]}"#;
+        let mut c = Construction::from_json(old).unwrap();
+        let saved = c.to_json().unwrap();
+        assert!(!saved.contains("\"math\""));
+        assert_eq!(
+            Construction::from_json(&saved).unwrap().to_json().unwrap(),
+            saved
+        );
+        assert!(c.to_svg().unwrap().contains(">Cost: $5 and $7</text>"));
+        // Written anew, the same words have a formula in them, unless the signs are said to be dollars.
+        let id = c.objects()[0].id;
+        c.set_text(id, "Cost: $5 and $7").unwrap();
+        assert!(c.to_json().unwrap().contains("\"math\": true"));
+        c.set_text(id, r"Cost: \$5 and \$7").unwrap();
+        assert!(c.to_svg().unwrap().contains(">Cost: $5 and $7</text>"));
     }
 
     #[test]

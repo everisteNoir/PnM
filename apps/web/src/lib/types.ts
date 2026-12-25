@@ -125,7 +125,7 @@ export interface MeasureObject { id: number; label?: string; hidden?: boolean; s
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string; /** The objects its names mean. */ refs?: [string, number][] } }; }
-export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; position: Vec2; anchor?: number } }; }
+export interface TextObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'text'; data: { content: string; /** What stands between braces is a value, which the engine writes. */ live?: boolean; /** What stands between two `$` is a formula. */ math?: boolean; position: Vec2; anchor?: number } }; }
 export interface ParametricObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'parametric'; data: { x: string; y: string; parameter: string; from: number; to: number } }; }
 export interface FunctionObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'function'; data: { expression: string } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
@@ -427,6 +427,10 @@ export interface PnmEngine {
   text_positions(): Float64Array;
   /** What each text with values in it says now: JSON `[[id, shown, problem | null], ...]`. */
   live_texts(): string;
+  /** A text with formulas as plain words. */
+  plain_text(text: string): string;
+  /** The texts in the letters of a TrueType font, as path data in sizes of the letters; `?` for one it cannot write. */
+  letter_outlines(font: Uint8Array, texts: string[]): string[];
   set_layer_state(layer: number, hidden: boolean, locked: boolean): void;
   duplicate(ids: Uint32Array, dx: number, dy: number): Uint32Array;
   export_geogebra(): string;
@@ -613,9 +617,10 @@ export interface PnmEngine {
   can_undo(): boolean;
   can_redo(): boolean;
   export_svg(): string;
-  export_text(format: 'svg' | 'tikz', theme: string, grid: boolean, axes: boolean, labels: boolean): string;
-  export_pdf(theme: string, grid: boolean, axes: boolean, labels: boolean, face: string): Uint8Array;
-  export_pdf_with_font(theme: string, grid: boolean, axes: boolean, labels: boolean, font: Uint8Array): Uint8Array;
+  /** `typeset`: the texts with formulas as the page lays them out (`lib/outlines.ts`). */
+  export_text(format: 'svg' | 'tikz', theme: string, grid: boolean, axes: boolean, labels: boolean, typeset?: string): string;
+  export_pdf(theme: string, grid: boolean, axes: boolean, labels: boolean, face: string, typeset?: string): Uint8Array;
+  export_pdf_with_font(theme: string, grid: boolean, axes: boolean, labels: boolean, font: Uint8Array, typeset?: string): Uint8Array;
 }
 
 export interface PnmWasmModule {

@@ -55,7 +55,9 @@ pub mod spherical;
 pub mod style;
 mod surfaces;
 pub mod symmetry;
+pub mod tex;
 pub mod timeline;
+pub mod typeset;
 pub mod vecexpr;
 mod vectors;
 mod view;
@@ -628,6 +630,9 @@ pub enum ObjectKind {
         /// What stands between braces is a value (see [`live`]). Older texts say their braces.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         live: bool,
+        /// What stands between two `$` is a formula (see [`tex`]). Older texts say their dollar signs.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        math: bool,
     },
     /// Euclidean only: the curve `(x, y)` as `parameter` runs from `from` to `to`.
     Parametric {
@@ -3153,6 +3158,7 @@ impl Construction {
                 content,
                 anchor,
                 live,
+                math,
                 ..
             } => {
                 let base = match anchor {
@@ -3166,6 +3172,7 @@ impl Construction {
                     position: position - base,
                     anchor,
                     live,
+                    math,
                 }
             }
             // A point on an object slides along it: the target is projected onto the curve.

@@ -20,7 +20,7 @@ const app = mount(App, {
   target: document.getElementById('app')!,
 });
 
-// KaTeX comes once the app is up and the browser is idle, ready for the first formula.
-prefetchMath();
+// KaTeX comes once the app is up and the browser is idle, ready for the first formula. A frame has none but those of its figure.
+if (!embedded) prefetchMath();
 
 export default app;

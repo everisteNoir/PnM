@@ -29,6 +29,50 @@ const LETTER_PX: f64 = 9.0;
 /// Positions this far out are points at infinity of the projective chart: nothing is written there.
 const FAR: f64 = 1.0e7;
 
+/// The frame from `min` to `max`, widened to have the texts in it. How wide they are is estimated for the letters of the PDF,
+/// the largest beside its figure; a very long text cannot be helped.
+pub(crate) fn with_texts(
+    construction: &Construction,
+    mut min: Vec2,
+    mut max: Vec2,
+) -> (Vec2, Vec2) {
+    const LETTER: f64 = 12.0;
+    let live = construction.live_texts();
+    let texts: Vec<(Vec2, f64, f64)> = construction
+        .text_positions()
+        .into_iter()
+        .filter_map(|(id, at)| {
+            let object = construction.get(id).filter(|o| !o.hidden)?;
+            let ObjectKind::Text { content, math, .. } = &object.kind else {
+                return None;
+            };
+            let content = live.get(&id).map_or(content, |text| &text.shown);
+            let plain = if *math {
+                crate::tex::plain_text(content)
+            } else {
+                content.clone()
+            };
+            let wide = plain.lines().map(|l| l.chars().count()).max()?;
+            let (w, h) = (
+                2.0 * TEXT_INSET_PX + LETTER * wide as f64,
+                TEXT_LINE_PX * (plain.lines().count() + 1) as f64,
+            );
+            Some((at, (w / WIDTH_PX).min(0.5), (h / WIDTH_PX).min(0.5)))
+        })
+        .collect();
+    for (at, ..) in &texts {
+        min = Vec2::new(min.x.min(at.x), min.y.min(at.y));
+    }
+    // A wider picture is drawn smaller, and its texts take more of it.
+    for (at, w, _) in &texts {
+        max.x = max.x.max((at.x - min.x * w) / (1.0 - w));
+    }
+    for (at, _, h) in &texts {
+        max.y = max.y.max(at.y + h * (max.x - min.x));
+    }
+    (min, max)
+}
+
 /// A value as the canvas writes it: four significant digits at most and no trailing zeros.
 pub(crate) fn number(value: f64) -> String {
     if value == f64::INFINITY {
@@ -137,8 +181,11 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             continue;
         }
         scene.texts.push(SceneText {
+            of: None,
+            tex: None,
             name: false,
             from_left: false,
+            serif: false,
             position: at(
                 first + sweep / 2.0,
                 (ANGLE_LABEL_PX + ANGLE_RADIUS_PX * mark.outward) * unit,
@@ -159,7 +206,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
     for (id, corner) in construction.text_positions() {
         let Some(object) = shown(id) else { continue };
         let corner = construction.view_map().text_place(corner);
-        let ObjectKind::Text { content, .. } = &object.kind else {
+        let ObjectKind::Text { content, math, .. } = &object.kind else {
             continue;
         };
         let content = live.get(&id).map_or(content, |text| &text.shown);
@@ -167,11 +214,18 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         for (row, line) in lines.iter().enumerate() {
             let up = (lines.len() - row) as f64 - 0.5;
             scene.texts.push(SceneText {
+                of: Some((id, corner)),
+                tex: math.then(|| (*line).into()),
                 name: false,
                 position: corner + Vec2::new(TEXT_INSET_PX, up * TEXT_LINE_PX) * unit,
                 rotation: 0.0,
-                text: (*line).into(),
+                text: if *math {
+                    crate::tex::plain_text(line)
+                } else {
+                    (*line).into()
+                },
                 from_left: true,
+                serif: false,
                 scale: 1.0,
             });
         }
@@ -211,11 +265,14 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             let moved = object.style.as_ref().and_then(|s| s.name_offset);
             if let Some(place) = drawn.name(object.id, half, moved.unwrap_or_default()) {
                 scene.texts.push(SceneText {
+                    of: None,
+                    tex: None,
                     name: true,
                     position: place.at,
                     rotation: 0.0,
                     text: name.clone(),
                     from_left: false,
+                    serif: false,
                     scale: NAME_PX / TEXT_PX,
                 });
             }
@@ -242,8 +299,11 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         }
         let Some(dimension) = measured.dimension else {
             scene.texts.push(SceneText {
+                of: None,
+                tex: None,
                 name: false,
                 from_left: false,
+                serif: false,
                 position: measured.anchor,
                 rotation: 0.0,
                 text: if spacetime {
@@ -323,8 +383,11 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         }
         let below = Vec2::new(rotation.sin(), -rotation.cos());
         scene.texts.push(SceneText {
+            of: None,
+            tex: None,
             name: false,
             from_left: false,
+            serif: false,
             position: middle + below * (BELOW_PX * unit),
             rotation,
             text: if spacetime {
@@ -362,6 +425,23 @@ fn complex(value: Vec2) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_has_room_for_its_texts() {
+        let mut c = Construction::new();
+        c.add_point(Vec2::ZERO).unwrap();
+        c.add_point(Vec2::new(4.0, 2.0)).unwrap();
+        let plain = build_scene(&c).unwrap();
+        c.add_text("in it", Vec2::new(1.0, 1.0), None).unwrap();
+        let within = build_scene(&c).unwrap();
+        assert_eq!((within.min, within.max), (plain.min, plain.max));
+        c.add_text("beside all of it", Vec2::new(4.5, -3.0), None)
+            .unwrap();
+        let wide = build_scene(&c).unwrap();
+        let unit = (wide.max.x - wide.min.x) / WIDTH_PX;
+        assert!(wide.min.y <= -3.0 && wide.max.x >= 4.5 + 16.0 * 12.0 * unit);
+        assert_eq!(wide.max.y, plain.max.y);
+    }
     use crate::export::{build_scene, to_pdf, to_svg, to_tikz, ExportOptions};
 
     #[test]

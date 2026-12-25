@@ -6,6 +6,8 @@
 export interface RecordingScene {
   /** The canvases to stack, bottom first. They may differ in size; each fills the frame. */
   layers: () => (HTMLCanvasElement | null | undefined)[];
+  /** Drawn over the layers, in pixels of the page. */
+  over?: (context: CanvasRenderingContext2D) => void;
   caption: () => string;
   background: string;
 }
@@ -37,6 +39,12 @@ export function startRecording(scene: RecordingScene): Recording {
     context.fillStyle = scene.background;
     context.fillRect(0, 0, frame.width, frame.height);
     for (const layer of scene.layers()) if (layer?.width) context.drawImage(layer, 0, 0, frame.width, frame.height);
+    if (scene.over) {
+      context.save();
+      context.scale(scale, scale);
+      scene.over(context);
+      context.restore();
+    }
     const caption = scene.caption();
     if (caption) {
       context.font = `${Math.round(18 * scale)}px system-ui, sans-serif`;

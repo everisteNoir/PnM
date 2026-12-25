@@ -2,6 +2,8 @@
 //! Unicode code point (cmap formats 4 and 12), advance widths and the metrics a font descriptor
 //! needs. Every read is bounds-checked, so a damaged or hostile font fails cleanly.
 
+use crate::typeset::Stroke;
+
 /// Largest font file accepted (it is embedded whole).
 pub const MAX_FONT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -13,6 +15,8 @@ pub struct TrueType {
     metric_count: u16,
     hmtx: usize,
     cmap: usize,
+    /// Where the outlines are: the tables `loca` and `glyf`, and whether `loca` has four bytes for each.
+    outlines: Option<(usize, usize, bool)>,
     /// Font bounding box, ascent and descent in 1/1000 em.
     pub bbox: [i32; 4],
     pub ascent: i32,
@@ -31,6 +35,7 @@ impl TrueType {
             metric_count: 0,
             hmtx: 0,
             cmap: 0,
+            outlines: None,
             bbox: [0; 4],
             ascent: 800,
             descent: -200,
@@ -57,6 +62,10 @@ impl TrueType {
         let maxp = find(&font, b"maxp").ok_or("font has no maxp table")?;
         font.hmtx = find(&font, b"hmtx").ok_or("font has no hmtx table")?;
         font.cmap = find(&font, b"cmap").ok_or("font has no cmap table")?;
+        font.outlines = match (find(&font, b"loca"), find(&font, b"glyf")) {
+            (Some(loca), Some(glyf)) => Some((loca, glyf, font.u16(head + 50) == Some(1))),
+            _ => None,
+        };
         let upm = font.u16(head + 18).ok_or("truncated head table")?;
         if upm == 0 {
             return Err("font has no unit size".into());
@@ -182,6 +191,196 @@ impl TrueType {
         let advance = self.u16(self.hmtx + index * 4).unwrap_or(0);
         (f64::from(advance) * 1000.0 / self.units_per_em).round() as i32
     }
+
+    /// `text` written from the origin as SVG path data, in sizes of its letters and y downwards. `None` if the font does
+    /// not have one of its characters.
+    pub fn written(&self, text: &str) -> Option<String> {
+        let (mut path, mut x) = (String::new(), 0.0);
+        for c in text.chars() {
+            let glyph = self.glyph(c);
+            // The space that does not break may be missing where the common one is not.
+            let glyph = match (glyph, c) {
+                (0, '\u{a0}') => self.glyph(' '),
+                _ => glyph,
+            };
+            if glyph == 0 {
+                return None;
+            }
+            for stroke in self.outline(glyph, 0)? {
+                let at = |[u, v]: [f64; 2]| {
+                    format!(
+                        "{:.4} {:.4}",
+                        x + u / self.units_per_em,
+                        -v / self.units_per_em
+                    )
+                };
+                path += &match stroke {
+                    Stroke::Move(p) => format!("M{}", at(p)),
+                    Stroke::Line(p) => format!("L{}", at(p)),
+                    Stroke::Curve([a, b, p]) => format!("C{} {} {}", at(a), at(b), at(p)),
+                    Stroke::Close => "Z".into(),
+                };
+            }
+            x += f64::from(self.width(glyph)) / 1000.0;
+        }
+        Some(path)
+    }
+
+    /// The outline of a glyph in units of the font, y upwards. `depth` counts the glyphs it is a part of.
+    fn outline(&self, glyph: u16, depth: usize) -> Option<Vec<Stroke>> {
+        let (loca, glyf, long) = self.outlines?;
+        let place = |k: usize| {
+            if long {
+                self.u32(loca + k * 4).map(|v| v as usize)
+            } else {
+                self.u16(loca + k * 2).map(|v| usize::from(v) * 2)
+            }
+        };
+        let (from, to) = (place(glyph.into())?, place(usize::from(glyph) + 1)?);
+        if to <= from {
+            return Some(Vec::new());
+        }
+        let at = glyf.checked_add(from)?;
+        let contours = self.u16(at)? as i16;
+        match usize::try_from(contours) {
+            Ok(contours) => self.simple(at + 10, contours),
+            Err(_) if depth < 4 => self.composite(at + 10, depth),
+            Err(_) => None,
+        }
+    }
+
+    /// A glyph drawn by `contours` closed curves.
+    fn simple(&self, at: usize, contours: usize) -> Option<Vec<Stroke>> {
+        let ends: Vec<usize> = (0..contours)
+            .map(|k| self.u16(at + k * 2).map(usize::from))
+            .collect::<Option<_>>()?;
+        let Some(count) = ends.last().map(|last| last + 1) else {
+            return Some(Vec::new());
+        };
+        let mut read = at + contours * 2;
+        read += 2 + usize::from(self.u16(read)?);
+        let byte = |at: usize| self.data.get(at).copied();
+        let mut flags = Vec::with_capacity(count);
+        while flags.len() < count {
+            let flag = byte(read)?;
+            read += 1;
+            let mut times = 1;
+            if flag & 8 != 0 {
+                times += usize::from(byte(read)?);
+                read += 1;
+            }
+            flags.extend(std::iter::repeat_n(flag, times));
+        }
+        let mut axis = |short: u8, same: u8| -> Option<Vec<f64>> {
+            let mut value = 0.0;
+            flags[..count]
+                .iter()
+                .map(|flag| {
+                    if flag & short != 0 {
+                        let by = f64::from(byte(read)?);
+                        read += 1;
+                        value += if flag & same != 0 { by } else { -by };
+                    } else if flag & same == 0 {
+                        value += f64::from(self.u16(read)? as i16);
+                        read += 2;
+                    }
+                    Some(value)
+                })
+                .collect()
+        };
+        let (xs, ys) = (axis(2, 16)?, axis(4, 32)?);
+        let mut out = Vec::new();
+        let mut from = 0;
+        for end in ends {
+            let points: Vec<(bool, [f64; 2])> = (from..=end)
+                .map(|i| Some((flags.get(i)? & 1 != 0, [*xs.get(i)?, *ys.get(i)?])))
+                .collect::<Option<_>>()?;
+            from = end + 1;
+            contour(&points, &mut out);
+        }
+        Some(out)
+    }
+
+    /// A glyph put together from others.
+    fn composite(&self, mut at: usize, depth: usize) -> Option<Vec<Stroke>> {
+        let mut out = Vec::new();
+        loop {
+            let (flags, glyph) = (self.u16(at)?, self.u16(at + 2)?);
+            at += 4;
+            let shift = if flags & 1 != 0 {
+                at += 4;
+                [self.u16(at - 4)? as i16, self.u16(at - 2)? as i16]
+            } else {
+                at += 2;
+                let [x, y] = self.u16(at - 2)?.to_be_bytes();
+                [x, y].map(|v| i16::from(v as i8))
+            };
+            // Parts placed by matching points are rare, and not drawn in the wrong place.
+            if flags & 2 == 0 {
+                return None;
+            }
+            let mut scales = |count: usize| -> Option<Vec<f64>> {
+                at += count * 2;
+                (0..count)
+                    .map(|k| Some(f64::from(self.u16(at - (count - k) * 2)? as i16) / 16384.0))
+                    .collect()
+            };
+            let [a, b, c, d] = if flags & 8 != 0 {
+                let s = scales(1)?;
+                [s[0], 0.0, 0.0, s[0]]
+            } else if flags & 0x40 != 0 {
+                let s = scales(2)?;
+                [s[0], 0.0, 0.0, s[1]]
+            } else if flags & 0x80 != 0 {
+                let s = scales(4)?;
+                [s[0], s[1], s[2], s[3]]
+            } else {
+                [1.0, 0.0, 0.0, 1.0]
+            };
+            let [e, f] = shift.map(f64::from);
+            let part = self.outline(glyph, depth + 1)?;
+            out.extend(
+                part.into_iter()
+                    .map(|s| s.map(|[x, y]| [a * x + c * y + e, b * x + d * y + f])),
+            );
+            if flags & 0x20 == 0 {
+                return Some(out);
+            }
+        }
+    }
+}
+
+/// Adds the closed curve through `points`, those off the curve being control points: between two of these lies one on it.
+fn contour(points: &[(bool, [f64; 2])], out: &mut Vec<Stroke>) {
+    let n = points.len();
+    if n < 2 {
+        return;
+    }
+    let middle = |a: [f64; 2], b: [f64; 2]| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    let first = points.iter().position(|(on, _)| *on);
+    let start = first.map_or_else(|| middle(points[0].1, points[n - 1].1), |i| points[i].1);
+    let after = first.map_or(0, |i| i + 1);
+    out.push(Stroke::Move(start));
+    let (mut at, mut control) = (start, None);
+    let mut go = |control: Option<[f64; 2]>, to: [f64; 2]| {
+        out.push(match control {
+            Some(by) => Stroke::bend(at, by, to),
+            None => Stroke::Line(to),
+        });
+        at = to;
+    };
+    for k in 0..n - usize::from(first.is_some()) {
+        let (on, p) = points[(after + k) % n];
+        if on {
+            go(control.take(), p);
+        } else if let Some(before) = control.replace(p) {
+            go(Some(before), middle(before, p));
+        }
+    }
+    if control.is_some() {
+        go(control, start);
+    }
+    out.push(Stroke::Close);
 }
 
 #[cfg(test)]
