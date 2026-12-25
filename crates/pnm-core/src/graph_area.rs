@@ -174,7 +174,7 @@ impl Strip {
     /// Where the two sides cross, as a part of the width.
     fn crossing(&self) -> Option<f64> {
         let [l, r] = self.heights();
-        (l * r < 0.0).then(|| l / (l - r))
+        (l * r < 0.0).then_some(l / (l - r))
     }
 
     fn number(&self, area: bool) -> f64 {
