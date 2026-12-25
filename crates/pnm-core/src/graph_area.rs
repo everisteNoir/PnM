@@ -1,0 +1,948 @@
+//! What lies between the graph of a function and the axis Ox, or between two graphs, from one place to another: its
+//! integral, where the parts below the axis count as negative, or its area, where nothing does; and the sums of Riemann,
+//! which put strips of one width in its place.
+//!
+//! Everything is a matter of the height `h = f - g`. A lower and an upper sum take the least and the greatest `h` there
+//! is on a strip, wherever on it that is.
+
+use crate::expr::{Env, Expr, Program};
+use crate::integral::integrate;
+use crate::{
+    Construction, GeometryError, ObjectId, ObjectKind, Vec2, MAX_ABS_COORDINATE,
+    PARAMETER_TOLERANCE,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+
+/// The most strips of a sum.
+pub const MAX_PARTS: f64 = 1000.0;
+/// Places at which the whole stretch is looked at for a sum, and the least on one strip.
+const LOOKS: usize = 600;
+const LEAST_LOOKS: usize = 8;
+/// How often the neighbourhood of an extreme value is cut by the golden section.
+const NARROWINGS: usize = 50;
+/// How far beside a place, as parts of the whole stretch, a function is looked at to see where it runs to.
+const BESIDE: [f64; 3] = [1e-3, 1e-6, 1e-9];
+/// Places at which the middle of a region is looked for.
+const MIDDLE: usize = 64;
+/// How far beyond the picture a region is drawn, as a part of the picture.
+const MARGIN: f64 = 0.25;
+
+/// Where on its strip a sum takes the height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rule {
+    Left,
+    Right,
+    Middle,
+    Lower,
+    Upper,
+    Trapezoid,
+}
+
+impl Rule {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left sum",
+            Self::Right => "right sum",
+            Self::Middle => "middle sum",
+            Self::Lower => "lower sum",
+            Self::Upper => "upper sum",
+            Self::Trapezoid => "trapezoid sum",
+        }
+    }
+}
+
+/// A sum of Riemann with a number of strips, which is a formula.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sum {
+    pub rule: Rule,
+    pub parts: String,
+}
+
+/// The region between the graph of `function` and the axis Ox, or the graph of `other`. Its ends are formulas and may
+/// name objects of the figure, as in `x(A)`; `refs` are those names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphArea {
+    pub function: ObjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<ObjectId>,
+    pub from: String,
+    pub to: String,
+    /// Its number is the area, not the integral.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub area: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sum: Option<Sum>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<(String, ObjectId)>,
+}
+
+impl GraphArea {
+    pub(crate) fn numbers(&self) -> Vec<&str> {
+        let parts = self.sum.iter().map(|sum| sum.parts.as_str());
+        [self.from.as_str(), self.to.as_str()]
+            .into_iter()
+            .chain(parts)
+            .collect()
+    }
+
+    pub(crate) fn numbers_mut(&mut self) -> Vec<&mut String> {
+        let parts = self.sum.iter_mut().map(|sum| &mut sum.parts);
+        [&mut self.from, &mut self.to]
+            .into_iter()
+            .chain(parts)
+            .collect()
+    }
+
+    pub(crate) fn dependencies(&self) -> Vec<ObjectId> {
+        let named = self.refs.iter().map(|(_, id)| *id);
+        (std::iter::once(self.function).chain(self.other))
+            .chain(named)
+            .collect()
+    }
+
+    pub(crate) fn map_dependencies(&mut self, new: &dyn Fn(ObjectId) -> ObjectId) {
+        self.function = new(self.function);
+        self.other = self.other.map(new);
+        for (_, id) in &mut self.refs {
+            *id = new(*id);
+        }
+    }
+}
+
+/// A region as it is drawn: its pieces, each with whether it lies below, and the two lines at its ends, or the strips of
+/// a sum, which are drawn with their outlines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnArea {
+    pub id: ObjectId,
+    pub pieces: Vec<(bool, Vec<Vec2>)>,
+    pub ends: Vec<[Vec2; 2]>,
+    pub strips: bool,
+}
+
+/// One strip of a sum: from where to where, and the heights of both graphs that stand for it at its left and right side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Strip {
+    from: f64,
+    to: f64,
+    f: [f64; 2],
+    g: [f64; 2],
+}
+
+impl Strip {
+    fn heights(&self) -> [f64; 2] {
+        [self.f[0] - self.g[0], self.f[1] - self.g[1]]
+    }
+
+    /// Where the two sides cross, as a part of the width.
+    fn crossing(&self) -> Option<f64> {
+        let [l, r] = self.heights();
+        (l * r < 0.0).then(|| l / (l - r))
+    }
+
+    fn number(&self, area: bool) -> f64 {
+        let ([l, r], width) = (self.heights(), self.to - self.from);
+        match self.crossing().filter(|_| area) {
+            Some(at) => 0.5 * width * (at * l.abs() + (1.0 - at) * r.abs()),
+            None if area => 0.5 * width * (l + r).abs(),
+            None => 0.5 * width * (l + r),
+        }
+    }
+
+    fn pieces(&self) -> Vec<(bool, Vec<Vec2>)> {
+        let [l, r] = self.heights();
+        let corner = |k: usize, y: [f64; 2]| Vec2::new([self.from, self.to][k], y[k]);
+        let [a, b, c, d] = [
+            corner(0, self.g),
+            corner(1, self.g),
+            corner(1, self.f),
+            corner(0, self.f),
+        ];
+        let Some(at) = self.crossing() else {
+            return vec![(l + r < 0.0, vec![a, b, c, d])];
+        };
+        let middle = a + (b - a) * at;
+        vec![(l < 0.0, vec![a, middle, d]), (r < 0.0, vec![middle, b, c])]
+    }
+}
+
+/// Where a function runs to as it comes near a place from one side.
+enum Runs {
+    To(f64),
+    /// It grows without bound, upwards or down.
+    Off(bool),
+    /// It has no values there.
+    Nowhere,
+}
+
+/// A region with the numbers it has now.
+struct Region {
+    f: Program,
+    g: Option<Program>,
+    /// The left and the right end, and whether they were given the other way round.
+    from: f64,
+    to: f64,
+    turned: bool,
+    area: bool,
+    sum: Option<(Rule, usize)>,
+}
+
+impl Region {
+    fn width(&self) -> f64 {
+        self.to - self.from
+    }
+
+    fn runs(&self, f: &dyn Fn(f64) -> f64, x: f64, way: f64) -> Runs {
+        let [far, near, nearest] = BESIDE.map(|part| f(x + way * part * self.width()));
+        if !nearest.is_finite() {
+            return Runs::Nowhere;
+        }
+        let (first, last) = ((near - far).abs(), (nearest - near).abs());
+        let still = PARAMETER_TOLERANCE.sqrt() * nearest.abs().max(1.0);
+        if nearest.abs() > MAX_ABS_COORDINATE || last > still && last > 0.5 * first {
+            return Runs::Off(nearest > near);
+        }
+        Runs::To(nearest)
+    }
+
+    /// The value at a place of the region. A single place without one has the value the function runs to there.
+    fn at(&self, f: &dyn Fn(f64) -> f64, x: f64) -> f64 {
+        let y = f(x);
+        if y.is_finite() {
+            return y;
+        }
+        let ways = [(-1.0, x > self.from), (1.0, x < self.to)];
+        let mut found = ways.iter().filter(|(_, inside)| *inside).map(|(way, _)| {
+            if let Runs::To(y) = self.runs(f, x, *way) {
+                y
+            } else {
+                f64::NAN
+            }
+        });
+        let first = found.next().unwrap_or(f64::NAN);
+        let near = |y: f64| (y - first).abs() <= PARAMETER_TOLERANCE.sqrt() * y.abs().max(1.0);
+        if found.all(near) {
+            first
+        } else {
+            f64::NAN
+        }
+    }
+
+    /// Works with the two graphs and the height of one above the other.
+    fn with<T>(&self, work: impl FnOnce(&dyn Fn(f64) -> f64, &dyn Fn(f64) -> f64) -> T) -> T {
+        let f = self.f.graph(0.0);
+        match &self.g {
+            Some(g) => work(&f, &g.graph(0.0)),
+            None => work(&f, &|_| 0.0),
+        }
+    }
+
+    /// The place on a strip where `k` is greatest; `None` when it grows without bound there, or has no values.
+    fn greatest(&self, k: &dyn Fn(f64) -> f64, from: f64, to: f64, looks: usize) -> Option<f64> {
+        let place = |i: usize| {
+            if i == looks {
+                to
+            } else {
+                from + (to - from) * i as f64 / looks as f64
+            }
+        };
+        let mut seen: Vec<(f64, f64)> = Vec::with_capacity(looks + 1);
+        for i in 0..=looks {
+            let (x, y) = (place(i), k(place(i)));
+            if y.is_finite() {
+                seen.push((x, y));
+                continue;
+            }
+            for (way, inside) in [(-1.0, i > 0), (1.0, i < looks)] {
+                match self.runs(k, x, way) {
+                    _ if !inside => {}
+                    Runs::To(y) => seen.push((x + way * BESIDE[2] * self.width(), y)),
+                    Runs::Off(true) | Runs::Nowhere => return None,
+                    Runs::Off(false) => {}
+                }
+            }
+        }
+        let mut best = *seen.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
+        for three in seen.windows(3) {
+            let [low, top, high] = [three[0], three[1], three[2]];
+            // A bend between three places can hide no more than their own differences.
+            let hidden = 2.0 * (top.1 - low.1).abs().max((top.1 - high.1).abs());
+            if top.1 >= low.1 && top.1 >= high.1 && top.1 + hidden > best.1 {
+                let x = summit(k, low.0, high.0);
+                if k(x) > best.1 {
+                    best = (x, k(x));
+                }
+            }
+        }
+        let ways = [(-1.0, best.0 > from), (1.0, best.0 < to)];
+        let bounded = ways
+            .iter()
+            .all(|(way, inside)| !inside || !matches!(self.runs(k, best.0, *way), Runs::Off(true)));
+        (bounded && best.1.abs() <= MAX_ABS_COORDINATE).then_some(best.0)
+    }
+
+    /// The strips of its sum; `None` for one whose height does not exist.
+    fn strips(&self, rule: Rule, parts: usize) -> Vec<Option<Strip>> {
+        self.with(|f, g| {
+            let looks = (LOOKS / parts).max(LEAST_LOOKS);
+            let side = |i: usize| {
+                if i == parts {
+                    self.to
+                } else {
+                    self.from + self.width() * i as f64 / parts as f64
+                }
+            };
+            let strip = |i: usize| {
+                let (from, to) = (side(i), side(i + 1));
+                let height = |x: f64| {
+                    let h = f(x) - g(x);
+                    if self.area {
+                        h.abs()
+                    } else {
+                        h
+                    }
+                };
+                let places = match rule {
+                    Rule::Left => [from; 2],
+                    Rule::Right => [to; 2],
+                    Rule::Middle => [0.5 * (from + to); 2],
+                    Rule::Trapezoid => [from, to],
+                    Rule::Lower => [self.greatest(&|x| -height(x), from, to, looks)?; 2],
+                    Rule::Upper => [self.greatest(&height, from, to, looks)?; 2],
+                };
+                let strip = Strip {
+                    from,
+                    to,
+                    f: places.map(|x| self.at(f, x)),
+                    g: places.map(|x| self.at(g, x)),
+                };
+                strip.number(false).is_finite().then_some(strip)
+            };
+            (0..parts).map(strip).collect()
+        })
+    }
+
+    /// Places where the height changes its sign, found between `count` places from `from` to `to`.
+    fn crossings(&self, h: &dyn Fn(f64) -> f64, from: f64, to: f64, count: usize) -> Vec<f64> {
+        let place = |i: usize| from + (to - from) * i as f64 / count as f64;
+        let mut last = (from, h(from));
+        let mut found = Vec::new();
+        for i in 1..=count {
+            let here = (place(i), h(place(i)));
+            if last.1 * here.1 < 0.0 {
+                found.push(crossing(h, last, here));
+            }
+            if here.1 != 0.0 && here.1.is_finite() {
+                last = here;
+            }
+        }
+        found
+    }
+
+    /// The number written at it.
+    fn number(&self) -> Option<f64> {
+        let number = match self.sum {
+            Some((rule, parts)) => (self.strips(rule, parts).into_iter())
+                .map(|strip| strip.map(|s| s.number(self.area)))
+                .sum::<Option<f64>>()?,
+            None => self.with(|f, g| {
+                let h = |x: f64| f(x) - g(x);
+                if !self.area {
+                    return integrate(&h, self.from, self.to);
+                }
+                let mut ends = vec![self.from];
+                ends.extend(self.crossings(&h, self.from, self.to, LOOKS));
+                ends.push(self.to);
+                let size = |x: f64| h(x).abs();
+                (ends.windows(2))
+                    .map(|two| integrate(&size, two[0], two[1]))
+                    .sum()
+            })?,
+        };
+        let number = if self.turned && !self.area {
+            -number
+        } else {
+            number
+        };
+        // The minus of nothing is nothing.
+        number.is_finite().then_some(number + 0.0)
+    }
+
+    /// Where its number is written: the middle of what is drawn, or of its stretch when there is no such.
+    fn middle(&self) -> Vec2 {
+        self.with(|f, g| {
+            let (mut weight, mut sum) = (0.0, Vec2::ZERO);
+            for i in 0..MIDDLE {
+                let x = self.from + self.width() * (i as f64 + 0.5) / MIDDLE as f64;
+                let (f, g) = (f(x), g(x));
+                let height = (f - g).abs();
+                weight += height;
+                sum = sum + Vec2::new(x, 0.5 * (f + g)) * height;
+            }
+            let middle = sum * (1.0 / weight);
+            if middle.is_finite() && middle.y.abs() <= MAX_ABS_COORDINATE {
+                return middle;
+            }
+            let x = 0.5 * (self.from + self.to);
+            let y = 0.5 * (f(x) + g(x));
+            Vec2::new(x, if y.is_finite() { y } else { 0.0 })
+        })
+    }
+
+    /// The region between two places of it, cut where the graphs cross, where they jump over each other and where one of them
+    /// has no value.
+    fn pieces(&self, from: f64, to: f64, columns: usize) -> Vec<(bool, Vec<Vec2>)> {
+        self.with(|f, g| {
+            let h = |x: f64| f(x) - g(x);
+            let bound = |y: f64| y.clamp(-MAX_ABS_COORDINATE, MAX_ABS_COORDINATE);
+            // The places of the piece that is being followed, and its two sides.
+            let mut open: Vec<[f64; 3]> = Vec::new();
+            let mut pieces = Vec::new();
+            let mut close = |open: &mut Vec<[f64; 3]>| {
+                let below = open.iter().map(|[_, f, g]| f - g).sum::<f64>() < 0.0;
+                if open.len() > 1 {
+                    let upper = open.iter().map(|[x, f, _]| Vec2::new(*x, *f));
+                    let lower = open.iter().rev().map(|[x, _, g]| Vec2::new(*x, *g));
+                    pieces.push((below, upper.chain(lower).collect()));
+                }
+                open.clear();
+            };
+            for i in 0..=columns {
+                let x = from + (to - from) * i as f64 / columns as f64;
+                let here = [x, bound(self.at(f, x)), bound(self.at(g, x))];
+                if here.iter().any(|v| v.is_nan()) {
+                    close(&mut open);
+                    continue;
+                }
+                let height = here[1] - here[2];
+                if let Some(last) = open.last().copied() {
+                    let before = last[1] - last[2];
+                    if height == 0.0 && before != 0.0 {
+                        open.push(here);
+                        close(&mut open);
+                    }
+                    if before * height < 0.0 {
+                        let at = crossing(&h, (last[0], before), (x, height));
+                        for way in [-1.0, 1.0] {
+                            let beside = at + way * BESIDE[2] * self.width();
+                            let sides = [at, bound(f(beside)), bound(g(beside))];
+                            if sides.iter().all(|v| v.is_finite()) {
+                                open.push(sides);
+                            }
+                            if way < 0.0 {
+                                close(&mut open);
+                            }
+                        }
+                    }
+                }
+                open.push(here);
+            }
+            close(&mut open);
+            pieces
+        })
+    }
+}
+
+/// The highest place of `k` between two others that are lower than one between them.
+fn summit(k: &dyn Fn(f64) -> f64, mut low: f64, mut high: f64) -> f64 {
+    let part = 0.5 * (5.0_f64.sqrt() - 1.0);
+    let height = |x: f64| {
+        let y = k(x);
+        if y.is_finite() {
+            y
+        } else {
+            f64::NEG_INFINITY
+        }
+    };
+    let (mut a, mut b) = (high - part * (high - low), low + part * (high - low));
+    let (mut at_a, mut at_b) = (height(a), height(b));
+    for _ in 0..NARROWINGS {
+        if at_a > at_b {
+            (high, b, at_b) = (b, a, at_a);
+            a = high - part * (high - low);
+            at_a = height(a);
+        } else {
+            (low, a, at_a) = (a, b, at_b);
+            b = low + part * (high - low);
+            at_b = height(b);
+        }
+    }
+    if at_a > at_b {
+        a
+    } else {
+        b
+    }
+}
+
+/// Where `h` changes its sign between two places at which it has different ones.
+fn crossing(h: &dyn Fn(f64) -> f64, mut low: (f64, f64), mut high: (f64, f64)) -> f64 {
+    loop {
+        let x = 0.5 * (low.0 + high.0);
+        if x <= low.0 || x >= high.0 {
+            return x;
+        }
+        let y = h(x);
+        if y == 0.0 || !y.is_finite() {
+            return x;
+        }
+        if y * low.1 > 0.0 {
+            low = (x, y);
+        } else {
+            high = (x, y);
+        }
+    }
+}
+
+/// What of a ring lies within a rectangle. What is cut off leaves an edge along the side it was cut at.
+fn clipped(ring: Vec<Vec2>, min: Vec2, max: Vec2) -> Vec<Vec2> {
+    let sides: [&dyn Fn(Vec2) -> f64; 4] =
+        [&|p| p.x - min.x, &|p| max.x - p.x, &|p| p.y - min.y, &|p| {
+            max.y - p.y
+        }];
+    sides.into_iter().fold(ring, |ring, inside| {
+        let mut kept = Vec::with_capacity(ring.len());
+        for (i, p) in ring.iter().enumerate() {
+            let before = ring[(i + ring.len() - 1) % ring.len()];
+            let (was, is) = (inside(before), inside(*p));
+            if (was < 0.0) != (is < 0.0) {
+                kept.push(before + (*p - before) * (was / (was - is)));
+            }
+            if is >= 0.0 {
+                kept.push(*p);
+            }
+        }
+        kept
+    })
+}
+
+fn refused(message: impl Into<String>) -> GeometryError {
+    GeometryError::Refused(message.into())
+}
+
+impl Construction {
+    /// Adds a region. The names in its formulas are looked up in the figure; what `area` says of them is not read.
+    pub fn add_graph_area(&mut self, area: GraphArea) -> Result<ObjectId, GeometryError> {
+        let area = self.read_graph_area(area)?;
+        self.push_object(ObjectKind::GraphArea(area))
+    }
+
+    /// Gives a region other ends, another rule or another number.
+    pub fn set_graph_area(&mut self, id: ObjectId, area: GraphArea) -> Result<(), GeometryError> {
+        let area = self.read_graph_area(area)?;
+        let at = (self.objects.iter())
+            .position(|o| o.id == id && matches!(o.kind, ObjectKind::GraphArea(_)))
+            .ok_or(GeometryError::UnknownObject(id))?;
+        let later = |of: &ObjectId| *of >= id;
+        if let Some(of) = area.dependencies().into_iter().find(later) {
+            let name = self.get(of).and_then(|o| o.label.clone());
+            return Err(refused(format!(
+                "{} was made after this region: make the region again",
+                name.unwrap_or_else(|| format!("#{}", of.0))
+            )));
+        }
+        let kept = std::mem::replace(
+            &mut self.objects[at].kind,
+            ObjectKind::GraphArea(area.clone()),
+        );
+        self.check_graph_area(id, &area).inspect_err(|_| {
+            self.objects[at].kind = kept;
+        })
+    }
+
+    fn read_graph_area(&self, mut area: GraphArea) -> Result<GraphArea, GeometryError> {
+        self.require_plane()?;
+        let mut names = BTreeMap::new();
+        for number in area.numbers_mut() {
+            *number = number.trim().to_string();
+            for (name, id) in self.names_in_number(number)? {
+                names.insert(id, name);
+            }
+        }
+        area.refs = names.into_iter().map(|(id, name)| (name, id)).collect();
+        for id in std::iter::once(area.function).chain(area.other) {
+            let kind = &self.get(id).ok_or(GeometryError::UnknownObject(id))?.kind;
+            if !matches!(kind, ObjectKind::Function { .. }) {
+                return Err(refused("a region lies under the graph of a function"));
+            }
+        }
+        if area.other == Some(area.function) {
+            return Err(refused("a region between graphs needs two of them"));
+        }
+        Ok(area)
+    }
+
+    /// Checks a region of a file, or one that has been changed.
+    pub(crate) fn check_graph_area(
+        &self,
+        id: ObjectId,
+        area: &GraphArea,
+    ) -> Result<(), GeometryError> {
+        let graph = |id: &ObjectId| {
+            let kind = self.get(*id).map(|o| &o.kind);
+            matches!(kind, Some(ObjectKind::Function { .. }))
+        };
+        self.require_plane()?;
+        if !graph(&area.function)
+            || area
+                .other
+                .is_some_and(|id| !graph(&id) || id == area.function)
+        {
+            return Err(GeometryError::InvalidProject(
+                "a region lies between the graphs of functions".into(),
+            ));
+        }
+        if !area.refs.is_empty() {
+            return self.check_named(id);
+        }
+        self.numbers_now(id, &HashMap::new()).map(|_| ())
+    }
+
+    /// The region `id` with the numbers it has now, or why there is none.
+    fn region_now(
+        &self,
+        id: ObjectId,
+        area: &GraphArea,
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> Result<Region, String> {
+        let numbers = self.numbers_now(id, positions).map_err(|e| e.to_string())?;
+        for (number, end) in numbers.iter().zip([&area.from, &area.to]) {
+            if !number.is_finite() || number.abs() > MAX_ABS_COORDINATE {
+                return Err(format!("{end} is not defined now"));
+            }
+        }
+        let sum = match &area.sum {
+            Some(Sum { rule, parts }) => {
+                let count = numbers.last().copied().unwrap_or(f64::NAN).round();
+                if !(1.0..=MAX_PARTS).contains(&count) {
+                    return Err(format!(
+                        "a sum has 1 to {MAX_PARTS} parts, and {parts} is none"
+                    ));
+                }
+                Some((*rule, count as usize))
+            }
+            None => None,
+        };
+        let program = |id: ObjectId| {
+            let (scope, earlier) = self.expr_context(Some(id));
+            let env: Env = self.expr_env(&earlier);
+            let Some(ObjectKind::Function { expression }) = self.get(id).map(|o| &o.kind) else {
+                return None;
+            };
+            Some(Expr::parse_in(expression, &scope).ok()?.program(&env))
+        };
+        let gone = || "the function is not defined now".to_string();
+        Ok(Region {
+            f: program(area.function).ok_or_else(gone)?,
+            g: area
+                .other
+                .map(|id| program(id).ok_or_else(gone))
+                .transpose()?,
+            from: numbers[0].min(numbers[1]),
+            to: numbers[0].max(numbers[1]),
+            turned: numbers[0] > numbers[1],
+            area: area.area,
+            sum,
+        })
+    }
+
+    /// The number of a region and where it is written.
+    pub(crate) fn graph_area_value(
+        &self,
+        id: ObjectId,
+        area: &GraphArea,
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> (Option<f64>, Option<Vec2>) {
+        self.region_now(id, area, positions)
+            .map_or((None, None), |region| {
+                (region.number(), Some(region.middle()))
+            })
+    }
+
+    /// Why a region has no number now.
+    pub fn graph_area_problem(&self, id: ObjectId) -> Option<String> {
+        let ObjectKind::GraphArea(area) = &self.get(id)?.kind else {
+            return None;
+        };
+        let region = match self.region_now(id, area, &self.positions()) {
+            Ok(region) => region,
+            Err(problem) => return Some(problem),
+        };
+        let none = region.number().is_none();
+        none.then(|| match region.sum {
+            Some((rule @ (Rule::Lower | Rule::Upper), _)) => format!(
+                "there is no {}: the function has no values, or no bound, on some part",
+                rule.name()
+            ),
+            Some((rule, _)) => format!("there is no {}: the function has no value it asks for", rule.name()),
+            None => "there is no number: the function has no values somewhere between the ends, or grows without a bound that counts".into(),
+        })
+    }
+
+    /// What is written before the number of a region: its name, if it has one, and which number it is.
+    pub(crate) fn graph_area_name(&self, id: ObjectId, area: &GraphArea) -> String {
+        let number = if area.area { "area" } else { "integral" };
+        let words = match &area.sum {
+            Some(Sum { rule, .. }) => {
+                let positions = if area.refs.is_empty() {
+                    HashMap::new()
+                } else {
+                    self.positions()
+                };
+                let numbers = self.numbers_now(id, &positions).unwrap_or_default();
+                let count = numbers.last().copied().unwrap_or(f64::NAN).round();
+                let of = if area.area { "area, " } else { "" };
+                format!("{of}{} (n = {count})", rule.name())
+            }
+            None => number.to_string(),
+        };
+        match self.get(id).and_then(|o| o.label.as_ref()) {
+            Some(name) => format!("{name}: {words}"),
+            None => words,
+        }
+    }
+
+    /// The regions that are shown, within a picture that is `columns` places wide.
+    pub fn graph_areas(&self, frame: (Vec2, Vec2), columns: usize) -> Vec<DrawnArea> {
+        let regions = |o: &&crate::GeometryObject| matches!(o.kind, ObjectKind::GraphArea(_));
+        if !self.objects.iter().any(|o| regions(&o)) {
+            return Vec::new();
+        }
+        let positions = self.positions();
+        let beyond = (frame.1 - frame.0) * MARGIN;
+        let (min, max) = (frame.0 - beyond, frame.1 + beyond);
+        let mut drawn = Vec::new();
+        for object in self.objects.iter().filter(|o| !o.hidden) {
+            let ObjectKind::GraphArea(area) = &object.kind else {
+                continue;
+            };
+            let Ok(region) = self.region_now(object.id, area, &positions) else {
+                continue;
+            };
+            let (from, to) = (region.from.max(min.x), region.to.min(max.x));
+            let (pieces, ends) = match region.sum {
+                _ if from >= to => (Vec::new(), Vec::new()),
+                Some((rule, parts)) => {
+                    let strips = region.strips(rule, parts).into_iter().flatten();
+                    let seen = strips.filter(|s| s.to > from && s.from < to);
+                    (seen.flat_map(|s| s.pieces()).collect(), Vec::new())
+                }
+                None => {
+                    let columns = columns as f64 * (to - from) / (frame.1.x - frame.0.x);
+                    let ends = [region.from, region.to].map(|x| {
+                        let height = |f: &dyn Fn(f64) -> f64| {
+                            Vec2::new(x, region.at(f, x).clamp(min.y, max.y))
+                        };
+                        region.with(|f, g| [height(g), height(f)])
+                    });
+                    let seen = |end: &[Vec2; 2]| {
+                        end[0].is_finite()
+                            && end[1].is_finite()
+                            && end[0].x >= from
+                            && end[0].x <= to
+                    };
+                    (
+                        region.pieces(from, to, (columns.ceil() as usize).max(2)),
+                        ends.into_iter().filter(seen).collect(),
+                    )
+                }
+            };
+            drawn.push(DrawnArea {
+                id: object.id,
+                pieces: (pieces.into_iter())
+                    .map(|(below, ring)| (below, clipped(ring, min, max)))
+                    .filter(|(_, ring)| ring.len() > 2)
+                    .collect(),
+                ends,
+                strips: region.sum.is_some(),
+            });
+        }
+        drawn
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    fn area(function: ObjectId, from: &str, to: &str) -> GraphArea {
+        GraphArea {
+            function,
+            other: None,
+            from: from.into(),
+            to: to.into(),
+            area: false,
+            sum: None,
+            refs: Vec::new(),
+        }
+    }
+
+    fn sum(rule: Rule, parts: &str) -> Option<Sum> {
+        Some(Sum {
+            rule,
+            parts: parts.into(),
+        })
+    }
+
+    fn number(c: &Construction, id: ObjectId) -> Option<f64> {
+        let all = c.measurements(50.0);
+        all.iter().find(|m| m.id == id).and_then(|m| m.value)
+    }
+
+    /// The number of a region under `formula`.
+    fn under(formula: &str, change: impl FnOnce(&mut GraphArea)) -> Option<f64> {
+        let mut c = Construction::new();
+        let f = c.add_formula(formula).unwrap();
+        let mut region = area(f, "0", "3");
+        change(&mut region);
+        let id = c.add_graph_area(region).unwrap();
+        let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(again.objects, c.objects);
+        assert_eq!(c.graph_area_problem(id).is_none(), number(&c, id).is_some());
+        number(&c, id)
+    }
+
+    fn near(found: Option<f64>, wanted: f64) {
+        let found = found.expect("a number");
+        assert!((found - wanted).abs() < 1e-9, "{found} is not {wanted}");
+    }
+
+    #[test]
+    fn the_numbers_of_a_parabola() {
+        near(under("x^2", |_| {}), 9.0);
+        near(
+            under("x^2", |a| (a.from, a.to) = ("3".into(), "0".into())),
+            -9.0,
+        );
+        for (rule, wanted) in [
+            (Rule::Lower, 6.875),
+            (Rule::Upper, 11.375),
+            (Rule::Left, 6.875),
+            (Rule::Right, 11.375),
+            (Rule::Middle, 8.9375),
+            (Rule::Trapezoid, 9.125),
+        ] {
+            near(under("x^2", |a| a.sum = sum(rule, "6")), wanted);
+        }
+    }
+
+    #[test]
+    fn lower_and_upper_sums_look_inside_the_strips() {
+        let half = |a: &mut GraphArea| a.to = "pi".into();
+        near(under("sin(x)", half), 2.0);
+        for (rule, wanted) in [(Rule::Lower, 0.0), (Rule::Upper, PI)] {
+            let found = under("sin(x)", |a| {
+                half(a);
+                a.sum = sum(rule, "1");
+            });
+            near(found, wanted);
+        }
+        // The value 1 is run to but not reached.
+        near(
+            under("x - floor(x)", |a| a.sum = sum(Rule::Upper, "1")),
+            3.0,
+        );
+        near(under("floor(x)", |a| a.sum = sum(Rule::Lower, "3")), 3.0);
+        assert_eq!(under("1/x", |a| a.sum = sum(Rule::Upper, "4")), None);
+        near(under("1/x", |a| a.sum = sum(Rule::Lower, "1")), 1.0);
+        assert_eq!(under("ln(x)", |a| a.sum = sum(Rule::Lower, "4")), None);
+    }
+
+    #[test]
+    fn what_has_no_integral_has_no_number() {
+        let both = |a: &mut GraphArea| (a.from, a.to) = ("-1".into(), "1".into());
+        assert_eq!(under("1/x", both), None);
+        assert_eq!(under("sqrt(x)", both), None);
+        assert_eq!(under("x^2", |a| a.sum = sum(Rule::Left, "0")), None);
+        near(under("abs(x)/x", both), 0.0);
+    }
+
+    #[test]
+    fn an_area_counts_what_lies_below_as_well() {
+        let whole = |a: &mut GraphArea| (a.from, a.to) = ("0".into(), "2pi".into());
+        near(under("sin(x)", whole), 0.0);
+        let found = under("sin(x)", |a| {
+            whole(a);
+            a.area = true;
+        });
+        near(found, 4.0);
+        // Two triangles, as they are drawn.
+        let found = under("x - 1", |a| {
+            (a.area, a.sum) = (true, sum(Rule::Trapezoid, "1"));
+        });
+        near(found, 2.5);
+    }
+
+    #[test]
+    fn a_region_follows_sliders_points_and_graphs() {
+        let mut c = Construction::new();
+        c.set_parameter(crate::Parameter {
+            name: "n".into(),
+            value: 6.0,
+            min: 1.0,
+            max: 20.0,
+            step: None,
+        })
+        .unwrap();
+        let f = c.add_formula("f(x) = x^2").unwrap();
+        let g = c.add_formula("g(x) = 2x").unwrap();
+        let a = c.add_point(Vec2::new(0.0, 1.0)).unwrap();
+        c.set_label(a, Some("A".into())).unwrap();
+        let mut region = area(f, "x(A)", "3");
+        region.sum = sum(Rule::Upper, "n");
+        let id = c.add_graph_area(region.clone()).unwrap();
+        near(number(&c, id), 11.375);
+        assert_eq!(c.measure_name(id), "upper sum (n = 6)");
+        c.set_label(id, Some("S".into())).unwrap();
+        assert_eq!(c.measure_name(id), "S: upper sum (n = 6)");
+        let text = c.add_text("S = {S:3}", Vec2::ZERO, None).unwrap();
+        assert_eq!(c.live_texts()[&text].shown, "S = 11.375");
+        c.move_point(a, Vec2::new(3.0, 1.0)).unwrap();
+        near(number(&c, id), 0.0);
+        c.set_label(a, Some("B".into())).unwrap();
+        let ObjectKind::GraphArea(now) = &c.get(id).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!((now.from.as_str(), now.refs.len()), ("x(B)", 1));
+        // Between two graphs, from where they cross to where they cross again.
+        let mut between = area(f, "0", "2");
+        between.other = Some(g);
+        c.set_graph_area(id, between).unwrap();
+        near(number(&c, id), -4.0 / 3.0);
+        assert!(Construction::from_json(&c.to_json().unwrap()).is_ok());
+        assert!(c.add_graph_area(area(a, "0", "1")).is_err());
+        assert!(c.add_graph_area(area(f, "x", "1")).is_err());
+        assert_eq!(c.remove_object(g).unwrap(), [g, id]);
+        assert_eq!(c.live_texts()[&text].shown, "S = ?");
+    }
+
+    #[test]
+    fn a_region_is_drawn_above_and_below() {
+        let mut c = Construction::new();
+        let f = c.add_formula("x^2 - 1").unwrap();
+        c.add_graph_area(area(f, "0", "2")).unwrap();
+        let frame = (Vec2::new(-4.0, -4.0), Vec2::new(4.0, 4.0));
+        let drawn = c.graph_areas(frame, 400);
+        let size = |ring: &[Vec2]| {
+            let twice = (0..ring.len()).map(|i| {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                a.x * b.y - b.x * a.y
+            });
+            0.5 * twice.sum::<f64>().abs()
+        };
+        let sizes: Vec<(bool, f64)> = (drawn[0].pieces.iter())
+            .map(|(below, ring)| (*below, size(ring)))
+            .collect();
+        assert_eq!((sizes.len(), drawn[0].ends.len()), (2, 2));
+        for ((below, size), (wanted, number)) in sizes
+            .into_iter()
+            .zip([(true, 2.0 / 3.0), (false, 4.0 / 3.0)])
+        {
+            assert_eq!(below, wanted);
+            assert!((size - number).abs() < 1e-3, "{size} is not {number}");
+        }
+    }
+}

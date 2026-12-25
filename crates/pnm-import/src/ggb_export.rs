@@ -444,6 +444,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }
+            | ObjectKind::GraphArea(_)
             | ObjectKind::ConicMatrix { .. } => {
                 skipped.push(format!(
                     "{tag}: this kind of object has no GeoGebra command here"

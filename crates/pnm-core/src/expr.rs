@@ -2,13 +2,17 @@
 //! operators and notations GeoGebra users write: all common one- and two-argument functions,
 //! `if(cond, a, b)` (also chained), comparisons and `&&`/`||`, chained comparisons such as
 //! `0 ≤ x < 1`, named parameters (sliders), other user functions by name, `|x|`, `x!`, `30°`,
-//! `x²`, implicit multiplication (`2x`, `3(x+1)`, `a x`), and Unicode `π ℯ ≤ ≥ ≠ · × ÷ −`.
+//! `x²`, implicit multiplication (`2x`, `3(x+1)`, `a x`), and Unicode `π ℯ ≤ ≥ ≠ · × ÷ −`. `f'(x)` and `f''(x)`
+//! are the derivatives of a function of the document, and `integral(f, a, b)` is its integral from a to b.
 //!
 //! Input is length- and depth-limited and evaluation never panics: undefined values are NaN.
 //! The function table also drives auto-completion ([`suggest`]) and error help ([`check`]).
 
+use crate::derivative::{self, Side, MOST_DERIVATIVES};
+use crate::integral::Sums;
 use crate::GeometryError;
 use serde::Serialize;
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 pub const MAX_EXPRESSION_CHARS: usize = 512;
@@ -807,6 +811,10 @@ pub enum Expr {
     Call(&'static str, Vec<Expr>),
     /// Another function of the document, by name.
     User(String, Box<Expr>),
+    /// The derivative of a function of the document, of the first order or a higher one.
+    Derived(String, usize, Box<Expr>),
+    /// The integral of the first part, whose `x` is its own, from the second to the third.
+    Integral(Box<[Expr; 3]>),
     /// `(condition, value)` pairs tried in order, then the fallback (NaN when absent).
     If(Vec<(Expr, Expr)>, Option<Box<Expr>>),
 }
@@ -869,6 +877,12 @@ impl Expr {
         if chars.iter().all(|c| c.is_whitespace()) {
             return Err(fail("write a formula, for example sin(x)", 0));
         }
+        let own = |mut e: ExprError| {
+            if let Some(name) = defined_name(source).filter(|n| e.message == unknown(n)) {
+                e.message = format!("{name} cannot be made from itself");
+            }
+            e
+        };
         let mut parser = Parser {
             chars,
             at: 0,
@@ -876,7 +890,7 @@ impl Expr {
             scope,
             offset: skipped,
         };
-        let expr = parser.or()?;
+        let expr = parser.or().map_err(own)?;
         parser.skip_space();
         if parser.at != parser.chars.len() {
             return Err(parser.error(&format!("unexpected '{}'", parser.chars[parser.at])));
@@ -987,17 +1001,19 @@ impl Expr {
         self.go(x, env, 0)
     }
 
-    /// [`Expr::eval_in`] inside `depth` calls of other functions.
-    pub(crate) fn eval_at(&self, x: f64, env: &Env, depth: usize) -> f64 {
-        self.go(x, env, depth)
-    }
-
     /// Whether some part of the formula passes the test.
     pub(crate) fn mentions(&self, test: &dyn Fn(&Expr) -> bool) -> bool {
         test(self)
             || match self {
                 Self::Number(_) | Self::X | Self::Y | Self::Var(_) => false,
-                Self::Neg(e) | Self::Not(e) | Self::User(_, e) => e.mentions(test),
+                Self::Neg(e) | Self::Not(e) | Self::User(_, e) | Self::Derived(_, _, e) => {
+                    e.mentions(test)
+                }
+                Self::Integral(parts) => {
+                    let [of, from, to] = &**parts;
+                    let outer = |e: &Expr| !matches!(e, Self::X) && test(e);
+                    of.mentions(&outer) || from.mentions(test) || to.mentions(test)
+                }
                 Self::Binary(_, l, r) => l.mentions(test) || r.mentions(test),
                 Self::Call(_, args) => args.iter().any(|a| a.mentions(test)),
                 Self::If(branches, fallback) => {
@@ -1015,7 +1031,9 @@ impl Expr {
             return !self.eval_in(0.0, env).is_finite();
         }
         match self {
-            Self::Neg(e) | Self::Not(e) | Self::User(_, e) => e.is_lost(env),
+            Self::Neg(e) | Self::Not(e) | Self::User(_, e) | Self::Derived(_, _, e) => {
+                e.is_lost(env)
+            }
             Self::Binary(_, l, r) => l.is_lost(env) || r.is_lost(env),
             Self::Call(_, args) => args.iter().any(|a| a.is_lost(env)),
             // Which of its cases are asked for depends on the place.
@@ -1071,6 +1089,21 @@ impl Expr {
                 }
                 _ => f64::NAN,
             },
+            Self::Derived(name, order, arg) => {
+                let at = arg.go(x, env, depth);
+                let body = env.functions.get(name.as_str());
+                body.filter(|_| depth < MAX_CALL_DEPTH)
+                    .and_then(|body| body.compile_at(env, depth + 1, MAX_PROGRAM))
+                    .and_then(|body| derivative::nth(&body, at, env.y, *order))
+                    .unwrap_or(f64::NAN)
+            }
+            Self::Integral(parts) => {
+                let [of, from, to] = &**parts;
+                let (from, to) = (from.go(x, env, depth), to.go(x, env, depth));
+                of.compile_at(env, depth, MAX_PROGRAM)
+                    .and_then(|of| Sums::default().between(&of, env.y, from, to))
+                    .unwrap_or(f64::NAN)
+            }
             Self::If(branches, fallback) => {
                 for (condition, value) in branches {
                     let c = condition.go(x, env, depth);
@@ -1099,7 +1132,11 @@ enum Instr {
     Bin(Op),
     /// `x^n` for a small whole constant `n`: `powi` is several times cheaper than `powf`.
     PowInt(i32),
-    Call(Apply, usize),
+    Call(&'static FuncInfo, usize),
+    /// Replaces a place by the derivative there of the inner program with this number.
+    Derived(usize, usize),
+    /// Replaces two places by the integral between them of the inner program with this number.
+    Integral(usize),
     /// Pop into a local slot.
     Store(usize),
     /// Pop a condition: NaN pushes NaN and jumps to `end`, zero jumps to `next`, otherwise falls through.
@@ -1116,7 +1153,37 @@ enum Instr {
 pub struct Program {
     code: Vec<Instr>,
     slots: usize,
+    inner: Vec<Inner>,
+    /// Whether one side of a place may differ from the other, and whether it takes a look beside the place to tell.
+    sided: bool,
+    looks: bool,
+    /// Whether there is a derivative in it, and whether it asks for the second variable.
+    derives: bool,
+    asks_y: bool,
 }
+
+/// A function that is derived or integrated within another.
+struct Inner {
+    program: Program,
+    sums: RefCell<Sums>,
+}
+
+/// Functions whose value or slope may change at once from one place to the next, and those of them that are asked a
+/// little beside the place.
+const SIDED: [&str; 5] = ["abs", "min", "max", "relu", "clamp"];
+const LOOKED: [&str; 11] = [
+    "mod",
+    "sawtooth",
+    "fractionalPart",
+    "triangle",
+    "floor",
+    "ceil",
+    "trunc",
+    "sgn",
+    "heaviside",
+    "quotient",
+    "round",
+];
 
 /// Reusable working memory for [`Program::eval`].
 #[derive(Default)]
@@ -1127,20 +1194,38 @@ pub struct Scratch {
 
 /// Programs larger than this (heavy inlining of user functions) stay on the tree-walking evaluator.
 const MAX_PROGRAM: usize = 4096;
+/// Beyond this a formula has no value where only a program will do.
+const MAX_WHOLE: usize = 1 << 18;
 
 struct Compiler<'a, 'e> {
     env: &'a Env<'e>,
+    /// A name that is asked for as the second variable, the parameter of a curve.
+    along: Option<&'a str>,
     code: Vec<Instr>,
     slots: usize,
+    inner: Vec<Inner>,
+    /// How many more steps there may be.
+    left: usize,
 }
 
 impl Compiler<'_, '_> {
     fn emit(&mut self, instr: Instr) -> Option<usize> {
-        if self.code.len() >= MAX_PROGRAM {
-            return None;
-        }
+        self.left = self.left.checked_sub(1)?;
         self.code.push(instr);
         Some(self.code.len() - 1)
+    }
+
+    /// Keeps `body` as a program of its own, and gives its number.
+    fn within(&mut self, body: &Expr, depth: usize) -> Option<usize> {
+        // The functions of the document know nothing of the parameter of a curve.
+        let along = self.along.filter(|_| depth == 0);
+        let program = body.compile_along(along, self.env, depth, self.left)?;
+        self.left -= program.steps();
+        self.inner.push(Inner {
+            program,
+            sums: RefCell::default(),
+        });
+        Some(self.inner.len() - 1)
     }
 
     /// `x` reads local `slot`; `depth` counts user-function calls, as in the tree walk.
@@ -1153,6 +1238,9 @@ impl Compiler<'_, '_> {
                 self.emit(Instr::Load(slot))?;
             }
             Expr::Y => {
+                self.emit(Instr::LoadY)?;
+            }
+            Expr::Var(name) if self.along == Some(name) => {
                 self.emit(Instr::LoadY)?;
             }
             Expr::Var(name) => {
@@ -1188,7 +1276,7 @@ impl Compiler<'_, '_> {
                     for a in args {
                         self.compile(a, slot, depth)?;
                     }
-                    self.emit(Instr::Call(f.apply, args.len()))?;
+                    self.emit(Instr::Call(f, args.len()))?;
                 }
                 None => {
                     self.emit(Instr::Const(f64::NAN))?;
@@ -1200,12 +1288,31 @@ impl Compiler<'_, '_> {
                     self.slots += 1;
                     let inner = self.slots;
                     self.emit(Instr::Store(inner))?;
+                    let along = self.along.take();
                     self.compile(body, inner, depth + 1)?;
+                    self.along = along;
                 }
                 _ => {
                     self.emit(Instr::Const(f64::NAN))?;
                 }
             },
+            Expr::Derived(name, order, arg) => match self.env.functions.get(name.as_str()) {
+                Some(body) if depth < MAX_CALL_DEPTH => {
+                    self.compile(arg, slot, depth)?;
+                    let body = self.within(body, depth + 1)?;
+                    self.emit(Instr::Derived(body, *order))?;
+                }
+                _ => {
+                    self.emit(Instr::Const(f64::NAN))?;
+                }
+            },
+            Expr::Integral(parts) => {
+                let [of, from, to] = &**parts;
+                self.compile(from, slot, depth)?;
+                self.compile(to, slot, depth)?;
+                let of = self.within(of, depth)?;
+                self.emit(Instr::Integral(of))?;
+            }
             Expr::If(branches, fallback) => {
                 let mut ends = Vec::new();
                 for (condition, value) in branches {
@@ -1243,15 +1350,77 @@ impl Expr {
     /// Compiles against `env` (its parameters and functions are baked in; `y` stays a runtime input).
     /// `None` when the result would be unreasonably large; evaluate with [`Expr::eval_in`] then.
     pub fn compile(&self, env: &Env) -> Option<Program> {
+        self.compile_at(env, 0, MAX_PROGRAM)
+    }
+
+    /// Compiles what is asked for only a few times, however large it is.
+    pub(crate) fn program(&self, env: &Env) -> Program {
+        self.whole(None, env)
+    }
+
+    /// The same as a function of the name `parameter`, which stands for no number in `env`.
+    pub(crate) fn program_along(&self, parameter: &str, env: &Env) -> Program {
+        self.whole(Some(parameter), env)
+    }
+
+    fn whole(&self, along: Option<&str>, env: &Env) -> Program {
+        let nothing = || Expr::Number(f64::NAN).compile(env);
+        self.compile_along(along, env, 0, MAX_WHOLE)
+            .or_else(nothing)
+            .expect("one step fits")
+    }
+
+    /// The same inside `depth` calls of other functions, in no more than `most` steps.
+    pub(crate) fn compile_at(&self, env: &Env, depth: usize, most: usize) -> Option<Program> {
+        self.compile_along(None, env, depth, most)
+    }
+
+    fn compile_along(
+        &self,
+        along: Option<&str>,
+        env: &Env,
+        depth: usize,
+        most: usize,
+    ) -> Option<Program> {
         let mut c = Compiler {
             env,
+            along,
             code: Vec::new(),
             slots: 0,
+            inner: Vec::new(),
+            left: most,
         };
-        c.compile(self, 0, 0)?;
+        c.compile(self, 0, depth)?;
+        let looks = |i: &Instr| match i {
+            Instr::Cond { .. } | Instr::Not => true,
+            Instr::Bin(op) => !matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow),
+            Instr::Call(f, _) => LOOKED.contains(&f.name),
+            _ => false,
+        };
+        let sided = |i: &Instr| match i {
+            Instr::Call(f, _) => SIDED.contains(&f.name),
+            Instr::Derived(k, _) | Instr::Integral(k) => c.inner[*k].program.sided,
+            _ => false,
+        };
+        let derives = |i: &Instr| match i {
+            Instr::Derived(..) => true,
+            Instr::Integral(k) => c.inner[*k].program.derives,
+            _ => false,
+        };
+        let asks_y = |i: &Instr| match i {
+            Instr::LoadY => true,
+            Instr::Derived(k, _) | Instr::Integral(k) => c.inner[*k].program.asks_y,
+            _ => false,
+        };
+        let looks = c.code.iter().any(looks);
         Some(Program {
+            asks_y: c.code.iter().any(asks_y),
+            derives: c.code.iter().any(derives),
+            looks,
+            sided: looks || c.code.iter().any(sided),
             code: c.code,
             slots: c.slots + 1,
+            inner: c.inner,
         })
     }
 }
@@ -1277,7 +1446,161 @@ fn apply_op(op: Op, l: f64, r: f64) -> f64 {
     }
 }
 
+impl Inner {
+    fn derivative(&self, x: f64, y: f64, order: usize) -> f64 {
+        derivative::nth(&self.program, x, y, order).unwrap_or(f64::NAN)
+    }
+
+    fn integral(&self, y: f64, from: f64, to: f64) -> f64 {
+        // What is known stays known while only something else changes.
+        let y = if self.program.asks_y { y } else { 0.0 };
+        let value = self.sums.borrow_mut().between(&self.program, y, from, to);
+        value.unwrap_or(f64::NAN)
+    }
+}
+
 impl Program {
+    fn steps(&self) -> usize {
+        let inner: usize = self.inner.iter().map(|i| i.program.steps()).sum();
+        self.code.len() + inner
+    }
+
+    pub(crate) fn sided(&self) -> bool {
+        self.sided
+    }
+
+    pub(crate) fn derives(&self) -> bool {
+        self.derives
+    }
+
+    /// The program as a function of `x`, with working memory of its own.
+    pub(crate) fn graph(&self, y: f64) -> impl Fn(f64) -> f64 + '_ {
+        let scratch = RefCell::new(Scratch::default());
+        move |x| self.eval(x, y, &mut scratch.borrow_mut())
+    }
+
+    /// A program made by [`Expr::program_along`] as a function of its parameter.
+    pub(crate) fn along(&self) -> impl Fn(f64) -> f64 + '_ {
+        let scratch = RefCell::new(Scratch::default());
+        move |t| self.eval(0.0, t, &mut scratch.borrow_mut())
+    }
+
+    /// The value at `x`.
+    pub(crate) fn at(&self, x: f64, y: f64) -> f64 {
+        self.eval(x, y, &mut Scratch::default())
+    }
+
+    /// What the values run to at `x` from the side `from`, 1 or -1, and how they change on the way there, up to the derivative
+    /// `order`. Places a little to that side are asked which way a condition or a step goes.
+    pub(crate) fn side(&self, x: f64, y: f64, from: f64, order: usize) -> Side {
+        let near = if self.looks {
+            derivative::beside(x, from)
+        } else {
+            f64::NAN
+        };
+        let flat = |v: f64| Side::flat(v, order);
+        let lost = (flat(f64::NAN), f64::NAN);
+        let mut slots = vec![lost; self.slots];
+        slots[0] = (Side::place(x, order), near);
+        let mut stack: Vec<(Side, f64)> = Vec::new();
+        let mut pc = 0;
+        while let Some(instr) = self.code.get(pc) {
+            pc += 1;
+            let next = match *instr {
+                Instr::Const(v) => (flat(v), v),
+                Instr::Load(i) => slots[i],
+                Instr::LoadY => (flat(y), y),
+                Instr::Store(i) => {
+                    slots[i] = stack.pop().unwrap_or(lost);
+                    continue;
+                }
+                Instr::Cond { next, end } => {
+                    let (_, c) = stack.pop().unwrap_or(lost);
+                    if c.is_nan() {
+                        stack.push(lost);
+                        pc = end;
+                    } else if c == 0.0 {
+                        pc = next;
+                    }
+                    continue;
+                }
+                Instr::Jump(t) => {
+                    pc = t;
+                    continue;
+                }
+                Instr::Neg => {
+                    let (v, near) = stack.pop().unwrap_or(lost);
+                    (v.scaled(-1.0), -near)
+                }
+                Instr::Not => {
+                    let (_, near) = stack.pop().unwrap_or(lost);
+                    let near = if near == 0.0 { 1.0 } else { 0.0 };
+                    (flat(near), near)
+                }
+                Instr::PowInt(n) => {
+                    let (v, near) = stack.pop().unwrap_or(lost);
+                    (v.raised(f64::from(n)), near.powi(n))
+                }
+                Instr::Bin(op) => {
+                    let (r, right) = stack.pop().unwrap_or(lost);
+                    let (l, left) = stack.pop().unwrap_or(lost);
+                    let near = apply_op(op, left, right);
+                    let side = match op {
+                        Op::Add => l.plus(r),
+                        Op::Sub => l.plus(r.scaled(-1.0)),
+                        Op::Mul => l.times(r),
+                        Op::Div => l.over(r),
+                        Op::Pow => l.to_the(r),
+                        // Comparisons are 0 or 1, and stay so.
+                        _ => flat(near),
+                    };
+                    (side, near)
+                }
+                Instr::Call(f, n) => {
+                    let args = stack.split_off(stack.len().saturating_sub(n));
+                    let (at, beside): (Vec<Side>, Vec<f64>) = args.into_iter().unzip();
+                    let near = if self.looks {
+                        (f.apply)(&beside)
+                    } else {
+                        f64::NAN
+                    };
+                    let values: Vec<f64> = at.iter().map(Side::value).collect();
+                    let value = (f.apply)(&values);
+                    (
+                        derivative::called(f.name, value, &at, (&beside, near), from),
+                        near,
+                    )
+                }
+                Instr::Derived(k, n) => {
+                    let (u, near) = stack.pop().unwrap_or(lost);
+                    let body = &self.inner[k];
+                    let near = if self.looks {
+                        body.derivative(near, y, n)
+                    } else {
+                        f64::NAN
+                    };
+                    (u.derived(&body.program, y, from, n), near)
+                }
+                Instr::Integral(k) => {
+                    let (b, right) = stack.pop().unwrap_or(lost);
+                    let (a, left) = stack.pop().unwrap_or(lost);
+                    let body = &self.inner[k];
+                    let near = if self.looks {
+                        body.integral(y, left, right)
+                    } else {
+                        f64::NAN
+                    };
+                    let value = body.integral(y, a.value(), b.value());
+                    let end = |u: Side| u.integrated(&body.program, y, from);
+                    let grows = end(b).plus(end(a).scaled(-1.0));
+                    (grows.plus(flat(value)), near)
+                }
+            };
+            stack.push(next);
+        }
+        stack.pop().unwrap_or(lost).0
+    }
+
     /// The values at all of `xs` with one `y`: those of [`Program::eval`], but each instruction is done for the whole
     /// row before the next, which is many times faster.
     pub fn eval_row(&self, xs: &[f64], y: f64, scratch: &mut Scratch) -> Vec<f64> {
@@ -1311,7 +1634,18 @@ impl Program {
                         }
                     }
                 }
-                Instr::Call(apply, n) => {
+                Instr::Derived(k, n) => {
+                    let inner = &self.inner[k];
+                    let row = stack.last_mut().into_iter();
+                    row.for_each(|v| each(v, |x| inner.derivative(x, y, n)));
+                }
+                Instr::Integral(k) => {
+                    let to = stack.pop().unwrap_or_default();
+                    if let Some(from) = stack.last_mut() {
+                        both(from, &to, |a, b| self.inner[k].integral(y, a, b));
+                    }
+                }
+                Instr::Call(FuncInfo { apply, .. }, n) => {
                     let args = stack.split_off(stack.len().saturating_sub(n));
                     let mut values = vec![f64::NAN; n];
                     let row = (0..xs.len()).map(|k| {
@@ -1370,7 +1704,17 @@ impl Program {
                         *v = v.powi(n);
                     }
                 }
-                Instr::Call(apply, n) => {
+                Instr::Derived(k, n) => {
+                    if let Some(v) = stack.last_mut() {
+                        *v = self.inner[k].derivative(*v, y, n);
+                    }
+                }
+                Instr::Integral(k) => {
+                    let to = stack.pop().unwrap_or(f64::NAN);
+                    let from = stack.pop().unwrap_or(f64::NAN);
+                    stack.push(self.inner[k].integral(y, from, to));
+                }
+                Instr::Call(FuncInfo { apply, .. }, n) => {
                     let from = stack.len().saturating_sub(n);
                     let v = apply(&stack[from..]);
                     stack.truncate(from);
@@ -1524,6 +1868,63 @@ pub fn is_curve_equation(source: &str) -> bool {
     !definition
 }
 
+/// The name a formula gives itself, as in `f(x) = x^2`, if a formula can call it by that.
+pub(crate) fn defined_name(source: &str) -> Option<String> {
+    let (head, _) = source.split_once('=')?;
+    let head: String = head.chars().filter(|c| !c.is_whitespace()).collect();
+    let name = head.strip_suffix("(x)")?;
+    let mut chars = name.chars();
+    let word = chars.next().is_some_and(char::is_alphabetic) && chars.all(is_word_char);
+    let taken = matches!(name, "x" | "y" | "if" | "If" | INTEGRAL) || is_reserved(name);
+    (word && !taken && !is_curve_equation(source)).then(|| name.to_string())
+}
+
+/// `source` with the function `old` called `new` wherever it is called or integrated.
+pub(crate) fn with_call(source: &str, old: &str, new: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    // Whether the word before this place integrates, and its bracket has been opened.
+    let (mut integral, mut first) = (false, false);
+    while i < chars.len() {
+        let len = chars[i..].iter().take_while(|c| is_word_char(**c)).count();
+        if len == 0 {
+            first = integral && matches!(chars[i], '(' | '[') || first && chars[i].is_whitespace();
+            integral = integral && chars[i].is_whitespace();
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let word: String = chars[i..i + len].iter().collect();
+        i += len;
+        let next = (chars[i..].iter()).find(|c| primes(**c) == 0 && !c.is_whitespace());
+        let calls = matches!(next, Some('(' | '['));
+        let called = word == old && (calls || first && matches!(next, Some(',' | ';')));
+        out += if called { new } else { &word };
+        (integral, first) = (word == INTEGRAL, false);
+    }
+    out
+}
+
+fn unknown(name: &str) -> String {
+    format!("unknown name '{name}'")
+}
+
+/// The word that integrates. It gives way to a slider or a function of the document that has its name.
+pub(crate) const INTEGRAL: &str = "integral";
+const INTEGRAL_SIGNATURE: &str = "integral(f, a, b)";
+const INTEGRAL_DOC: &str =
+    "integral of a function f, or of a formula in x, from a to b; negative below the axis";
+
+/// How many times a mark after the name of a function derives it, as phones and books write it.
+pub(crate) fn primes(mark: char) -> usize {
+    match mark {
+        '\'' | '’' | '′' => 1,
+        '"' | '”' | '″' => 2,
+        _ => 0,
+    }
+}
+
 /// Splits off an `f(x) =` / `y =` prefix; returns the body and how many characters were dropped.
 fn strip_definition(source: &str) -> (String, usize) {
     let chars: Vec<char> = source.chars().collect();
@@ -1603,6 +2004,13 @@ pub fn suggest(prefix: &str, scope: &Scope, limit: usize) -> Vec<Suggestion> {
         "if(condition, then, else)".into(),
         "piecewise definition; chain pairs for more cases",
         "if(".into(),
+    ));
+    all.push(item(
+        INTEGRAL,
+        "function",
+        INTEGRAL_SIGNATURE.into(),
+        INTEGRAL_DOC,
+        format!("{INTEGRAL}("),
     ));
     for (name, value, doc) in CONSTANTS {
         all.push(item(
@@ -1993,7 +2401,11 @@ impl Parser<'_> {
             self.at += 1;
         }
         let name: String = self.chars[start..self.at].iter().collect();
+        let order = self.marks();
         let followed_by_bracket = matches!(self.peek(), Some('(' | '['));
+        if order > 0 {
+            return self.derived(name, order, followed_by_bracket, start);
+        }
         if name == "if" || name == "If" {
             if !followed_by_bracket {
                 return Err(self.error("write if(condition, then, else)"));
@@ -2020,6 +2432,9 @@ impl Parser<'_> {
                     return Err(self.error_at(format!("{name}(x) takes one argument"), start));
                 }
                 return Ok(Expr::User(name, Box::new(args.remove(0))));
+            }
+            if name == INTEGRAL && !self.scope.params.contains(&name) {
+                return self.integral(start);
             }
             // `a(x+1)` with `a` a parameter is multiplication; handled below.
         }
@@ -2052,11 +2467,103 @@ impl Parser<'_> {
             }
             return Ok(expr);
         }
-        Err(ExprError {
-            message: format!("unknown name '{name}'"),
+        Err(self.unknown(&name, start))
+    }
+
+    fn unknown(&self, name: &str, start: usize) -> ExprError {
+        ExprError {
+            message: unknown(name),
             position: self.offset + start,
-            suggestion: closest_name(&name, self.scope),
-        })
+            suggestion: closest_name(name, self.scope),
+        }
+    }
+
+    /// Reads the marks after the name of a function: how many times it is derived.
+    fn marks(&mut self) -> usize {
+        let mut order = 0;
+        while let Some(n) = self.chars.get(self.at).map(|c| primes(*c)) {
+            if n == 0 {
+                break;
+            }
+            self.at += 1;
+            order += n;
+        }
+        order
+    }
+
+    /// `f'(x)`, from its bracket on.
+    fn derived(
+        &mut self,
+        name: String,
+        order: usize,
+        bracket: bool,
+        start: usize,
+    ) -> Result<Expr, ExprError> {
+        if !self.scope.functions.contains(&name) {
+            return Err(if is_reserved(&name) {
+                let message = format!("write f(x) = {name}(x) first, and then f'(x)");
+                self.error_at(message, start)
+            } else {
+                self.unknown(&name, start)
+            });
+        }
+        if order > MOST_DERIVATIVES {
+            let message = format!("at most {MOST_DERIVATIVES} derivatives can be taken");
+            return Err(self.error_at(message, start));
+        }
+        if !bracket {
+            return Err(self.error_at(format!("write {name}'(x)"), start));
+        }
+        let close = self.bracket();
+        let mut args = self.arguments(close)?;
+        if args.len() != 1 {
+            return Err(self.error_at(format!("{name}'(x) takes one argument"), start));
+        }
+        Ok(Expr::Derived(name, order, Box::new(args.remove(0))))
+    }
+
+    /// `integral(f, a, b)`, from its bracket on. The first part is the name of a function or a formula in `x`.
+    fn integral(&mut self, start: usize) -> Result<Expr, ExprError> {
+        let close = self.bracket();
+        self.skip_space();
+        let from = self.at;
+        let len = self.chars[from..]
+            .iter()
+            .take_while(|c| is_word_char(**c))
+            .count();
+        let name: String = self.chars[from..from + len].iter().collect();
+        self.at += len;
+        let order = self.marks();
+        let alone = matches!(self.peek(), Some(',' | ';'));
+        let x = || Box::new(Expr::X);
+        let whole = match lookup_func(&name) {
+            _ if !alone => None,
+            _ if self.scope.functions.contains(&name) && order == 0 => Some(Expr::User(name, x())),
+            _ if self.scope.functions.contains(&name) && order <= MOST_DERIVATIVES => {
+                Some(Expr::Derived(name, order, x()))
+            }
+            Some(f) if order == 0 && f.min_args == 1 => Some(Expr::Call(f.name, vec![Expr::X])),
+            _ => None,
+        };
+        let mut args = match whole {
+            Some(of) => {
+                self.at += 1;
+                let mut args = vec![of];
+                args.extend(self.arguments(close)?);
+                args
+            }
+            None => {
+                self.at = from;
+                self.arguments(close)?
+            }
+        };
+        let wrong = format!("{INTEGRAL_SIGNATURE} takes a function and the two ends");
+        let (Some(to), Some(low), Some(of), true) =
+            (args.pop(), args.pop(), args.pop(), args.is_empty())
+        else {
+            return Err(self.error_at(wrong, start));
+        };
+        Ok(Expr::Integral(Box::new([of, low, to])))
     }
 
     fn split_known(&self, name: &str) -> Option<Vec<Expr>> {
@@ -2149,6 +2656,12 @@ pub fn reference() -> Reference {
                 signature: f.signature,
                 doc: f.doc,
             })
+            .chain([DocEntry {
+                name: INTEGRAL,
+                aliases: &[],
+                signature: INTEGRAL_SIGNATURE,
+                doc: INTEGRAL_DOC,
+            }])
             .collect(),
         constants: CONSTANTS
             .iter()
@@ -2374,7 +2887,7 @@ mod tests {
     #[test]
     fn the_reference_lists_every_function() {
         let r = reference();
-        assert_eq!(r.functions.len(), FUNCTIONS.len());
+        assert_eq!(r.functions.len(), FUNCTIONS.len() + 1, "and the integral");
         assert!(r.functions.iter().any(|f| f.name == "sin"));
         assert!(r.constants.iter().any(|c| c.0 == "pi"));
     }

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::{PI, TAU};
 
 use crate::export_marks::number;
-use crate::expr::{is_reserved, Expr, Op, Scope};
+use crate::expr::{is_reserved, Expr, Op, Scope, INTEGRAL};
 use crate::measure::Quantity;
 use crate::solid::SolidId;
 use crate::tex::formulas;
@@ -232,11 +232,34 @@ impl<'a> Reader<'a> {
     /// Whether `word` means something in an equation without the figure.
     fn known(&self, word: &str) -> bool {
         self.equation.as_ref().is_some_and(|functions| {
-            matches!(word, "x" | "y" | "if" | "If")
+            matches!(word, "x" | "y" | "if" | "If" | INTEGRAL)
                 || is_reserved(word)
                 || functions.iter().any(|f| f == word)
                 || self.figure.parameters.iter().any(|p| p.name == word)
         })
+    }
+
+    /// Whether `word`, which starts at `at`, is a derivative such as `f'`. An object may have such a name too; only the
+    /// derivative is called with a bracket.
+    fn derives(&mut self, word: &str, at: usize, called: bool) -> bool {
+        let name = word.trim_end_matches('\'');
+        if name == word || !called && self.names.contains_key(word) {
+            return false;
+        }
+        if let Some(functions) = &self.equation {
+            return functions.iter().any(|f| f == name);
+        }
+        let function = |id: &&ObjectId| matches!(self.kind(**id), ObjectKind::Function { .. });
+        let Some(id) = self
+            .names
+            .get(name)
+            .and_then(|ids| ids.iter().find(function))
+        else {
+            return false;
+        };
+        let end = at + name.chars().count();
+        self.references.push((at, end, *id));
+        true
     }
 
     fn kind(&self, id: ObjectId) -> &'a ObjectKind {
@@ -330,7 +353,9 @@ impl<'a> Reader<'a> {
     fn value(&mut self, id: ObjectId, name: &str) -> Result<String, String> {
         match self.kind(id) {
             ObjectKind::Segment { .. } => self.measure(Quantity::Length, vec![id]),
-            ObjectKind::Measure { .. } => Ok(self.ask(Ask::Measured(id))),
+            ObjectKind::Measure { .. } | ObjectKind::GraphArea(_) => {
+                Ok(self.ask(Ask::Measured(id)))
+            }
             ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => Ok(self.ask(Ask::Angle(id))),
             // The formula language knows the functions.
             ObjectKind::Function { .. } => Ok(name.into()),
@@ -463,7 +488,7 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
-            if self.known(&word) {
+            if self.known(&word) || self.derives(&word, at + i, chars.get(end) == Some(&'(')) {
                 out += &word;
                 i = end;
                 continue;
@@ -480,7 +505,7 @@ impl<'a> Reader<'a> {
                 }
                 None if self.figure.parameters.iter().any(|p| p.name == word)
                     || is_reserved(&word)
-                    || word == "x" =>
+                    || matches!(word.as_str(), "x" | INTEGRAL) =>
                 {
                     word
                 }
@@ -822,20 +847,20 @@ impl Construction {
             .collect()
     }
 
-    /// Whether some text writes a value of the object `id`, or some equation names it.
+    /// Whether some text writes a value of the object `id`, or some formula names it.
     pub(crate) fn is_written(&self, id: ObjectId) -> bool {
-        !self.equations_with(id).is_empty() || !self.references_to(id).is_empty()
+        !self.formulas_with(id).is_empty() || !self.references_to(id).is_empty()
     }
 
-    /// The equations that name the object `id`.
-    fn equations_with(&self, id: ObjectId) -> Vec<ObjectId> {
-        self.objects
-            .iter()
-            .filter(|o| {
-                matches!(o.kind, ObjectKind::Implicit { .. }) && o.kind.dependencies().contains(&id)
-            })
-            .map(|o| o.id)
-            .collect()
+    /// The equations and the areas with a formula that names the object `id`.
+    fn formulas_with(&self, id: ObjectId) -> Vec<ObjectId> {
+        let named = |kind: &ObjectKind| match kind {
+            ObjectKind::Implicit { refs, .. } => refs.iter().any(|(_, of)| *of == id),
+            ObjectKind::GraphArea(area) => area.refs.iter().any(|(_, of)| *of == id),
+            _ => false,
+        };
+        let users = self.objects.iter().filter(|o| named(&o.kind));
+        users.map(|o| o.id).collect()
     }
 
     /// Where the texts name an object, as `found` picks from what a reader noted: each text with the stretches of its
@@ -906,10 +931,14 @@ impl Construction {
             crate::check_label(text)?;
         }
         let name = label.clone().unwrap_or_default();
-        self.keeping_equations(&name, |c| {
-            c.rename(id, label)?;
-            for equation in c.equations_with(id) {
-                c.rename_in_equation(equation);
+        // Formulas call a function by its new name (see [`crate::calls`]).
+        let function = |o: &&GeometryObject| matches!(o.kind, ObjectKind::Function { .. });
+        let old = self.get(id).filter(function).and_then(|o| o.label.clone());
+        let renamed = old.zip(label.clone());
+        self.keeping_equations(&name, renamed, |c| {
+            c.renaming_calls(id, |c| c.rename(id, label))?;
+            for user in c.formulas_with(id) {
+                c.rename_in_formulas(user);
             }
             Ok(())
         })
@@ -1153,6 +1182,66 @@ mod tests {
         assert!(old.live_texts().is_empty());
         assert!(old.to_svg().unwrap().contains(">{BC}</text>"));
         assert!(!old.to_json().unwrap().contains("\"live\""));
+    }
+
+    #[test]
+    fn a_text_writes_derivatives_and_integrals() {
+        let (mut c, [a, ..]) = triangle();
+        slider(&mut c, "k", 2.0);
+        let f = c.add_formula("f(x) = x^2").unwrap();
+        for (content, shown) in [
+            ("{f(3)}", "9"),
+            ("{f'(3)}", "6"),
+            ("{f''(k)}", "2"),
+            ("{f'(x(C)) + k}", "10"),
+            ("{integral(f, 0, 3)}", "9"),
+            ("{integral(f, y(A), x(B))}", "−9"),
+            ("{integral(f', 0, k):1}", "4.0"),
+            ("{integral(x^3 + k, 0, 2)}", "8"),
+            ("{integral(sin, 0, pi)}", "2"),
+        ] {
+            assert_eq!(says(&c, content), shown, "{content}");
+        }
+        for (content, problem) in [
+            ("{integral(1/x, -1, 1)}", "it is not defined now"),
+            ("{h'(1)}", "there is nothing called h'"),
+        ] {
+            let text = read(&c, content);
+            assert_eq!(text.shown, "?", "{content}");
+            assert_eq!(text.problem.as_deref(), Some(problem), "{content}");
+        }
+        let texts = ["{f'(3)}, {integral(f', 0, k)} and {integral(f, 0, 1)}"];
+        let id = c.add_text(texts[0], Vec2::ZERO, None).unwrap();
+        c.set_label(f, Some("g".into())).unwrap();
+        let ObjectKind::Text { content, .. } = &c.get(id).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(
+            content,
+            "{g'(3)}, {integral(g', 0, k)} and {integral(g, 0, 1)}"
+        );
+        // An equation too may take the ends of an integral from the figure.
+        let curve = c
+            .add_formula("y = integral(g, y(A), x) + g'(y(A))")
+            .unwrap();
+        c.move_point(a, Vec2::new(0.0, 1.0)).unwrap();
+        let runs = c.implicit_runs(
+            curve,
+            (Vec2::new(-3.0, -3.0), Vec2::new(3.0, 12.0)),
+            (100, 100),
+        );
+        let near = |x: f64| x.powi(3) / 3.0 - 1.0 / 3.0 + 2.0;
+        let (mut most, mut count) = (0.0_f64, 0);
+        for p in runs.unwrap().into_iter().flatten() {
+            (most, count) = (most.max((p.y - near(p.x)).abs()), count + 1);
+        }
+        assert!(count > 50 && most < 1e-3, "{count} places, {most} off");
+        c.set_label(curve, Some("q".into())).unwrap();
+        c.set_label(f, Some("h".into())).unwrap();
+        let ObjectKind::Implicit { expression, .. } = &c.get(curve).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(expression, "y = integral(h, y(A), x) + h'(y(A))");
     }
 
     #[test]

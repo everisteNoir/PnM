@@ -1123,28 +1123,27 @@ fn attach(host: &Value, eye: Vec3, look: Vec3) -> Option<Vec3> {
     }
 }
 
-/// The value of a formula of the sliders `params`, such as `90 - a`.
-fn slider_value(source: &str, params: &HashMap<String, f64>) -> Option<f64> {
-    let scope = expr::Scope {
-        params: params.keys().cloned().collect(),
-        ..Default::default()
-    };
-    let env = expr::Env {
-        params: params.iter().map(|(k, v)| (k.as_str(), *v)).collect(),
-        ..Default::default()
-    };
-    let value = expr::Expr::parse_in(source, &scope)
+/// The names a formula of an object of space may use.
+fn names_of(given: &Given) -> expr::Scope {
+    expr::Scope {
+        params: given.numbers.keys().cloned().collect(),
+        functions: given.functions.iter().map(|(n, _)| n.clone()).collect(),
+        allow_y: false,
+    }
+}
+
+/// The value of a formula of the sliders, such as `90 - a`.
+fn slider_value(source: &str, given: &Given) -> Option<f64> {
+    let value = expr::Expr::parse_in(source, &names_of(given))
         .ok()?
-        .eval_in(f64::NAN, &env);
+        .eval_in(f64::NAN, &given.env());
     (value.abs() <= MAX_TRANSFORM_PARAMETER).then_some(value)
 }
 
 /// The round solid `kind` now, or why there is none.
 fn turned(kind: &SolidKind, at: &HashMap<SolidId, Value>, given: &Given) -> Result<Turned, String> {
     let number = |value: &f64, by: &Option<String>| match by {
-        Some(by) => {
-            slider_value(by, &given.numbers).ok_or_else(|| format!("{by} has no value now"))
-        }
+        Some(by) => slider_value(by, given).ok_or_else(|| format!("{by} has no value now")),
         None => Ok(*value),
     };
     let (expression, from, from_by, to, to_by, degrees, by) = match kind {
@@ -1174,12 +1173,7 @@ fn turned(kind: &SolidKind, at: &HashMap<SolidId, Value>, given: &Given) -> Resu
         } => (expression, from, from_by, to, to_by, degrees, by),
         _ => return Err("it is no round solid".into()),
     };
-    let scope = expr::Scope {
-        params: given.numbers.keys().cloned().collect(),
-        functions: given.functions.iter().map(|(n, _)| n.clone()).collect(),
-        allow_y: false,
-    };
-    let formula = expr::Expr::parse_in(expression, &scope).map_err(|e| e.message)?;
+    let formula = expr::Expr::parse_in(expression, &names_of(given)).map_err(|e| e.message)?;
     Turned::graph(
         formula,
         given,
@@ -1226,7 +1220,7 @@ fn evaluate(kind: &SolidKind, at: &HashMap<SolidId, Value>, given: &Given) -> Op
         Some(Section::new(cone(c)?, center, normal))
     };
     let dial = |value: &f64, by: &Option<String>| match by {
-        Some(by) => slider_value(by, params),
+        Some(by) => slider_value(by, given),
         None => Some(*value),
     };
     let two = |a: Vec3, b: Vec3, min: f64, max: f64| {
@@ -1884,9 +1878,9 @@ fn item(id: SolidId, solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
 }
 
 impl Construction {
-    /// What the formulas of 3D objects may use. The functions of the document are only read when a graph is turned.
+    /// What the formulas of 3D objects may use. The functions of the document are only read when there is a formula.
     fn given(&self) -> Given {
-        let turns = |s: &Solid| matches!(s.kind, SolidKind::Revolution { .. });
+        let turns = |s: &Solid| !s.kind.formulas().is_empty();
         Given {
             numbers: self
                 .parameters
@@ -2116,11 +2110,7 @@ impl Construction {
                 "a length has no °"
             });
         }
-        let scope = expr::Scope {
-            params: self.parameters.iter().map(|p| p.name.clone()).collect(),
-            ..Default::default()
-        };
-        let formula = expr::Expr::parse_in(source, &scope)?;
+        let formula = expr::Expr::parse_in(source, &self.expr_context(None).0)?;
         if formula.mentions(&|e| matches!(e, expr::Expr::X)) {
             return refused(if angle {
                 "an angle is made of numbers and sliders, not of x"
@@ -2145,9 +2135,15 @@ impl Construction {
                 text
             };
             let formula = self.dial_formula(text, angle)?;
-            *number = slider_value(text, &self.given().numbers)
+            let mut given = self.given();
+            given.functions = Rc::new(self.expr_context(None).1);
+            *number = slider_value(text, &given)
                 .ok_or_else(|| GeometryError::Refused(format!("{text} has no value now")))?;
-            if formula.mentions(&|e| matches!(e, expr::Expr::Var(_))) {
+            let changes = |e: &expr::Expr| {
+                use expr::Expr::{Derived, User, Var};
+                matches!(e, Var(_) | User(..) | Derived(..))
+            };
+            if formula.mentions(&changes) {
                 *by = Some(text.to_string());
             }
         }
@@ -3718,6 +3714,26 @@ mod round_tests {
             top_radius,
             top_by: None,
         }
+    }
+
+    #[test]
+    fn a_formula_of_a_solid_may_derive_and_integrate() {
+        let mut c = Construction::new();
+        c.add_formula("f(x) = x^2").unwrap();
+        let mut kind = revolved("f'(x)", 0.0, 1.0, 360.0);
+        if let SolidKind::Revolution { to_by, .. } = &mut kind {
+            *to_by = Some("integral(f, 0, 3)/9".into());
+        }
+        let id = c.add_solid(kind).unwrap();
+        assert!(c.missing_round_solids().is_empty());
+        let volume = c
+            .solved_solids()
+            .measure(crate::solid::SolidQuantity::Volume, &[id]);
+        assert!((volume.unwrap() - 4.0 * std::f64::consts::PI / 3.0).abs() < 1e-9);
+        // It keeps the name it calls.
+        let f = c.objects[0].id;
+        let error = c.set_label(f, Some("g".into())).unwrap_err().to_string();
+        assert!(error.contains("solid in space"), "{error}");
     }
 
     fn revolved(expression: &str, from: f64, to: f64, degrees: f64) -> SolidKind {

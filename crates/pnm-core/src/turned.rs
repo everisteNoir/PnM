@@ -7,7 +7,7 @@
 //! is cut where the solid itself begins to hide it.
 
 use crate::derivative;
-use crate::expr::{Env, Expr};
+use crate::expr::{Env, Expr, Program};
 use crate::integral::integrate;
 use crate::round_cone::around;
 use crate::space::Vec3;
@@ -86,13 +86,17 @@ struct Graph {
 }
 
 impl Graph {
+    fn program(&self) -> Program {
+        self.formula.program(&self.given.env())
+    }
+
     /// The value at `x`; a single place without one, such as 0 of `sin(x)/x`, has the value it runs to.
-    fn at(&self, x: f64, env: &Env) -> f64 {
-        let y = self.formula.eval_in(x, env);
+    fn at(&self, x: f64, graph: &dyn Fn(f64) -> f64) -> f64 {
+        let y = graph(x);
         if y.is_finite() {
             return y;
         }
-        let [low, high] = [-1.0, 1.0].map(|way| self.formula.eval_in(x + way * self.beside, env));
+        let [low, high] = [-1.0, 1.0].map(|way| graph(x + way * self.beside));
         let near = (low - high).abs() <= PARAMETER_TOLERANCE.sqrt() * low.abs().max(1.0);
         if near {
             0.5 * (low + high)
@@ -229,8 +233,9 @@ impl Turned {
             let square = a.out * a.out + a.out * b.out + b.out * b.out;
             return Some(PI * (b.along - a.along) * square / 3.0);
         };
-        let env = graph.given.env();
-        let square = |x: f64| graph.formula.eval_in(x, &env).powi(2);
+        let program = graph.program();
+        let height = program.graph(0.0);
+        let square = |x: f64| height(x).powi(2);
         Some(0.5 * self.sweep * integrate(&square, a.along, b.along)?)
     }
 
@@ -240,10 +245,11 @@ impl Turned {
         let Some(graph) = &self.graph else {
             return Some(PI * (a.out + b.out) * (b.along - a.along).hypot(b.out - a.out));
         };
-        let env = graph.given.env();
+        let program = graph.program();
+        let height = program.graph(0.0);
         let band = |x: f64| {
-            let slope = derivative::slope(&graph.formula, x, &env).unwrap_or(f64::NAN);
-            graph.formula.eval_in(x, &env).abs() * slope.hypot(1.0)
+            let slope = derivative::slope_of(&program, x).unwrap_or(f64::NAN);
+            height(x).abs() * slope.hypot(1.0)
         };
         Some(self.sweep * integrate(&band, a.along, b.along)?)
     }
@@ -254,9 +260,9 @@ impl Turned {
         let ends = 0.5 * self.sweep * (a.out * a.out + b.out * b.out);
         let cuts = match &self.graph {
             Some(graph) if !self.whole() => {
-                let env = graph.given.env();
-                let height = |x: f64| graph.formula.eval_in(x, &env).abs();
-                2.0 * integrate(&height, a.along, b.along)?
+                let program = graph.program();
+                let height = program.graph(0.0);
+                2.0 * integrate(&|x| height(x).abs(), a.along, b.along)?
             }
             _ => 0.0,
         };
@@ -656,7 +662,7 @@ impl Turned {
     fn out_at(&self, along: f64) -> Option<f64> {
         let (a, b) = self.ends();
         let out = match &self.graph {
-            Some(graph) => graph.at(along, &graph.given.env()),
+            Some(graph) => graph.at(along, &graph.program().graph(0.0)),
             None => a.out + (b.out - a.out) * (along - a.along) / (b.along - a.along),
         };
         out.is_finite().then_some(out)
@@ -819,10 +825,11 @@ fn thinned(outline: &[Station], flat: f64) -> Vec<usize> {
 
 /// Looks at the graph from `from` to `to` closely enough to draw it, or says what is wrong with it.
 fn stations(graph: &Graph, from: f64, to: f64) -> Result<Vec<Station>, String> {
-    let env = graph.given.env();
+    let program = graph.program();
+    let height = program.graph(0.0);
     let place = |x: f64| crate::solid::label_number(x);
     let at = |x: f64| {
-        let y = graph.at(x, &env);
+        let y = graph.at(x, &height);
         if y.is_finite() && y.abs() <= MAX_ABS_COORDINATE {
             Ok((x, y))
         } else {
@@ -876,7 +883,7 @@ fn stations(graph: &Graph, from: f64, to: f64) -> Result<Vec<Station>, String> {
         }
     }
     let slopes = |x: f64| {
-        let [before, after] = derivative::sides(&graph.formula, x, &env);
+        let [before, after] = derivative::sides(&program, x);
         let (before, after) = (before.or(after), after.or(before));
         [before, after].map(|s| s.unwrap_or(0.0).clamp(-STEEP, STEEP))
     };

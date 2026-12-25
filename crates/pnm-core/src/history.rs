@@ -452,7 +452,7 @@ impl History {
         id: ObjectId,
         label: Option<String>,
     ) -> Result<(), GeometryError> {
-        if !construction.is_written(id) {
+        if !construction.is_written(id) && !construction.is_called(id) {
             return self.record_edit(construction, id, |c| c.set_label(id, label));
         }
         let mut after = construction.clone();

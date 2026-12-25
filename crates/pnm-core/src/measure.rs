@@ -374,6 +374,7 @@ impl Construction {
                 .collect::<Vec<_>>()
                 .join("·"),
             Some(ObjectKind::Measure { quantity, .. }) => quantity.symbol().into(),
+            Some(ObjectKind::GraphArea(area)) => self.graph_area_name(id, area),
             _ => String::new(),
         }
     }
@@ -523,11 +524,12 @@ impl Construction {
     }
 
     fn engine_measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
-        if !self
-            .objects
-            .iter()
-            .any(|o| matches!(o.kind, ObjectKind::Measure { .. }))
-        {
+        if !self.objects.iter().any(|o| {
+            matches!(
+                o.kind,
+                ObjectKind::Measure { .. } | ObjectKind::GraphArea(_)
+            )
+        }) {
             return Vec::new();
         }
         if self.glue().is_some() {
@@ -602,6 +604,16 @@ impl Construction {
 
         let mut out = Vec::new();
         for object in &self.objects {
+            if let ObjectKind::GraphArea(area) = &object.kind {
+                let (value, anchor) = self.graph_area_value(object.id, area, &positions);
+                out.extend(anchor.map(|anchor| Measurement {
+                    id: object.id,
+                    value,
+                    anchor,
+                    dimension: None,
+                }));
+                continue;
+            }
             let ObjectKind::Measure { quantity, targets } = &object.kind else {
                 continue;
             };

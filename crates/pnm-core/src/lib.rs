@@ -3,6 +3,7 @@
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
 mod bend;
+mod calls;
 pub mod ck;
 mod ckconstruct;
 mod conformal;
@@ -18,6 +19,7 @@ mod export_marks;
 pub mod expr;
 pub mod gconstruct;
 pub mod geometry;
+pub mod graph_area;
 mod hconic;
 mod hconstruct;
 pub mod hilbert;
@@ -648,6 +650,8 @@ pub enum ObjectKind {
         from: f64,
         to: f64,
     },
+    /// What lies between a graph and the axis Ox, or between two graphs; see [`graph_area`].
+    GraphArea(graph_area::GraphArea),
     /// A measured length, area or slope of `targets`; its value is computed on demand.
     Measure {
         quantity: measure::Quantity,
@@ -779,6 +783,7 @@ impl ObjectKind {
             }
             Self::Translate { point, from, to } => vec![*point, *from, *to],
             Self::Measure { targets, .. } => targets.clone(),
+            Self::GraphArea(area) => area.dependencies(),
         }
     }
 
@@ -2301,8 +2306,23 @@ impl Construction {
         } else if expr::is_curve_equation(text) {
             self.add_equation(text.trim().to_string(), Vec::new(), expr::Relation::Equal)
         } else {
-            self.add_function(text)
+            let id = self.add_function(text)?;
+            // `f(x) = x^2` goes by its name from the start, unless something else has it.
+            if let Some(name) = expr::defined_name(text).filter(|name| !self.has_name(name)) {
+                self.set_label(id, Some(name))?;
+            }
+            Ok(id)
         }
+    }
+
+    /// Whether an object or a slider is called `name`.
+    fn has_name(&self, name: &str) -> bool {
+        self.parameters.iter().any(|p| p.name == name)
+            || self
+                .objects
+                .iter()
+                .any(|o| o.label.as_deref() == Some(name))
+            || self.solids.iter().any(|s| s.label.as_deref() == Some(name))
     }
 
     /// Checks what [`Construction::add_formula`] would make of a text, for the word that is wrong in it.
@@ -2424,7 +2444,7 @@ impl Construction {
                     return Err(GeometryError::InvalidProject("too many parameters".into()));
                 }
                 let name = parameter.name.clone();
-                self.keeping_equations(&name, |c| {
+                self.keeping_equations(&name, None, |c| {
                     c.parameters.push(parameter);
                     Ok(())
                 })?;
@@ -2468,27 +2488,13 @@ impl Construction {
         let has = |formula: Result<expr::Expr, expr::ExprError>| {
             formula.is_ok_and(|f| f.mentions(&|e| matches!(e, expr::Expr::Var(v) if v == name)))
         };
-        let needs = |kind: &ObjectKind| match kind {
-            ObjectKind::Function { expression } => has(expr::Expr::parse_in(expression, &scope)),
-            ObjectKind::Implicit { expression, .. } => {
-                has(expr::Expr::parse_relation(expression, &scope).map(|(formula, _)| formula))
-            }
-            ObjectKind::Dilate { by: Some(by), .. } => has(expr::Expr::parse_in(by, &scope)),
-            ObjectKind::Parametric {
-                x, y, parameter, ..
-            } if parameter != name => {
-                let mut scope = scope.clone();
-                scope.params.push(parameter.clone());
-                [x, y]
-                    .into_iter()
-                    .any(|part| has(expr::Expr::parse_in(part, &scope)))
-            }
-            _ => false,
+        let needs = |o: &&GeometryObject| {
+            let own =
+                matches!(&o.kind, ObjectKind::Parametric { parameter, .. } if parameter == name);
+            let formulas = self.formulas_of(o, &scope);
+            !own && formulas.into_iter().any(|f| has(Ok(f)))
         };
-        let object = self
-            .objects
-            .iter()
-            .find(|o| needs(&o.kind) || self.named_equation_uses(o.id, name));
+        let object = self.objects.iter().find(needs);
         object.map(|o| named(&o.label, o.id.0)).or_else(|| {
             let solid = self.solids.iter().find(|s| match &s.kind {
                 solid::SolidKind::ExprPoint { expr, refs } => {
@@ -3281,8 +3287,14 @@ impl Construction {
 
     pub fn dependency_graph(&self) -> DependencyGraph {
         let mut graph = DependencyGraph::default();
+        let calls = self.calls();
         for object in &self.objects {
-            let parents = object.kind.dependencies();
+            let mut parents = object.kind.dependencies();
+            for (_, function) in calls.iter().filter(|(by, _)| *by == object.id) {
+                if !parents.contains(function) {
+                    parents.push(*function);
+                }
+            }
             for parent in &parents {
                 graph.children.entry(*parent).or_default().push(object.id);
             }
@@ -3853,8 +3865,8 @@ impl Construction {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
                     (ObjectKind::LineAngle { .. }, _) => {}
-                    // What these are made of is checked with the geometry.
-                    (ObjectKind::Measure { .. }, _) => {}
+                    // What these are made of is checked with the geometry, and with the formulas.
+                    (ObjectKind::Measure { .. } | ObjectKind::GraphArea(_), _) => {}
                     (kind, _) if Self::only_inversive(kind) => {}
                     _ if !kind.is_point() => return Err(GeometryError::ExpectedPoint(dependency)),
                     _ => {}
@@ -3941,8 +3953,9 @@ impl Construction {
                     }
                 }
                 ObjectKind::Implicit { refs, .. } if !refs.is_empty() => {
-                    self.check_named_equation(object.id)?;
+                    self.check_named(object.id)?;
                 }
+                ObjectKind::GraphArea(area) => self.check_graph_area(object.id, area)?,
                 ObjectKind::Implicit { expression, .. } => {
                     let (scope, _) = self.expr_context(Some(object.id));
                     expr::Expr::parse_relation(expression, &scope)?;

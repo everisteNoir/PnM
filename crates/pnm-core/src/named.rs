@@ -1,4 +1,5 @@
-//! Equations and inequalities that name objects: in `x^2 + y^2 = MF^2` the right side follows the points `M` and `F`.
+//! Equations and inequalities that name objects: in `x^2 + y^2 = MF^2` the right side follows the points `M` and `F`. So
+//! do the numbers of an area under a graph, which may go from `x(A)` to `x(B)`.
 //!
 //! The names are read as in a text ([`crate::live`]). An equation keeps which object each of them means, so it depends
 //! on those objects like any other construction, and is older than whatever is built on it. Its values are measured on
@@ -28,9 +29,14 @@ struct Reading {
 }
 
 impl Reading {
-    /// Whether both read the same, whatever the objects are called.
-    fn same(&self, other: &Self) -> bool {
-        self.source == other.source && self.asks == other.asks && self.added == other.added
+    /// Whether both read the same, whatever the objects are called; the other one may call a function by its new name.
+    fn same(&self, other: &Self, renamed: Option<&(String, String)>) -> bool {
+        let called = |(old, new): &(String, String)| {
+            crate::expr::with_call(&self.source, old, new) == other.source
+        };
+        renamed.map_or_else(|| self.source == other.source, called)
+            && self.asks == other.asks
+            && self.added == other.added
     }
 
     /// The formula, its values still to come.
@@ -41,6 +47,34 @@ impl Reading {
             .extend((0..self.asks.len()).map(live::answer_name));
         Expr::parse_relation(self.source.trim(), &scope).map_err(|e| e.message)
     }
+
+    /// The same of a number.
+    fn number(&self, scope: &Scope) -> Result<Expr, String> {
+        let mut scope = scope.clone();
+        scope
+            .params
+            .extend((0..self.asks.len()).map(live::answer_name));
+        number_in(self.source.trim(), &scope)
+    }
+
+    fn check(&self, scope: &Scope, equation: bool) -> Result<(), String> {
+        if equation {
+            self.formula(scope).map(|_| ())
+        } else {
+            self.number(scope).map(|_| ())
+        }
+    }
+}
+
+/// Reads the formula of a number.
+fn number_in(source: &str, scope: &Scope) -> Result<Expr, String> {
+    let number = Expr::parse_in(source, scope).map_err(|e| e.message)?;
+    if number.mentions(&|e| matches!(e, Expr::X)) {
+        return Err(format!(
+            "{source} is no number: write it with numbers, sliders and points, as x(A)"
+        ));
+    }
+    Ok(number)
 }
 
 /// An equation that names objects, with the values of what it names.
@@ -78,10 +112,11 @@ fn refused(message: String) -> GeometryError {
 }
 
 impl Construction {
-    /// The text of an equation and the names in it.
-    fn equation(&self, id: ObjectId) -> Option<(&str, &Names)> {
+    /// The texts of an object that may name others, the names in them, and whether they are equations.
+    fn naming(&self, id: ObjectId) -> Option<(Vec<&str>, &Names, bool)> {
         match &self.get(id)?.kind {
-            ObjectKind::Implicit { expression, refs } => Some((expression, refs)),
+            ObjectKind::Implicit { expression, refs } => Some((vec![expression], refs, true)),
+            ObjectKind::GraphArea(area) => Some((area.numbers(), &area.refs, false)),
             _ => None,
         }
     }
@@ -204,6 +239,23 @@ impl Construction {
         (figure, gone)
     }
 
+    /// Reads the texts of `id` by the names it keeps.
+    fn read_texts(
+        &self,
+        id: ObjectId,
+        scope: &Scope,
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> Result<(Vec<Reading>, BTreeSet<ObjectId>), GeometryError> {
+        let (texts, names, _) = self.naming(id).ok_or(GeometryError::ExpectedCurve(id))?;
+        let (figure, gone) = self.excerpt(names, positions);
+        let readings = texts.into_iter().map(|text| {
+            let kept = names.iter().map(|(name, id)| (name.clone(), vec![*id]));
+            let (source, reading) = read(&figure, kept.collect(), scope, text);
+            source.map_err(refused).map(|_| reading)
+        });
+        Ok((readings.collect::<Result<_, _>>()?, gone))
+    }
+
     /// Reads the equation `id` by the names it keeps.
     fn read_equation(
         &self,
@@ -211,12 +263,78 @@ impl Construction {
         scope: &Scope,
         positions: &HashMap<ObjectId, Vec2>,
     ) -> Result<(Reading, BTreeSet<ObjectId>), GeometryError> {
-        let (text, names) = self.equation(id).ok_or(GeometryError::ExpectedCurve(id))?;
-        let (figure, gone) = self.excerpt(names, positions);
-        let kept = names.iter().map(|(name, id)| (name.clone(), vec![*id]));
-        let (source, reading) = read(&figure, kept.collect(), scope, text);
+        let (readings, gone) = self.read_texts(id, scope, positions)?;
+        let equation = readings.into_iter().next();
+        Ok((equation.ok_or(GeometryError::ExpectedCurve(id))?, gone))
+    }
+
+    /// What a reading takes from the figure when the points are at `positions`, each value under its name in the formula.
+    fn taken(
+        reading: &Reading,
+        mut gone: BTreeSet<ObjectId>,
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> Vec<(String, f64)> {
+        for object in &reading.asked.objects {
+            let needs = object.kind.dependencies();
+            if needs.iter().any(|id| gone.contains(id)) {
+                gone.insert(object.id);
+            }
+        }
+        live::answers(&reading.asked, &reading.asks, positions)
+            .into_iter()
+            .zip(&reading.asks)
+            .enumerate()
+            .map(|(k, ((value, _), ask))| {
+                let known = !ask.of().is_some_and(|id| gone.contains(&id));
+                (live::answer_name(k), if known { value } else { f64::NAN })
+            })
+            .collect()
+    }
+
+    /// The names in the formula of a number, each with the object it means.
+    pub(crate) fn names_in_number(&self, text: &str) -> Result<Names, GeometryError> {
+        let (scope, _) = self.expr_context(None);
+        let plain = match number_in(text.trim(), &scope) {
+            Ok(_) => return Ok(Names::new()),
+            Err(error) => error,
+        };
+        if text.chars().count() > MAX_EXPRESSION_CHARS {
+            return Err(refused(plain));
+        }
+        let (source, reading) = read(self, live::written_names(self), &scope, text);
         source.map_err(refused)?;
-        Ok((reading, gone))
+        reading.number(&scope).map_err(refused)?;
+        let chars: Vec<char> = text.chars().collect();
+        let names: BTreeMap<ObjectId, String> = (reading.references.iter())
+            .map(|(from, to, id)| (*id, chars[*from..*to].iter().collect()))
+            .collect();
+        Ok(names.into_iter().map(|(id, name)| (name, id)).collect())
+    }
+
+    /// What the numbers of the area `id` are now, in the order of its texts. NaN where something is not defined.
+    pub(crate) fn numbers_now(
+        &self,
+        id: ObjectId,
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> Result<Vec<f64>, GeometryError> {
+        let (texts, names, _) = self.naming(id).ok_or(GeometryError::ExpectedCurve(id))?;
+        let (scope, earlier) = self.expr_context(Some(id));
+        if names.is_empty() {
+            let env = self.expr_env(&earlier);
+            let number = |text: &str| number_in(text.trim(), &scope).map_err(refused);
+            let value = |text| number(text).map(|formula| formula.eval_in(f64::NAN, &env));
+            return texts.into_iter().map(value).collect();
+        }
+        let (readings, gone) = self.read_texts(id, &scope, positions)?;
+        let value = |reading: Reading| {
+            let formula = reading.number(&scope).map_err(refused)?;
+            let taken = Self::taken(&reading, gone.clone(), positions);
+            let mut env = self.expr_env(&earlier);
+            env.params
+                .extend(taken.iter().map(|(k, v)| (k.as_str(), *v)));
+            Ok(formula.eval_in(f64::NAN, &env))
+        };
+        readings.into_iter().map(value).collect()
     }
 
     /// The equation `id`, which names objects, with what it takes from the figure when the points are at `positions`.
@@ -226,27 +344,9 @@ impl Construction {
         scope: &Scope,
         positions: &HashMap<ObjectId, Vec2>,
     ) -> Result<Valued, GeometryError> {
-        let (reading, mut gone) = self.read_equation(id, scope, positions)?;
+        let (reading, gone) = self.read_equation(id, scope, positions)?;
         let (formula, relation) = reading.formula(scope).map_err(refused)?;
-        for object in &reading.asked.objects {
-            if object
-                .kind
-                .dependencies()
-                .iter()
-                .any(|id| gone.contains(id))
-            {
-                gone.insert(object.id);
-            }
-        }
-        let values = live::answers(&reading.asked, &reading.asks, positions)
-            .into_iter()
-            .zip(&reading.asks)
-            .enumerate()
-            .map(|(k, ((value, _), ask))| {
-                let known = !ask.of().is_some_and(|id| gone.contains(&id));
-                (live::answer_name(k), if known { value } else { f64::NAN })
-            })
-            .collect();
+        let values = Self::taken(&reading, gone, positions);
         Ok(Valued {
             formula,
             relation,
@@ -272,45 +372,52 @@ impl Construction {
         Some(text)
     }
 
-    /// Checks an equation that names objects: every name stands in it once with its own object, and is used.
-    pub(crate) fn check_named_equation(&self, id: ObjectId) -> Result<(), GeometryError> {
+    /// Checks the texts of an object that names others: every name stands in them once with its own object, and is used.
+    pub(crate) fn check_named(&self, id: ObjectId) -> Result<(), GeometryError> {
         let (scope, _) = self.expr_context(Some(id));
-        let (reading, _) = self.read_equation(id, &scope, &HashMap::new())?;
-        reading.formula(&scope).map_err(refused)?;
-        let (_, names) = self.equation(id).ok_or(GeometryError::ExpectedCurve(id))?;
+        let (readings, _) = self.read_texts(id, &scope, &HashMap::new())?;
+        let (_, names, equation) = self.naming(id).ok_or(GeometryError::ExpectedCurve(id))?;
+        for reading in &readings {
+            reading.check(&scope, equation).map_err(refused)?;
+        }
         let words: BTreeSet<&str> = names.iter().map(|(name, _)| name.as_str()).collect();
         let meant: BTreeSet<ObjectId> = names.iter().map(|(_, id)| *id).collect();
-        let used: BTreeSet<ObjectId> = reading.references.iter().map(|(.., id)| *id).collect();
+        let used: BTreeSet<ObjectId> = (readings.iter())
+            .flat_map(|reading| reading.references.iter().map(|(.., id)| *id))
+            .collect();
         if words.len() != names.len() || meant.len() != names.len() || used != meant {
             return Err(GeometryError::InvalidProject(
-                "the names of an equation do not fit what is written in it".into(),
+                "the names of a formula do not fit what is written in it".into(),
             ));
         }
         Ok(())
     }
 
-    /// Whether the equation `id` has the slider `name` in it, next to the objects it names.
-    pub(crate) fn named_equation_uses(&self, id: ObjectId, name: &str) -> bool {
-        let (scope, _) = self.expr_context(Some(id));
-        self.equation(id)
-            .is_some_and(|(_, names)| !names.is_empty())
-            && self
-                .read_equation(id, &scope, &HashMap::new())
-                .and_then(|(reading, _)| reading.formula(&scope).map_err(refused))
-                .is_ok_and(|(formula, _)| {
-                    formula.mentions(&|e| matches!(e, Expr::Var(v) if v == name))
-                })
+    /// The formula of the equation `id`, which names objects.
+    pub(crate) fn named_formula(&self, id: ObjectId, scope: &Scope) -> Option<(Expr, Relation)> {
+        let (reading, _) = self.read_equation(id, scope, &HashMap::new()).ok()?;
+        reading.formula(scope).ok()
     }
 
-    /// How every equation that names objects reads.
-    fn readings(&self) -> Vec<(ObjectId, Option<Reading>)> {
+    /// The numbers of the area `id`, which name objects.
+    pub(crate) fn named_numbers(&self, id: ObjectId, scope: &Scope) -> Vec<Expr> {
+        let read = self.read_texts(id, scope, &HashMap::new());
+        let readings = read.map_or_else(|_| Vec::new(), |(readings, _)| readings);
+        readings
+            .iter()
+            .filter_map(|r| r.number(scope).ok())
+            .collect()
+    }
+
+    /// How every object that names others in its formulas reads.
+    fn readings(&self) -> Vec<(ObjectId, Option<Vec<Reading>>)> {
         self.objects
             .iter()
-            .filter(|o| matches!(&o.kind, ObjectKind::Implicit { refs, .. } if !refs.is_empty()))
+            .filter(|o| (self.naming(o.id)).is_some_and(|(_, names, _)| !names.is_empty()))
             .map(|o| {
                 let (scope, _) = self.expr_context(Some(o.id));
-                let reading = self.read_equation(o.id, &scope, &HashMap::new());
-                (o.id, reading.ok().map(|(reading, _)| reading))
+                let read = self.read_texts(o.id, &scope, &HashMap::new());
+                (o.id, read.ok().map(|(readings, _)| readings))
             })
             .collect()
     }
@@ -319,6 +426,7 @@ impl Construction {
     pub(crate) fn keeping_equations(
         &mut self,
         name: &str,
+        renamed: Option<(String, String)>,
         change: impl FnOnce(&mut Self) -> Result<(), GeometryError>,
     ) -> Result<(), GeometryError> {
         let before = self.readings();
@@ -327,8 +435,9 @@ impl Construction {
         }
         let kept = self.clone();
         change(self)?;
-        let same = |((_, a), (_, b)): (&(_, Option<Reading>), &(_, Option<Reading>))| match (a, b) {
-            (Some(a), Some(b)) => a.same(b),
+        type Read = (ObjectId, Option<Vec<Reading>>);
+        let same = |((_, a), (_, b)): (&Read, &Read)| match (a, b) {
+            (Some(a), Some(b)) => a.iter().zip(b).all(|(a, b)| a.same(b, renamed.as_ref())),
             (None, None) => true,
             _ => false,
         };
@@ -337,19 +446,19 @@ impl Construction {
         }
         *self = kept;
         Err(refused(format!(
-            "{name} already means something else in an equation of the figure"
+            "{name} already means something else in a formula of the figure"
         )))
     }
 
-    /// Writes the names its objects have now into the equation `id`. It keeps the old ones where it would read as
+    /// Writes the names its objects have now into the formulas of `id`. It keeps the old ones where one would read as
     /// something else, or not at all.
-    pub(crate) fn rename_in_equation(&mut self, id: ObjectId) {
-        let Some((text, names)) = self.equation(id).filter(|(_, names)| !names.is_empty()) else {
+    pub(crate) fn rename_in_formulas(&mut self, id: ObjectId) {
+        let Some((texts, names, _)) = self.naming(id).filter(|(_, names, _)| !names.is_empty())
+        else {
             return;
         };
-        let (text, names) = (text.to_string(), names.clone());
         let (scope, _) = self.expr_context(Some(id));
-        let Ok((before, _)) = self.read_equation(id, &scope, &HashMap::new()) else {
+        let Ok((before, _)) = self.read_texts(id, &scope, &HashMap::new()) else {
             return;
         };
         let now: Names = names
@@ -359,30 +468,41 @@ impl Construction {
                 (called.unwrap_or_else(|| name.clone()), *of)
             })
             .collect();
-        let mut places = before.references.clone();
-        places.sort_unstable();
-        places.dedup();
-        let mut chars: Vec<char> = text.chars().collect();
-        for (from, to, of) in places.into_iter().rev() {
-            if let Some((name, _)) = now.iter().find(|(_, id)| *id == of) {
-                chars.splice(from..to, name.chars());
+        let write = |(text, reading): (&str, &Reading)| {
+            let mut places = reading.references.clone();
+            places.sort_unstable();
+            places.dedup();
+            let mut chars: Vec<char> = text.chars().collect();
+            for (from, to, of) in places.into_iter().rev() {
+                if let Some((name, _)) = now.iter().find(|(_, id)| *id == of) {
+                    chars.splice(from..to, name.chars());
+                }
             }
-        }
-        let write = |c: &mut Self, text: String, names: Names| {
-            if let Some(object) = c.objects.iter_mut().find(|o| o.id == id) {
-                object.kind = ObjectKind::Implicit {
-                    expression: text,
-                    refs: names,
-                };
-            }
+            chars.into_iter().collect::<String>()
         };
-        let fits = chars.len() <= MAX_EXPRESSION_CHARS;
-        write(self, chars.into_iter().collect(), now);
-        let same = self
-            .read_equation(id, &scope, &HashMap::new())
-            .is_ok_and(|(after, _)| after.same(&before));
-        if !fits || !same || self.check_named_equation(id).is_err() {
-            write(self, text, names);
+        let written: Vec<String> = texts.into_iter().zip(&before).map(write).collect();
+        let fits = (written.iter()).all(|text| text.chars().count() <= MAX_EXPRESSION_CHARS);
+        let Some(at) = self.objects.iter().position(|o| o.id == id) else {
+            return;
+        };
+        let kept = self.objects[at].kind.clone();
+        for (text, new) in self.objects[at]
+            .kind
+            .written_formulas()
+            .into_iter()
+            .zip(written)
+        {
+            *text = new;
+        }
+        match &mut self.objects[at].kind {
+            ObjectKind::Implicit { refs, .. } => *refs = now,
+            ObjectKind::GraphArea(area) => area.refs = now,
+            _ => {}
+        }
+        let same = (self.read_texts(id, &scope, &HashMap::new()))
+            .is_ok_and(|(after, _)| after.iter().zip(&before).all(|(a, b)| a.same(b, None)));
+        if !fits || !same || self.check_named(id).is_err() {
+            self.objects[at].kind = kept;
         }
     }
 }
@@ -413,7 +533,7 @@ mod tests {
     }
 
     fn text(c: &Construction, id: ObjectId) -> &str {
-        c.equation(id).unwrap().0
+        c.naming(id).unwrap().0[0]
     }
 
     /// How far the curve `id` passes from `p`.
@@ -517,7 +637,7 @@ mod tests {
         slider(&mut c, "a", 2.0).unwrap();
         for written in ["x^2 + y^2 = e^2", "x (a + 1) = y", "a x + y <= 3"] {
             let id = c.add_formula(written).unwrap();
-            assert!(c.equation(id).unwrap().1.is_empty(), "{written}");
+            assert!(c.naming(id).unwrap().1.is_empty(), "{written}");
         }
         // It is saved as it always was.
         let file = c.to_json().unwrap();
@@ -645,7 +765,8 @@ mod tests {
         let (mut c, [_, m, _, curve, _]) = conic();
         let made = c.duplicate(&[curve], v(1.0, 0.0)).unwrap();
         let copy = made.copies[0];
-        let (written, names) = c.equation(copy).unwrap();
+        let (written, names, _) = c.naming(copy).unwrap();
+        let written = written[0];
         assert!(names.iter().all(|(_, id)| *id > curve) && !written.contains('M'));
         c.validate().unwrap();
         // It has its own point M, one to the right.

@@ -5,7 +5,8 @@
 //! no value is made the end of two intervals, so a single hole does no harm. Where cutting does not help (`1/x`
 //! through 0) or a stretch has no values at all, there is no integral, and none is made up.
 
-use crate::RELATIVE_TOLERANCE;
+use crate::expr::Program;
+use crate::{PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
 
 /// Places and weights of the rule over 15 places from -1 to 1, those of Gauss over 7 of them in the last column.
 const RULE: [(f64, f64, f64); 8] = [
@@ -161,6 +162,102 @@ pub(crate) fn integrate(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Option<f64> {
     }
 }
 
+/// Most places whose integral is kept, and how often the stretch to a place that cannot be reached is halved to find
+/// about where the way ends.
+const MOST_KEPT: usize = 8_192;
+const HALVINGS: usize = 8;
+
+/// The integrals of one function from a first place to others. A graph of `integral(f, 0, x)` asks for one place after the
+/// other, and each is reached from the nearest one that is known.
+#[derive(Default)]
+pub(crate) struct Sums {
+    /// The value of the second variable these are for.
+    y: f64,
+    /// Places in order, each with the integral up to it.
+    known: Vec<(f64, f64)>,
+    /// No integral reaches these places or anything beyond them.
+    low: f64,
+    high: f64,
+}
+
+impl Sums {
+    /// The integral of `f` from `a` to `b`; `None` when there is none.
+    pub fn between(&mut self, f: &Program, y: f64, a: f64, b: f64) -> Option<f64> {
+        if !a.is_finite() || !b.is_finite() {
+            return None;
+        }
+        if a == b {
+            return Some(0.0);
+        }
+        if self.known.is_empty() || self.y != y {
+            *self = Self {
+                y,
+                known: vec![(a, 0.0)],
+                low: f64::NEG_INFINITY,
+                high: f64::INFINITY,
+            };
+        }
+        let f = f.graph(y);
+        match (self.up_to(&f, a), self.up_to(&f, b)) {
+            (Some(from), Some(to)) => {
+                // Little may be left of two large integrals.
+                let lost = RELATIVE_TOLERANCE * (from.abs() + to.abs());
+                if lost <= PARAMETER_TOLERANCE * (to - from).abs() {
+                    Some(to - from)
+                } else {
+                    integrate(&f, a, b)
+                }
+            }
+            // Both lie beyond the same end of the way.
+            (None, None) if (a <= self.low) == (b <= self.low) => integrate(&f, a, b),
+            _ => None,
+        }
+    }
+
+    fn up_to(&mut self, f: &dyn Fn(f64) -> f64, x: f64) -> Option<f64> {
+        if x <= self.low || x >= self.high {
+            return None;
+        }
+        let at = self.known.partition_point(|(place, _)| *place < x);
+        let beside = [at.checked_sub(1), Some(at)];
+        let (from, sum) = beside
+            .into_iter()
+            .filter_map(|k| self.known.get(k?).copied())
+            .min_by(|(a, _), (b, _)| (a - x).abs().total_cmp(&(b - x).abs()))?;
+        if from == x {
+            return Some(sum);
+        }
+        if let Some(more) = integrate(f, from, x) {
+            self.keep(x, sum + more);
+            return Some(sum + more);
+        }
+        let ((mut from, mut sum), mut end) = ((from, sum), x);
+        for _ in 0..HALVINGS {
+            let middle = 0.5 * (from + end);
+            match integrate(f, from, middle) {
+                Some(more) => {
+                    (from, sum) = (middle, sum + more);
+                    self.keep(from, sum);
+                }
+                None => end = middle,
+            }
+        }
+        if x < from {
+            self.low = end;
+        } else {
+            self.high = end;
+        }
+        None
+    }
+
+    fn keep(&mut self, x: f64, sum: f64) {
+        let at = self.known.partition_point(|(place, _)| *place < x);
+        if self.known.len() < MOST_KEPT && self.known.get(at).is_none_or(|(place, _)| *place != x) {
+            self.known.insert(at, (x, sum));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +296,40 @@ mod tests {
                 "{source} from {a} to {b}: {got:?}, expected {expected}"
             );
         }
+    }
+
+    /// The integrals of a graph from 0, one place after the other.
+    fn running(source: &str, places: impl Iterator<Item = f64>) -> (Vec<Option<f64>>, usize) {
+        use std::cell::Cell;
+        let f = Expr::parse(source).unwrap();
+        let (mut sums, asked) = (Sums::default(), Cell::new(0));
+        let count = |x: f64| {
+            asked.set(asked.get() + 1);
+            f.eval(x)
+        };
+        sums.known = vec![(0.0, 0.0)];
+        (sums.low, sums.high) = (f64::NEG_INFINITY, f64::INFINITY);
+        let all = places.map(|x| sums.up_to(&count, x)).collect();
+        (all, asked.get())
+    }
+
+    #[test]
+    fn the_places_of_a_graph_are_reached_from_one_another() {
+        let places = || (0..=2_000).map(|i| f64::from(i) * 0.01 - 10.0);
+        let (sums, asked) = running("cos(x)", places());
+        for (x, sum) in places().zip(sums) {
+            assert!((sum.unwrap() - x.sin()).abs() < 1e-11, "at {x}");
+        }
+        assert!(asked < 40_000, "{asked}");
+        // Nothing is reached beyond a pole, and that is not found out again for every place.
+        let (sums, asked) = running("1/(x - 1)", places());
+        for (x, sum) in places().zip(sums) {
+            assert_eq!(sum.is_some(), x < 1.0 - 1e-9, "at {x}: {sum:?}");
+        }
+        assert!(asked < 200_000, "{asked}");
+        let (sums, asked) = running("1/x", places());
+        assert_eq!(sums.iter().flatten().count(), 1, "only 0 itself");
+        assert!(asked < 400_000, "{asked}");
     }
 
     #[test]
