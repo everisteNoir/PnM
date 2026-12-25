@@ -1950,7 +1950,7 @@
   }
 
   function canvasKey(event: KeyboardEvent): void {
-    const target = event.target as HTMLElement, onCanvas = target.classList.contains('geometry-canvas') || target.classList.contains('space3d');
+    const target = event.target as HTMLElement, onCanvas = target.classList?.contains('geometry-canvas') || target.classList?.contains('space3d');
     backwards = event.shiftKey;
     if (!ready || landing || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === 'Tab' && onCanvas) {

@@ -2684,8 +2684,9 @@ const TESTS = [
     for (const view of ['', '&view=3d']) {
       const app = link(page, 'mixed.json', `&embed=1${view}`), canvas = `frames[0].document.querySelector('${view ? '.space3d' : '.geometry-canvas'}')`;
       await page.load(`/around?frame=${encodeURIComponent(page.origin.replace('127.0.0.1', 'localhost') + app)}`);
-      await wheel(400, 100);
-      await page.until('scrollY > 0', `the page to scroll over the frame of another site${view}`);
+      // A turn of the wheel is lost while that frame is still starting, and it cannot be asked whether it is.
+      for (let i = 0; i < 40 && !(await top()); i++) { await wheel(400, 100); await sleep(250); }
+      expect(await top() > 0, `the page did not scroll over the frame of another site${view}`);
       await page.load(`/around?frame=${encodeURIComponent(app)}`);
       await opened(page, 'frames[0]');
       if (view) await page.until(`!!frames[0].document.querySelector('.app-shell.mode-3d')`, 'the 3D view');
