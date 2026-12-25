@@ -5,9 +5,10 @@
   import { embedded } from './lib/embed';
   import { legibleHex } from './lib/ground';
   import { isManim, onTheme } from './lib/theme';
+  import type { SpaceName } from './lib/curveNames';
   import { readCopies } from './lib/spaceCopies';
   import { FADING_SOLIDS, Viewer3D, type GlobeHit, type SpaceData, type SpaceItem, type Vec3 } from './lib/viewer3d';
-  import type { PnmEngine } from './lib/types';
+  import { NAME_REACH, type PnmEngine } from './lib/types';
 
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
   export let engine: PnmEngine | null = null;
@@ -54,6 +55,8 @@
   export let tint = true;
   /** Items of the 2D construction, drawn flat on the Oxy plane. */
   export let plane: SpaceItem[] = [];
+  /** The free part of the canvas, `[left, right, top, bottom]` in pixels from its edges. */
+  export let room: () => number[] = () => [0, 0, 0, 0];
   export let onplanemove: (id: number, x: number, y: number, first: boolean) => void = () => {};
   export let onplanedone: (id: number) => void = () => {};
   /** Solid kinds and what body they make; a transform makes the body of what it carries. */
@@ -143,6 +146,10 @@
     viewer = new Viewer3D(canvas);
     viewer.handler = { down: onDown, move: onMove, up: onUp };
     viewer.onview = (z) => onzoom(z);
+    viewer.placeNames = (width, height, lines) => {
+      const [left, right, top, bottom] = room();
+      return engine?.names_beside(new Float64Array([left, bottom, width - right, height - top]), lines) ?? [];
+    };
     const key = (e: KeyboardEvent) => { if (visible && !globe && !embedded) onKey(e); };
     window.addEventListener('keydown', key);
     let start: { x: number; y: number; t: number } | null = null;
@@ -170,7 +177,7 @@
   onDestroy(() => viewer?.dispose());
 
   /** Re-reads the objects from the engine. `animate` false shows a freshly opened document at once. */
-  type SolidInfo = { id: number; kind: { type: string; data?: unknown }; hidden?: boolean };
+  type SolidInfo = { id: number; kind: { type: string; data?: unknown }; hidden?: boolean; label?: string; name_shown?: boolean; name_offset?: [number, number] };
   let solidsCache: SolidInfo[] | null = null;
   /** The skin of the ball's sphere, which never changes: read once and kept. */
   let ballSkin: SpaceItem[] | null = null;
@@ -267,6 +274,9 @@
     const fade = engine.surface_fade();
     viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });
     viewer.setData(data, animate && !first, still && !first);
+    // The objects of the plane have ids of their own in the scene, unless it is their surface that is shown.
+    const names = JSON.parse(engine.space_names()) as SpaceName[], idOf = (id: number) => (globe ? id : -(id + 1));
+    viewer.setNames(names.filter((name) => name.plane || !globe).map((name) => (name.plane ? { ...name, id: idOf(name.id), inside: name.inside === null ? null : idOf(name.inside) } : name)));
     viewer.setSelected(selected);
     first = false;
     canUndo = engine.can_undo_solid();
@@ -492,6 +502,8 @@
   /** A point of the 2D construction (negative id) being slid across the Oxy plane. */
   let planeDrag: { id: number; moved: boolean } | null = null;
   let zArmed: number | null = null;
+  /** The name of a line being moved: where the press was, its offset then, which ways the offset goes, and where it is now. */
+  let nameDrag: { id: number; x: number; y: number; moved: [number, number]; along: { x: number; y: number }; away: { x: number; y: number }; to: [number, number] | null } | null = null;
 
   function disarm(): void {
     if (zArmed !== null) { zArmed = null; viewer?.setGuide(null); }
@@ -523,12 +535,14 @@
   function onDown(e: PointerEvent, x: number, y: number): boolean {
     if (globe) { globeHeld = onglobe('down', globeProbe(x, y, true)) === true; return globeHeld; }
     if (!viewer || !engine || tool !== 'select') return false;
-    const id = hit(x, y);
+    const named = viewer.nameAt(x, y), id = hit(x, y) ?? named;
     const wasSelected = id !== null && id === selected;
     if (id !== zArmed) disarm();
     selected = id;
     viewer.setSelected(id);
     if (id === null) return false;
+    const hold = id === named && id > 0 && !embedded ? viewer.nameHold(id) : null;
+    if (hold) { nameDrag = { id, x, y, ...hold, to: null }; return true; }
     if (id < 0) { planeDrag = { id: -id - 1, moved: false }; viewer.setGuide({ kind: 'plane', at: { x: 0, y: 0, z: 0 } }); return true; }
     if (held.has(id)) {
       drag = { id, mode: 'held', z: 0, moved: false, wasSelected, lastY: y };
@@ -554,6 +568,14 @@
     if (globe) {
       if (globeHeld) onglobe('move', globeProbe(x, y, false));
       else viewer.hoverLater(x, y);
+      return;
+    }
+    if (nameDrag) {
+      const { id, moved, along, away } = nameDrag, dx = x - nameDrag.x, dy = y - nameDrag.y;
+      if (!nameDrag.to && Math.hypot(dx, dy) < 4) return;
+      const to = [along, away].map((way, i) => Math.round(Math.max(-NAME_REACH, Math.min(NAME_REACH, moved[i] + dx * way.x + dy * way.y)))) as [number, number];
+      nameDrag.to = to;
+      viewer.moveName(id, to);
       return;
     }
     if (planeDrag) {
@@ -593,6 +615,12 @@
   function onUp(): void {
     if (globe) {
       if (globeHeld) { globeHeld = false; globeSpent = true; onglobe('up', { x: 0, y: 0, at: null, point: null, curve: null, world: null }); }
+      return;
+    }
+    if (nameDrag) {
+      const { id, to } = nameDrag;
+      nameDrag = null;
+      if (to) try { engine?.move_solid_name(id, Float64Array.from(to)); changed(); } catch (error) { fail(error); }
       return;
     }
     if (planeDrag) { const d = planeDrag; planeDrag = null; viewer?.setGuide(null); if (d.moved) onplanedone(d.id); return; }
@@ -642,7 +670,7 @@
       onmenu(e.clientX, e.clientY, id === null ? [] : [id], true);
       return;
     }
-    const id = hit(x, y);
+    const id = hit(x, y) ?? viewer.nameAt(x, y);
     if (id === null || !kinds.has(id)) { onmenu(e.clientX, e.clientY, [], false); return; }
     const ids = marked.includes(id) ? marked : [id];
     if (ids.length === 1) { mark([]); selected = id; viewer.setSelected(id); }
@@ -681,9 +709,42 @@
   }
 
   export const isHidden = (id: number): boolean => hiddenIds.has(id);
+  const solidOf = (id: number) => solidsCache?.find((s) => s.id === id);
   export function titleOf(id: number): string {
     const kind = (kinds.get(id) ?? 'object').replace(/_/g, ' ');
-    return `${kind[0].toUpperCase()}${kind.slice(1)} #${id}`;
+    return `${kind[0].toUpperCase()}${kind.slice(1)} ${solidOf(id)?.label ?? `#${id}`}`;
+  }
+
+  /** The straight lines among some objects, whose names can stand beside them, and whether all of those are hidden. A polygon or
+   *  a solid lies over the segments that are its sides: for one alone it is those. */
+  export function lines(ids: number[]): { ids: number[]; nameless: boolean; sides: boolean } {
+    const body = ids.length === 1 ? solidOf(ids[0])?.kind : undefined, sides = /^(polygon|pyramid|prism|cube)$/.test(body?.type ?? '');
+    const ring = body?.type === 'polygon' ? (body.data as { vertices: number[] }).vertices : [], corners = refs.get(ids[0]);
+    const isSide = ({ kind: { type, data } }: SolidInfo) => {
+      if (type !== 'segment' && type !== 'vector') return false;
+      const { a, b } = data as { a: number; b: number };
+      return ring.length ? ring.some((id, i) => (id === a && ring[(i + 1) % ring.length] === b) || (id === b && ring[(i + 1) % ring.length] === a)) : !!corners?.has(a) && corners.has(b);
+    };
+    const straight = sides ? (solidsCache ?? []).filter(isSide).map((s) => s.id) : ids.filter((id) => categoryOf(id) === 'straight');
+    return { ids: straight, nameless: straight.every((id) => !solidOf(id)?.name_shown), sides };
+  }
+  export function showNames(ids: number[], shown: boolean): void {
+    if (!engine) return;
+    try { engine.show_solid_names(Uint32Array.from(ids), shown); changed(); } catch (error) { fail(error); }
+  }
+  export function placeNameBack(id: number): void {
+    if (!engine) return;
+    try { engine.move_solid_name(id, new Float64Array()); changed(); } catch (error) { fail(error); }
+  }
+  export const nameMoved = (id: number): boolean => !!solidOf(id)?.name_offset;
+
+  let renaming: { id: number; name: string } | null = null;
+  export function rename(id: number): void { renaming = { id, name: solidOf(id)?.label ?? '' }; }
+  function applyName(): void {
+    const to = renaming;
+    renaming = null;
+    if (!engine || !to || to.name.trim() === (solidOf(to.id)?.label ?? '')) return;
+    try { engine.set_solid_label(to.id, to.name.trim()); changed(); } catch (error) { fail(error); }
   }
 
   function removeMarked(): void {
@@ -749,7 +810,12 @@
       {#each words as { id, text, color } (id)}<p style:color={color ? legibleHex(color) : null} transition:glide={{ y: 0, duration: 200 }}>{text}</p>{/each}
     </div>
   {/if}
-  {#if picked.length > 0 || zArmed !== null}
+  {#if renaming}
+    <div class="finish-chip name-chip glass" transition:glide={{ y: 0, duration: 200 }}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="name-input" type="text" maxlength="64" aria-label="Name in space" placeholder={titleOf(renaming.id)} autofocus bind:value={renaming.name} onblur={applyName} onkeydown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); renaming = null; } else if (event.key === 'Enter') applyName(); }} />
+    </div>
+  {:else if picked.length > 0 || zArmed !== null}
     <div class="finish-chip glass" transition:glide={{ y: 0, duration: 200 }}>
       {#if current.variable && picked.length >= 3}<button onclick={finishVariable}>Done</button>{/if}
       <button onclick={cancel}>Cancel</button>

@@ -115,6 +115,8 @@ pub struct SceneTexture {
 /// anticlockwise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneText {
+    /// The name of an object, which is left out with those of the points.
+    pub name: bool,
     pub position: Vec2,
     pub rotation: f64,
     pub text: String,
@@ -938,7 +940,7 @@ pub fn to_svg(
             ));
         }
     }
-    for text in &scene.texts {
+    for text in scene.texts.iter().filter(|t| options.labels || !t.name) {
         let (tx, ty) = (x(text.position.x), y(text.position.y));
         let turn = if text.rotation == 0.0 {
             String::new()
@@ -1160,7 +1162,7 @@ pub fn to_tikz(
         }
         out.push_str(";\n");
     }
-    for text in &scene.texts {
+    for text in scene.texts.iter().filter(|t| options.labels || !t.name) {
         out.push_str(&format!(
             "  \\node[{}{}rotate={}] at {} {{{}}};\n",
             if text.from_left { "anchor=west, " } else { "" },
@@ -1504,7 +1506,7 @@ fn build_pdf(
         }
     }
     const SIZE: f64 = 9.5;
-    for text in &scene.texts {
+    for text in scene.texts.iter().filter(|t| options.labels || !t.name) {
         let size = SIZE * text.scale;
         let written = pdf_writable(&text.text, font);
         let (shown, width) = match font {

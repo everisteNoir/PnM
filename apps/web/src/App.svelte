@@ -25,7 +25,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { drawConstruction, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, namesToPlace, setCurveNames, nameAxes, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -35,7 +35,7 @@
   import { asked, embedded, fetchFigure, forgetLink, linked, scrollsPage, source } from './lib/embed';
   import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
-  import { isInequality, isPointObject, isVector, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
+  import { NAME_REACH, isInequality, isNamedCurve, isPointObject, isVector, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 2, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
@@ -334,7 +334,7 @@
   /** The selection being moved. `grip` is where it was taken hold of: the point pressed, or the place on a curve. */
   let group: { ids: number[]; grip: Vec2; onPoint: boolean; by: Vec2; note: string } | null = null;
   /** The name of a point being put somewhere else: where the press was, and where the name stood. */
-  let nameGrab: { id: number; x: number; y: number; from: [number, number]; moved: boolean } | null = null;
+  let nameGrab: { id: number; x: number; y: number; from: [number, number]; axes: [Vec2, Vec2]; moved: boolean } | null = null;
   let pendingDrag: { id: number; x: number; y: number; world: Vec2; /** Where the pointer went down. */ from: { x: number; y: number } } | null = null;
   let panStart: { x: number; y: number; viewX: number; viewY: number } | null = null;
   let view: CanvasView = { x: 0, y: 0, zoom: 1 };
@@ -2358,6 +2358,7 @@
       if (inversive) for (const [id, [, imaginary]] of readRim(engine.cross_ratios())) { const value = measured.get(id); if (value) value.imaginary = imaginary; }
       setMeasurements(measured);
     }
+    setCurveNames(placedNames(), WORLD_SCALE * view.zoom);
     setCircleGeometries(circles);
     setArcGeometries(arcs);
     setConicGeometries(conics);
@@ -2366,6 +2367,24 @@
     setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
       (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
     drawConstruction(canvas, snapshot, morphedPositions(performance.now()), straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now() });
+  }
+
+  /** The part of the canvas that the panels leave free: how far it is from each edge, `[left, right, top, bottom]`. */
+  function freeRoom(): number[] {
+    const width = canvas.clientWidth, height = canvas.clientHeight, edge = (taken: number, size: number) => Math.min(taken, size / 5);
+    const dock = embedded ? null : document.querySelector<HTMLElement>('.dock'), panel = embedded ? null : document.getElementById('bend-panel');
+    const above = !!dock && dock.offsetTop < height / 2, top = embedded ? 40 : above ? dock!.offsetTop + dock!.offsetHeight + 8 : 64;
+    const bottom = Math.max(embedded && !parameters.length ? 40 : 84, dock && !above ? height - dock.offsetTop + 8 : 0, panel ? height - panel.offsetTop + 8 : 0);
+    return [edge(40, width), edge(showInspector && width > 760 ? 330 : 40, width), edge(top, height), edge(bottom, height)];
+  }
+
+  /** The places of the names of curves. */
+  function placedNames(): ArrayLike<number> {
+    const wanted = namesToPlace(snapshot);
+    if (!wanted.length) return wanted;
+    const width = canvas.clientWidth, height = canvas.clientHeight, scale = WORLD_SCALE * view.zoom, [left, right, top, bottom] = freeRoom();
+    const x = (at: number) => (at - width / 2 - view.x) / scale, y = (at: number) => (height / 2 + view.y - at) / scale;
+    return engine!.curve_places(new Float64Array([x(left), y(height - bottom), x(width - right), y(top)]), scale, new Float64Array(wanted));
   }
 
   const pins = new Pins();
@@ -2736,7 +2755,7 @@
     };
   }
 
-  /** The point whose name is at a place of the screen. Embedded, a name stands for a point that can be dragged; other names are passed over. */
+  /** The object whose name is at a place of the screen. Embedded, a name stands for a point that can be dragged; other names are passed over. */
   function nameAt(at: Vec2): number | null {
     const among = embedded ? (object: GeometryObject) => draggable(object) && !layerBit(lockedLayers, object.layer) : undefined;
     return hitTestName(snapshot, positions, at.x, at.y, canvas.clientWidth, canvas.clientHeight, view, among);
@@ -2808,7 +2827,7 @@
       if (hitObject && hit === named && !embedded && !layerBit(lockedLayers, hitObject.layer)) {
         selectedId = hit;
         draggingId = null;
-        nameGrab = { id: hitObject.id, x: position.x, y: position.y, from: hitObject.style?.name_offset ?? [0, 0], moved: false };
+        nameGrab = { id: hitObject.id, x: position.x, y: position.y, from: hitObject.style?.name_offset ?? [0, 0], axes: nameAxes(hitObject), moved: false };
         canvas.setPointerCapture(event.pointerId);
         status = `Selected ${objectTitle(hitObject)} · drag its name to place it`;
       } else if (hitObject && draggable(hitObject) && layerBit(lockedLayers, hitObject.layer)) {
@@ -3145,9 +3164,6 @@
     kick();
   }
 
-  /** How far, in pixels along each axis, a name may be put from its usual place (`MAX_NAME_OFFSET` in the engine). */
-  const NAME_REACH = 120;
-
   /** The name follows the pointer; the document learns its place when it is let go. */
   function dragName(position: { x: number; y: number }): void {
     if (!nameGrab) return;
@@ -3157,7 +3173,8 @@
     const object = snapshot.objects.find((o) => o.id === grab.id);
     if (!object) return;
     const within = (v: number) => Math.round(Math.max(-NAME_REACH, Math.min(NAME_REACH, v)));
-    object.style = { ...object.style, name_offset: [within(grab.from[0] + dx), within(grab.from[1] + dy)] };
+    const [one, two] = grab.axes.map((way, i) => within(grab.from[i] + dx * way.x + dy * way.y));
+    object.style = { ...object.style, name_offset: [one, two] };
     kick();
   }
 
@@ -3284,6 +3301,13 @@
     nameGrab = null;
     const object = grab?.moved ? snapshot.objects.find((o) => o.id === grab.id) : undefined;
     if (object) setNames([object.id], { name_offset: object.style?.name_offset });
+  }
+
+  /** Shows or hides the names of points and curves on the figure. */
+  function showNames(objects: GeometryObject[], shown: boolean): void {
+    const curves = objects.filter(isNamedCurve).map((o) => o.id);
+    if (curves.length) engine?.show_names(new Uint32Array(curves), shown);
+    setNames(objects.filter(isPointObject).map((o) => o.id), { name_hidden: !shown });
   }
 
   /** Changes the place or visibility of the names of points, keeping the rest of each point's style. */
@@ -4044,12 +4068,15 @@
     const locked = layerBit(lockedLayers, layer);
     const layerHidden = layerBit(hiddenLayers, layer);
     const layers = objects.map((o) => o.layer ?? 0);
-    const points = objects.filter(isPointObject);
-    const nameless = points.every((o) => o.style?.name_hidden);
+    // A polygon lies over the segments that are its sides, and has none of the names itself.
+    const corners = objects.length === 1 && first.kind.type === 'polygon' ? first.kind.data.vertices : [];
+    const isSide = ({ kind }: GeometryObject) => kind.type === 'segment' && corners.some((id, i) => [id, corners[(i + 1) % corners.length]].sort().join() === [kind.data.start, kind.data.end].sort().join());
+    const named = corners.length ? snapshot.objects.filter(isSide) : objects.filter((o) => isPointObject(o) || isNamedCurve(o));
+    const nameless = named.every((o) => (isPointObject(o) ? o.style?.name_hidden : !o.style?.name_shown));
     const items: MenuItem[] = [
       { label: 'Duplicate', keys: 'Ctrl D', run: () => duplicate(ids) },
       { label: hidden ? 'Show' : 'Hide', run: () => setVisible(ids, hidden), disabled: layerHidden },
-      ...(points.length ? [{ label: `${nameless ? 'Show' : 'Hide'} ${points.length === 1 ? 'the name' : 'the names'}`, run: () => setNames(points.map((o) => o.id), { name_hidden: !nameless }) }] : []),
+      ...(named.length ? [{ label: `${nameless ? 'Show' : 'Hide'} ${corners.length ? 'the names of its sides' : named.length === 1 ? 'the name' : 'the names'}`, run: () => showNames(named, nameless) }] : []),
       ...(objects.length === 1 ? [{ label: 'Rename…', run: () => void renameObject(first.id) }] : []),
       ...(objects.length === 1 && first.kind.type === 'text' ? [{ label: 'Edit the words…', run: () => void editText(first.id) }] : []),
       { label: 'Bring forward', separated: true, run: () => setLayer(ids, (now) => now + 1), disabled: layers.every((l) => l === 9) },
@@ -4068,10 +4095,13 @@
     if (figure) { selectedId = ids[0]; marqueeIds = []; redraw(); openObjectMenu(ids, x, y); return; }
     if (!space3d) return;
     const view = space3d;
-    const hidden = ids.every((id) => view.isHidden(id));
+    const hidden = ids.every((id) => view.isHidden(id)), { ids: lines, nameless, sides } = view.lines(ids);
     const items: MenuItem[] = [
       { label: 'Duplicate', keys: 'Ctrl D', run: () => view.duplicate(ids) },
       { label: hidden ? 'Show' : 'Hide', run: () => view.setHidden(ids, !hidden) },
+      ...(lines.length ? [{ label: `${nameless ? 'Show' : 'Hide'} ${sides ? 'the names of its sides' : lines.length === 1 ? 'the name' : 'the names'}`, run: () => view.showNames(lines, nameless) }] : []),
+      ...(ids.length === 1 && view.nameMoved(ids[0]) ? [{ label: 'Put the name back', run: () => view.placeNameBack(ids[0]) }] : []),
+      ...(ids.length === 1 ? [{ label: 'Rename…', run: () => view.rename(ids[0]) }] : []),
       { label: 'Delete', keys: 'Del', danger: true, separated: true, run: () => view.remove(ids) },
     ];
     contextMenu = { x, y, title: ids.length === 1 ? view.titleOf(ids[0]) : `${ids.length} objects`, items };
@@ -4181,7 +4211,7 @@
       ontransitionend={(event) => { if (event.propertyName === 'transform' && mode === '3d') flatAsleep = true; }}
       onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
     ></canvas>
-    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') ? textWords : []} half={halfAngle} tilt={tiltAngle} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
+    <Space3D bind:this={space3d} {engine} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') ? textWords : []} half={halfAngle} tilt={tiltAngle} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={() => { scheduleSave(); spaceItems = engine ? engine.space_item_count() + plane3d.length : 0; }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>

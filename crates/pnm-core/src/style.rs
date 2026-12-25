@@ -11,7 +11,7 @@ pub const MAX_POINT_SIZE: f64 = 14.0;
 pub const MIN_TEXT_SIZE: f64 = 8.0;
 pub const MAX_TEXT_SIZE: f64 = 40.0;
 pub const DEFAULT_TEXT_SIZE: f64 = 12.0;
-/// How far the name of a point may be moved from its usual place, in pixels along each axis.
+/// How far a name may be moved from its usual place, in pixels along each axis.
 pub const MAX_NAME_OFFSET: f64 = 120.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -62,9 +62,13 @@ pub struct Style {
     /// A point drawn without its name.
     #[serde(default, skip_serializing_if = "is_false")]
     pub name_hidden: bool,
-    /// How far the name of a point stands from its usual place, right and down, in pixels.
+    /// How far the name of a point stands from its usual place, right and down, in pixels. That of a curve is moved along
+    /// the curve and away from it, so that it stays on its side when the curve turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_offset: Option<[f64; 2]>,
+    /// A curve drawn with its name beside it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub name_shown: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -108,7 +112,7 @@ impl Style {
         if (self.name_offset.iter().flatten())
             .any(|v| !in_range(Some(*v), -MAX_NAME_OFFSET, MAX_NAME_OFFSET))
         {
-            return bad("the name is too far from its point");
+            return bad("the name is too far from its object");
         }
         Ok(())
     }

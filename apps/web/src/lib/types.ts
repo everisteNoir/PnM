@@ -1,6 +1,6 @@
 export type DashKind = 'solid' | 'dashed' | 'dotted' | 'dash_dot';
 /** Appearance overrides for one object; absent fields use the theme. */
-export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; text_size?: number; name_hidden?: boolean; name_offset?: [number, number]; }
+export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; text_size?: number; name_hidden?: boolean; name_offset?: [number, number]; name_shown?: boolean; }
 
 export interface Vec2 {
   x: number;
@@ -165,6 +165,14 @@ export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
 }
 
+/** How far, in pixels each way, a name may be put from its usual place (`MAX_NAME_OFFSET` in the engine). */
+export const NAME_REACH = 120;
+
+const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket']);
+
+/** A curve whose name can stand beside it on the figure (`is_named_curve` in the engine). */
+export const isNamedCurve = (object: GeometryObject): boolean => !isPointObject(object) && !UNNAMED_KINDS.has(object.kind.type);
+
 /** An inequality is kept as an equation is, only without the `=` that makes one. */
 export const isInequality = (object: GeometryObject): boolean => object.kind.type === 'implicit' && !/(^|[^<>=!])=(?!=)/.test(object.kind.data.expression);
 
@@ -293,6 +301,8 @@ export interface PnmEngine {
   /** The inner angle between the rays, or the one that opens anticlockwise from the first to the second. */
   add_angle(a: number, vertex: number, b: number, inner: boolean): number;
   set_angle_inner(id: number, inner: boolean): void;
+  show_names(ids: Uint32Array, shown: boolean): void;
+  curve_places(frame: Float64Array, pixels_per_unit: number, wanted: Float64Array): Float64Array;
   add_locus(tracer: number, mover: number): number;
   add_envelope(path: number, mover: number): number;
   conic_geometries(): Float64Array;
@@ -308,6 +318,11 @@ export interface PnmEngine {
   duplicate_solids(ids: Uint32Array, dx: number, dy: number, dz: number): Uint32Array;
   delete_solid(id: number): Uint32Array;
   set_solid_hidden(id: number, hidden: boolean): void;
+  set_solid_label(id: number, label: string): void;
+  show_solid_names(ids: Uint32Array, shown: boolean): void;
+  move_solid_name(id: number, offset: Float64Array): void;
+  space_names(): string;
+  names_beside(frame: Float64Array, lines: Float64Array): Float64Array;
   history_depths(): Uint32Array;
   can_undo_solid(): boolean;
   can_redo_solid(): boolean;

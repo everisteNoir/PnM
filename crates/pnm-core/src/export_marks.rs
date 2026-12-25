@@ -6,6 +6,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use crate::export::{Scene, ScenePath, SceneText};
 use crate::geometry::GeometryFamily;
 use crate::measure::Quantity;
+use crate::places::Drawn;
 use crate::{Construction, ObjectId, ObjectKind, Style, Vec2};
 
 /// The width of the SVG, whose pixels the sizes below are in.
@@ -18,6 +19,10 @@ const BELOW_PX: f64 = 15.0;
 /// Height of one line of a text object, and its distance from the left of where it stands.
 const TEXT_LINE_PX: f64 = 18.0;
 const TEXT_INSET_PX: f64 = 6.0;
+/// The size of a text, of the name of a curve, and about how wide a letter of that is.
+const TEXT_PX: f64 = 15.0;
+const NAME_PX: f64 = 16.0;
+const LETTER_PX: f64 = 9.0;
 /// Positions this far out are points at infinity of the projective chart: nothing is written there.
 const FAR: f64 = 1.0e7;
 
@@ -119,6 +124,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             continue;
         }
         scene.texts.push(SceneText {
+            name: false,
             from_left: false,
             position: at(first + sweep / 2.0, ANGLE_LABEL_PX * unit),
             rotation: 0.0,
@@ -147,12 +153,39 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         for (row, line) in lines.iter().enumerate() {
             let up = (lines.len() - row) as f64 - 0.5;
             scene.texts.push(SceneText {
+                name: false,
                 position: corner + Vec2::new(TEXT_INSET_PX, up * TEXT_LINE_PX) * unit,
                 rotation: 0.0,
                 text: (*line).into(),
                 from_left: true,
                 scale: 1.0,
             });
+        }
+    }
+
+    // The names of curves, in the size of the names of points and centred.
+    let named = |o: &&crate::GeometryObject| {
+        !o.hidden && o.kind.is_named_curve() && o.style.as_ref().is_some_and(|s| s.name_shown)
+    };
+    if construction.objects.iter().any(|o| named(&o)) {
+        let map = construction.view_map();
+        let curves = construction.view_curves(map, pixels_per_unit, 0.25);
+        let frame = (scene.min, scene.max);
+        let drawn = Drawn::new(construction, map, frame, pixels_per_unit, &curves);
+        for object in construction.objects.iter().filter(named) {
+            let Some(name) = &object.label else { continue };
+            let half = Vec2::new(0.5 * LETTER_PX * name.chars().count() as f64, 0.5 * NAME_PX);
+            let moved = object.style.as_ref().and_then(|s| s.name_offset);
+            if let Some(place) = drawn.name(object.id, half, moved.unwrap_or_default()) {
+                scene.texts.push(SceneText {
+                    name: true,
+                    position: place.at,
+                    rotation: 0.0,
+                    text: name.clone(),
+                    from_left: false,
+                    scale: NAME_PX / TEXT_PX,
+                });
+            }
         }
     }
 
@@ -176,6 +209,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         }
         let Some(dimension) = measured.dimension else {
             scene.texts.push(SceneText {
+                name: false,
                 from_left: false,
                 position: measured.anchor,
                 rotation: 0.0,
@@ -256,6 +290,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         }
         let below = Vec2::new(rotation.sin(), -rotation.cos());
         scene.texts.push(SceneText {
+            name: false,
             from_left: false,
             position: middle + below * (BELOW_PX * unit),
             rotation,

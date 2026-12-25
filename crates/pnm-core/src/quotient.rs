@@ -155,7 +155,7 @@ impl Glue {
         (best.0, best.1)
     }
 
-    fn lift(self, p: Vec2, near: Vec2) -> Vec2 {
+    pub(crate) fn lift(self, p: Vec2, near: Vec2) -> Vec2 {
         self.nearest(p, near).0
     }
 

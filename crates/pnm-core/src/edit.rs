@@ -337,6 +337,11 @@ impl Construction {
             let mut copy = original.clone();
             copy.id = self.allocate_id()?;
             copy.label = None;
+            copy.style = copy.style.map(|style| crate::Style {
+                name_shown: false,
+                ..style
+            });
+            copy.style = copy.style.filter(|style| !style.is_default());
             copy.kind.map_dependencies(&|id| renamed[&id]);
             if let Some(moved) = copy.kind.shifted(offset) {
                 copy.kind = moved;

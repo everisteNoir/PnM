@@ -1,6 +1,7 @@
 import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
 import { legible, legibleHex, onLight } from './ground';
-import { drawTexName } from './renderer';
+import { NAME_MS, nameGlides, nameSpotNow, nextNames, type CurveName, type SpaceName } from './curveNames';
+import { drawTexName, nameWidth } from './renderer';
 import { fadeEdgesWithMask } from './edgeFade';
 import { CurveLayer } from './glLayer';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
@@ -380,6 +381,95 @@ export class Viewer3D {
     else if (this.sheet && veil) this.extent = Math.max(far, this.minExtent);
     else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     this.kick();
+  }
+
+  /** The names beside lines: when each came or, if it is `gone`, began to go; and where they stand, y up. */
+  private names = new Map<number, SpaceName & { t0: number; gone: boolean }>();
+  private nameSpots = new Map<number, CurveName>();
+  /** Asks the engine for the places of names beside lines seen on a screen of that size (`names_beside`). */
+  placeNames: (width: number, height: number, lines: Float64Array) => ArrayLike<number> = () => [];
+
+  setNames(names: SpaceName[]): void {
+    const now = performance.now(), next: typeof this.names = new Map();
+    for (const name of names) {
+      const old = this.names.get(name.id), spot = this.nameSpots.get(name.id);
+      if (old && spot && old.moved.join() !== name.moved.join()) spot.glide = true;
+      next.set(name.id, { ...name, t0: old && !old.gone ? old.t0 : now, gone: false });
+    }
+    for (const [id, old] of this.names) if (!next.has(id) && (!old.gone || now - old.t0 < NAME_MS)) next.set(id, old.gone ? old : { ...old, gone: true, t0: now });
+    this.names = next;
+  }
+
+  private readonly namePx = () => (isManim() ? 17 : 11);
+
+  /** Finds where the names stand in the view as it is now. */
+  private spotNames(): void {
+    if (!this.names.size) { if (this.nameSpots.size) this.nameSpots = new Map(); return; }
+    const { width, height } = this.size(), px = this.namePx(), lines: number[] = [];
+    const shows = (v: Vec3) => { const p = this.project(v); return p && this.seen(v) * this.through(p) > .3 ? p : null; };
+    for (const { id, name, moved, middle, inside } of this.names.values()) {
+      const line = this.data.items.find((item) => item.id === id && item.kind.type === 'polyline' && (!item.hidden || this.showHidden));
+      if (line?.kind.type !== 'polyline') continue;
+      // The longest stretch of it that is seen.
+      let run: Screen[] = [];
+      for (const all of line.kind.data.runs) {
+        const pieces = all.length === 2 ? [this.visibleSegment(all[0], all[1], 0)?.pts ?? []] : all.reduce<Screen[][]>((out, v) => { const p = shows(v); if (p) out[out.length - 1].push(p); else out.push([]); return out; }, [[]]);
+        for (const piece of pieces) if (piece.length > Math.max(1, run.length)) run = piece;
+      }
+      if (!run.length) continue;
+      const corner = inside === null ? undefined : this.data.items.find((item) => item.id === inside && item.kind.type === 'point');
+      const within = corner?.kind.type === 'point' ? this.project(corner.kind.data.position) : null;
+      lines.push(id, nameWidth(name, px) / 2, px / 2, ...moved, middle ? 1 : 0, within ? within.x : NaN, within ? height - within.y : NaN, run.length);
+      for (const p of run) lines.push(p.x, height - p.y);
+    }
+    const spots = nextNames(this.nameSpots, lines.length ? this.placeNames(width, height, Float64Array.from(lines)) : [], 1);
+    // The name of what was deleted goes where it was.
+    for (const [id, name] of this.names) if (name.gone && !spots.has(id) && this.nameSpots.has(id)) spots.set(id, this.nameSpots.get(id)!);
+    this.nameSpots = spots;
+  }
+
+  /** The names as they are seen now: the middle of each, and how strong it is. */
+  private *namesNow(now: number): Generator<{ id: number; text: string; x: number; y: number; strength: number }> {
+    const { height } = this.size();
+    for (const [id, spot] of this.nameSpots) {
+      const name = this.names.get(id);
+      if (!name) continue;
+      const t = smooth(Math.min(1, (now - name.t0) / NAME_MS)), at = nameSpotNow(spot);
+      yield { id, text: name.name, x: at.x, y: height - at.y, strength: name.gone ? 1 - t : t };
+    }
+  }
+
+  private drawNames(ctx: CanvasRenderingContext2D, now: number): boolean {
+    this.spotNames();
+    const manim = isManim(), px = this.namePx();
+    ctx.fillStyle = manim ? `rgba(${MANIM_INK},.95)` : `rgba(${WHITE},.7)`;
+    for (const { text, x, y, strength } of this.namesNow(now)) {
+      ctx.globalAlpha = strength;
+      const left = x - nameWidth(text, px) / 2, base = y + px * .35;
+      if (manim) drawTexName(ctx, text, left, base, px);
+      else ctx.fillText(text, left, base);
+    }
+    ctx.globalAlpha = 1;
+    return [...this.names.values()].some((name) => now - name.t0 < NAME_MS) || [...this.nameSpots.values()].some((spot) => nameGlides(spot, now));
+  }
+
+  /** The line whose name is at a place of the screen. */
+  nameAt(x: number, y: number): number | null {
+    const px = this.namePx();
+    for (const name of this.namesNow(performance.now())) if (Math.abs(x - name.x) <= nameWidth(name.text, px) / 2 + 3 && Math.abs(y - name.y) <= px / 2 + 3 && !this.names.get(name.id)!.gone) return name.id;
+    return null;
+  }
+
+  /** Which way each number of a name's offset moves it, right and down, and that offset. */
+  nameHold(id: number): { moved: [number, number]; along: { x: number; y: number }; away: { x: number; y: number } } | null {
+    const name = this.names.get(id), spot = this.nameSpots.get(id);
+    return name && spot ? { moved: name.moved, along: spot.along, away: spot.away } : null;
+  }
+
+  /** A name follows the pointer that has hold of it. */
+  moveName(id: number, moved: [number, number]): void {
+    const name = this.names.get(id);
+    if (name) { name.moved = moved; this.kick(); }
   }
 
   /** The copies of a kaleidoscope: the groups of `copies` that are there, come (`t0` is when) or go. */
@@ -932,6 +1022,8 @@ export class Viewer3D {
       else body.push(`<circle cx="${d.pts[0].x.toFixed(1)}" cy="${d.pts[0].y.toFixed(1)}" r="3.5" fill="${color}"/>${d.label ? `<text x="${(d.pts[0].x + 7).toFixed(1)}" y="${(d.pts[0].y - 7).toFixed(1)}" font-size="12" font-family="sans-serif">${d.label.replace(/[<>&]/g, '')}</text>` : ''}`);
     }, false);
     this.spelled = false;
+    this.spotNames();
+    for (const { text, x, y, strength } of this.namesNow(performance.now())) if (strength > .5) body.push(`<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" font-size="12" text-anchor="middle" font-family="sans-serif">${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
     let row = 0;
     for (const { text, color } of words) for (const line of text.split('\n')) body.push(`<text x="16" y="${28 + 18 * row++}" font-size="14" font-family="sans-serif" fill="${ink(color)}">${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/>${body.join('')}</svg>`;
@@ -1936,7 +2028,8 @@ export class Viewer3D {
     layCopies();
     layLines();
     ctx.globalAlpha = 1;
-    if (this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
+    const naming = this.drawNames(ctx, now);
+    if (naming || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
   }
 
   private lastP = 0;

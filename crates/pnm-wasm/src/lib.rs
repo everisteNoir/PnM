@@ -3,6 +3,7 @@ use pnm_core::geometry::{
     SurfaceKind,
 };
 use pnm_core::inversive::{FlowKind, MotionConfig};
+use pnm_core::places::Drawn;
 use pnm_core::space::{Item, ItemKind, Space};
 use pnm_core::symmetry::{Deck, SymmetryConfig};
 use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Ruling, Vec2};
@@ -26,6 +27,8 @@ pub struct PnmEngine {
     skin: bool,
     /// The points left out of the last [`Self::space_json`], for [`Self::space_lines`].
     lines: Vec<f64>,
+    /// The curves as they were last given to the page, on which [`Self::curve_places`] finds places.
+    drawn: Vec<(pnm_core::ObjectId, Vec<f64>)>,
     /// The unit of length a flat quadric is shown in, chosen by [`Self::fit_surface`].
     unit: f64,
     /// How far the wormhole of the 3D view is twisted, from the catenoid (0) to the helicoid (1).
@@ -54,6 +57,7 @@ impl PnmEngine {
             show_stored: false,
             surface: None,
             skin: false,
+            drawn: Vec::new(),
             lines: Vec::new(),
             unit: 1.0,
             twist: 0.0,
@@ -1127,17 +1131,100 @@ impl PnmEngine {
     /// Lines, segments and polygon outlines of a hyperbolic or spherical document as polylines, flat:
     /// `[id, count, x0, y0, x1, y1, ..., id, count, ...]`. `pixels_per_unit` is the screen
     /// scale; the polyline stays within `tolerance_px` of the true geodesic.
-    pub fn hyperbolic_curves(&self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
+    pub fn hyperbolic_curves(&mut self, pixels_per_unit: f64, tolerance_px: f64) -> Vec<f64> {
         let curves = self
             .construction
             .view_curves(self.view(), pixels_per_unit, tolerance_px);
         let mut out = Vec::new();
-        for (id, points) in curves {
+        for (id, points) in &curves {
             out.push(f64::from(id.0));
             out.push((points.len() / 2) as f64);
             out.extend(points);
         }
+        self.drawn = curves;
         out
+    }
+
+    /// Where the names of curves stand in a picture of the rectangle `frame` (`[x0, y0, x1, y1]`). `wanted` is `[id, half
+    /// width, half height, along, away, ...]`: the size of each name and how far it was moved, in pixels. The answer is `[id, x, y,
+    /// along, side, ...]`: the middle of the name, the direction of the curve beside it in radians, and 1 if it stands to the
+    /// left of the curve or -1. A curve that is not seen has none. Where lines are not straight, the curves are those of the
+    /// last [`Self::hyperbolic_curves`].
+    pub fn curve_places(&self, frame: &[f64], pixels_per_unit: f64, wanted: &[f64]) -> Vec<f64> {
+        let [x0, y0, x1, y1] = *frame else {
+            return Vec::new();
+        };
+        let curves: &[_] = if self.construction.is_drawn_straight() {
+            &[]
+        } else {
+            &self.drawn
+        };
+        let frame = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        let drawn = Drawn::new(
+            &self.construction,
+            self.view(),
+            frame,
+            pixels_per_unit,
+            curves,
+        );
+        wanted
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .filter_map(|w| {
+                let place = drawn.name(oid(w[0] as u32), Vec2::new(w[1], w[2]), [w[3], w[4]])?;
+                Some([w[0], place.at.x, place.at.y, place.along, place.side])
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// Where the names of [`Self::space_names`] stand in the rectangle `frame` (`[x0, y0, x1, y1]`) of the screen, in pixels, y up. `lines` is
+    /// `[id, half width, half height, along, away, middle, x inside, y inside, n, x1, y1, ... xn, yn, ...]`, each line as it is seen,
+    /// and the answer is that of [`Self::curve_places`].
+    pub fn names_beside(&self, frame: &[f64], lines: &[f64]) -> Vec<f64> {
+        let [x0, y0, x1, y1] = *frame else {
+            return Vec::new();
+        };
+        let frame = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        let (mut rest, mut out) = (lines, Vec::new());
+        while let [id, w, h, forth, away, middle, x, y, n, points @ ..] = rest {
+            let Some((flat, next)) = points.split_at_checked(2 * *n as usize) else {
+                break;
+            };
+            rest = next;
+            let run = flat
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| Vec2::new(p[0], p[1]))
+                .collect();
+            let name = pnm_core::places::Name {
+                half: Vec2::new(*w, *h),
+                moved: [*forth, *away],
+                middle: *middle != 0.0,
+                inside: Some(Vec2::new(*x, *y)).filter(|p| p.is_finite()),
+            };
+            if let Some(place) = name.beside(&[run], frame, 1.0) {
+                out.extend([*id, place.at.x, place.at.y, place.along, place.side]);
+            }
+        }
+        out
+    }
+
+    /// The names that stand beside lines in the 3D view, as JSON.
+    pub fn space_names(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.space_names()).map_err(js_error)
+    }
+
+    /// Shows or hides the names of curves on the figure. One without a name gets the next free letter.
+    pub fn show_names(&mut self, ids: Vec<u32>, shown: bool) -> Result<(), JsValue> {
+        for id in ids.into_iter().map(oid) {
+            self.history
+                .record_edit(&mut self.construction, id, |c| c.show_name(id, shown))
+                .map_err(js_error)?;
+        }
+        Ok(())
     }
 
     /// Every angle as `[id, vertex_x, vertex_y, first, sweep, size, ...]`:
@@ -2160,16 +2247,23 @@ impl PnmEngine {
     }
 
     pub fn set_solid_hidden(&mut self, id: u32, hidden: bool) -> Result<(), JsValue> {
-        let before = (
-            self.construction.solids.clone(),
-            self.construction.next_solid_id,
-        );
-        self.construction
-            .set_solid_hidden(id, hidden)
-            .map_err(js_error)?;
-        self.solid_undo.push(before);
-        self.solid_redo.clear();
-        Ok(())
+        self.solid_edit(|c| c.set_solid_hidden(id, hidden))
+    }
+
+    /// Names a 3D object; an empty name takes its name away.
+    pub fn set_solid_label(&mut self, id: u32, label: Option<String>) -> Result<(), JsValue> {
+        let label = label.filter(|text| !text.is_empty());
+        self.solid_edit(|c| c.set_solid_label(id, label))
+    }
+
+    /// Shows or hides the names of lines of space. One without a name gets the next free letter.
+    pub fn show_solid_names(&mut self, ids: Vec<u32>, shown: bool) -> Result<(), JsValue> {
+        self.solid_edit(|c| ids.iter().try_for_each(|id| c.show_solid_name(*id, shown)))
+    }
+
+    /// Moves the name of a line of space `[along, away]` from its usual place, or puts it back there.
+    pub fn move_solid_name(&mut self, id: u32, offset: &[f64]) -> Result<(), JsValue> {
+        self.solid_edit(|c| c.move_solid_name(id, offset.try_into().ok()))
     }
 
     /// How many steps each undo stack holds: `[2D, 3D]`, so the page can interleave them in time order.
@@ -2837,18 +2931,18 @@ impl PnmEngine {
         shown
     }
 
-    fn solid_edit(
+    fn solid_edit<T>(
         &mut self,
-        build: impl FnOnce(&mut Construction) -> Result<u32, GeometryError>,
-    ) -> Result<u32, JsValue> {
+        build: impl FnOnce(&mut Construction) -> Result<T, GeometryError>,
+    ) -> Result<T, JsValue> {
         let before = (
             self.construction.solids.clone(),
             self.construction.next_solid_id,
         );
-        let id = build(&mut self.construction).map_err(js_error)?;
+        let made = build(&mut self.construction).map_err(js_error)?;
         self.solid_undo.push(before);
         self.solid_redo.clear();
-        Ok(id)
+        Ok(made)
     }
 
     /// Several objects made together: one undo step, and nothing at all when it fails.

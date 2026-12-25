@@ -6,7 +6,7 @@
   import { isTransform, layerBit, objectDetails as detailsOf, objectSymbol, objectTitle } from './lib/objects';
   import { movesPoints } from './lib/geometries';
   import { ICONS } from './lib/icons';
-  import { isPointObject, type Construction, type DashKind, type GeometryObject, type ObjectStyle, type PnmEngine, type PointPositions, type SolveReport, type Tool } from './lib/types';
+  import { isNamedCurve, isPointObject, type Construction, type DashKind, type GeometryObject, type ObjectStyle, type PnmEngine, type PointPositions, type SolveReport, type Tool } from './lib/types';
 
   // --- What App holds ---
   export let engine: PnmEngine | null;
@@ -224,6 +224,11 @@
           <div class="property-row"><span>Name on canvas</span><span class="name-tools">
             {#if currentStyle.name_offset}<button class="mini-toggle" transition:glide={{ y: 0, duration: 160 }} onclick={() => applyStyle({ name_offset: undefined })}>Put back</button>{/if}
             <button class="mini-toggle" aria-label="Name on canvas" aria-pressed={!currentStyle.name_hidden} onclick={() => applyStyle({ name_hidden: !currentStyle.name_hidden })}>{currentStyle.name_hidden ? 'hidden' : 'shown'}</button>
+          </span></div>
+        {:else if isNamedCurve(selectedObject)}
+          <div class="property-row"><span>Name on canvas</span><span class="name-tools">
+            {#if currentStyle.name_offset}<button class="mini-toggle" transition:glide={{ y: 0, duration: 160 }} onclick={() => applyStyle({ name_offset: undefined })}>Put back</button>{/if}
+            <button class="mini-toggle" aria-label="Name on canvas" aria-pressed={!!currentStyle.name_shown} onclick={() => { engine?.show_names(new Uint32Array([selectedObject!.id]), !currentStyle.name_shown); refresh(); }}>{currentStyle.name_shown ? 'shown' : 'hidden'}</button>
           </span></div>
         {/if}
         {#if selectedObject.kind.type === 'text'}

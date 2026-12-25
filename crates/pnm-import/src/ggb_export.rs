@@ -609,9 +609,9 @@ fn extras(object: &GeometryObject) -> String {
         out,
         "<show object=\"{}\" label=\"{}\"/>",
         !object.hidden,
-        object.kind.is_point() && !style.name_hidden
+        style.name_shown || object.kind.is_point() && !style.name_hidden
     );
-    if let Some([x, y]) = style.name_offset {
+    if let Some([x, y]) = style.name_offset.filter(|_| object.kind.is_point()) {
         let _ = write!(out, "<labelOffset x=\"{x:.0}\" y=\"{y:.0}\"/>");
     }
     if let Some(color) = style.color.as_deref() {
@@ -681,6 +681,26 @@ mod tests {
                 .collect()
         };
         assert_eq!(styles(&back.construction), styles(&c));
+    }
+
+    #[test]
+    fn the_name_of_a_curve_is_shown_there_and_back() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let shown = c.add_segment(a, b).unwrap();
+        c.add_line(a, b).unwrap();
+        c.show_name(shown, true).unwrap();
+        let xml = export_geogebra(&c).xml;
+        let back = crate::geogebra::import(&xml, None).unwrap().construction;
+        let named: Vec<_> = (back.objects().iter())
+            .filter(|o| o.style.as_ref().is_some_and(|s| s.name_shown))
+            .map(|o| (o.label.as_deref(), &o.kind))
+            .collect();
+        assert!(
+            matches!(named[..], [(Some("a"), ObjectKind::Segment { .. })]),
+            "{named:?}"
+        );
     }
 
     #[test]

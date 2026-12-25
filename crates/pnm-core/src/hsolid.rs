@@ -1430,6 +1430,17 @@ impl Construction {
         Ok(())
     }
 
+    pub(crate) fn hyperbolic_solid_points(&self) -> HashMap<SolidId, Vec3> {
+        let point = |(id, value)| match value {
+            HValue::Point(p) => Some((id, p)),
+            _ => None,
+        };
+        self.hyperbolic_values()
+            .into_iter()
+            .filter_map(point)
+            .collect()
+    }
+
     pub(crate) fn hyperbolic_solid_point(&self, id: SolidId) -> Option<Vec3> {
         match self.hyperbolic_values().get(&id)? {
             HValue::Point(p) => Some(*p),

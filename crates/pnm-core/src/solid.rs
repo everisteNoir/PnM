@@ -278,6 +278,22 @@ pub enum SolidQuantity {
     Radius,
 }
 
+/// The ends of a segment or a vector.
+fn segment_ends(kind: &SolidKind) -> Option<(SolidId, SolidId)> {
+    match *kind {
+        SolidKind::Segment { a, b } | SolidKind::Vector { a, b } => Some((a, b)),
+        _ => None,
+    }
+}
+
+fn check_name_offset(offset: Option<[f64; 2]>) -> Result<(), GeometryError> {
+    crate::Style {
+        name_offset: offset,
+        ..crate::Style::default()
+    }
+    .validate()
+}
+
 /// Largest rotation angle or scale factor accepted.
 const MAX_TRANSFORM_PARAMETER: f64 = 1_000_000.0;
 
@@ -295,6 +311,26 @@ pub struct Solid {
     /// A point that leaves a trail as it moves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub trace: bool,
+    /// A straight line drawn with its name beside it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_shown: bool,
+    /// How far that name was moved on the screen, along the line and away from it, in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_offset: Option<[f64; 2]>,
+}
+
+/// The name of an object that the 3D view writes beside its line.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SpaceName {
+    pub id: u32,
+    /// An object of the plane, shown in space, and not one of space.
+    pub plane: bool,
+    pub name: String,
+    pub moved: [f64; 2],
+    /// Beside the middle of the line, and not where it leaves the picture.
+    pub middle: bool,
+    /// A point on the side where the name does not stand: a corner of the polygon the line is a side of.
+    pub inside: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1374,6 +1410,7 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
     }
     let mut seen: HashMap<SolidId, Option<Cat>> = HashMap::new();
     for solid in solids {
+        check_name_offset(solid.name_offset)?;
         let kind = &solid.kind;
         match kind {
             SolidKind::Point { position } if !position.is_valid() => {
@@ -1590,6 +1627,8 @@ impl Construction {
             hidden: false,
             color: None,
             trace: false,
+            name_shown: false,
+            name_offset: None,
         });
         if self.is_hyperbolic() {
             if let Err(error) =
@@ -1871,6 +1910,7 @@ impl Construction {
             copy.id = self.next_solid_id;
             self.next_solid_id += 1;
             copy.label = None;
+            copy.name_shown = false;
             copy.kind.map_ids(&|id| renamed[&id]);
             if let SolidKind::Point { position } = &mut copy.kind {
                 *position = moved(*position, offset);
@@ -1943,6 +1983,114 @@ impl Construction {
             .ok_or_else(|| GeometryError::InvalidProject("no such 3D object".into()))?;
         s.label = label;
         Ok(())
+    }
+
+    /// Shows or hides the name of a straight line of space; one without a name gets the next free letter.
+    pub fn show_solid_name(&mut self, id: SolidId, shown: bool) -> Result<(), GeometryError> {
+        let letter = self.free_letter();
+        let solid = self
+            .solids
+            .iter_mut()
+            .find(|s| s.id == id && s.kind.category() == Some(Cat::Straight))
+            .ok_or_else(|| GeometryError::InvalidProject("no such line".into()))?;
+        solid.name_shown = shown;
+        if shown && solid.label.is_none() {
+            solid.label = Some(letter);
+        }
+        Ok(())
+    }
+
+    /// Moves the name of a line of space, along it and away from it; `None` puts it back.
+    pub fn move_solid_name(
+        &mut self,
+        id: SolidId,
+        offset: Option<[f64; 2]>,
+    ) -> Result<(), GeometryError> {
+        check_name_offset(offset)?;
+        let solid = self
+            .solids
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| GeometryError::InvalidProject("no such 3D object".into()))?;
+        solid.name_offset = offset;
+        Ok(())
+    }
+
+    /// The names that stand beside lines in the 3D view: of its own lines, and of the curves of the plane.
+    pub fn space_names(&self) -> Vec<SpaceName> {
+        let named = |s: &&Solid| s.name_shown && !s.hidden;
+        let mut names = self.shown_names();
+        if !self.solids.iter().any(|s| named(&s)) {
+            return names;
+        }
+        let points: HashMap<SolidId, Vec3> = if self.is_hyperbolic() {
+            self.hyperbolic_solid_points()
+        } else {
+            let values = solve(&self.solids, &self.parameter_values());
+            let point = |(id, value)| match value {
+                Value::Point(p) => Some((id, p)),
+                _ => None,
+            };
+            values.into_iter().filter_map(point).collect()
+        };
+        for solid in self.solids.iter().filter(named) {
+            let ends = segment_ends(&solid.kind);
+            names.extend(solid.label.clone().map(|name| SpaceName {
+                id: solid.id,
+                plane: false,
+                name,
+                moved: solid.name_offset.unwrap_or_default(),
+                middle: ends.is_some(),
+                inside: ends.and_then(|(a, b)| self.inner_solid_corner(&points, a, b)),
+            }));
+        }
+        names
+    }
+
+    /// A corner on the inner side of the segment from `a` to `b`, of a polygon or a solid it is a side of or of the triangle
+    /// that two other segments make with it.
+    fn inner_solid_corner(
+        &self,
+        points: &HashMap<SolidId, Vec3>,
+        a: SolidId,
+        b: SolidId,
+    ) -> Option<SolidId> {
+        let shown = || self.solids.iter().filter(|s| !s.hidden);
+        // The corner farthest from the line, on the inner side if there is one.
+        let farthest = |corners: &[SolidId], inner: Option<Vec3>| {
+            let (from, way) = (points.get(&a)?, points.get(&b)?.sub(*points.get(&a)?));
+            let depth = |id: &&SolidId| {
+                points.get(id).map_or(f64::NEG_INFINITY, |p| {
+                    let off = p.sub(*from);
+                    inner.map_or_else(|| way.cross(off).length(), |inner| inner.dot(off))
+                })
+            };
+            corners
+                .iter()
+                .filter(|id| **id != a && **id != b)
+                .max_by(|p, q| depth(p).total_cmp(&depth(q)))
+                .copied()
+        };
+        let of_shape = shown().find_map(|s| match &s.kind {
+            SolidKind::Polygon { vertices } => {
+                let corners = crate::places::from_side(vertices, a, b)?;
+                let at: Option<Vec<Vec3>> =
+                    corners.iter().map(|id| points.get(id).copied()).collect();
+                let at = at?;
+                let normal = (1..at.len() - 1).fold(Vec3::new(0.0, 0.0, 0.0), |sum, i| {
+                    sum.add(at[i].sub(at[0]).cross(at[i + 1].sub(at[0])))
+                });
+                farthest(&corners, Some(normal.cross(at[1].sub(at[0]))))
+            }
+            SolidKind::Pyramid { .. } | SolidKind::Prism { .. } | SolidKind::Cube { .. } => {
+                let corners: Vec<SolidId> = s.kind.needs().iter().map(|(id, _)| *id).collect();
+                (corners.contains(&a) && corners.contains(&b)).then(|| farthest(&corners, None))?
+            }
+            _ => None,
+        });
+        of_shape.or_else(|| {
+            crate::places::third_corner(shown().filter_map(|s| segment_ends(&s.kind)), a, b)
+        })
     }
 
     /// Current position of a 3D point (free or derived).
@@ -2163,6 +2311,49 @@ mod tests {
             .find(|i| i.id == Some(id))
             .and_then(|i| i.label)
             .unwrap()
+    }
+
+    #[test]
+    fn the_names_of_lines_in_space_know_the_inner_side_of_their_polygon() {
+        let mut c = Construction::new();
+        let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        // A hollow quadrilateral: d lies inside the triangle abc.
+        let corners = [(0.0, 0.0), (4.0, 0.0), (0.0, 4.0), (1.0, 1.0)]
+            .map(|(x, y)| c.add_solid_point(at(x, y, x + y)).unwrap());
+        let [a, b, d, inner] = corners;
+        c.add_solid(SolidKind::Polygon {
+            vertices: vec![a, b, inner, d],
+        })
+        .unwrap();
+        let side = c.add_solid(SolidKind::Segment { a: inner, b }).unwrap();
+        let line = c.add_solid(SolidKind::Line { a, b: d }).unwrap();
+        assert_eq!(c.space_names(), vec![]);
+        let before = c.to_json().unwrap();
+        assert!(!before.contains("name_"));
+        c.set_solid_label(a, Some("a".into())).unwrap();
+        c.show_solid_name(side, true).unwrap();
+        c.show_solid_name(line, true).unwrap();
+        c.move_solid_name(line, Some([3.0, -4.0])).unwrap();
+        assert!(c.move_solid_name(line, Some([1000.0, 0.0])).is_err());
+        assert!(c.show_solid_name(a, true).is_err());
+        let names = c.space_names();
+        assert_eq!((names[0].name.as_str(), names[0].middle), ("b", true));
+        // Across the side from b to the hollow corner the inside is where a is.
+        assert_eq!(names[0].inside, Some(a));
+        assert_eq!((names[1].name.as_str(), names[1].middle), ("c", false));
+        assert_eq!((names[1].inside, names[1].moved), (None, [3.0, -4.0]));
+        let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(back.space_names(), names);
+        // Without the polygon, two more segments make a triangle.
+        let mut c = Construction::new();
+        let [a, b, d] = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]
+            .map(|(x, y)| c.add_solid_point(at(x, y, 0.0)).unwrap());
+        for (a, b) in [(a, b), (b, d), (d, a)] {
+            let side = c.add_solid(SolidKind::Segment { a, b }).unwrap();
+            c.show_solid_name(side, true).unwrap();
+        }
+        let inside: Vec<_> = c.space_names().iter().map(|n| n.inside).collect();
+        assert_eq!(inside, [Some(d), Some(a), Some(b)]);
     }
 
     #[test]

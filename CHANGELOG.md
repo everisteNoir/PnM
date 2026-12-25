@@ -10,6 +10,11 @@ All notable changes to PnM are documented here.
   turns it into the angle that opens anticlockwise, up to 360°, as all were before. The arc, the number beside it and `{α}` in a text
   say the same in every geometry and on the sphere in 3D. Angles of older drawings and of `.ggb` files stay as they are, and an
   inner angle goes into a `.ggb` file with its own size.
+- **Names of segments, lines, vectors, circles and graphs on the figure**, turned on in Properties or by a right click; one without
+  a name gets the next free letter. The name of a segment stands beside its middle, outside the polygon it is a side of, also when the
+  polygon is turned over; that of a line, a ray or a graph stands where it leaves the picture. A name keeps clear of its line, can
+  be dragged, and turns with a segment. It is in SVG, PDF, TikZ, PNG and embedded figures, and goes into and out of `.ggb` files.
+  In 3D the lines and vectors of space have names too, and **Rename…** in the menu names any object there.
 - **Figures from a web address, and figures inside other pages.** `?src=` opens a `.pnm.json` or `.ggb` file from the web in
   the app; with `embed=1` as well, only the figure is shown, with its sliders, zoom and a **Reset** button, for an
   `<iframe>`. `view`, `grid`, `axes` and `theme` choose how it is first shown. A figure that is only looked at leaves the

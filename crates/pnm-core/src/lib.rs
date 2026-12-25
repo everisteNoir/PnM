@@ -39,6 +39,7 @@ mod named;
 pub mod norm;
 mod pconstruct;
 pub mod pdf_font;
+pub mod places;
 pub mod projective;
 mod quotient;
 mod region;

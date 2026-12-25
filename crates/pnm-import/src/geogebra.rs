@@ -252,6 +252,14 @@ impl<'x> Run<'x> {
                 Some([read("x")?, read("y")?])
             });
         }
+        // The name itself, and not a caption or a value in its place.
+        let mode = tag("labelMode").and_then(|n| n.attribute("val"));
+        style.name_shown = tag("show").and_then(|show| show.attribute("label")) == Some("true")
+            && matches!(mode, None | Some("0"))
+            && self
+                .construction
+                .get(id)
+                .is_some_and(|o| o.kind.is_named_curve());
         if let Some(color) = tag("objColor") {
             let channel = |name: &str| color.attribute(name).and_then(|v| v.parse::<u8>().ok());
             if let (Some(r), Some(g), Some(b)) = (channel("r"), channel("g"), channel("b")) {

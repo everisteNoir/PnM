@@ -1,3 +1,4 @@
+import { NAME_MS, nameGlides, nameSpotNow, nextNames, smoothStep, type CurveName } from './curveNames';
 import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
 import { behind, legible, legibleHex } from './ground';
 import { curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
@@ -502,12 +503,12 @@ export interface Pulse { x: number; y: number; t0: number; }
 export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
-export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; }
+export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; }
 export function curveShapes(): CurveShapes {
-  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime };
+  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames };
 }
 function useShapes(shapes: CurveShapes): void {
-  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime } = shapes);
+  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames } = shapes);
 }
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
@@ -580,7 +581,6 @@ export const REVEAL_MS = 1900;
 /** Manim's default run time: how long Create, Write and the other Manim-style motions take. */
 const MANIM_RUN_MS = 1000;
 const easeInOut = (t: number) => t * t * (3 - 2 * t);
-const smoothStep = (t: number) => t * t * (3 - 2 * t);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3.2);
 
 /** The one colour of light that marks what you are touching: a selected, hovered or dragged object. */
@@ -1059,6 +1059,9 @@ export function drawConstruction(
   }
   lay();
   drawNames(context, dots, width, height, dpr);
+  if (curveNames.size) for (const object of construction.objects) {
+    if (curveNames.has(object.id)) drawCurveName(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), width, height, view);
+  }
   drawAngles(context, construction, width, height, view, lit);
   drawMeasures(context, construction, width, height, view, lit);
   for (const object of construction.objects) {
@@ -1841,6 +1844,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
       } else {
         drawFill(context, maps, object, width, height, view, 1, false, alpha);
         drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
+        drawCurveName(context, object, alpha, width, height, view);
         if (object.style?.arrow && object.kind.type === 'segment') {
           context.globalAlpha = Math.min(1, alpha);
           drawArrowhead(context, maps, object, width, height, view);
@@ -2017,13 +2021,11 @@ function drawDot(context: CanvasRenderingContext2D, dot: Dot): void {
   context.restore();
 }
 
-/** How long a name takes to its new place, or to come and go. */
-const NAME_MS = 260;
 /** Names on their way: where each was (right, down) and how strongly it was drawn. */
 const nameMoves = new Map<number, { t0: number; from: [number, number, number] }>();
-const nameRest = (object: GeometryObject): [number, number, number] => [object.style?.name_offset?.[0] ?? 0, object.style?.name_offset?.[1] ?? 0, object.style?.name_hidden ? 0 : 1];
+const nameRest = (object: GeometryObject): [number, number, number] => [object.style?.name_offset?.[0] ?? 0, object.style?.name_offset?.[1] ?? 0, (isPointObject(object) ? object.style?.name_hidden : !object.style?.name_shown) ? 0 : 1];
 
-/** Where the name of a point stands from its usual place now, right and down, and how strongly it is drawn. */
+/** Where a name stands from its usual place now (that of a point right and down, that of a curve along it and away from it) and how strongly it is drawn. */
 function namePlace(object: GeometryObject): [number, number, number] {
   const rest = nameRest(object), move = nameMoves.get(object.id);
   if (!move) return rest;
@@ -2039,12 +2041,12 @@ export function followNames(before: readonly GeometryObject[], after: readonly G
     const from = object.kind.type === 'angle' && inner.has(object.id) && inner.get(object.id) !== !!object.kind.data.inner && angleNow(object.id);
     if (from) angleMoves.set(object.id, { t0: performance.now(), from });
   }
-  const placed = (object: GeometryObject) => object.style?.name_hidden || object.style?.name_offset;
+  const placed = (object: GeometryObject) => object.style?.name_hidden || object.style?.name_offset || object.style?.name_shown;
   if (!before.some(placed) && !after.some(placed)) return;
   const was = new Map(before.map((object) => [object.id, object]));
   for (const object of after) {
     const old = was.get(object.id);
-    if (!old || !isPointObject(object) || nameRest(old).join() === nameRest(object).join()) continue;
+    if (!old || nameRest(old).join() === nameRest(object).join()) continue;
     nameMoves.set(object.id, { t0: performance.now(), from: namePlace(old) });
   }
 }
@@ -2052,19 +2054,69 @@ export function followNames(before: readonly GeometryObject[], after: readonly G
 /** Whether a name is still on its way. One that is not drawn any more is let go. */
 export function namesMoving(now: number): boolean {
   for (const moves of [nameMoves, angleMoves]) for (const [id, move] of moves) if (now - move.t0 > NAME_MS) moves.delete(id);
+  for (const name of curveNames.values()) if (nameGlides(name, now)) return true;
   return nameMoves.size + angleMoves.size > 0;
 }
 
 /** Where a name stands from its point, and the size of its letters. */
 const nameSpot = () => (isManim() ? { out: 12, px: 18 } : { out: 10, px: 11 });
 
-/** The point whose name is under the screen point `(x, y)`, of those that `among` allows. */
+/** Where the names of curves stand on the figure. */
+let curveNames: ReadonlyMap<number, CurveName> = new Map();
+
+/** How wide a name is, in the lettering of the names of points. */
+export function nameWidth(name: string, px: number): number {
+  textWidths ??= document.createElement('canvas').getContext('2d');
+  if (!textWidths) return name.length * px;
+  textWidths.font = isManim() ? `${px}px KaTeX_Main, "Latin Modern Roman", serif` : uiFont(px);
+  return textWidths.measureText(name).width;
+}
+
+/** The names of curves the engine has to place, `[id, half width, half height, along, away, ...]`. */
+export function namesToPlace(construction: Construction): number[] {
+  const out: number[] = [];
+  for (const object of construction.objects) {
+    if (!object.label || isPointObject(object) || !(object.style?.name_shown || nameMoves.has(object.id))) continue;
+    const [along, away, shown] = namePlace(object);
+    if (shown > 0) out.push(object.id, nameWidth(object.label, nameSpot().px) / 2, nameSpot().px / 2, along, away);
+  }
+  return out;
+}
+
+/** Takes the places the engine gave them. */
+export function setCurveNames(flat: ArrayLike<number>, scale: number): void {
+  if (flat.length || curveNames.size) curveNames = nextNames(curveNames, flat, scale);
+}
+
+/** Which way each number of a name's offset moves it on the screen. */
+export function nameAxes(object: GeometryObject): [Vec2, Vec2] {
+  const name = curveNames.get(object.id);
+  return isPointObject(object) || !name ? [{ x: 1, y: 0 }, { x: 0, y: 1 }] : [name.along, name.away];
+}
+
+/** The name of a curve, in the lettering of the names of points. */
+function drawCurveName(context: CanvasRenderingContext2D, object: GeometryObject, alpha: number, width: number, height: number, view: CanvasView): void {
+  const name = curveNames.get(object.id), strength = name && object.label ? alpha * namePlace(object)[2] : 0;
+  if (strength <= .003) return;
+  const { px } = nameSpot(), at = screenPoint(nameSpotNow(name!), width, height, view);
+  setNameInk(context);
+  context.globalAlpha = Math.min(1, strength);
+  const x = at.x - nameWidth(object.label!, px) / 2, y = at.y + px * .35;
+  if (isManim()) drawTexName(context, object.label!, x, y, px);
+  else context.fillText(object.label!, x, y);
+  context.globalAlpha = 1;
+}
+
+/** The object whose name is under the screen point `(x, y)`, of those that `among` allows. */
 export function hitTestName(construction: Construction, positions: PointPositions, x: number, y: number, width: number, height: number, view: CanvasView, among: (object: GeometryObject) => boolean = () => true): number | null {
   const { out, px } = nameSpot();
-  textWidths ??= document.createElement('canvas').getContext('2d');
-  if (textWidths) textWidths.font = isManim() ? `${px}px KaTeX_Main, "Latin Modern Roman", serif` : uiFont(px);
   for (let i = construction.objects.length - 1; i >= 0; i--) {
     const object = construction.objects[i];
+    const written = curveNames.get(object.id);
+    if (object.label && object.style?.name_shown && written && !object.hidden && among(object)) {
+      const at = screenPoint(written, width, height, view);
+      if (Math.abs(x - at.x) <= nameWidth(object.label, px) / 2 + 3 && Math.abs(y - at.y) <= px / 2 + 3) return object.id;
+    }
     if (!isPointObject(object) || object.hidden || object.style?.name_hidden || !among(object)) continue;
     const position = positions.get(object.id);
     if (!position) continue;
@@ -2072,7 +2124,7 @@ export function hitTestName(construction: Construction, positions: PointPosition
     const left = p.x + out + right, base = p.y - out + down;
     if (x < left - 3 || y < base - px || y > base + 5) continue;
     const name = object.label ?? `P${object.id}`;
-    if (x <= left + (textWidths?.measureText(name).width ?? name.length * px) + 3) return object.id;
+    if (x <= left + nameWidth(name, px) + 3) return object.id;
   }
   return null;
 }

@@ -3309,6 +3309,89 @@ const TESTS = [
     await page.evaluate(`words = {}`);
     await page.until(`!!words['71.6°'] && !words['288.4°']`, 'the inner angle after undo');
   })],
+  ['shows the names of sides outside their triangle, also turned over, and lets them be moved, in the plane and in space', (page) => inked(page, async () => {
+    const side = (id, start, end) => ({ id, kind: { type: 'segment', data: { start, end } } });
+    await lesson(page, [spot(1, -2, -1), spot(2, 2, -1), spot(3, 0, 1), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } }, side(5, 2, 3), side(6, 1, 3)]);
+    const menu = async (at) => { await page.click(...at, 'right'); await page.press('[role="menuitem"]', 'the name'); };
+    // The polygon lies over its sides: its menu names them all.
+    await menu(await onScreen(page, 1.2, -.2));
+    await page.until('!!words.a && !!words.b', 'the names of two sides');
+    // The third in Properties.
+    await pick(page, 'Segment');
+    await page.click(...await onScreen(page, -2, -1));
+    await page.click(...await onScreen(page, 2, -1));
+    await page.untilDraft((list) => list.length === 7, 'the third side');
+    await page.key('Escape');
+    await page.key('v');
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.press('.inspector .object-row', 'Segment 7');
+    await page.until(`(() => { const b = document.querySelector('button[aria-label="Name on canvas"]'); b?.scrollIntoView({ block: 'center' }); return !!b; })()`, 'the switch of the name');
+    await page.press('button[aria-label="Name on canvas"]');
+    await page.until('!!words.c', 'the names of all sides');
+    expect(JSON.stringify((await page.evaluate('eng.snapshot().objects')).slice(4).map((o) => [o.label, o.style])) === '[["a",{"name_shown":true}],["b",{"name_shown":true}],["c",{"name_shown":true}]]', 'the names are kept in another way');
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.key('Escape');
+    // Where the middle of a name is in the plane.
+    const names = (list) => page.evaluate(`(() => {
+      const c = document.querySelector('.geometry-canvas'), k = 52 * parseInt(document.body.innerText.match(/(\\d+)%/)[1]) / 100;
+      return ${JSON.stringify(list)}.map((n) => words[n] && [(words[n].x + words[n].width / 2 - c.clientWidth / 2) / k, (c.clientHeight / 2 - words[n].y + 3.85) / k]);
+    })()`);
+    const cross = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    const outside = async (where) => {
+      await still(page);
+      const [A, B, C] = await page.evaluate(`[...eng.point_positions()].reduce((all, v, i) => (i % 3 ? all.at(-1).push(v) : all.push([]), all), [])`);
+      const at = await names(['a', 'b', 'c']);
+      for (const [i, [p, q, r]] of [[B, C, A], [A, C, B], [A, B, C]].entries()) {
+        const n = at[i], off = Math.abs(cross(p, q, n)) / Math.hypot(q[0] - p[0], q[1] - p[1]) * 130; // at 250%
+        expect(n && cross(p, q, n) * cross(p, q, r) < 0 && off > 8 && off < 30, `${where}, the name ${'abc'[i]} is at ${n} beside ${p} and ${q}, ${off} px away`);
+      }
+    };
+    await outside('at first');
+    for (const [to, where] of [[[.5, -2.1], 'turned over'], [[-3, 1], 'turned back']]) {
+      await page.drag(await onScreen(page, ...(where === 'turned over' ? [0, 1] : [.5, -2.1])), await onScreen(page, ...to));
+      await outside(where);
+    }
+    // A name is dragged like that of a point; its place turns with the side.
+    const [c] = await names(['c']), from = await onScreen(page, ...c);
+    await page.drag(from, [from[0] + 30, from[1] + 20]);
+    await page.until(`eng.snapshot().objects[6].style.name_offset?.join() === '30,20'`, 'the place of the name');
+    await page.key('z', 'ctrl');
+    await page.until(`!eng.snapshot().objects[6].style.name_offset`, 'the name to go back');
+
+    // In space, with a polygon seen from above.
+    const point = (id, x, y, z, label) => ({ id, label, kind: { type: 'point', data: { position: { x, y, z } } } });
+    const solid = (id, type, data) => ({ id, kind: { type, data } });
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([], { next_solid_id: 9, solids: [point(1, 0, 0, 0, 'A'), point(2, 2, 0, 0, 'B'), point(3, 0, 2, 0, 'C'), solid(4, 'polygon', { vertices: [1, 2, 3] }), solid(5, 'segment', { a: 1, b: 2 }), solid(6, 'vector', { a: 2, b: 3 }), solid(7, 'line', { a: 1, b: 3 })] }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    if (!await page.evaluate(`!!document.querySelector('.app-shell.mode-3d')`)) await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`!!words.A && !!words.B && !!words.C`, 'the points in space');
+    await still3d(page);
+    const places = () => page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(); return Object.fromEntries(Object.entries(words).map(([n, { x, y, width }]) => [n, 'ABC'.includes(n) ? [b.x + x - 9, b.y + y + 9] : [b.x + x + width / 2, b.y + y - 3.85]])); })()`);
+    const { A, B, C } = await places(), mid = (p, q, t = .5) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+    await menu(mid(A, B)); await page.until('!!words.a && !!words.b', 'the names of the segment and the vector, two sides of the polygon');
+    await menu(mid(A, C, 1.4)); await page.until('!!words.c', 'the name of the line');
+    await page.key('Escape');
+    await still3d(page);
+    await page.evaluate('words = {}');
+    await page.drag([200, 640], [260, 650]);
+    await still3d(page);
+    const seen = await places();
+    for (const [n, p, q, r] of [['a', 'A', 'B', 'C'], ['b', 'B', 'C', 'A']]) expect(cross(seen[p], seen[q], seen[n]) * cross(seen[p], seen[q], seen[r]) < 0, `in space the name ${n} is inside: ${JSON.stringify(seen)}`);
+    expect(Math.abs(cross(seen.A, seen.C, seen.c)) / Math.hypot(seen.C[0] - seen.A[0], seen.C[1] - seen.A[1]) < 30, `the name of the line is not beside it: ${JSON.stringify(seen)}`);
+    await page.drag(seen.a, [seen.a[0] + 25, seen.a[1] + 25]);
+    await page.until(`!!JSON.parse(eng.solids_json())[4].name_offset`, 'the moved name in space');
+    await still3d(page);
+    await page.click(...(await places()).a, 'right');
+    await page.press('[role="menuitem"]', 'Rename');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Name in space'`, 'the box for the name');
+    await page.evaluate('document.activeElement.select()');
+    await page.type('side');
+    await page.key('Enter');
+    await page.until(`!!words.side && JSON.parse(eng.solids_json())[4].label === 'side'`, 'the new name');
+  })],
 ];
 
 async function main() {
