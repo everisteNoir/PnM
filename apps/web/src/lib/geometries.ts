@@ -188,7 +188,7 @@ export const TRAITS: Record<GeometryId, Traits> = {
   },
   cayley_klein: {
     curved: () => true, grid: 'square', axes: true, globe: false, sheet: true, edge: () => null, step: null,
-    welcome: 'A Cayley–Klein plane — drawn in its projective chart, so every line is straight; the two sliders choose how distances curve and what an angle is',
+    welcome: 'A Cayley–Klein plane — its chart draws every line straight, its conformal model every angle true; the two sliders choose how distances curve and what an angle is',
     framed: () => '',
     inSpace: 'The quadric of the plane · each point of the chart is a pair of opposite points here, so every line is a closed curve, the time-like lines of anti-de Sitter too · drag to orbit · pick a tool to build on it, or drag a point',
   },
@@ -473,6 +473,10 @@ export const MODELS: Partial<Record<GeometryId, ModelInfo[]>> = {
   elliptic: [
     { id: 'elliptic_disk', name: 'Disk', note: 'true angles' },
     { id: 'gnomonic', name: 'Gnomonic', note: 'straight lines' },
+  ],
+  cayley_klein: [
+    { id: 'cayley_klein_chart', name: 'Chart', note: 'straight lines' },
+    { id: 'cayley_klein_conformal', name: 'Conformal', note: 'true angles' },
   ],
 };
 

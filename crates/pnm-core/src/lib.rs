@@ -48,6 +48,7 @@ mod sconic;
 mod sconstruct;
 pub mod solid;
 pub mod space;
+mod sparse;
 pub mod spherical;
 pub mod style;
 mod surfaces;
@@ -733,7 +734,8 @@ impl ObjectKind {
         matches!(self, Self::Horocycle { .. } | Self::Hypercycle { .. })
     }
 
-    /// True for the parts of a circle. Points lie on them, and curves meet them, on the sphere and in the elliptic plane.
+    /// True for the parts of a circle. Points lie on them, and curves meet them, on the sphere, in the elliptic plane and
+    /// in the Cayley–Klein planes.
     pub fn is_arc(&self) -> bool {
         matches!(
             self,
@@ -2874,12 +2876,16 @@ impl Construction {
             return self.push_intersection(first, second, index);
         }
         if self.is_ck() {
-            // Two lines meet once, a line and a circle or conic twice, two of those up to four times.
+            // Two lines meet once, a line and a circle or conic twice, two of those up to four times; an arc counts
+            // as its circle.
             let circles = [first, second]
                 .iter()
                 .filter(|id| {
-                    self.get(**id)
-                        .is_some_and(|o| o.kind.is_circle() || o.kind.is_conic())
+                    self.get(**id).is_some_and(|o| {
+                        o.kind.is_circle()
+                            || o.kind.is_conic()
+                            || matches!(o.kind, ObjectKind::Arc { .. } | ObjectKind::Sector { .. })
+                    })
                 })
                 .count();
             if index >= [1, 2, 4][circles] {
@@ -3598,7 +3604,7 @@ impl Construction {
                 // The curve of an equation may be a line, as the border of an inequality often is.
                 let holds_points = kind.is_curve()
                     || matches!(kind, ObjectKind::Implicit { .. })
-                    || kind.is_arc() && (self.is_spherical() || self.is_elliptic());
+                    || kind.is_arc() && (self.is_spherical() || self.is_elliptic() || self.is_ck());
                 match (&object.kind, slot) {
                     (ObjectKind::CommonPerpendicular { .. }, _) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
@@ -5057,7 +5063,7 @@ mod tests {
 
     #[test]
     fn the_centres_of_a_triangle_are_where_they_should_be_in_the_curved_planes() {
-        use constraints::{engine_distance, largest_residual, Constraint};
+        use constraints::{engine_distance, Constraint, System};
         for family in [
             geometry::GeometryFamily::Hyperbolic,
             geometry::GeometryFamily::Spherical,
@@ -5105,7 +5111,7 @@ mod tests {
                     d: side.1,
                 };
                 assert!(
-                    largest_residual(&c, &[altitude]) < 1e-8,
+                    System::new(&c, vec![altitude]).residual(0) < 1e-8,
                     "{family:?} orthocentre"
                 );
             }

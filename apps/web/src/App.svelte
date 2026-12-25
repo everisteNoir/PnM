@@ -25,7 +25,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { drawConstruction, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { drawConstruction, textFrames, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -212,6 +212,8 @@
   $: proj = family === 'projective';
   /** Straight lines of the picture with a metric of their own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
   $: chart = isChart(family);
+  /** A Cayley–Klein plane drawn so that its angles are true, or on its way there or back: its lines bend, except at K = 0, where that is the chart. */
+  $: conformal = family === 'cayley_klein' && documentK !== 0 && (model === 'cayley_klein_conformal' || !!turning);
   $: normed = family === 'normed';
   $: hilbert = family === 'hilbert';
   $: riemann = family === 'riemannian';
@@ -1460,6 +1462,7 @@
   let showAbsolute = false;
   let absoluteP = 0;
   let absoluteCache: { key: string; run: Float64Array } | null = null;
+  let ckGridCache: { key: string; grid: Float64Array } | null = null;
   let lightCone: LightCone | null = null;
   function timeOf(of: string, k2: number | undefined): number {
     return of === 'cayley_klein' ? k2 ?? 1 : of === 'minkowski' ? -1 : 1;
@@ -1500,9 +1503,20 @@
   /** The absolute of the plane as it is now: drawn thin, following both sliders. */
   function absoluteRun(): Float64Array | null {
     if (!engine || family !== 'cayley_klein' || absoluteP <= 0) return null;
-    const key = `${documentK} ${documentT}`;
-    if (absoluteCache?.key !== key) absoluteCache = { key, run: engine.ck_absolute() };
+    const key = `${documentK} ${documentT} ${conformal ? `${view.zoom} ${turned}` : ''}`;
+    if (absoluteCache?.key !== key) absoluteCache = { key, run: engine.ck_absolute(WORLD_SCALE * view.zoom) };
     return absoluteCache.run;
+  }
+
+  /** The square grid of a Cayley–Klein chart as the conformal model bends it, out to the farthest corner of the view. */
+  function ckGridNow(): Float64Array {
+    const scale = WORLD_SCALE * view.zoom, { step } = gridStep(scale);
+    // The part covered grows by eighths of the screen, so that a little panning needs no new lines.
+    const eighth = canvas.clientWidth / 8 / scale;
+    const reach = Math.ceil(Math.hypot(canvas.clientWidth / 2 + Math.abs(view.x), canvas.clientHeight / 2 + Math.abs(view.y)) / scale / eighth) * eighth;
+    const key = `${documentK} ${documentT} ${view.zoom} ${turned} ${reach}`;
+    if (ckGridCache?.key !== key) ckGridCache = { key, grid: engine!.ck_grid(step, reach, scale) };
+    return ckGridCache.grid;
   }
 
   /** The light cone of the chosen event in a spacetime: it comes in when a point is chosen and goes when none is. */
@@ -1629,6 +1643,8 @@
 
   // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
   let turning: { frame: number } | null = null;
+  /** The share of the new model in the picture: 1 when it has arrived. */
+  let turned = 1;
 
   function switchModel(next: string): void {
     settleModel();
@@ -1639,13 +1655,15 @@
     resetPicks();
     engine.model_frame(from, 0);
     turning = { frame: 0 };
+    turned = 0;
     refresh();
     const started = performance.now();
     const step = (now: number): void => {
       if (!turning || !engine) return;
       const t = Math.min(1, (now - started) / 700);
       if (t >= 1) { settleModel(); return; }
-      engine.model_frame(from, t * t * (3 - 2 * t));
+      turned = t * t * (3 - 2 * t);
+      engine.model_frame(from, turned);
       refreshGeometry();
       redraw();
       turning.frame = requestAnimationFrame(step);
@@ -1661,6 +1679,7 @@
     if (!turning || !engine) return;
     cancelAnimationFrame(turning.frame);
     turning = null;
+    turned = 1;
     engine.end_model_frame();
     refresh();
   }
@@ -2224,7 +2243,7 @@
         const place = (id: number | null, at: Vec2) => (id !== null && rim.has(id) ? [NaN, NaN] : [at.x, at.y]);
         const run = engine.inversive_preview([...place(anchorId, anchor), ...place(hoverId, preview.to)], tool, WORLD_SCALE * view.zoom);
         preview = run.length ? { ...preview, geodesic: run } : null;
-      } else if (curved && !chart && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
+      } else if (curved && (!chart || conformal) && (tool === 'line' || tool === 'segment' || tool === 'ray')) {
         // The rubber band of a hyperbolic line is a geodesic, not a straight stroke; near the edge the cursor
         // lands on the boundary circle, where the line would end at infinity.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
@@ -2234,7 +2253,7 @@
       if (preview && family === 'cayley_klein' && tool === 'circle') {
         // A circle of a Cayley–Klein plane is a conic of the chart, or two lines of simultaneous events.
         const [tx, ty] = snapWorld(preview.to.x, preview.to.y, null);
-        const run = engine.ck_circle_preview(anchor.x, anchor.y, tx, ty);
+        const run = engine.ck_circle_preview(anchor.x, anchor.y, tx, ty, WORLD_SCALE * view.zoom);
         preview = run.length ? { ...preview, geodesic: run } : null;
       } else if (preview && (normed || hilbert) && tool === 'circle') {
         // A circle of a normed plane is a copy of its unit circle; one of a Hilbert geometry stays inside the domain.
@@ -2254,7 +2273,9 @@
     const latitude = traits.grid === 'latitude' && !plain;
     setSphericalView(latitude, latitude ? engine.spherical_latitude() : []);
     setProjectiveDisk(projDisk);
-    setEllipticDisk(family === 'elliptic');
+    // The chart's line at infinity is a line like any other there, and opposite points of it are one too.
+    setEllipticDisk(family === 'elliptic' || conformal);
+    setAxisEnds(conformal ? engine.ck_axis_ends() : null);
     setBentPlane(plain ? bentPlane() : null);
     setGlued(traits.glued ? gluedView() : null);
     // A Cayley–Klein plane whose angles are boosts or shears is a spacetime too.
@@ -2274,7 +2295,7 @@
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       if (riemann) followSides(); else sides = null;
       hcCache = { snapshot, positions, zoom: view.zoom, runs: readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)) };
-      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || chart || riemann || inversive ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || (chart && !conformal) || riemann || inversive ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
       if (family === 'cayley_klein') {
@@ -2314,12 +2335,13 @@
         setHyperbolicCurves(clipCache.clipped);
       }
     }
-    setModelView(modelBoundary, idealPoints, modelNote);
+    // Where time or space is open the rim runs out of any view, and a dashed stroke costs its whole length.
+    setModelView(conformal && typeof modelBoundary !== 'string' ? clipToView(modelBoundary, view, canvas.clientWidth, canvas.clientHeight) : modelBoundary, idealPoints, modelNote);
     setHoles(riemann ? holes : []);
     setKaleidoscope(kaleidoscopeNow());
     setNeck(surfaceKind === 'wormhole' ? snapshot.geometry!.surface!.size : 0);
     setTint(riemann && tintP > 0 ? tintNow() : null);
-    setLightGrid(gridP > 0 ? (riemann ? lightGridNow() : inversive ? inversiveGridNow() : null) : null);
+    setLightGrid(gridP > 0 ? (riemann ? lightGridNow() : inversive ? inversiveGridNow() : conformal ? ckGridNow() : null) : null, conformal ? (model === 'cayley_klein_conformal' ? turned : 1 - turned) : 1);
     setDistanceShape(distanceNow(performance.now()));
     setAbsolute(absoluteRun(), absoluteP);
     followCone();
@@ -2951,8 +2973,8 @@
         // Clicking a line, circle, arc... (not an existing point) puts a point on it that slides along it.
         const onCurve = pointId === null ? curveAt(position) : null;
         const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
-        // The sphere and the elliptic plane also put points on arcs and the arcs of sectors.
-        const unheld = ['polygon', 'parametric', 'text', 'beam', 'steiner_chain', 'gasket', ...(family === 'spherical' || family === 'elliptic' ? [] : ['sector', 'arc', 'semicircle'])];
+        // The sphere, the elliptic and the Cayley–Klein planes also put points on arcs and the arcs of sectors.
+        const unheld = ['polygon', 'parametric', 'text', 'beam', 'steiner_chain', 'gasket', ...(['spherical', 'elliptic', 'cayley_klein'].includes(family) ? [] : ['sector', 'arc', 'semicircle'])];
         if (host && proj && !projDisk && conics.get(host.id)?.every(isAtInfinity)) { status = 'A point of the line at infinity is the direction of a line: use Point at infinity of a line'; return; }
         if (host && !unheld.includes(host.kind.type)) {
           selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
@@ -4263,7 +4285,7 @@
           {/if}
         </div>
       {/if}
-      {#if MODELS[geometry.id] && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={`${modelOf(model).name} model · switch to the ${nextModel(family, model).name} model`} data-tip={`${modelOf(model).note} · click for ${nextModel(family, model).name}`} onclick={() => switchModel(nextModel(family, model).id)}>{modelOf(model).name}</button>{/if}
+      {#if MODELS[geometry.id] && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={`${modelOf(model).name} model · switch to the ${nextModel(family, model).name} model`} disabled={family === 'cayley_klein' && documentK === 0} data-tip={family === 'cayley_klein' && documentK === 0 ? 'At K = 0 one picture has straight lines and true angles' : `${modelOf(model).note} · click for ${nextModel(family, model).name}`} onclick={() => switchModel(nextModel(family, model).id)}>{modelOf(model).name}</button>{/if}
       {#if proj && mode === '2d'}<button class="glass-button mode-toggle view-toggle" aria-label={projDisk ? 'Disk view · switch to the affine chart' : 'Chart view · switch to the disk'} data-tip={projDisk ? 'The whole plane · click for the affine chart' : 'The plane z = 1 · click for the disk'} onclick={toggleProjectiveView}>{projDisk ? 'Disk' : 'Chart'}</button>{/if}
       {#if traits.space !== false}<button class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : hyper ? 'Click for the plane on a surface' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
       <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>

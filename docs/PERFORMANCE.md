@@ -154,3 +154,28 @@ What it was, from a profile:
 - The points of the lines crossed from the engine as JSON, most of `space_json`'s time. They now cross as one array of numbers (`space_lines`).
 - The scene was read twice per move, because assigning to a field of the viewer counted as a change of it, and the flat canvas behind the 3D view was drawn although it cannot be seen.
 - Looking for the edges of faces made two strings for every piece of every line, also when no face was there.
+
+## Bending with every length kept, and the conformal picture (2026-12-25)
+
+K, Time and p used to keep the lengths of figures of up to 16 free points, and only distances from the origin in larger ones, because the solver built full matrices. It now works on each connected piece with sparse ones, for up to 250 free points and 400 lengths.
+
+Work of the main thread per frame in ms, release build, 1280 × 800, headless Edge, nothing else running: half points, joined in one chain of segments and some circles, with K and Time at ±0.8 in the Cayley–Klein planes. One frame of this display is 17.8 ms:
+
+| Objects | Plane | Drag a point | Drag K | Drag Time |
+|---|---|---|---|---|
+| 40 | Euclidean | 2.1–2.2 | 5.7–8.0 | |
+| 40 | de Sitter, chart | 4.2 | 3.4 | 3.1 |
+| 40 | de Sitter, conformal | 3.2 | 3.7 | 3.4 |
+| 40 | anti-de Sitter, conformal | 3.3 | 3.6 | 4.5 |
+| 200 | Euclidean | 5.1–5.5 | 8.0–9.5 | |
+| 200 | de Sitter, conformal | 3.9–4.1 | 7.4–7.7 | 7.8–8.6 |
+| 400 | Euclidean | 5.2 | 10.9 | |
+| 400 | de Sitter, conformal | 4.4 | 12.3 | 13.6 |
+| 400 | anti-de Sitter, conformal | 4.2 | 9.4 | 12.8 |
+
+With the solver before, which kept no lengths at that size, 200 objects took 7.4 (Euclidean, K), 5.1 and 5.4 (de Sitter, K and Time). The middle and the 90th percentile between frames are one frame of the display in every row; the worst is up to four frames, once in a drag, where it is decided which lengths fit.
+
+- A figure of 1000 objects is past the limit and keeps distances from the origin only, as before: 13–15 ms of work a frame while K or Time is dragged and 6 ms while a point is, the same with both solvers. Those are the quietest of four runs; in the others both builds took up to twice as long, because the machine was doing something else.
+- A chain of 50 points takes 0.6–0.9 ms a frame in the engine (native, release), a net of 50 points and 119 lengths 1–2 ms, a net of 100 points 3–4 ms.
+- Keeping distances from the origin that nearly follow from the lengths made the solver crawl (17 ms for the chain of 50). They are asked for only where a tenth of their equation is new.
+- Which lengths fit is decided once, with the slider at a new place that has no room for them, and then kept while the drag goes on.

@@ -89,8 +89,18 @@ All notable changes to PnM are documented here.
   arc of an angle are the same size wherever they are on the surface. Each point is two opposite points there, so the words
   are written at the one nearer the eye, and move to the other as the view turns.
 
+- **Another picture of the Cayley–Klein planes, with true angles.** The button beside the geometry changes between the chart, where
+  lines are straight, and a conformal picture, like the Poincaré disk of the hyperbolic plane, for the other planes with K ≠ 0. Light
+  lines keep their slope there, grid and axes bend, and a line that leaves over the rim comes back on the other side. Points
+  are placed and dragged in it, and the picture turns smoothly from one to the other. Exports show the one on the screen.
+- **Points at infinity in the Cayley–Klein planes.** Lines that are parallel in the chart meet there, and lines, circles and
+  measures use the point like any other.
+- **Points on arcs and sectors of the Cayley–Klein planes, and on Galilean circles**, and intersections with those arcs.
+
 ### Changed
 
+- **K, Time and the p slider keep all lengths of much larger figures.** They used to in figures of up to 16 points; now in
+  figures of up to 250 points and 400 lengths. Points move as evenly as before, and what does not fit is counted as before.
 - **A shorter menu.** The examples are one row, which unfolds into the list when it is clicked.
 - **The torus, the Möbius strip and the Klein bottle are chosen under Riemann**, in one row with the black holes and the
   wormhole, in 2D and in 3D. The **Shape** list is gone. There is one torus, with a switch between **Flat** and **Round**
@@ -108,6 +118,10 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- **The solver behind constraints and bending works with the size of a figure instead of its cube.** It takes a figure apart into
+  the pieces that hang together, and leaves out of its equations what they do not name. Moving K or Time
+  over 200 objects takes about 8 ms of work a frame and over 400 about 13 ms, with all lengths kept, so it stays within a
+  frame of the display.
 - **Dragging and orbiting in that view take a fraction of the time**, and keep up with the display with a few dozen
   objects. The grid is made once for each plane instead of on every move of the pointer, with corners only where it
   bends; its lines and those of the figure are drawn by the graphics card, and reach the page as numbers, not as text.

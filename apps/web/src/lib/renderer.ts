@@ -40,6 +40,9 @@ export function setProjectiveDisk(on: boolean): void { projectiveDisk = on; }
 /** The elliptic plane as a disk: opposite points of its rim are one point, so what leaves over it comes back opposite. */
 let ellipticDisk = false;
 export function setEllipticDisk(on: boolean): void { ellipticDisk = on; }
+/** How far the axes reach from the origin, where the plane ends on the picture. */
+let axisEnds: ArrayLike<number> = [Infinity, Infinity];
+export function setAxisEnds(ends: ArrayLike<number> | null): void { axisEnds = ends ?? [Infinity, Infinity]; }
 /** A plane of chosen curvature: its bent grid, `[count, strength, x0, y0, ...]` per line, the radius of its
  * equator (positive) or of its boundary (negative), the curvature itself, and whether nothing lies beyond the
  * equator, as in the elliptic plane. */
@@ -69,7 +72,9 @@ export function setGlued(view: GluedView | null): void { glued = view; }
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
 /** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together. */
 let lightGrid: ArrayLike<number> | null = null;
-export function setLightGrid(grid: ArrayLike<number> | null): void { lightGrid = grid; }
+/** `strength`: how much of the ink that bent lines need to look as strong as straight ones they get. */
+let lightGridStrength = 1;
+export function setLightGrid(grid: ArrayLike<number> | null, strength = 1): void { lightGrid = grid; lightGridStrength = strength; }
 /** The shape of distance in a normed plane or a Hilbert geometry: circles at equal steps, those that are leaving with what is
  *  left of them, and the net of a domain, each as runs `[count, strength, x, y, ...]`. */
 export interface DistanceShape { net: ArrayLike<number>; rings: ArrayLike<number>; leaving: ArrayLike<number>; left: number }
@@ -114,7 +119,7 @@ export function readHyperbolicCurves(flat: ArrayLike<number>): Map<number, Float
 /** The runs cut to what a `width` × `height` canvas shows, with `margin` pixels to spare. A run that reaches far past the
  * screen (a line of a chart, thousands of units long) would make its glow and its draw-in cover all of that length. */
 /** One polyline cut to the view, as {@link clipRunsToView} cuts each curve. */
-function clipToView(run: ArrayLike<number>, view: CanvasView, width: number, height: number): Float64Array {
+export function clipToView(run: ArrayLike<number>, view: CanvasView, width: number, height: number): Float64Array {
   return clipRunsToView(new Map([[0, run instanceof Float64Array ? run : Float64Array.from(run)]]), view, width, height).get(0) ?? new Float64Array();
 }
 export function clipRunsToView(runs: Map<number, Float64Array>, view: CanvasView, width: number, height: number, margin = 80): Map<number, Float64Array> {
@@ -688,7 +693,7 @@ export function drawConstruction(
     context.lineWidth = 1;
     paths.forEach((lines, other) => {
       const own = other ? (isManim() ? .3 * Math.max(.4, finer) : finer) : 1;
-      context.strokeStyle = `rgba(${ink},${full * 1.35 * Math.min(1, gridP * 1.6) * own})`;
+      context.strokeStyle = `rgba(${ink},${full * (1 + .35 * lightGridStrength) * Math.min(1, gridP * 1.6) * own})`;
       context.stroke(lines);
     });
     context.restore();
@@ -790,10 +795,11 @@ export function drawConstruction(
     context.lineWidth = isManim() ? 1.6 : 1.2;
     // At negative curvature the plane, and its axes with it, ends at the boundary; the elliptic one at its rim.
     const end = bent && (bent.rim < 0 || bent.closed) ? Math.min(half, Math.abs(bent.rim) * scale) : half;
-    context.moveTo(Math.max(0, cx - end), cy);
-    context.lineTo(Math.min(width, cx + end), cy);
-    context.moveTo(cx, Math.max(0, cy - end));
-    context.lineTo(cx, Math.min(height, cy + end));
+    const endX = Math.min(end, axisEnds[0] * scale), endY = Math.min(end, axisEnds[1] * scale);
+    context.moveTo(Math.max(0, cx - endX), cy);
+    context.lineTo(Math.min(width, cx + endX), cy);
+    context.moveTo(cx, Math.max(0, cy - endY));
+    context.lineTo(cx, Math.min(height, cy + endY));
     context.stroke();
   }
 
@@ -927,7 +933,15 @@ export function drawConstruction(
     // While one model turns into another the boundary comes from the engine, bending from the one into the other.
     context.beginPath();
     if (boundary === 'circle') context.arc(cx, cy, scale, 0, Math.PI * 2);
-    else if (typeof boundary !== 'string') for (let i = 0; i < boundary.length; i += 2) context.lineTo(cx + boundary[i] * scale, cy - boundary[i + 1] * scale);
+    else if (typeof boundary !== 'string') {
+      let pen = false;
+      for (let i = 0; i < boundary.length; i += 2) {
+        if (!Number.isFinite(boundary[i])) { pen = false; continue; }
+        if (pen) context.lineTo(cx + boundary[i] * scale, cy - boundary[i + 1] * scale);
+        else context.moveTo(cx + boundary[i] * scale, cy - boundary[i + 1] * scale);
+        pen = true;
+      }
+    }
     if (projectiveDisk) {
       // The projective plane: the rim is the line at infinity, in amber like the equator of its sphere model.
       context.fillStyle = `rgba(${inkRgb()},.02)`;

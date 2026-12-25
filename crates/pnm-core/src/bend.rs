@@ -8,11 +8,11 @@
 //! Euclidean plane itself, so that what is built there comes back unchanged from being bent.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::constraints::{plane_distance, SolveStatus};
+use crate::constraints::{plane_distance, SolveStatus, System, SOLVE_TOLERANCE};
 use crate::geometry::{GeometryConfig, GeometryFamily, GeometryModel};
 use crate::hyperbolic::IDEAL_TOLERANCE;
 use crate::measure::Quantity;
@@ -26,8 +26,11 @@ use crate::{
 pub const MIN_CURVATURE: f64 = 0.01;
 /// A length shorter than this is not one to keep.
 const MIN_LENGTH: f64 = 1.0e-9;
-/// Past this many lengths the solver is too slow to run on every frame of a bend.
-const MOST_LENGTHS: usize = 150;
+/// Past this many points or lengths the solver is too slow to run on every frame of a bend.
+const MOST_POINTS: usize = 250;
+const MOST_LENGTHS: usize = 400;
+/// How much the solver may have computed (see [`System::work`]) before no more lengths are tried one after another.
+const MOST_WORK: usize = 100_000;
 
 /// What a bend keeps, as measured before it.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +48,8 @@ enum Kept {
 pub struct LengthPlan {
     kept: Vec<Kept>,
     loosened: usize,
+    /// The lengths were too hard to keep, so that only the distances from the origin are.
+    only_reach: bool,
 }
 /// The farthest a unit chosen for a figure lets it reach, in the disk the engines work in.
 const FITTED_REACH: f64 = 0.5;
@@ -161,6 +166,23 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle
     )
+}
+
+/// Asks of `system` what it has room for among `parts`, those before the others, on top of what is `asked` already:
+/// all at once, and where that fails one half after the other.
+fn admit(system: &mut System, asked: &mut [bool], parts: &[usize]) {
+    if parts.is_empty() || system.work.get() > MOST_WORK {
+        return;
+    }
+    parts.iter().for_each(|i| asked[*i] = true);
+    let held = system.hold(asked);
+    let left: Vec<usize> = parts.iter().copied().filter(|i| !held[*i]).collect();
+    left.iter().for_each(|i| asked[*i] = false);
+    if parts.len() > 1 {
+        let (first, second) = left.split_at(left.len() / 2);
+        admit(system, asked, first);
+        admit(system, asked, second);
+    }
 }
 
 fn round_up(need: f64) -> f64 {
@@ -723,8 +745,6 @@ impl Construction {
     /// time, and remembered in `plan` for the other frames of the same bend. Returns how many of the lengths
     /// drawn could not be kept (the plane has no room for all of them).
     pub(crate) fn keep_lengths(&mut self, before: &Self, plan: &mut Option<LengthPlan>) -> usize {
-        // Past this many points the solver is too slow to run on every frame of a bend.
-        const MOST_POINTS: usize = 16;
         // The curved plane there used to be has its own engine and is only reopened, never changed.
         if before.geometry.family == GeometryFamily::Curvature
             || self.geometry.family == GeometryFamily::Curvature
@@ -740,7 +760,10 @@ impl Construction {
         if free.is_empty() {
             return 0;
         }
-        if free.len() > MOST_POINTS {
+        if free.len() > MOST_POINTS
+            || plan.as_ref().is_some_and(|p| p.only_reach)
+            || before.drawn_lengths().len() > MOST_LENGTHS
+        {
             return self.keep_reach(before, &free);
         }
         // The origin is a point of its own, held in place, so that its distances can be kept like the rest.
@@ -757,16 +780,23 @@ impl Construction {
         self.constraints.truncate(kept.0);
         self.objects.retain(|o| o.id != origin);
         self.next_id = kept.1;
-        loosened
+        loosened.unwrap_or_else(|| {
+            *plan = Some(LengthPlan {
+                only_reach: true,
+                ..LengthPlan::default()
+            });
+            self.keep_reach(before, &free)
+        })
     }
 
     /// The pairs of points whose distance the figure shows: segments, the radius of a circle, measured
     /// distances and the sides of polygons, each once.
     fn drawn_lengths(&self) -> Vec<(ObjectId, ObjectId)> {
         let mut drawn: Vec<(ObjectId, ObjectId)> = Vec::new();
+        let mut known: HashSet<(ObjectId, ObjectId)> = HashSet::new();
         let mut side = |a: ObjectId, b: ObjectId| {
             let pair = if a < b { (a, b) } else { (b, a) };
-            if a != b && !drawn.contains(&pair) {
+            if a != b && known.insert(pair) {
                 drawn.push(pair);
             }
         };
@@ -789,7 +819,7 @@ impl Construction {
         drawn
     }
 
-    /// For a figure too large for the solver: every free point keeps its distance from the origin, moving
+    /// For a figure too large or too tangled for the solver: every free point keeps its distance from the origin, moving
     /// along its ray from there, so the figure keeps its reach as the plane changes. The search starts where
     /// the radial map put the point, which is near. Returns how many of the lengths drawn this changes.
     fn keep_reach(&mut self, before: &Self, free: &[ObjectId]) -> usize {
@@ -801,7 +831,7 @@ impl Construction {
         );
         let now_at = self.positions();
         let reach = |c: &Self, p: Vec2| plane_distance(c, Vec2::ZERO, p);
-        let mut moved: std::collections::HashMap<ObjectId, Vec2> = std::collections::HashMap::new();
+        let mut moved: HashMap<ObjectId, Vec2> = HashMap::new();
         for id in free {
             let (Some(was), Some(now)) = (positions.get(id).copied(), now_at.get(id).copied())
             else {
@@ -818,7 +848,7 @@ impl Construction {
             // The distance grows along the ray from the origin until the edge of the plane; past the edge, or
             // where it is of the other kind, there is none.
             let gap = |s: f64| reach(self, ray * s).map(|d| d.abs() - wanted);
-            let close = |g: f64| g.abs() <= crate::constraints::SOLVE_TOLERANCE * wanted.max(1.0);
+            let close = |g: f64| g.abs() <= SOLVE_TOLERANCE * wanted.max(1.0);
             // Secant steps first; a bracket and bisection if they leave the plane or do not settle.
             let (mut s0, mut s1) = (size, size * (1.0 + 1e-3));
             let mut found = None;
@@ -861,22 +891,13 @@ impl Construction {
                 moved.insert(*id, ray * s);
             }
         }
-        for object in &mut self.objects {
-            if let (Some(at), ObjectKind::Point { position }) =
-                (moved.get(&object.id), &mut object.kind)
-            {
-                *position = *at;
-            }
-        }
+        self.place_points(&moved);
         // The lengths drawn that now measure otherwise.
         let after = self.positions();
-        let measure = |c: &Self,
-                       at: &std::collections::HashMap<ObjectId, Vec2>,
-                       scale: f64,
-                       a: ObjectId,
-                       b: ObjectId| {
-            plane_distance(c, *at.get(&a)?, *at.get(&b)?).map(|d| d * scale)
-        };
+        let measure =
+            |c: &Self, at: &HashMap<ObjectId, Vec2>, scale: f64, a: ObjectId, b: ObjectId| {
+                plane_distance(c, *at.get(&a)?, *at.get(&b)?).map(|d| d * scale)
+            };
         before
             .drawn_lengths()
             .into_iter()
@@ -885,62 +906,62 @@ impl Construction {
                     measure(before, &positions, old, *a, *b),
                     measure(self, &after, new, *a, *b),
                 ) {
-                    (Some(x), Some(y)) => {
-                        (x - y).abs() > crate::constraints::SOLVE_TOLERANCE * x.abs().max(1.0)
-                    }
+                    (Some(x), Some(y)) => (x - y).abs() > SOLVE_TOLERANCE * x.abs().max(1.0),
                     _ => true,
                 }
             })
             .count()
     }
 
+    /// See [`Self::keep_lengths`]. `None` when it takes too long to find what the plane has room for; nothing has moved then.
     fn fit_lengths(
         &mut self,
         before: &Self,
         plan: &mut Option<LengthPlan>,
         origin: ObjectId,
         free: &[ObjectId],
-    ) -> usize {
-        // The solver is given few turns: a length that the plane can keep is found in a few from where the
-        // radial map left the points.
-        const TURNS: usize = 24;
+    ) -> Option<usize> {
         let new = self.length_scale();
-        let base = self.constraints.len();
-        // The constraint that keeps one thing, or `None` where it has nothing to keep.
-        let constraint = |this: &Self, item: &Kept| -> Option<Constraint> {
-            Some(match item {
-                Kept::Anchor(id) => {
-                    let at = this.point_position(*id)?;
-                    Constraint::Fixed {
-                        point: *id,
-                        x: at.x,
-                        y: at.y,
-                    }
-                }
-                Kept::Length(a, b, d) => Constraint::Distance {
-                    a: *a,
-                    b: *b,
-                    value: d / new,
-                },
-                Kept::Origin(p, d) => Constraint::Distance {
-                    a: origin,
-                    b: *p,
-                    value: d / new,
-                },
+        let placed: HashMap<ObjectId, Vec2> = self
+            .objects
+            .iter()
+            .filter_map(|o| match o.kind {
+                ObjectKind::Point { position } => Some((o.id, position)),
+                _ => None,
             })
+            .collect();
+        // The constraint that keeps one thing.
+        let constraint = |item: &Kept| match item {
+            Kept::Anchor(id) => Constraint::Fixed {
+                point: *id,
+                x: placed[id].x,
+                y: placed[id].y,
+            },
+            Kept::Length(a, b, d) => Constraint::Distance {
+                a: *a,
+                b: *b,
+                value: d / new,
+            },
+            Kept::Origin(p, d) => Constraint::Distance {
+                a: origin,
+                b: *p,
+                value: d / new,
+            },
+        };
+        // The document's own constraints hold with what is kept.
+        let own = self.constraints.clone();
+        let with = |items: &[Kept]| -> Vec<Constraint> {
+            let kept = items.iter().map(constraint);
+            own.iter().cloned().chain(kept).collect()
         };
         // What was decided for an earlier frame of this bend is tried first, all at once.
         if let Some(known) = plan.as_ref() {
-            let all: Vec<Constraint> = known
-                .kept
-                .iter()
-                .filter_map(|item| constraint(self, item))
-                .collect();
-            self.constraints.extend(all);
-            if crate::constraints::solve_within(self, TURNS).status != SolveStatus::Inconsistent {
-                return known.loosened;
+            let mut system = System::new(self, with(&known.kept));
+            let all = vec![true; own.len() + known.kept.len()];
+            if !system.hold(&all).contains(&false) {
+                self.place_points(&system.moved().collect());
+                return Some(known.loosened);
             }
-            self.constraints.truncate(base);
         }
 
         // The lengths as they measured, by the points they run between.
@@ -952,22 +973,16 @@ impl Construction {
         };
         let mut drawn = before.drawn_lengths();
         drawn.retain(|(a, b)| measured(*a, *b).is_some());
-        if drawn.len() + free.len() > MOST_LENGTHS {
-            return 0;
-        }
 
         // What is joined is one piece, which may still turn about the origin. One point of each piece stays
         // where the radial map put it, and another has its distance from the origin kept, so that a bend and
         // its way back leave the figure as it was.
         let mut piece: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
-        fn root(piece: &mut BTreeMap<ObjectId, ObjectId>, id: ObjectId) -> ObjectId {
-            let parent = *piece.entry(id).or_insert(id);
-            if parent == id {
-                return id;
+        fn root(piece: &mut BTreeMap<ObjectId, ObjectId>, mut id: ObjectId) -> ObjectId {
+            while let Some(parent) = piece.get(&id).copied().filter(|p| *p != id) {
+                id = parent;
             }
-            let top = root(piece, parent);
-            piece.insert(id, top);
-            top
+            *piece.entry(id).or_insert(id)
         }
         for (a, b) in &drawn {
             let (ra, rb) = (root(&mut piece, *a), root(&mut piece, *b));
@@ -984,10 +999,10 @@ impl Construction {
             let d = plane_distance(before, Vec2::ZERO, *positions.get(&p)?)? * old;
             (d.abs() > MIN_LENGTH).then_some(d)
         };
-        let mut anchors = Vec::new();
+        let mut items: Vec<Kept> = Vec::new();
         let mut spare: Vec<Vec<(ObjectId, f64)>> = Vec::new();
         for group in members.values() {
-            anchors.push(Kept::Anchor(group[0]));
+            items.push(Kept::Anchor(group[0]));
             let mut list: Vec<(ObjectId, f64)> = group[1..]
                 .iter()
                 .filter_map(|p| Some((*p, from_origin(*p)?)))
@@ -995,86 +1010,94 @@ impl Construction {
             list.sort_by(|x, y| y.1.abs().total_cmp(&x.1.abs()));
             spare.push(list);
         }
+        let lengths = drawn
+            .iter()
+            .filter_map(|(a, b)| Some(Kept::Length(*a, *b, measured(*a, *b)?)));
+        items.extend(lengths);
         // The farthest point of each piece first, then the next farthest of each, and so on.
-        let mut turns = Vec::new();
         for rank in 0..spare.iter().map(Vec::len).max().unwrap_or(0) {
             for list in &spare {
                 if let Some((p, d)) = list.get(rank) {
-                    turns.push(Kept::Origin(*p, *d));
+                    items.push(Kept::Origin(*p, *d));
                 }
             }
         }
-        let lengths: Vec<Kept> = drawn
-            .iter()
-            .filter_map(|(a, b)| Some(Kept::Length(*a, *b, measured(*a, *b)?)))
-            .collect();
 
         // Taken in this order, the lengths that add something to the ones before them can all be kept at
         // once; the rest are kept already, or cannot be.
-        let mut items: Vec<(Kept, Constraint, bool)> = Vec::new();
-        for (group, counted) in [(anchors, false), (lengths, true), (turns, false)] {
-            for item in group {
-                if let Some(next) = constraint(self, &item) {
-                    items.push((item, next, counted));
+        let mut system = System::new(self, with(&items));
+        let base = own.len();
+        let from_there = |i: usize| i >= base && matches!(items[i - base], Kept::Origin(..));
+        let own = |mut parts: Vec<bool>| {
+            parts[..base].fill(true);
+            parts
+        };
+        // What the plane could not have even alone is not asked for.
+        let mut possible: Vec<bool> = (0..base + items.len())
+            .map(|i| i < base || system.alone(i))
+            .collect();
+        let mut asked = own(system.independent(&possible, from_there));
+        let mut held = system.hold(&asked);
+        // Where a piece has no room, first the distances from the origin are left out, in case they were what had none;
+        // then every length that nearly follows from the others.
+        let mut left = Vec::new();
+        for strict in [false, true] {
+            if !held.contains(&false) || system.work.get() > MOST_WORK {
+                break;
+            }
+            let stuck: Vec<usize> = (base..held.len()).filter(|i| !held[*i]).collect();
+            for i in &stuck {
+                possible[*i] &= !from_there(*i);
+            }
+            let again = own(system.independent(&possible, |_| strict));
+            for i in stuck {
+                if strict && asked[i] && !again[i] {
+                    left.push(i);
                 }
+                asked[i] = again[i];
+            }
+            held = system.hold(&asked);
+        }
+        if held.contains(&false) && system.work.get() > MOST_WORK {
+            return None;
+        }
+        // Whatever the plane has room for of what is left over, in order.
+        for i in (base..held.len()).filter(|i| !held[*i]) {
+            asked[i] = false;
+            if possible[i] && !left.contains(&i) {
+                left.push(i);
             }
         }
-        let mut list = self.constraints[..base].to_vec();
-        list.extend(items.iter().map(|(_, c, _)| c.clone()));
-        let adds: Vec<bool> = crate::constraints::independent(self, &list)[base..].to_vec();
-        let mut loosened = 0;
-        for stage in 0..2 {
-            // The second stage leaves the distances from the origin out, in case they were what had no room.
-            let chosen: Vec<usize> = (0..items.len())
-                .filter(|i| adds[*i] && (stage == 0 || !matches!(items[*i].0, Kept::Origin(..))))
-                .collect();
-            self.constraints.truncate(base);
-            self.constraints
-                .extend(chosen.iter().map(|i| items[*i].1.clone()));
-            if crate::constraints::solve_within(self, TURNS * 2).status == SolveStatus::Inconsistent
-            {
-                continue;
-            }
-            let accepted: Vec<Kept> = chosen.iter().map(|i| items[*i].0.clone()).collect();
-            loosened = 0;
-            // A length implied by the others holds now or cannot hold; it is not asked of the other frames,
-            // where it may not hold.
-            for (i, (_, next, counted)) in items.iter().enumerate() {
-                if chosen.contains(&i) || !counted {
-                    continue;
-                }
-                if crate::constraints::largest_residual(self, std::slice::from_ref(next))
-                    > crate::constraints::SOLVE_TOLERANCE
-                {
-                    loosened += 1;
-                }
-            }
-            *plan = Some(LengthPlan {
-                kept: accepted,
-                loosened,
-            });
-            return loosened;
-        }
-        // Nothing that can hold at once holds: one at a time, whatever the plane has room for.
-        self.constraints.truncate(base);
-        let mut accepted: Vec<Kept> = Vec::new();
-        for (item, next, counted) in &items {
-            if matches!(item, Kept::Origin(..)) {
-                continue;
-            }
-            self.constraints.push(next.clone());
-            if crate::constraints::solve_within(self, TURNS).status == SolveStatus::Inconsistent {
-                self.constraints.pop();
-                loosened += usize::from(*counted);
-            } else {
-                accepted.push(item.clone());
-            }
-        }
+        left.sort_unstable();
+        admit(&mut system, &mut asked, &left);
+        self.place_points(&system.moved().collect());
+        // A length implied by the others holds now or cannot hold; it is not asked of the other frames, where it
+        // may not hold.
+        let loosened = (base..asked.len())
+            .filter(|i| {
+                !asked[*i]
+                    && matches!(items[*i - base], Kept::Length(..))
+                    && system.residual(*i) > SOLVE_TOLERANCE
+            })
+            .count();
+        let mut asked = asked[base..].iter();
+        items.retain(|_| asked.next().is_some_and(|asked| *asked));
         *plan = Some(LengthPlan {
-            kept: accepted,
+            kept: items,
             loosened,
+            only_reach: false,
         });
-        loosened
+        Some(loosened)
+    }
+
+    fn place_points(&mut self, places: &HashMap<ObjectId, Vec2>) {
+        for object in &mut self.objects {
+            if let (Some(at), ObjectKind::Point { position }) =
+                (places.get(&object.id), &mut object.kind)
+            {
+                *position = *at;
+            }
+        }
     }
 
     /// Chooses again what is kept as a number or a parameter, so that the points built that way stay where
@@ -1663,6 +1686,34 @@ mod tests {
                     (now - length).abs() < 1e-6,
                     "K = {k}: {length} came back {now}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_figure_of_many_points_keeps_its_lengths_too() {
+        // A strip of triangles, more than sixty of them, wound into a spiral.
+        let mut c = Construction::new();
+        let ids: Vec<ObjectId> = (0..64)
+            .map(|i| {
+                let (a, r) = (0.35 * f64::from(i / 2), 1.0 + 0.6 * f64::from(i % 2));
+                let out = r + 0.09 * f64::from(i);
+                point(&mut c, out * a.cos(), out * a.sin())
+            })
+            .collect();
+        let mut pairs: Vec<(ObjectId, ObjectId)> = Vec::new();
+        for step in [1, 2] {
+            pairs.extend(ids.iter().copied().zip(ids[step..].iter().copied()));
+        }
+        for (a, b) in &pairs {
+            c.add_segment(*a, *b).unwrap();
+        }
+        for (k, elliptic) in [(-0.8, false), (0.6, false), (0.6, true)] {
+            let (bent, loosened) = c.bent_counting(k, elliptic).unwrap();
+            assert_eq!(loosened, 0, "K = {k}");
+            for (a, b) in &pairs {
+                let (was, now) = (measure_of(&c, *a, *b), measure_of(&bent, *a, *b));
+                assert!((now - was).abs() < 1e-6, "K = {k}: {was} became {now}");
             }
         }
     }

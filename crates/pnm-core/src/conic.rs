@@ -197,21 +197,29 @@ impl Conic {
 
     /// The conic through five points (no three in line, so it is not degenerate).
     pub fn through_points(points: &[Vec2]) -> Option<Self> {
+        let places: Vec<(f64, Vec2)> = points.iter().map(|p| (1.0, *p)).collect();
+        Self::through_places(&places)
+    }
+
+    /// [`Self::through_points`] for points `(w, (x, y))` in homogeneous coordinates, `w = 1` or at infinity 0.
+    pub(crate) fn through_places(points: &[(f64, Vec2)]) -> Option<Self> {
         if points.len() != 5 {
             return None;
         }
         // Scale the coordinates so the equations are well conditioned.
         let scale = points
             .iter()
-            .fold(0.0f64, |m, p| m.max(p.x.abs()).max(p.y.abs()));
+            .filter(|(w, _)| *w != 0.0)
+            .fold(0.0f64, |m, (_, p)| m.max(p.x.abs()).max(p.y.abs()));
         if scale == 0.0 {
             return None;
         }
         let mut rows: Vec<[f64; 6]> = points
             .iter()
-            .map(|p| {
-                let (x, y) = (p.x / scale, p.y / scale);
-                [x * x, x * y, y * y, x, y, 1.0]
+            .map(|(w, p)| {
+                let by = if *w == 0.0 { 1.0 } else { 1.0 / scale };
+                let (x, y) = (p.x * by, p.y * by);
+                [x * x, x * y, y * y, x * w, y * w, w * w]
             })
             .collect();
         // Gauss–Jordan with partial pivoting; five independent rows leave one free column.
@@ -312,6 +320,16 @@ impl Conic {
             &[0.0, Self::OTHER_BRANCH]
         } else {
             &[0.0]
+        }
+    }
+
+    /// The directions in which the curve runs to infinity: those of the asymptotes, or of the axis.
+    pub(crate) fn endless(&self) -> Vec<Vec2> {
+        let (along, across) = (self.u * self.a, self.v() * self.b);
+        match self.kind {
+            ConicKind::Ellipse => Vec::new(),
+            ConicKind::Hyperbola => vec![along + across, along - across],
+            ConicKind::Parabola => vec![self.u],
         }
     }
 

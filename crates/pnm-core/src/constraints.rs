@@ -1,4 +1,3 @@
-#![allow(clippy::needless_range_loop)]
 //! A small, deterministic geometric constraint solver.
 //!
 //! Constraints name points, which may be free or derived (a midpoint, an intersection, a point on a
@@ -18,15 +17,15 @@ use crate::geometry::GeometryFamily;
 use crate::hyperbolic::DiskPoint;
 use crate::quotient::Glue;
 use crate::space::Vec3;
-use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
+use crate::sparse::{independent, Normal, Row, REST};
+use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use serde::{Deserialize, Serialize};
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::PI;
 
 /// Most constraints in one document.
 pub const MAX_CONSTRAINTS: usize = 2_000;
-const MAX_ITERATIONS: usize = 200;
 /// A constraint is satisfied when its residual is below this.
 pub const SOLVE_TOLERANCE: f64 = 1e-7;
 
@@ -566,17 +565,19 @@ pub struct SolveReport {
     pub moved: Vec<(ObjectId, Vec2)>,
 }
 
-/// The unknowns and the residuals of a list of constraints on a construction.
-struct Setup {
-    /// The points the constraints name.
-    named: Vec<ObjectId>,
-    /// The free points the named points depend on: the unknowns, two coordinates each.
+/// A list of constraints on a construction, and where its free points are while they are being solved.
+pub(crate) struct System {
+    /// The free points the constraints depend on: the unknowns, two coordinates each. One held in place by a
+    /// constraint, and already there, is none.
     ids: Vec<ObjectId>,
     start: Vec<Vec2>,
-    index: BTreeMap<ObjectId, usize>,
-    /// A copy to move the unknowns in when some named point is derived from them.
-    work: RefCell<Option<Construction>>,
-    constraints: Vec<Constraint>,
+    /// The points held in place.
+    held: HashSet<ObjectId>,
+    /// The unknowns now.
+    x: Vec<f64>,
+    parts: Vec<Part>,
+    /// How much has been computed so far, about one for each time a distance was measured.
+    pub(crate) work: Cell<usize>,
     family: GeometryFamily,
     /// The plane of a Cayley–Klein document.
     signature: Option<crate::ck::Signature>,
@@ -584,54 +585,137 @@ struct Setup {
     metric: Option<crate::nconstruct::Metric>,
 }
 
-impl Setup {
-    /// `None` when there is nothing to solve.
-    fn new(construction: &Construction, constraints: Vec<Constraint>) -> Option<Self> {
-        let mut named: Vec<ObjectId> = constraints.iter().flat_map(Constraint::points).collect();
-        named.sort();
-        named.dedup();
-        if constraints.is_empty() || named.is_empty() {
-            return None;
-        }
-        let mut free: BTreeSet<ObjectId> = BTreeSet::new();
-        let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
-        let mut stack = named.clone();
-        let mut derived = false;
-        while let Some(id) = stack.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            match construction.get(id).map(|o| &o.kind) {
-                Some(ObjectKind::Point { .. }) => {
-                    free.insert(id);
-                }
-                Some(kind) => {
-                    derived = true;
-                    stack.extend(kind.dependencies());
-                }
-                None => {}
-            }
-        }
-        let ids: Vec<ObjectId> = free.into_iter().collect();
-        let start: Vec<Vec2> = ids
-            .iter()
-            .map(|id| match construction.get(*id).map(|o| &o.kind) {
-                Some(ObjectKind::Point { position }) => *position,
-                _ => Vec2::ZERO,
-            })
-            .collect();
-        let index = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-        Some(Self {
-            named,
-            ids,
-            start,
-            index,
-            work: RefCell::new(derived.then(|| construction.clone())),
-            constraints,
+/// One constraint of a [`System`].
+struct Part {
+    constraint: Constraint,
+    /// The points it names, and where each is taken from.
+    named: Vec<(ObjectId, Source)>,
+    /// The unknown points it depends on.
+    points: Vec<usize>,
+    /// When it names a point built from others: a copy of what that point is built from, to move them in.
+    work: Option<RefCell<Construction>>,
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Unknown(usize),
+    Held(Vec2),
+    Built,
+}
+
+/// How long a [`System`] is worked on: at most so many turns, and no more once the last `patience` of them have not
+/// halved the sum of the squares left.
+#[derive(Clone, Copy)]
+struct Pace {
+    turns: usize,
+    patience: usize,
+}
+
+/// For the constraints a document was given.
+const THOROUGH: Pace = Pace {
+    turns: 200,
+    patience: 200,
+};
+/// For asking, in every frame of a drag, whether a system holds from where the points are: what can be kept is found in a
+/// few turns from there.
+const QUICK: Pace = Pace {
+    turns: 24,
+    patience: 5,
+};
+
+/// Constraints that share no unknown point with the others, and the points they share among themselves.
+#[derive(Default)]
+struct Piece {
+    points: Vec<usize>,
+    parts: Vec<usize>,
+}
+
+impl System {
+    pub(crate) fn new(construction: &Construction, constraints: Vec<Constraint>) -> Self {
+        let objects: HashMap<ObjectId, &GeometryObject> =
+            construction.objects.iter().map(|o| (o.id, o)).collect();
+        let free = |id: ObjectId| match objects.get(&id).map(|o| &o.kind) {
+            Some(ObjectKind::Point { position }) => Some(*position),
+            _ => None,
+        };
+        let mut system = Self {
+            ids: Vec::new(),
+            start: Vec::new(),
+            held: HashSet::new(),
+            x: Vec::new(),
+            parts: Vec::with_capacity(constraints.len()),
+            work: Cell::new(0),
             family: construction.geometry.family,
             signature: construction.signature(),
             metric: construction.metric(),
-        })
+        };
+        for constraint in &constraints {
+            if let Constraint::Fixed { point, .. } = constraint {
+                if let Some(at) = free(*point) {
+                    let mut off = Vec::new();
+                    system.measure(constraint, &|_| at, &mut off);
+                    if off.iter().all(|v| *v == 0.0) {
+                        system.held.insert(*point);
+                    }
+                }
+            }
+        }
+        let mut sources: HashMap<ObjectId, Source> = HashMap::new();
+        for constraint in constraints {
+            let mut source = |id: ObjectId| {
+                let Some(at) = free(id) else {
+                    return Source::Built;
+                };
+                *sources.entry(id).or_insert_with(|| {
+                    if system.held.contains(&id) {
+                        return Source::Held(at);
+                    }
+                    system.ids.push(id);
+                    system.start.push(at);
+                    system.x.extend([at.x, at.y]);
+                    Source::Unknown(system.ids.len() - 1)
+                })
+            };
+            let mut named = constraint.points();
+            named.sort_unstable();
+            named.dedup();
+            let named: Vec<(ObjectId, Source)> =
+                named.into_iter().map(|id| (id, source(id))).collect();
+            let mut from: Vec<Source> = named.iter().map(|(_, source)| *source).collect();
+            let mut work = None;
+            if from.iter().any(|source| matches!(source, Source::Built)) {
+                let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
+                let mut stack: Vec<ObjectId> = named.iter().map(|(id, _)| *id).collect();
+                while let Some(id) = stack.pop() {
+                    if let Some(object) = objects.get(&id).filter(|_| seen.insert(id)) {
+                        stack.extend(object.kind.dependencies());
+                    }
+                }
+                from = seen.iter().map(|id| source(*id)).collect();
+                // In the order of the document, where each object comes after what it is built from.
+                let kept = construction.objects.iter().filter(|o| seen.contains(&o.id));
+                let mut copy = Construction::new();
+                copy.next_id = construction.next_id;
+                copy.geometry = construction.geometry;
+                copy.parameters.clone_from(&construction.parameters);
+                copy.locked_layers = construction.locked_layers;
+                copy.objects = kept.cloned().collect();
+                work = Some(RefCell::new(copy));
+            }
+            system.parts.push(Part {
+                constraint,
+                named,
+                points: from
+                    .into_iter()
+                    .filter_map(|source| match source {
+                        Source::Unknown(i) => Some(i),
+                        _ => None,
+                    })
+                    .collect(),
+                work,
+            });
+        }
+        system
     }
 
     /// Where the `i`-th free point is for the given unknowns: on the strip no farther out than its edge.
@@ -643,34 +727,18 @@ impl Setup {
         }
     }
 
-    /// Where every named point lies for the given unknowns.
-    fn lookup(&self, x: &[f64]) -> BTreeMap<ObjectId, Vec2> {
-        let mut out = BTreeMap::new();
-        let mut guard = self.work.borrow_mut();
-        let derived_positions = guard.as_mut().map(|w| {
-            for (id, i) in &self.index {
-                let _ = w.move_point(*id, self.place(x, *i));
-            }
-            w.positions()
-        });
-        for id in &self.named {
-            let position = match (self.index.get(id), &derived_positions) {
-                (Some(i), _) => self.place(x, *i),
-                (None, Some(map)) => map.get(id).copied().unwrap_or(Vec2::ZERO),
-                (None, None) => Vec2::ZERO,
-            };
-            out.insert(*id, position);
-        }
-        out
-    }
-
-    fn residuals(
-        &self,
-        constraint: &Constraint,
-        at: &dyn Fn(ObjectId) -> Vec2,
-        out: &mut Vec<f64>,
-    ) {
+    /// The residuals of a constraint whose points are where `at` says.
+    fn measure(&self, constraint: &Constraint, at: &dyn Fn(ObjectId) -> Vec2, out: &mut Vec<f64>) {
         match self.family {
+            // What a bend asks for, of every length drawn and in every frame.
+            GeometryFamily::Hyperbolic | GeometryFamily::Spherical | GeometryFamily::Elliptic
+                if matches!(constraint, Constraint::Distance { .. }) =>
+            {
+                if let Constraint::Distance { a, b, value } = constraint {
+                    let d = engine_distance(self.family, at(*a), at(*b));
+                    out.push(d.map_or(1e6, |d| d - value));
+                }
+            }
             GeometryFamily::Hyperbolic => constraint.hyperbolic_residuals(at, out),
             GeometryFamily::Spherical => constraint.spherical_residuals(false, at, out),
             GeometryFamily::Elliptic => constraint.spherical_residuals(true, at, out),
@@ -689,101 +757,267 @@ impl Setup {
         }
     }
 
-    fn evaluate(&self, x: &[f64]) -> Vec<f64> {
-        let map = self.lookup(x);
-        let at = |id: ObjectId| map[&id];
+    /// The residuals of a part for the given unknowns.
+    fn residuals(&self, part: usize, x: &[f64], out: &mut Vec<f64>) {
+        let part = &self.parts[part];
+        self.work.set(self.work.get() + 1);
+        let built = part.work.as_ref().map(|work| {
+            let mut work = work.borrow_mut();
+            self.work.set(self.work.get() + 2 * work.objects.len());
+            for i in &part.points {
+                let _ = work.move_point(self.ids[*i], self.place(x, *i));
+            }
+            work.positions()
+        });
+        let at = |id: ObjectId| match part.named.iter().find(|(named, _)| *named == id) {
+            Some((_, Source::Unknown(i))) => self.place(x, *i),
+            Some((_, Source::Held(at))) => *at,
+            _ => built
+                .as_ref()
+                .and_then(|map| map.get(&id).copied())
+                .unwrap_or(Vec2::ZERO),
+        };
+        self.measure(&part.constraint, &at, out);
+    }
+
+    /// The largest residual of a constraint where the points are now.
+    pub(crate) fn residual(&self, part: usize) -> f64 {
         let mut out = Vec::new();
-        for constraint in &self.constraints {
-            self.residuals(constraint, &at, &mut out);
+        self.residuals(part, &self.x, &mut out);
+        largest(&out)
+    }
+
+    fn evaluate(&self, piece: &Piece, x: &[f64]) -> Vec<f64> {
+        let mut out = Vec::with_capacity(piece.parts.len());
+        for part in &piece.parts {
+            self.residuals(*part, x, &mut out);
         }
         out
     }
 
-    fn jacobian(&self, x: &[f64]) -> Vec<Vec<f64>> {
-        let n = self.ids.len() * 2;
-        let m = self.evaluate(x).len();
-        let mut j = vec![vec![0.0; n]; m];
-        let mut probe = x.to_vec();
-        for col in 0..n {
-            let h = 1e-6 * (1.0 + x[col].abs());
-            probe[col] = x[col] + h;
-            let plus = self.evaluate(&probe);
-            probe[col] = x[col] - h;
-            let minus = self.evaluate(&probe);
-            probe[col] = x[col];
-            for row in 0..m {
-                j[row][col] = (plus[row] - minus[row]) / (2.0 * h);
+    /// The rows of the Jacobian of a piece, by central differences, with the part each belongs to. The unknowns are
+    /// numbered by the points of the piece, among which `slot` has the place of each point.
+    fn jacobian(&self, piece: &Piece, slot: &[usize], x: &mut [f64]) -> Vec<(usize, Row)> {
+        let mut rows: Vec<(usize, Row)> = Vec::new();
+        let (mut plus, mut minus) = (Vec::new(), Vec::new());
+        for part in &piece.parts {
+            let first = rows.len();
+            for i in &self.parts[*part].points {
+                for axis in 0..2 {
+                    let was = x[2 * i + axis];
+                    let h = 1e-6 * (1.0 + was.abs());
+                    plus.clear();
+                    minus.clear();
+                    x[2 * i + axis] = was + h;
+                    self.residuals(*part, x, &mut plus);
+                    x[2 * i + axis] = was - h;
+                    self.residuals(*part, x, &mut minus);
+                    x[2 * i + axis] = was;
+                    rows.resize(first + plus.len(), (*part, Vec::new()));
+                    for (row, (p, m)) in rows[first..].iter_mut().zip(plus.iter().zip(&minus)) {
+                        row.1.push((2 * slot[*i] + axis, (p - m) / (2.0 * h)));
+                    }
+                }
             }
         }
-        j
+        rows
+    }
+
+    /// The pieces that the parts for which `asked` is true fall into, and the place of each point in its piece.
+    fn pieces(&self, asked: &[bool]) -> (Vec<Piece>, Vec<usize>) {
+        let mut parent: Vec<usize> = (0..self.ids.len()).collect();
+        fn root(parent: &mut [usize], mut i: usize) -> usize {
+            while parent[i] != i {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
+            }
+            i
+        }
+        let mut pieces: Vec<Piece> = Vec::new();
+        let asked = (0..self.parts.len()).filter(|part| asked[*part]);
+        for part in asked.clone() {
+            for pair in self.parts[part].points.windows(2) {
+                let (a, b) = (root(&mut parent, pair[0]), root(&mut parent, pair[1]));
+                parent[a.max(b)] = a.min(b);
+            }
+        }
+        let mut of: HashMap<usize, usize> = HashMap::new();
+        let mut slot = vec![usize::MAX; self.ids.len()];
+        for part in asked {
+            let points = &self.parts[part].points;
+            // Constraints between points that are held stand alone.
+            let at = match points.first() {
+                Some(i) => *of.entry(root(&mut parent, *i)).or_insert(pieces.len()),
+                None => pieces.len(),
+            };
+            if at == pieces.len() {
+                pieces.push(Piece::default());
+            }
+            pieces[at].parts.push(part);
+            for i in points {
+                if slot[*i] == usize::MAX {
+                    slot[*i] = pieces[at].points.len();
+                    pieces[at].points.push(*i);
+                }
+            }
+        }
+        (pieces, slot)
+    }
+
+    /// Moves the unknowns of one piece in `x` until its constraints hold, by Levenberg–Marquardt steps. Returns how
+    /// many it took and the largest residual left.
+    fn settle(&self, piece: &Piece, slot: &[usize], x: &mut [f64], pace: Pace) -> (usize, f64) {
+        let square = |r: &[f64]| r.iter().map(|v| v * v).sum::<f64>();
+        let mut r = self.evaluate(piece, x);
+        let mut normal = None;
+        // Near a solution the damping falls with the square of what is left, and so does the error.
+        let mut lambda = square(&r).clamp(1e-12, 1e-3);
+        let mut iterations = 0;
+        let mut left = vec![square(&r)];
+        while iterations < pace.turns && largest(&r) > 1e-12 {
+            let before = left.len().checked_sub(pace.patience + 1);
+            if before.is_some_and(|at| square(&r) > 0.5 * left[at]) {
+                break;
+            }
+            iterations += 1;
+            let rows = self.jacobian(piece, slot, x);
+            // Normal equations (JᵀJ + λI) δ = −Jᵀ r.
+            let normal = normal.get_or_insert_with(|| {
+                let joined = piece.parts.iter().map(|part| {
+                    let points = self.parts[*part].points.iter();
+                    points.map(|i| slot[*i]).collect()
+                });
+                Normal::new(piece.points.len(), &joined.collect::<Vec<_>>())
+            });
+            normal.set(rows.iter().map(|(_, row)| row));
+            let mut b = vec![0.0; 2 * piece.points.len()];
+            for ((_, row), residual) in rows.iter().zip(&r) {
+                for (p, value) in row {
+                    b[*p] -= value * residual;
+                }
+            }
+            let from: Vec<f64> = piece
+                .points
+                .iter()
+                .flat_map(|i| [x[2 * i], x[2 * i + 1]])
+                .collect();
+            let step = |x: &mut [f64], delta: &[f64]| {
+                for (at, i) in piece.points.iter().enumerate() {
+                    x[2 * i] = from[2 * at] + delta[2 * at];
+                    x[2 * i + 1] = from[2 * at + 1] + delta[2 * at + 1];
+                }
+            };
+            let mut improved = false;
+            for _ in 0..12 {
+                let Some(delta) = normal.solve(lambda, &b) else {
+                    lambda *= 10.0;
+                    continue;
+                };
+                step(x, &delta);
+                let next = self.evaluate(piece, x);
+                if square(&next) < square(&r) {
+                    r = next;
+                    lambda = (lambda * 0.3).min(square(&r)).max(1e-12);
+                    left.push(square(&r));
+                    improved = true;
+                    break;
+                }
+                lambda *= 10.0;
+            }
+            if !improved {
+                step(x, &vec![0.0; 2 * piece.points.len()]);
+                break;
+            }
+        }
+        (iterations, largest(&r))
+    }
+
+    /// Moves the points so that the constraints for which `asked` is true hold, in every piece where they can. Returns
+    /// for each constraint whether the pieces it reaches are such.
+    pub(crate) fn hold(&mut self, asked: &[bool]) -> Vec<bool> {
+        let (pieces, slot) = self.pieces(asked);
+        let mut holds = vec![true; self.parts.len()];
+        let mut stuck = vec![false; self.ids.len()];
+        let mut x = self.x.clone();
+        for piece in &pieces {
+            let kept = self.settle(piece, &slot, &mut x, QUICK).1 <= SOLVE_TOLERANCE;
+            for part in &piece.parts {
+                holds[*part] = kept;
+            }
+            for i in &piece.points {
+                stuck[*i] = !kept;
+                if !kept {
+                    x[2 * i] = self.x[2 * i];
+                    x[2 * i + 1] = self.x[2 * i + 1];
+                }
+            }
+        }
+        for (held, part) in holds.iter_mut().zip(&self.parts) {
+            *held = *held && part.points.iter().all(|i| !stuck[*i]);
+        }
+        self.x = x;
+        holds
+    }
+
+    /// Whether a constraint could hold if it were the only one.
+    pub(crate) fn alone(&self, part: usize) -> bool {
+        let piece = Piece {
+            points: self.parts[part].points.clone(),
+            parts: vec![part],
+        };
+        let mut slot = vec![0; self.ids.len()];
+        for (at, i) in piece.points.iter().enumerate() {
+            slot[*i] = at;
+        }
+        self.settle(&piece, &slot, &mut self.x.clone(), QUICK).1 <= SOLVE_TOLERANCE
+    }
+
+    /// Which of the constraints for which `among` is true, taken in order, are not implied by the ones before them where
+    /// the points are now: each is `true` when its equations add something (to first order). Lets a caller pick the
+    /// constraints that can all hold without trying them one at a time. One for which `well` is true must add a good part
+    /// of its own, since one that nearly follows from the others is what a system is slow to solve for.
+    pub(crate) fn independent(&self, among: &[bool], well: impl Fn(usize) -> bool) -> Vec<bool> {
+        const GOOD_PART: f64 = 0.1;
+        let (pieces, slot) = self.pieces(among);
+        let mut x = self.x.clone();
+        let mut adds = vec![false; self.parts.len()];
+        for piece in &pieces {
+            let rows = self.jacobian(piece, &slot, &mut x);
+            let asked = rows
+                .iter()
+                .map(|(part, row)| (row, if well(*part) { GOOD_PART } else { REST }));
+            let new = independent(asked, 2 * piece.points.len(), 1e-12);
+            for ((part, _), new) in rows.iter().zip(new) {
+                adds[*part] |= new;
+            }
+        }
+        // What holds a point where it is adds that, the first time.
+        let mut held: HashSet<ObjectId> = HashSet::new();
+        for (part, adds) in self.parts.iter().zip(&mut adds) {
+            if let Constraint::Fixed { point, .. } = part.constraint {
+                *adds |= self.held.contains(&point) && held.insert(point);
+            }
+        }
+        adds
+    }
+
+    /// The points that are not where they were at first.
+    pub(crate) fn moved(&self) -> impl Iterator<Item = (ObjectId, Vec2)> + '_ {
+        self.ids.iter().enumerate().filter_map(|(i, id)| {
+            let position = self.place(&self.x, i);
+            (position != self.start[i] && position.is_valid()).then_some((*id, position))
+        })
     }
 }
 
-/// Which of `constraints`, taken in order, are not implied by the ones before them at the points' positions
-/// now: each is `true` when its equations add something (to first order). Lets a caller pick the constraints
-/// that can all hold without trying them one at a time.
-pub(crate) fn independent(construction: &Construction, constraints: &[Constraint]) -> Vec<bool> {
-    let Some(setup) = Setup::new(construction, constraints.to_vec()) else {
-        return vec![false; constraints.len()];
-    };
-    let x: Vec<f64> = setup.start.iter().flat_map(|p| [p.x, p.y]).collect();
-    let rows = setup.jacobian(&x);
-    let at = {
-        let map = setup.lookup(&x);
-        move |id: ObjectId| map[&id]
-    };
-    let mut basis: Vec<Vec<f64>> = Vec::new();
-    let mut row = 0;
-    let mut out = Vec::new();
-    for constraint in constraints {
-        let mut count = Vec::new();
-        setup.residuals(constraint, &at, &mut count);
-        let mut adds = false;
-        for r in &rows[row..row + count.len()] {
-            let mut v = r.clone();
-            let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
-            if norm <= 1e-12 {
-                continue;
-            }
-            v.iter_mut().for_each(|a| *a /= norm);
-            for b in &basis {
-                let dot: f64 = v.iter().zip(b).map(|(a, b)| a * b).sum();
-                v.iter_mut().zip(b).for_each(|(a, b)| *a -= dot * b);
-            }
-            let rest = v.iter().map(|a| a * a).sum::<f64>().sqrt();
-            if rest > 1e-6 {
-                v.iter_mut().for_each(|a| *a /= rest);
-                basis.push(v);
-                adds = true;
-            }
-        }
-        row += count.len();
-        out.push(adds);
-    }
-    out
-}
-
-/// The largest residual of `constraints` at the points' positions now.
-pub(crate) fn largest_residual(construction: &Construction, constraints: &[Constraint]) -> f64 {
-    let Some(setup) = Setup::new(construction, constraints.to_vec()) else {
-        return 0.0;
-    };
-    let x: Vec<f64> = setup.start.iter().flat_map(|p| [p.x, p.y]).collect();
-    setup
-        .evaluate(&x)
-        .iter()
-        .fold(0.0f64, |a, v| a.max(v.abs()))
+fn largest(residuals: &[f64]) -> f64 {
+    residuals.iter().fold(0.0, |a, v| a.max(v.abs()))
 }
 
 /// Solves the construction's constraints and moves points accordingly. The construction is left
 /// untouched when the system is inconsistent.
 pub fn solve(construction: &mut Construction) -> SolveReport {
-    solve_within(construction, MAX_ITERATIONS)
-}
-
-/// [`solve`] with at most `turns` iterations: for asking quickly whether a system holds from where the points are.
-pub(crate) fn solve_within(construction: &mut Construction, turns: usize) -> SolveReport {
-    let Some(setup) = Setup::new(construction, construction.constraints.clone()) else {
+    if construction.constraints.is_empty() {
         return SolveReport {
             status: SolveStatus::UnderConstrained,
             degrees_of_freedom: 0,
@@ -794,86 +1028,25 @@ pub(crate) fn solve_within(construction: &mut Construction, turns: usize) -> Sol
             message: "No constraints yet.".into(),
             moved: Vec::new(),
         };
-    };
-    let (ids, start, constraints) = (&setup.ids, &setup.start, &setup.constraints);
-    let lookup = |x: &[f64]| setup.lookup(x);
-    let residuals = |constraint: &Constraint, at: &dyn Fn(ObjectId) -> Vec2, out: &mut Vec<f64>| {
-        setup.residuals(constraint, at, out)
-    };
-    let n = ids.len() * 2;
-    let evaluate = |x: &[f64]| setup.evaluate(x);
-    let jacobian = |x: &[f64]| setup.jacobian(x);
-
-    let mut x: Vec<f64> = start.iter().flat_map(|p| [p.x, p.y]).collect();
-    let norm = |r: &[f64]| r.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-    let mut r = evaluate(&x);
-    let mut lambda = 1e-3;
-    let mut iterations = 0;
-    while iterations < turns && norm(&r) > 1e-12 {
-        iterations += 1;
-        let j = jacobian(&x);
-        // Normal equations (JᵀJ + λI) δ = −Jᵀ r.
-        let mut a = vec![vec![0.0; n]; n];
-        let mut b = vec![0.0; n];
-        for (row, residual) in j.iter().zip(&r) {
-            for p in 0..n {
-                b[p] -= row[p] * residual;
-                for q in 0..n {
-                    a[p][q] += row[p] * row[q];
-                }
-            }
-        }
-        let mut improved = false;
-        for _ in 0..12 {
-            let mut damped = a.clone();
-            for (p, row) in damped.iter_mut().enumerate() {
-                row[p] += lambda;
-            }
-            let Some(delta) = solve_linear(damped, b.clone()) else {
-                lambda *= 10.0;
-                continue;
-            };
-            let candidate: Vec<f64> = x.iter().zip(&delta).map(|(v, d)| v + d).collect();
-            let next = evaluate(&candidate);
-            if next.iter().map(|v| v * v).sum::<f64>() < r.iter().map(|v| v * v).sum::<f64>() {
-                x = candidate;
-                r = next;
-                lambda = (lambda * 0.3).max(1e-12);
-                improved = true;
-                break;
-            }
-            lambda *= 10.0;
-        }
-        if !improved {
-            break;
-        }
     }
-
-    let residual = norm(&r);
-    let failing: Vec<usize> = if residual > SOLVE_TOLERANCE {
-        let mut row = 0;
-        let mut bad = Vec::new();
-        for (i, constraint) in constraints.iter().enumerate() {
-            let mut local = Vec::new();
-            let map = lookup(&x);
-            let at = |id: ObjectId| map[&id];
-            residuals(constraint, &at, &mut local);
-            if local.iter().any(|v| v.abs() > SOLVE_TOLERANCE) {
-                bad.push(i);
-            }
-            row += local.len();
-        }
-        debug_assert_eq!(row, r.len());
-        bad
-    } else {
-        Vec::new()
-    };
-
+    let mut system = System::new(construction, construction.constraints.clone());
+    let (pieces, slot) = system.pieces(&vec![true; system.parts.len()]);
+    let mut x = system.x.clone();
+    let (mut iterations, mut residual) = (0, 0.0f64);
+    for piece in &pieces {
+        let (took, left) = system.settle(piece, &slot, &mut x, THOROUGH);
+        iterations = iterations.max(took);
+        residual = residual.max(left);
+    }
+    system.x = x;
     if residual > SOLVE_TOLERANCE {
+        let failing: Vec<usize> = (0..system.parts.len())
+            .filter(|i| system.residual(*i) > SOLVE_TOLERANCE)
+            .collect();
         let list: Vec<String> = failing
             .iter()
             .take(4)
-            .map(|i| constraints[*i].describe())
+            .map(|i| construction.constraints[*i].describe())
             .collect();
         return SolveReport {
             status: SolveStatus::Inconsistent,
@@ -890,16 +1063,25 @@ pub(crate) fn solve_within(construction: &mut Construction, turns: usize) -> Sol
         };
     }
 
-    let rank = matrix_rank(jacobian(&x));
-    let rows = r.len();
-    let (dof, redundant) = (n - rank.min(n), rows - rank.min(rows));
-    let mut moved = Vec::new();
-    for (i, id) in ids.iter().enumerate() {
-        let position = setup.place(&x, i);
-        if position != start[i] && position.is_valid() {
-            moved.push((*id, position));
-        }
+    // Points held in place have no freedom, and take the two equations that hold them.
+    let (mut dof, mut redundant) = (0, 0);
+    let mut x = system.x.clone();
+    for piece in &pieces {
+        let rows = system.jacobian(piece, &slot, &mut x);
+        let scale = rows
+            .iter()
+            .flat_map(|(_, row)| row)
+            .fold(1e-12f64, |a, (_, v)| a.max(v.abs()));
+        let unknowns = 2 * piece.points.len();
+        let rank = independent(rows.iter().map(|r| (&r.1, REST)), unknowns, REST * scale)
+            .into_iter()
+            .filter(|adds| *adds)
+            .count();
+        dof += unknowns - rank;
+        redundant += system.evaluate(piece, &x).len() - rank;
     }
+    redundant -= 2 * system.held.len();
+    let moved: Vec<(ObjectId, Vec2)> = system.moved().collect();
     for (id, position) in &moved {
         let _ = construction.move_point(*id, *position);
     }
@@ -925,77 +1107,10 @@ pub(crate) fn solve_within(construction: &mut Construction, turns: usize) -> Sol
         redundant,
         iterations,
         residual,
-        failing,
+        failing: Vec::new(),
         message,
         moved,
     }
-}
-
-/// Gaussian elimination with partial pivoting; `None` for a singular system.
-fn solve_linear(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
-    let n = b.len();
-    for col in 0..n {
-        let pivot = (col..n).max_by(|&p, &q| a[p][col].abs().total_cmp(&a[q][col].abs()))?;
-        if a[pivot][col].abs() < 1e-300 {
-            return None;
-        }
-        a.swap(col, pivot);
-        b.swap(col, pivot);
-        for row in col + 1..n {
-            let factor = a[row][col] / a[col][col];
-            for k in col..n {
-                a[row][k] -= factor * a[col][k];
-            }
-            b[row] -= factor * b[col];
-        }
-    }
-    let mut x = vec![0.0; n];
-    for row in (0..n).rev() {
-        let tail: f64 = (row + 1..n).map(|k| a[row][k] * x[k]).sum();
-        x[row] = (b[row] - tail) / a[row][row];
-        if !x[row].is_finite() {
-            return None;
-        }
-    }
-    Some(x)
-}
-
-/// Numerical rank by elimination with full pivoting and a relative tolerance.
-fn matrix_rank(mut m: Vec<Vec<f64>>) -> usize {
-    let rows = m.len();
-    let cols = m.first().map_or(0, Vec::len);
-    let scale = m
-        .iter()
-        .flatten()
-        .fold(0.0f64, |a, v| a.max(v.abs()))
-        .max(1e-12);
-    let tolerance = 1e-6 * scale;
-    let mut rank = 0;
-    for _ in 0..rows.min(cols) {
-        let mut best = (0.0, rank, rank);
-        for r in rank..rows {
-            for c in rank..cols {
-                if m[r][c].abs() > best.0 {
-                    best = (m[r][c].abs(), r, c);
-                }
-            }
-        }
-        if best.0 <= tolerance {
-            break;
-        }
-        m.swap(rank, best.1);
-        for row in m.iter_mut() {
-            row.swap(rank, best.2);
-        }
-        for r in rank + 1..rows {
-            let factor = m[r][rank] / m[rank][rank];
-            for c in rank..cols {
-                m[r][c] -= factor * m[rank][c];
-            }
-        }
-        rank += 1;
-    }
-    rank
 }
 
 #[cfg(test)]
@@ -1059,6 +1174,46 @@ mod tests {
     }
 
     #[test]
+    fn a_long_frame_of_bars_is_solved_and_its_freedom_counted() {
+        // Eighty points in a strip of triangles whose sides are all to be 1, two loose bars beside it.
+        let mut c = Construction::new();
+        let ids: Vec<ObjectId> = (0..80)
+            .map(|i| {
+                let (x, y) = (0.52 * f64::from(i), 0.8 * f64::from(i % 2));
+                c.add_point(Vec2::new(x, y)).unwrap()
+            })
+            .collect();
+        let loose: Vec<ObjectId> = (0..4)
+            .map(|i| c.add_point(Vec2::new(f64::from(i), 5.0)).unwrap())
+            .collect();
+        let bar = |a: ObjectId, b: ObjectId| Constraint::Distance { a, b, value: 1.0 };
+        for step in [1, 2] {
+            for (a, b) in ids.iter().zip(&ids[step..]) {
+                c.constraints.push(bar(*a, *b));
+            }
+        }
+        c.constraints.push(bar(loose[0], loose[1]));
+        c.constraints.push(bar(loose[2], loose[3]));
+        let report = c.solve_constraints();
+        assert_eq!(report.status, SolveStatus::UnderConstrained);
+        // Each of the three pieces still moves and turns.
+        assert_eq!((report.degrees_of_freedom, report.redundant), (9, 0));
+        let at = c.positions();
+        for (a, b) in ids.iter().zip(&ids[2..]) {
+            assert!((at[a].distance(at[b]) - 1.0).abs() < 1e-7);
+        }
+        // One more bar than the strip has room for, at the length it has: it follows from the others.
+        c.constraints.push(Constraint::Distance {
+            a: ids[0],
+            b: ids[79],
+            value: at[&ids[0]].distance(at[&ids[79]]),
+        });
+        let report = c.solve_constraints();
+        assert_eq!(report.status, SolveStatus::OverConstrained);
+        assert_eq!((report.degrees_of_freedom, report.redundant), (9, 1));
+    }
+
+    #[test]
     fn redundant_constraints_are_reported_as_over_constrained() {
         let (mut c, [a, b, d, e]) = square_setup();
         c.add_constraint(Constraint::Horizontal { a, b }).unwrap();
@@ -1100,7 +1255,7 @@ mod tests {
                 .unwrap();
             c.positions()
                 .into_iter()
-                .collect::<BTreeMap<_, _>>()
+                .collect::<std::collections::BTreeMap<_, _>>()
                 .values()
                 .map(|p| (p.x.to_bits(), p.y.to_bits()))
                 .collect::<Vec<_>>()

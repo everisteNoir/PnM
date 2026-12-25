@@ -392,6 +392,8 @@ function scene(count, geometry) {
   const objects = [];
   const points = Math.max(2, Math.floor(count / 2));
   for (let i = 1; i <= points; i++) objects.push({ id: i, kind: { type: 'point', data: { position: { x: (random() - .5) * 2 * spread * 1.6, y: (random() - .5) * 2 * spread } } } });
+  // One is in the middle of the canvas in every model, where it can be taken hold of.
+  objects[0].kind.data.position = { x: 0, y: 0 };
   for (let i = 1; i < points && objects.length < count; i++) {
     const id = objects.length + 1;
     objects.push({ id, kind: i % 3 === 2 ? { type: 'circle', data: { center: i, through: i + 1 } } : { type: 'segment', data: { start: i, end: i + 1 } } });
@@ -399,10 +401,10 @@ function scene(count, geometry) {
   return JSON.stringify({ schema_version: 2, next_id: objects.length + 1, metadata: {}, objects, ...(geometry ? { geometry } : {}) });
 }
 
-/** Frame times of real interactions: the same scene in the flat plane and in three Cayley–Klein planes. */
+/** Frame times of real interactions: the same scene in the flat plane and in Cayley–Klein planes, three as charts and two with true angles. */
 async function benchInteract(page, count) {
-  const ck = (k1, k2) => ({ family: 'cayley_klein', model: 'cayley_klein_chart', signature: { k1, k2 } });
-  const planes = [['Euclidean', null], ['Galilean', ck(0, 0)], ['de Sitter', ck(-1, -1)], ['Co-Euclidean', ck(1, 0)]];
+  const ck = (k1, k2, model = 'chart') => ({ family: 'cayley_klein', model: `cayley_klein_${model}`, signature: { k1, k2 } });
+  const planes = [['Euclidean', null], ['Galilean', ck(0, 0)], ['de Sitter', ck(-1, -1)], ['Co-Euclidean', ck(1, 0)], ['de Sitter, true angles', ck(-1, -1, 'conformal')], ['Co-Euclidean, true angles', ck(1, 0, 'conformal')]];
   const show = (t) => `${t.p50.toFixed(1)} / ${t.p90.toFixed(1)} / ${t.worst.toFixed(1)}`;
   console.log(`bench-interact · ${count} objects · frame ms as median / p90 / worst (16.7 is one frame at 60 Hz)`);
   for (const [name, geometry] of planes) {
@@ -420,6 +422,9 @@ async function benchInteract(page, count) {
     await page.click(640, 300);
     row.preview = await frames(page, () => glide(page, 60, (i) => [640 + Math.cos(i / 5) * (60 + i * 3), 300 + Math.sin(i / 5) * (40 + i)]));
     await page.key('Escape'); await page.key('Escape'); await page.key('v');
+    await sleep(400);
+    const middle = await page.evaluate('[innerWidth / 2, innerHeight / 2]');
+    row.drag = await frames(page, async () => { await press(page, 'mousePressed', ...middle); await glide(page, 60, (i) => [middle[0] + 60 * Math.sin(i / 9), middle[1] + 40 * Math.sin(i / 6)], { button: 'left', buttons: 1 }); await press(page, 'mouseReleased', ...middle); });
     await sleep(400);
     const slider = await page.evaluate(`(() => { const e = document.querySelector('.time-row input') ?? document.querySelector('input[aria-label="Curvature K"]'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.right, b.top + b.height / 2]; })()`);
     if (slider) {
@@ -510,7 +515,8 @@ const TESTS = [
     const before = JSON.stringify((await page.objects())[0].kind.data.position);
     await page.key('v');
     await page.drag(A, [420, 600]);
-    const moved = await page.untilDraft((list) => JSON.stringify(list[0].kind.data.position) !== before, 'the point to move');
+    // A draft may be kept while the point is still on its way.
+    const moved = await page.untilDraft((list) => list[0].kind.data.position.y < -3.8, 'the point to move');
     const after = JSON.stringify(moved[0].kind.data.position);
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => JSON.stringify(list[0].kind.data.position) === before, 'undo');
@@ -1391,6 +1397,104 @@ const TESTS = [
     await page.click(702, 435);
     await page.untilDraft((list) => kinds(list).endsWith(',segment,intersection,intersection'), 'the two points where they meet');
   }],
+  ['shows de Sitter space with true angles, and builds and drags in that picture', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="de Sitter"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k1 === -1`, 'de Sitter space');
+    await bent(page);
+    await page.key('Escape');
+    await page.key('s');
+    await page.click(600, 420);
+    await page.click(690, 340);
+    await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment');
+    await page.key('Escape');
+    const places = async () => JSON.stringify((await page.objects()).filter((o) => o.kind.type === 'point').map((o) => o.kind.data.position));
+    const before = await places();
+    const name = () => page.evaluate(`document.querySelector('button.view-toggle').textContent`);
+    expect((await name()) === 'Chart', `the picture is called ${await name()}`);
+    await page.press('button.view-toggle');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.model === 'cayley_klein_conformal'`, 'the picture with true angles to be saved');
+    await page.until(`document.querySelector('button.view-toggle').textContent === 'Conformal'`, 'its name on the button');
+    expect((await places()) === before, 'another picture moved the points');
+    await sleep(900);
+    // A point made there lies where the picture has it: x = 2x' / (w + √Q) on the screen, for x' in the chart.
+    await page.key('p');
+    await page.click(740, 420);
+    const made = (await page.untilDraft((list) => kinds(list) === 'point,point,segment,point', 'a point in that picture'))[3].kind.data.position;
+    await page.click(540, 380);
+    const other = (await page.untilDraft((list) => kinds(list).endsWith(',point,point'), 'a second point'))[4].kind.data.position;
+    const seen = ({ x, y }) => { const q = Math.sqrt(1 - (-1 * x * x + y * y)); return [2 * x / (1 + q), 2 * y / (1 + q)]; };
+    const [a, b] = [seen(made), seen(other)];
+    const unit = (a[0] - b[0]) / 200;
+    expect(unit > 0 && Math.abs((a[1] - b[1]) / -40 / unit - 1) < 0.02, `two clicks are ${a} and ${b} in the picture`);
+    await page.key('Escape');
+    await page.key('v');
+    await page.drag([740, 420], [770, 380]);
+    await page.untilDraft((list) => list[3].kind.data.position.y > made.y, 'the point to follow the pointer there');
+    // At K = 0 both pictures are one, and there is nothing to choose.
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-cell[aria-label^="Galilean"]');
+    await page.until(`document.querySelector('button.view-toggle')?.disabled === true`, 'the button to rest at K = 0');
+  }],
+  ['puts points on an arc of de Sitter space and on a Galilean circle, and one at infinity', async (page) => {
+    await start(page);
+    const cell = async (name, k1, k2) => {
+      if (!(await page.evaluate(`!!document.querySelector('#ck-table')`))) await page.press('button[aria-label="Geometry"]');
+      await page.press(`.ck-cell[aria-label^="${name}"]`);
+      await page.until(`(() => { const s = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature; return s?.k1 === ${k1} && s?.k2 === ${k2}; })()`, name);
+      await bent(page);
+      await page.key('Escape');
+    };
+    const palette = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    await cell('de Sitter', -1, -1);
+    await palette('Arc (centre');
+    for (const at of [[640, 440], [600, 340], [680, 340]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,arc', 'an arc');
+    await page.key('Escape');
+    await page.key('p');
+    await page.click(640, 354);
+    const on = await page.untilDraft((list) => kinds(list).endsWith(',arc,point_on'), 'a point on the arc');
+    // It is on the arc again when the drawing is opened again.
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing')`, 'the canvas');
+    await sleep(600);
+    expect(kinds(await page.objects()) === kinds(on), 'the point on the arc was lost on the way');
+    await start(page);
+    await cell('Galilean', 0, 0);
+    await page.key('c');
+    await page.click(640, 420);
+    await page.click(700, 340);
+    await page.untilDraft((list) => kinds(list) === 'point,point,circle', 'a circle');
+    await page.key('Escape');
+    // Such a circle is two level lines; the point goes on the lower one, as far under the centre as the other is above it.
+    await page.key('p');
+    await page.click(560, 500);
+    await page.untilDraft((list) => kinds(list).endsWith(',circle,point_on'), 'a point on the lower line');
+    await page.key('Escape');
+    // Two parallels meet at infinity, and a line through a point goes there.
+    await page.key('l');
+    await page.click(420, 300);
+    await page.click(520, 260);
+    await page.untilDraft((list) => kinds(list).endsWith(',point,point,line'), 'a line');
+    await page.key('Escape');
+    await page.key('a');
+    await page.click(420, 380);
+    await page.click(470, 280);
+    await page.untilDraft((list) => kinds(list).endsWith('parallel'), 'its parallel');
+    await page.key('Escape');
+    await page.key('x');
+    await page.click(500, 268);
+    await page.click(500, 348);
+    await page.untilDraft((list) => kinds(list).endsWith('intersection'), 'the point where they meet, at infinity');
+  }],
   ['keeps the length of a segment while the Time slider is dragged', async (page) => {
     await start(page);
     await page.key('s');
@@ -2002,7 +2106,7 @@ const TESTS = [
     await page.press('.ck-cell[aria-label^="Anti-de Sitter"]');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === -1`, 'anti-de Sitter');
     await page.key('Escape');
-    await page.press('button.mode-toggle');
+    await page.press('button[aria-label="Switch to 3D"]');
     await page.until(`document.body.innerText.includes('The quadric of the plane')`, 'the quadric');
     await sleep(1200);
     await page.key('p');
@@ -2034,7 +2138,7 @@ const TESTS = [
       const plain = CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText = function (text, ...at) { window.written[this.canvas.classList.contains('space3d') ? 'space' : 'flat'].add(text); return plain.call(this, text, ...at); };
     })()`);
-    await page.press('button.mode-toggle');
+    await page.press('button[aria-label="Switch to 3D"]');
     const said = `[...window.written.space]`;
     await page.until(`${said}.includes('first line') && ${said}.includes('second line')`, 'the text on the quadric');
     await page.until(`${said}.some((t) => /^φ = [0-9.]+$/.test(t)) && ${said}.some((t) => /^[στ] = [0-9.]+$/.test(t))`, 'the angle and the distance on the quadric');
