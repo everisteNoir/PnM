@@ -5,6 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::export::{Scene, ScenePath, SceneText};
 use crate::geometry::GeometryFamily;
+use crate::marks::angle_mark;
 use crate::measure::Quantity;
 use crate::places::Drawn;
 use crate::{Construction, ObjectId, ObjectKind, Style, Vec2};
@@ -22,6 +23,8 @@ const TEXT_INSET_PX: f64 = 6.0;
 /// The size of a text, of the name of a curve, and about how wide a letter of that is.
 const TEXT_PX: f64 = 15.0;
 const NAME_PX: f64 = 16.0;
+/// How thick the marks of a line are at most.
+const MARK_PX: f64 = 1.8;
 const LETTER_PX: f64 = 9.0;
 /// Positions this far out are points at infinity of the projective chart: nothing is written there.
 const FAR: f64 = 1.0e7;
@@ -108,30 +111,41 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
     for (id, vertex, first, sweep, size) in construction.view_angles(construction.view_map()) {
         let Some(object) = shown(id) else { continue };
         let at = |angle: f64, radius: f64| vertex + Vec2::new(angle.cos(), angle.sin()) * radius;
-        let steps = 2 + (sweep / TAU * 72.0).ceil() as u32;
+        let spacetime = construction.geometry.family == GeometryFamily::Minkowski
+            || construction.ck_spacetime();
+        let mark = angle_mark(
+            object.style.as_ref(),
+            sweep,
+            construction.is_right_angle(size),
+        );
+        let place = |(part, distance): &(f64, f64)| {
+            at(first + sweep * part, ANGLE_RADIUS_PX * distance * unit)
+        };
         scene.paths.push(ScenePath {
-            runs: vec![(0..=steps)
-                .map(|i| {
-                    let angle = first + sweep * f64::from(i) / f64::from(steps);
-                    at(angle, ANGLE_RADIUS_PX * unit)
-                })
-                .collect()],
+            runs: mark
+                .runs
+                .iter()
+                .map(|run| run.iter().map(place).collect())
+                .collect(),
             filled: false,
             style: thin(&object.style, 0.85),
         });
         // The angle of parallelism is a measurement and writes its own number below.
-        if matches!(object.kind, ObjectKind::Measure { .. }) {
+        if matches!(object.kind, ObjectKind::Measure { .. })
+            || object.style.as_ref().is_some_and(|s| s.size_hidden)
+        {
             continue;
         }
         scene.texts.push(SceneText {
             name: false,
             from_left: false,
-            position: at(first + sweep / 2.0, ANGLE_LABEL_PX * unit),
+            position: at(
+                first + sweep / 2.0,
+                (ANGLE_LABEL_PX + ANGLE_RADIUS_PX * mark.outward) * unit,
+            ),
             rotation: 0.0,
             // Spacetime measures an angle as a rapidity, which is not an angle of the paper.
-            text: if construction.geometry.family == GeometryFamily::Minkowski
-                || construction.ck_spacetime()
-            {
+            text: if spacetime {
                 format!("φ = {}", number(size))
             } else {
                 format!("{:.1}°", size.to_degrees())
@@ -163,17 +177,36 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         }
     }
 
-    // The names of curves, in the size of the names of points and centred.
-    let named = |o: &&crate::GeometryObject| {
-        !o.hidden && o.kind.is_named_curve() && o.style.as_ref().is_some_and(|s| s.name_shown)
+    // The marks of lines, and the names of curves in the size of the names of points and centred.
+    let named = |o: &crate::GeometryObject| {
+        o.kind.is_named_curve() && o.style.as_ref().is_some_and(|s| s.name_shown)
     };
-    if construction.objects.iter().any(|o| named(&o)) {
+    let mut beside = (construction.objects.iter())
+        .filter(|o| !o.hidden && (named(o) || o.is_marked()))
+        .peekable();
+    if beside.peek().is_some() {
         let map = construction.view_map();
         let curves = construction.view_curves(map, pixels_per_unit, 0.25);
         let frame = (scene.min, scene.max);
         let drawn = Drawn::new(construction, map, frame, pixels_per_unit, &curves);
-        for object in construction.objects.iter().filter(named) {
-            let Some(name) = &object.label else { continue };
+        for object in beside {
+            if object.is_marked() {
+                let style = object.style.clone().unwrap_or_default();
+                let (ticks, arrows) = (style.ticks.into(), style.parallel.into());
+                let strokes = drawn.marks(object.id, ticks, arrows, None);
+                scene.paths.push(ScenePath {
+                    runs: strokes.map_or_else(Vec::new, |(_, runs)| runs),
+                    filled: false,
+                    style: Style {
+                        dash: crate::Dash::Solid,
+                        width: Some(style.width.unwrap_or(MARK_PX).min(MARK_PX)),
+                        ..style
+                    },
+                });
+            }
+            let Some(name) = object.label.as_ref().filter(|_| named(object)) else {
+                continue;
+            };
             let half = Vec2::new(0.5 * LETTER_PX * name.chars().count() as f64, 0.5 * NAME_PX);
             let moved = object.style.as_ref().and_then(|s| s.name_offset);
             if let Some(place) = drawn.name(object.id, half, moved.unwrap_or_default()) {
@@ -363,6 +396,46 @@ mod tests {
         assert!(tikz.contains("$^\\circ$") && tikz.contains("A = 6"));
         let pdf = String::from_utf8(to_pdf(&c, &options).unwrap()).unwrap();
         assert!(pdf.contains("(A = 6) Tj") && pdf.contains(" Tm "));
+    }
+
+    #[test]
+    fn marks_reach_every_format_in_one_size() {
+        for scale in [1.0, 100.0] {
+            let mut c = Construction::new();
+            let a = c.add_point(Vec2::new(3.0, 0.0) * scale).unwrap();
+            let o = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+            let b = c.add_point(Vec2::new(0.0, 4.0) * scale).unwrap();
+            let side = c.add_segment(o, a).unwrap();
+            let angle = c.add_angle(a, o, b).unwrap();
+            let marked = |ticks, parallel, square, size_hidden| Style {
+                ticks,
+                parallel,
+                square,
+                size_hidden,
+                ..Style::default()
+            };
+            let plain = build_scene(&c).unwrap();
+            assert_eq!((plain.paths.len(), plain.texts.len()), (1, 1));
+            c.set_style(side, Some(marked(2, 1, false, false))).unwrap();
+            c.set_style(angle, Some(marked(0, 0, true, true))).unwrap();
+            let scene = build_scene(&c).unwrap();
+            let [square, marks] = &scene.paths[..] else {
+                panic!("the square and the marks");
+            };
+            assert!(scene.texts.is_empty(), "the size is hidden");
+            let pixels = WIDTH_PX / scene.width();
+            let corner = square.runs[0][square.runs[0].len() / 2];
+            assert!((corner.x - corner.y).abs() * pixels < 1e-6);
+            assert!((corner.x * pixels - 0.7 * ANGLE_RADIUS_PX).abs() < 1e-6);
+            assert_eq!(marks.runs.len(), 3);
+            assert!((marks.runs[0][0].distance(marks.runs[0][1]) * pixels - 12.0).abs() < 1e-6);
+            let options = ExportOptions::default();
+            let more = |text: &str, sign: &str| text.matches(sign).count();
+            let svg = to_svg(&c, &options).unwrap();
+            assert_eq!(more(&svg, "<polyline"), 4, "{svg}");
+            assert!(more(&to_tikz(&c, &options).unwrap(), "\\draw") >= 4);
+            assert!(!to_pdf(&c, &options).unwrap().is_empty());
+        }
     }
 
     #[test]

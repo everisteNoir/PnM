@@ -13,7 +13,7 @@ use pnm_core::measure::Quantity;
 use pnm_core::metadata::{MAX_SKIPPED_ITEMS, MAX_SKIPPED_XML_BYTES};
 use pnm_core::{
     Construction, Dash, GeometryError, ImportSource, ObjectId, ObjectKind, SkippedItem, Style,
-    Vec2, MAX_ABS_COORDINATE, MAX_NAME_OFFSET, MAX_OBJECTS, MAX_PROJECT_BYTES,
+    Vec2, MAX_ABS_COORDINATE, MAX_NAME_OFFSET, MAX_OBJECTS, MAX_PARALLEL, MAX_PROJECT_BYTES,
 };
 mod space3d;
 
@@ -260,6 +260,36 @@ impl<'x> Run<'x> {
                 .construction
                 .get(id)
                 .is_some_and(|o| o.kind.is_named_curve());
+        let kind = self.construction.get(id).map(|o| &o.kind);
+        let angle = matches!(
+            kind,
+            Some(ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. })
+        );
+        if angle {
+            style.square =
+                tag("emphasizeRightAngle").and_then(|n| n.attribute("val")) != Some("false");
+            style.size_hidden =
+                tag("show").is_some_and(|show| show.attribute("label") == Some("false"));
+        }
+        let decoration = tag("decoration")
+            .and_then(|n| n.attribute("type"))
+            .and_then(|v| v.parse::<u8>().ok())
+            .unwrap_or(0);
+        let straight = kind.is_some_and(ObjectKind::is_straight);
+        match decoration {
+            0 => {}
+            1 | 2 if angle => style.arcs = decoration + 1,
+            1..=3 if straight => style.ticks = decoration,
+            4..=6 if straight => style.parallel = (decoration - 3).min(MAX_PARALLEL),
+            _ => {}
+        }
+        if decoration > 2 && angle || decoration > 5 && straight {
+            self.note(
+                Severity::Info,
+                Some(label),
+                "its marks are ones PnM does not have; it has the nearest it does have",
+            );
+        }
         if let Some(color) = tag("objColor") {
             let channel = |name: &str| color.attribute(name).and_then(|v| v.parse::<u8>().ok());
             if let (Some(r), Some(g), Some(b)) = (channel("r"), channel("g"), channel("b")) {

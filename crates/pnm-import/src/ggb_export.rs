@@ -83,6 +83,11 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             ));
             continue;
         }
+        if (object.style.as_ref()).is_some_and(|s| s.ticks > 0 && s.parallel > 0) {
+            skipped.push(format!(
+                "{tag}: written with its ticks, without its arrows for parallel lines: GeoGebra has one kind of mark on a segment"
+            ));
+        }
         let here = construction.point_position(id);
         let step: Option<Step> = match &object.kind {
             ObjectKind::Point { position } => Some(Step {
@@ -605,12 +610,37 @@ fn hidden_helper(command: &str, inputs: &[String], name: &str, element: &str) ->
 fn extras(object: &GeometryObject) -> String {
     let mut out = String::new();
     let style = object.style.clone().unwrap_or_default();
+    let angle = matches!(
+        object.kind,
+        ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. }
+    );
     let _ = write!(
         out,
         "<show object=\"{}\" label=\"{}\"/>",
         !object.hidden,
-        style.name_shown || object.kind.is_point() && !style.name_hidden
+        style.name_shown
+            || object.kind.is_point() && !style.name_hidden
+            || angle && !style.size_hidden
     );
+    if angle {
+        // What stands beside it is its size, not its name.
+        out.push_str("<labelMode val=\"2\"/>");
+        if !style.square {
+            out.push_str("<emphasizeRightAngle val=\"false\"/>");
+        }
+    }
+    let decoration = if angle {
+        style.arcs.saturating_sub(1)
+    } else if style.ticks > 0 {
+        style.ticks
+    } else if style.parallel > 0 {
+        3 + style.parallel
+    } else {
+        0
+    };
+    if decoration > 0 {
+        let _ = write!(out, "<decoration type=\"{decoration}\"/>");
+    }
     if let Some([x, y]) = style.name_offset.filter(|_| object.kind.is_point()) {
         let _ = write!(out, "<labelOffset x=\"{x:.0}\" y=\"{y:.0}\"/>");
     }
@@ -635,7 +665,7 @@ fn extras(object: &GeometryObject) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pnm_core::Vec2;
+    use pnm_core::{Style, Vec2};
 
     #[test]
     fn an_inner_angle_keeps_its_size() {
@@ -701,6 +731,82 @@ mod tests {
             matches!(named[..], [(Some("a"), ObjectKind::Segment { .. })]),
             "{named:?}"
         );
+    }
+
+    #[test]
+    fn marks_go_there_and_back_as_decorations() {
+        let mut c = Construction::new();
+        let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(4.0, 0.0)).unwrap();
+        let p = c.add_point(Vec2::new(0.0, 3.0)).unwrap();
+        let mark = |ticks, parallel, arcs, square, size_hidden| Style {
+            ticks,
+            parallel,
+            arcs,
+            square,
+            size_hidden,
+            ..Style::default()
+        };
+        let styles = [
+            (c.add_segment(a, b).unwrap(), mark(3, 0, 0, false, false)),
+            (c.add_line(b, p).unwrap(), mark(0, 2, 0, false, false)),
+            (c.add_segment(a, p).unwrap(), Style::default()),
+            (c.add_angle(b, a, p).unwrap(), mark(0, 0, 3, false, true)),
+            (c.add_angle(a, b, p).unwrap(), mark(0, 0, 2, true, false)),
+        ];
+        for (id, style) in &styles {
+            c.set_style(*id, Some(style.clone())).unwrap();
+        }
+        let exported = export_geogebra(&c);
+        assert!(exported.skipped.is_empty(), "{:?}", exported.skipped);
+        for (tag, count) in [
+            ("<decoration type=\"3\"/>", 1),
+            ("<decoration type=\"5\"/>", 1),
+            ("<decoration type=\"2\"/>", 1),
+            ("<decoration type=\"1\"/>", 1),
+            ("<emphasizeRightAngle val=\"false\"/>", 1),
+        ] {
+            assert_eq!(exported.xml.matches(tag).count(), count, "{tag}");
+        }
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        let came: Vec<Style> = (back.construction.objects().iter())
+            .filter(|o| !o.kind.is_point())
+            .map(|o| o.style.clone().unwrap_or_default())
+            .collect();
+        assert_eq!(came, styles.map(|(_, style)| style));
+        // Both on one segment are more than GeoGebra has.
+        let both = c.add_segment(b, p).unwrap();
+        c.set_style(both, Some(mark(1, 1, 0, false, false)))
+            .unwrap();
+        let skipped = export_geogebra(&c).skipped;
+        assert!(
+            matches!(&skipped[..], [one] if one.contains("ticks")),
+            "{skipped:?}"
+        );
+    }
+
+    #[test]
+    fn decorations_that_have_no_mark_here_are_named_in_the_report() {
+        let xml = r#"<geogebra format="5.0"><construction>
+          <element type="point" label="A"><coords x="0" y="0" z="1"/></element>
+          <element type="point" label="B"><coords x="4" y="0" z="1"/></element>
+          <element type="point" label="C"><coords x="0" y="4" z="1"/></element>
+          <command name="Segment"><input a0="A" a1="B"/><output a0="f"/></command>
+          <element type="segment" label="f"><decoration type="6"/></element>
+          <command name="Angle"><input a0="B" a1="A" a2="C"/><output a0="u"/></command>
+          <element type="angle" label="u"><decoration type="4"/></element>
+        </construction></geogebra>"#;
+        let back = crate::geogebra::import(xml, None).unwrap();
+        let notes = (back.report.diagnostics.iter()).filter(|d| d.message.contains("marks"));
+        assert_eq!(notes.count(), 2, "{:?}", back.report.diagnostics);
+        let style = |label: &str| {
+            let object = back.construction.objects().iter();
+            let mut found = object.filter(|o| o.label.as_deref() == Some(label));
+            found.next().unwrap().style.clone().unwrap()
+        };
+        assert_eq!((style("f").parallel, style("u").arcs), (2, 0));
+        // GeoGebra writes only when a right angle has no square.
+        assert!(style("u").square);
     }
 
     #[test]

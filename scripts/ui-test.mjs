@@ -346,11 +346,24 @@ const WRITTEN = `(() => { window.written = new Set(); const plain = CanvasRender
 const inked = async (page, act) => {
   const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!['/empty', '/around'].includes(location.pathname)) {
     window.words = {};
-    const { fillText, arc, setLineDash } = CanvasRenderingContext2D.prototype;
+    const { fillText, arc, setLineDash, beginPath, moveTo, lineTo, stroke } = CanvasRenderingContext2D.prototype;
     let last = null;
+    // What the last frame stroked on the figure: its lines as [[x, y], ...] and the radii of its arcs.
+    window.strokes = [];
+    let frame = null, path = { lines: [], arcs: [] };
     Object.assign(CanvasRenderingContext2D.prototype, {
+      beginPath() { path = { lines: [], arcs: [] }; return beginPath.call(this); },
+      moveTo(x, y) { path.lines.push([[x, y]]); return moveTo.call(this, x, y); },
+      lineTo(x, y) { if (!path.lines.length) path.lines.push([]); path.lines.at(-1).push([x, y]); return lineTo.call(this, x, y); },
+      stroke(...a) {
+        if (!a.length && this.canvas.classList?.contains('geometry-canvas')) {
+          if (frame !== document.timeline.currentTime) { frame = document.timeline.currentTime; window.strokes = []; }
+          window.strokes.push(path);
+        }
+        return stroke.apply(this, a);
+      },
       fillText(text, x, y, ...more) { window.words[text] = { x, y, width: this.measureText(text).width, ink: this.fillStyle }; return fillText.call(this, text, x, y, ...more); },
-      arc(...a) { last = a; return arc.apply(this, a); },
+      arc(...a) { last = a; path.arcs.push(a[2]); return arc.apply(this, a); },
       setLineDash(dash) { if (dash.join() === '5,6' && last) window.equator = { x: last[0], y: last[1], r: last[2] }; return setLineDash.call(this, dash); },
     });
   }` });
@@ -3391,6 +3404,62 @@ const TESTS = [
     await page.type('side');
     await page.key('Enter');
     await page.until(`!!words.side && JSON.parse(eng.solids_json())[4].label === 'side'`, 'the new name');
+  })],
+  ['marks equal and parallel segments and angles, with a square at 90°, in one size at every zoom', (page) => inked(page, async () => {
+    const side = (id, start, end) => ({ id, kind: { type: 'segment', data: { start, end } } });
+    await lesson(page, [spot(1, -1.5, -1), spot(2, 1.5, -1), spot(3, 1.5, 1), spot(4, -1.5, 1), side(5, 1, 2), side(6, 3, 4), { id: 7, kind: { type: 'angle', data: { a: 2, vertex: 1, b: 4, inner: true } } }]);
+    const choose = async (row, button) => {
+      await page.until(`(() => { const b = [...document.querySelectorAll('.inspector .object-row')].find((e) => e.textContent.includes('${row}')); b?.scrollIntoView({ block: 'center' }); return !!b; })()`, `the row “${row}”`);
+      await page.press('.inspector .object-row', row);
+      await page.until(`(() => { const b = document.querySelector('button[aria-label="${button}"]'); b?.scrollIntoView({ block: 'center' }); return !!b; })()`, `the switch “${button}”`);
+      await page.press(`button[aria-label="${button}"]`);
+      await still(page);
+    };
+    const style = (id) => page.evaluate(`JSON.stringify(eng.snapshot().objects.find((o) => o.id === ${id}).style ?? null)`);
+    // Marks are strokes of two or three points; the arcs of the angle have only a radius.
+    const marks = () => page.evaluate(`strokes.filter((s) => s.lines.length && s.lines.every((l) => l.length === 2 || l.length === 3) && s.lines.some((l) => l.length === 3)).map((s) => s.lines)`);
+    const arcs = () => page.evaluate(`strokes.flatMap((s) => (s.lines.length ? [] : s.arcs)).filter((r) => r > 20 && r < 60)`);
+    const square = () => page.evaluate(`strokes.some((s) => s.lines.some((l) => l.length === 49))`);
+    await still(page);
+    expect((await arcs()).join() === '26' && !await square(), 'an angle of an older drawing is not one arc');
+
+    await page.press('button[aria-label="Objects and properties"]');
+    for (const [row, equal] of [['Segment 5', 'Equal: 2'], ['Segment 6', 'Equal: 2']]) { await choose(row, equal); await choose(row, 'Parallel: 1'); }
+    expect(await style(5) === '{"ticks":2,"parallel":1}' && await style(6) === await style(5), `the marks are kept as ${await style(5)}`);
+    const seen = async (where) => {
+      await still(page);
+      const all = await marks();
+      expect(all.length === 2, `${where}, ${all.length} segments have marks`);
+      for (const [one, two, arrow] of all) {
+        expect(Math.abs(Math.abs(one[0][1] - one[1][1]) - 12) < .01 && Math.abs(Math.abs(two[0][0] - one[0][0]) - 6) < .01, `${where}, the ticks are ${JSON.stringify([one, two])}`);
+        // Both arrows point right, though the segments were drawn opposite ways.
+        expect(arrow[1][0] > arrow[0][0] && arrow[0][0] > two[0][0], `${where}, an arrow goes ${JSON.stringify(arrow)}`);
+      }
+    };
+    await seen('at first');
+    await page.press('button[aria-label="Zoom in"]');
+    await seen('larger');
+
+    await choose('Angle 7', 'Square at 90°');
+    expect(await square() && !(await arcs()).length && await style(7) === '{"square":true}', 'a right angle has no square');
+    await choose('Angle 7', 'Size on canvas');
+    await page.evaluate('words = {}');
+    await choose('Angle 7', 'Equal: 3');
+    expect(await page.evaluate(`!words['90.0°']`), 'the size is still written');
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.key('Escape');
+    await still(page);
+    await page.drag(await onScreen(page, -1.5, 1), await onScreen(page, -1, 1.2));
+    await still(page);
+    expect((await arcs()).map(Math.round).join() === '26,31,36' && !await square(), `an angle of another size has the arcs ${await arcs()}`);
+    await page.key('z', 'ctrl');
+    await still(page);
+    expect(await square() && !(await arcs()).length, `after undoing, there is ${await square() ? 'a' : 'no'} square, and the arcs ${await arcs()}`);
+    // The Angle tool makes such angles.
+    await pick(page, 'Angle (point');
+    for (const at of [[-1.5, 1], [1.5, 1], [1.5, -1]]) await page.click(...await onScreen(page, ...at));
+    await page.untilDraft((list) => list.length === 8, 'an angle');
+    expect(await style(8) === '{"square":true}', `a new angle has the style ${await style(8)}`);
   })],
 ];
 

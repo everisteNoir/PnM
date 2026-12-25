@@ -15,6 +15,10 @@ All notable changes to PnM are documented here.
   polygon is turned over; that of a line, a ray or a graph stands where it leaves the picture. A name keeps clear of its line, can
   be dragged, and turns with a segment. It is in SVG, PDF, TikZ, PNG and embedded figures, and goes into and out of `.ggb` files.
   In 3D the lines and vectors of space have names too, and **Rename…** in the menu names any object there.
+- **Marks for equal, parallel and right.** Properties gives a segment one to three ticks, a line one or two arrows in its middle, and an
+  angle one to three arcs; the size of an angle can be hidden while its mark stays. An angle of exactly 90° has a square, which
+  angles of older drawings get when asked. Arrows of parallel lines point the same way however the lines were drawn. The marks are only to
+  look at, keep their size at every zoom, are in SVG, PDF, TikZ, PNG and embedded figures, and go into and out of `.ggb` files.
 - **Figures from a web address, and figures inside other pages.** `?src=` opens a `.pnm.json` or `.ggb` file from the web in
   the app; with `embed=1` as well, only the figure is shown, with its sliders, zoom and a **Reset** button, for an
   `<iframe>`. `view`, `grid`, `axes` and `theme` choose how it is first shown. A figure that is only looked at leaves the
@@ -150,6 +154,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- A short presentation recorded as a video came out empty while the browser was still starting its encoder.
 - **A project in which two points stand on one spot opens again** when a line, a segment or a vector runs between them. It was
   saved, but refused when it was opened.
 - A point on a line, a circle or another curve can be dragged along it.

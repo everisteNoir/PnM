@@ -17,6 +17,7 @@
 
 use crate::euclid::CentreKind;
 use crate::geometry::GeometryFamily;
+use crate::marks::angle_mark;
 use crate::scone::{meet_conics, meet_path, sconic};
 use crate::space::Vec3;
 use crate::spherical::SpherePoint;
@@ -1768,16 +1769,21 @@ impl Construction {
                 let toward = plane_tangent(vertex, first + sweep * part)?;
                 Some(vertex.scale(radius.cos()).add(toward.scale(radius.sin())))
             };
-            let arc: Vec<Vec3> = (0..=24)
-                .filter_map(|i| at(f64::from(i) / 24.0, ANGLE_ARC))
-                .collect();
+            let mark = angle_mark(object.style.as_ref(), sweep, self.is_right_angle(sweep));
+            let run = |run: &Vec<(f64, f64)>| {
+                run.iter()
+                    .filter_map(|(part, distance)| at(*part, ANGLE_ARC * distance))
+                    .collect()
+            };
             let color = object.style.as_ref().and_then(|s| s.color.clone());
-            let mut line = Item::polyline(None, vec![arc]);
+            let mut line = Item::polyline(None, mark.runs.iter().map(run).collect());
             line.id = Some(id.0);
             line.color = color.clone();
             line.opacity = 0.85;
             out.push(line);
-            let Some(position) = at(0.5, ANGLE_ARC * ANGLE_WORDS) else {
+            let words = at(0.5, ANGLE_ARC * (ANGLE_WORDS + mark.outward))
+                .filter(|_| object.style.as_ref().is_none_or(|s| !s.size_hidden));
+            let Some(position) = words else {
                 continue;
             };
             out.push(Item {

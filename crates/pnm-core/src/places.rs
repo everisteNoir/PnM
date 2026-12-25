@@ -1,4 +1,4 @@
-//! Where the name of a curve stands on a drawing, and the middle of a curve that marks are put on.
+//! Where the name of a curve stands on a drawing. The marks at the middle of a line are in `marks`.
 //!
 //! The name of a segment stands beside its middle, on the outer side of the polygon it is a side of; that of an arc beside its
 //! middle too; that of a circle at its upper right; and that of a line, a ray or a graph where it is about to leave the
@@ -12,12 +12,12 @@ use crate::export::{arc_run, clip_parameters, function_runs, runs_within};
 use crate::geometry::{GeometryFamily, GeometryModel};
 use crate::solid::SpaceName;
 use crate::{
-    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, StraightGeometry, Vec2,
-    ViewMap, PARAMETER_TOLERANCE,
+    Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, StraightGeometry, Style,
+    Vec2, ViewMap, PARAMETER_TOLERANCE,
 };
 
-/// How far the letters of a name stay from their curve, in pixels.
-const GAP: f64 = 7.0;
+/// How far the letters of a name stay from their curve, in pixels: farther than its marks reach.
+const GAP: f64 = 9.0;
 /// How far before the end of a curve its name stands, when the end is in the picture.
 const BACK: f64 = 24.0;
 /// The least distance of a name from the edge of the picture.
@@ -41,7 +41,7 @@ pub struct NamePlace {
     pub side: f64,
 }
 
-type Run = Vec<Vec2>;
+pub(crate) type Run = Vec<Vec2>;
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
     a.x * b.y - a.y * b.x
@@ -89,7 +89,7 @@ fn length(run: &Run) -> f64 {
 }
 
 /// The place that far along a run.
-fn along(run: &Run, mut way: f64) -> Option<Place> {
+pub(crate) fn along(run: &Run, mut way: f64) -> Option<Place> {
     let mut last = None;
     for pair in run.windows(2) {
         let (step, size) = (pair[1] - pair[0], pair[0].distance(pair[1]));
@@ -109,12 +109,13 @@ fn along(run: &Run, mut way: f64) -> Option<Place> {
     last
 }
 
-/// The middle of the longest part.
-fn middle(parts: &[(Run, bool)]) -> Option<Place> {
-    let longest = parts
+/// The longest part, and its length.
+pub(crate) fn longest(parts: &[(Run, bool)]) -> Option<(Run, f64)> {
+    parts
         .iter()
-        .max_by(|a, b| length(&a.0).total_cmp(&length(&b.0)))?;
-    along(&longest.0, length(&longest.0) / 2.0)
+        .map(|(run, _)| (run, length(run)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(run, whole)| (run.clone(), whole))
 }
 
 /// The place of a run farthest to the upper right.
@@ -234,9 +235,17 @@ impl<'a> Drawn<'a> {
         }
     }
 
-    /// The middle of what is seen of a curve.
-    pub fn middle(&self, id: ObjectId) -> Option<Place> {
-        middle(&seen(&self.runs(id), self.frame))
+    /// What is seen of a curve, in pieces, each with whether it ends because it leaves the picture.
+    pub(crate) fn seen_runs(&self, id: ObjectId) -> Vec<(Run, bool)> {
+        seen(&self.runs(id), self.frame)
+    }
+
+    pub(crate) fn style(&self, id: ObjectId) -> Option<&Style> {
+        self.construction.get(id)?.style.as_ref()
+    }
+
+    pub(crate) fn pixels_per_unit(&self) -> f64 {
+        self.pixels_per_unit
     }
 
     /// Where the name of a curve stands; `None` where the curve is not seen. Half its width and height are `half` pixels, and
@@ -252,9 +261,10 @@ impl<'a> Drawn<'a> {
                 .filter(|_| kind.is_arc())
                 .map(|run| (run[0] + run[run.len() - 1]) * 0.5)
         };
+        let thick = self.style(id).map_or(0.0, Style::thick);
         let name = Name {
             half,
-            moved,
+            moved: [moved[0], moved[1] + thick],
             middle: kind.is_arc() || matches!(kind, ObjectKind::Segment { .. }),
             inside,
         };
@@ -372,7 +382,8 @@ impl Name {
             |run: &Run| run[0].distance(run[run.len() - 1]) <= length(run) * PARAMETER_TOLERANCE;
         let mut inside = self.inside;
         let place = if self.middle {
-            middle(&seen(runs, frame))?
+            let (run, whole) = longest(&seen(runs, frame))?;
+            along(&run, whole / 2.0)?
         } else if runs.len() == 1 && closed(&runs[0]) {
             let sum = runs[0].iter().fold(Vec2::new(0.0, 0.0), |sum, p| sum + *p);
             inside = Some(sum * (1.0 / runs[0].len() as f64));

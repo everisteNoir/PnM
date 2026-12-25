@@ -8,7 +8,7 @@ import { fadeEdges } from './edgeFade';
 import { glow, lowQuality } from './quality';
 import { isManim, smooth } from './theme';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
-import { isInequality, isPointObject, isVector, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
+import { isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
 /** Grid lines closer on screen than this are not drawn; they are at full strength twice as far apart. */
@@ -164,7 +164,7 @@ export function clipRunsToView(runs: Map<number, Float64Array>, view: CanvasView
  * An angle: its vertex, where the first arm leaves (radians), how far its arc opens
  * counter-clockwise, and what it measures (which is not the arc in a model that bends angles).
  */
-export interface AngleShape { vertex: Vec2; first: number; sweep: number; size: number; }
+export interface AngleShape { vertex: Vec2; first: number; sweep: number; size: number; /** Whether it is a right one. */ right: boolean; }
 let hyperbolicAngleShapes: Map<number, AngleShape> = new Map();
 export function setHyperbolicAngles(angles: Map<number, AngleShape>): void { hyperbolicAngleShapes = angles; }
 
@@ -189,7 +189,7 @@ export const coneMoving = (now: number): boolean => !!cone && now - cone.t0 < (c
 /** Reads the engine's flat `[id, x, y, first, sweep, size, ...]` angle list. */
 export function readHyperbolicAngles(flat: ArrayLike<number>): Map<number, AngleShape> {
   const map = new Map<number, AngleShape>();
-  for (let i = 0; i + 5 < flat.length; i += 6) map.set(flat[i], { vertex: { x: flat[i + 1], y: flat[i + 2] }, first: flat[i + 3], sweep: flat[i + 4], size: flat[i + 5] });
+  for (let i = 0; i + 6 < flat.length; i += 7) map.set(flat[i], { vertex: { x: flat[i + 1], y: flat[i + 2] }, first: flat[i + 3], sweep: flat[i + 4], size: flat[i + 5], right: flat[i + 6] > 0 });
   return map;
 }
 /** Screen polyline of a conic. */
@@ -503,12 +503,12 @@ export interface Pulse { x: number; y: number; t0: number; }
 export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
-export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; }
+export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; }
 export function curveShapes(): CurveShapes {
-  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames };
+  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks };
 }
 function useShapes(shapes: CurveShapes): void {
-  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames } = shapes);
+  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks } = shapes);
 }
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
@@ -1058,6 +1058,9 @@ export function drawConstruction(
     }
   }
   lay();
+  if (lineMarks.size) for (const object of construction.objects) {
+    if (lineMarks.has(object.id)) drawLineMarks(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), lit(object.id), width, height, view);
+  }
   drawNames(context, dots, width, height, dpr);
   if (curveNames.size) for (const object of construction.objects) {
     if (curveNames.has(object.id)) drawCurveName(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), width, height, view);
@@ -1463,6 +1466,67 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
   context.fill();
 }
 
+/** The arcs of an angle and the side of the square of a right one, as parts of the first arc's radius; the engine has the same for exports. */
+const ARC_GAP = .2, SQUARE = .7;
+/** How an object is marked when nothing moves. An angle: how many arcs, whether it is a square, and whether its size is written. A
+ *  line: how many ticks and arrows. */
+const marksOf = (object: GeometryObject, right = false, { style } = object): number[] => (isAngle(object) ? [style?.arcs || 1, style?.square && right ? 1 : 0, style?.size_hidden ? 0 : 1] : [style?.ticks ?? 0, style?.parallel ?? 0]);
+const TURN = 3;
+/** The parts of marks that were drawn, each on its way to where it is now or there. */
+const markMoves = new Map<number, { t0: number; from: number; to: number }>();
+/** What is drawn now of a part of a mark that goes gently to `to`. The first time it is there at once. */
+function eased(id: number, part: number, to: number): number {
+  const key = id * 4 + part, move = markMoves.get(key), now = performance.now();
+  if (!move) { markMoves.set(key, { t0: -Infinity, from: to, to }); return to; }
+  const at = move.from + (move.to - move.from) * smoothStep(Math.min(1, (now - move.t0) / NAME_MS));
+  if (move.to !== to) markMoves.set(key, { t0: now, from: at, to });
+  return at;
+}
+
+/** The marks at the middle of a line: their strokes, and which way its arrows are to point (1 forth, -1 back). */
+interface LineMarks { turn: number; strokes: Vec2[][]; }
+let lineMarks: ReadonlyMap<number, LineMarks> = new Map();
+/** The lines whose marks are drawn now, as `curve_marks` of the engine takes them. */
+export function marksToPlace(construction: Construction): number[] {
+  const out: number[] = [];
+  for (const object of construction.objects) {
+    if (!isStraight(object) || !(object.style?.ticks || object.style?.parallel || markMoves.has(object.id * 4) || markMoves.has(object.id * 4 + 1))) continue;
+    const [ticks, arrows] = marksOf(object).map((to, i) => eased(object.id, i, to)), last = lineMarks.get(object.id);
+    if (ticks || arrows) out.push(object.id, ticks, arrows, last ? eased(object.id, TURN, last.turn) : NaN);
+  }
+  return out;
+}
+
+/** Takes the strokes the engine made of them. */
+export function setLineMarks(flat: ArrayLike<number>): void {
+  if (!flat.length && !lineMarks.size) return;
+  const next = new Map<number, LineMarks>();
+  for (let i = 0; i < flat.length; i += 3 + 2 * flat[i + 2]) {
+    const run: Vec2[] = [];
+    for (let k = 0; k < flat[i + 2]; k++) run.push({ x: flat[i + 3 + 2 * k], y: flat[i + 4 + 2 * k] });
+    next.set(flat[i], { turn: flat[i + 1], strokes: conicPieces(run) });
+  }
+  lineMarks = next;
+}
+
+function drawLineMarks(context: CanvasRenderingContext2D, object: GeometryObject, alpha: number, on: boolean, width: number, height: number, view: CanvasView): void {
+  const marks = lineMarks.get(object.id);
+  if (!marks || alpha <= .003) return;
+  const { core, rgb } = strokeOf(on, toned(object, on));
+  context.save();
+  context.globalAlpha = Math.min(1, alpha);
+  context.beginPath();
+  for (const stroke of marks.strokes) stroke.forEach((p, i) => {
+    const at = screenPoint(p, width, height, view);
+    if (i) context.lineTo(at.x, at.y); else context.moveTo(at.x, at.y);
+  });
+  context.strokeStyle = `rgb(${rgb})`;
+  context.lineWidth = Math.min(core, isManim() ? 2.4 : 1.8);
+  context.lineCap = context.lineJoin = 'round';
+  context.stroke();
+  context.restore();
+}
+
 /** Angles that open or close to their other form, and the shape each had. */
 const angleMoves = new Map<number, { t0: number; from: AngleShape }>();
 
@@ -1473,7 +1537,7 @@ function angleNow(id: number): AngleShape | undefined {
   const t = smoothStep(Math.min(1, (performance.now() - move.t0) / NAME_MS)), of = (a: number, b: number) => a + (b - a) * t;
   // Both forms have an arm in common, so the arc turns by the shorter way.
   const turn = (shape.first - move.from.first) % (Math.PI * 2), first = turn > Math.PI ? turn - Math.PI * 2 : turn < -Math.PI ? turn + Math.PI * 2 : turn;
-  return { vertex: shape.vertex, first: move.from.first + first * t, sweep: of(move.from.sweep, shape.sweep), size: of(move.from.size, shape.size) };
+  return { vertex: shape.vertex, first: move.from.first + first * t, sweep: of(move.from.sweep, shape.sweep), size: of(move.from.size, shape.size), right: shape.right };
 }
 
 /** Angles: an arc at the vertex that opens anticlockwise, with its size in degrees. */
@@ -1486,13 +1550,34 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     const { vertex, first, sweep, size } = shape;
     const v = screenPoint(vertex, width, height, view);
     const manim = isManim();
+    const [arcs, square, written] = marksOf(object, shape.right).map((to, i) => eased(object.id, i, to));
+    /** Goes along the arc of that number, or the first along the square as far as it is one. */
+    const trace = (k: number) => {
+      const reach = radius * (1 + ARC_GAP * k), at = (part: number, distance: number) => context.lineTo(v.x + distance * Math.cos(first + part * sweep), v.y - distance * Math.sin(first + part * sweep));
+      if (!square || k) context.arc(v.x, v.y, reach, -first, -(first + sweep), true);
+      else for (let i = 0; i <= 48; i++) {
+        const side = radius * SQUARE * Math.sin(sweep) / Math.max(Math.sin(i / 48 * sweep), Math.sin((1 - i / 48) * sweep));
+        at(i / 48, reach + (side - reach) * square);
+      }
+    };
+    /** The arcs beside the first, the last one as far as it is there; a square has none. */
+    const others = (lineWidth: number) => {
+      context.lineWidth = lineWidth;
+      for (let k = 1; k < arcs && square < 1; k++) {
+        context.globalAlpha = Math.min(1, arcs - k) * (1 - square);
+        context.beginPath();
+        trace(k);
+        context.stroke();
+      }
+      context.globalAlpha = 1;
+    };
     // The Manim stage marks an angle as a filled jade wedge with a thin edge of the stage's colour, its name inside.
     const radius = manim ? 36 : 26;
     context.save();
     if (manim) {
       context.beginPath();
       context.moveTo(v.x, v.y);
-      context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
+      trace(0);
       context.closePath();
       const own = object.style?.color ? rgbOf(object.style) : MANIM_JADE;
       context.fillStyle = `rgba(${lit(object.id) ? accent() : own},.85)`;
@@ -1500,7 +1585,10 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
       context.strokeStyle = `rgba(${behind('17,17,17')},.9)`;
       context.lineWidth = 1.5;
       context.stroke();
-      if (object.kind.type !== 'measure') {
+      context.strokeStyle = `rgb(${lit(object.id) ? accent() : own})`;
+      others(2.2);
+      context.globalAlpha = written;
+      if (object.kind.type !== 'measure' && written) {
         const mid = first + sweep / 2;
         const text = object.label ?? `${(size * 180 / Math.PI).toFixed(0)}°`;
         context.fillStyle = `rgb(${behind('17,17,17')})`;
@@ -1508,24 +1596,28 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
         const px = object.label ? 17 : 12;
         context.font = `${px}px KaTeX_Main, serif`;
         const w = context.measureText(text).width;
-        drawTexName(context, text, v.x + radius * .62 * Math.cos(mid) - w / 2, v.y - radius * .62 * Math.sin(mid), px);
+        // In the middle of the wedge, or of the square.
+        const out = radius * (.62 - .12 * square);
+        drawTexName(context, text, v.x + out * Math.cos(mid) - w / 2, v.y - out * Math.sin(mid), px);
       }
       context.restore();
       continue;
     }
     context.beginPath();
-    context.arc(v.x, v.y, radius, -first, -(first + sweep), true);
+    trace(0);
     context.strokeStyle = `rgba(${inkOf(toned(object, lit(object.id)), lit(object.id))},${lit(object.id) ? 1 : .85})`;
     context.lineWidth = lit(object.id) ? 2 : 1.4;
     context.stroke();
-    const mid = first + sweep / 2;
+    others(context.lineWidth);
+    const mid = first + sweep / 2, out = radius * (1 + ARC_GAP * (arcs - 1) * (1 - square)) + 18;
     // The angle of parallelism is a measurement and writes its own number.
-    if (object.kind.type === 'measure') { context.restore(); continue; }
+    if (object.kind.type === 'measure' || !written) { context.restore(); continue; }
+    context.globalAlpha = written;
     context.fillStyle = `rgba(${inkRgb()},.75)`;
     context.font = uiFont(11);
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(spacetime ? `φ = ${measureNumber(size)}` : `${(size * 180 / Math.PI).toFixed(1)}°`, v.x + (radius + 18) * Math.cos(mid), v.y - (radius + 18) * Math.sin(mid));
+    context.fillText(spacetime ? `φ = ${measureNumber(size)}` : `${(size * 180 / Math.PI).toFixed(1)}°`, v.x + out * Math.cos(mid), v.y - out * Math.sin(mid));
     context.restore();
   }
 }
@@ -1844,6 +1936,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
       } else {
         drawFill(context, maps, object, width, height, view, 1, false, alpha);
         drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
+        drawLineMarks(context, object, alpha, false, width, height, view);
         drawCurveName(context, object, alpha, width, height, view);
         if (object.style?.arrow && object.kind.type === 'segment') {
           context.globalAlpha = Math.min(1, alpha);
@@ -2041,6 +2134,15 @@ export function followNames(before: readonly GeometryObject[], after: readonly G
     const from = object.kind.type === 'angle' && inner.has(object.id) && inner.get(object.id) !== !!object.kind.data.inner && angleNow(object.id);
     if (from) angleMoves.set(object.id, { t0: performance.now(), from });
   }
+  // What an object was marked by is where its marks start from.
+  const marked = ({ style }: GeometryObject) => !!style && !!(style.ticks || style.parallel || style.arcs || style.square || style.size_hidden);
+  const had = new Map(before.map((object) => [object.id, object]));
+  for (const object of after) {
+    const old = had.get(object.id);
+    if (!old || !(marked(old) || marked(object)) || old.kind.type !== object.kind.type) continue;
+    // Whether an angle was a right one is known where it is drawn.
+    marksOf(old, hyperbolicAngleShapes.get(object.id)?.right).forEach((from, part) => eased(object.id, part, from));
+  }
   const placed = (object: GeometryObject) => object.style?.name_hidden || object.style?.name_offset || object.style?.name_shown;
   if (!before.some(placed) && !after.some(placed)) return;
   const was = new Map(before.map((object) => [object.id, object]));
@@ -2055,6 +2157,7 @@ export function followNames(before: readonly GeometryObject[], after: readonly G
 export function namesMoving(now: number): boolean {
   for (const moves of [nameMoves, angleMoves]) for (const [id, move] of moves) if (now - move.t0 > NAME_MS) moves.delete(id);
   for (const name of curveNames.values()) if (nameGlides(name, now)) return true;
+  for (const move of markMoves.values()) if (now - move.t0 < NAME_MS) return true;
   return nameMoves.size + angleMoves.size > 0;
 }
 

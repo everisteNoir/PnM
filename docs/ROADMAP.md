@@ -182,7 +182,7 @@ and what is new is in SVG, PDF, TikZ, PNG and embedded figures, in both themes.
 
 - [x] 1. The inner angle: an `Angle` that never passes 180°, the default of the tool; the arc, its number and `{α}` agree in every geometry.
 - [x] 2. Names of segments, lines, rays, vectors, circles and graphs on the figure, off by default, outside the polygon a side belongs to.
-- [ ] 3. Marks: one to three arcs or a square on angles, one to three ticks on segments, one or two arrows for parallels. Only to look at.
+- [x] 3. Marks: one to three arcs or a square on angles, one to three ticks on segments, one or two arrows for parallels. Only to look at.
 - [ ] 4. A step for sliders: `n = 3, 1..10, 1`.
 - [ ] 5. Points moved by the keyboard, in the app and in embedded figures.
 - [ ] 6. Formulas between `$…$` in texts on the figure, with live values as `\val{…}`.

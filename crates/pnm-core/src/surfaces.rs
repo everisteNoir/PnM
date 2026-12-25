@@ -12,6 +12,7 @@ use crate::bend::Blockers;
 use crate::conformal::Shape;
 use crate::geometry::GeometryFamily;
 use crate::geometry::{SurfaceConfig, SurfaceKind};
+use crate::marks::angle_mark;
 use crate::quotient::Glue;
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
@@ -751,12 +752,21 @@ impl Construction {
                 let (sin, cos) = (first + sweep * part).sin_cos();
                 vertex + Vec2::new(cos, sin) * radius
             };
-            let arc: Vec<Vec2> = (0..=24).map(|i| at(f64::from(i) / 24.0, radius)).collect();
-            out.push(line(object, &[arc], 0.85));
+            let mark = angle_mark(object.style.as_ref(), sweep, self.is_right_angle(size));
+            let run = |run: &Vec<(f64, f64)>| {
+                run.iter()
+                    .map(|(part, distance)| at(*part, radius * distance))
+                    .collect()
+            };
+            let runs: Vec<Vec<Vec2>> = mark.runs.iter().map(run).collect();
+            out.push(line(object, &runs, 0.85));
+            if object.style.as_ref().is_some_and(|s| s.size_hidden) {
+                continue;
+            }
             out.push(words(
                 object,
                 format!("{:.1}°", size.to_degrees()),
-                at(0.5, radius * ANGLE_WORDS),
+                at(0.5, radius * (ANGLE_WORDS + mark.outward)),
             ));
         }
         let texts = self.text_positions();

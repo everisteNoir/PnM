@@ -31,6 +31,7 @@ pub mod hyperbolic;
 pub mod inversive;
 mod kappa;
 mod live;
+pub mod marks;
 pub mod measure;
 mod meet;
 pub mod metadata;
@@ -68,7 +69,7 @@ pub use history::{BendReport, History};
 pub use meet::Meeting;
 pub use metadata::{ImportSource, Metadata, SkippedItem};
 pub use nconstruct::Ruling;
-pub use style::{Dash, Style, MAX_NAME_OFFSET};
+pub use style::{Dash, Style, MAX_NAME_OFFSET, MAX_PARALLEL};
 
 use serde::{Deserialize, Serialize};
 use std::cell::{OnceCell, RefCell};

@@ -13,6 +13,10 @@ pub const MAX_TEXT_SIZE: f64 = 40.0;
 pub const DEFAULT_TEXT_SIZE: f64 = 12.0;
 /// How far a name may be moved from its usual place, in pixels along each axis.
 pub const MAX_NAME_OFFSET: f64 = 120.0;
+/// How many ticks, arrows and arcs an object may be marked by.
+pub const MAX_TICKS: u8 = 3;
+pub const MAX_PARALLEL: u8 = 2;
+pub const MAX_ARCS: u8 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,10 +73,29 @@ pub struct Style {
     /// A curve drawn with its name beside it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub name_shown: bool,
+    /// Ticks across the middle of a segment, up to three: segments with as many are equal.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub ticks: u8,
+    /// Arrows on the middle of a line, up to two: lines with as many are parallel.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub parallel: u8,
+    /// The arcs of an angle, up to three: angles with as many are equal. Not set, or 1, it is one.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub arcs: u8,
+    /// An angle of 90° marked by a square.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub square: bool,
+    /// An angle drawn without its number.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub size_hidden: bool,
 }
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_none(count: &u8) -> bool {
+    *count == 0
 }
 
 fn is_solid(dash: &Dash) -> bool {
@@ -113,6 +136,9 @@ impl Style {
             .any(|v| !in_range(Some(*v), -MAX_NAME_OFFSET, MAX_NAME_OFFSET))
         {
             return bad("the name is too far from its object");
+        }
+        if self.ticks > MAX_TICKS || self.parallel > MAX_PARALLEL || self.arcs > MAX_ARCS {
+            return bad("an object has at most three ticks or arcs, and two arrows");
         }
         Ok(())
     }

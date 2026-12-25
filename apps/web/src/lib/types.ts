@@ -1,6 +1,14 @@
 export type DashKind = 'solid' | 'dashed' | 'dotted' | 'dash_dot';
 /** Appearance overrides for one object; absent fields use the theme. */
-export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; text_size?: number; name_hidden?: boolean; name_offset?: [number, number]; name_shown?: boolean; }
+export interface ObjectStyle { color?: string; width?: number; dash?: DashKind; opacity?: number; point_size?: number; arrow?: boolean; text_size?: number; name_hidden?: boolean; name_offset?: [number, number]; name_shown?: boolean;
+  /** Ticks across the middle of a segment (equal ones), and arrows there on a line (parallel ones). */
+  ticks?: number;
+  parallel?: number;
+  /** The arcs of an angle, whether one of 90° has a square, and whether its size is not written. */
+  arcs?: number;
+  square?: boolean;
+  size_hidden?: boolean;
+}
 
 export interface Vec2 {
   x: number;
@@ -173,6 +181,11 @@ const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'tex
 /** A curve whose name can stand beside it on the figure (`is_named_curve` in the engine). */
 export const isNamedCurve = (object: GeometryObject): boolean => !isPointObject(object) && !UNNAMED_KINDS.has(object.kind.type);
 
+const STRAIGHT_KINDS = new Set(['line', 'segment', 'ray', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'null_line']);
+/** A line, a segment or a ray, on whose middle marks can stand (`is_straight` in the engine), and an angle, which has marks of its own. */
+export const isStraight = (object: GeometryObject): boolean => STRAIGHT_KINDS.has(object.kind.type);
+export const isAngle = (object: GeometryObject): boolean => object.kind.type === 'angle' || object.kind.type === 'line_angle';
+
 /** An inequality is kept as an equation is, only without the `=` that makes one. */
 export const isInequality = (object: GeometryObject): boolean => object.kind.type === 'implicit' && !/(^|[^<>=!])=(?!=)/.test(object.kind.data.expression);
 
@@ -303,6 +316,7 @@ export interface PnmEngine {
   set_angle_inner(id: number, inner: boolean): void;
   show_names(ids: Uint32Array, shown: boolean): void;
   curve_places(frame: Float64Array, pixels_per_unit: number, wanted: Float64Array): Float64Array;
+  curve_marks(frame: Float64Array, pixelsPerUnit: number, wanted: Float64Array): Float64Array;
   add_locus(tracer: number, mover: number): number;
   add_envelope(path: number, mover: number): number;
   conic_geometries(): Float64Array;

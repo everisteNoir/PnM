@@ -155,7 +155,10 @@ impl PnmEngine {
 
     /// The angle between two lines, from the first one's direction to the second's.
     pub fn add_line_angle(&mut self, first: u32, second: u32) -> Result<u32, JsValue> {
-        self.create(|c| c.add_line_angle(pnm_core::ObjectId(first), pnm_core::ObjectId(second)))
+        self.create(|c| {
+            let id = c.add_line_angle(oid(first), oid(second))?;
+            squared(c, id)
+        })
     }
 
     pub fn add_segment(&mut self, start: u32, end: u32) -> Result<u32, JsValue> {
@@ -1151,22 +1154,9 @@ impl PnmEngine {
     /// left of the curve or -1. A curve that is not seen has none. Where lines are not straight, the curves are those of the
     /// last [`Self::hyperbolic_curves`].
     pub fn curve_places(&self, frame: &[f64], pixels_per_unit: f64, wanted: &[f64]) -> Vec<f64> {
-        let [x0, y0, x1, y1] = *frame else {
+        let Some(drawn) = self.picture(frame, pixels_per_unit) else {
             return Vec::new();
         };
-        let curves: &[_] = if self.construction.is_drawn_straight() {
-            &[]
-        } else {
-            &self.drawn
-        };
-        let frame = (Vec2::new(x0, y0), Vec2::new(x1, y1));
-        let drawn = Drawn::new(
-            &self.construction,
-            self.view(),
-            frame,
-            pixels_per_unit,
-            curves,
-        );
         wanted
             .as_chunks::<5>()
             .0
@@ -1177,6 +1167,31 @@ impl PnmEngine {
             })
             .flatten()
             .collect()
+    }
+
+    /// The strokes of the marks at the middle of lines, in the picture of [`Self::curve_places`]. `wanted` is `[id, ticks, arrows, turn,
+    /// ...]`: how many there are, parts of one too while it grows, and which way the arrows point, from 1 for forth to -1 for
+    /// back, or NaN for as they are to. The answer is `[id, turn, n, x1, y1, ... xn, yn, ...]`: which way they are to point, and the strokes, with NaN between two.
+    pub fn curve_marks(&self, frame: &[f64], pixels_per_unit: f64, wanted: &[f64]) -> Vec<f64> {
+        let Some(drawn) = self.picture(frame, pixels_per_unit) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for [id, ticks, arrows, turn] in wanted.as_chunks::<4>().0 {
+            let marks = drawn.marks(
+                oid(*id as u32),
+                *ticks,
+                *arrows,
+                (!turn.is_nan()).then_some(*turn),
+            );
+            let Some((usual, strokes)) = marks else {
+                continue;
+            };
+            let points = strokes.join(&Vec2::new(f64::NAN, f64::NAN));
+            out.extend([*id, usual, points.len() as f64]);
+            out.extend(points.iter().flat_map(|p| [p.x, p.y]));
+        }
+        out
     }
 
     /// Where the names of [`Self::space_names`] stand in the rectangle `frame` (`[x0, y0, x1, y1]`) of the screen, in pixels, y up. `lines` is
@@ -1227,15 +1242,25 @@ impl PnmEngine {
         Ok(())
     }
 
-    /// Every angle as `[id, vertex_x, vertex_y, first, sweep, size, ...]`:
+    /// Every angle as `[id, vertex_x, vertex_y, first, sweep, size, right, ...]`:
     /// the first arm leaves at `first` radians and the arc opens counter-clockwise by `sweep` radians; `size`
-    /// is what the angle measures, which differs from `sweep` in a model that bends angles.
+    /// is what the angle measures, which differs from `sweep` in a model that bends angles; `right` is 1 for a right
+    /// angle and 0 for any other.
     pub fn hyperbolic_angles(&self) -> Vec<f64> {
         self.construction
             .view_angles(self.view())
             .into_iter()
             .flat_map(|(id, vertex, first, sweep, size)| {
-                [f64::from(id.0), vertex.x, vertex.y, first, sweep, size]
+                let right = f64::from(self.construction.is_right_angle(size));
+                [
+                    f64::from(id.0),
+                    vertex.x,
+                    vertex.y,
+                    first,
+                    sweep,
+                    size,
+                    right,
+                ]
             })
             .collect()
     }
@@ -1594,7 +1619,7 @@ impl PnmEngine {
         self.create(|c| {
             let id = c.add_angle(oid(a), oid(vertex), oid(b))?;
             c.set_angle_inner(id, inner)?;
-            Ok(id)
+            squared(c, id)
         })
     }
 
@@ -2873,6 +2898,16 @@ fn flat_runs(runs: Vec<Vec<Vec2>>) -> Vec<f64> {
     flat
 }
 
+/// A new angle has a square where it is a right one; those of older drawings have none.
+fn squared(c: &mut Construction, id: ObjectId) -> Result<ObjectId, GeometryError> {
+    let style = pnm_core::Style {
+        square: true,
+        ..Default::default()
+    };
+    c.set_style(id, Some(style))?;
+    Ok(id)
+}
+
 fn oid(id: u32) -> pnm_core::ObjectId {
     pnm_core::ObjectId(id)
 }
@@ -2901,6 +2936,26 @@ impl PnmEngine {
     fn lift(&self) -> Option<pnm_core::Lift> {
         self.surface
             .filter(|_| self.construction.geometry.family == GeometryFamily::Hyperbolic)
+    }
+
+    /// The curves as they are drawn in a picture of the rectangle `frame` (`[x0, y0, x1, y1]`).
+    fn picture(&self, frame: &[f64], pixels_per_unit: f64) -> Option<Drawn<'_>> {
+        let [x0, y0, x1, y1] = *frame else {
+            return None;
+        };
+        let curves: &[_] = if self.construction.is_drawn_straight() {
+            &[]
+        } else {
+            &self.drawn
+        };
+        let frame = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+        Some(Drawn::new(
+            &self.construction,
+            self.view(),
+            frame,
+            pixels_per_unit,
+            curves,
+        ))
     }
 
     /// The view positions and curves are given in just now.
