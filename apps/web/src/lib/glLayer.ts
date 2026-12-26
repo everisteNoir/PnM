@@ -357,7 +357,8 @@ export class CurveLayer implements PathSink {
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
   }
 
-  moveTo(x: number, y: number): void { this.run = 0; this.x = this.startX = x; this.y = this.startY = y; this.open = true; }
+  /** `run` is how far into its dashes the line begins here. */
+  moveTo(x: number, y: number, run = 0): void { this.run = run; this.x = this.startX = x; this.y = this.startY = y; this.open = true; }
 
   lineTo(x: number, y: number): void {
     if (!this.open) { this.moveTo(x, y); return; }

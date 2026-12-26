@@ -21,7 +21,7 @@
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, SPACES, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, SPACES, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
@@ -185,6 +185,8 @@
   ];
   /** What hyperbolic space (the ball) leaves out: planes are not parallel in one way there, and nothing keeps its shape when it is moved along itself or scaled. */
   const FLAT_3D_ONLY = new Set<DockItem>(['function', 'parallel_plane', 'prism', 'vector', 'dilate', 'cylinder', 'solid_cone', 'frustum', 'revolution', 'cone', 'tilted_plane', 'dandelin']);
+  /** What the closed space leaves out as well: no two lines are parallel there, and a ray comes back to where it began. */
+  const NOT_CLOSED = new Set<DockItem>(['parallel', 'ray', 'angle_bisector', 'tangent_line', 'perpendicular_bisector', 'tangent', 'circle_three', 'semicircle', 'arc', 'sector', 'polygon', 'cube', 'pyramid', 'measure_perimeter', 'reflect', 'rotate', 'translate']);
   const LABELS_BALL: Record<string, string> = { parallel: 'Limiting parallels to a line', cube: 'Cube (its angles are below 90°)' };
   const LABELS_3D: Record<string, string> = {
     intersection: 'Intersect (line, plane, sphere, cone)', perpendicular: 'Line perpendicular to a plane', parallel: 'Line parallel to a line',
@@ -237,6 +239,8 @@
   /** The dock for the current view: 3D hides what has no 3D behaviour, 2D hides the solids. */
   $: family = (snapshot.geometry?.family ?? 'euclidean') as string;
   $: hyper = family === 'hyperbolic';
+  /** Whether the 3D view of a spherical document is space, the 3-sphere, rather than the globe. */
+  $: closed = family === 'spherical' && !!snapshot.geometry?.space;
   $: proj = family === 'projective';
   /** Straight lines of the picture with a metric of their own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
   $: chart = isChart(family);
@@ -270,11 +274,11 @@
   $: noGrid = traits.grid === null && !isPlain(family, model) && !isDisk(model);
   /** Whether this view has a grid or axes to turn on, and squares to snap to. What it has not is not offered anywhere: not as a
    * button, in a menu, in the palette or by its key. */
-  $: canGrid = modelGrid || !noGrid || (onGlobe && !hyper);
-  $: canAxes = !gridless || (onGlobe && !hyper && !traits.sheet);
+  $: canGrid = !(closed && mode === '3d') && (modelGrid || !noGrid || (onGlobe && !hyper));
+  $: canAxes = !(closed && mode === '3d') && (!gridless || (onGlobe && !hyper && !traits.sheet));
   $: canSnapGrid = mode === '2d' && traits.grid === 'square';
   /** The documents shown in 3D as a sphere with the figure on it, not as a room of solids. */
-  $: round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
+  $: round = (traits.globe && !(closed && mode === '3d')) || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
   // What the 3D view of a hyperbolic document shows: the space, or the plane on a surface, which is built on
   // like a globe. `onSurface` also holds while one turns into another.
   let surface: SurfaceId = 'hemisphere';
@@ -291,14 +295,14 @@
 
   /** Whether the panel at the bottom is on screen. */
   /** The surfaces of Riemann's entry are chosen and changed in space too; the other planes are bent in the flat view. */
-  $: bendHere = mode === '2d' || !!surfaceKind || !!traits.glued || !!traits.net || inversive || proj;
+  $: bendHere = mode === '2d' || closed || !!surfaceKind || !!traits.glued || !!traits.net || inversive || proj;
   $: bendShown = (bendable || proj || hilbert) && !landing && !embedded && bendHere && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: inRoom = mode === '3d' && !round;
   $: families = inRoom ? GROUPS_3D : hyper && mode === '3d' ? [...TOOL_GROUPS, ...TO_SPACE] : TOOL_GROUPS;
   $: offered = families
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (SPACE_ONLY.includes(id) || inRoom) && hyper ? !FLAT_3D_ONLY.has(id) : toolAvailable(family, id, place)) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (SPACE_ONLY.includes(id) || inRoom) && (hyper || closed) ? !FLAT_3D_ONLY.has(id) && !(closed && NOT_CLOSED.has(id)) : toolAvailable(family, id, place)) }))
     .filter((group) => group.tools.length > 0);
   /** The toolbar as the user arranged it (Customize toolbar): hidden tools left out, the rest in their order. */
   let toolbarPrefs: ToolbarPrefs = embedded ? DEFAULT_TOOLBAR : loadToolbar();
@@ -654,7 +658,8 @@
       curved = traits.curved(model);
       gridless = !traits.axes;
       noGrid = traits.grid === null && !isPlain(family, model) && !isDisk(model);
-      round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
+      closed = family === 'spherical' && !!snapshot.geometry?.space;
+      round = (traits.globe && !(closed && mode === '3d')) || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
       followGeometry();
       if (!sliding) redraw();
       if (onGlobe && wheel.of !== wheelOf()) {
@@ -992,7 +997,7 @@
   /** The 2D construction as flat items on the Oxy plane, so the 3D view shows (and follows) what was drawn in 2D, as in GeoGebra. */
   function planeItems(): SpaceItem[] {
     // A spherical document is drawn on the globe by the engine; its plane view is a projection, not a floor.
-    if (round) return [];
+    if (traits.globe || round) return [];
     // In 3D the engine speaks the coordinates the document is kept in, so the floor of the ball is the
     // Poincaré disk whichever model the flat view shows.
     return floorItems(positions, straights, circles, conics);
@@ -1130,6 +1135,8 @@
 
   // --- Geometry (curvature) ---
   let surfaceOpen = false;
+  /** What the 3D view can show of a document that has more than one picture there. */
+  $: models3d = hyper ? SURFACES : family === 'spherical' ? SPHERES : null;
   let lastFamily = 'euclidean';
 
   /** Bends the plane into the chosen branch; any other geometry starts a new, empty construction, and the
@@ -1252,7 +1259,7 @@
   }
 
   /** Names what stands in the way, lights it up and offers to delete it; false when nothing does. */
-  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null; surface?: PlaceKind | null; solid?: PolyhedronKind; time?: number }): boolean {
+  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null; surface?: PlaceKind | null; solid?: PolyhedronKind; time?: number; globe?: boolean }): boolean {
     const names = [
       ...snapshot.objects.filter((object) => blockers.objects.includes(object.id)).map(objectTitle),
       ...(blockers.constraints.length ? [`${blockers.constraints.length} constraint${blockers.constraints.length === 1 ? '' : 's'}`] : []),
@@ -1263,7 +1270,7 @@
     blocked = { ...asked, ids, names: names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ') };
     selectedId = null;
     marqueeIds = ids;
-    status = asked.plane || asked.time !== undefined ? 'Something here has no meaning on that plane' : 'Something here has no meaning at that curvature';
+    status = asked.globe ? 'What is built in space has no place on the globe' : asked.plane || asked.time !== undefined ? 'Something here has no meaning on that plane' : 'Something here has no meaning at that curvature';
     return true;
   }
 
@@ -2028,7 +2035,7 @@
     const shown = stored && hyper ? surface : 'ball';
     engine.set_surface(shown, shown, 1);
     onSurface = shown !== 'ball';
-    round = traits.globe || onSurface || (stored && !!traits.sheet);
+    round = (traits.globe && !(closed && stored)) || onSurface || (stored && !!traits.sheet);
     refreshGeometry();
   }
 
@@ -2107,6 +2114,39 @@
     if (next) void tick().then(() => { if (mode === '3d' && !round) setTool(next); });
   }
 
+  const CLOSED = 'Spherical space, the 3-sphere · a straight line comes back to where it began, a plane is a sphere · the flat figure is your 2D construction · Turn brings the far half near';
+
+  /** Shows a spherical document in 3D as the globe, or as the space in which the figure lies on one plane of many. */
+  function showSphere(next: SphereId, remove = false): void {
+    surfaceOpen = false;
+    if (!engine || mode !== '3d' || (next === 'space') === closed) return;
+    try {
+      const { blockers } = engine.set_sphere_space(next === 'space', remove);
+      clearBlocked();
+      if (reportBlockers(blockers, { k: documentK, elliptic, plane: null, globe: true })) return;
+      space3d?.crossfade();
+      setTool('select');
+      selectedId = null;
+      marqueeIds = [];
+      turnSpace(0);
+      refresh();
+      refreshSpace(false);
+      space3d?.fit();
+      status = closed ? CLOSED : traits.inSpace;
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  /** How far that space is turned in the view, in radians: half a turn brings its far half to the middle. */
+  let spaceTurn = 0;
+  /** `moving` is for the slider: the figure is the same as before then. */
+  function turnSpace(next: number, moving = false): void {
+    spaceTurn = next;
+    engine?.set_space_turn(next);
+    if (mode === '3d' && closed) space3d?.sync(false, moving);
+  }
+
   function setMode(next: '2d' | '3d'): void {
     if (next === '3d' && traitsOf(family, place).space === false) { status = 'This plane has no 3D view'; return; }
     settleSurface();
@@ -2117,7 +2157,7 @@
       engine?.fit_surface();
       foldUp();
       refreshSpace();
-      status = hyper ? surfaceStatus() : traits.globe || traits.sheet ? traits.inSpace : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
+      status = hyper ? surfaceStatus() : closed ? CLOSED : traits.globe || traits.sheet ? traits.inSpace : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
     } else {
       mode = '2d';
       useStored(false);
@@ -4179,13 +4219,14 @@
       space3d?.undo();
       order.pop(); redoOrder.push('3d');
     } else {
-      const before = snapshot.objects, k = documentK, was = family;
+      const before = snapshot.objects, k = documentK, was = family, wasClosed = closed;
       if (!engine.undo()) { lastDepths[0] += 1; return; }
       order.pop(); redoOrder.push('2d');
       selectedId = null;
       anchorId = null;
       status = 'Undo completed';
       refresh();
+      if (closed !== wasClosed && mode === '3d') { space3d?.crossfade(); setTool('select'); }
       keepRing();
       animateHistory(before, k, was);
       leaveSpaceless();
@@ -4206,13 +4247,14 @@
       space3d?.redo();
       redoOrder.pop(); order.push('3d');
     } else {
-      const before = snapshot.objects, k = documentK, was = family;
+      const before = snapshot.objects, k = documentK, was = family, wasClosed = closed;
       if (!engine.redo()) { lastDepths[0] -= 1; return; }
       redoOrder.pop(); order.push('2d');
       selectedId = null;
       anchorId = null;
       status = 'Redo completed';
       refresh();
+      if (closed !== wasClosed && mode === '3d') { space3d?.crossfade(); setTool('select'); }
       keepRing();
       animateHistory(before, k, was);
       leaveSpaceless();
@@ -4262,6 +4304,7 @@
     surface = 'hemisphere';
     onSurface = false;
     space3d?.fit();
+    turnSpace(0);
     zoom3d = 1;
     view = { x: 0, y: 0, zoom: 1 };
     viewTarget = null;
@@ -4406,6 +4449,7 @@
     settleGrid();
     fitView();
     settleSpace();
+    turnSpace(0);
     if (spaceItems > 0 && snapshot.objects.length === 0) setMode('3d');
     else if (mode === '3d') { if (spaceItems === 0 && snapshot.objects.length > 0) { mode = '2d'; useStored(false); kick(); } else { useStored(true); space3d?.reloaded(); } }
   }
@@ -4798,7 +4842,7 @@
     </div>
     <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
     {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
-    <Space3D bind:this={space3d} {engine} foot={panelFoot} head={dockFoot()} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.net ? 'net' : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
+    <Space3D bind:this={space3d} {engine} foot={panelFoot} head={dockFoot()} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} closed={closed && mode === '3d'} surface={hyper && onSurface ? surface : traits.net ? 'net' : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !closed && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper && !closed} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -4822,7 +4866,7 @@
 
   {#if !embedded}
     <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} bind:tinted bind:status
-      {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+      {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
       {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
     <div class="hud hud-left">
@@ -4895,15 +4939,16 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html (space === 'torus' ? geometryOf('torus') : geometry).icon}</svg>
         {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}><MathText text={geometryName} /></span>{/key}
       </button>{/if}
-      {#if hyper && mode === '3d'}
+      {#if models3d && mode === '3d'}
+        {@const shown = models3d.find((info) => info.id === (hyper ? surface : closed ? 'space' : 'globe')) ?? models3d[0]}
         <div class="curv-wrap surface-wrap" class:open={surfaceOpen} transition:unfold={{ gap: 8 }}>
-          <button class:active={surfaceOpen} class="glass-button mode-toggle view-toggle" aria-label={`Model: ${surfaceOf(surface).name}`} aria-haspopup="menu" aria-expanded={surfaceOpen} data-tip={surfaceOpen ? undefined : `${surfaceOf(surface).name} · ${surfaceOf(surface).note}`} onclick={() => (surfaceOpen = !surfaceOpen)}>{surfaceOf(surface).name}</button>
+          <button class:active={surfaceOpen} class="glass-button mode-toggle view-toggle" aria-label={`Model: ${shown.name}`} aria-haspopup="menu" aria-expanded={surfaceOpen} data-tip={surfaceOpen ? undefined : `${shown.name} · ${shown.note}`} onclick={() => (surfaceOpen = !surfaceOpen)}>{shown.name}</button>
           {#if surfaceOpen}
             <div class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
               <p class="menu-keys curv-title">Model</p>
-              {#each SURFACES as info (info.id)}
-                {#if info.id === 'ball'}<p class="menu-keys curv-title">Space</p>{/if}
-                <button role="menuitemradio" aria-checked={info.id === surface} class:current={info.id === surface} onclick={() => switchSurface(info.id)}>
+              {#each models3d as info (info.id)}
+                {#if info.id === 'ball' || info.id === 'space'}<p class="menu-keys curv-title">Space</p>{/if}
+                <button role="menuitemradio" aria-checked={info === shown} class:current={info === shown} onclick={() => (info.id === 'globe' || info.id === 'space' ? showSphere(info.id) : switchSurface(info.id))}>
                   <span>{info.name}<small>{info.note}</small></span>
                 </button>
               {/each}

@@ -39,8 +39,33 @@ export type SpaceItem = {
     | { type: 'label'; data: { position: Vec3 } }
     | { type: 'cone'; data: { tip: Vec3; direction: Vec3 } }
     | { type: 'polyline'; data: { runs: Vec3[][] } }
-    | { type: 'polygon'; data: { ring: Vec3[] } };
+    | { type: 'polygon'; data: { ring: Vec3[] } }
+    /** The many faces of one body: of each in turn, how many corners it has and their x, y, z. */
+    | { type: 'faces'; data: { faces: Float64Array } };
 };
+/** Goes over the corners of the faces of a body; `face` is called with how many corners the next one has. */
+export function eachCorner(faces: Float64Array, corner: (x: number, y: number, z: number) => void, face?: (corners: number) => void): void {
+  for (let i = 0; i < faces.length;) {
+    const n = faces[i++];
+    face?.(n);
+    for (const end = i + 3 * n; i < end; i += 3) corner(faces[i], faces[i + 1], faces[i + 2]);
+  }
+}
+/** The faces of a body as items of their own, for whatever looks at each of them. */
+const singly = new WeakMap<SpaceItem, SpaceItem[]>();
+function facesOf(item: SpaceItem): SpaceItem[] {
+  if (item.kind.type !== 'faces') return [item];
+  let out = singly.get(item);
+  if (!out) {
+    const rings: Vec3[][] = [];
+    eachCorner(item.kind.data.faces, (x, y, z) => rings[rings.length - 1].push({ x, y, z }), () => rings.push([]));
+    singly.set(item, out = rings.map((ring) => ({ ...item, kind: { type: 'polygon', data: { ring } } })));
+  }
+  return out;
+}
+/** Faces on the screen: x, y, depth and how much there is of each corner, how many corners each face has, and for a
+ *  shaded body how bright it is at each corner. */
+interface Mesh { at: ArrayLike<number>; sizes: number[]; tones?: number[] }
 export interface SpaceData { items: SpaceItem[]; /** What a kaleidoscope makes of them. */ copies?: SpaceCopies; }
 
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
@@ -49,7 +74,7 @@ export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; }
 
 /** How solid the ball of hyperbolic space is on the Space stage. */
 const BALL_GLASS = 0.21;
@@ -154,9 +179,9 @@ class SkinLayer {
   }
 
   /** Fills triangles, three `faces` each, between corners already in clip space: x, y, depth, red, green, blue, alpha.
-   *  They are glass, each laid over the ones before it. */
-  fill(corners: Float32Array, faces: Uint16Array, width: number, height: number, scale: number): void {
-    this.clear(width, height, scale);
+   *  They are glass, each laid over the ones before it, and with `more` over what is there. */
+  fill(corners: Float32Array, faces: Uint16Array, width: number, height: number, scale: number, more = false): void {
+    if (!more) this.clear(width, height, scale);
     const gl = this.gl;
     gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STREAM_DRAW);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STREAM_DRAW);
@@ -250,6 +275,19 @@ const WHITE = legible('255,255,255');
 /** Manim: a grey of a shaded body, and of the rims and edges on it. On a light ground bodies are light, so that names are read on them. */
 const bodyGrey = (v: number): number => (onLight ? Math.min(255, Math.round(145 + .75 * v)) : v);
 const greyHex = (v: number): string => `#${bodyGrey(v).toString(16).padStart(2, '0').repeat(3)}`;
+/** Manim: how bright a ball is, beside its brightest, where the light has spread the part `t` of the way from its highlight
+ *  to its outline; and that part where the way out of the ball goes so far to the right and up on the screen. */
+const HIGHLIGHT = { x: -.38, y: .42, size: .05, grey: 0x85 };
+const ballTone = (t: number): number => bodyGrey(t < .55 ? 0x85 + (0x44 - 0x85) * t / .55 : 0x44 + (0x1b - 0x44) * (t - .55) / .45) / bodyGrey(HIGHLIGHT.grey);
+function litPart(right: number, up: number): number {
+  // The circles of equal light shrink evenly from the outline to the highlight; `t` is the one through this place.
+  const { x, y, size } = HIGHLIGHT, ex = right - x, ey = up - y, grow = 1 - size;
+  const a = x * x + y * y - grow * grow, b = 2 * (ex * x + ey * y - size * grow), c = ex * ex + ey * ey - size * size;
+  return Math.max(0, Math.min(1, (-b - Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a)));
+}
+const BODY = [0, 0, 0].fill(bodyGrey(HIGHLIGHT.grey)).join();
+/** Manim: how solid each of the two walls of a plane of the closed space is, which is a sphere to the eye. */
+const PLANE_WALL = .24;
 const RIM = onLight ? '#5a5a5a' : '#c4c4c4', EDGE = onLight ? '#6c6c6c' : '#8c8c8c';
 const BORN_MS = 750;
 /** On-screen radius (px) from which each finer grid layer of a sphere fades in; it is fully in 30% further. */
@@ -430,6 +468,7 @@ export class Viewer3D {
       // Lines and planes reach far beyond the points; fit to the points and finite shapes only.
       if (item.kind.type === 'point' || item.kind.type === 'label') see(item.kind.data.position);
       else if (item.kind.type === 'polygon') item.kind.data.ring.forEach(see);
+      else if (item.kind.type === 'faces') eachCorner(item.kind.data.faces, (x, y, z) => see({ x, y, z }));
       else if (item.kind.type === 'cone') see(item.kind.data.tip);
       else if (item.id === undefined) item.kind.data.runs.forEach((run) => run.forEach(see));
     }
@@ -808,10 +847,13 @@ export class Viewer3D {
     if (run.length < 2) return [];
     const STEPS = 12;
     const points: Vec3[] = [run[0]];
-    const levels: number[] = [];
-    for (let i = 1; i < run.length; i++) {
+    const levels: number[] = [], veil = this.veil;
+    for (let i = 1, from = 0, to = this.seen(run[0]); i < run.length; i++) {
       const a = run[i - 1], b = run[i];
-      const from = this.seen(a), to = this.seen(b), veil = this.veil;
+      from = to;
+      to = this.seen(b);
+      // What is clear at both ends is clear between them, too.
+      if (from === 1 && to === 1) { levels.push(1); points.push(b); continue; }
       // A straight piece can cross the middle and be equally faint at both ends, so past the clear ball its length counts.
       const n = veil && (from < 1 || to < 1)
         ? Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / (veil.to - veil.from) * STEPS)
@@ -1306,6 +1348,11 @@ export class Viewer3D {
   private ballSkin: { of: string; first: SpaceItem | undefined; list: Drawable[] } | null = null;
   /** Where the skin is drawn: WebGL, made when first needed; null where there is none (then the 2D canvas draws it). */
   private skinLayer: SkinLayer | null | undefined;
+  /** Where the faces of glass of the frame being drawn are gathered if the graphics card fills them under the lines:
+   *  corners and triangles as `SkinLayer.fill` takes them. */
+  private panes: { at: Float32Array; faces: Uint16Array } | null = null;
+  /** The same, kept from frame to frame. */
+  private paneRoom: { at: Float32Array; faces: Uint16Array } | null = null;
   private normalsFor(items: SpaceItem[]): void {
     const sums = new Map<string, Vec3>();
     const key = (p: Vec3) => `${Math.round(p.x * 1e5)},${Math.round(p.y * 1e5)},${Math.round(p.z * 1e5)}`;
@@ -1345,17 +1392,19 @@ export class Viewer3D {
     return out;
   }
 
-  /** Manim: the many facets of one filled figure (a polygon on the globe) become one shape filled once, so no seam
-   *  shows where they meet. Shaded solids and vector heads are left as they are. */
+  /** The many facets of one filled figure (a sphere, a polygon on the globe) become a few shapes, so no seam shows where
+   *  they meet and there are few to fill. On the Manim stage a figure is filled once; elsewhere it is glass, whose near and
+   *  far side both show. Where it dissolves its facets are as strong as they were, in steps. Shaded solids and vector heads
+   *  are left as they are. */
   private mergedFigures(list: Drawable[]): Drawable[] {
-    const out: Drawable[] = [];
-    const merged = new Map<string, Drawable>();
+    const out: Drawable[] = [], manim = isManim(), merged = new Map<string, Drawable>();
     for (const d of list) {
-      if (d.kind !== 'polygon' || d.id === undefined || d.bare || d.head || d.ball || d.unseen) { out.push(d); continue; }
-      const key = `${d.id}|${d.color}`;
+      if (d.kind !== 'polygon' || d.id === undefined || d.bare || d.head || d.ball || d.unseen || d.skin || d.turned || d.mesh || (!manim && d.opacity >= .3)) { out.push(d); continue; }
+      const dim = Math.round((d.dim ?? 1) * 16) / 16, key = `${d.id}|${d.color}|${dim}|${!manim && turnsLeft(d.pts)}`;
+      if (!dim) continue;
       const into = merged.get(key);
       if (into) { into.rings!.push(d.pts); into.depth = Math.max(into.depth, d.depth); continue; }
-      const first: Drawable = { ...d, rings: [d.pts] };
+      const first: Drawable = { ...d, dim, rings: [d.pts] };
       merged.set(key, first);
       out.push(first);
     }
@@ -1421,6 +1470,8 @@ export class Viewer3D {
 
   /** A polygon with the part behind the camera removed. */
   private visibleRing(ring: Vec3[]): Screen[] | null {
+    const whole = ring.map((v) => this.project(v));
+    if (ring.length > 2 && !whole.includes(null)) return whole as Screen[];
     const out: Vec3[] = [];
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i], b = ring[(i + 1) % ring.length];
@@ -1436,6 +1487,52 @@ export class Viewer3D {
     return pts.some((p) => !p) ? null : (pts as Screen[]);
   }
 
+  /** The faces of a sphere or a plane on the screen, shaded on the Manim stage, and whether all of it is there. The eye is
+   *  outside of all that is seen, so none reaches behind it. */
+  private meshOf(faces: Float64Array, map?: (v: Vec3) => Vec3): Mesh & { whole: boolean } {
+    const at = new Float64Array(4 * faces.length / 3), sizes: number[] = [], veil = this.veil;
+    const { sy, cy, sp, cp, unit, distance, perspective, width, middle } = this.pc;
+    let i = 0, whole = true;
+    const tones: number[] | undefined = isManim() ? [] : undefined, out = tones && wayOut(faces);
+    eachCorner(faces, (x, y, z) => {
+      if (out) {
+        // The side that is seen is lit, be it the outside or the inside.
+        const n = out(x, y, z), n1 = n.y * cy - n.x * sy, side = n1 * cp - n.z * sp > 0 ? -1 : 1;
+        tones.push(ballTone(litPart(side * (n.x * cy + n.y * sy), side * (n1 * sp + n.z * cp))));
+      }
+      if (map) ({ x, y, z } = map({ x, y, z }));
+      const y1 = y * cy - x * sy, depth = y1 * cp - z * sp, k = perspective ? unit * distance / Math.max(distance + depth, distance * .01) : unit;
+      at[i++] = width / 2 + (x * cy + y * sy) * k;
+      at[i++] = middle - (y1 * sp + z * cp) * k;
+      at[i++] = depth;
+      const seen = at[i++] = veil ? this.seen({ x, y, z }) : 1;
+      if (seen < 1) whole = false;
+    }, (n) => sizes.push(n));
+    return { at, sizes, tones, whole };
+  }
+
+  /** The faces of a mesh whose back is seen and those whose front is, each with its mean depth. */
+  private walls({ at, sizes, tones = [] }: Mesh): (Mesh & { depth: number })[] {
+    const walls = [0, 1].map(() => ({ at: [] as number[], sizes: [] as number[], tones: [] as number[], depth: 0 }));
+    let from = 0;
+    for (const n of sizes) {
+      let area = 0, depth = 0;
+      for (let j = 0; j < n; j++) {
+        const p = from + 4 * j, q = from + 4 * ((j + 1) % n);
+        area += at[p] * at[q + 1] - at[q] * at[p + 1];
+        depth += at[p + 2];
+      }
+      const wall = walls[area > 0 ? 1 : 0];
+      for (let j = 0; j < 4 * n; j++) wall.at.push(at[from + j]);
+      for (let j = 0; j < n; j++) wall.tones.push(tones[from / 4 + j]);
+      wall.sizes.push(n);
+      wall.depth += depth / n;
+      from += 4 * n;
+    }
+    for (const wall of walls) wall.depth /= wall.sizes.length || 1;
+    return walls.filter((wall) => wall.sizes.length);
+  }
+
   private forEachDrawable(visit: (d: Drawable) => void, animated = true, occlude = false, bundle = false): void {
     this.prepare();
     let list: Drawable[] = [];
@@ -1443,6 +1540,7 @@ export class Viewer3D {
     const now2 = now;
     let items = this.dying.size && animated ? [...this.data.items, ...[...this.dying.values()].flatMap((d) => d.items)] : this.data.items;
     if (this.spelled) items = [...this.spelledCopies(), ...items];
+    if (!this.panes && items.some((item) => item.kind.type === 'faces')) items = items.flatMap(facesOf);
     // A solid made of many pieces under one id (a sphere: faces and rings) swells out of its centre when it is made
     // and shrinks back as it goes, instead of each piece fading on its own.
     const parts = new Map<number, { n: number; x: number; y: number; z: number }>();
@@ -1454,11 +1552,13 @@ export class Viewer3D {
         pieces.set(item.id, (pieces.get(item.id) ?? 0) + 1);
         const k = item.kind;
         if (k.type === 'polygon') k.data.ring.forEach((v) => add(item.id!, v));
+        else if (k.type === 'faces') eachCorner(k.data.faces, (x, y, z) => add(item.id!, { x, y, z }), () => pieces.set(item.id!, pieces.get(item.id!)! + 1));
         else if (k.type === 'polyline') k.data.runs.forEach((run) => run.forEach((v) => add(item.id!, v)));
       }
       for (const [id, count] of pieces) if (count < 4) parts.delete(id);
     }
     // How large each solid with finer layers is on screen, taken from its base layer (which comes first).
+    const finer = new Set(items.flatMap((item) => (item.detail ? item.id : [])));
     const reach = new Map<number, { x0: number; x1: number; y0: number; y1: number }>();
     const swell = (id: number | undefined, born: number, fade: number) => {
       const g = id === undefined || (born >= 1 && fade >= 1) ? undefined : parts.get(id);
@@ -1473,10 +1573,14 @@ export class Viewer3D {
     const manim = isManim();
     const faces = new Map<number, number>();
     const bodies = new Map<number, SpaceItem['body']>();
+    /** The bodies that come as one mesh: on the Manim stage their shading shows the shape, not a grid. */
+    const meshed = new Set<number | undefined>();
     if (manim) for (const item of items) {
+      if (item.kind.type === 'faces') meshed.add(item.id);
       if (item.id === undefined || !item.body) continue;
       bodies.set(item.id, item.body);
       if (item.kind.type === 'polygon') faces.set(item.id, (faces.get(item.id) ?? 0) + 1);
+      else if (item.kind.type === 'faces') eachCorner(item.kind.data.faces, () => {}, () => faces.set(item.id!, (faces.get(item.id!) ?? 0) + 1));
     }
     const solid = (id: number | undefined) => {
       const body = id === undefined ? undefined : bodies.get(id);
@@ -1490,21 +1594,32 @@ export class Viewer3D {
     };
     const balls = new Map<number, { x: number; y: number; r: number; depth: number; done: boolean }>();
     if (manim) {
-      const sums = new Map<number, { x: number; y: number; z: number; n: number; ring: Vec3[] }>();
+      // The middle of what it reaches is that of the ball, however its facets are spread over it.
+      const sums = new Map<number, { low: Vec3; high: Vec3; ring: Vec3[] }>();
       for (const item of items) {
-        if (!curved(item.id) || item.kind.type !== 'polygon') continue;
-        const g = sums.get(item.id!) ?? { x: 0, y: 0, z: 0, n: 0, ring: [] };
-        for (const v of item.kind.data.ring) { g.x += v.x; g.y += v.y; g.z += v.z; g.n++; g.ring.push(v); }
+        if (!curved(item.id) || (item.kind.type !== 'polygon' && item.kind.type !== 'faces')) continue;
+        const g = sums.get(item.id!) ?? { low: { x: Infinity, y: Infinity, z: Infinity }, high: { x: -Infinity, y: -Infinity, z: -Infinity }, ring: [] };
+        const reached = (v: Vec3) => {
+          for (const axis of ['x', 'y', 'z'] as const) { g.low[axis] = Math.min(g.low[axis], v[axis]); g.high[axis] = Math.max(g.high[axis], v[axis]); }
+          g.ring.push(v);
+        };
+        if (item.kind.type === 'polygon') item.kind.data.ring.forEach(reached);
+        else eachCorner(item.kind.data.faces, (x, y, z) => reached({ x, y, z }));
         sums.set(item.id!, g);
       }
       for (const [id, g] of sums) {
-        const c = this.project({ x: g.x / g.n, y: g.y / g.n, z: g.z / g.n });
+        const c = this.project({ x: (g.low.x + g.high.x) / 2, y: (g.low.y + g.high.y) / 2, z: (g.low.z + g.high.z) / 2 });
         if (!c) continue;
         let r = 0;
         for (const v of g.ring) { const p = this.project(v); if (p) r = Math.max(r, Math.hypot(p.x - c.x, p.y - c.y)); }
         balls.set(id, { x: c.x, y: c.y, r, depth: c.depth, done: false });
       }
     }
+    /** A ball of the Manim stage, lying where it is. */
+    const disc = (item: SpaceItem, { x, y, r, depth }: { x: number; y: number; r: number; depth: number }, sw: ReturnType<typeof swell>, t: number, fade: number): Drawable => ({
+      kind: 'polygon', depth: depth + r * 1e-6, fade: sw ? sw.shown : fade, id: item.id, color: item.color, opacity: .94 * (sw ? 1 : t), bare: true, ball: { x, y, r: r * (sw ? 1 : t) },
+      pts: Array.from({ length: 48 }, (_, i) => ({ x: x + r * Math.cos(i * Math.PI / 24), y: y + r * Math.sin(i * Math.PI / 24), depth })),
+    });
     // The Manim stage shows the globe as a plain grey ball: its wireframe (the pieces with no object) is left out, the
     // figure's far side is dashed, and the ball is drawn first, behind everything.
     const stage = manim && this.globe && !this.surface;
@@ -1547,13 +1662,21 @@ export class Viewer3D {
         if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
       } else if (k.type === 'cone') {
         list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
+      } else if (k.type === 'faces') {
+        const sw = swell(item.id, t, fade), mesh = this.meshOf(k.data.faces, sw?.map), ball = item.id === undefined ? undefined : balls.get(item.id);
+        const body: Drawable = { kind: 'polygon', pts: [], mesh, depth: 0, fade: sw ? sw.shown : fade, id: item.id, color: item.color, opacity: item.opacity * (sw ? 1 : t) };
+        if (!manim) { list.push(body); continue; }
+        // The Manim stage has bodies in one light: a sphere is solid and grey, a plane is of its colour and seen through. A
+        // whole sphere is a disc, whose faces only hide what is behind it; one that dissolves shows its far wall first.
+        if (ball && mesh.whole) list.push(disc(item, ball, sw, t, fade), { ...body, bare: true, unseen: true });
+        else for (const wall of this.walls(mesh)) list.push({ ...body, mesh: wall, depth: wall.depth, bare: ball && true, opacity: (ball ? 1 : PLANE_WALL) * (sw ? 1 : t) });
       } else if (item.label === 'fill') {
         continue; // the inside of a polygon is drawn with the surface it lies on
       } else if (k.type === 'polyline') {
         const sw = swell(item.id, t, fade);
         const thin = item.opacity < 0.3; // a faint grid on a surface (a sphere's meridians): hairlines, never dashed
         // Manim: a solid's edges are light grey, and the faint grid of a sphere is left out: its shading shows the shape.
-        if (manim && (thin || curved(item.id)) && solid(item.id)) continue;
+        if (manim && (thin || curved(item.id)) && (solid(item.id) || meshed.has(item.id))) continue;
         const scenery = modelled && item.id === undefined;
         if (scenery && thin && !meshShown) continue;
         if (scenery && thin && meshT < 1) {
@@ -1567,7 +1690,7 @@ export class Viewer3D {
         if (item.id !== undefined || item.detail) {
           if (!item.detail) {
             const box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
-            for (const run of k.data.runs) for (const v of run) { const p = this.project(v); if (p) { box.x0 = Math.min(box.x0, p.x); box.x1 = Math.max(box.x1, p.x); box.y0 = Math.min(box.y0, p.y); box.y1 = Math.max(box.y1, p.y); } }
+            if (finer.has(item.id)) for (const run of k.data.runs) for (const v of run) { const p = this.project(v); if (p) { box.x0 = Math.min(box.x0, p.x); box.x1 = Math.max(box.x1, p.x); box.y0 = Math.min(box.y0, p.y); box.y1 = Math.max(box.y1, p.y); } }
             reach.set(item.id!, box);
           } else {
             const box = item.id === undefined ? undefined : reach.get(item.id);
@@ -1634,9 +1757,7 @@ export class Viewer3D {
         if (ball && !ball.done) {
           // The shaded disc, once per sphere, a little behind its nearest facets so they stay in front of what they cover.
           ball.done = true;
-          const s = sw ? sw.shown : fade;
-          const outline = Array.from({ length: 48 }, (_, i) => ({ x: ball.x + ball.r * Math.cos(i * Math.PI / 24), y: ball.y + ball.r * Math.sin(i * Math.PI / 24), depth: ball.depth }));
-          list.push({ kind: 'polygon', dim, pts: outline, depth: ball.depth + ball.r * 1e-6, fade: s, id: item.id, color: item.color, opacity: .94 * (sw ? 1 : t), bare: true, ball: { x: ball.x, y: ball.y, r: ball.r * (sw ? 1 : t) } });
+          list.push({ ...disc(item, ball, sw, t, fade), dim });
         }
         // A skin is shaded smoothly: each corner lit by the surface's normal there, on the side the face shows.
         const normals = skin ? this.skinNormals.get(item) : undefined;
@@ -1658,6 +1779,7 @@ export class Viewer3D {
     if (this.hiddenDashed && occlude) list = this.withFaceEdges(list);
     if (occlude) list = this.dimBehindFaces(list);
     if (this.turned && !manim && (bundle || !animated)) list = roundFaces(list);
+    if (bundle && !manim && !this.panes) list = this.mergedFigures(list);
     if (bundle && (this.veil || this.sheet)) list = this.bundled(list);
     list.forEach(visit);
   }
@@ -1669,7 +1791,7 @@ export class Viewer3D {
     const out: Drawable[] = [], touched: Drawable[] = [];
     const bundles = new Map<string, { pts: Screen[]; dim: number }[]>();
     for (const d of list) {
-      if (d.kind !== 'line' || d.dashed || d.open) {
+      if (d.kind !== 'line' || (d.dashed && !this.curveLayer) || d.open) {
         if (d.kind !== 'line') out.push(...touched.splice(0));
         out.push(d);
         continue;
@@ -1677,8 +1799,8 @@ export class Viewer3D {
       // What goes with an object of a surface is lit with it.
       const of = d.id !== undefined && d.id > FADING_SOLIDS ? d.id - FADING_SOLIDS : d.id;
       const lit = of !== undefined && (of === this.selected || of === this.hover || this.marked.has(of));
-      const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}|${d.size}`;
-      const strand = { pts: d.pts, dim: d.dim ?? 1 };
+      const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}|${d.size}|${d.dashed}`;
+      const strand = { pts: d.pts, dim: d.dim ?? 1, phase: d.dashPhase };
       const strands = bundles.get(key);
       if (strands) { strands.push(strand); continue; }
       const first = [strand];
@@ -1699,7 +1821,7 @@ export class Viewer3D {
   /** In a technical drawing a face has no outline of its own: its edges are lines (once each), so they can be dashed. */
   private withFaceEdges(list: Drawable[]): Drawable[] {
     // Looking for the edges of faces costs a key for every piece of every line, so not without a face that has any.
-    if (!list.some((d) => d.kind === 'polygon' && d.opacity >= 0.3)) return list;
+    if (!list.some((d) => d.kind === 'polygon' && !d.mesh && d.opacity >= 0.3 && !(isManim() && d.bare))) return list;
     const key = (a: Screen, b: Screen) => {
       const k = (p: Screen) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
       const x = k(a), y = k(b);
@@ -1712,7 +1834,7 @@ export class Viewer3D {
     const out: Drawable[] = [];
     for (const d of list) {
       // In the Manim theme shaded facets and a figure made of many facets (on the globe) have no edges of their own.
-      if (d.kind !== 'polygon' || d.opacity < 0.3 || (isManim() && (d.bare || (d.rings?.length ?? 1) > 1))) { out.push(d); continue; }
+      if (d.kind !== 'polygon' || d.mesh || d.opacity < 0.3 || (isManim() && (d.bare || (d.rings?.length ?? 1) > 1))) { out.push(d); continue; }
       const own: Drawable = { ...d, bare: true };
       out.push(own);
       for (let i = 0; i < d.pts.length; i++) {
@@ -1738,31 +1860,21 @@ export class Viewer3D {
     // Behind the glass of the ball's sphere the solids of hyperbolic space hide each other as they do in flat space.
     const solidSkin = skinned && list.some((d) => d.skin && d.opacity >= GLASS);
     const thin = list.some((d) => d.thin);
-    for (const d of list) {
-      if (d.kind !== 'polygon') { items += d.pts.length; continue; }
-      if (d.skin && d.opacity < GLASS && !thin) continue; // glass hides only its own grid
+    const add = (d: Drawable, pts: Screen[]): void => {
       const alpha = Math.min(0.28, d.opacity * 0.5) * d.fade;
-      if (alpha < (this.hiddenDashed ? 0.005 : 0.02) || d.pts.length < 3 || d.pts.length > 8) continue;
       // The fan below is only right for a convex outline.
-      let sign = 0, convex = true;
-      for (let i = 0; i < d.pts.length && convex; i++) {
-        const a = d.pts[i], b = d.pts[(i + 1) % d.pts.length], e = d.pts[(i + 2) % d.pts.length];
-        const cross = (b.x - a.x) * (e.y - b.y) - (b.y - a.y) * (e.x - b.x);
-        if (Math.abs(cross) < 1e-9) continue;
-        if (sign === 0) sign = Math.sign(cross); else if (Math.sign(cross) !== sign) convex = false;
-      }
-      if (!convex) continue;
+      if (alpha < (this.hiddenDashed ? 0.005 : 0.02) || pts.length < 3 || pts.length > 8 || !convex(pts)) return;
       const tris: number[][] = [];
-      const first = d.pts[0];
-      for (let i = 1; i + 1 < d.pts.length; i++) {
-        const b = d.pts[i], e = d.pts[i + 1];
+      const first = pts[0];
+      for (let i = 1; i + 1 < pts.length; i++) {
+        const b = pts[i], e = pts[i + 1];
         const det = (b.y - e.y) * (first.x - e.x) + (e.x - b.x) * (first.y - e.y);
         if (Math.abs(det) < 1e-9) continue;
         tris.push([first.x, first.y, b.x, b.y, e.x, e.y, near(first), near(b), near(e), det]);
       }
-      if (!tris.length) continue;
+      if (!tris.length) return;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, nmin = Infinity, nmax = -Infinity;
-      for (const p of d.pts) {
+      for (const p of pts) {
         const n = near(p);
         if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
         if (n < nmin) nmin = n; if (n > nmax) nmax = n;
@@ -1772,6 +1884,21 @@ export class Viewer3D {
       // A see-through skin (the hyperboloid, the ball's sphere) hides only its own grid behind it, so it reads as one
       // sheet of glass; the figure shows through it.
       faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin || this.bent ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
+    };
+    for (const d of list) {
+      if (d.kind !== 'polygon') items += d.pts.length;
+      else if (!d.mesh && !(d.skin && d.opacity < GLASS && !thin)) add(d, d.pts); // glass hides only its own grid
+    }
+    // The faces of a mesh are looked at one by one only if there are not too many of them for that (see below).
+    const meshes = list.filter((d) => d.mesh && (!isManim() || d.bare));
+    if (meshes.reduce((n, d) => n + d.mesh!.sizes.length, 0) * items > 1_500_000) return list;
+    for (const d of meshes) {
+      const { at, sizes } = d.mesh!;
+      let from = 0;
+      for (const n of sizes) {
+        add(d, Array.from({ length: n }, (_, k) => ({ x: at[from + 4 * k], y: at[from + 4 * k + 1], depth: at[from + 4 * k + 2] })));
+        from += 4 * n;
+      }
     }
     // Too much to compare is left unoccluded. A surface's skin is many small faces spread over the screen, which the
     // grid below keeps cheap, so it is judged by the faces over each cell instead of by all of them. So is a figure with
@@ -1997,10 +2124,40 @@ export class Viewer3D {
       waiting = !under;
     };
     this.tintP = ease(this.tintP, this.tint);
+    if (this.skinLayer === undefined && layer) this.skinLayer = SkinLayer.make();
+    const panes = this.panes = layer && !skinned && this.skinLayer ? this.paneRoom ??= { at: new Float32Array(7 * 0x4000), faces: new Uint16Array(3 * 0x4000) } : null;
+    /** How many corners and numbers of corners wait there, and whether some have been laid down. */
+    let corners = 0, turns = 0, laidPanes = false;
+    const layPanes = () => {
+      if (!turns) return;
+      this.skinLayer!.fill(panes!.at.subarray(0, 7 * corners), panes!.faces.subarray(0, turns), width, height, dpr, laidPanes);
+      skin = this.skinLayer;
+      laidPanes = true;
+      corners = turns = 0;
+    };
+    /** Takes the faces of a body, to lie under the lines. */
+    const glaze = ({ at: from, sizes, tones }: Mesh, rgb: string, alpha: number) => {
+      const { at, faces } = panes!, [r, g, b] = rgb.split(',').map((v) => Number(v) / 255);
+      let i = 0;
+      for (const n of sizes) {
+        if (corners + n > 0x4000) layPanes();
+        for (let j = 1; j + 1 < n; j++) { faces[turns++] = corners; faces[turns++] = corners + j; faces[turns++] = corners + j + 1; }
+        for (let k = 7 * corners, end = i + 4 * n; i < end; i += 4) {
+          at[k++] = from[i] / width * 2 - 1;
+          at[k++] = 1 - from[i + 1] / height * 2;
+          at[k++] = 0;
+          const tone = tones ? tones[i / 4] : 1;
+          at[k++] = r * tone; at[k++] = g * tone; at[k++] = b * tone;
+          at[k++] = alpha * from[i + 3];
+        }
+        corners += n;
+      }
+    };
+    const pane = (pts: Screen[]): Mesh => ({ at: pts.flatMap((p) => [p.x, p.y, p.depth, 1]), sizes: [pts.length] });
     this.drawSheet(width, height, dpr);
     /** The layer with the skin of a surface, if there is one in this frame. */
     let skin = this.sheet ? this.skinLayer : null;
-    this.drawNet(ctx, layer);
+    this.drawNet(panes ? ground : ctx, panes ? null : layer);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     const crowded = this.data.items.length > 200;
@@ -2036,7 +2193,8 @@ export class Viewer3D {
       }
       layDown();
       if (d.kind !== 'polygon') layCopies();
-      if (d.kind !== 'line' || d.dashed || d.open) layLines();
+      const glass = panes && d.kind === 'polygon' && !d.head && (d.ball || d.mesh || d.unseen || (!manim && convex(d.pts)));
+      if (!glass && (d.kind !== 'line' || (d.dashed && !layer) || d.open)) layLines();
       const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
       const lit = strong || (d.id !== undefined && d.id === this.hover);
       const rgb = manim && lit ? MANIM_GOLD : hexToRgb(d.color) ?? (manim ? MANIM_INK : WHITE);
@@ -2096,10 +2254,26 @@ export class Viewer3D {
         if (r < .5) return;
         if (!manim) {
           // As strong as the faces of a sphere on its near and its far side together.
+          if (glass) { glaze(pane(Array.from({ length: 96 }, (_, i) => ({ x: x + r * Math.cos(i * Math.PI / 48), y: y + r * Math.sin(i * Math.PI / 48), depth: 0 }))), rgb, shown * BALL_GLASS * d.opacity); return; }
           ctx.beginPath();
           ctx.arc(x, y, r, 0, Math.PI * 2);
           ctx.fillStyle = `rgba(${rgb},${BALL_GLASS * d.opacity})`;
           ctx.fill();
+          return;
+        }
+        if (glass) {
+          // In rings: the light spreads from a small disc at the upper left to the outline.
+          const { x: left, y: up, size } = HIGHLIGHT, rings = [0, .55, 1].map((t) => Array.from({ length: 65 }, (_, i) => {
+            const away = (size + (1 - size) * t) * r, turn = i * Math.PI / 32;
+            return { at: [x + left * r * (1 - t) + away * Math.cos(turn), y - up * r * (1 - t) + away * Math.sin(turn), 0, 1], tone: ballTone(t) };
+          }));
+          const corners = [rings[0].slice(1), ...[1, 2].flatMap((k) => rings[k].slice(1).map((p, i) => [rings[k - 1][i], rings[k][i], p, rings[k - 1][i + 1]]))];
+          glaze({ at: corners.flatMap((face) => face.flatMap((p) => p.at)), sizes: corners.map((face) => face.length), tones: corners.flatMap((face) => face.map((p) => p.tone)) }, BODY, shown);
+          if (!lit) return;
+          moreLines();
+          layer!.beginPath();
+          layer!.arc(x, y, r, 0, Math.PI * 2);
+          layer!.stroke({ rgb: MANIM_GOLD, core: strong ? 3.4 : 2.6, coreAlpha: 1, halo: 0, haloAlpha: 0 }, shown);
           return;
         }
         // Manim: a sphere is a plain grey ball, lit from the upper left.
@@ -2117,6 +2291,16 @@ export class Viewer3D {
           ctx.lineWidth = strong ? 3.4 : 2.6;
           ctx.stroke();
         }
+        return;
+      }
+      if (glass) {
+        glaze(d.mesh ?? pane(d.pts), manim && d.bare && !lit ? BODY : rgb, shown * (manim ? d.opacity : Math.min(.28, d.opacity * .5) * (lit ? 1.6 : 1)));
+        if (d.mesh || d.bare || d.opacity < .3) return;
+        moreLines();
+        layer!.beginPath();
+        layer!.strength = 1;
+        [...d.pts, d.pts[0]].forEach((p, i) => (i === 0 ? layer!.moveTo(p.x, p.y) : layer!.lineTo(p.x, p.y)));
+        layer!.stroke({ rgb, core: lit ? 1.8 : 1, coreAlpha: lit ? .85 : Math.min(.35, d.opacity * .9), halo: 0, haloAlpha: 0 }, shown);
         return;
       }
       if (d.kind === 'polygon') {
@@ -2138,16 +2322,16 @@ export class Viewer3D {
           ctx.lineWidth = lit ? 1.8 : 1;
           ctx.stroke();
         }
-      } else if (d.kind === 'line' && layer && !d.dashed && !d.open) {
+      } else if (d.kind === 'line' && layer && !d.open) {
         moreLines();
         layer.beginPath();
-        for (const { pts, dim } of d.strands ?? [{ pts: d.pts, dim: d.dim ?? 1 }]) {
+        for (const { pts, dim, phase } of d.strands ?? [{ pts: d.pts, dim: d.dim ?? 1, phase: d.dashPhase }]) {
           layer.strength = dim;
-          pts.forEach((p, i) => (i === 0 ? layer.moveTo(p.x, p.y) : layer.lineTo(p.x, p.y)));
+          pts.forEach((p, i) => (i === 0 ? layer.moveTo(p.x, p.y, phase) : layer.lineTo(p.x, p.y)));
         }
         layer.stroke({
-          rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6 * (d.size ?? 1),
-          haloAlpha: (!crowded || lit) && light > .01 && !(d.thin && !lit) ? (lit ? .3 : .12) * Math.max(.2, d.opacity) * light : 0,
+          dash: d.dashed ? [6, 5] : undefined, rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6 * (d.size ?? 1),
+          haloAlpha: (!crowded || lit) && light > .01 && !d.dashed && !(d.thin && !lit) ? (lit ? .3 : .12) * Math.max(.2, d.opacity) * light : 0,
         }, d.fade);
       } else if (d.kind === 'line') {
         ctx.beginPath();
@@ -2234,6 +2418,8 @@ export class Viewer3D {
     ctx.globalAlpha = 1;
     const naming = this.drawNames(ctx, now), ringing = this.ring.draw(ctx, this.ringed, accent()), laid = this.over?.(ctx, Math.min(50, now - this.overAt)) ?? false;
     this.overAt = now;
+    layPanes();
+    this.panes = null;
     if (under) layer!.fadeEdges(DISSOLVE);
     skin?.fadeEdges(width, height);
     stack.end([...(skin ? [skin.canvas] : []), ...(under ? [layer!.canvas] : [])]);
@@ -2397,14 +2583,46 @@ export class Viewer3D {
   }
 }
 
+/** Whether the outline of a face turns one way only, so that it is a fan of triangles about any of its corners. */
+function convex(ring: Screen[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length], e = ring[(i + 2) % ring.length];
+    const cross = (b.x - a.x) * (e.y - b.y) - (b.y - a.y) * (e.x - b.x);
+    if (Math.abs(cross) < 1e-9) continue;
+    if (sign === 0) sign = Math.sign(cross); else if (Math.sign(cross) !== sign) return false;
+  }
+  return true;
+}
+
+/** The way out of a sphere or a plane given by its faces, at any place on it: between two faces it turns as evenly as the place moves. */
+function wayOut(faces: Float64Array): (x: number, y: number, z: number) => Vec3 {
+  const rings: Vec3[][] = [];
+  let count = 0, k = 0;
+  eachCorner(faces, () => {}, () => count++);
+  eachCorner(faces, (x, y, z) => { if (k === 1 || k === count) rings[rings.length - 1].push({ x, y, z }); }, () => { if (++k === 1 || k === count) rings.push([]); });
+  const [[m, n], [far, turned]] = [rings[0], rings[rings.length - 1]].map((ring) => {
+    const n = newell(ring), len = Math.hypot(n.x, n.y, n.z) || 1;
+    return [ring.reduce((a, v) => ({ x: a.x + v.x / ring.length, y: a.y + v.y / ring.length, z: a.z + v.z / ring.length }), { x: 0, y: 0, z: 0 }), { x: n.x / len, y: n.y / len, z: n.z / len }];
+  });
+  const [dx, dy, dz] = [far.x - m.x, far.y - m.y, far.z - m.z];
+  const bend = ((turned.x - n.x) * dx + (turned.y - n.y) * dy + (turned.z - n.z) * dz) / (dx * dx + dy * dy + dz * dz || 1);
+  return (x, y, z) => ({ x: n.x + bend * (x - m.x), y: n.y + bend * (y - m.y), z: n.z + bend * (z - m.z) });
+}
+
+/** Which way round the corners of a face go on the screen, which tells its near side from its far one. */
+function turnsLeft(ring: Screen[]): boolean {
+  let area = 0;
+  for (let i = 0; i < ring.length; i++) { const p = ring[i], q = ring[(i + 1) % ring.length]; area += p.x * q.y - q.x * p.y; }
+  return area > 0;
+}
+
 /** The faces of a round solid that look the same way are filled as one shape, so that no seams show between them. */
 function roundFaces(list: Drawable[]): Drawable[] {
   const merged = new Map<string, Drawable>();
   return list.flatMap((d) => {
     if (!d.turned) return [d];
-    let area = 0;
-    d.pts.forEach((p, i) => { const q = d.pts[(i + 1) % d.pts.length]; area += p.x * q.y - q.x * p.y; });
-    const key = `${d.id}|${area < 0}`, into = merged.get(key);
+    const key = `${d.id}|${turnsLeft(d.pts)}`, into = merged.get(key);
     if (into) { into.rings!.push(d.pts); return []; }
     const first = { ...d, rings: [d.pts] };
     merged.set(key, first);

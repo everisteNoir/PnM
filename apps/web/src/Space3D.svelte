@@ -9,11 +9,11 @@
   import { isManim, onTheme } from './lib/theme';
   import type { SpaceName } from './lib/curveNames';
   import { readCopies } from './lib/spaceCopies';
-  import { FADING_SOLIDS, Viewer3D, type GlobeHit, type Laid, type SpaceData, type SpaceItem, type Vec3 } from './lib/viewer3d';
+  import { FADING_SOLIDS, Viewer3D, eachCorner, type GlobeHit, type Laid, type SpaceData, type SpaceItem, type Vec3 } from './lib/viewer3d';
   import { downloadFile, measured, type PdfFace } from './lib/files';
   import { Stack } from './lib/layers';
   import type { Held } from './lib/keyMoves';
-  import { NAME_REACH, type PnmEngine } from './lib/types';
+  import { NAME_REACH, PLANE_FIGURE, type PnmEngine } from './lib/types';
 
   /** The 3D view: canvas, tool palette and view controls. App owns the engine and the 2D/3D switch. */
   export let engine: PnmEngine | null = null;
@@ -25,6 +25,8 @@
   export let globe = false;
   /** Hyperbolic space: the unit ball fills the window. */
   export let ball = false;
+  /** Spherical space, the 3-sphere: it closes up on itself, and its far half is beyond the edge of the view. */
+  export let closed = false;
   /** The plane of a hyperbolic document shown on a surface, which is then built on like a globe; empty otherwise. */
   export let surface = '';
   /** How much of the view the panel at the bottom covers, and the tools at the top. */
@@ -217,14 +219,20 @@
     for (const item of list) {
       const { kind } = item;
       if (kind.type !== 'polyline' && kind.type !== 'polygon') { items.push(item); continue; }
-      const runs: Vec3[][] = [];
-      for (let n = numbers[i++]; n > 0; n = numbers[i++]) {
-        const run: Vec3[] = [];
-        for (; n > 0; n--, i += 3) run.push({ x: numbers[i], y: numbers[i + 1], z: numbers[i + 2] });
-        runs.push(run);
+      const from = i;
+      while (numbers[i] > 0) i += 1 + 3 * numbers[i];
+      const faces = numbers.subarray(from, i++);
+      const all = () => {
+        const runs: Vec3[][] = [];
+        eachCorner(faces, (x, y, z) => runs[runs.length - 1].push({ x, y, z }), () => runs.push([]));
+        return runs;
+      };
+      if (kind.type === 'polygon') items.push(...(closed ? [{ ...item, kind: { type: 'faces' as const, data: { faces } } }] : all().map((ring) => ({ ...item, kind: { type: 'polygon' as const, data: { ring } } }))));
+      else {
+        // The finer layers of a grid are thousands of points, and are seldom looked at.
+        let runs = item.detail ? null : all();
+        items.push({ ...item, kind: { type: 'polyline', data: { get runs() { return runs ??= all(); } } } });
       }
-      if (kind.type === 'polyline') items.push({ ...item, kind: { type: 'polyline', data: { runs } } });
-      else for (const ring of runs) items.push({ ...item, kind: { type: 'polygon', data: { ring } } });
     }
     return { items };
   }
@@ -249,6 +257,13 @@
       else ballSkin = data.items.filter((item) => item.label === 'skin');
     }
     data.copies = readCopies(engine.space_copies());
+    // The figure of the plane comes with the closed space, and its objects have ids of their own among those of space.
+    if (closed) for (const item of data.items) {
+      if (item.id === undefined || item.id < PLANE_FIGURE) continue;
+      const id = item.id - PLANE_FIGURE;
+      if (item.kind.type !== 'label') item.color ??= tones.get(id);
+      item.id = -(id + 1);
+    }
     const reuse = moving && solidsCache !== null;
     const solids = reuse ? solidsCache! : (JSON.parse(engine.solids_json()) as SolidInfo[]);
     solidsCache = solids;
@@ -260,8 +275,8 @@
       cone = solids.some((s) => s.kind.type === 'cone');
       rounded = solids.some((s) => CATEGORY[s.kind.type] === 'solid');
     }
-    // In the ball planes are curved, and a dragged point is not drawn to them.
-    planes = ball ? [] : data.items.flatMap((item) => {
+    // In curved space planes are curved, and a dragged point is not drawn to them.
+    planes = ball || closed ? [] : data.items.flatMap((item) => {
       if (item.id === undefined || item.id < 0 || item.kind.type !== 'polygon') return [];
       const t = typeOf.get(item.id) ?? '';
       if (!/plane/.test(t) || t === 'plane_sphere' || t === 'plane_plane') return [];
@@ -297,7 +312,7 @@
     // The shades of a surface's skin are those of a grey body, on any ground.
     for (const item of data.items) if (item.color && item.label !== 'skin') item.color = legibleHex(item.color);
     // What has no name of its own is a shape of an imported file, or the ball's sphere.
-    count = new Set(data.items.flatMap((item) => (item.id === undefined || item.id >= FADING_SOLIDS ? [] : item.id))).size + (ball ? 0 : data.items.filter((item) => item.id === undefined).length);
+    count = new Set(data.items.flatMap((item) => (item.id === undefined || item.id >= FADING_SOLIDS ? [] : item.id))).size + (ball || closed ? 0 : data.items.filter((item) => item.id === undefined).length);
     const fade = engine.surface_fade();
     viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });
     viewer.setData(data, animate && !first, still && !first);
@@ -412,8 +427,8 @@
   }
 
   const paramOf = (t: Tool) => (t.param === 'angle' ? angle : t.param === 'factor' ? factor : t.param === 'radius' ? radius : 0);
-  /** The ball is one unit wide to each side: its points are placed ten times finer. */
-  const round = (v: number) => (ball ? Math.round(v * 1000) / 1000 : Math.round(v * 100) / 100);
+  /** The ball, and the near half of the closed space, is one unit wide to each side: points are placed ten times finer there. */
+  const round = (v: number) => (ball || closed ? Math.round(v * 1000) / 1000 : Math.round(v * 100) / 100);
 
   function onClick(x: number, y: number): void {
     if (!engine || !viewer || tool === 'select') return;
@@ -611,6 +626,10 @@
     return true;
   }
 
+  /** The place of the plane that is seen at `(x, y)` on the floor, and where one is seen: not the same in a closed space that is turned. */
+  const kept = (x: number, y: number): ArrayLike<number> | null => { const p = closed ? engine!.kept_in_space(x, y, 0) : [x, y]; return p.length ? p : null; };
+  const seen = (x: number, y: number): ArrayLike<number> | null => { const p = closed ? engine!.seen_in_space(x, y, 0) : [x, y]; return p.length ? p : null; };
+
   function pointPosition(id: number): { x: number; y: number; z: number } | null {
     const p = engine!.space_point(id);
     return p.length === 3 ? { x: p[0], y: p[1], z: p[2] } : null;
@@ -634,8 +653,8 @@
       return;
     }
     if (planeDrag) {
-      const world = viewer.unproject(x, y, 0);
-      if (world) { onplanemove(planeDrag.id, round(world.x), round(world.y), !planeDrag.moved); planeDrag.moved = true; }
+      const world = viewer.unproject(x, y, 0), at = world && kept(world.x, world.y);
+      if (at) { onplanemove(planeDrag.id, round(at[0]), round(at[1]), !planeDrag.moved); planeDrag.moved = true; }
       return;
     }
     if (!drag) { viewer.hoverLater(x, y); return; }
@@ -721,8 +740,8 @@
       return {
         at: () => { const p = onspot(id); return p ? [p.x, p.y] : [0, 0]; },
         beside: ([x, y], dx, dy) => {
-          const at = view.spot({ x, y, z: 0 }), to = at && view.unproject(at.x + dx, at.y + dy, 0);
-          return to ? [to.x, to.y] : [x, y];
+          const from = seen(x, y), at = from && view.spot({ x: from[0], y: from[1], z: 0 }), to = at && view.unproject(at.x + dx, at.y + dy, 0), next = to && kept(to.x, to.y);
+          return next ? [next[0], next[1]] : [x, y];
         },
         put: ([x, y]) => { onplanemove(id, x, y, !moved); moved = true; },
         done: () => { if (moved) onplanedone(id); },
@@ -954,8 +973,8 @@
 
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
-  $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3, snug: surface === 'net', globe, surface: !!surface, nearOnly: !surface, bent: ball });
-  $: if (viewer && visible) { follow(globe, ball, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } }
+  $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball || closed ? 1.3 : 3, snug: surface === 'net', globe, surface: !!surface, nearOnly: !surface, bent: ball });
+  $: if (viewer && visible) { follow(globe, ball, closed, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } }
   $: { viewer?.set({ mesh, tint, foot, head }); viewer?.kick(); }
   /** Reads the scene again when what it is told from outside changes (the arguments are only there to be watched).
    *  The viewer is never assigned to: that would count as a change of it, and read every scene twice. */

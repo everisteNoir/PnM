@@ -535,6 +535,13 @@ export const SURFACES: { id: SurfaceId; name: string; note: string }[] = [
   { id: 'ball', name: '3D space', note: 'hyperbolic space in the Poincaré ball' },
 ];
 
+/** What the 3D view of a spherical document shows: the globe, or the space whose planes are such globes. */
+export type SphereId = 'globe' | 'space';
+export const SPHERES: { id: SphereId; name: string; note: string }[] = [
+  { id: 'globe', name: 'Globe', note: 'the plane as it is, a ball seen from outside' },
+  { id: 'space', name: '3D space', note: 'the 3-sphere: every straight line closes up' },
+];
+
 export const surfaceOf = (id: SurfaceId) => SURFACES.find((s) => s.id === id) ?? SURFACES[0];
 
 /** −1, 0, +1, −0.25 … with a true minus sign. */
