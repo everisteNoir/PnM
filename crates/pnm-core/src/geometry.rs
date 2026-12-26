@@ -306,7 +306,8 @@ pub struct GeometryConfig {
     /// or elliptic plane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curvature: Option<f64>,
-    /// The length a curvature of 1 or -1 belongs to; a bent plane has one, along with its curvature.
+    /// The length a curvature of 1 or -1 belongs to; a bent plane has one, along with its curvature. A Cayley–Klein
+    /// plane that says none counts in units of 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<f64>,
     /// The signature of a Cayley–Klein plane; only that family has one.
@@ -442,7 +443,7 @@ impl GeometryConfig {
         let curvature = match (self.family, self.curvature, self.unit) {
             (GeometryFamily::Curvature, Some(k), None) => (-1.0..=1.0).contains(&k),
             (GeometryFamily::Curvature, _, _) => false,
-            (_, None, None) => true,
+            (_, None, None) | (GeometryFamily::CayleyKlein, None, _) => true,
             (GeometryFamily::Hyperbolic, Some(k), Some(_)) => (-1.0..=-MIN_CURVATURE).contains(&k),
             (GeometryFamily::Spherical | GeometryFamily::Elliptic, Some(k), Some(_)) => {
                 (MIN_CURVATURE..=1.0).contains(&k)
@@ -451,9 +452,10 @@ impl GeometryConfig {
         };
         let signature = match (self.family, self.signature) {
             (GeometryFamily::CayleyKlein, Some(s)) => {
+                // A flat plane has no unit of curvature, and none makes a plane curve more than its K says.
                 crate::ck::Signature::new(s.k1, s.k2).is_some()
                     && self.curvature.is_none()
-                    && self.unit.is_none()
+                    && self.unit.is_none_or(|u| s.k1 != 0.0 && u >= 1.0)
             }
             (GeometryFamily::CayleyKlein, None) => false,
             (_, signature) => signature.is_none(),

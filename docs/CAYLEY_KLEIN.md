@@ -61,6 +61,10 @@ Swapping the two numbers swaps points and lines. Euclidean and co-Euclidean, Min
 
 Both sliders keep the lengths drawn (segments, the sides of polygons, the radii of circles and measured distances) as they measured when the drag began, in a figure of up to 250 points and 400 lengths. In a larger one, or one so tangled that finding out what fits would take too long, each point keeps its distance from the origin instead, moving along its ray from there. The points move as little as they must, and a point that nothing joins to another keeps its place. Where the new plane has no room for all of them, the status line says how many could not be kept. In the Galilean plane time is absolute, so the times along the sides of a triangle must add up. A space-like interval has no counterpart in a plane whose angles turn. A drag of a slider is one undo step.
 
+Both sliders are there in all nine planes. The cells of the first row and Minkowski spacetime are documents of their own kind, so at the ends of the Time slider the document is **turned from the one kind into the other**: at +1 the chart becomes the Klein disk, the flat plane or the gnomonic picture, and the picture with true angles the Poincaré disk or the stereographic one. Those planes draw the chart twice as large, so the view zooms by two at the same moment, and nothing moves on the screen. Coming down from +1 it goes the other way, and the upper half-plane becomes the picture with true angles. What only one of the two has (an axis, a constraint, a graph) stands in the way as it does for K, and the panel offers to delete it. The undo step stays the one of the drag.
+
+Away from K = 0 a plane is kept with a **unit**: how many units of length its radius of curvature is at K = ±1. It is chosen where the slider leaves K = 0, large enough for the figure to fit, as in the first row. So the curvature a length is measured with is `κ₁ / unit²`, and a figure that fits the lower plane fits the one above it.
+
 ## Tools
 
 Point, line, segment, ray, midpoint, intersection, perpendicular, centre, circle, arc, sector, ellipse and hyperbola from two foci, conic through five points, polygon, the two angle tools, reflection in a line, rotation, translation, the parallel and the limiting parallels, the distance, length, area and radius measures, and text.
@@ -88,5 +92,5 @@ The work still open is listed in [the roadmap](ROADMAP.md).
 
 - `crates/pnm-core/src/ck.rs`: the kernel. Distances, angles, poles, perpendiculars, reflections, midpoints, circles, the absolute and light directions, cross-checked against the hyperbolic, spherical and Minkowski kernels.
 - `crates/pnm-core/src/ckconstruct.rs`: the constructions, measures and drawing, in both pictures.
-- `crates/pnm-core/src/bend.rs` and `constraints.rs`: what a slider keeps, and the solver that keeps it.
+- `crates/pnm-core/src/bend.rs` and `constraints.rs`: what a slider keeps, the solver that keeps it, and the crossing between the two kinds of document (`crossed`).
 - `apps/web/src/lib/geometries.ts`: `CK_CELLS`, the table.

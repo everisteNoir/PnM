@@ -2,14 +2,14 @@
   import type { PlaneId, SurfaceKind } from './lib/geometries';
 
   /** What stopped a change of the plane short, and what was asked for: a curvature, or another flat plane. */
-  export interface Blocked { k: number; elliptic: boolean; plane: PlaneId | null; /** The curved surface asked for, or `null` for the black holes. */ surface?: SurfaceKind | null; names: string; ids: number[] }
+  export interface Blocked { k: number; elliptic: boolean; plane: PlaneId | null; /** The curved surface asked for, or `null` for the black holes. */ surface?: SurfaceKind | null; /** The end of the Time slider could not be passed on the way to this Time. */ time?: number; names: string; ids: number[] }
 </script>
 
 <script lang="ts">
   import { slide } from 'svelte/transition';
-  import { eased, glide, grow, unfold } from './lib/motion';
+  import { CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
   import MathText from './lib/MathText.svelte';
-  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, type GeometryId, SLIDER_MASS, snapMass, snapSize, surfaceNamed, formatK, snapK, snapT } from './lib/geometries';
+  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, snapSize, surfaceNamed, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, FlowKind, PnmEngine } from './lib/types';
 
@@ -68,6 +68,7 @@
   export let crossfade: () => void;
   export let bend: (k: number, asElliptic?: boolean, remove?: boolean) => void;
   export let steer: (k1: number, k2: number) => void;
+  export let crossTime: (goal?: number, remove?: boolean) => boolean;
   export let switchPlane: (target: PlaneId, remove?: boolean) => void;
   export let chooseGeometry: (next: GeometryId) => void;
   export let planeName: (of: string, k: number, t: number) => string;
@@ -78,7 +79,7 @@
 
   // --- The curvature slider ---
   /** The names under the K slider: in a Cayley–Klein plane, those of the three cells of the row it is in. */
-  $: kMarks = family === 'cayley_klein' ? CK_CELLS.filter((cell) => cell.k2 === Math.sign(documentT)).map((cell) => cell.name) : ['hyperbolic', 'flat', 'positive'];
+  $: kMarks = family === 'cayley_klein' || family === 'minkowski' ? CK_CELLS.filter((cell) => cell.k2 === Math.sign(documentT)).map((cell) => cell.name) : ['hyperbolic', 'flat', 'positive'];
   let bendSlider: HTMLInputElement | null = null;
   /** One drag, or one run of key presses, of the slider is one undo step. */
   function beginBend(): void {
@@ -231,10 +232,10 @@
   /** The kind of angle the plane is on its way to, while it is; `timeNamed` when the slider travels with it. */
   let timeGoal: number | null = null;
   let timeNamed = false;
+  let timeSlider: HTMLInputElement | null = null;
   /** A cell of the table that a switch on the way to it could not reach yet. */
   let pendingCell: CkCell | null = null;
   let cellBusy = false;
-  let enteringCk = false;
   // --- The norm of a normed plane and the domain of a Hilbert geometry ---
   /** `q = 1/p` on its way, while a mark of the p slider is being glided to. */
   let gaugeGoal: number | null = null;
@@ -316,7 +317,7 @@
   async function flatten(): Promise<boolean> {
     if (bends(family) && documentK !== 0) { bendTo(0); await settled(); if (blocked || documentK !== 0) return false; }
     // A Cayley–Klein cell flattens to the Euclidean one first, the way it goes to the Euclidean plane.
-    if (family === 'cayley_klein' && (documentK !== 0 || documentT !== 1)) { await glideSignature(0, 1); if (family !== 'cayley_klein' || documentK !== 0) return false; }
+    if (family === 'cayley_klein') { beginTime(); await glideSignature(0, 1); return bends(family); }
     return true;
   }
 
@@ -543,38 +544,37 @@
   /** One drag, or one run of key presses, of the time slider is one undo step. */
   function beginTime(): void {
     stopTime();
+    settleBend();
+    if (blocked?.time !== undefined) clearBlocked();
     engine?.begin_action();
   }
 
   /** Waits for a bend under way to end. */
   const settled = () => new Promise<void>((done) => { const wait = () => (bendFrame ? requestAnimationFrame(wait) : done()); requestAnimationFrame(wait); });
 
-  /** Takes the plane into the Cayley–Klein geometry, through the flat plane; false when something stood in the way. */
-  async function enterCk(): Promise<boolean> {
+  /** Takes the plane into the Cayley–Klein geometry on its way to the Time `goal`; false when something stood in the way. */
+  function enterCk(goal: number): boolean {
     if (family === 'cayley_klein') return true;
-    if (enteringCk) return false;
-    enteringCk = true;
-    try {
-      if (bends(family) && documentK !== 0) {
-        bendTo(0);
-        await settled();
-        if (blocked || documentK !== 0) return false;
-      }
-      switchPlane('cayley_klein');
-      return family === 'cayley_klein';
-    } finally {
-      enteringCk = false;
-    }
+    if (ofNine(family)) return crossTime(goal);
+    switchPlane('cayley_klein');
+    return family === 'cayley_klein';
+  }
+
+  /** At the end of the Time slider the plane is the ordinary one of its curvature, which comes into view whole. */
+  function arrive(): void {
+    // The old picture fades out over the new one, so the camera starts when it is gone.
+    if (family === 'cayley_klein' && documentT === 1 && crossTime()) setTimeout(() => { if (bends(family) && !bendFrame) frameBend(documentK); }, CROSSFADE_MS);
   }
 
   /** The plane follows the time slider smoothly, however far it is asked to go at once. */
-  async function easeTime(goal: number): Promise<void> {
-    timeGoal = goal;
+  function easeTime(goal: number): void {
+    timeGoal = snapT(goal);
     timeNamed = false;
-    if (timeFrame || enteringCk) return;
-    if (family !== 'cayley_klein') {
-      if (!(await enterCk())) { stopTime(); return; }
-      engine?.begin_action();
+    if (timeFrame) return;
+    if (blocked?.time !== undefined || timeGoal === documentT || !enterCk(timeGoal)) {
+      stopTime();
+      if (timeSlider) timeSlider.value = String(documentT);
+      return;
     }
     let at = documentT, last = performance.now();
     const step = (now: number): void => {
@@ -584,26 +584,25 @@
       if (Math.abs(timeGoal - at) < .006) at = timeGoal;
       const target = timeGoal;
       steer(documentK, at);
-      if (family !== 'cayley_klein' || at === target) { stopTime(); return; }
+      if (family !== 'cayley_klein' || at === target) { stopTime(); arrive(); return; }
       timeFrame = requestAnimationFrame(step);
     };
     timeFrame = requestAnimationFrame(step);
   }
 
-  /** Both numbers travel together to `(k1, k2)`, the sliders with them; one undo step. */
+  /** Both numbers travel together to `(k1, k2)`, the sliders with them, as part of the undo step that is open. */
   function glideSignature(k1: number, k2: number, ms = 900): Promise<void> {
     return new Promise((done) => {
       stopTime();
       stopBend();
-      if (!engine || family !== 'cayley_klein' || (documentK === k1 && documentT === k2)) { done(); return; }
-      engine.begin_action();
+      if (!engine || family !== 'cayley_klein' || (documentK === k1 && documentT === k2)) { arrive(); done(); return; }
       const [fromK, fromT] = [documentK, documentT], started = performance.now();
       timeGoal = k2;
       timeNamed = true;
       const step = (now: number): void => {
         const t = Math.max(0, Math.min(1, (now - started) / ms)), e = eased(t);
         steer(fromK + (k1 - fromK) * e, fromT + (k2 - fromT) * e);
-        if (family !== 'cayley_klein' || t >= 1) { stopTime(); done(); return; }
+        if (family !== 'cayley_klein' || t >= 1) { stopTime(); arrive(); done(); return; }
         timeFrame = requestAnimationFrame(step);
       };
       timeFrame = requestAnimationFrame(step);
@@ -612,8 +611,9 @@
 
   /** The time slider's named stops. */
   async function timeTo(target: number): Promise<void> {
-    if (!(await enterCk())) return;
-    await glideSignature(documentK, target);
+    if (target === documentT) return;
+    beginTime();
+    if (enterCk(target)) await glideSignature(documentK, target);
   }
 
   /** Goes to a cell of the table: K and time slide there together, and through the flat plane between two
@@ -622,20 +622,20 @@
     if (!engine || cellBusy) return;
     // From projective geometry a cell starts a new plane, as switching geometry always does.
     if (family === 'projective') { chooseGeometry('euclidean'); if (family === 'projective') return; }
+    beginTime();
     cellBusy = true;
     pendingCell = cell;
     try {
       if (cell.plane === 'hyperbolic' || cell.plane === 'euclidean' || cell.plane === 'spherical') {
         if (family === 'cayley_klein') {
           await glideSignature(0, 1);
-          if (family !== 'cayley_klein' || documentK !== 0) return;
-          switchPlane('euclidean');
+          if (!bends(family)) return;
         } else if (!bends(family)) switchPlane('euclidean');
         if (blocked || !bends(family)) return;
         if (cell.k1 !== documentK) { bendTo(cell.k1); await settled(); }
         return;
       }
-      if (!(await enterCk()) || blocked) return;
+      if (!enterCk(cell.k2) || blocked) return;
       await glideSignature(cell.k1, cell.k2);
       if (cell.plane === 'minkowski' && family === 'cayley_klein' && documentK === 0 && documentT === -1) switchPlane('minkowski');
     } finally {
@@ -677,7 +677,16 @@
 
   function removeBlockers(): void {
     if (!blocked) return;
-    const { k, elliptic: asElliptic, plane, surface } = blocked;
+    const { k, elliptic: asElliptic, plane, surface, time } = blocked;
+    if (time !== undefined) {
+      // On the way there again, to a cell of the table or by the slider.
+      const cell = pendingCell;
+      pendingCell = null;
+      beginTime();
+      if (!crossTime(time, true)) return;
+      if (cell) void pickCell(cell); else if (family === 'cayley_klein') void glideSignature(documentK, time); else frameBend(documentK);
+      return;
+    }
     if (plane) {
       if (plane === 'riemannian' && surface !== undefined) enterSurface(surface, true);
       else if (plane === 'riemannian') enterRiemann(true); else if (plane === 'inversive') enterInversive(true); else switchPlane(plane, true);
@@ -696,7 +705,7 @@
 <svelte:window onpointerdowncapture={settleShape} onkeydowncapture={settleShape} />
 
 {#if bendShown}
-  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
+  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space} class:nine={ofNine(family) && !symmetry} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
     {#if blocked}
       <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
         <p>No meaning there: {blocked.names}</p>
@@ -856,6 +865,7 @@
       {/if}
     {:else if !proj}
     {@const repeats = bends(family) && family !== 'elliptic'}
+    <div class="sliders">
     <div class="k-row" class:repeats>
       <div class="k-slider">
         {#if symmetry && repeats}
@@ -883,11 +893,11 @@
         <button class="symmetry-switch" role="switch" aria-checked={!!symmetry || !!orders} aria-label="Symmetry" data-tip="Repeats the figure in a kaleidoscope" onclick={toggleSymmetry} transition:glide={{ y: 0, duration: 240 }}><svg viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0 0V-10M0 0 8.7 5M0 0-8.7 5M0-10 8.7-5V5L0 10-8.7 5V-5Z" /></svg><span>Symmetry</span></button>
       {/if}
     </div>
-    {#if family === 'cayley_klein'}
+    {#if ofNine(family) && !symmetry}
       <div class="time-row" transition:slide={{ duration: 320 }}>
         <div class="time-slider">
           <span class="time-name">Time <b>{formatK(Number(documentT.toFixed(2)))}</b></span>
-          <input type="range" min="-1" max="1" step="0.01" value={timeGoal !== null && !timeNamed ? timeGoal : documentT} aria-label="Time: the kind of angle, from a Lorentz boost (−1) through a Galilean shear (0) to a turn (+1)" onpointerdown={beginTime} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginTime(); }} oninput={(e) => void easeTime(snapT(Number(e.currentTarget.value)))} />
+          <input bind:this={timeSlider} type="range" min="-1" max="1" step="0.01" value={timeGoal !== null && !timeNamed ? timeGoal : documentT} aria-label="Time: the kind of angle, from a Lorentz boost (−1) through a Galilean shear (0) to a turn (+1)" onpointerdown={beginTime} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginTime(); }} oninput={(e) => easeTime(Number(e.currentTarget.value))} />
           <div class="bend-marks">
             <button onclick={() => void timeTo(-1)}>−1 relativistic</button>
             <button onclick={() => void timeTo(0)}>0 Newtonian</button>
@@ -896,6 +906,7 @@
         </div>
       </div>
     {/if}
+    </div>
   {/if}
   </div>
 {/if}

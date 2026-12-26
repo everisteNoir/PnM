@@ -263,6 +263,15 @@ impl ViewMap {
         at * self.factor()
     }
 
+    /// Where the point at `p` is for a text that is held by it: texts are kept where they are drawn.
+    pub(crate) fn anchor(self, p: Vec2) -> Vec2 {
+        if self.moved.is_some() {
+            p
+        } else {
+            self.point(p)
+        }
+    }
+
     /// Where a text kept at `p` stands: it goes along with the figure only where that is moved.
     pub fn text_place(self, p: Vec2) -> Vec2 {
         self.moved.map_or(p, |moved| moved.point(p))
@@ -604,10 +613,7 @@ impl Construction {
         };
         ViewMap {
             chart,
-            plane: self
-                .geometry
-                .signature
-                .and_then(|s| Signature::new(s.k1, s.k2)),
+            plane: self.signature(),
             ..ViewMap::between(from, to, fraction)
         }
     }

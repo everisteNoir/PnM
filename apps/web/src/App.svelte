@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { eased, glide, grow, unfold } from './lib/motion';
+  import { CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { fixedPoints, toneOf } from './lib/palette';
@@ -181,9 +181,6 @@
     { id: 'frustum', label: 'Frustum of a cone', shortcut: '' },
     { id: 'revolution', label: 'Solid of revolution about Ox', shortcut: '' },
   ];
-  /** Tools that exist only in the 3D view, and the 2D tools that have a 3D behaviour. */
-  const SPACE_ONLY: DockItem[] = ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cylinder', 'solid_cone', 'frustum', 'revolution', 'cone', 'tilted_plane', 'dandelin', 'measure_volume', 'tangent_line'];
-  const IN_3D = new Set<DockItem>(['select', 'point', 'midpoint', 'intersection', 'line', 'segment', 'ray', 'perpendicular', 'parallel', 'circle', 'circle_three', 'polygon', 'function', 'vector', 'tangent', 'perpendicular_bisector', 'angle_bisector', 'angle', 'reflect', 'rotate', 'translate', 'dilate', 'circle_radius', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'arc', 'sector', 'semicircle', ...SPACE_ONLY]);
   /** What hyperbolic space (the ball) leaves out: planes are not parallel in one way there, and nothing keeps its shape when it is moved along itself or scaled. */
   const FLAT_3D_ONLY = new Set<DockItem>(['function', 'parallel_plane', 'prism', 'vector', 'dilate', 'cylinder', 'solid_cone', 'frustum', 'revolution', 'cone', 'tilted_plane', 'dandelin']);
   const LABELS_BALL: Record<string, string> = { parallel: 'Limiting parallels to a line', cube: 'Cube (its angles are below 90°)' };
@@ -198,18 +195,36 @@
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'antipode', 'pole', 'intersection', 'infinity_point', 'infinity', 'conic_pole', 'harmonic', 'centroid', 'circumcentre', 'incentre', 'orthocentre'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'light_cone'] },
     { id: 'vectors', label: 'Vectors', tools: ['vector', 'vector_sum', 'vector_chain', 'vector_multiple', 'vector_projection', 'measure_dot'] },
-    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_line', 'angle_size'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle_size'] },
     { id: 'light', label: 'Black holes', tools: ['hole', 'beam'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'orthogonal', 'apollonius', 'steiner', 'gasket'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'tangent_at', 'locus', 'envelope'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle'] },
-    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'text'] },
+    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'text'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'boost', 'translate', 'dilate', 'inversion', 'invert', 'mobius_map', 'flow', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
-    { id: 'space', label: 'Space', tools: ['plane', 'perp_plane', 'parallel_plane', 'cube', 'pyramid', 'prism', 'cylinder', 'solid_cone', 'frustum', 'revolution', 'cone', 'tilted_plane', 'dandelin'] },
     { id: 'functions', label: 'Function', tools: ['function', 'graph_area', 'region_corners'] },
   ];
-  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', space: 'plane', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
+  /** The families in space, by what a tool makes there: a bisector of a segment is a plane, a circle by its centre a sphere. */
+  const GROUPS_3D: typeof TOOL_GROUPS = [
+    { id: 'move', label: 'Move', tools: ['select'] },
+    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'intersection'] },
+    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'ray', 'vector', 'perpendicular', 'parallel', 'angle_bisector', 'tangent_line'] },
+    { id: 'planes', label: 'Planes', tools: ['plane', 'perp_plane', 'parallel_plane', 'perpendicular_bisector', 'tangent'] },
+    { id: 'circles', label: 'Circle', tools: ['circle_three', 'semicircle', 'arc', 'sector'] },
+    { id: 'polygons', label: 'Polygon', tools: ['polygon'] },
+    { id: 'space', label: 'Solids', tools: ['cube', 'prism', 'pyramid', 'circle', 'circle_radius', 'cylinder', 'solid_cone', 'frustum', 'revolution'] },
+    { id: 'conics', label: 'Cone and its sections', tools: ['cone', 'tilted_plane', 'dandelin'] },
+    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_volume', 'measure_radius'] },
+    { id: 'transforms', label: 'Transform', tools: ['reflect', 'rotate', 'translate', 'dilate'] },
+    { id: 'functions', label: 'Function', tools: ['function'] },
+  ];
+  const IN_3D = new Set<DockItem>(GROUPS_3D.flatMap((group) => group.tools));
+  /** The tools that exist only in space. */
+  const SPACE_ONLY = [...IN_3D].filter((id) => !TOOL_GROUPS.some((group) => group.tools.includes(id)));
+  /** The solids are offered on the surfaces of the hyperbolic plane too: they lead into the space. */
+  const TO_SPACE: typeof TOOL_GROUPS = [{ id: 'space', label: 'Solids', tools: ['cube', 'pyramid'] }];
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', planes: 'plane', space: 'cube', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
   let menuOpen = false;
   /** Folded again each time the menu opens. */
@@ -233,6 +248,8 @@
   $: traits = traitsOf(family, surfaceKind);
   /** Which model of its geometry the document is drawn in. */
   $: model = snapshot.geometry?.model ?? 'cartesian';
+  /** The two pictures of the hyperbolic plane inside the same circle. */
+  const isDisk = (drawn: string): boolean => drawn === 'poincare_disk' || drawn === 'klein_disk';
   /** Whether this is a bent plane drawn in its own disk or sphere. */
   function isPlain(of: string, drawn: string): boolean {
     return bends(of) && of !== 'euclidean' && drawn === MODELS[geometryOf(of).id]?.[0].id;
@@ -244,7 +261,7 @@
   /** No axes: a curved space has none (a plane bent from flat loses them as it bends), and a projective plane has no distance to measure them by. */
   $: gridless = !traits.axes;
   // The sphere has a grid of its own, latitude and longitude.
-  $: noGrid = traits.grid === null && !isPlain(family, model);
+  $: noGrid = traits.grid === null && !isPlain(family, model) && !isDisk(model);
   /** The documents shown in 3D as a sphere with the figure on it, not as a room of solids. */
   $: round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
   // What the 3D view of a hyperbolic document shows: the space, or the plane on a surface, which is built on
@@ -267,8 +284,10 @@
   $: bendShown = (bendable || proj || hilbert) && !landing && !embedded && bendHere && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
-  $: offered = TOOL_GROUPS
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (hyper && mode === '3d' && !round ? IN_3D.has(id) && !FLAT_3D_ONLY.has(id) : !toolAvailable(family, id, surfaceKind) ? false : mode === '3d' ? (round ? !SPACE_ONLY.includes(id) : IN_3D.has(id)) : !SPACE_ONLY.includes(id))) }))
+  $: inRoom = mode === '3d' && !round;
+  $: families = inRoom ? GROUPS_3D : hyper && mode === '3d' ? [...TOOL_GROUPS, ...TO_SPACE] : TOOL_GROUPS;
+  $: offered = families
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (SPACE_ONLY.includes(id) || inRoom) && hyper ? !FLAT_3D_ONLY.has(id) : toolAvailable(family, id, surfaceKind)) }))
     .filter((group) => group.tools.length > 0);
   /** The toolbar as the user arranged it (Customize toolbar): hidden tools left out, the rest in their order. */
   let toolbarPrefs: ToolbarPrefs = embedded ? DEFAULT_TOOLBAR : loadToolbar();
@@ -281,11 +300,11 @@
   }
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
-  const labelOf = (id: DockItem, view: string) => (view === '2d' ? undefined : (view === 'ball' ? LABELS_BALL[id] : undefined) ?? LABELS_3D[id]) ?? toolMeta(id).label;
-  const iconOf = (id: DockItem, view: string) => (view !== '2d' && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
-  const groupOf = (id: DockItem) => TOOL_GROUPS.find((group) => group.tools.includes(id))!;
+  const labelOf = (id: DockItem, view: string) => (view === '2d' && !SPACE_ONLY.includes(id) ? undefined : (view === '3d' ? undefined : LABELS_BALL[id]) ?? LABELS_3D[id]) ?? toolMeta(id).label;
+  const iconOf = (id: DockItem, view: string) => ((view !== '2d' || SPACE_ONLY.includes(id)) && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
+  const groupOf = (id: DockItem, among = families) => among.find((group) => group.tools.includes(id));
   const isActive = (id: DockItem) => tool === id;
-  $: activeGroupId = groupOf(tool).id;
+  $: activeGroupId = groupOf(tool, families)?.id;
   let anchorId: number | null = null;
   let draggingId: number | null = null;
   let canUndo = false;
@@ -615,7 +634,7 @@
       projDisk = proj && model === 'projective_disk';
       curved = traits.curved(model);
       gridless = !traits.axes;
-      noGrid = traits.grid === null && !isPlain(family, model);
+      noGrid = traits.grid === null && !isPlain(family, model) && !isDisk(model);
       round = traits.globe || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
       followGeometry();
       if (!sliding) redraw();
@@ -1161,7 +1180,7 @@
     afterimage.height = canvas.height;
     const context = afterimage.getContext('2d');
     for (const layer of Stack.of(canvas).picture()) context?.drawImage(layer, 0, 0);
-    const timing = { duration: 420, easing: 'ease' };
+    const timing = { duration: CROSSFADE_MS, easing: 'ease' };
     afterimage.animate([{ opacity: 1 }, { opacity: 0 }], timing);
     figure.animate([{ opacity: 0 }, { opacity: 1 }], timing);
   }
@@ -1178,6 +1197,9 @@
   /** Bends to curvature `k`, stopping short of what has no meaning there, or deleting it when `remove`. */
   function bend(k: number, asElliptic = elliptic, remove = false): void {
     if (!engine || !bendable) return;
+    // At the end of the Time slider the ordinary plane bends, and spacetime bends as one of the nine planes.
+    if (family === 'minkowski' && k !== 0 && !crossTime(documentT)) return;
+    if (family === 'cayley_klein' && documentT === 1) { if (!crossTime()) return; engine.begin_action(); }
     // A Cayley–Klein plane bends by its first number, keeping its lengths like the curved plane.
     if (family === 'cayley_klein') { steer(k, documentT); return; }
     const before = family, objects = snapshot.objects, shown = positions;
@@ -1203,7 +1225,7 @@
   }
 
   /** Names what stands in the way, lights it up and offers to delete it; false when nothing does. */
-  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null; surface?: SurfaceKind | null }): boolean {
+  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null; surface?: SurfaceKind | null; time?: number }): boolean {
     const names = [
       ...snapshot.objects.filter((object) => blockers.objects.includes(object.id)).map(objectTitle),
       ...(blockers.constraints.length ? [`${blockers.constraints.length} constraint${blockers.constraints.length === 1 ? '' : 's'}`] : []),
@@ -1214,7 +1236,7 @@
     blocked = { ...asked, ids, names: names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ') };
     selectedId = null;
     marqueeIds = ids;
-    status = asked.plane ? 'Something here has no meaning on that plane' : 'Something here has no meaning at that curvature';
+    status = asked.plane || asked.time !== undefined ? 'Something here has no meaning on that plane' : 'Something here has no meaning at that curvature';
     return true;
   }
 
@@ -1528,7 +1550,7 @@
   /** The absolute of the plane as it is now: drawn thin, following both sliders. */
   function absoluteRun(): Float64Array | null {
     if (!engine || family !== 'cayley_klein' || absoluteP <= 0) return null;
-    const key = `${documentK} ${documentT} ${conformal ? `${view.zoom} ${turned}` : ''}`;
+    const key = `${engine.signature()} ${conformal ? `${view.zoom} ${turned}` : ''}`;
     if (absoluteCache?.key !== key) absoluteCache = { key, run: engine.ck_absolute(WORLD_SCALE * view.zoom) };
     return absoluteCache.run;
   }
@@ -1539,7 +1561,7 @@
     // The part covered grows by eighths of the screen, so that a little panning needs no new lines.
     const eighth = canvas.clientWidth / 8 / scale;
     const reach = Math.ceil(Math.hypot(canvas.clientWidth / 2 + Math.abs(view.x), canvas.clientHeight / 2 + Math.abs(view.y)) / scale / eighth) * eighth;
-    const key = `${documentK} ${documentT} ${view.zoom} ${turned} ${reach}`;
+    const key = `${engine!.signature()} ${view.zoom} ${turned} ${reach}`;
     if (ckGridCache?.key !== key) ckGridCache = { key, grid: engine!.ck_grid(step, reach, scale) };
     return ckGridCache.grid;
   }
@@ -1557,6 +1579,44 @@
       kick();
     } else if (lightCone && !coneMoving(now)) lightCone = null;
     setLightCone(lightCone);
+  }
+
+  /**
+   * At the ends of the Time slider: keeps a Cayley–Klein plane as the ordinary one it is there, or an ordinary one as a
+   * Cayley–Klein plane on its way to the Time `goal`. The figure stays where it is on the screen, and only what is round
+   * it (the grid, the edge) fades across. False when something has no meaning on the other side.
+   */
+  function crossTime(goal = 1, remove = false): boolean {
+    if (!engine) return false;
+    settleModel();
+    settleGrowing();
+    anchorId = null;
+    resetPicks();
+    const objects = snapshot.objects, shown = positions, chart = model === 'cayley_klein_chart' && documentK !== 0;
+    // No picture of the other side is like the half plane.
+    const framed = model === 'upper_half_plane' ? frameOf('poincare_disk') : null;
+    bending = true;
+    try {
+      const { blockers } = engine.cross_time(elliptic, remove);
+      clearBlocked();
+      if (reportBlockers(blockers, { k: documentK, elliptic, plane: null, time: goal })) { redraw(); return false; }
+      crossfade();
+      refresh(true);
+      if (framed) { view = framed; viewTarget = null; }
+      // The models with straight lines are drawn twice as large as the chart.
+      const larger = chart ? 2 : model === 'cayley_klein_chart' && documentK !== 0 ? .5 : 1;
+      view = { ...view, zoom: view.zoom / larger };
+      if (viewTarget) viewTarget = { ...viewTarget, zoom: viewTarget.zoom / larger };
+      animatePresence(objects, shown);
+      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
+      redraw();
+      return true;
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+      return false;
+    } finally {
+      bending = false;
+    }
   }
 
   /** Moves a Cayley–Klein plane to the signature `(k1, k2)`; what changes is named once a cell is left. */
@@ -1667,7 +1727,7 @@
   $: if (bendHeight) followPanel();
 
   // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
-  let turning: { frame: number } | null = null;
+  let turning: { frame: number; from: string } | null = null;
   /** The share of the new model in the picture: 1 when it has arrived. */
   let turned = 1;
 
@@ -1679,7 +1739,7 @@
     anchorId = null;
     resetPicks();
     engine.model_frame(from, 0);
-    turning = { frame: 0 };
+    turning = { frame: 0, from };
     turned = 0;
     refresh();
     const started = performance.now();
@@ -1693,7 +1753,7 @@
       redraw();
       turning.frame = requestAnimationFrame(step);
     };
-    turning = { frame: requestAnimationFrame(step) };
+    turning = { frame: requestAnimationFrame(step), from };
     status = `${modelOf(next).name} model · ${modelOf(next).note}`;
     // Some models stand elsewhere or need more room than others, so the view travels with the figure.
     const [before, after] = [modelFrame(from), modelFrame(next)];
@@ -1802,6 +1862,10 @@
     refreshSpace(false);
     status = surfaceStatus();
     space3d?.announce(status);
+    const next = wanted;
+    wanted = null;
+    // Unless the way there was cut short by leaving for another view.
+    if (next) void tick().then(() => { if (mode === '3d' && !round) setTool(next); });
   }
 
   function setMode(next: '2d' | '3d'): void {
@@ -2295,7 +2359,7 @@
     const scale = WORLD_SCALE * view.zoom;
     const extent = Math.ceil(Math.hypot(rect.width / 2 + Math.abs(view.x), rect.height / 2 + Math.abs(view.y)) / scale);
     // Both grids are kept while one gives way to the other; only the one in use is made otherwise.
-    const key = `${documentK} ${engine!.curvature_rim()} ${extent} ${view.zoom} ${polarP > 0} ${polarP < 1}`;
+    const key = `${documentK} ${engine!.curvature_rim()} ${extent} ${view.zoom} ${polarP > 0} ${polarP < 1} ${model} ${turned}`;
     if (gridCache?.key !== key) gridCache = { key, grid: polarP < 1 ? engine!.curvature_grid(extent, scale) : new Float64Array(0), polar: polarP > 0 ? engine!.curvature_polar_grid(extent, scale) : new Float64Array(0) };
     return { grid: gridCache.grid, polar: gridCache.polar, polarMix: polarP, rim: (documentK < 0 ? -1 : 1) * (engine!.curvature_rim() ?? 0), k: documentK, closed: family === 'elliptic' };
   }
@@ -2427,8 +2491,8 @@
         preview = ring.length === 3 ? { ...preview, ring: { center: { x: ring[0], y: ring[1] }, radius: ring[2] } } : ring.length > 3 ? { ...preview, geodesic: ring } : null;
       }
     }
-    // A bent plane in its own disk or sphere draws its grid and boundary from its curvature.
-    const plain = mode === '2d' && !turning && isPlain(family, model);
+    // A bent plane in its own disk or sphere draws its grid and boundary from its curvature, and so does the Klein disk.
+    const plain = mode === '2d' && (isDisk(model) ? !turning || isDisk(turning.from) : !turning && isPlain(family, model));
     const latitude = traits.grid === 'latitude' && !plain;
     setSphericalView(latitude, latitude ? engine.spherical_latitude() : []);
     setProjectiveDisk(projDisk);
@@ -2455,7 +2519,7 @@
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       if (riemann) followSides(); else sides = null;
       hcCache = { snapshot, positions, zoom: view.zoom, runs: readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25)) };
-      modelBoundary = hilbert ? engine.metric_boundary() : (!turning && isPlain(family, model)) || traits.glued || (chart && !conformal) || riemann || inversive ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      modelBoundary = hilbert ? engine.metric_boundary() : (isDisk(model) ? !turning || isDisk(turning.from) : !turning && isPlain(family, model)) || traits.glued || (chart && !conformal) || riemann || inversive ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
       if (family === 'cayley_klein') {
@@ -2865,17 +2929,27 @@
     else activate(current);
   }
 
+  /** The tool stands on its family's button from now on. */
+  function remember(id: DockItem): void {
+    const group = groupOf(id);
+    if (group) groupTool = { ...groupTool, [group.id]: id };
+  }
+
+  /** The tool of the space that was picked on a surface: it is taken up when the space is there. */
+  let wanted: Tool | null = null;
+
   function setTool(next: Tool): void {
     if (next === 'infinity') { addInfinity(); return; }
+    if (mode === '3d' && round && hyper && SPACE_ONLY.includes(next)) { wanted = next; openGroup = null; switchSurface('ball'); return; }
     if (mode === '3d' && !round) {
       tool = next;
-      groupTool = { ...groupTool, [groupOf(next).id]: next };
+      remember(next);
       openGroup = null;
       status = space3d?.useTool(next) ?? '';
       return;
     }
     tool = next;
-    groupTool = { ...groupTool, [groupOf(next).id]: next };
+    remember(next);
     openGroup = null;
     boxSelect = false;
     resetPicks();
@@ -4473,7 +4547,7 @@
   {#if !embedded}
     <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
       {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
-      {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
+      {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
     <div class="hud hud-left">
       <div class="menu-wrap">
@@ -4634,8 +4708,8 @@
           <button class="report-close" aria-label="Close" onclick={() => (toolbarOpen = false)}>×</button>
         </span>
       </header>
-      <p class="toolbar-editor-note">Untick a tool to take it off the toolbar; its shortcut and the command palette still reach it. The arrows move it within its family. Saved on this device.</p>
-      {#each TOOL_GROUPS as group (group.id)}
+      <p class="toolbar-editor-note">Untick a tool to take it off the toolbar; its shortcut and the command palette still reach it. The arrows move it within its family. The tools of the 3D space are here while it is open. Saved on this device.</p>
+      {#each families as group (group.id)}
         {@const list = ordered(group.id, group.tools, toolbarPrefs)}
         <p class="menu-label">{group.label}</p>
         <ul class="toolbar-editor-list">
@@ -4643,11 +4717,11 @@
             <li class:off={toolbarPrefs.hidden.includes(id)} class:elsewhere={!offeredHere.has(id)} animate:flip={{ duration: 220 }}>
               <label>
                 <input type="checkbox" checked={id === ALWAYS_SHOWN || !toolbarPrefs.hidden.includes(id)} disabled={id === ALWAYS_SHOWN} onchange={() => arrangeToolbar(toggled(toolbarPrefs, id))} />
-                <svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS[id] ?? ''}</svg>
-                <span>{toolMeta(id).label}</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true">{@html iconOf(id, dockView) ?? ''}</svg>
+                <span>{labelOf(id, dockView)}</span>
               </label>
-              <button aria-label="Move {toolMeta(id).label} up" disabled={at === 0} onclick={() => arrangeToolbar(moved(toolbarPrefs, group.id, group.tools, id, -1))}>↑</button>
-              <button aria-label="Move {toolMeta(id).label} down" disabled={at === list.length - 1} onclick={() => arrangeToolbar(moved(toolbarPrefs, group.id, group.tools, id, 1))}>↓</button>
+              <button aria-label="Move {labelOf(id, dockView)} up" disabled={at === 0} onclick={() => arrangeToolbar(moved(toolbarPrefs, group.id, group.tools, id, -1))}>↑</button>
+              <button aria-label="Move {labelOf(id, dockView)} down" disabled={at === list.length - 1} onclick={() => arrangeToolbar(moved(toolbarPrefs, group.id, group.tools, id, 1))}>↓</button>
             </li>
           {/each}
         </ul>

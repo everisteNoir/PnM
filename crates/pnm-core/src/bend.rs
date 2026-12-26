@@ -18,6 +18,7 @@ use crate::hyperbolic::IDEAL_TOLERANCE;
 use crate::measure::Quantity;
 use crate::quotient::Glue;
 use crate::solid::{SolidId, SolidKind};
+use crate::view::ViewMap;
 use crate::{
     project_parameter, Constraint, Construction, Figure, GeometryError, ObjectId, ObjectKind, Vec2,
 };
@@ -288,7 +289,7 @@ impl Construction {
     }
 
     /// A unit of curvature in which the figure, built flat, lies well inside the disk at `K = -1`.
-    fn fitting_unit(&self) -> f64 {
+    pub(crate) fn fitting_unit(&self) -> f64 {
         let at = |id: &ObjectId| match self.get(*id).map(|o| &o.kind) {
             Some(ObjectKind::Point { position }) => Some(*position),
             _ => None,
@@ -355,7 +356,16 @@ impl Construction {
             return Ok(self.clone());
         }
         let elliptic = self.geometry.family == GeometryFamily::Elliptic;
-        self.bent(self.bend_curvature(), elliptic)
+        let mut out = self.bent(self.bend_curvature(), elliptic)?;
+        if !old {
+            // A text is saved where it is drawn, in the picture as large as it is worked on.
+            for (now, was) in out.objects.iter_mut().zip(&self.objects) {
+                if let ObjectKind::Text { .. } = was.kind {
+                    now.kind = was.kind.clone();
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// The construction as it is saved. A plane bent no further than the engines compute it is written the
@@ -459,7 +469,15 @@ impl Construction {
     /// Deletes what stands in the way of curvature `k`, with what is built on it.
     pub(crate) fn remove_blockers(&mut self, k: f64, elliptic: bool) -> Result<(), GeometryError> {
         let blockers = self.bend_blockers(k, elliptic);
-        let target = family_of(k, elliptic);
+        self.drop_blockers(&blockers, family_of(k, elliptic))
+    }
+
+    /// Deletes `blockers`, which have no meaning in `target`, with what is built on them.
+    fn drop_blockers(
+        &mut self,
+        blockers: &Blockers,
+        target: GeometryFamily,
+    ) -> Result<(), GeometryError> {
         for id in &blockers.objects {
             if self.get(*id).is_some() {
                 self.remove_object(*id)?;
@@ -528,10 +546,15 @@ impl Construction {
                 .bent(0.0, false)
                 .map_or(out, |flat| flat.switch_blockers(target));
         }
-        let mut out = Blockers::default();
         if target == self.geometry.family {
-            return out;
+            return Blockers::default();
         }
+        self.unsupported_in(target)
+    }
+
+    /// What has no meaning in `target`, or no place where it stands now.
+    fn unsupported_in(&self, target: GeometryFamily) -> Blockers {
+        let mut out = Blockers::default();
         let probe = Construction {
             geometry: GeometryConfig::new(target),
             ..Construction::new()
@@ -607,20 +630,7 @@ impl Construction {
         }
         if remove {
             let blockers = source.switch_blockers(target);
-            for id in &blockers.objects {
-                if source.get(*id).is_some() {
-                    source.remove_object(*id)?;
-                }
-            }
-            if !blockers.constraints.is_empty() {
-                source.constraints.retain(|c| c.applies_in(target));
-            }
-            if !blockers.solids.is_empty() {
-                source.solids.clear();
-            }
-            if blockers.scene {
-                source.space = Default::default();
-            }
+            source.drop_blockers(&blockers, target)?;
         }
         let mut blockers = source.switch_blockers(target);
         if !blockers.is_empty() {
@@ -675,6 +685,150 @@ impl Construction {
         Ok(Ok(out))
     }
 
+    /// Changes what this plane is kept as and nothing that is seen of it: a Cayley–Klein plane at the end of the Time
+    /// slider (`k2 = 1`) is the ordinary plane of its curvature, on the elliptic plane rather than the sphere when
+    /// `elliptic`, and spacetime the one at the other end. Every point stays where the chart has it and every length
+    /// measures as it did, so that both sliders lead through all nine planes in one go. What has no meaning there, or
+    /// no place in it, is in the way like where the plane bends.
+    pub(crate) fn crossed(
+        &self,
+        elliptic: bool,
+        remove: bool,
+    ) -> Result<Result<Self, Blockers>, GeometryError> {
+        let kept = self.geometry;
+        let (k, target, config) = if let Some(s) = kept.signature.filter(|_| self.is_ck()) {
+            if s.k2 != 1.0 {
+                return Err(GeometryError::InvalidProject(
+                    "only at the end of the Time slider is this an ordinary plane".into(),
+                ));
+            }
+            let k = settle_curvature(s.k1)?;
+            let target = family_of(k, elliptic);
+            let straight = kept.model == GeometryModel::CayleyKleinChart;
+            let model = match target {
+                GeometryFamily::Hyperbolic if straight => GeometryModel::KleinDisk,
+                GeometryFamily::Spherical | GeometryFamily::Elliptic if straight => {
+                    GeometryModel::Gnomonic
+                }
+                _ => target.default_model(),
+            };
+            let config = GeometryConfig {
+                model,
+                curvature: Some(k).filter(|k| *k != 0.0),
+                unit: (k != 0.0).then_some(kept.unit.unwrap_or(1.0)),
+                ..GeometryConfig::new(target)
+            };
+            (k, target, config)
+        } else if self.is_minkowski() || (self.bends() && kept.family != GeometryFamily::Curvature)
+        {
+            let k = self.bend_curvature();
+            let straight = matches!(
+                kept.model,
+                GeometryModel::KleinDisk | GeometryModel::Gnomonic
+            );
+            let target = GeometryFamily::CayleyKlein;
+            let config = GeometryConfig {
+                model: if k == 0.0 || straight {
+                    GeometryModel::CayleyKleinChart
+                } else {
+                    GeometryModel::CayleyKleinConformal
+                },
+                unit: kept.unit.filter(|u| *u != 1.0),
+                signature: Some(crate::geometry::SignatureConfig {
+                    k1: k,
+                    k2: if self.is_minkowski() { -1.0 } else { 1.0 },
+                }),
+                ..GeometryConfig::new(target)
+            };
+            (k, target, config)
+        } else {
+            return Err(GeometryError::InvalidProject(
+                "this is not one of the nine Cayley–Klein planes".into(),
+            ));
+        };
+        let l = kept.unit.unwrap_or(1.0) / k.abs().sqrt();
+        // Between the chart, where a point is `tan(d / l)` out (or `tanh`), and the picture the ordinary planes are kept
+        // in, which has half the angle there.
+        let moved = |p: Vec2| -> Option<Vec2> {
+            if k == 0.0 {
+                return Some(p);
+            }
+            if self.is_ck() {
+                let q = p * (1.0 / l);
+                let p = q * (1.0 / (1.0 + (1.0 + k.signum() * q.length().powi(2)).sqrt()));
+                // Beyond the absolute, or too near to it, there is no such point.
+                return (p.is_valid() && (k > 0.0 || p.length().atanh() <= FARTHEST_HYPERBOLIC))
+                    .then_some(p);
+            }
+            // The chart has one half of the sphere, and nothing at infinity.
+            let there = p * (2.0 * l / (1.0 - k.signum() * p.length().powi(2)));
+            (p.length() < 1.0 - 1e3 * IDEAL_TOLERANCE && there.is_valid()).then_some(there)
+        };
+        let mut source = self.clone();
+        // A free point of the elliptic plane may be kept as its opposite.
+        if kept.family == GeometryFamily::Elliptic {
+            let shown = self.positions();
+            for object in &mut source.objects {
+                if let ObjectKind::Point { position } = &mut object.kind {
+                    *position = shown.get(&object.id).copied().unwrap_or(*position);
+                }
+            }
+        }
+        let mut blockers = source.unsupported_in(target);
+        blockers
+            .objects
+            .extend(source.objects.iter().filter_map(|o| match o.kind {
+                ObjectKind::Point { position } if moved(position).is_none() => Some(o.id),
+                _ => None,
+            }));
+        blockers.objects.sort_unstable();
+        blockers.objects.dedup();
+        if !blockers.is_empty() {
+            if !remove {
+                return Ok(Err(blockers));
+            }
+            source.drop_blockers(&blockers, target)?;
+        }
+        let mut out = source.clone();
+        out.geometry = config;
+        let texts = out.view_map();
+        // The straight pictures of the ordinary planes are twice as large as the chart.
+        let doubled = |g: &GeometryConfig| {
+            matches!(g.model, GeometryModel::KleinDisk | GeometryModel::Gnomonic)
+        };
+        let larger = match (doubled(&config), doubled(&kept)) {
+            (true, _) => 2.0,
+            (_, true) => 0.5,
+            _ => 1.0,
+        };
+        for object in &mut out.objects {
+            match &mut object.kind {
+                ObjectKind::Point { position } => {
+                    *position = moved(*position).unwrap_or(*position);
+                }
+                ObjectKind::Text {
+                    position,
+                    anchor: None,
+                    ..
+                } => {
+                    let to = |p| moved(p).unwrap_or(Vec2::new(f64::NAN, f64::NAN));
+                    *position = self.text_carried(&texts, *position, to, larger);
+                }
+                _ => {}
+            }
+        }
+        for constraint in &mut out.constraints {
+            if let Constraint::Fixed { x, y, .. } = constraint {
+                let p = Vec2::new(*x, *y);
+                let p = moved(p).unwrap_or(p);
+                (*x, *y) = (p.x, p.y);
+            }
+        }
+        out.rematch(&source, |p| moved(p).unwrap_or(p));
+        out.validate()?;
+        Ok(Ok(out))
+    }
+
     fn converted(
         &self,
         config: GeometryConfig,
@@ -703,13 +857,18 @@ impl Construction {
         );
         let shown =
             (self.geometry.family == GeometryFamily::Elliptic && !sphere).then(|| self.positions());
+        let texts = out.view_map();
         for object in &mut out.objects {
             match &mut object.kind {
                 ObjectKind::Point { position } => {
                     let at = shown.as_ref().and_then(|s| s.get(&object.id));
                     *position = moved(at.copied().unwrap_or(*position));
                 }
-                ObjectKind::Text { position, .. } => *position = moved(*position),
+                ObjectKind::Text {
+                    position,
+                    anchor: None,
+                    ..
+                } => *position = self.text_carried(&texts, *position, moved, 1.0),
                 _ => {}
             }
         }
@@ -735,6 +894,26 @@ impl Construction {
         let loosened = out.keep_lengths(self, plan);
         out.validate()?;
         Ok((out, loosened))
+    }
+
+    /// Where a text that stands at `p` in this picture stands in the picture `to`, when `moved` takes the points of the
+    /// plane across: a text is kept where it is drawn. Beside the plane it keeps its place on a screen that shows the
+    /// new picture `larger` times as large.
+    fn text_carried(
+        &self,
+        to: &ViewMap,
+        p: Vec2,
+        moved: impl Fn(Vec2) -> Vec2,
+        larger: f64,
+    ) -> Vec2 {
+        let at = self.view_map().back(p);
+        let beside = self.geometry.family == GeometryFamily::Hyperbolic && at.length() >= 1.0;
+        let there = to.point(moved(at));
+        if !beside && at.is_valid() && there.is_valid() {
+            there
+        } else {
+            p * larger
+        }
     }
 
     /// Moves the points so that lengths measure as they did in `before`, where the new plane has room for
@@ -1501,6 +1680,198 @@ mod tests {
         }
     }
 
+    /// A triangle with its sides measured and a circle, bent to `k`.
+    fn measured_figure(k: f64, elliptic: bool) -> Construction {
+        let mut c = Construction::new();
+        let a = point(&mut c, -1.0, -0.6);
+        let b = point(&mut c, 1.1, -0.4);
+        let d = point(&mut c, 0.2, 1.0);
+        for (p, q) in [(a, b), (b, d), (d, a)] {
+            c.add_segment(p, q).unwrap();
+            c.add_measure(Quantity::Distance, vec![p, q]).unwrap();
+        }
+        c.add_circle(a, d).unwrap();
+        c.add_angle(a, b, d).unwrap();
+        c.bent(k, elliptic).unwrap()
+    }
+
+    #[test]
+    fn at_the_end_of_time_a_plane_is_kept_the_other_way_with_the_same_measures_and_the_same_picture(
+    ) {
+        for (k, elliptic) in [
+            (0.0, false),
+            (-1.0, false),
+            (-0.3, false),
+            (1.0, false),
+            (0.5, false),
+            (1.0, true),
+        ] {
+            let plain = measured_figure(k, elliptic);
+            let ck = plain.crossed(elliptic, false).unwrap().unwrap();
+            assert!(ck.is_ck());
+            let set = ck.geometry.signature.unwrap();
+            assert_eq!((set.k1, set.k2), (k, 1.0));
+            let values = |c: &Construction| -> Vec<f64> {
+                c.measurements(50.0)
+                    .iter()
+                    .map(|m| m.value.unwrap())
+                    .collect()
+            };
+            for (was, now) in values(&plain).iter().zip(values(&ck)) {
+                assert!((was - now).abs() < 1e-9, "K = {k}: {was} became {now}");
+            }
+            // The picture that keeps angles is the plane's own, as large.
+            let seen = |c: &Construction| c.view_positions(c.view_map());
+            let (before, after) = (seen(&plain), seen(&ck));
+            for (id, p) in &before {
+                assert!(
+                    p.distance(after[id]) < 1e-9,
+                    "K = {k}: {p:?} {:?}",
+                    after[id]
+                );
+            }
+            let back = ck.crossed(elliptic, false).unwrap().unwrap();
+            assert_eq!(back.geometry, plain.geometry);
+            for (id, p) in back.positions() {
+                assert!(p.distance(plain.positions()[&id]) < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_stays_where_it_is_drawn_when_the_plane_changes() {
+        let mut flat = Construction::new();
+        let here = Vec2::new(3.0, 2.0);
+        let point = flat.add_point(here).unwrap();
+        let free = flat.add_text("free", here, None).unwrap();
+        let offset = Vec2::new(0.5, 0.25);
+        let held = flat.add_text("held", offset, Some(point)).unwrap();
+        let far = flat.add_text("beside", Vec2::new(90.0, 0.0), None).unwrap();
+        let beside = |c: &Construction, what: &str| {
+            let (at, texts) = (
+                c.view_map().point(c.positions()[&point]),
+                c.text_positions(),
+            );
+            assert!(
+                texts[&free].distance(at) < 1e-9,
+                "{what}: {:?} and {at:?}",
+                texts[&free]
+            );
+            assert!(texts[&held].distance(at + offset) < 1e-9, "{what}");
+        };
+        beside(&flat, "flat");
+        for k in [-1.0, -0.3, 0.4, 1.0] {
+            let bent = flat.bent(k, false).unwrap();
+            beside(&bent, &format!("K = {k}"));
+            beside(&bent.bent(0.0, false).unwrap(), "flat again");
+            let straight = |mut c: Construction, model| {
+                c.set_model(model).unwrap();
+                c
+            };
+            let model = if k < 0.0 {
+                GeometryModel::KleinDisk
+            } else {
+                GeometryModel::Gnomonic
+            };
+            for c in [bent.clone(), straight(bent, model)] {
+                // The texts are put to their points again, as another model does not take them along.
+                let mut c = c;
+                let at = c.view_map().point(c.positions()[&point]);
+                c.move_point(free, at).unwrap();
+                beside(&c, "drawn anew");
+                let chart = c.crossed(false, false).unwrap().unwrap();
+                beside(&chart, "the chart");
+                beside(&chart.crossed(false, false).unwrap().unwrap(), "back");
+            }
+        }
+        // What stands beside the disk has no place in the plane: it keeps the one it has on the screen.
+        let mut disk = flat.bent(-1.0, false).unwrap();
+        let caption = Vec2::new(-3.0 * disk.curvature_rim().unwrap(), 0.0);
+        disk.move_point(far, caption).unwrap();
+        assert_eq!(
+            disk.bent(0.0, false).unwrap().text_positions()[&far],
+            caption
+        );
+    }
+
+    #[test]
+    fn a_chart_becomes_the_model_with_straight_lines_half_as_large() {
+        for (k, model) in [
+            (-1.0, GeometryModel::KleinDisk),
+            (1.0, GeometryModel::Gnomonic),
+        ] {
+            let mut ck = measured_figure(k, false)
+                .crossed(false, false)
+                .unwrap()
+                .unwrap();
+            ck.set_model(GeometryModel::CayleyKleinChart).unwrap();
+            let plain = ck.crossed(false, false).unwrap().unwrap();
+            assert_eq!(plain.geometry.model, model);
+            let (chart, drawn) = (ck.positions(), plain.view_positions(plain.view_map()));
+            for (id, p) in &chart {
+                assert!((*p * 2.0).distance(drawn[id]) < 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn time_leads_from_the_hyperbolic_plane_to_de_sitter_space_and_back_in_one_step() {
+        let mut c = measured_figure(-1.0, false);
+        let start = c.clone();
+        let mut history = crate::history::History::default();
+        history.begin_gesture();
+        assert!(history
+            .cross_time(&mut c, false, false)
+            .unwrap()
+            .blockers
+            .is_empty());
+        for t in [0.7, 0.2, 0.0, -0.4, -1.0] {
+            history.set_signature(&mut c, -1.0, t).unwrap();
+            // Every point stays in the plane: its curvature is counted in the unit of the figure.
+            let plane = c.signature().unwrap();
+            assert!(
+                c.positions().values().all(|p| plane.q(*p) > 0.0),
+                "Time {t}"
+            );
+        }
+        for t in [-0.5, 0.0, 0.6, 1.0] {
+            history.set_signature(&mut c, -1.0, t).unwrap();
+        }
+        assert!(history
+            .cross_time(&mut c, false, false)
+            .unwrap()
+            .blockers
+            .is_empty());
+        assert_eq!(c.geometry, start.geometry);
+        for (id, p) in c.positions() {
+            assert!(p.distance(start.positions()[&id]) < 1e-9);
+        }
+        assert!(history.undo(&mut c));
+        assert_eq!(c, start);
+        assert!(!history.undo(&mut c));
+    }
+
+    #[test]
+    fn what_has_no_place_in_the_other_plane_stops_the_time_slider() {
+        // The far half of the sphere is not in the chart.
+        let mut sphere = Construction::new_spherical();
+        let near = point(&mut sphere, 0.3, 0.1);
+        let far = point(&mut sphere, 1.4, 0.0);
+        let blockers = sphere.crossed(false, false).unwrap().unwrap_err();
+        assert_eq!(blockers.objects, vec![far]);
+        let left = sphere.crossed(false, true).unwrap().unwrap();
+        assert!(left.get(near).is_some() && left.get(far).is_none());
+        // What lies past the absolute is not in the hyperbolic plane.
+        let mut ck = Construction::new_cayley_klein(-1.0, 1.0).unwrap();
+        point(&mut ck, 0.5, 0.0);
+        let past = point(&mut ck, 1.5, 0.0);
+        let blockers = ck.crossed(false, false).unwrap().unwrap_err();
+        assert_eq!(blockers.objects, vec![past]);
+        // Anywhere but at its ends the slider has no ordinary plane.
+        ck.set_signature(-1.0, 0.5).unwrap();
+        assert!(ck.crossed(false, false).is_err());
+    }
+
     #[test]
     fn what_another_metric_or_shape_has_not_stands_in_the_way() {
         let mut c = Construction::new();
@@ -1566,6 +1937,27 @@ mod tests {
         }
         c.set_model(GeometryModel::KleinDisk).unwrap();
         assert_eq!(c.opened().unwrap().geometry.model, GeometryModel::KleinDisk);
+        // A text comes back where it was, however often the file is saved and opened.
+        for family in [
+            GeometryFamily::Hyperbolic,
+            GeometryFamily::Spherical,
+            GeometryFamily::Elliptic,
+        ] {
+            let mut c = Construction::new();
+            c.geometry = GeometryConfig::new(family);
+            let a = point(&mut c, 0.3, 0.1);
+            for (at, anchor) in [
+                ((-1.6, 1.2), None),
+                ((0.7, 0.3), None),
+                ((0.2, 0.1), Some(a)),
+            ] {
+                c.add_text("here", Vec2::new(at.0, at.1), anchor).unwrap();
+            }
+            let open = c.opened().unwrap();
+            assert_eq!(open.objects, c.objects, "{family:?}");
+            let again = Construction::from_json(&open.to_json().unwrap()).unwrap();
+            assert_eq!(again.opened().unwrap(), open, "{family:?}");
+        }
     }
 
     #[test]

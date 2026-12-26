@@ -1838,7 +1838,7 @@ const SPHERE_LONGITUDES: usize = 24;
 const SPHERE_LATITUDES: usize = 12;
 
 /// The faces of a sphere as a polyhedron: quads between the parallels, triangles at the poles.
-pub(crate) fn sphere_faces(center: Vec3, radius: f64) -> Vec<Vec<Vec3>> {
+fn sphere_faces(center: Vec3, radius: f64) -> Vec<Vec<Vec3>> {
     let at = |i: usize, j: usize| {
         let phi = -std::f64::consts::FRAC_PI_2
             + std::f64::consts::PI * i as f64 / SPHERE_LATITUDES as f64;
@@ -1863,6 +1863,64 @@ pub(crate) fn sphere_faces(center: Vec3, radius: f64) -> Vec<Vec<Vec3>> {
         }
     }
     faces
+}
+
+/// The meridians and parallels of a sphere, layer after layer: the first every 30 degrees of latitude and 36 of
+/// longitude, and each finer one halves the spacing; the view shows those only when the sphere is large on screen.
+fn sphere_grid(center: Vec3, radius: f64, level: u32) -> Vec<Vec<Vec3>> {
+    let mut runs = Vec::new();
+    // Parallels: level 0 is every multiple of 30 degrees, level n the odd multiples of 30 / 2^n.
+    let lat_step = std::f64::consts::FRAC_PI_6 / f64::from(1u32 << level);
+    let lat_max = (std::f64::consts::FRAC_PI_2 / lat_step).ceil() as i32;
+    for k in -lat_max..=lat_max {
+        if (level > 0 && k % 2 == 0)
+            || f64::from(k.abs()) * lat_step >= std::f64::consts::FRAC_PI_2 - 1e-9
+        {
+            continue;
+        }
+        if level == 0 && k.abs() > 2 {
+            continue;
+        }
+        let a = f64::from(k) * lat_step;
+        let ring = radius * a.cos();
+        if ring > 1e-9 {
+            let at = center.add(Vec3::new(0.0, 0.0, radius * a.sin()));
+            runs.extend(circle_run(at, Vec3::new(0.0, 0.0, 1.0), ring, 64));
+        }
+    }
+    // Meridian circles (each is two half-meridians): level 0 every 36 degrees, level n the odd multiples of 36 / 2^n.
+    let lon_step = std::f64::consts::PI / 5.0 / f64::from(1u32 << level);
+    let lon_count = 5 * (1usize << level);
+    for k in 0..lon_count {
+        if level > 0 && k % 2 == 0 {
+            continue;
+        }
+        let t = k as f64 * lon_step;
+        runs.extend(circle_run(
+            center,
+            Vec3::new(-t.sin(), t.cos(), 0.0),
+            radius,
+            64,
+        ));
+    }
+    runs
+}
+
+/// What a sphere is drawn as, each part with its opacity and its level of detail: a polyhedron of translucent faces
+/// (15 degree steps), like any other solid's faces, and a thin grid on top, just enough to read the shape as a ball.
+pub(crate) fn sphere_look(center: Vec3, radius: f64) -> impl Iterator<Item = (ItemKind, f64, u8)> {
+    let faces = sphere_faces(center, radius)
+        .into_iter()
+        .map(|ring| (ItemKind::Polygon { ring }, SPHERE_FACE_OPACITY, 0));
+    let grid = (0..=SPHERE_GRID_LEVELS).map(move |level| {
+        let runs = sphere_grid(center, radius, level);
+        (
+            ItemKind::Polyline { runs },
+            SPHERE_GRID_OPACITY,
+            level as u8,
+        )
+    });
+    faces.chain(grid)
 }
 
 fn item(id: SolidId, solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
@@ -2612,61 +2670,13 @@ impl Construction {
                     }
                 }
                 Value::Sphere { center, radius } => {
-                    // The surface is a polyhedron of translucent faces (15 degree steps), like any other solid's
-                    // faces; a few meridians and parallels on top are drawn as a thin grid, just enough to read
-                    // the shape as a ball.
-                    for ring in sphere_faces(*center, *radius) {
-                        out.push(item(
-                            id,
-                            solid,
-                            ItemKind::Polygon { ring },
-                            SPHERE_FACE_OPACITY,
-                        ));
-                    }
-                    // The grid is drawn in layers: level 0 always (every 30 degrees of latitude, 36 of longitude);
-                    // each finer level halves the spacing and is shown by the view only when the sphere is large on screen.
-                    for level in 0..=SPHERE_GRID_LEVELS {
-                        let mut runs = Vec::new();
-                        // Parallels: level 0 is every multiple of 30 degrees, level n the odd multiples of 30 / 2^n.
-                        let lat_step = std::f64::consts::FRAC_PI_6 / f64::from(1u32 << level);
-                        let lat_max = (std::f64::consts::FRAC_PI_2 / lat_step).ceil() as i32;
-                        for k in -lat_max..=lat_max {
-                            if (level > 0 && k % 2 == 0)
-                                || f64::from(k.abs()) * lat_step
-                                    >= std::f64::consts::FRAC_PI_2 - 1e-9
-                            {
-                                continue;
-                            }
-                            if level == 0 && k.abs() > 2 {
-                                continue;
-                            }
-                            let a = f64::from(k) * lat_step;
-                            let ring = radius * a.cos();
-                            if ring > 1e-9 {
-                                let at = center.add(Vec3::new(0.0, 0.0, radius * a.sin()));
-                                runs.extend(circle_run(at, Vec3::new(0.0, 0.0, 1.0), ring, 64));
-                            }
-                        }
-                        // Meridian circles (each is two half-meridians): level 0 every 36 degrees, level n the odd multiples of 36 / 2^n.
-                        let lon_step = std::f64::consts::PI / 5.0 / f64::from(1u32 << level);
-                        let lon_count = 5 * (1usize << level);
-                        for k in 0..lon_count {
-                            if level > 0 && k % 2 == 0 {
-                                continue;
-                            }
-                            let t = k as f64 * lon_step;
-                            runs.extend(circle_run(
-                                *center,
-                                Vec3::new(-t.sin(), t.cos(), 0.0),
-                                *radius,
-                                64,
-                            ));
-                        }
-                        let mut grid =
-                            item(id, solid, ItemKind::Polyline { runs }, SPHERE_GRID_OPACITY);
-                        grid.detail = level as u8;
-                        out.push(grid);
-                    }
+                    out.extend(
+                        sphere_look(*center, *radius).map(|(kind, opacity, detail)| {
+                            let mut part = item(id, solid, kind, opacity);
+                            part.detail = detail;
+                            part
+                        }),
+                    );
                 }
                 Value::Circle {
                     center,

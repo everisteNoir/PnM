@@ -152,6 +152,17 @@ All notable changes to PnM are documented here.
 
 - **K, Time and the p slider keep all lengths of much larger figures.** They used to in figures of up to 16 points; now in
   figures of up to 250 points and 400 lengths. Points move as evenly as before, and what does not fit is counted as before.
+- **The Time slider reaches all nine planes.** It stands beside K wherever the table of nine does, also in the hyperbolic,
+  Euclidean and spherical plane. Dragged to +1 a plane of the lower rows becomes the one above it, and dragged down it goes back, with
+  the figure, its lengths and the picture as they are at that moment. Such a drag is one undo step.
+- **The Klein disk has a grid,** of straight lines as far apart as those of the Poincaré disk, and it bends with it from the one
+  model into the other.
+- **The tools of 3D space are grouped by what they make:** lines, planes, circles, solids (the spheres among them), and the cone with
+  its sections. The bisector plane and the tangent plane are with the planes. On the hemisphere and the other surfaces of the hyperbolic
+  plane the toolbar has the cube and the pyramid too: choosing one goes to the 3D space, tool in hand. **Customize the toolbar** lists
+  the tools of the view that is open.
+- **The ball of hyperbolic space, and the spheres in it, look like the spheres of flat space** in the Space theme: glass under a finer
+  grid, instead of a few bare lines.
 - **A shorter menu.** The examples are one row, which unfolds into the list when it is clicked.
 - **The torus, the Möbius strip and the Klein bottle are chosen under Riemann**, in one row with the black holes and the
   wormhole, in 2D and in 3D. The **Shape** list is gone. There is one torus, with a switch between **Flat** and **Round**
@@ -192,6 +203,13 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- **A plane of the lower rows dragged to Time = +1 got stuck.** The figure could fall outside the hyperbolic or spherical plane it had
+  come to, where circles were gone and points hollow, until that plane was chosen in the table.
+- **Texts keep their place when the plane bends.** They were drawn together near the middle of a hyperbolic or spherical plane that a
+  figure was bent into; now a text goes with the place of the plane it stands on, and one that belongs to a point stays beside it. In 3D a
+  text of the conformal picture of a Cayley–Klein plane stands at the place it has in 2D.
+- On touch screens the names of the models on their button (Chart, 3D space) ran over its edge, and at some widths the hint of the 3D
+  view lay under the zoom buttons.
 - In spacetime and the other planes with light through the origin, the names of points stood a little to the left of their place.
 - Coming back from the 3D view, the plane was blurred and a little off its place until the pointer moved.
 - TikZ files with a point in the colour of the theme can be compiled: they named a colour that LaTeX does not know.

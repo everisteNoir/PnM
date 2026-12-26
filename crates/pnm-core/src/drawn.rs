@@ -40,6 +40,10 @@ impl Construction {
         })
     }
 
+    pub fn is_text(&self, id: ObjectId) -> bool {
+        matches!(self.get(id).map(|o| &o.kind), Some(ObjectKind::Text { .. }))
+    }
+
     /// Changes what a text says.
     pub fn set_text(&mut self, id: ObjectId, content: &str) -> Result<(), GeometryError> {
         let with_space = !self.solids.is_empty();
@@ -76,7 +80,7 @@ impl Construction {
         {
             return BTreeMap::new();
         }
-        let positions = self.positions();
+        let (positions, view) = (self.positions(), self.view_map());
         self.objects
             .iter()
             .filter_map(|o| match &o.kind {
@@ -89,7 +93,9 @@ impl Construction {
                     position,
                     anchor: Some(anchor),
                     ..
-                } => positions.get(anchor).map(|at| (o.id, *at + *position)),
+                } => positions
+                    .get(anchor)
+                    .map(|at| (o.id, view.anchor(*at) + *position)),
                 _ => None,
             })
             .collect()

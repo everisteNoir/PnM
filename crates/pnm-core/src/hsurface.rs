@@ -529,12 +529,16 @@ fn ring(lift: Lift, radius: f64) -> Vec<Vec<Vec3>> {
         .collect()
 }
 
-/// The meridians and parallels of one half of the sphere that bounds the ball.
-fn half_sphere(upper: bool) -> Vec<Vec<Vec3>> {
+/// The meridians and parallels of one half of the sphere that bounds the ball: a layer of the grid that every sphere
+/// of the 3D view has, where the second fills in between the lines of the first.
+fn half_sphere(upper: bool, layer: u8) -> Vec<Vec<Vec3>> {
     let side = if upper { 1.0 } else { -1.0 };
-    let mut runs: Vec<Vec<Vec3>> = (0..6)
+    let finer = i32::from(layer) + 1;
+    let new = move |k: &i32| layer == 0 || k % 2 != 0;
+    let mut runs: Vec<Vec<Vec3>> = (0..5 * finer)
+        .filter(new)
         .map(|k| {
-            let longitude = PI * f64::from(k) / 6.0;
+            let longitude = PI * f64::from(k) / f64::from(5 * finer);
             (0..=48)
                 .map(|i| {
                     let a = PI * f64::from(i) / 48.0;
@@ -549,8 +553,8 @@ fn half_sphere(upper: bool) -> Vec<Vec<Vec3>> {
         .collect();
     // The equator belongs to the upper half.
     let first = if upper { 0 } else { 1 };
-    runs.extend((first..3).map(|k| {
-        let latitude = side * PI * f64::from(k) / 6.0;
+    runs.extend((first..3 * finer).filter(new).map(|k| {
+        let latitude = side * PI * f64::from(k) / f64::from(6 * finer);
         (0..=96)
             .map(|i| {
                 let a = TAU * f64::from(i) / 96.0;
@@ -563,6 +567,42 @@ fn half_sphere(upper: bool) -> Vec<Vec<Vec3>> {
             .collect()
     }));
     runs
+}
+
+/// The grid of the ball's sphere and of the plane carried off it: its layers, how strong it is and its colour.
+const LAYERS: [u8; 2] = [0, 1];
+const GRID_OPACITY: f64 = 0.2;
+const GRID: &str = "#8aa0b8";
+
+/// The sphere that bounds hyperbolic space: its grid, and the sign that the ball is there, for a theme that fills it.
+pub fn hyperbolic_boundary() -> Vec<Item> {
+    let mut out = Vec::new();
+    shell(&mut out, 1.0, 1.0);
+    out
+}
+
+/// One layer of that grid, as strong as the share of it that is there.
+fn grid_layer(out: &mut Vec<Item>, runs: Vec<Vec<Vec3>>, share: f64, layer: u8) {
+    let before = out.len();
+    lines(out, runs, GRID_OPACITY * share, GRID);
+    for item in &mut out[before..] {
+        item.detail = layer;
+    }
+}
+
+/// The two halves of that sphere, each as strongly as it is there.
+fn shell(out: &mut Vec<Item>, upper: f64, lower: f64) {
+    for (half, there) in [(true, upper), (false, lower)] {
+        for layer in LAYERS {
+            grid_layer(out, half_sphere(half, layer), there, layer);
+        }
+    }
+    if upper.min(lower) > 0.0 {
+        let mut ball = Item::polyline(Some("ball".into()), Vec::new());
+        ball.opacity = upper.min(lower);
+        ball.color = Some(GRID.into());
+        out.push(ball);
+    }
 }
 
 /// The horocycles and upright lines of the strip that is rolled into the pseudosphere, as polylines of the disk.
@@ -882,13 +922,11 @@ impl Construction {
     pub fn hyperbolic_surface_items(&self, lift: Lift) -> Vec<Item> {
         let mut out = Vec::new();
         let scene = lift.scenery();
-        const GRID: &str = "#8aa0b8";
-        lines(&mut out, half_sphere(true), 0.2 * scene.shell_up, GRID);
-        lines(&mut out, half_sphere(false), 0.2 * scene.shell_low, GRID);
+        shell(&mut out, scene.shell_up, scene.shell_low);
         for (upper, share) in [(true, scene.carried_up), (false, scene.carried_low)] {
-            if share > 0.0 {
+            for layer in LAYERS.into_iter().filter(|_| share > 0.0) {
                 // The disk point under each point of the half sphere, seen from the far pole.
-                let carried = half_sphere(upper)
+                let carried = half_sphere(upper, layer)
                     .iter()
                     .flat_map(|run| {
                         let flat: Vec<Vec2> = run
@@ -898,7 +936,7 @@ impl Construction {
                         lift.runs(&flat)
                     })
                     .collect();
-                lines(&mut out, carried, 0.2 * share, GRID);
+                grid_layer(&mut out, carried, share, layer);
             }
         }
         let rim = lift.rim_radius();

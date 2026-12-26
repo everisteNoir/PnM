@@ -16,6 +16,7 @@ use crate::geometry::{GeometryConfig, GeometryFamily};
 use crate::measure::{
     adaptive_line, lower_side, Dimension, Measurement, Quantity, DIMENSION_OFFSET_PX,
 };
+use crate::view::ViewMap;
 use crate::{
     Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE,
     RELATIVE_TOLERANCE,
@@ -1017,8 +1018,9 @@ impl Construction {
     /// The grid of the plane, as polylines with how strongly each is drawn: the lines crossing each axis
     /// squarely at distances a power of two apart, which at `K = 0` is the square grid. Lines come in and go
     /// out gradually as the picture is scaled, and fade where they crowd against the boundary. `extent` is how
-    /// far from the origin the picture reaches.
-    pub fn kappa_grid(&self, extent: f64, ppu: f64) -> Vec<(f64, Vec<f64>)> {
+    /// far from the origin the picture reaches. Drawn as the Klein disk, or on the way there, it is the grid of that
+    /// picture, whose lines are straight.
+    pub fn kappa_grid(&self, map: ViewMap, extent: f64, ppu: f64) -> Vec<(f64, Vec<f64>)> {
         const MOST: f64 = 60.0;
         // Lines closer on screen than this are not drawn; they are at full strength twice as far apart.
         const FADE_PX: f64 = 34.0;
@@ -1047,6 +1049,14 @@ impl Construction {
         };
         let count = (farthest / step).min(MOST).floor() as i32;
         let tolerance = 0.5 / ppu;
+        let (rim, klein) = (self.scales().0, map.weights()[1] > 0.0);
+        let seen = |p: Vec2| {
+            if klein {
+                map.point(p * (1.0 / rim))
+            } else {
+                p
+            }
+        };
         // The farthest a point of the screen is from the origin, as a length of the plane, and how far from the foot
         // of a line `d` out along an axis such a point can lie; `None` when the screen takes in the whole plane.
         let screen = extent * plane.root() / 2.0;
@@ -1075,7 +1085,7 @@ impl Construction {
                 let mut weight = if n % 2 == 0 { 1.0 } else { finer };
                 if n != 0 {
                     let before = plane.along(Vec2::ZERO, axis, distance - step.copysign(distance));
-                    let gap = at.distance(before) * ppu;
+                    let gap = seen(at).distance(seen(before)) * ppu;
                     weight *= ((gap - CROWDED_PX) / (CLEAR_PX - CROWDED_PX)).clamp(0.0, 1.0);
                 }
                 if weight <= 0.02 {
@@ -1091,7 +1101,12 @@ impl Construction {
                     // traced out to a distance of hundreds of screens.
                     (line.lo, line.hi) = (-reach, reach);
                 }
-                out.push((weight, outline(plane, &Shape::Line(line), tolerance)));
+                let mut run = outline(plane, &Shape::Line(line), tolerance);
+                for [x, y] in run.as_chunks_mut::<2>().0 {
+                    let p = seen(Vec2::new(*x, *y));
+                    (*x, *y) = (p.x, p.y);
+                }
+                out.push((weight, run));
             }
         }
         out
@@ -1582,7 +1597,7 @@ mod tests {
         // a flat plane stutter.
         for k in [-0.003, -0.01, 0.003, 0.01] {
             let c = Construction::new_curvature(k).unwrap();
-            let lines = c.kappa_grid(8.0, 100.0);
+            let lines = c.kappa_grid(c.view_map(), 8.0, 100.0);
             let points: usize = lines.iter().map(|(_, run)| run.len() / 2).sum();
             assert!(points < 6000, "K {k}: {points} points");
             // The line through the origin still crosses the whole screen.
@@ -1630,9 +1645,28 @@ mod tests {
     }
 
     #[test]
+    fn the_grid_of_the_klein_disk_is_of_straight_lines_as_far_out_as_the_disk() {
+        let mut c = crate::Construction::new().bent(-1.0, false).unwrap();
+        c.set_model(crate::geometry::GeometryModel::KleinDisk)
+            .unwrap();
+        let lines = c.kappa_grid(c.view_map(), 3.0, 100.0);
+        assert!(lines.len() > 6);
+        for (_, run) in &lines {
+            let points: Vec<Vec2> = run.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
+            let (first, last) = (points[0], *points.last().unwrap());
+            for p in &points {
+                let (a, b) = (last - first, *p - first);
+                assert!((a.x * b.y - a.y * b.x).abs() < 1e-6 * a.length().max(1.0));
+                assert!(p.length() < 2.0 + 1e-9);
+            }
+            assert!(first.length() > 1.99 && last.length() > 1.99);
+        }
+    }
+
+    #[test]
     fn the_flat_grid_is_square_and_bends_with_the_plane() {
         let c = Construction::new_curvature(0.0).unwrap();
-        let lines = c.kappa_grid(3.0, 100.0);
+        let lines = c.kappa_grid(c.view_map(), 3.0, 100.0);
         // At 100 px a unit every line is a full one.
         assert_eq!(lines.len(), 14);
         assert!(lines.iter().all(|(strength, _)| *strength == 1.0));
@@ -1643,12 +1677,12 @@ mod tests {
         }
         for k in [-1.0, 1.0] {
             let c = Construction::new_curvature(k).unwrap();
-            let lines = c.kappa_grid(3.0, 100.0);
+            let lines = c.kappa_grid(c.view_map(), 3.0, 100.0);
             assert!(!lines.is_empty() && lines.iter().all(|(_, run)| run.len() >= 4));
         }
         // Zoomed far out, lines are dropped rather than packed: the ones kept are a power of two apart, and
         // the ones between them come in gradually.
-        let spaced = c.kappa_grid(40.0, 10.0);
+        let spaced = c.kappa_grid(c.view_map(), 40.0, 10.0);
         let near: Vec<(f64, f64)> = spaced
             .iter()
             .take_while(|(_, run)| (run[0] - run[2]).abs() < 1e-9)
