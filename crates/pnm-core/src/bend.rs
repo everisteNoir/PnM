@@ -163,6 +163,7 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
             | GeometryFamily::Hilbert
             | GeometryFamily::Riemannian
             | GeometryFamily::Inversive
+            | GeometryFamily::Finite
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle
@@ -342,6 +343,7 @@ impl Construction {
             // A kaleidoscope goes on as long as the plane is curved the way its tiles need.
             symmetry: self.geometry.symmetry.filter(|s| s.is_valid(family)),
             motion: None,
+            finite: None,
             passing: None,
         }
     }
@@ -663,6 +665,9 @@ impl Construction {
             {
                 *position = carried(*position);
             }
+        }
+        if out.is_finite_plane() {
+            out.snap_to_places();
         }
         out.rematch(&source, carried);
         // Round a glued surface points can be nearer to one another than they were, so what constrains them is solved

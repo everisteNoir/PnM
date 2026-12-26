@@ -45,6 +45,8 @@ pub enum GeometryFamily {
     Riemannian,
     /// The plane with a point at infinity, where lines are circles (see `inversive`).
     Inversive,
+    /// The plane whose coordinates are the integers mod a prime, its `finite` config (see `finite`).
+    Finite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -88,6 +90,8 @@ pub enum GeometryModel {
     ConformalPlane,
     /// The plane of inversive geometry.
     InversivePlane,
+    /// A finite plane as the square grid of its points, zero in the middle.
+    FiniteGrid,
 }
 
 /// The corners of a polygon kept in a document: at most [`crate::norm::MAX_CORNERS`], written as a list.
@@ -322,6 +326,13 @@ pub struct SurfaceConfig {
     pub size: f64,
 }
 
+/// The prime a finite plane counts by (see `finite`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FiniteConfig {
+    pub p: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryConfig {
@@ -358,6 +369,9 @@ pub struct GeometryConfig {
     /// How the picture of an inversive plane is moved; none while it is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<crate::inversive::MotionConfig>,
+    /// The prime of a finite plane; only that family has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finite: Option<FiniteConfig>,
     /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
     #[serde(skip)]
     pub passing: Option<Passing>,
@@ -404,13 +418,14 @@ impl GeometryFamily {
             | Self::Normed
             | Self::Hilbert
             | Self::Riemannian
-            | Self::Inversive => None,
+            | Self::Inversive
+            | Self::Finite => None,
         }
     }
 
     /// Whether lengths and angles mean something in this family.
     pub fn has_metric(self) -> bool {
-        !matches!(self, Self::Projective | Self::Inversive)
+        !matches!(self, Self::Projective | Self::Inversive | Self::Finite)
     }
 
     /// The model a family uses unless the document says otherwise.
@@ -431,6 +446,7 @@ impl GeometryFamily {
             Self::Hilbert => GeometryModel::HilbertDomain,
             Self::Riemannian => GeometryModel::ConformalPlane,
             Self::Inversive => GeometryModel::InversivePlane,
+            Self::Finite => GeometryModel::FiniteGrid,
         }
     }
 }
@@ -451,6 +467,9 @@ impl GeometryConfig {
             strings: false,
             symmetry: None,
             motion: None,
+            finite: (family == GeometryFamily::Finite).then_some(FiniteConfig {
+                p: crate::finite::DEFAULT_MODULUS,
+            }),
             passing: None,
         }
     }
@@ -517,6 +536,11 @@ impl GeometryConfig {
         let motion = self
             .motion
             .is_none_or(|m| self.family == GeometryFamily::Inversive && m.is_valid());
+        let finite = match (self.family, self.finite) {
+            (GeometryFamily::Finite, Some(f)) => crate::finite::is_modulus(f.p),
+            (GeometryFamily::Finite, None) => false,
+            (_, finite) => finite.is_none(),
+        };
         let measured =
             !matches!(
                 self.family,
@@ -524,6 +548,7 @@ impl GeometryConfig {
                     | GeometryFamily::Hilbert
                     | GeometryFamily::Riemannian
                     | GeometryFamily::Inversive
+                    | GeometryFamily::Finite
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
         if !curvature
             || !unit
@@ -534,6 +559,7 @@ impl GeometryConfig {
             || !strings
             || !symmetry
             || !motion
+            || !finite
             || !measured
         {
             return Err(GeometryError::InvalidProject(
@@ -584,6 +610,7 @@ mod tests {
             GeometryFamily::Normed,
             GeometryFamily::Hilbert,
             GeometryFamily::Inversive,
+            GeometryFamily::Finite,
         ] {
             assert!(GeometryConfig::new(family).validate().is_ok());
         }

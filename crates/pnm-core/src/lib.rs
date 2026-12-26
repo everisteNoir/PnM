@@ -18,6 +18,7 @@ pub mod export;
 mod export_curved;
 mod export_marks;
 pub mod expr;
+pub mod finite;
 pub mod gconstruct;
 pub mod geometry;
 pub mod graph_area;
@@ -1991,6 +1992,8 @@ impl Construction {
             self.elliptic_object_defined(id)
         } else if self.is_ck() {
             self.ck_object_defined(id)
+        } else if self.is_finite_plane() {
+            self.finite_object_defined(id)
         } else {
             self.conic_geometries().contains_key(&id)
         }
@@ -2214,7 +2217,12 @@ impl Construction {
         if self.is_projective() {
             return self.projective_conics();
         }
-        if self.is_ck() || self.is_metric_plane() || self.is_riemannian() || self.is_inversive() {
+        if self.is_ck()
+            || self.is_metric_plane()
+            || self.is_riemannian()
+            || self.is_inversive()
+            || self.is_finite_plane()
+        {
             return BTreeMap::new();
         }
         if self.is_minkowski() {
@@ -2575,6 +2583,7 @@ impl Construction {
             || self.is_metric_plane()
             || self.is_riemannian()
             || self.is_inversive()
+            || self.is_finite_plane()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -2904,6 +2913,15 @@ impl Construction {
     /// In a hyperbolic document, takes back the object just pushed if it has no geometry (a circle
     /// that would leave the disk, a polygon that crosses itself, an angle at a point at infinity).
     fn refuse_if_empty_in_hyperbolic(&mut self, id: ObjectId) -> Result<(), GeometryError> {
+        // Most kinds of objects have no meaning mod p, which is another thing than points that do not suit.
+        let unknown = |o: &GeometryObject| !Self::finite_kind_supported(&o.kind);
+        if self.is_finite_plane() && self.get(id).is_some_and(unknown) {
+            self.objects.pop();
+            self.next_id -= 1;
+            return Err(GeometryError::Refused(
+                "this object has no meaning in a finite plane".into(),
+            ));
+        }
         if (self.is_curved() && !self.curved_object_defined(id))
             || (self.is_minkowski() && !self.minkowski_object_defined(id))
         {
@@ -3041,6 +3059,16 @@ impl Construction {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
             if first == second || !self.inversive_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
+        if self.is_finite_plane() {
+            // As many as two conics have, or a line or circle with anything but a conic.
+            if index > if conics { 3 } else { 1 } {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if usize::from(index) >= self.finite_meetings(first, second).len() {
                 return Err(GeometryError::NoIntersection);
             }
             return self.push_intersection(first, second, index);
@@ -3407,6 +3435,7 @@ impl Construction {
             || self.is_metric_plane()
             || self.is_riemannian()
             || self.is_inversive()
+            || self.is_finite_plane()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -3455,6 +3484,9 @@ impl Construction {
         }
         if self.is_inversive() {
             return self.inversive_positions(inversive::Mobius::IDENTITY);
+        }
+        if self.is_finite_plane() {
+            return self.finite_positions();
         }
         if self.is_metric_plane() {
             return self.metric_positions();
@@ -3680,6 +3712,7 @@ impl Construction {
             }
             geometry::GeometryFamily::Riemannian => self.validate_riemannian()?,
             geometry::GeometryFamily::Inversive => self.validate_inversive()?,
+            geometry::GeometryFamily::Finite => self.validate_finite()?,
             geometry::GeometryFamily::Torus
             | geometry::GeometryFamily::Mobius
             | geometry::GeometryFamily::KleinBottle => self.validate_glued()?,

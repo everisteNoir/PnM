@@ -46,7 +46,7 @@ const HALF_BAND: f64 = 0.45;
 /// shape, it is one again, and here begins another run.
 const PEN_UP: f64 = 1.0;
 const PEN_DOWN: f64 = 2.0;
-const NEXT_RUN: f64 = 3.0;
+pub(crate) const NEXT_RUN: f64 = 3.0;
 
 /// How a rectangle is glued.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1174,6 +1174,8 @@ impl Construction {
             self.riemann_meetings(first, second)
         } else if self.is_inversive() {
             self.inversive_meetings(first, second)
+        } else if self.is_finite_plane() {
+            self.finite_meetings(first, second)
         } else {
             return Err(GeometryError::InvalidProject(
                 "this geometry does not choose a meeting by place".into(),

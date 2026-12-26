@@ -711,6 +711,9 @@ impl Construction {
         if self.is_inversive() {
             return self.inversive_curves(map.motion(), pixels_per_unit, tolerance_px);
         }
+        if self.is_finite_plane() {
+            return self.finite_curves();
+        }
         if self.is_metric_plane() {
             return self.metric_curves(pixels_per_unit, tolerance_px);
         }

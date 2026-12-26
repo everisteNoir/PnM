@@ -345,6 +345,13 @@ impl Construction {
                 "too much of a turn would be missing round these cosmic strings together".into(),
             ));
         }
+        // A finite plane has whole steps only, and a copy is at least one away.
+        let step = |by: f64| by.abs().ceil().copysign(by);
+        let offset = if self.is_finite_plane() {
+            Vec2::new(step(offset.x), step(offset.y))
+        } else {
+            offset
+        };
         let offset = self.usable_offset(&originals, offset);
         let mut renamed: HashMap<ObjectId, ObjectId> = HashMap::new();
         let mut objects = Vec::with_capacity(originals.len());
@@ -439,6 +446,7 @@ impl Construction {
                             GeometryFamily::Spherical => {
                                 moved.y.abs() <= std::f64::consts::FRAC_PI_2
                             }
+                            GeometryFamily::Finite => self.admit_position(moved) == Some(moved),
                             _ => true,
                         }
                 }
