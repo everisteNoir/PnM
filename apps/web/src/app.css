@@ -713,6 +713,8 @@ button:focus-visible { outline-color: var(--accent); }
 /* Fingers need room: the controls of the panel are at least 44 px there. */
 @media (pointer: coarse) {
   .bend-fold { width: 44px; height: 44px; }
+  /* As high as that button, which would lie over the end of the Time slider otherwise. */
+  .nine .bend-head { min-height: 44px; }
   .bend-marks button, .time-slider .bend-marks button, .plane-pick { min-height: 44px; }
 }
 /* On a narrow screen the corners take the whole bottom edge. */

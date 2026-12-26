@@ -3421,6 +3421,18 @@ const TESTS = [
           return [...document.querySelectorAll('.zoom-pill, .dock, .guide-button')].filter((e) => { const b = box(e); return b.left < panel.right && panel.left < b.right && b.top < panel.bottom && panel.top < b.bottom; }).map((e) => e.className);
         })()`);
         expect(over.length === 0, `at ${width} x ${height} the panel lies over ${over}`);
+        // A finger finds both ends of both sliders, also where Time is at its end.
+        for (const [mark, plane] of [['+1 rotation', 'Hyperbolic'], ['+1 positive', 'Spherical']]) {
+          await page.press('.bend-marks button', mark);
+          await page.until(`document.querySelector('.curv-toggle').getAttribute('aria-label').includes('${plane}')`, plane);
+          await bent(page);
+          await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the panel to come to rest');
+          const hidden = await page.evaluate(`[...document.querySelectorAll('.k-slider input, .time-slider input')].flatMap((input) => {
+            const r = input.getBoundingClientRect();
+            return [6, r.width - 6].map((x) => document.elementFromPoint(r.left + x, r.top + r.height / 2)).filter((e) => e !== input).map((e) => e.className);
+          })`);
+          expect(hidden.length === 0, `at ${width} x ${height} in the ${plane} plane ${hidden} lies over a slider`);
+        }
       }
     } finally {
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
