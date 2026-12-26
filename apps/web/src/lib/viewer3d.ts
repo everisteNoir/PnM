@@ -5,7 +5,8 @@ import { legible, legibleHex, onLight } from './ground';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, type CurveName, type SpaceName } from './curveNames';
 import { accent, drawTexName, nameWidth } from './renderer';
 import { KeyRing } from './keyMoves';
-import { fadeEdgesWithMask } from './edgeFade';
+import { EDGE as DISSOLVE } from './edgeFade';
+import { Stack } from './layers';
 import { CurveLayer } from './glLayer';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
@@ -93,7 +94,7 @@ function outlineOfCone(rims: Vec3[][], place: (v: Vec3) => Screen | null): Scree
 
 /**
  * Draws the skin of a surface (the Manim stage's shaded hyperbolic surfaces) with WebGL into a canvas of its own, which
- * is then laid on the 2D canvas: the GPU shades a thousand small faces smoothly between their corners and keeps only
+ * lies under the canvas of the view (see `Stack`): the GPU shades a thousand small faces smoothly between their corners and keeps only
  * the nearest at each pixel, which Canvas 2D can only do slowly with a gradient per triangle. Every corner comes already
  * on the screen, with its shade and alpha worked out by the viewer; this only fills triangles.
  */
@@ -108,7 +109,7 @@ class SkinLayer {
   /** A layer, or null where WebGL is not to be had (the skin is then drawn on the 2D canvas). */
   static make(): SkinLayer | null {
     const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl', { antialias: true, depth: true, premultipliedAlpha: true, alpha: true });
+    const gl = canvas.getContext('webgl', { antialias: true, depth: true, premultipliedAlpha: true, alpha: true, preserveDrawingBuffer: true });
     if (!gl) return null;
     const shader = (type: number, source: string) => {
       const s = gl.createShader(type)!;
@@ -198,6 +199,26 @@ class SkinLayer {
     gl.bufferData(gl.ARRAY_BUFFER, out.subarray(0, k), gl.STREAM_DRAW);
     gl.drawArrays(gl.TRIANGLES, 0, count);
   }
+
+  /** Dissolves what reaches the borders, as `fadeEdges` does on a 2D canvas: `width` and `height` are in CSS pixels. */
+  fadeEdges(width: number, height: number): void {
+    const gl = this.gl, corners: number[] = [];
+    // Along each border, two bands between places as far from it as `from` and `to`, where `was` and `is` is left of what is there.
+    for (const across of [true, false]) for (const side of [1, -1]) for (const [from, to, was, is] of [[0, .35, 0, .4], [.35, 1, .4, 1]]) {
+      const d = Math.min(DISSOLVE, width / 3, height / 3) * 2 / (across ? width : height);
+      for (const [far, along] of [[from, -1], [to, -1], [from, 1], [from, 1], [to, -1], [to, 1]]) {
+        const at = side * (far * d - 1);
+        corners.push(across ? at : along, across ? along : at, 0, 0, 0, 0, far === from ? was : is);
+      }
+    }
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(corners), gl.STREAM_DRAW);
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ZERO, gl.SRC_ALPHA);
+    gl.drawArrays(gl.TRIANGLES, 0, corners.length / 7);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+  }
 }
 
 /** What was drawn of the view, for a picture on paper; places are in pixels from its upper left corner (`Picture` of the engine). */
@@ -270,7 +291,6 @@ export class Viewer3D {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not available');
     this.ctx = ctx;
-    fadeEdgesWithMask(canvas); // what reaches the borders dissolves; the compositor does it, not every frame
     this.disposers.push(onLag(() => this.kick()));
     const local = (e: PointerEvent | WheelEvent) => {
       const r = canvas.getBoundingClientRect();
@@ -698,7 +718,7 @@ export class Viewer3D {
   }
   /** Draws the surface as glass: clear where it faces the eye and pale where it turns away from it. The insides of
    *  polygons lie on it. */
-  private drawSheet(ctx: CanvasRenderingContext2D, width: number, height: number, dpr: number): void {
+  private drawSheet(width: number, height: number, dpr: number): void {
     const s = this.sheet;
     if (!s) return;
     if (this.skinLayer === undefined) this.skinLayer = SkinLayer.make();
@@ -760,8 +780,6 @@ export class Viewer3D {
     for (let k = 2; k < out.length; k += 7) out[k] = .98 - 1.96 * (out[k] - lo) / (hi - lo || 1);
     this.findFront(out, depths, s.faces, width, height);
     this.skinLayer.fill(out, this.farToNear(out, faces, own), width, height, dpr);
-    ctx.globalAlpha = 1;
-    ctx.drawImage(this.skinLayer.canvas, 0, 0, width, height);
   }
   /** The lines of the grid on the screen, one list of points (x, y, NaN between two lines) for each strength. */
   private netOnScreen(): { dim: number; pts: Float32Array }[] {
@@ -1921,25 +1939,41 @@ export class Viewer3D {
     const ease = (p: number, on: boolean) => { const q = on ? Math.min(1, p + step) : Math.max(0, p - step); if (q !== (on ? 1 : 0)) moving = true; return q; };
     this.gridP = ease(this.gridP, this.ground);
     this.axesP = ease(this.axesP, this.axes);
-    if (this.gridP > 0) this.drawGround(ctx, smooth(this.gridP));
-    if (this.axesP > 0) this.drawAxes(ctx, smooth(this.axesP));
-    this.drawGuide(ctx);
     const layered = this.veil || this.sheet || this.copies.length;
     if (layered && this.curveLayer === undefined) this.curveLayer = CurveLayer.make(() => { this.curveLayer = undefined; this.kick(); });
     const layer = layered && this.curveLayer && !this.curveLayer.lost ? this.curveLayer : null;
     layer?.begin(width, height, dpr);
-    /** Whether the layer holds lines that are not on the canvas yet. */
-    let waiting = !!layer;
-    const layLines = () => {
-      if (!waiting) return;
+    // Back to front: the ground, the skin of a surface, the lines on the graphics card, and the canvas itself with the rest.
+    const skinned = !!this.sheet || (isManim() && this.data.items.some((item) => item.label === 'skin')), stack = Stack.of(this.canvas);
+    stack.begin(width, height, dpr);
+    const ground = layer || skinned ? stack.back() : ctx;
+    if (this.gridP > 0) this.drawGround(ground, smooth(this.gridP));
+    if (this.axesP > 0) this.drawAxes(ground, smooth(this.axesP));
+    this.drawGuide(ground);
+    /** Whether the lines of the layer may stay on it, under the canvas, and whether something on the canvas lies over them. */
+    let under = !!layer, covered = false;
+    /** Whether the layer holds lines that are to be copied onto the canvas. */
+    let waiting = false;
+    const copyLines = (operation: GlobalCompositeOperation) => {
       layer!.finish();
       ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = operation;
       ctx.drawImage(layer!.canvas, 0, 0, width, height);
+      ctx.globalCompositeOperation = 'source-over';
       layer!.clear();
       waiting = false;
     };
+    /** Call before something is drawn on the canvas over the lines there are. */
+    const layLines = () => { if (under) covered = true; else if (waiting) copyLines('source-over'); };
+    /** Call before a line is drawn on the layer. One over what is on the canvas cannot stay under it: from then on lines are copied. */
+    const moreLines = () => {
+      if (under && covered) { copyLines('destination-over'); under = false; }
+      waiting = !under;
+    };
     this.tintP = ease(this.tintP, this.tint);
-    this.drawSheet(ctx, width, height, dpr);
+    this.drawSheet(width, height, dpr);
+    /** The layer with the skin of a surface, if there is one in this frame. */
+    let skin = this.sheet ? this.skinLayer : null;
     this.drawNet(ctx, layer);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -1955,18 +1989,18 @@ export class Viewer3D {
     const layCopies = () => {
       if (!due) return;
       due = false;
-      if (this.drawCopies(layer!, now, widthOf)) waiting = true;
+      moreLines();
+      this.drawCopies(layer!, now, widthOf);
     };
     // Manim: flat strokes as wide as in 2D, plain dots, TeX lettering, and yellow for what is touched.
     ctx.font = manim ? '16px KaTeX_Main, "Latin Modern Roman", serif' : '11px system-ui, sans-serif';
-    // The skin of a surface comes first and goes to its WebGL layer, which is laid on the canvas before the rest.
+    // The skin of a surface comes first, all of it, and goes to its WebGL layer.
     const skins: { pts: Screen[]; shades: number[]; alpha: number; fades?: number[] }[] = [];
     const layDown = () => {
       if (!skins.length) return;
       const c = this.pc;
       this.skinLayer!.render(skins, width, height, dpr, (p) => (c.perspective ? 1 / (c.distance + p.depth) : -p.depth));
-      ctx.globalAlpha = 1;
-      ctx.drawImage(this.skinLayer!.canvas, 0, 0, width, height);
+      skin = this.skinLayer;
       skins.length = 0;
     };
     this.forEachDrawable((d) => {
@@ -2071,6 +2105,7 @@ export class Viewer3D {
           ctx.stroke();
         }
       } else if (d.kind === 'line' && layer && !d.dashed && !d.open) {
+        moreLines();
         layer.beginPath();
         for (const { pts, dim } of d.strands ?? [{ pts: d.pts, dim: d.dim ?? 1 }]) {
           layer.strength = dim;
@@ -2080,7 +2115,6 @@ export class Viewer3D {
           rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6 * (d.size ?? 1),
           haloAlpha: (!crowded || lit) && light > .01 && !(d.thin && !lit) ? (lit ? .3 : .12) * Math.max(.2, d.opacity) * light : 0,
         }, d.fade);
-        waiting = true;
       } else if (d.kind === 'line') {
         ctx.beginPath();
         for (const { pts } of d.strands ?? [d]) pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
@@ -2165,6 +2199,9 @@ export class Viewer3D {
     layLines();
     ctx.globalAlpha = 1;
     const naming = this.drawNames(ctx, now), ringing = this.ring.draw(ctx, this.ringed, accent());
+    if (under) layer!.fadeEdges(DISSOLVE);
+    skin?.fadeEdges(width, height);
+    stack.end([...(skin ? [skin.canvas] : []), ...(under ? [layer!.canvas] : [])]);
     if (naming || ringing || this.turn || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
   }
 

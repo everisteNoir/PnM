@@ -93,7 +93,7 @@ A WebGL 2 prototype drew the same scene: 333 segments, 167 circles as 128-sided 
 
 ## The WebGL 2 layer (2026-12-23)
 
-Lines, circles, curves, points and their glows are drawn on a hidden WebGL 2 canvas (`lib/glLayer.ts`) and copied onto the main canvas where they used to be drawn, so the order of the layers, the dark screen edge, the texts and the recorded video are as before. Straight pieces and arcs are instanced shapes whose edge is worked out per pixel. Without WebGL 2, or where it would run on the processor, Canvas 2D draws the same picture.
+Lines, circles, curves, points and their glows are drawn on a hidden WebGL 2 canvas (`lib/glLayer.ts`) and copied onto the main canvas where they used to be drawn, so the order of the layers, the dark screen edge, the texts and the recorded video are as before. Straight pieces and arcs are instanced shapes whose edge is worked out per pixel. Without WebGL 2, or where it would run on the processor, Canvas 2D draws the same picture. (Since 2026-12-26 the layer lies under the canvas instead of being copied onto it; see the last section.)
 
 `--bench-interact 1000`, median / p90 / worst. 16.7 (17.5–18 in some runs of the headless browser) is one frame of the display, so nothing in the table can be lower:
 
@@ -198,3 +198,30 @@ A corner dragged in the ball that a cube with its volume, a pyramid, a sphere, t
 | All, Manim theme | 32 | 17 |
 
 Both columns are of a quick build (`opt-level = 1`); as released, `space_json` takes 1.6 ms. The middle between frames is one frame of the display.
+
+## Firefox and Safari: canvases over each other (2026-12-26)
+
+Everything above was measured in Edge. In Firefox the same app was at times twice as slow, and at times not: it was decided anew each time the page loaded.
+
+- **Why.** Firefox draws Canvas 2D on the graphics card, but cannot fill a gradient there, or stretch a picture. A canvas with a few of those in every frame is moved to the processor, and stays there. The four strips that dissolve the edge of the screen were gradients. From then on, each copy of the WebGL layer onto the canvas had to bring its pixels back: about 20 ms a frame, 60 at twice the resolution.
+- **What changed.** The strips are pictures now, made once for each size and as large as they are drawn. And nothing is copied: what lies under the lines, the lines, and the words are canvases of their own, which the browser lays over each other (`Stack` in `lib/layers.ts`). Each dissolves at its own edge, the WebGL ones in a shader. In space one case is left: a line that comes after something already in front is copied over it.
+- **The grid** is on the WebGL layer too, each line by itself. As one stroke it went over every pixel of the screen twice, which at twice the resolution was a quarter of what the graphics card did.
+- **Tried and left out:** a CSS mask for the edge was slower in both browsers, and strips painted row by row were up to eight times slower on the processor.
+
+Zooming, window of 1440 × 860, the UHD 620, release build, Firefox with a window; median / 90th percentile between frames in ms. The display shows a frame every 17 ms:
+
+| | Before | After |
+|---|---|---|
+| 150 objects, canvas on the processor | 33 / 33 | 17 / 17 |
+| The same at 2× | 83 / 100–117 | 17 / 33 |
+| 1,000 objects | 17 / 33 | 17 / 17 |
+| 1,000 objects, canvas on the processor | 33 / 50 | 17 / 17 |
+| Angles, formulas, a region and an integral, at 2× | 17 / 33 | 17 / 17 |
+
+`gfx.canvas.accelerated` set to `false` gives "on the processor" every time. Without a window Firefox puts the page together on the processor, so times taken there say little.
+
+The load of the graphics card in Edge at 2×, from the counters of Windows, was 12–16 ms a frame before and is 12–13 now with 150 objects; frames came every 20–25 ms and come every 17.
+
+**Safari has not been measured.** WebKit's build for Windows, the only one at hand, puts the page together on the processor: a frame takes 45–55 ms there before and after, of which the app's own work is 1–3 ms.
+
+An interaction test zooms and fails when a layer is copied onto the canvas or a gradient is filled there.

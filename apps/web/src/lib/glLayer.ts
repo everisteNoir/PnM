@@ -1,6 +1,6 @@
 /**
- * The ordinary curves and the points of the 2D canvas, drawn by WebGL 2 on a canvas of their own that is then copied
- * onto the drawing. A wide translucent stroke is what a Canvas 2D frame spends its time on; here each piece of a curve is a
+ * The ordinary curves and the points of the 2D canvas, drawn by WebGL 2 on a canvas of their own that lies under the
+ * one with the words (see `Stack`). A wide translucent stroke is what a Canvas 2D frame spends its time on; here each piece of a curve is a
  * small quad that the graphics card fills.
  *
  * All curves of one colour are drawn as one shape, as one Canvas 2D path is: where they cross, their halos do not add
@@ -203,6 +203,25 @@ void main() {
   colour = vec4(rgb * a, a);
 }`;
 
+/** Leaves of what is on the layer what `fadeEdges` leaves of a 2D canvas. */
+const EDGE_FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec3 sides;
+out vec4 left;
+float seen(float away) { float t = min(away / sides.z, 1.0); return t < .35 ? t / .35 * .4 : .4 + (t - .35) / .65 * .6; }
+void main() {
+  vec2 at = gl_FragCoord.xy, far = sides.xy - at;
+  left = vec4(seen(at.x) * seen(at.y) * seen(far.x) * seen(far.y));
+}`;
+
+/** A triangle whose corners go round one way, in pixels from the lower left corner. */
+const TRIANGLE_FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec2 a, b, c; uniform vec4 ink;
+out vec4 colour;
+float beyond(vec2 p, vec2 q) { vec2 d = q - p, at = gl_FragCoord.xy - p; return (at.x * d.y - at.y * d.x) / length(d); }
+void main() { colour = vec4(ink.rgb, 1.0) * ink.a * clamp(.5 - max(max(beyond(a, b), beyond(b, c)), beyond(c, a)), 0.0, 1.0); }`;
+
 export class CurveLayer implements PathSink {
   readonly canvas: HTMLCanvasElement;
   private pieces = new Float32Array(4096);
@@ -228,7 +247,7 @@ export class CurveLayer implements PathSink {
   private readonly at: (program: WebGLProgram, name: string) => WebGLUniformLocation | null;
 
   private constructor(
-    private readonly gl: WebGL2RenderingContext, private readonly piece: WebGLProgram, private readonly lay: WebGLProgram, private readonly dotProgram: WebGLProgram, private readonly arcProgram: WebGLProgram, private readonly loneProgram: WebGLProgram,
+    private readonly gl: WebGL2RenderingContext, private readonly piece: WebGLProgram, private readonly lay: WebGLProgram, private readonly dotProgram: WebGLProgram, private readonly arcProgram: WebGLProgram, private readonly loneProgram: WebGLProgram, private readonly edge: WebGLProgram, private readonly head: WebGLProgram,
     private readonly pieceArray: WebGLVertexArrayObject, private readonly layArray: WebGLVertexArrayObject, private readonly dotArray: WebGLVertexArrayObject, private readonly arcArray: WebGLVertexArrayObject, private readonly loneArray: WebGLVertexArrayObject,
     private readonly buffer: WebGLBuffer, private readonly dotBuffer: WebGLBuffer, private readonly arcBuffer: WebGLBuffer, private readonly loneBuffer: WebGLBuffer, private readonly texture: WebGLTexture, private readonly target: WebGLFramebuffer,
   ) {
@@ -244,7 +263,7 @@ export class CurveLayer implements PathSink {
 
   /** A layer, or null where WebGL 2 is not to be had or would run on the processor. `lost` is called when the graphics card drops it. */
   static make(lost: () => void): CurveLayer | null {
-    const gl = document.createElement('canvas').getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: true, failIfMajorPerformanceCaveat: true });
+    const gl = document.createElement('canvas').getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: true, preserveDrawingBuffer: true, failIfMajorPerformanceCaveat: true });
     if (!gl) return null;
     const program = (vertex: string, fragment: string): WebGLProgram | null => {
       const made = gl.createProgram();
@@ -259,8 +278,8 @@ export class CurveLayer implements PathSink {
       gl.linkProgram(made);
       return gl.getProgramParameter(made, gl.LINK_STATUS) ? made : null;
     };
-    const piece = program(PIECE_VERTEX, PIECE_FRAGMENT), lay = program(LAY_VERTEX, LAY_FRAGMENT), dot = program(DOT_VERTEX, DOT_FRAGMENT), arc = program(ARC_VERTEX, ARC_FRAGMENT), lone = program(LONE_VERTEX, LONE_FRAGMENT);
-    if (!piece || !lay || !dot || !arc || !lone) return null;
+    const piece = program(PIECE_VERTEX, PIECE_FRAGMENT), lay = program(LAY_VERTEX, LAY_FRAGMENT), dot = program(DOT_VERTEX, DOT_FRAGMENT), arc = program(ARC_VERTEX, ARC_FRAGMENT), lone = program(LONE_VERTEX, LONE_FRAGMENT), edge = program(LAY_VERTEX, EDGE_FRAGMENT), head = program(LAY_VERTEX, TRIANGLE_FRAGMENT);
+    if (!piece || !lay || !dot || !arc || !lone || !edge || !head) return null;
     const corners = gl.createBuffer(), buffer = gl.createBuffer(), dotBuffer = gl.createBuffer(), arcBuffer = gl.createBuffer(), loneBuffer = gl.createBuffer(), texture = gl.createTexture(), target = gl.createFramebuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, corners);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -294,7 +313,7 @@ export class CurveLayer implements PathSink {
     gl.vertexAttribPointer(2, 2, gl.FLOAT, false, PIECE_FLOATS * 4, 16);
     gl.vertexAttribDivisor(2, 1);
     gl.canvas.addEventListener('webglcontextlost', lost, { once: true });
-    return new CurveLayer(gl, piece, lay, dot, arc, lone, pieceArray, layArray, dotArray, arcArray, loneArray, buffer, dotBuffer, arcBuffer, loneBuffer, texture, target);
+    return new CurveLayer(gl, piece, lay, dot, arc, lone, edge, head, pieceArray, layArray, dotArray, arcArray, loneArray, buffer, dotBuffer, arcBuffer, loneBuffer, texture, target);
   }
 
   get lost(): boolean { return this.gl.isContextLost(); }
@@ -576,9 +595,15 @@ export class CurveLayer implements PathSink {
     for (let i = 0; i < 4; i++) out[o++] = (dash?.[i] ?? 0) * k;
   }
 
-  private drawLone(): void {
+  /** Draws the lines stroked so far, each by itself, on a layer that is still empty: where two cross, the stronger counts, not both. */
+  rule(): void {
+    this.drawLone(this.gl.MAX);
+  }
+
+  private drawLone(blend: number = this.gl.FUNC_ADD): void {
     if (!this.loneCount) return;
     this.over(this.loneProgram, this.loneArray, this.loneBuffer, this.lone.subarray(0, this.loneCount * LONE_FLOATS));
+    this.gl.blendEquation(blend);
     this.gl.drawArraysInstanced(this.gl.TRIANGLE_STRIP, 0, 2 * (ARC_STEPS + 1), this.loneCount);
     this.loneCount = 0;
   }
@@ -595,6 +620,24 @@ export class CurveLayer implements PathSink {
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** A filled triangle, over what is on the layer. */
+  triangle(corners: readonly { x: number; y: number }[], rgb: string, alpha: number): void {
+    const { gl, dpr } = this, high = this.canvas.height, program = this.head;
+    const at = corners.map(({ x, y }) => [x * dpr, high - y * dpr]), [[ax, ay], [bx, by], [cx, cy]] = at, area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (!area) return;
+    if (area < 0) at.reverse();
+    const x = Math.floor(Math.min(ax, bx, cx)) - 1, y = Math.floor(Math.min(ay, by, cy)) - 1;
+    this.onto();
+    gl.useProgram(program);
+    gl.bindVertexArray(this.layArray);
+    ['a', 'b', 'c'].forEach((name, i) => gl.uniform2f(this.at(program, name), at[i][0], at[i][1]));
+    gl.uniform4f(this.at(program, 'ink'), ...(channels(rgb) as [number, number, number]), alpha);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(x, y, Math.ceil(Math.max(ax, bx, cx)) + 1 - x, Math.ceil(Math.max(ay, by, cy)) + 1 - y);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.SCISSOR_TEST);
   }
 
   /** A soft glow on its own, over what has been stroked so far. */
@@ -625,9 +668,29 @@ export class CurveLayer implements PathSink {
     this.dotCount = 0;
   }
 
-  /** Draws whatever is still waiting, so that the canvas can be copied. */
+  /** Draws whatever is still waiting. */
   finish(): void {
     this.drawDots();
     this.drawLone();
+  }
+
+  /** Dissolves what reaches the borders, once everything is drawn, over `distance` CSS pixels. */
+  fadeEdges(distance: number): void {
+    const { gl, canvas: { width: w, height: h } } = this, d = Math.min(distance * this.dpr, w / 3, h / 3), band = Math.ceil(d);
+    if (d < 8 * this.dpr) return;
+    this.finish();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.useProgram(this.edge);
+    gl.bindVertexArray(this.layArray);
+    gl.uniform3f(this.at(this.edge, 'sides'), w, h, d);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ZERO, gl.SRC_ALPHA);
+    gl.enable(gl.SCISSOR_TEST);
+    for (const [x, y, across, up] of [[0, 0, w, band], [0, h - band, w, band], [0, band, band, h - 2 * band], [w - band, band, band, h - 2 * band]]) {
+      gl.scissor(x, y, across, up);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    gl.disable(gl.SCISSOR_TEST);
   }
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { glide } from './lib/motion';
+  import { Stack } from './lib/layers';
   import { startRecording, type Recording } from './lib/record';
   import { invalidateImplicit, type CanvasView } from './lib/renderer';
   import type Space3D from './Space3D.svelte';
@@ -143,7 +144,7 @@
     if (!presentTotal) { status = 'Add a step to the timeline first'; return; }
     try {
       recording = startRecording({
-        layers: () => [cosmosCanvas, mode === '3d' ? document.querySelector<HTMLCanvasElement>('canvas.space3d') : canvas],
+        layers: () => [cosmosCanvas, ...Stack.of(mode === '3d' ? document.querySelector<HTMLCanvasElement>('canvas.space3d')! : canvas).picture()],
         over: (context) => { if (mode === '3d') space3d?.paintWords(context); },
         caption: () => presentCaption,
         background: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#000000',

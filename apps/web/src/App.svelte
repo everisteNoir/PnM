@@ -31,6 +31,7 @@
   import { startWordmark } from './lib/landing';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
+  import { Stack } from './lib/layers';
   import { ARROWS, KeyMoves, KeyRing, type Held } from './lib/keyMoves';
   import { noteFrame, glowMoving, onLag } from './lib/quality';
   import { formulasReady, onFormulas, setFormulaTexts, setPlainReader } from './lib/formula';
@@ -1127,6 +1128,8 @@
   /** The camera of the flat plane, and the one it was moved to so that a bent one could be seen whole. */
   let flatView: { was: CanvasView; framed: CanvasView } | null = null;
   let afterimage: HTMLCanvasElement | null = null;
+  /** What holds the canvas and the layers under it. */
+  let figure: HTMLDivElement;
 
   function clearBlocked(): void {
     if (blocked && marqueeIds === blocked.ids) marqueeIds = [];
@@ -1156,10 +1159,11 @@
     if (!canvas || !afterimage || flatAsleep) return;
     afterimage.width = canvas.width;
     afterimage.height = canvas.height;
-    afterimage.getContext('2d')?.drawImage(canvas, 0, 0);
+    const context = afterimage.getContext('2d');
+    for (const layer of Stack.of(canvas).picture()) context?.drawImage(layer, 0, 0);
     const timing = { duration: 420, easing: 'ease' };
     afterimage.animate([{ opacity: 1 }, { opacity: 0 }], timing);
-    canvas.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+    figure.animate([{ opacity: 0 }, { opacity: 1 }], timing);
   }
 
   /** Points that stop being anywhere fade out, and those that come back are marked. */
@@ -4421,26 +4425,27 @@
     <canvas bind:this={afterimage} class="afterimage" aria-hidden="true"></canvas>
     <!-- As an application the canvas is given the arrow keys, which a screen reader otherwise keeps for itself. -->
     <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
-    <canvas
-      bind:this={canvas}
-      class:hovering={hoverId !== null && tool === 'select'}
-      class="geometry-canvas"
-      aria-label="Geometry construction canvas"
-      role="application"
-      tabindex={landing || mode === '3d' ? -1 : 0}
-      aria-describedby="canvas-keys"
-      onfocus={canvasFocus}
-      onblur={canvasBlur}
-      onpointerdown={handlePointerDown}
-      oncontextmenu={handleContextMenu}
-      onpointermove={handlePointerMove}
-      onpointerup={endPointer}
-      onpointercancel={endPointer}
-      onpointerleave={() => { if (hoverId !== null || cursorWorld) { hoverId = null; cursorWorld = null; redraw(); kick(); } }}
-      onwheel={handleWheel}
-      ontransitionend={(event) => { if (event.propertyName === 'transform' && mode === '3d') flatAsleep = true; }}
-      onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
-    ></canvas>
+    <div bind:this={figure} class="figure" ontransitionend={(event) => { if (event.target === figure && event.propertyName === 'transform' && mode === '3d') flatAsleep = true; }}>
+      <canvas
+        bind:this={canvas}
+        class:hovering={hoverId !== null && tool === 'select'}
+        class="geometry-canvas"
+        aria-label="Geometry construction canvas"
+        role="application"
+        tabindex={landing || mode === '3d' ? -1 : 0}
+        aria-describedby="canvas-keys"
+        onfocus={canvasFocus}
+        onblur={canvasBlur}
+        onpointerdown={handlePointerDown}
+        oncontextmenu={handleContextMenu}
+        onpointermove={handlePointerMove}
+        onpointerup={endPointer}
+        onpointercancel={endPointer}
+        onpointerleave={() => { if (hoverId !== null || cursorWorld) { hoverId = null; cursorWorld = null; redraw(); kick(); } }}
+        onwheel={handleWheel}
+        onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
+      ></canvas>
+    </div>
     <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
     {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
     <Space3D bind:this={space3d} {engine} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />

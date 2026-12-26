@@ -169,6 +169,11 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- **Firefox no longer drops to 30 frames a second at times.** It moved the canvas from the graphics card to the processor when too much on it was
+  painted with gradients, as the dark edge of the screen was, and from then on every frame waited 20 ms for the lines to be copied onto it. The
+  edge is painted without gradients now, and nearly nothing is copied: the lines, the words and what lies under them are canvases of their own, which the browser
+  lays over each other, in 2D and in 3D. The picture is the same. With 1,000 objects, and on screens of twice the resolution, zooming is smoother in
+  Firefox as well.
 - **Hyperbolic space is quick to drag in:** the many small faces of its bent planes and solids reach the page as numbers instead of text, and
   the ball itself is worked out once instead of in every frame.
 - Moving K or Time over a figure takes the solver about half the time it took: how a length changes with its ends is a formula now,
@@ -187,6 +192,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- In spacetime and the other planes with light through the origin, the names of points stood a little to the left of their place.
 - Coming back from the 3D view, the plane was blurred and a little off its place until the pointer moved.
 - TikZ files with a point in the colour of the theme can be compiled: they named a colour that LaTeX does not know.
 - A saved SVG, PDF, TikZ or PNG of a flat figure has room for its texts, which were cut off when they stood outside its points.
