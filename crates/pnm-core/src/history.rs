@@ -923,10 +923,7 @@ impl History {
         to: Vec2,
     ) -> Option<Vec2> {
         let turned = |c: &Construction| c.outline_nodes().is_some();
-        self.dragged(construction, turned, |began| {
-            let (outline, at) = crate::wheel::dragged(began.outline_nodes()?, handle, to)?;
-            Some((began.with_outline(outline).ok()?, at))
-        })
+        self.dragged(construction, turned, |began| began.outlined(handle, to))
     }
 
     /// A drag that is a function of the document it began with, a `like` one: one step, however often it is moved on.

@@ -35,6 +35,8 @@
   export let words: { id: number; text: string; /** What was written, if it has formulas. */ source?: string; color?: string }[] = [];
   export let onglobe: (phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
   export let filename = 'construction';
+  /** Draws over the finished picture, given the time since the last frame and where the pointer is; true while it moves. */
+  export let over: (context: CanvasRenderingContext2D, dt: number, pointer: { x: number; y: number } | null) => boolean = () => false;
   export let onstatus: (text: string) => void = () => {};
   export let onchange: () => void = () => {};
   /** Something in space moves: called on every step of a drag. */
@@ -165,6 +167,7 @@
     viewer = new Viewer3D(canvas);
     viewer.handler = { down: onDown, move: onMove, up: onUp };
     viewer.onview = (z) => onzoom(z);
+    viewer.over = (context, dt) => over(context, dt, pointer);
     viewer.roundEdges = (x, y, z) => engine?.space_edges(x, y, z) ?? [];
     viewer.placeNames = (width, height, lines) => {
       const [left, right, top, bottom] = room();
@@ -322,7 +325,7 @@
 
   export function fitted(): number { return viewer?.fitted ?? 3; }
   /** The least scene size fitted round a surface: the pseudosphere flares out below and needs more room, and so does the ring. */
-  const roomFor = (name: string) => (name === 'pseudosphere' ? 1.75 : name === 'ring' ? 1.9 : name === 'wormhole' ? 3.4 : 1.3);
+  const roomFor = (name: string) => (name === 'pseudosphere' ? 1.75 : name === 'ring' ? 1.9 : name === 'wormhole' ? 3.4 : name === 'wheel' ? 2.7 : 1.3);
   /** The scene size the view would settle on for what the engine shows now, on the surface named. */
   export function fitFor(name: string): number {
     if (!viewer) return 3;
@@ -557,6 +560,8 @@
   /** A press the app took for itself (it grabbed a point), so the click that follows it is not another action. */
   let globeHeld = false;
   let globeSpent = false;
+  /** Where the pointer is over a surface. */
+  let pointer: { x: number; y: number } | null = null;
 
   /** The place of the plane last found on a surface. */
   let lastSpot: number[] = [];
@@ -611,6 +616,8 @@
   function onMove(e: PointerEvent, x: number, y: number): void {
     if (!viewer || !engine) return;
     if (globe) {
+      pointer = { x, y };
+      if (surface === 'wheel') viewer.kick();
       if (globeHeld) onglobe('move', globeProbe(x, y, false));
       else viewer.hoverLater(x, y);
       return;
@@ -894,6 +901,9 @@
   export function setOrbit(yaw: number, pitch: number, zoom: number): void { viewer?.setOrbit(yaw, pitch, zoom); }
   /** Draws the view again, when the letters of a formula have come. */
   export function redraw(): void { viewer?.kick(); }
+  export function rayAt(x: number, y: number): Float64Array { return viewer!.rayAt(x, y); }
+  /** Where a place of the outline is on the screen, on the right of the body: as far from the axis as `x` and as high as `y`. */
+  export function rimSpot(at: { x: number; y: number }): { x: number; y: number } | null { return viewer?.across(at.x, at.y) ?? null; }
   /** The texts with formulas, laid out for a picture. */
   const formulas = () => [...words.flatMap(({ id, text, source }) => (source === undefined ? [] : [{ id, shown: text, source }])), ...viewer!.formulas()];
   async function typeset(): Promise<Laid | undefined> {
@@ -957,7 +967,7 @@
 
 <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
 <div bind:this={figure} class="figure3d" class:visible>
-  <canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" role="application" tabindex="0" aria-describedby="canvas-keys" {onfocus} {onblur} oncontextmenu={contextMenu}></canvas>
+  <canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" role="application" tabindex="0" aria-describedby="canvas-keys" {onfocus} {onblur} oncontextmenu={contextMenu} onpointerleave={() => { pointer = null; if (surface === 'wheel') viewer?.kick(); }}></canvas>
 </div>
 
 {#if visible}

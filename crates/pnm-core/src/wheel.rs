@@ -105,9 +105,22 @@ pub(crate) struct Spot {
     pub bend: f64,
 }
 
+/// The factor of the chart between two spots, as a polynomial: lines ask for it at so many places that what a spot takes to be
+/// worked out is too much.
+#[derive(Debug, Clone, PartialEq)]
+struct Piece {
+    /// The radius on the chart at which it begins, and `1` over its width.
+    from: f64,
+    over: f64,
+    /// By the powers of the part of the way. The first piece goes by the even ones, from the square on.
+    parts: [f64; 6],
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Wheel {
     spots: Vec<Spot>,
+    /// The factor from each spot to the next.
+    pieces: Vec<Piece>,
     /// The length of the outline at each node.
     nodes: Vec<f64>,
     /// At each spot, the length over which the surface goes on as it is there.
@@ -122,9 +135,12 @@ pub(crate) struct Wheel {
     pub extent: f64,
 }
 
+/// An outline and how far it is turned up, with its surface when there is one.
+type Kept = (Corners, f64, Option<Rc<Wheel>>);
+
 thread_local! {
     /// The surface that was asked for last: a figure asks for the same one again and again.
-    static KEPT: RefCell<Option<(Corners, f64, Option<Rc<Wheel>>)>> = const { RefCell::new(None) };
+    static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) };
 }
 
 /// The cubic through values at even or uneven places whose second derivatives are given back: 0 at the end, and at the
@@ -150,8 +166,9 @@ fn spline(u: &[f64], y: &[f64], level: bool) -> Vec<f64> {
     out
 }
 
-/// A value with its first two derivatives at `t` of the way over a gap of the width `h`, from those at its ends.
-fn between(a: [f64; 3], b: [f64; 3], h: f64, t: f64) -> f64 {
+/// The polynomial over a gap of the width `h` that has a value and its first two derivatives at both ends, by the powers of the
+/// part of the way.
+fn joining(a: [f64; 3], b: [f64; 3], h: f64) -> [f64; 6] {
     let (a1, a2, b1, b2) = (a[1] * h, a[2] * h * h, b[1] * h, b[2] * h * h);
     let d = b[0] - a[0] - a1 - 0.5 * a2;
     let e = b1 - a1 - a2;
@@ -159,7 +176,37 @@ fn between(a: [f64; 3], b: [f64; 3], h: f64, t: f64) -> f64 {
     let c3 = 10.0 * d - 4.0 * e + 0.5 * f;
     let c4 = -15.0 * d + 7.0 * e - f;
     let c5 = 6.0 * d - 3.0 * e + 0.5 * f;
-    a[0] + t * (a1 + t * (0.5 * a2 + t * (c3 + t * (c4 + t * c5))))
+    [a[0], a1, 0.5 * a2, c3, c4, c5]
+}
+
+/// Its value at `t` of the way.
+fn between(a: [f64; 3], b: [f64; 3], h: f64, t: f64) -> f64 {
+    let c = joining(a, b, h);
+    c.iter().rev().fold(0.0, |sum, part| sum * t + part)
+}
+
+impl Piece {
+    /// The factor on the way from one spot to the next.
+    fn new(a: &Spot, b: &Spot) -> Self {
+        let h = b.rho - a.rho;
+        let parts = if a.rho > 0.0 {
+            joining(a.stretch(), b.stretch(), h)
+        } else {
+            // About the axis it is a function of the square of the distance.
+            let [value, first, second] = b.stretch();
+            let rise = value - 1.0;
+            let slope = 0.5 * first * h;
+            let turn = 0.25 * second * h * h - 0.5 * slope;
+            let sixth = 0.5 * turn - slope + rise;
+            let fourth = slope - rise - 2.0 * sixth;
+            [rise - fourth - sixth, fourth, sixth, 0.0, 0.0, 0.0]
+        };
+        Self {
+            from: a.rho,
+            over: 1.0 / h,
+            parts,
+        }
+    }
 }
 
 impl Wheel {
@@ -257,6 +304,7 @@ impl Wheel {
             even[i - 1] = even[i - 1].min(even[i] + 0.5 * (spots[i].s - spots[i - 1].s));
         }
         let mut out = Self {
+            pieces: spots.windows(2).map(|w| Piece::new(&w[0], &w[1])).collect(),
             spots,
             nodes: at_nodes,
             even,
@@ -357,20 +405,80 @@ impl Wheel {
         }
     }
 
+    /// The piece of the factor at `rho` with the part of the way over it; `None` on the cone beyond the last node.
+    fn piece(&self, rho: f64) -> Option<(usize, f64)> {
+        if rho >= self.spots[self.spots.len() - 1].rho {
+            return None;
+        }
+        let i = self.pieces.partition_point(|piece| piece.from <= rho);
+        let i = i.max(1) - 1;
+        let piece = &self.pieces[i];
+        Some((i, (rho - piece.from) * piece.over))
+    }
+
+    /// The factor of the chart at `rho`.
+    pub(crate) fn factor(&self, rho: f64) -> f64 {
+        match self.piece(rho) {
+            Some((0, t)) => {
+                let ([a, b, c, ..], q) = (self.pieces[0].parts, t * t);
+                1.0 + q * (a + q * (b + q * c))
+            }
+            Some((i, t)) => {
+                let [a, b, c, d, e, f] = self.pieces[i].parts;
+                a + t * (b + t * (c + t * (d + t * (e + t * f))))
+            }
+            None => {
+                let last = &self.spots[self.spots.len() - 1];
+                last.factor() * (rho / last.rho).powf(-last.open())
+            }
+        }
+    }
+
+    /// The factor `λ` of the chart with `λ'/ρ` and `(λ'' − λ'/ρ)/ρ²`, which make its second derivatives.
+    pub(crate) fn jet(&self, rho: f64) -> [f64; 3] {
+        match self.piece(rho) {
+            Some((0, t)) => {
+                let Piece { over, parts, .. } = &self.pieces[0];
+                let ([a, b, c, ..], q, w) = (parts, t * t, over * over);
+                [
+                    1.0 + q * (a + q * (b + q * c)),
+                    2.0 * w * (a + q * (2.0 * b + q * 3.0 * c)),
+                    8.0 * w * w * (b + q * 3.0 * c),
+                ]
+            }
+            Some((i, t)) => {
+                let Piece { over, parts, .. } = &self.pieces[i];
+                let [a, b, c, d, e, f] = parts;
+                let slope = b + t * (2.0 * c + t * (3.0 * d + t * (4.0 * e + t * 5.0 * f)));
+                let bend = 2.0 * c + t * (6.0 * d + t * (12.0 * e + t * 20.0 * f));
+                let first = slope * over / rho;
+                [
+                    a + t * (b + t * (c + t * (d + t * (e + t * f)))),
+                    first,
+                    (bend * over * over - first) / (rho * rho),
+                ]
+            }
+            None => {
+                let (value, power) = (self.factor(rho), -self.spots[self.spots.len() - 1].open());
+                let first = value * power / (rho * rho);
+                [value, first, first * (power - 2.0) / (rho * rho)]
+            }
+        }
+    }
+
     /// The length on the chart at `rho` over which the surface goes on as it is there; infinite on the flat plane.
     pub(crate) fn scale(&self, rho: f64) -> f64 {
-        let i = self.spots.partition_point(|spot| spot.rho <= rho).max(1);
-        let spot = self.at(rho);
-        let (a, b) = (&self.spots[i - 1], self.spots.get(i));
-        let even = match b {
-            _ if self.even[0].is_infinite() => return f64::INFINITY,
-            Some(b) => {
-                let t = (spot.s - a.s) / (b.s - a.s);
-                self.even[i - 1] + (self.even[i] - self.even[i - 1]) * t
+        let even = &self.even;
+        let factor = self.factor(rho);
+        match self.piece(rho) {
+            _ if even[0].is_infinite() => f64::INFINITY,
+            Some((i, t)) => (even[i] + (even[i + 1] - even[i]) * t) / factor,
+            None => {
+                let last = &self.spots[self.spots.len() - 1];
+                let on = (rho * factor - last.r) / last.tilt.cos();
+                (even[even.len() - 1] + 0.5 * on) / factor
             }
-            None => self.even[i - 1] + 0.5 * (spot.s - a.s),
-        };
-        even / spot.factor()
+        }
     }
 
     /// The length at which the cone beyond the last node is as far as `far` from the middle of the picture.
@@ -521,16 +629,16 @@ impl Spot {
         }
     }
 
-    /// The factor's logarithm by the radius on the chart: `f'/ρ` and `(f'' − f'/ρ)/ρ²`, which make its second derivatives.
-    pub(crate) fn slopes(&self) -> (f64, f64) {
-        // In the middle it is a paraboloid.
-        if self.rho < 1e-6 {
-            return (-0.5 * self.bend * self.bend, 0.0);
-        }
-        let square = self.rho * self.rho;
-        let first = -self.open() / square;
-        let turn = -self.tilt.sin() * self.bend * self.factor() / self.rho;
-        (first, (turn - 2.0 * first) / square)
+    /// The factor with its first two derivatives by the radius on the chart, off the axis.
+    fn stretch(&self) -> [f64; 3] {
+        let (value, open) = (self.factor(), self.open());
+        let turn = self.tilt.sin() * self.bend * self.r;
+        let second = value * (open + open * open) - value * turn;
+        [
+            value,
+            -value * open / self.rho,
+            second / (self.rho * self.rho),
+        ]
     }
 
     /// The tilt and its change `t` of the way from here to the next spot.
@@ -630,7 +738,7 @@ mod tests {
             let rho = 0.37 * f64::from(k);
             let spot = wheel.at(rho);
             assert!((spot.r - rho).abs() < 1e-10 && (spot.s - rho).abs() < 1e-10 && spot.z == 0.0);
-            assert_eq!(spot.slopes().0, 0.0);
+            assert!((wheel.factor(rho) - 1.0).abs() < 1e-12 && wheel.jet(rho)[1].abs() < 1e-10);
         }
     }
 
@@ -652,15 +760,17 @@ mod tests {
                 assert!((ways - spot.tilt.cos()).abs() < 1e-6, "{rho} {ways}");
                 let up = (b.z - a.z) / (b.s - a.s);
                 assert!((up - spot.tilt.sin()).abs() < 1e-6, "{rho} {up}");
-                // The slopes are those of the logarithm of the factor.
-                let log = (b.factor().ln() - a.factor().ln()) / (2.0 * h);
-                let (first, second) = spot.slopes();
-                assert!((log - first * rho).abs() < 1e-5, "{rho} {log} {first}");
-                let change = (b.slopes().0 * b.rho - a.slopes().0 * a.rho) / (2.0 * h);
-                assert!(
-                    (change - first - second * rho * rho).abs() < 1e-4,
-                    "{rho} {change}"
-                );
+                // The factor by its polynomials is that of the spot, and its derivatives are its own.
+                let [value, first, second] = wheel.jet(rho);
+                assert_eq!(value, wheel.factor(rho));
+                let off = (value / spot.factor() - 1.0).abs();
+                assert!(off < 1e-7, "{size} {rho} {off}");
+                let change = (wheel.factor(b.rho) - wheel.factor(a.rho)) / (2.0 * h);
+                assert!((change - first * rho).abs() < 1e-5, "{rho} {change}");
+                let change =
+                    (wheel.jet(b.rho)[1] * b.rho - wheel.jet(a.rho)[1] * a.rho) / (2.0 * h);
+                let own = first + second * rho * rho;
+                assert!((change - own).abs() < 1e-4, "{rho} {change} {own}");
             }
         }
     }

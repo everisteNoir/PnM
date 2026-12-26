@@ -102,6 +102,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon or polygon (2026-12-19).
 - [x] Riemann: a plane whose curvature changes from place to place, that of light among black holes, with rays, circles, areas and photon rings (2026-12-23).
 - [x] Riemann: cosmic strings, a flat plane with the tips of cones in it (2026-12-26).
+- [x] Riemann: a potter's wheel, a surface turned about an axis whose outline is shaped by hand, in the plane and in 3D (2026-12-26).
 - [x] Riemann: a wormhole and a round torus, in the plane and in 3D, coloured by curvature, the wormhole twisted into a helicoid; the flat torus, the Möbius strip and the Klein bottle are chosen in the same row (2026-12-24).
 - [x] Symmetry: a kaleidoscope {p, q} on the sphere, the Euclidean and the hyperbolic plane, in 2D and 3D, whose copies can all be dragged (2026-12-24).
 - [x] Inversive geometry: circles and lines as one kind, Möbius maps, touching circles, chains and packings, a flow between two poles, and the Riemann sphere (2026-12-24).

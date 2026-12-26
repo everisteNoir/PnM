@@ -8,8 +8,9 @@
 <script lang="ts">
   import { slide } from 'svelte/transition';
   import { CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
+  import Outline from './Outline.svelte';
   import MathText from './lib/MathText.svelte';
-  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, formatK, snapK, snapT } from './lib/geometries';
+  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, DomainKind, FlowKind, PnmEngine } from './lib/types';
 
@@ -39,6 +40,9 @@
   export let twist: number;
   export let enterSurface: (next: PlaceKind | null, remove?: boolean) => void;
   export let growSurface: (goal: number, ms?: number) => void;
+  export let settleGrowing: () => void;
+  /** Gives the potter's wheel one of the outlines to begin with. */
+  export let turnOutline: (name: string) => void;
   export let sizeSurface: (size: number) => void;
   export let setTwist: (next: number) => void;
   export let documentK: number;
@@ -345,7 +349,7 @@
   function chooseSpace(next: SpaceId): void {
     if (next === space) return;
     if (next === 'holes') enterSurface(null);
-    else if (next === 'wormhole' || next === 'saddle' || next === 'strings') enterSurface(next);
+    else if (next === 'wormhole' || next === 'saddle' || next === 'wheel' || next === 'strings') enterSurface(next);
     else switchPlane(next);
   }
 
@@ -722,7 +726,7 @@
       </div>
     {/if}
     <div class="bend-head">
-      {#if proj}<strong>Projective · no K</strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
+      {#if proj}<strong>Projective · no K</strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
       {#if symmetry}
         <button class="bend-switch" role="switch" aria-checked={!!symmetry.turns} aria-label="Turns only" data-tip="With the mirrors, every other copy is a mirror image; with the turns alone, none is" onclick={() => changeSymmetry({ turns: !symmetry?.turns })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.turns}>Mirrors</span><i class:on={!!symmetry.turns}></i><span class:on={!!symmetry.turns}>Turns</span></button>
         <button class="bend-switch" role="switch" aria-checked={!symmetry.plain} aria-label="Tiles" onclick={() => changeSymmetry({ plain: !symmetry?.plain })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.plain}>Tiles</span><i class:on={!symmetry.plain}></i></button>
@@ -828,7 +832,8 @@
     {:else if space}
       <div class="domain-row" role="radiogroup" aria-label="Space">
         {#each SPACES.filter((entry) => entry.id !== 'saddle' || space === 'saddle') as entry, i (entry.id)}
-          <button transition:unfold={{ gap: 4 }} role="radio" aria-checked={space === entry.id} class:current={space === entry.id} class:parted={i > 0 && SPACES[SPACES.indexOf(entry) - 1].part !== entry.part} onclick={() => chooseSpace(entry.id)}>{entry.name}</button>
+          {#if entry.id === 'torus'}<i class="break"></i>{/if}
+          <button transition:unfold={{ gap: 4 }} role="radio" aria-checked={space === entry.id} class:current={space === entry.id} class:parted={i > 0 && entry.part !== 'glued' && SPACES[SPACES.indexOf(entry) - 1].part !== entry.part} onclick={() => chooseSpace(entry.id)}>{entry.name}</button>
         {/each}
       </div>
       {#if space === 'torus'}
@@ -840,6 +845,18 @@
         <div transition:slide={{ duration: 260 }}>
           {#if curvedSurface}
             {@const surface = curvedSurface}
+            {#if surface.id === 'wheel' && engine}
+              {@const named = snapshot && engine.outline_name()}
+              <div class="wheel-row" class:low={mode === '3d'} transition:slide={{ duration: 320 }}>
+                <!-- In 3D the body itself has the places to take hold of. -->
+                {#if mode === '2d'}<div transition:slide={{ duration: 320 }}><Outline {engine} {snapshot} {refresh} settle={settleGrowing} bind:status /></div>{/if}
+                <div class="outlines" role="radiogroup" aria-label="Outline">
+                  {#each OUTLINES as entry (entry.id)}
+                    <button role="radio" aria-checked={named === entry.id} class:current={named === entry.id} onclick={() => turnOutline(entry.id)}>{entry.name}</button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
             <input type="range" min={surface.min} max={surface.max} step={(surface.max - surface.min) / 200} value={surfaceSize} aria-label={surface.of} onpointerdown={() => begin('size')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('size')} oninput={(e) => easeSize(Number(e.currentTarget.value))} />
             <div class="bend-marks">
               {#each surface.marks as [size, name] (surface.id + size)}

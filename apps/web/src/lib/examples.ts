@@ -233,6 +233,22 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'hill',
+    title: 'On the potter’s wheel: a hill is a lens',
+    blurb: 'Light that starts side by side comes together again behind the round hill, without being bent anywhere: every ray goes straight on. Drag the dots on the outline and watch, then press 3D.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('wheel', 1, false);
+      engine.set_outline('bell');
+      const fan = engine.add_beam(engine.add_point(-6, 0), engine.add_point(-3, 0)), meeting = engine.add_point(1.57, 0);
+      steps(engine, [
+        { action: 'draw', targets: [fan], duration_ms: 4200, caption: 'Over the hill light comes together again' },
+        { action: 'indicate', targets: [meeting], duration_ms: 1200, caption: 'Nearly all of it meets in one place' },
+      ]);
+    },
+  },
+  {
     id: 'wormhole',
     title: 'Light at a wormhole',
     blurb: 'Two planes are joined at the bright ring. Some of the light goes through to the other plane, the rest swings round and comes back. Press 3D and twist it open.',

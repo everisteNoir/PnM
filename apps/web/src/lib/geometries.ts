@@ -123,13 +123,14 @@ export const CK_CELLS: CkCell[] = [
 export const cellOf = (k1: number, k2: number): CkCell => CK_CELLS.find((c) => c.k1 === Math.sign(k1) && c.k2 === Math.sign(k2)) ?? CK_CELLS[1];
 /** The spaces of the Riemann entry. Some are surfaces of the Riemannian plane, some flat rectangles with sides glued, and the
  * torus is both: flat, or round as it stands in space. */
-export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'strings' | 'torus' | 'mobius' | 'klein_bottle';
+export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'wheel' | 'strings' | 'torus' | 'mobius' | 'klein_bottle';
 /** They stand in three parts: curved everywhere, flat but for a few tips, and flat with sides glued. */
 export const SPACES: { id: SpaceId; name: string; part: 'curved' | 'tips' | 'glued' }[] = [
   { id: 'holes', name: 'Black holes', part: 'curved' },
   { id: 'wormhole', name: 'Wormhole', part: 'curved' },
   // Its lines and triangles are much like the hyperbolic ones, so it is offered only to a drawing that is on it already.
   { id: 'saddle', name: 'Saddle', part: 'curved' },
+  { id: 'wheel', name: 'Pottery', part: 'curved' },
   { id: 'strings', name: 'Cosmic strings', part: 'tips' },
   { id: 'torus', name: 'Torus', part: 'glued' },
   { id: 'mobius', name: 'Möbius strip', part: 'glued' },
@@ -254,7 +255,7 @@ export const TRAITS: Record<GeometryId, Traits> = {
 };
 
 /** The curved surfaces of the Riemannian plane, besides the plane of the black holes. */
-export type SurfaceKind = 'wormhole' | 'saddle' | 'ring';
+export type SurfaceKind = 'wormhole' | 'saddle' | 'ring' | 'wheel';
 /** What a Riemannian document is, where it is not the plane of the black holes: a surface, or the plane of the cosmic strings. */
 export type PlaceKind = SurfaceKind | 'strings';
 export const placeOf = (geometry: { surface?: { kind: SurfaceKind }; strings?: boolean } | undefined): PlaceKind | null =>
@@ -294,6 +295,16 @@ export const CURVED_SURFACES: CurvedSurface[] = [
     welcome: 'The round torus — curved like a ball outside and like a saddle inside: the rectangle is the whole surface, and what leaves one side comes back on the opposite one',
     framed: 'The rectangle that is the whole torus', inSpace: 'The round torus · here every length is true, unlike on the flat one · drag to orbit · build on it, or drag a point',
   },
+  {
+    id: 'wheel', name: 'Potter’s wheel', of: 'How far the outline is turned up from the flat plane', sign: '\\theta', min: 0, max: 1, start: 1, marks: [[0, 'flat'], [.5, 'half'], [1, 'turned']],
+    says: (part) => (part === 0 ? 'Rolled out: the flat plane' : part === 1 ? 'The surface as its outline says' : `The outline leans ${Math.round(100 * part)}% of its way`),
+    welcome: 'On the potter’s wheel — drag the outline below, and the surface it makes as it turns is the plane you draw on: over a bulge lines come together, at a neck they drift apart',
+    framed: '', inSpace: 'The potter’s wheel · drag a dot on its rim to shape it · drag to orbit · build on it, or drag a point',
+  },
+];
+/** The outlines to begin with. */
+export const OUTLINES: { id: string; name: string }[] = [
+  { id: 'cone', name: 'Cone' }, { id: 'bowl', name: 'Bowl' }, { id: 'bell', name: 'Bell' }, { id: 'vase', name: 'Vase' }, { id: 'horn', name: 'Horn' },
 ];
 export const surfaceNamed = (id: SurfaceKind): CurvedSurface => CURVED_SURFACES.find((s) => s.id === id)!;
 /** Nearly the flat plane is the flat plane. */

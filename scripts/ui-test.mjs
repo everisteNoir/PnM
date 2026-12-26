@@ -2149,13 +2149,48 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole again');
   }],
+  ['turns the plane on a potter’s wheel, whose outline is shaped in the panel and on the body in 3D', async (page) => {
+    const outline = async () => (await page.draft()).geometry?.surface?.outline?.map((p) => [p.x, p.y]) ?? null;
+    const shaped = (rule, what) => page.until(`(() => { const o = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.surface?.outline?.map((p) => [p.x, p.y]); return !!o && (${rule})(o); })()`, what);
+    const vase = '(o) => o.length === 5 && o[2][0] === 2.5 && o[2][1] === -.2';
+    await start(page);
+    await page.key('s');
+    await page.click(440, 330);
+    await page.click(840, 330);
+    await space(page, 'Pottery');
+    await shaped(vase, 'the vase');
+    expect(kinds(await page.objects()).startsWith('point,point,segment'), 'the figure is another');
+    await page.until(`document.querySelector('.bend-panel input[type="range"]').getAttribute('aria-valuenow') === '1' || document.querySelector('.bend-panel input[type="range"]').value === '1'`, 'the outline to be turned up');
+    // The widest place of the vase, as the canvas draws it: 1.6 units of the surface are one of the picture.
+    const canvas = async () => page.evaluate(`(() => { const b = document.querySelector('canvas.outline').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, b.width / 7.6]; })()`);
+    const [x, y, scale] = await canvas();
+    const place = (r, z) => [x + r / 1.6 * scale, y - z / 1.6 * scale];
+    await page.drag(place(2.5, -.2), place(2.8, -.2));
+    await shaped('(o) => o.length === 5 && Math.abs(o[2][0] - 2.8) < .06', 'a wider belly');
+    await page.key('z', 'ctrl');
+    await shaped(vase, 'the vase again after one undo');
+    // By the keyboard, and another outline to begin with.
+    await page.evaluate(`document.querySelector('canvas.outline').focus()`);
+    await page.key('PageUp');
+    await page.key('ArrowRight');
+    await shaped('(o) => o[1][0] > 1.95', 'the first place moved by an arrow key');
+    await page.press('.outlines button', 'Bowl');
+    await shaped('(o) => o.length === 4 && o[3][0] === 3', 'the bowl');
+    await page.key('z', 'ctrl');
+    await page.key('z', 'ctrl');
+    await shaped(vase, 'the vase after two undos');
+    // In 3D the panel leaves the outline to the body, whose rim has the same places.
+    await page.press('button.mode-toggle');
+    await page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D')`, 'the 3D view');
+    await page.until(`!document.querySelector('canvas.outline')`, 'the outline to leave the panel');
+  }],
   ['opens drawings on the saddle and in the disk, which are no longer offered to others', async (page) => {
     const chips = `[...document.querySelectorAll('.domain-row[aria-label="Space"] button')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
     await openDraft(page, { family: 'riemannian', model: 'conformal_plane', surface: { kind: 'saddle', size: .25 } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 2 } } } }]);
-    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Cosmic strings,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
+    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Pottery,Cosmic strings,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
     expect(kinds(await page.objects()) === 'point', 'the point on the saddle is gone');
     await space(page, 'Wormhole');
-    await page.until(`${chips} === 'Black holes,Wormhole*,Cosmic strings,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
+    await page.until(`${chips} === 'Black holes,Wormhole*,Pottery,Cosmic strings,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
     const domains = chips.replace('"Space"', '"Domain"').replace('button', 'button[role="radio"]');
     await openDraft(page, { family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'disk', funk: true } }, [{ id: 1, kind: { type: 'point', data: { position: { x: .2, y: .3 } } } }]);
     await page.until(`${domains} === 'Triangle,Square,Hexagon,Disk*'`, 'the disk with its place in the row');

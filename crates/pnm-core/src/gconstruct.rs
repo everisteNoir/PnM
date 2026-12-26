@@ -34,6 +34,8 @@ const BEAM_RAYS: usize = 25;
 const BEAM_SPREAD: f64 = PI / 3.0;
 /// How far a fan of light is followed on the ring, where it goes round and round.
 const BEAM_ROUND: f64 = 14.0;
+/// The same for light that is caught between the axis and a neck of a potter's wheel, and would fill all of it.
+const BEAM_CAUGHT: f64 = 24.0;
 /// The first rays of a circle, how far two neighbours may turn from one another, and how often they are halved.
 const FRONT_RAYS: usize = 48;
 const FRONT_TURN: f64 = 0.2;
@@ -695,7 +697,14 @@ impl Solution {
                 let rays = (0..BEAM_RAYS)
                     .map(|k| {
                         let part = k as f64 / (BEAM_RAYS - 1) as f64 - 0.5;
-                        field.trace(from, turned(middle, part * BEAM_SPREAD), reach, true)
+                        let way = turned(middle, part * BEAM_SPREAD);
+                        if field.wheel.as_ref().is_some_and(|w| !w.necks.is_empty()) {
+                            let ray = field.trace(from, way, BEAM_CAUGHT, true);
+                            if field.caught(&ray[ray.len() - 1]) {
+                                return ray;
+                            }
+                        }
+                        field.trace(from, way, reach, true)
                     })
                     .collect();
                 self.beams.insert(id, rays);

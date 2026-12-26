@@ -160,6 +160,10 @@ All notable changes to PnM are documented here.
 - **Wind in a normed plane.** Drag the middle of the marked unit circle off, and distance is the time of a journey in a steady wind: shorter with it
   than against it, with circles carried off like rings on a stream. A perpendicular is the quickest way to the line, a bisector the places
   reached at the same time from two points. **Still air** lets it die down. The example *There and back in a wind* shows it.
+- **A potter's wheel**, among the spaces of Riemann (**Pottery**): the plane is a surface turned about an axis, and its outline is yours to shape. Drag the dots on
+  the outline in the panel, or on the rim of the body in 3D; pull out the small ones between them for more. Lines, circles, angles and areas follow at
+  once: over a bulge lines come together again, at a neck they drift apart. Cone, bowl, bell, vase and horn to begin with, and a slider that rolls the
+  surface out into the flat plane. See `docs/RIEMANNIAN.md`.
 - **Cosmic strings**, among the spaces of Riemann: a flat plane where a part of the full turn is missing round each string, as in a cone of
   paper. Light that goes by on both sides crosses behind it, so a thing there is seen twice, and a triangle round a string has 180° and what
   is missing. Up to 8 strings stand at free points and can be dragged; a slider sets the angle. See `docs/RIEMANNIAN.md`.

@@ -19,13 +19,15 @@ use std::rc::Rc;
 
 use crate::quotient::Glue;
 use crate::surfaces::{ring_glue, RING_WIDTH};
-use crate::wheel::{Spot, Wheel};
+use crate::wheel::Wheel;
 use crate::{Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
 
 /// A step of a traced line, as a part of the distance to the nearest hole.
 const STEP: f64 = 0.16;
 /// The same for the first, rough path between two points.
 const ROUGH: f64 = 0.3;
+/// Two lines between the same ends are one when they start and measure the same up to this part.
+const SAME: f64 = 1e-3;
 /// How far an endless line is traced from the origin, in world units.
 pub(crate) const REACH: f64 = 1.0e4;
 /// The same on the ring, where a line goes round and round, as a length.
@@ -81,9 +83,9 @@ pub(crate) fn unit(v: Vec2) -> Option<Vec2> {
     (l > 0.0 && l.is_finite()).then(|| v * (1.0 / l))
 }
 
-/// `ln λ` and its derivatives at a point.
+/// The factor `λ` at a point, and the derivatives of `ln λ`.
 struct Jet {
-    value: f64,
+    factor: f64,
     slope: Vec2,
     xx: f64,
     xy: f64,
@@ -243,12 +245,12 @@ impl Field {
     }
 
     fn jet(&self, x: Vec2) -> Jet {
-        // `ln(1 + g)` for a `g` that depends on the distance from the middle, given with its first derivative over the
+        // `1 + g` for a `g` that depends on the distance from the middle, given with its first derivative over the
         // distance and with that of the latter.
         let round = |g: f64, first: f64, second: f64| {
             let slope = x * (first / (1.0 + g));
             Jet {
-                value: g.ln_1p(),
+                factor: 1.0 + g,
                 slope,
                 xx: (first + second * x.x * x.x) / (1.0 + g) - slope.x * slope.x,
                 xy: second * x.x * x.y / (1.0 + g) - slope.x * slope.y,
@@ -258,8 +260,9 @@ impl Field {
         match self.shape {
             Shape::Holes => {}
             Shape::Strings => {
+                let mut log = 0.0;
                 let mut j = Jet {
-                    value: 0.0,
+                    factor: 1.0,
                     slope: Vec2::ZERO,
                     xx: 0.0,
                     xy: 0.0,
@@ -268,12 +271,13 @@ impl Field {
                 for (h, part) in &self.holes {
                     let d = x - *h;
                     let q = 1.0 / dot(d, d);
-                    j.value += 0.5 * part * q.ln();
+                    log += 0.5 * part * q.ln();
                     j.slope = j.slope - d * (part * q);
                     j.xx += part * q * (2.0 * d.x * d.x * q - 1.0);
                     j.xy += part * q * 2.0 * d.x * d.y * q;
                     j.yy += part * q * (2.0 * d.y * d.y * q - 1.0);
                 }
+                j.factor = log.exp();
                 return j;
             }
             Shape::Neck => {
@@ -283,22 +287,16 @@ impl Field {
             }
             Shape::Saddle(s) => return round(s * s * dot(x, x), 2.0 * s * s, 0.0),
             Shape::Wheel => {
-                let spot = self.spot(x);
-                let (first, second) = spot.slopes();
-                return Jet {
-                    value: spot.factor().ln(),
-                    slope: x * first,
-                    xx: first + second * x.x * x.x,
-                    xy: second * x.x * x.y,
-                    yy: first + second * x.y * x.y,
-                };
+                let wheel = self.wheel.as_ref();
+                let [value, first, second] = wheel.map_or([1.0, 0.0, 0.0], |w| w.jet(x.length()));
+                return round(value - 1.0, first, second);
             }
             Shape::Ring(part) => {
                 let w = Self::winding(part);
                 let (sin, cos) = (w * x.y).sin_cos();
                 let below = 1.0 - part * cos;
                 return Jet {
-                    value: ((1.0 - part * part) / below).ln(),
+                    factor: (1.0 - part * part) / below,
                     slope: Vec2::new(0.0, -part * w * sin / below),
                     xx: 0.0,
                     xy: 0.0,
@@ -321,7 +319,7 @@ impl Field {
         }
         let s = s * (1.0 / u);
         Jet {
-            value: 2.0 * u.ln(),
+            factor: u * u,
             slope: s * 2.0,
             xx: 2.0 * (xx / u - s.x * s.x),
             xy: 2.0 * (xy / u - s.x * s.y),
@@ -332,16 +330,6 @@ impl Field {
     /// The square of the radius of the neck, 0 when it is closed.
     fn neck(&self) -> f64 {
         self.holes.first().map_or(0.0, |(_, a)| a * a)
-    }
-
-    /// The place of the outline above `x`.
-    fn spot(&self, x: Vec2) -> Spot {
-        let flat = Spot {
-            rho: x.length(),
-            r: x.length(),
-            ..Spot::default()
-        };
-        self.wheel.as_ref().map_or(flat, |w| w.at(x.length()))
     }
 
     /// The factor `λ`; infinite at a hole.
@@ -355,7 +343,11 @@ impl Field {
             Shape::Neck if self.holes.is_empty() => return 1.0,
             Shape::Neck => return 1.0 + self.neck() / dot(x, x),
             Shape::Saddle(s) => return 1.0 + s * s * dot(x, x),
-            Shape::Wheel => return self.spot(x).factor(),
+            Shape::Wheel => {
+                let wheel = self.wheel.as_ref();
+                return wheel.map_or(1.0, |w| w.factor(x.length()));
+            }
+
             Shape::Ring(part) => {
                 return (1.0 - part * part) / (1.0 - part * (Self::winding(part) * x.y).cos())
             }
@@ -392,7 +384,7 @@ impl Field {
     /// The Gaussian curvature.
     pub(crate) fn curvature(&self, x: Vec2) -> f64 {
         let j = self.jet(x);
-        -(j.xx + j.yy) * (-2.0 * j.value).exp()
+        -(j.xx + j.yy) / (j.factor * j.factor)
     }
 
     /// Whether the plane has this point: a hole is infinitely far away.
@@ -422,7 +414,7 @@ impl Field {
     fn law(&self, x: Vec2, way: Vec2) -> (f64, f64, f64) {
         if self.shape != Shape::Holes {
             let j = self.jet(x);
-            let slow = (-j.value).exp();
+            let slow = 1.0 / j.factor;
             return (
                 slow,
                 dot(j.slope, left(way)) * slow,
@@ -667,6 +659,12 @@ impl Field {
         nodes
     }
 
+    /// Whether a line is still between the axis and a neck of a potter's wheel.
+    pub(crate) fn caught(&self, n: &Node) -> bool {
+        let mut necks = self.wheel.iter().flat_map(|w| &w.necks);
+        necks.any(|r| *r > n.at.length())
+    }
+
     /// The point of a traced line at a length.
     pub(crate) fn along(&self, nodes: &[Node], s: f64) -> Node {
         let i = nodes
@@ -687,16 +685,23 @@ impl Field {
             .collect();
         let total: f64 = time.iter().sum();
         let time: Vec<f64> = time.iter().map(|t| 1.0 / t.max(total * 1e-6)).collect();
-        let energy = |p: &[Vec2]| -> f64 {
+        // In the middle of each piece; what is asked for the energy of a path serves for the step from it as well.
+        let jets = |p: &[Vec2]| -> Vec<Jet> {
+            let middle = |w: &[Vec2]| self.jet((w[0] + w[1]) * 0.5);
+            p.windows(2).map(middle).collect()
+        };
+        let energy = |p: &[Vec2], jets: &[Jet]| -> f64 {
             p.windows(2)
+                .zip(jets)
                 .zip(&time)
-                .map(|(w, t)| {
-                    let l = w[0].distance(w[1]) * self.factor((w[0] + w[1]) * 0.5);
+                .map(|((w, j), t)| {
+                    let l = w[0].distance(w[1]) * j.factor;
                     l * l * t
                 })
                 .sum()
         };
-        let mut now = energy(path);
+        let mut here = jets(path);
+        let mut now = energy(path, &here);
         let mut damp = 0.0;
         let mut next = path.to_vec();
         // Row `i` stands for the inner point `i + 1`: its diagonal block, the block to its right and its force.
@@ -708,8 +713,8 @@ impl Field {
             force.fill(Vec2::ZERO);
             for i in 0..n {
                 let d = path[i + 1] - path[i];
-                let j = self.jet((path[i] + path[i + 1]) * 0.5);
-                let w = (2.0 * j.value).exp() * time[i];
+                let j = &here[i];
+                let w = j.factor * j.factor * time[i];
                 let (g, q) = (j.slope * (2.0 * w), dot(d, d));
                 // A quarter of |d|² times the second derivatives of the weight.
                 let c = q * 0.25 * w;
@@ -741,12 +746,14 @@ impl Field {
                     next[i + 1] = path[i + 1] + *d;
                     size = size.max(d.length() / self.scale(path[i + 1]).min(1e300));
                 }
-                (energy(&next), size)
+                let there = jets(&next);
+                (energy(&next, &there), size, there)
             });
             match moved {
                 // A point may move only a part of its distance to a hole, so that it cannot jump over one.
-                Some((e, size)) if e <= now * (1.0 + 1e-12) && size < 0.6 => {
+                Some((e, size, there)) if e <= now * (1.0 + 1e-12) && size < 0.6 => {
                     path.copy_from_slice(&next);
+                    here = there;
                     now = e;
                     damp = if damp < 1e-3 { 0.0 } else { damp * 0.2 };
                     if size < 1e-4 {
@@ -783,8 +790,9 @@ impl Field {
         out
     }
 
-    /// The line the path stands for: pulled tight, then hit exactly by shooting from its start.
-    fn settle(&self, path: &mut Vec<Vec2>, under: Option<f64>) -> Option<Join> {
+    /// The line the path stands for: pulled tight, then hit exactly by shooting from its start. `None` as well when it is not
+    /// shorter than the `best` so far, or the same.
+    fn settle(&self, path: &mut Vec<Vec2>, best: Option<&Join>) -> Option<Join> {
         if path.len() < 3 {
             path.insert(1, (path[0] + path[1]) * 0.5);
         }
@@ -801,10 +809,10 @@ impl Field {
             .windows(2)
             .map(|w| w[0].distance(w[1]) * self.factor((w[0] + w[1]) * 0.5))
             .sum();
-        if under.is_some_and(|u| length > u * 1.1) {
+        if best.is_some_and(|j| length > j.length * 1.1) {
             return None;
         }
-        self.shoot(a, b, way, length)
+        self.shoot(a, b, way, length, best)
     }
 
     /// The line the path stands for among strings, laid out on paper. There is none when it would have to go through a
@@ -821,13 +829,20 @@ impl Field {
             return None;
         }
         let way = unit(times(laid.on, Vec2::new(start.x, -start.y)))?;
-        let found = self.shoot(a, b, way, length)?;
+        let found = self.shoot(a, b, way, length, None)?;
         *path = found.nodes.iter().map(|n| n.at).collect();
         Some(found)
     }
 
-    /// The line from `a` that hits `b`, when it is nearly known.
-    fn shoot(&self, a: Vec2, b: Vec2, mut way: Vec2, mut length: f64) -> Option<Join> {
+    /// The line from `a` that hits `b`, when it is nearly known; `None` when it turns out to be the `other` one.
+    fn shoot(
+        &self,
+        a: Vec2,
+        b: Vec2,
+        mut way: Vec2,
+        mut length: f64,
+        other: Option<&Join>,
+    ) -> Option<Join> {
         let size = a.distance(b);
         let weight = self.factor(b);
         let mut best: Option<(f64, Vec2, f64, Vec<Node>)> = None;
@@ -868,6 +883,11 @@ impl Field {
             if length <= 0.0 || !length.is_finite() || !way.is_finite() {
                 return None;
             }
+            // Two lines that start this near to one another and end at one place are as long but for less than numbers show.
+            let same = |j: &Join| (j.length - length).abs() < SAME * length;
+            if other.is_some_and(|j| way.distance(j.nodes[0].way) < SAME && same(j)) {
+                return None;
+            }
         }
         let (off, _, length, nodes) = best?;
         (off <= PARAMETER_TOLERANCE * size).then_some(Join { length, nodes })
@@ -903,7 +923,13 @@ impl Field {
         let turn = turn_between(a, b);
         let steps = (turn.abs() / 0.3).ceil().max(2.0);
         let (from, to) = (a.length(), b.length());
+        let on = [from, to].map(|rho| wheel.at(rho).s);
         for neck in std::iter::once(None).chain(wheel.necks.iter().map(Some)) {
+            // The way to the neck and on from it is at least as long as the outline between.
+            let reach = |r: f64| on.iter().map(|s| (wheel.at(r).s - s).abs()).sum::<f64>();
+            if neck.is_some_and(|r| best.as_ref().is_some_and(|j| reach(*r) >= j.length)) {
+                continue;
+            }
             let (from, to) = neck.map_or((from, to), |r| (*r, *r));
             let round = |k: usize| {
                 let t = k as f64 / steps;
@@ -916,7 +942,7 @@ impl Field {
             let last = corners.len() - 1;
             (corners[0], corners[last]) = (a, b);
             let under = best.as_ref().map(|j| j.length);
-            if let Some(j) = self.settle(&mut self.dotted(&corners), under) {
+            if let Some(j) = self.settle(&mut self.dotted(&corners), best.as_ref()) {
                 if under.is_none_or(|u| j.length < u) {
                     best = Some(j);
                 }
@@ -960,7 +986,7 @@ impl Field {
                 }
                 (path[0], path[count]) = (a, end);
                 let under = best.as_ref().map(|j| j.length);
-                if let Some(j) = self.settle(&mut path, under) {
+                if let Some(j) = self.settle(&mut path, best.as_ref()) {
                     if under.is_none_or(|u| j.length < u) {
                         best = Some(j);
                     }
@@ -979,11 +1005,11 @@ impl Field {
         }
         let along = unit(b - a)?;
         let strings = self.shape == Shape::Strings;
-        let settle = |path: &mut Vec<Vec2>, under| {
+        let settle = |path: &mut Vec<Vec2>, best: Option<&Join>| {
             if strings {
-                self.lay(path, under)
+                self.lay(path, best.map(|j| j.length))
             } else {
-                self.settle(path, under)
+                self.settle(path, best)
             }
         };
         // How wide a berth a hole is given at first: a string needs next to none.
@@ -1042,7 +1068,7 @@ impl Field {
             }
             corners.extend_from_slice(&path[last..]);
             let mut other = self.dotted(&corners);
-            let found = settle(&mut other, best.as_ref().map(|b| b.length));
+            let found = settle(&mut other, best.as_ref());
             if let Some(j) = found {
                 if best.as_ref().is_none_or(|b| j.length < b.length) {
                     best = Some(j);
@@ -1322,7 +1348,7 @@ impl Field {
                 let d = q - p;
                 let l = d.length();
                 let j = self.jet((p + q) * 0.5);
-                let f = j.value.exp();
+                let f = j.factor;
                 let (t, g) = (d * (1.0 / l), j.slope * f);
                 let bend = |a: Vec2, b: Vec2| {
                     f * (a.x * (j.slope.x * j.slope.x + j.xx) * b.x

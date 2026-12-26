@@ -734,8 +734,8 @@ impl Construction {
         Ok(out)
     }
 
-    /// The outline of the potter's wheel and where it can be taken hold of, as `(r, z)`, the axis at `r = 0`: points along the
-    /// curve, up to where the cone after it dissolves, and the handles. Nothing on another surface.
+    /// The outline of the potter's wheel and where it can be taken hold of, as `(r, z)` in units of the picture in space, the axis
+    /// at `r = 0`: points along the curve, up to where the cone after it dissolves, and the handles. Nothing on another surface.
     pub fn outline(&self) -> Option<(Vec<Vec2>, Vec<crate::shape::Handle>)> {
         const POINTS: usize = 160;
         let surface = self.geometry.surface?;
@@ -747,17 +747,24 @@ impl Construction {
         let (wheel, far) = (whole.wheel()?, whole.reach());
         let curve = (0..=POINTS)
             .map(|i| wheel.at_length(far * i as f64 / POINTS as f64))
-            .map(|spot| Vec2::new(spot.r, spot.z))
+            .map(|spot| Vec2::new(spot.r, spot.z) * (1.0 / WHEEL_UNIT))
             .collect();
-        Some((curve, wheel::handles(&surface.outline)))
+        let mut handles = wheel::handles(&surface.outline);
+        for handle in &mut handles {
+            handle.at = handle.at * (1.0 / WHEEL_UNIT);
+        }
+        Some((curve, handles))
+    }
+
+    /// The same document with a handle of the outline dragged to `to`, and where the handle is then.
+    pub(crate) fn outlined(&self, handle: usize, to: Vec2) -> Option<(Self, Vec2)> {
+        let (outline, at) = wheel::dragged(self.outline_nodes()?, handle, to * WHEEL_UNIT)?;
+        Some((self.with_outline(outline).ok()?, at * (1.0 / WHEEL_UNIT)))
     }
 
     /// The `(r, z)` of the outline that a ray of the 3D view comes nearest to in the plane through the axis that faces it.
     pub fn outline_under(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
-        let surface = self
-            .geometry
-            .surface
-            .filter(|s| s.kind == SurfaceKind::Wheel)?;
+        self.outline_nodes()?;
         let level = direction.x.hypot(direction.y);
         if level <= 0.0 {
             return None;
@@ -766,7 +773,7 @@ impl Construction {
         let t = -(origin.x * direction.x + origin.y * direction.y) / (level * level);
         let at = origin.add(direction.scale(t));
         let r = (at.x * across.x + at.y * across.y).abs();
-        Some(Vec2::new(r, at.z) * surface.unit())
+        Some(Vec2::new(r, at.z))
     }
 
     /// Whether the 3D view of this document is a surface of the Riemannian plane.
@@ -1408,11 +1415,13 @@ mod tests {
         let vase = c.clone();
         let mut at = Vec2::ZERO;
         for k in 1..5 {
-            let to = Vec2::new(2.5 + 0.1 * f64::from(k), -0.3);
+            let to = Vec2::new(2.5 + 0.1 * f64::from(k), -0.3) * (1.0 / WHEEL_UNIT);
             at = history.drag_outline(&mut c, 2, to).unwrap();
         }
         let (curve, handles) = c.outline().unwrap();
-        assert!(at == handles[2].at && at == Vec2::new(2.9, -0.3));
+        assert!(
+            at == handles[2].at && at.distance(Vec2::new(2.9, -0.3) * (1.0 / WHEEL_UNIT)) < 1e-12
+        );
         assert!(curve.iter().any(|p| p.distance(at) < 0.05));
         // Another outline: unrolled, changed and turned again.
         history.begin_gesture();

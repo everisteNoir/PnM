@@ -4,10 +4,11 @@ Every other geometry of PnM is the same in every place. A **Riemannian** plane n
 
 - **Black holes**: the plane as light measures it.
 - **Wormhole**: two planes joined by a neck.
+- **Pottery**: a surface turned on a potter's wheel, its outline shaped by hand.
 - **Cosmic strings**: the flat plane with the tips of cones in it.
 - **Torus**, flat or round, **Möbius strip** and **Klein bottle**: a rectangle whose sides are glued.
 
-The wormhole, the torus and the strip can also be seen and built on in 3D.
+The wormhole, the pottery, the torus and the strip can also be seen and built on in 3D.
 
 In all but the flat rectangles, where lengths are those of the plane, a small step of the length `|dx|` on the picture measures `ds = λ |dx|`, with a factor `λ` that changes from place to place but is the same in every direction. So **angles on the picture are true**, and lengths are not.
 
@@ -50,12 +51,27 @@ The **Cosmic string** tool adds more, up to 8. Everything else is as among black
 | Surface | On the picture | Slider | Curvature |
 |---|---|---|---|
 | **Wormhole** (the catenoid) | `λ = 1 + a²/r²`; the bright circle `r = a` is the neck, and what lies inside it is the other plane | the neck `a`, 0 to 3 | negative, strongest at the neck |
+| **Pottery** (an outline turned about an axis) | `λ = r/ρ`, the axis in the middle; `ρ` as below | how far the outline is turned up from the flat plane, 0 to 1 | `−r''/r`: positive over a bulge, negative at a neck |
 | **Round torus** (the torus of space) | a rectangle whose opposite sides are one, the outer rim along its middle | the ratio `ρ` of the two radii, 0.2 to 0.8 | positive outside, negative inside, 0 in all |
 
 - With `a = 0` the plane is flat, so choosing the wormhole keeps the figure and lets the neck grow. Going to another surface keeps the figure too, and all of it is one undo step. The torus has room for its rectangle only: a point outside it is named, and deleted only when asked.
 - **Colour** in the panel paints the curvature: blue where it is negative, orange where it is positive.
 - On the round torus there are many lines between two points. A segment is the shortest of all of them, and a line that goes round for ever fades out where it is no longer followed. A polygon whose sides go round the torus encloses nothing and is undefined.
 - A drawing made on the **saddle** (Enneper's surface, `λ = 1 + s² r²`, with `s` from 0 to 0.5) still opens on it, with its slider. The saddle is no longer offered to others: what is seen on it is much what the hyperbolic plane shows.
+
+## The potter's wheel
+
+The panel shows the outline beside its axis. It is a smooth curve through 3 to 8 nodes: it leaves the axis at right angles, so the surface has no tip there, and after the last node it goes on straight, as a cone without end.
+
+- **Drag a node** to shape the surface; everything built on it follows at once. A small dot between two nodes makes another when it is pulled out, and a node pushed onto its neighbour is gone. The first node, on the axis, only goes up and down. The outline stops where there is no such surface, at the axis or where it would fold back too far, and slides along that limit. One drag is one undo step.
+- With the keyboard: Page up and Page down choose a node, the arrow keys move it, Delete takes it away.
+- **Cone, Bowl, Bell, Vase, Horn** are outlines to begin with.
+- In 3D the same dots are on the rim of the body itself.
+- The slider rolls the surface out. At `size` the outline is tilted by that part of its tilt `θ` at every place, so at 0 the surface is the flat plane, at the same distances from the middle.
+
+The picture keeps angles. With `s` the length of the outline from the axis and `r` the distance from the axis there, the circle at `s` is drawn with the radius `ρ`, where `d ln ρ = ds / r` and `ρ ≈ s` in the middle.
+
+What to look for: lines over a bulge come together again, so there are two shortest ways between places on opposite sides of it, and a segment takes the shorter; a line runs along the outline or round the axis so that `r sin α` stays the same (Clairaut), `α` being its angle to the outline, and turns back where `r` is less than that. The circle round a neck is a line that closes.
 
 ## The glued rectangles
 
@@ -104,10 +120,11 @@ Going back to a flat plane leaves the holes behind and keeps the rest; a fan of 
 
 - `crates/pnm-core/src/conformal.rs`: the metric; rays by a fifth-order Dormand–Prince method, with the spreading of their neighbours (the Jacobi field); the quickest way between two points, found by pulling a path tight on either side of each hole and then hitting the end exactly by shooting; feet of perpendiculars, areas and photon rings. Among strings the plane is laid out on paper along a path instead, where the way to go can be read off, and a line that comes within a millionth of a string goes round its cone in one step.
 - `crates/pnm-core/src/gconstruct.rs`: constructions, circles as fronts of light, meetings, measures and what is drawn.
+- `crates/pnm-core/src/wheel.rs`: the outline of the potter's wheel, the chart of its surface, its nodes and what a drag does. The factor of the chart is kept as polynomials between a few hundred places on the outline, as lines ask for it very often. A shortest line goes round the axis by half a turn at most, so beside the direct way only one round the axis and one by way of each neck have to be tried.
 - `crates/pnm-core/src/surfaces.rs`: the curved surfaces in space, the twist, what of them is shown, and the place of the plane under the pointer.
 - `crates/pnm-core/src/quotient.rs`: the glued rectangles and the maps that take the plane back into them.
 
-The tests check the photon ring, distances that are the same both ways and no longer than any ray of a dense fan, the angle sum against the integral of the curvature (Gauss–Bonnet), and that everything agrees with the Euclidean plane when there is no mass. For one string they compare distances and areas with a cone unrolled by hand, for several with every ray of a dense fan. For the surfaces they check that lengths in space are those of the plane, for every twist, and that the curvature of the round torus adds up to 0.
+The tests check the photon ring, distances that are the same both ways and no longer than any ray of a dense fan, the angle sum against the integral of the curvature (Gauss–Bonnet), and that everything agrees with the Euclidean plane when there is no mass. For one string they compare distances and areas with a cone unrolled by hand, for several with every ray of a dense fan. For the surfaces they check that lengths in space are those of the plane, for every twist, and that the curvature of the round torus adds up to 0. The potter's wheel is compared with a cone unrolled on paper, with a ball, and with every ray of a dense fan for all five outlines.
 
 In a `.pnm.json` document a hole is an object at a free point:
 
@@ -125,6 +142,6 @@ A surface is named in the geometry, and has no holes:
 "geometry": { "family": "riemannian", "model": "conformal_plane", "surface": { "kind": "wormhole", "size": 1.5 } }
 ```
 
-`kind` is `wormhole`, `saddle` or `ring` (the round torus), and `size` is `a`, `s` or `ρ` as above. The flat glued surfaces are families of their own, `torus`, `mobius` and `klein_bottle`. How far the wormhole is twisted belongs to the view and is not saved.
+`kind` is `wormhole`, `saddle`, `ring` (the round torus) or `wheel`, and `size` is `a`, `s`, `ρ` or the part of the tilt as above. A wheel has an `outline` too, its nodes from the axis outwards as distances from the axis and heights: `"outline": [{ "x": 0, "y": -2 }, { "x": 1.9, "y": -1.6 }, …]`. A file with an outline that makes no surface is refused. The flat glued surfaces are families of their own, `torus`, `mobius` and `klein_bottle`. How far the wormhole is twisted belongs to the view and is not saved.
 
 A mass is from 0 to 4. A file with other masses, with more than 8 holes, with a hole that is not at a free point or with two at the same one is refused.

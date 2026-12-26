@@ -286,6 +286,9 @@ export class Viewer3D {
   private axesP = 1;
   private readonly disposers: Array<() => void> = [];
   handler: PointerHandler | null = null;
+  /** What draws over the finished picture; true while it moves. */
+  over: ((ctx: CanvasRenderingContext2D, dt: number) => boolean) | null = null;
+  private overAt = 0;
   /** On-screen cue for point dragging: the horizontal plane it slides in, or the vertical axis it moves along. */
   private guide: { kind: 'plane' | 'axis'; at: Vec3 } | null = null;
 
@@ -948,6 +951,8 @@ export class Viewer3D {
       : { eye: turn(sx, -c.distance, sy), look: turn(0, 1, 0) };
   }
 
+  /** Where a place in the plane through the axis that faces the eye is on the screen: `r` to the right of the axis and `z` up. */
+  across(r: number, z: number): { x: number; y: number } | null { this.prepare(); return this.project({ x: r * this.pc.cy, y: r * this.pc.sy, z }); }
   /** Where a place is on the screen; null behind the eye. */
   spot(p: Vec3): { x: number; y: number } | null { this.prepare(); return this.project(p); }
 
@@ -2213,11 +2218,12 @@ export class Viewer3D {
     layCopies();
     layLines();
     ctx.globalAlpha = 1;
-    const naming = this.drawNames(ctx, now), ringing = this.ring.draw(ctx, this.ringed, accent());
+    const naming = this.drawNames(ctx, now), ringing = this.ring.draw(ctx, this.ringed, accent()), laid = this.over?.(ctx, Math.min(50, now - this.overAt)) ?? false;
+    this.overAt = now;
     if (under) layer!.fadeEdges(DISSOLVE);
     skin?.fadeEdges(width, height);
     stack.end([...(skin ? [skin.canvas] : []), ...(under ? [layer!.canvas] : [])]);
-    if (naming || ringing || this.turn || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
+    if (naming || ringing || laid || this.turn || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
   }
 
   private lastP = 0;

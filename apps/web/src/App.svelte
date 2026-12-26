@@ -662,7 +662,7 @@
         engine.set_symmetry_front(0);
         kick();
       }
-      if (onGlobe) space3d?.sync();
+      // The 3D view reads the figure again by itself, as the colours it is given go with the snapshot.
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -1331,6 +1331,22 @@
     engine!.set_surface_size(size);
     if (framed) glideToFrame();
   }
+  /** Gives the potter's wheel one of the outlines to begin with: it is rolled out flat, and turned up again as the other one. */
+  function turnOutline(name: string): void {
+    if (!engine) return;
+    settleGrowing();
+    if (engine.outline_name() === name) return;
+    engine.begin_action();
+    const { size } = snapshot.geometry!.surface!, down = .4 * size;
+    let turned = false;
+    growTo((part) => {
+      if (part >= down && !turned) { turned = true; engine!.set_surface_size(0); engine!.set_outline(name); }
+      sizeSurface(part < down ? size * (1 - part / down) : (part - down) / (1 - down));
+    }, 1300);
+    status = `A ${name}: ${{ cone: 'flat like paper but for its round tip', bowl: 'curved like a ball all over, and less and less farther out', bell: 'curved like a ball at the top and like a saddle at its rim', vase: 'a belly where lines come together, and a neck where they drift apart', horn: 'nearly all of it is curved like a saddle' }[name]}`;
+  }
+  /** What the surface is just now, for what is kept of its picture. */
+  const surfaceKey = () => { const s = snapshot.geometry?.surface; return s ? `${s.size}|${s.outline?.map((p) => `${p.x} ${p.y}`)}` : ''; };
   /** How far the wormhole of the 3D view is twisted open. */
   let twist = 0;
   function setTwist(next: number): void {
@@ -1449,10 +1465,10 @@
     const columns = Math.ceil(canvas.clientWidth / 9), rows = Math.ceil(canvas.clientHeight / 9);
     const scale = WORLD_SCALE * view.zoom, size = snapshot.geometry?.surface?.size ?? 0;
     const x = (canvas.clientWidth / 2 + view.x) / scale, y = (canvas.clientHeight / 2 + view.y) / scale;
-    const key = `${place}|${size}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${x}|${y}|${scale}|${columns}|${rows}`;
+    const key = `${place}|${surfaceKey()}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${x}|${y}|${scale}|${columns}|${rows}`;
     if (tintCache?.key !== key) tintCache = { key, tint: { values: engine!.riemann_tint([-x, y - canvas.clientHeight / scale, canvas.clientWidth / scale - x, y], columns, rows), columns, rows, strength: 1 } };
-    // A saddle that has only begun to bend has only begun to have colours.
-    return { ...tintCache.tint, strength: tintP * (surfaceKind === 'saddle' ? Math.min(1, size / .15) : 1) };
+    // A surface that has only begun to bend has only begun to have colours.
+    return { ...tintCache.tint, strength: tintP * (surfaceKind === 'saddle' ? Math.min(1, size / .15) : surfaceKind === 'wheel' ? Math.min(1, size / .4) : 1) };
   }
 
   let holes: HoleShape[] = [];
@@ -1561,6 +1577,41 @@
     status = normed ? `${gaugeName(snapshot.geometry?.gauge)}${corners ? ` · ${corners} corners` : ''}` : `The domain${corners ? ` has ${corners} corners` : ''} · its edge is infinitely far away`;
   }
 
+  // --- The outline of the potter's wheel, on the rim of the body itself ---
+  const rimMarks = new ShapeHandles();
+  /** The place that is held, and from the pointer to it. */
+  let rimGrab: { handle: number; dx: number; dy: number } | null = null;
+  let rimPlaces: { of: Construction; places: Float64Array } | null = null;
+  const onRim = (at: Vec2): Vec2 => space3d?.rimSpot(at) ?? { x: -1e4, y: 0 };
+  const rimReach = () => (finger.matches ? 22 : 13);
+  /** Draws them over the 3D view; true while they move. Rolled out, the body has no rim. */
+  function drawRim(context: CanvasRenderingContext2D, dt: number, pointer: Vec2 | null): boolean {
+    const there = !!engine && surfaceKind === 'wheel', show = there && !embedded && !landing && tool === 'select' && snapshot.geometry?.surface?.size === 1;
+    if (!show && !rimMarks.shown) return false;
+    if (there && rimPlaces?.of !== snapshot) { const told = engine!.outline(); rimPlaces = { of: snapshot, places: told.slice(1 + 2 * told[0]) }; }
+    const busy = rimMarks.step(there ? rimPlaces!.places : [], dt, show, pointer, rimReach(), onRim, () => false);
+    rimMarks.draw(context, onRim, accent(), finger.matches, { x: 0, y: 0 });
+    return busy;
+  }
+  function takeRim(hit: GlobeHit): boolean {
+    const handle = rimMarks.shown && surfaceKind === 'wheel' && tool === 'select' ? rimMarks.at(hit, rimReach(), onRim) : null;
+    const under = handle === null ? [] : engine!.outline_under(space3d!.rayAt(hit.x, hit.y));
+    if (handle === null || !under.length) return false;
+    const place = rimMarks.place(handle);
+    engine!.begin_action();
+    rimGrab = { handle, dx: place.x - under[0], dy: place.y - under[1] };
+    rimMarks.held = place;
+    status = rimMarks.isSide(handle) ? 'Pull it out: the outline gets another place to be shaped by' : 'Drag it: the surface follows · onto its neighbour it is gone';
+    space3d!.redraw();
+    return true;
+  }
+  function dragRim(hit: GlobeHit): void {
+    const under = engine!.outline_under(space3d!.rayAt(hit.x, hit.y)), held = under.length ? engine!.drag_outline(rimGrab!.handle, under[0] + rimGrab!.dx, under[1] + rimGrab!.dy) : under;
+    if (!held.length) return;
+    rimMarks.held = { x: held[0], y: held[1] };
+    refresh(true);
+  }
+
   let lightCache: { key: string; grid: Float64Array } | null = null;
   /** The rays of light of the grid, made again when a hole changes or the view leaves the part they cover. */
   function lightGridNow(): Float64Array {
@@ -1569,7 +1620,7 @@
     const wide = canvas.clientWidth / scale, high = canvas.clientHeight / scale;
     const cell = [wide / 8, high / 8];
     const left = Math.floor((-wide / 2 - view.x / scale) / cell[0]) * cell[0], low = Math.floor((-high / 2 + view.y / scale) / cell[1]) * cell[1];
-    const key = `${place}|${snapshot.geometry?.surface?.size}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${left}|${low}|${view.zoom}|${wide}`;
+    const key = `${place}|${surfaceKey()}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${left}|${low}|${view.zoom}|${wide}`;
     if (lightCache?.key !== key) lightCache = { key, grid: engine!.riemann_grid([left, low, left + wide + cell[0], low + high + cell[1]], step, scale) };
     return lightCache.grid;
   }
@@ -3318,6 +3369,7 @@
     if (phase === 'down') {
       const object = hit.point === null ? null : snapshot.objects.find((o) => o.id === hit.point) ?? null;
       if (inversive && tool === 'select' && hit.at && object?.kind.type !== 'point') { settleGrowing(); ballGrab = { at: hit.at, press: hit, moved: false }; return true; }
+      if (!object && takeRim(hit)) return true;
       if (!object || object.kind.type !== 'point') return false;
       if (tool === 'select') {
         selectedId = object.id;
@@ -3332,6 +3384,7 @@
       return true;
     }
     if (phase === 'move') {
+      if (rimGrab) { dragRim(hit); return true; }
       if (ballGrab) {
         ballGrab.moved ||= Math.hypot(hit.x - ballGrab.press.x, hit.y - ballGrab.press.y) >= 4;
         if (!ballGrab.moved || !hit.at) return true;
@@ -3360,6 +3413,7 @@
       return true;
     }
     if (phase === 'up') {
+      if (rimGrab) { rimGrab = rimMarks.held = null; refresh(); return true; }
       const grab = ballGrab;
       ballGrab = null;
       if (grab) { if (grab.moved) refresh(); else globeEvent('click', grab.press); return true; }
@@ -4639,7 +4693,7 @@
     </div>
     <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
     {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
-    <Space3D bind:this={space3d} {engine} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
+    <Space3D bind:this={space3d} {engine} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} surface={hyper && onSurface ? surface : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -4663,7 +4717,7 @@
 
   {#if !embedded}
     <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
-      {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+      {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
       {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
     <div class="hud hud-left">
