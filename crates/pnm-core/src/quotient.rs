@@ -1174,6 +1174,8 @@ impl Construction {
             self.riemann_meetings(first, second)
         } else if self.is_inversive() {
             self.inversive_meetings(first, second)
+        } else if self.is_polyhedral() {
+            self.polyhedron_meetings(first, second)
         } else {
             return Err(GeometryError::InvalidProject(
                 "this geometry does not choose a meeting by place".into(),
@@ -1390,6 +1392,9 @@ impl Construction {
 
     /// The place in the rectangle halfway along the short way from `a` to `b`.
     pub fn glued_middle(&self, a: Vec2, b: Vec2) -> Option<Vec2> {
+        if self.is_polyhedral() {
+            return self.polyhedron_middle(a, b);
+        }
         let glue = self.sheet()?;
         glue.wrap((a + glue.lift(b, a)) * 0.5).map(|(at, _)| at)
     }
@@ -1409,6 +1414,9 @@ impl Construction {
     /// What a `"line"`, `"segment"`, `"ray"` or `"circle"` through two loose points would look like, for the
     /// rubber band: runs `x0, y0, x1, y1, …` with a `NaN` pair between them.
     pub fn glued_preview(&self, kind: &str, a: Vec2, b: Vec2) -> Vec<f64> {
+        if self.is_polyhedral() {
+            return self.polyhedron_preview(kind, a, b);
+        }
         let Some(glue) = self.glue() else {
             return Vec::new();
         };
@@ -1446,6 +1454,9 @@ impl Construction {
 
     /// The point of the surface at `p` of the plane; `None` where there is none.
     pub fn glued_wrap(&self, p: Vec2) -> Option<Vec2> {
+        if self.is_polyhedral() {
+            return self.polyhedron_home(p);
+        }
         self.sheet()?.wrap(p).map(|(at, _)| at)
     }
 

@@ -207,13 +207,27 @@ export type FlowKind = 'turn' | 'spiral' | 'stretch';
 /** The domain of a Hilbert geometry; `polygon` is one shaped by hand. */
 export type DomainKind = 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon';
 
+export type PolyhedronKind = 'box' | 'tetrahedron' | 'octahedron';
+
+/** The net of a solid. Each cut is an edge of the solid that is twice in the net: `first[0]` is glued to `second[0]`, and `first[1]` to `second[1]`. */
+export interface PolyhedronNet {
+  kind: PolyhedronKind;
+  /** The length, width and height of a box. */
+  size?: [number, number, number];
+  /** The corners of every face, anticlockwise. */
+  faces: Vec2[][];
+  /** The edges the faces are folded about. */
+  folds: [Vec2, Vec2][];
+  cuts: { first: [Vec2, Vec2]; second: [Vec2, Vec2] }[];
+}
+
 export interface Construction {
   schema_version: number;
   next_id: number;
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a shaped unit circle; and the wind that carries that off, if there is one. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: Vec2 }; /** Whether cosmic strings stand in a Riemannian plane, and not black holes. */ strings?: boolean; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: DomainKind; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring' | 'wheel'; size: number; /** The outline of a potter's wheel. */ outline?: Vec2[] }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean } };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral'; model: string; /** The solid whose surface the plane is, and the length, width and height of a box. */ polyhedron?: { kind: PolyhedronKind; size?: [number, number, number] }; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a shaped unit circle; and the wind that carries that off, if there is one. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: Vec2 }; /** Whether cosmic strings stand in a Riemannian plane, and not black holes. */ strings?: boolean; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: DomainKind; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring' | 'wheel'; size: number; /** The outline of a potter's wheel. */ outline?: Vec2[] }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean } };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -493,7 +507,7 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral'): void;
   /** Gives a normed plane another norm; returns how many lengths could not be kept. */
   /** `share` below 1 is that part of the way from the norm it had. */
   set_gauge(kind: 'lp' | 'hexagon', q: number, share: number): number;
@@ -534,6 +548,16 @@ export interface PnmEngine {
   drag_outline(handle: number, r: number, z: number): Float64Array;
   /** The `(r, z)` under a ray of the 3D view, in the plane through the axis that faces it. */
   outline_under(ray: Float64Array): Float64Array;
+  /** Takes the plane to the surface of a solid, drawn as its net, or from one solid to another; `size` is the length, width and height of a box, or empty for the usual ones. */
+  enter_polyhedron(kind: PolyhedronKind, size: Float64Array | number[], remove: boolean): BendReport;
+  /** Gives a box other edges, each from 0.5 to 6; one drag is one undo step. */
+  set_box_size(length: number, width: number, height: number): void;
+  /** Folds the solid of the 3D view, from its net (0) to closed (1); it belongs to the view. */
+  set_fold(fold: number): void;
+  /** The net of the solid; nothing in another geometry. */
+  polyhedron_net(): PolyhedronNet | undefined;
+  /** The place on the net nearest `(x, y)`; empty in another geometry. */
+  polyhedron_place(x: number, y: number): Float64Array;
   /** Repeats the figure in the kaleidoscope of two numbers, with its mirrors or only its turns, and its tiles drawn or not (`plain`); `p = 0` ends it. */
   set_symmetry(p: number, q: number, turns: boolean, plain: boolean): void;
   /** The curvature such a kaleidoscope needs: 1, 0 or -1. */

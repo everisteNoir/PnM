@@ -1,6 +1,6 @@
 use pnm_core::geometry::{
-    Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, SurfaceConfig,
-    SurfaceKind,
+    Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, PolyhedronConfig,
+    PolyhedronKind, SurfaceConfig, SurfaceKind,
 };
 use pnm_core::inversive::{FlowKind, MotionConfig};
 use pnm_core::places::Drawn;
@@ -40,6 +40,8 @@ pub struct PnmEngine {
     unit: f64,
     /// How far the wormhole of the 3D view is twisted, from the catenoid (0) to the helicoid (1).
     twist: f64,
+    /// How far the solid of the 3D view is folded, from its net (0) to closed (1).
+    fold: f64,
     /// How far from the figure the 3D view shows the copies of a kaleidoscope.
     front: f64,
     /// How the picture of an inversive plane was moved while it goes back.
@@ -85,6 +87,7 @@ impl PnmEngine {
             round: Vec::new(),
             unit: 1.0,
             twist: 0.0,
+            fold: 1.0,
             front: f64::MAX,
             motion_base: None,
             export_time: None,
@@ -305,7 +308,7 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// On a glued surface: the meeting of two curves nearest to `(x, y)`.
+    /// On a glued surface or a solid: the meeting of two curves nearest to `(x, y)`.
     pub fn add_intersection_near(
         &mut self,
         first: u32,
@@ -327,7 +330,8 @@ impl PnmEngine {
         self.construction.glued_domain()
     }
 
-    /// The point of a glued surface at `(x, y)` of the plane; empty beyond the edge of the strip.
+    /// The point of a glued surface at `(x, y)` of the plane; empty beyond the edge of the strip. On a solid, the place a
+    /// point of its net is kept in; empty beside the net.
     pub fn glued_wrap(&self, x: f64, y: f64) -> Vec<f64> {
         self.construction
             .glued_wrap(pnm_core::Vec2::new(x, y))
@@ -341,14 +345,14 @@ impl PnmEngine {
             .map_or_else(|| vec![bx, by], |p| vec![p.x, p.y])
     }
 
-    /// The place halfway along the short way from `(ax, ay)` to `(bx, by)` on a glued surface.
+    /// The place halfway along the short way from `(ax, ay)` to `(bx, by)` on a glued surface or a solid.
     pub fn glued_middle(&self, ax: f64, ay: f64, bx: f64, by: f64) -> Vec<f64> {
         self.construction
             .glued_middle(pnm_core::Vec2::new(ax, ay), pnm_core::Vec2::new(bx, by))
             .map_or_else(Vec::new, |p| vec![p.x, p.y])
     }
 
-    /// The rubber band of a two-point tool on a glued surface.
+    /// The rubber band of a two-point tool on a glued surface or a solid.
     pub fn glued_preview(&self, kind: &str, ax: f64, ay: f64, bx: f64, by: f64) -> Vec<f64> {
         self.construction.glued_preview(
             kind,
@@ -392,6 +396,7 @@ impl PnmEngine {
                 .map_err(js_error)?,
             "riemannian" => Construction::new_riemannian(),
             "inversive" => Construction::new_inversive(),
+            "polyhedral" => Construction::new_polyhedral(),
             "torus" => Construction::new_glued(GeometryFamily::Torus).map_err(js_error)?,
             "mobius" => Construction::new_glued(GeometryFamily::Mobius).map_err(js_error)?,
             "klein_bottle" => {
@@ -645,6 +650,65 @@ impl PnmEngine {
         self.history
             .set_surface_size(&mut self.construction, size)
             .map_err(js_error)
+    }
+
+    /// Takes the plane to the surface of a solid, drawn as its net: `"box"` with its length, width and height (or none, for
+    /// the usual ones), `"tetrahedron"` or `"octahedron"`; also from one solid to another. Reports what stands in the way as
+    /// [`Self::switch_plane`] does.
+    pub fn enter_polyhedron(
+        &mut self,
+        kind: &str,
+        size: &[f64],
+        remove: bool,
+    ) -> Result<JsValue, JsValue> {
+        let mut config = PolyhedronConfig::of(match kind {
+            "box" => PolyhedronKind::Box,
+            "tetrahedron" => PolyhedronKind::Tetrahedron,
+            "octahedron" => PolyhedronKind::Octahedron,
+            _ => return Err(JsValue::from_str("unknown polyhedron")),
+        });
+        if !size.is_empty() {
+            let edges = size.try_into();
+            config.size = Some(edges.map_err(|_| JsValue::from_str("a box has three edges"))?);
+        }
+        self.end_turn();
+        let solids = self.construction.solids.clone();
+        let report = self
+            .history
+            .enter_polyhedron(&mut self.construction, config, remove)
+            .map_err(js_error)?;
+        if self.construction.solids != solids {
+            self.solid_undo.clear();
+            self.solid_redo.clear();
+        }
+        serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
+    /// Gives the box another length, width and height; one drag of a slider is one undo step.
+    pub fn set_box_size(&mut self, length: f64, width: f64, height: f64) -> Result<(), JsValue> {
+        self.end_turn();
+        self.history
+            .set_box_size(&mut self.construction, [length, width, height])
+            .map_err(js_error)
+    }
+
+    /// Folds the solid of the 3D view, from its net (0) to closed (1). Every length on it stays, so it belongs to the view
+    /// and not to the document.
+    pub fn set_fold(&mut self, fold: f64) {
+        self.fold = fold.clamp(0.0, 1.0);
+    }
+
+    /// The net of the solid: its kind and edges, the corners of its faces, the edges it is folded about, and the edges it is
+    /// cut along with the edge each of them is glued to. Undefined in another geometry.
+    pub fn polyhedron_net(&self) -> Result<JsValue, JsValue> {
+        serde_wasm_bindgen::to_value(&self.construction.polyhedron_net()).map_err(js_error)
+    }
+
+    /// The place on the net nearest to `(x, y)`, for a point that is dragged beside it; empty in another geometry.
+    pub fn polyhedron_place(&self, x: f64, y: f64) -> Vec<f64> {
+        self.construction
+            .polyhedron_place(Vec2::new(x, y))
+            .map_or_else(Vec::new, |p| vec![p.x, p.y])
     }
 
     /// Repeats the figure in the kaleidoscope of the numbers `p` and `q`, with its mirrors or only its turns, and its tiles
@@ -2161,6 +2225,9 @@ impl PnmEngine {
         if curved {
             return self.construction.curved_surface_items(self.twist);
         }
+        if self.construction.is_polyhedral() {
+            return self.construction.polyhedron_items(self.fold);
+        }
         if self.construction.on_quadric() {
             return self.construction.ck_surface_items(self.unit);
         }
@@ -2297,6 +2364,14 @@ impl PnmEngine {
                 .glued_under(origin, direction)
                 .map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_polyhedral()) {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            return self
+                .construction
+                .polyhedron_under(origin, direction, self.fold)
+                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
         if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.on_quadric()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
             let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
@@ -2368,6 +2443,7 @@ impl PnmEngine {
             || self.construction.on_quadric()
             || self.construction.on_curved_surface()
             || self.construction.is_inversive()
+            || self.construction.is_polyhedral()
         {
             // The plane on a surface: what is built in it, counted without laying it there.
             let shown = self.construction.objects().iter().filter(|o| !o.hidden);

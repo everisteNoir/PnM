@@ -166,6 +166,7 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
             | GeometryFamily::Torus
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle
+            | GeometryFamily::Polyhedral
     )
 }
 
@@ -342,6 +343,7 @@ impl Construction {
             // A kaleidoscope goes on as long as the plane is curved the way its tiles need.
             symmetry: self.geometry.symmetry.filter(|s| s.is_valid(family)),
             motion: None,
+            polyhedron: None,
             passing: None,
         }
     }
@@ -474,7 +476,7 @@ impl Construction {
     }
 
     /// Deletes `blockers`, which have no meaning in `target`, with what is built on them.
-    fn drop_blockers(
+    pub(crate) fn drop_blockers(
         &mut self,
         blockers: &Blockers,
         target: GeometryFamily,
@@ -554,7 +556,7 @@ impl Construction {
     }
 
     /// What has no meaning in `target`, or no place where it stands now.
-    fn unsupported_in(&self, target: GeometryFamily) -> Blockers {
+    pub(crate) fn unsupported_in(&self, target: GeometryFamily) -> Blockers {
         let mut out = Blockers::default();
         let probe = Construction {
             geometry: GeometryConfig::new(target),
@@ -594,7 +596,9 @@ impl Construction {
         target: GeometryFamily,
         remove: bool,
     ) -> Result<Result<Self, Blockers>, GeometryError> {
-        let flat_target = target == GeometryFamily::Euclidean || is_flat_variant(target);
+        // A polyhedron is entered with the solid it is (see `on_polyhedron`).
+        let flat_target = target == GeometryFamily::Euclidean
+            || is_flat_variant(target) && target != GeometryFamily::Polyhedral;
         if !flat_target || !(self.bends() || is_flat_variant(self.geometry.family)) {
             return Err(GeometryError::InvalidProject(
                 "only the flat plane takes another metric or other sides".into(),
@@ -1282,8 +1286,9 @@ impl Construction {
 
     /// Chooses again what is kept as a number or a parameter, so that the points built that way stay where
     /// they were in `before`, whose coordinates `moved` carries to these.
-    fn rematch(&mut self, before: &Self, moved: impl Fn(Vec2) -> Vec2) {
-        let turned = self.geometry.family != before.geometry.family;
+    pub(crate) fn rematch(&mut self, before: &Self, moved: impl Fn(Vec2) -> Vec2) {
+        let turned = self.geometry.family != before.geometry.family
+            || self.geometry.polyhedron != before.geometry.polyhedron;
         if !turned && self.scales() == before.scales() {
             return;
         }
@@ -1327,15 +1332,26 @@ impl Construction {
                         index,
                         near: None,
                     };
-                    let nearest = [index, 1 - index.min(1)]
-                        .into_iter()
+                    let most = if self.is_polyhedral() {
+                        self.polyhedron_meetings(first, second).len() as u8
+                    } else {
+                        2
+                    };
+                    let nearest = std::iter::once(index)
+                        .chain(0..most)
                         .filter_map(|i| {
                             self.objects[at].kind = choose(i);
                             let p: Vec2 = *self.positions().get(&id)?;
                             Some((i, p.distance(target)))
                         })
                         .min_by(|a, b| a.1.total_cmp(&b.1));
-                    self.objects[at].kind = choose(nearest.map_or(index, |(i, _)| i));
+                    // One that is nowhere now still has a number that can be kept here.
+                    let kept = if before.is_polyhedral() {
+                        index.min(1)
+                    } else {
+                        index
+                    };
+                    self.objects[at].kind = choose(nearest.map_or(kept, |(i, _)| i));
                 }
                 _ => {}
             }

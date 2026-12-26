@@ -433,9 +433,9 @@ impl Construction {
                     moved.is_valid()
                         && match self.geometry.family {
                             GeometryFamily::Hyperbolic => self.admit_position(moved).is_some(),
-                            GeometryFamily::Curvature | GeometryFamily::Mobius => {
-                                self.admit_position(moved).is_some()
-                            }
+                            GeometryFamily::Curvature
+                            | GeometryFamily::Mobius
+                            | GeometryFamily::Polyhedral => self.admit_position(moved).is_some(),
                             GeometryFamily::Spherical => {
                                 moved.y.abs() <= std::f64::consts::FRAC_PI_2
                             }
