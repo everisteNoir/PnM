@@ -42,6 +42,9 @@ const GAUSS: [(f64, f64); 4] = [
     (0.669_990_521_792_428_1, 0.326_072_577_431_273_07),
     (0.930_568_155_797_026_3, 0.173_927_422_568_726_93),
 ];
+/// How many terms of a power series a step among strings takes, and how far it goes against the distance of the nearest one.
+const TERMS: usize = 16;
+const STRIDE: f64 = 0.2;
 /// The direction of the cuts that lead from the strings to the outline of an area: along no line that is likely in a drawing.
 const CUT: Vec2 = Vec2 {
     x: 0.734_803,
@@ -415,6 +418,9 @@ impl Field {
 
     /// One step of length `h` along the line, by the fifth-order method of Dormand and Prince.
     pub(crate) fn step(&self, n: &Node, h: f64) -> Node {
+        if self.shape == Shape::Strings {
+            return self.straight_on(n, h);
+        }
         const A: [&[f64]; 6] = [
             &[],
             &[0.2],
@@ -469,6 +475,58 @@ impl Field {
         }
     }
 
+    /// One step among strings: straight on paper. What a step `u` in the chart is on paper, `∫ Π (1 + u / (z − zᵢ))^(−δᵢ) du`, is
+    /// written as a power series, and solved for the `u` that gives the step wanted.
+    fn straight_on(&self, n: &Node, h: f64) -> Node {
+        // Measured by the distance of the nearest string, so that no power is too large.
+        let near = if self.holes.is_empty() {
+            1.0
+        } else {
+            self.scale(n.at)
+        };
+        let mut log = [Vec2::ZERO; TERMS];
+        for (p, part) in &self.holes {
+            let d = n.at - *p;
+            let ratio = Vec2::new(d.x, -d.y) * (-near / dot(d, d));
+            let mut power = Vec2::new(*part, 0.0);
+            for term in &mut log {
+                power = times(power, ratio);
+                *term = *term + power;
+            }
+        }
+        // The exponential of that series, which came without its divisors `k`.
+        let mut slope = [Vec2::ZERO; TERMS + 1];
+        slope[0] = Vec2::new(1.0, 0.0);
+        for k in 1..=TERMS {
+            let sum = (1..=k).fold(Vec2::ZERO, |sum, j| sum + times(log[j - 1], slope[k - j]));
+            slope[k] = sum * (1.0 / k as f64);
+        }
+        let goal = n.way * (h / (self.factor(n.at) * near));
+        let mut u = goal;
+        let mut turn = slope[0];
+        for _ in 0..8 {
+            let (mut on, mut by) = (Vec2::ZERO, Vec2::ZERO);
+            for k in (0..=TERMS).rev() {
+                on = times(on, u) + slope[k] * (1.0 / (k + 1) as f64);
+                by = times(by, u) + slope[k];
+            }
+            turn = by;
+            let miss = goal - times(on, u);
+            let fix = times(miss, Vec2::new(by.x, -by.y)) * (1.0 / dot(by, by));
+            u = u + fix;
+            if dot(fix, fix) <= 1e-32 * dot(u, u) {
+                break;
+            }
+        }
+        Node {
+            s: n.s + h,
+            at: n.at + u * near,
+            way: unit(times(n.way, Vec2::new(turn.x, -turn.y))).unwrap_or(n.way),
+            spread: n.spread + n.rate * h,
+            rate: n.rate,
+        }
+    }
+
     /// The direction at a place of light that came side by side from afar along `way`, before it met any string.
     pub(crate) fn wave(&self, at: Vec2, way: Vec2) -> Vec2 {
         let turn = |(h, part): &(Vec2, f64)| part * turn_between(way * -1.0, at - *h);
@@ -516,6 +574,7 @@ impl Field {
         // The factors of the surfaces change more within that distance.
         let part = match self.shape {
             Shape::Holes => STEP,
+            Shape::Strings => STRIDE,
             _ => STEP * 0.6,
         };
         // The other plane of a neck goes on as far as this one.

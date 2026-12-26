@@ -629,7 +629,9 @@ button:focus-visible { outline-color: var(--accent); }
 @media (min-width: 1161px) { .bend-panel.nine { width: min(700px, calc(100vw - 662px)); } }
 @media (min-width: 1161px) and (pointer: coarse) { .bend-panel.nine { width: min(700px, calc(100vw - 32px)); } }
 @media (min-width: 1290px) and (pointer: coarse) { .bend-panel.nine { width: min(700px, calc(100vw - 772px)); } }
-.k-row { display: flex; align-items: center; gap: 12px; }
+/* As high as the switch beside the slider, also where that is not shown. */
+.k-row { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.k-slider .bend-marks button { white-space: nowrap; }
 .k-slider { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .order-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .order-row label { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
