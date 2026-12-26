@@ -164,6 +164,9 @@ All notable changes to PnM are documented here.
   the outline in the panel, or on the rim of the body in 3D; pull out the small ones between them for more. Lines, circles, angles and areas follow at
   once: over a bulge lines come together again, at a neck they drift apart. Cone, bowl, bell, vase and horn to begin with, and a slider that rolls the
   surface out into the flat plane. See `docs/RIEMANNIAN.md`.
+- **The dual of a projective figure**: the switch **Dual** in the panel of the projective plane draws a line for every point and a point for every line,
+  thin and in rose, in the chart, the disk and on the half sphere. Points on one line have lines through one point, and the points of a conic lines that
+  touch another. It follows the figure while it is dragged and is no part of the document. The example *Points and lines change places* shows it.
 - **Cosmic strings**, among the spaces of Riemann: a flat plane where a part of the full turn is missing round each string, as in a cone of
   paper. Light that goes by on both sides crosses behind it, so a thing there is seen twice, and a triangle round a string has 180° and what
   is missing. Up to 8 strings stand at free points and can be dragged; a slider sets the angle. See `docs/RIEMANNIAN.md`.

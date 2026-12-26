@@ -63,6 +63,9 @@
   export let bendHeight: number;
   export let geometryButton: HTMLButtonElement | null;
   export let showAbsolute: boolean;
+  /** Whether the dual of a projective figure is drawn beside it. */
+  export let showDual: boolean;
+  export let toggleDual: () => void;
   /** Whether the plane is coloured by its curvature. */
   export let tinted: boolean;
   export let status: string;
@@ -715,7 +718,7 @@
 <svelte:window onpointerdowncapture={settleShape} onkeydowncapture={settleShape} />
 
 {#if bendShown}
-  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space} class:nine={ofNine(family) && !symmetry} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
+  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space || proj} class:nine={ofNine(family) && !symmetry} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
     {#if blocked}
       <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
         <p>No meaning there: {blocked.names}</p>
@@ -779,6 +782,9 @@
             </div>
           {/if}
         </div>
+      {/if}
+      {#if proj}
+          <button class="bend-switch" role="switch" aria-checked={showDual} aria-label="Dual figure" data-tip="A line for every point and a point for every line, in rose" onclick={toggleDual} transition:unfold={{ gap: 14 }}><span class:on={showDual}>Dual</span><i class:on={showDual}></i></button>
       {/if}
       {#if riemann && !strings}
           <button class="bend-switch" role="switch" aria-checked={tinted} aria-label="Colour by curvature" data-tip="Blue where the plane is curved like a saddle, orange where it is like a ball" onclick={toggleTint} transition:unfold={{ gap: 14 }}><span class:on={tinted}>Colour</span><i class:on={tinted}></i></button>

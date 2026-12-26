@@ -26,7 +26,7 @@
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -291,7 +291,7 @@
 
   /** Whether the panel at the bottom is on screen. */
   /** The surfaces of Riemann's entry are chosen and changed in space too; the other planes are bent in the flat view. */
-  $: bendHere = mode === '2d' || !!surfaceKind || !!traits.glued || inversive;
+  $: bendHere = mode === '2d' || !!surfaceKind || !!traits.glued || inversive || proj;
   $: bendShown = (bendable || proj || hilbert) && !landing && !embedded && bendHere && bendOpen;
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
@@ -428,6 +428,7 @@
             bendOpen = window.localStorage.getItem('pnm-bend-open') !== 'false';
             showAbsolute = window.localStorage.getItem('pnm-show-absolute') === 'true';
             tinted = window.localStorage.getItem('pnm-curvature-colour') !== 'false';
+            engine.set_dual((showDual = window.localStorage.getItem('pnm-show-dual') === 'true'));
           }
         } catch { /* Storage may be unavailable. */ }
         try {
@@ -1655,6 +1656,10 @@
   let showAbsolute = false;
   let absoluteP = 0;
   let absoluteCache: { key: string; run: Float64Array } | null = null;
+  /** Whether the dual of a projective figure is drawn, and how far it is drawn in. */
+  let showDual = false;
+  let dualP = 0;
+  let dualCache: { positions: PointPositions; figure: DualFigure } | null = null;
   let ckGridCache: { key: string; grid: Float64Array } | null = null;
   let lightCone: LightCone | null = null;
   function timeOf(of: string, k2: number | undefined): number {
@@ -1916,6 +1921,25 @@
     turned = 1;
     engine.end_model_frame();
     refresh();
+  }
+
+  /** The dual of the figure as it stands: `points, then id, x, y of each; lines, then each as the straights; curves as the conics`. */
+  function dualNow(): DualFigure | null {
+    if (!engine || !proj || dualP <= 0) return null;
+    if (dualCache?.positions !== positions) {
+      const flat = engine.projective_dual(), lines = 1 + 3 * flat[0], curves = lines + 1 + 7 * flat[lines];
+      dualCache = { positions, figure: { points: readPositions(flat.subarray(1, lines)), straights: readStraights(flat.subarray(lines + 1, curves)), curves: readConics(flat.subarray(curves)) } };
+    }
+    return dualCache.figure;
+  }
+
+  function toggleDual(): void {
+    showDual = !showDual;
+    try { window.localStorage.setItem('pnm-show-dual', String(showDual)); } catch { /* Storage may be unavailable. */ }
+    engine?.set_dual(showDual);
+    status = showDual ? 'Dual · a line for every point, a point for every line: points on one line give lines through one point' : 'The figure alone';
+    if (mode === '3d') space3d?.sync();
+    kick();
   }
 
   /** Switches a projective document between its disk and its affine chart: the same document, drawn differently. */
@@ -2717,6 +2741,7 @@
     setLightGrid(gridP > 0 ? (riemann ? lightGridNow() : inversive ? inversiveGridNow() : conformal ? ckGridNow() : null) : null, conformal ? (model === 'cayley_klein_conformal' ? turned : 1 - turned) : 1);
     setDistanceShape(distanceNow(performance.now()));
     setAbsolute(absoluteRun(), absoluteP);
+    setDual(dualNow(), dualP * dualP * (3 - 2 * dualP));
     followCone();
     if (!mcCache || mcCache.snapshot !== snapshot || mcCache.positions !== positions || mcCache.zoom !== view.zoom) {
       // Values change only with the construction; panning, zooming and hovering reuse them.
@@ -2791,6 +2816,8 @@
     if (polarP !== polarTarget) { polarP = polarTarget > polarP ? Math.min(1, polarP + dt / 900) : Math.max(0, polarP - dt / 900); busy = true; }
     const absoluteTarget = showAbsolute && family === 'cayley_klein' && mode === '2d' ? 1 : 0;
     if (absoluteP !== absoluteTarget) { absoluteP = absoluteTarget > absoluteP ? Math.min(1, absoluteP + dt / 260) : Math.max(0, absoluteP - dt / 170); busy = true; }
+    const dualTarget = showDual && proj && mode === '2d' ? 1 : 0;
+    if (dualP !== dualTarget) { dualP = dualTarget > dualP ? Math.min(1, dualP + dt / 900) : Math.max(0, dualP - dt / 450); busy = true; }
     const tintTarget = tinted && riemann && place !== 'strings' ? 1 : 0;
     if (tintP !== tintTarget) { tintP = tintTarget > tintP ? Math.min(1, tintP + dt / 600) : Math.max(0, tintP - dt / 300); busy = true; }
     if (coneMoving(now)) busy = true;
@@ -4342,6 +4369,7 @@
     try {
       engine.reset();
       example.build(engine);
+      if (example.dual && !showDual) toggleDual();
       importReport = null;
       filename = `${example.id}.pnm.json`;
       status = `Opened the example “${example.title}”`;
@@ -4716,7 +4744,7 @@
   </main>
 
   {#if !embedded}
-    <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
+    <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} bind:tinted bind:status
       {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
       {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 

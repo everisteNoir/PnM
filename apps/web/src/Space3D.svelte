@@ -294,7 +294,7 @@
     // The shades of a surface's skin are those of a grey body, on any ground.
     for (const item of data.items) if (item.color && item.label !== 'skin') item.color = legibleHex(item.color);
     // What has no name of its own is a shape of an imported file, or the ball's sphere.
-    count = new Set(data.items.flatMap((item) => item.id ?? [])).size + (ball ? 0 : data.items.filter((item) => item.id === undefined).length);
+    count = new Set(data.items.flatMap((item) => (item.id === undefined || item.id >= FADING_SOLIDS ? [] : item.id))).size + (ball ? 0 : data.items.filter((item) => item.id === undefined).length);
     const fade = engine.surface_fade();
     viewer.set({ horizon: fade.length === 2 ? { from: fade[0], to: fade[1] } : null });
     viewer.setData(data, animate && !first, still && !first);

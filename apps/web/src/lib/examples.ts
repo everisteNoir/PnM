@@ -7,6 +7,8 @@ export interface Example {
   blurb: string;
   /** Which view it opens in, shown on its card. */
   kind: '2D' | '3D';
+  /** Of a projective figure: opened with its dual beside it. */
+  dual?: true;
   build: (engine: PnmEngine) => void;
 }
 
@@ -284,6 +286,23 @@ export const EXAMPLES: readonly Example[] = [
         { action: 'indicate', targets: wide, duration_ms: 1300, caption: 'The angles add up to 257°' },
         { action: 'draw', targets: [inner], duration_ms: 1600, caption: 'On the inside it is curved like a saddle' },
         { action: 'indicate', targets: narrow, duration_ms: 1300, caption: 'Here they stay under 180°' },
+      ]);
+    },
+  },
+  {
+    id: 'dual',
+    title: 'Points and lines change places',
+    blurb: 'Every point has a rose line, and every line a rose point. Three points on one line give three lines through one point, and five points of a conic five lines that touch another. Drag the points, then press 3D.',
+    kind: '2D',
+    dual: true,
+    build: (engine) => {
+      engine.new_document('projective');
+      engine.set_model('projective_homogeneous');
+      const five = [[-1.6, .3], [1.5, .7], [.4, 1.3], [-.9, -1.1], [1.1, -.9]].map(([x, y]) => engine.add_point(x, y));
+      const conic = engine.add_conic_five(five), line = engine.add_line(five[0], five[1]), third = engine.add_point_on(line, 3.2, .92);
+      steps(engine, [
+        { action: 'draw', targets: [line, third], duration_ms: 1600, caption: 'Three points on a line, three lines through a point' },
+        { action: 'draw', targets: [conic], duration_ms: 2400, caption: 'Points of a conic, lines that touch a conic' },
       ]);
     },
   },

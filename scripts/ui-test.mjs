@@ -1042,6 +1042,37 @@ const TESTS = [
     await page.until(`document.querySelector('button.origin')?.getAttribute('aria-label') === 'Continue your canvas'`, 'the drawing to open again');
     expect(kinds(await page.objects()) === before, 'the drawing did not come back whole');
   }],
+  ['shows the dual of a projective figure beside it, in the chart and on the half sphere', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Projective');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'projective'`, 'the projective plane');
+    if (await page.evaluate(`!!document.querySelector('button[aria-label^="Disk view"]')`)) await page.press('button[aria-label^="Disk view"]');
+    await page.until(`document.querySelector('button[aria-label^="Chart view"]')`, 'the chart');
+    await page.key('Escape');
+    await page.until(`document.querySelector('.zoom-pill > span').textContent === '100%'`, 'the view at its own size');
+    // Rose pixels: all of them, or those of the columns from `left` to `right` of the page.
+    const rose = (of = '.geometry-canvas', left = 0, right = 1e9) => `(() => { const c = ${drawn('OF')}, box = c.getBoundingClientRect(), s = c.width / c.clientWidth, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) { const x = (i / 4) % c.width / s + box.left; if (x >= ${left} && x <= ${right} && d[i + 3] > 60 && d[i] - d[i + 1] > 70 && d[i] - d[i + 2] > 50 && d[i + 2] > d[i + 1]) n++; } return n; })()`.replace('OF', of);
+    await page.key('p');
+    await page.click(744, 400);
+    await page.untilDraft((list) => list.length === 1, 'a point');
+    await page.key('v');
+    const dual = 'button[aria-label="Dual figure"]';
+    expect(await page.evaluate(rose()) === 0, 'something is drawn in the colour of the dual');
+    await page.press(dual);
+    // The point (2, 0) has the line 2x + 1 = 0, half a unit to the left of the origin.
+    await page.until(`${rose('.geometry-canvas', 611, 617)} > 400 && ${rose()} === ${rose('.geometry-canvas', 611, 617)}`, 'the line of the point');
+    // Dragged to twice the distance, its line comes twice as near.
+    await page.drag([744, 400], [848, 400]);
+    await page.until(`${rose('.geometry-canvas', 624, 630)} > 400 && ${rose()} === ${rose('.geometry-canvas', 624, 630)}`, 'the line to follow');
+    expect((await page.objects()).length === 1, 'the dual went into the document');
+    await page.press('button.mode-toggle[aria-label="Switch to 3D"]');
+    await page.until(`${rose('.space3d')} > 200`, 'the dual on the half sphere');
+    await page.press(dual);
+    await page.until(`${rose('.space3d')} === 0`, 'it to fade there');
+    await page.press('button.mode-toggle[aria-label="Switch to 2D"]');
+    await page.until(`document.querySelector('${dual}').getAttribute('aria-checked') === 'false' && ${rose()} === 0`, 'the figure alone');
+  }],
   ['draws the line at infinity of the projective chart, and a parabola that touches it', async (page) => {
     await start(page);
     await page.press('button[aria-label="Geometry"]');

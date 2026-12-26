@@ -174,6 +174,11 @@ export function setHyperbolicAngles(angles: Map<number, AngleShape>): void { hyp
 
 /** Set for a document of spacetime: its angles as the engine reads them, each with its rapidity. */
 let spacetime: Map<number, AngleShape> | null = null;
+/** The dual of a projective figure, under the ids of its objects, and how far it is drawn (0..1). */
+export interface DualFigure { points: PointPositions; straights: StraightGeometries; curves: Map<number, Vec2[]>; }
+let dual: DualFigure | null = null;
+let dualProgress = 1;
+export function setDual(figure: DualFigure | null, progress = 1): void { dual = figure; dualProgress = progress; }
 /** How steeply light runs through the origin: 1 in Minkowski spacetime, flatter as time becomes absolute. */
 let lightSlope = 1;
 export function setSpacetime(angles: Map<number, AngleShape> | null, slope = 1): void { spacetime = angles; lightSlope = slope; }
@@ -539,12 +544,12 @@ export interface Pulse { x: number; y: number; t0: number; }
 export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
-export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; }
+export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; dual: DualFigure | null; }
 export function curveShapes(): CurveShapes {
-  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks };
+  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual };
 }
 function useShapes(shapes: CurveShapes): void {
-  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks } = shapes);
+  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual } = shapes);
 }
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
@@ -665,6 +670,8 @@ function stampSprite(context: CanvasRenderingContext2D, x: number, y: number, ra
 const WHITE = legible('255,255,255');
 /** Light in spacetime; the absolute, the line at infinity and the arrows of a glued side; what a hole or a neck gives off. */
 const LIGHT = legible('255,209,128'), AMBER = legible('217,164,65');
+/** The dual of a projective figure, as in the 3D view (`DUAL_COLOR` in the engine). */
+const DUAL = '#f07a8c';
 const starlight = () => legible(isManim() ? '242,178,94' : '255,201,138');
 /** The ink of lines, points, names and axes: white in Space, parchment cream in the Manim theme. */
 const inkRgb = () => (isManim() ? MANIM_INK : WHITE);
@@ -1077,6 +1084,7 @@ export function drawConstruction(
   for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) (stringy ? drawString : drawHole)(below(), hole, width, height, view);
   const pen: Pen = layer ?? canvasPen(front);
   if (kaleidoscope && !(layer && drawCopies(layer, kaleidoscope, construction, extras, lit, cx, cy, scale))) drawCopiesPlainly(below(), kaleidoscope, construction, extras, lit, cx, cy, scale);
+  drawDual(pen, (dot) => (layer ? layer.dot(dot) : drawDot(front, dot)), construction.objects, extras, width, height, view, lit);
   for (const [color, group] of shared) {
     pen.beginPath();
     for (const object of group) traceCurve(pen, maps, object, width, height, view, 1, null);
@@ -1613,6 +1621,37 @@ function drawCurve(pen: Pen, maps: SceneMaps, object: GeometryObject, width: num
   if (light > .01) for (let i = 0; i < tips.length; i += 2) pen.glow(tips[i], tips[i + 1], 16, light * faded, WHITE);
 }
 
+/** The dual of a projective figure lies under it, thinner and in a colour of its own: a line for each point, a point for each line, and a conic
+ * for a conic. What is picked or hovered takes its dual along. */
+function drawDual(pen: Pen, dot: (dot: Dot) => void, objects: readonly GeometryObject[], extras: Extras, width: number, height: number, view: CanvasView, lit: (id: number) => boolean, strength = 1): void {
+  if (!dual || dualProgress <= 0) return;
+  const { points, straights, curves } = dual, maps: SceneMaps = { positions: points, straights, circles: new Map() };
+  const trace = (object: GeometryObject, progress: number) => {
+    const run = curves.get(object.id);
+    if (run) traceConic(pen, run.map((p) => (Number.isFinite(p.x) ? screenPoint(p, width, height, view) : p)), width, height, progress, null);
+    else traceCurve(pen, maps, object, width, height, view, progress, null);
+  };
+  // The still ones share one stroke.
+  const still: GeometryObject[] = [];
+  for (const object of objects) {
+    const at = points.get(object.id);
+    if (!at && !straights.has(object.id) && !curves.has(object.id)) continue;
+    const on = lit(object.id), alpha = visibility(object, extras, on) * strength, progress = Math.min(dualProgress, revealProgress(extras, object.id));
+    if (alpha <= .003 || progress <= 0) continue;
+    if (at) for (const spot of dotsOf(points, { id: object.id, kind: { type: 'point', data: { position: at } }, style: { color: DUAL, point_size: on ? 3.6 : 2.8 } }, width, height, on, view, 40, alpha, 0, progress)) dot(spot);
+    else if (alpha === 1 && progress === 1 && !on) still.push(object);
+    else {
+      pen.beginPath();
+      trace(object, progress);
+      pen.stroke(strokeOf(on, { color: DUAL, width: on ? 2.2 : 1.2 }), alpha);
+    }
+  }
+  if (!still.length) return;
+  pen.beginPath();
+  for (const object of still) trace(object, 1);
+  pen.stroke(strokeOf(false, { color: DUAL, width: 1.2 }));
+}
+
 /** A vector whose ends stand in one place has no direction: a small ring shows that it is there. */
 const ZERO_RING = 7;
 const isZeroVector = (p: Vec2, q: Vec2) => Math.hypot(q.x - p.x, q.y - p.y) < .01;
@@ -2126,6 +2165,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
     // Manim's FadeOut on its smooth rate; Space lets points exhale a ring.
     const alpha = manim ? 1 - smooth(t) : 1 - smoothStep(t);
     const maps: SceneMaps = { positions: ghost.positions, straights: ghost.straights, circles: ghost.circles };
+    drawDual(canvasPen(context), (dot) => drawDot(context, dot), ghost.objects, extras, width, height, view, () => false, alpha);
     for (const object of ghost.objects) {
       if (isPointObject(object)) {
         // Points exhale a ring as they go.
@@ -2529,6 +2569,25 @@ export function drawTexName(context: CanvasRenderingContext2D, name: string, x: 
 }
 
 /** Adds a curve to the current path (no stroking). `tips` receives the growing ends of an animating curve. */
+/** A new conic grows from the middle of each of its pieces (the vertex) in both directions. */
+function traceConic(context: PathSink, whole: Vec2[], width: number, height: number, progress: number, tips: number[] | null): void {
+  for (const run of conicPieces(whole)) {
+    const n = run.length, mid = Math.floor(n / 2), reach = Math.ceil(mid * Math.min(1, progress));
+    const from = Math.max(0, mid - reach), to = Math.min(n - 1, mid + reach);
+    let drawing = false;
+    for (let i = from; i <= to; i++) {
+      const p = run[i];
+      const far = Math.abs(p.x - width / 2) > width * 4 || Math.abs(p.y - height / 2) > height * 4; // off in the distance
+      if (far) { drawing = false; continue; }
+      if (drawing) context.lineTo(p.x, p.y); else { context.moveTo(p.x, p.y); drawing = true; }
+    }
+    if (progress < 1 && tips) {
+      tips.push(run[from].x, run[from].y);
+      if (to !== from) tips.push(run[to].x, run[to].y);
+    }
+  }
+}
+
 function traceCurve(
   context: PathSink,
   maps: SceneMaps,
@@ -2691,22 +2750,7 @@ function traceCurve(
       }
     }
   } else if (conicShapes.has(object.id)) {
-    // A new conic grows from the middle of each of its pieces (the vertex) in both directions.
-    for (const run of conicPieces(conicRun(object.id, width, height, view))) {
-      const n = run.length, mid = Math.floor(n / 2), reach = Math.ceil(mid * (animating ? progress : 1));
-      const from = Math.max(0, mid - reach), to = Math.min(n - 1, mid + reach);
-      let drawing = false;
-      for (let i = from; i <= to; i++) {
-        const p = run[i];
-        const far = Math.abs(p.x - width / 2) > width * 4 || Math.abs(p.y - height / 2) > height * 4; // off in the distance
-        if (far) { drawing = false; continue; }
-        if (drawing) context.lineTo(p.x, p.y); else { context.moveTo(p.x, p.y); drawing = true; }
-      }
-      if (animating && tips) {
-        tips.push(run[from].x, run[from].y);
-        if (to !== from) tips.push(run[to].x, run[to].y);
-      }
-    }
+    traceConic(context, conicRun(object.id, width, height, view), width, height, progress, tips);
   } else if (maps.circles.has(object.id)) {
     const circle = maps.circles.get(object.id)!;
     const c = screenPoint(circle.center, width, height, view);

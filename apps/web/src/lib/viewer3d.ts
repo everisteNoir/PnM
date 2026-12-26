@@ -1666,7 +1666,9 @@ export class Viewer3D {
         out.push(d);
         continue;
       }
-      const lit = d.id !== undefined && (d.id === this.selected || d.id === this.hover || this.marked.has(d.id));
+      // What goes with an object of a surface is lit with it.
+      const of = d.id !== undefined && d.id > FADING_SOLIDS ? d.id - FADING_SOLIDS : d.id;
+      const lit = of !== undefined && (of === this.selected || of === this.hover || this.marked.has(of));
       const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}|${d.size}`;
       const strand = { pts: d.pts, dim: d.dim ?? 1 };
       const strands = bundles.get(key);

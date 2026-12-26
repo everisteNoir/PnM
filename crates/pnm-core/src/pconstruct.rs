@@ -57,8 +57,9 @@ const DISK_CONIC_STEPS: usize = 480;
 /// must not look cut.
 const INFINITY_STEPS: usize = 1920;
 
-/// The colour of the dual figure on the hemisphere.
-const DUAL_COLOR: &str = "#b48ef0";
+/// The colour of the dual figure on the hemisphere, and how strong it is beside the figure itself.
+const DUAL_COLOR: &str = "#f07a8c";
+const DUAL_OPACITY: f64 = 0.75;
 
 /// How many steps an arc of the disk view is drawn with.
 const DISK_STEPS: usize = 160;
@@ -927,7 +928,10 @@ impl Construction {
                     items.push(Item::polyline(None, runs_of(runs)));
                 }
                 for mut item in items {
+                    // As what fades on a surface: not to be picked.
+                    item.id = Some(object.id.0 + crate::hsurface::FADING_SOLIDS);
                     item.color = Some(DUAL_COLOR.into());
+                    item.opacity = DUAL_OPACITY;
                     out.push(item);
                 }
             }
