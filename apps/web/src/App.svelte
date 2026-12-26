@@ -378,6 +378,8 @@
   /** The landing page: shows on every visit (not while benchmarking, nor for a link to a figure) until the origin is clicked. */
   let landing = !linked && !(Number(new URLSearchParams(window.location.search).get('bench')) > 0);
   let entering = false;
+  /** The circle of index.html is being swept. The landing page grows out of the origin once it has closed. */
+  let loading = 'loading' in document.documentElement.dataset;
   /** What the status line says without the count it opens with: a number that runs while a slider moves changes in
    *  place, where a new line gliding in at every step would never be read. */
   $: statusKey = status.replace(/^\d+ lengths?/, 'lengths');
@@ -403,9 +405,9 @@
 
     const start = async () => {
       try {
-        const wasmUrl = new URL(`${import.meta.env.BASE_URL}wasm/pnm_core.js`, window.location.href).href;
-        const wasmModule = (await import(/* @vite-ignore */ wasmUrl)) as PnmWasmModule;
-        await wasmModule.default();
+        const { href } = document.getElementById('engine') as HTMLLinkElement;
+        const wasmModule = (await import(/* @vite-ignore */ href)) as PnmWasmModule;
+        await wasmModule.default({ module_or_path: window.pnmLoad.code });
         if (!active) return;
         engine = new wasmModule.PnmEngine();
         setPlainReader((text) => engine!.plain_text(text));
@@ -435,6 +437,7 @@
           }
         } catch { status = 'Ready · create a point to begin'; }
         ready = true;
+        if (loading) void window.pnmLoad.close().then(() => { loading = false; });
         refresh();
         settleGrid();
         settleSpace();
@@ -461,6 +464,8 @@
       } catch (error) {
         engineError = error instanceof Error ? error.message : String(error);
         status = 'Could not load the Rust geometry engine';
+        loading = false;
+        document.getElementById('loading')?.classList.add('failed');
       }
     };
 
@@ -4864,7 +4869,7 @@
     {engine} {canvas} {cosmosCanvas} {snapshot} {positions} {selectedId} {mode} {space3d} {parameters} {filename}
     {kick} {scheduleSave} {readParameters} {readGeometry} {downloadFile} />
 
-  {#if landing}
+  {#if landing && !loading}
     <section class="landing" class:entering aria-label="Welcome" out:glide={{ y: 0, duration: 700 }}>
       <h1 class="visually-hidden">Punctum et Motus</h1>
       <div class="axis axis-x" aria-hidden="true"></div>
@@ -4872,7 +4877,7 @@
       <div class="landing-copy landing-top"><span>A geometry workspace</span></div>
       <canvas class="landing-title" aria-hidden="true" use:title></canvas>
       <button class="origin" onclick={() => enterCanvas()} disabled={!ready} aria-label={draftObjects > 0 ? 'Continue your canvas' : 'Begin a new canvas'}>
-        <span class="origin-dot"></span><i class="origin-label" aria-hidden="true">O</i>
+        <span class="origin-dot"></span>
       </button>
       <span class="burst" aria-hidden="true"></span>
       <div class="landing-copy landing-hint">

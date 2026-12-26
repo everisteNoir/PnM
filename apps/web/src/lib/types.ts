@@ -655,6 +655,6 @@ export interface PnmEngine {
 }
 
 export interface PnmWasmModule {
-  default(): Promise<unknown>;
+  default(from: { module_or_path: Promise<Response> }): Promise<unknown>;
   PnmEngine: new () => PnmEngine;
 }
