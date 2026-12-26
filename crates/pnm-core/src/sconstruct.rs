@@ -1035,8 +1035,14 @@ impl Construction {
         {
             return unsupported("some of these constraints");
         }
-        if !self.space.is_empty() || !self.solids.is_empty() {
-            return unsupported("3D objects");
+        let supported =
+            |s: &crate::solid::Solid| self.is_sphere_space() && crate::ssolid::supports(&s.kind);
+        if !self.space.is_empty() || !self.solids.iter().all(supported) {
+            return unsupported(if self.is_sphere_space() {
+                "some of these 3D objects"
+            } else {
+                "3D objects"
+            });
         }
         for object in &self.objects {
             if !Self::spherical_kind_supported(&object.kind) {

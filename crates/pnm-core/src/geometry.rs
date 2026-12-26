@@ -328,6 +328,9 @@ pub struct GeometryConfig {
     /// How the picture of an inversive plane is moved; none while it is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<crate::inversive::MotionConfig>,
+    /// Whether the 3D side of a spherical document is space, the 3-sphere (see `ssolid`), rather than the globe.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space: bool,
     /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
     #[serde(skip)]
     pub passing: Option<Passing>,
@@ -413,6 +416,7 @@ impl GeometryConfig {
             surface: None,
             symmetry: None,
             motion: None,
+            space: false,
             passing: None,
         }
     }
@@ -477,6 +481,7 @@ impl GeometryConfig {
         let motion = self
             .motion
             .is_none_or(|m| self.family == GeometryFamily::Inversive && m.is_valid());
+        let space = !self.space || self.family == GeometryFamily::Spherical;
         let measured =
             !matches!(
                 self.family,
@@ -493,6 +498,7 @@ impl GeometryConfig {
             || !surface
             || !symmetry
             || !motion
+            || !space
             || !measured
         {
             return Err(GeometryError::InvalidProject(

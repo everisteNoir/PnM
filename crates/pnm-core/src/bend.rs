@@ -341,6 +341,7 @@ impl Construction {
             // A kaleidoscope goes on as long as the plane is curved the way its tiles need.
             symmetry: self.geometry.symmetry.filter(|s| s.is_valid(family)),
             motion: None,
+            space: self.geometry.space && family == GeometryFamily::Spherical,
             passing: None,
         }
     }
@@ -372,8 +373,8 @@ impl Construction {
     /// way such files always were, so that earlier versions still open it.
     pub(crate) fn portable(&self) -> Cow<'_, Self> {
         let as_computed = self.geometry.unit == Some(1.0) && self.bend_curvature().abs() == 1.0;
-        // No earlier version opens a kaleidoscope.
-        let new = self.geometry.symmetry.is_some();
+        // No earlier version opens a kaleidoscope or the 3-sphere.
+        let new = self.geometry.symmetry.is_some() || self.geometry.space;
         if !as_computed || new || self.geometry.model == GeometryModel::CurvaturePlane {
             return Cow::Borrowed(self);
         }
@@ -413,6 +414,8 @@ impl Construction {
                 .collect();
             out.solids = self.solids.iter().map(|s| s.id).collect();
             out.scene = !self.space.is_empty();
+        } else if self.is_sphere_space() {
+            out.solids = self.solids_too_far(k, elliptic);
         }
         out.objects.extend(self.too_far(k, elliptic));
         out.objects.sort_unstable();
@@ -444,6 +447,27 @@ impl Construction {
                 _ => false,
             })
             .map(|object| object.id)
+            .collect()
+    }
+
+    /// The objects of the 3-sphere for which it would be too small at curvature `k`: points too far from the origin, as in
+    /// [`Self::too_far`], and spheres whose radius would be more than the largest distance.
+    fn solids_too_far(&self, k: f64, elliptic: bool) -> Vec<SolidId> {
+        let l = self.config_for(k, elliptic).unit.unwrap_or(1.0) / k.abs().sqrt();
+        let from = self.state();
+        let far = |kind: &SolidKind| match kind {
+            SolidKind::Point { position } => {
+                Radial::distance(from, position.length()) / (2.0 * l) > FARTHEST_SPHERICAL
+            }
+            SolidKind::SphereRadius { radius, .. } => {
+                radius * self.length_scale() / l >= std::f64::consts::PI
+            }
+            _ => false,
+        };
+        self.solids
+            .iter()
+            .filter(|s| far(&s.kind))
+            .map(|s| s.id)
             .collect()
     }
 
@@ -486,8 +510,10 @@ impl Construction {
         if !blockers.constraints.is_empty() {
             self.constraints.retain(|c| c.applies_in(target));
         }
-        if !blockers.solids.is_empty() {
-            self.solids.clear();
+        for id in &blockers.solids {
+            if self.solids.iter().any(|s| s.id == *id) {
+                self.delete_solid(*id)?;
+            }
         }
         if blockers.scene {
             self.space = Default::default();
@@ -878,10 +904,17 @@ impl Construction {
                 (*x, *y) = (p.x, p.y);
             }
         }
+        // On the 3-sphere a point held on a plane is kept by its place, and on anything else by a direction or a share,
+        // which stays.
+        let closed = self.is_sphere_space();
+        let others = self.solids.iter().filter(|s| closed && !s.kind.is_plane());
+        let others: HashSet<SolidId> = others.map(|s| s.id).collect();
         for solid in &mut out.solids {
             match &mut solid.kind {
                 SolidKind::Point { position } => *position = map.solid(*position),
-                SolidKind::PointOn { at, .. } => *at = map.solid(*at),
+                SolidKind::PointOn { object, at } if !others.contains(object) => {
+                    *at = map.solid(*at)
+                }
                 _ => {}
             }
         }
