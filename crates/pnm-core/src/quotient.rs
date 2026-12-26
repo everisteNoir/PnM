@@ -993,6 +993,7 @@ impl Construction {
                 | ObjectKind::Segment { .. }
                 | ObjectKind::Ray { .. }
                 | ObjectKind::Midpoint { .. }
+                | ObjectKind::Offset { .. }
                 | ObjectKind::Center { .. }
                 | ObjectKind::Intersection { .. }
                 | ObjectKind::Parallel { .. }
@@ -1018,6 +1019,7 @@ impl Construction {
                 | ObjectKind::PointOn { .. }
                 | ObjectKind::Locus { .. }
                 | ObjectKind::Measure { .. }
+                | ObjectKind::Text { .. }
         )
     }
 
@@ -1075,6 +1077,14 @@ impl Construction {
                 ObjectKind::Midpoint { a, b } => {
                     at(a).zip(at(b)).map(|(a, b)| (a + glue.lift(b, a)) * 0.5)
                 }
+                ObjectKind::Offset {
+                    from,
+                    length,
+                    degrees,
+                } => at(from).map(|p| {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    p + Vec2::new(cos, sin) * *length
+                }),
                 ObjectKind::Center { of } => match shape(glue, &index, *of, &positions) {
                     Some(Shape::Circle { center, .. }) => Some(center),
                     _ => None,
@@ -1199,7 +1209,7 @@ impl Construction {
             ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
                 arms(glue, &index, object, &positions).is_some()
             }
-            ObjectKind::Measure { .. } | ObjectKind::Locus { .. } => true,
+            ObjectKind::Measure { .. } | ObjectKind::Locus { .. } | ObjectKind::Text { .. } => true,
             _ => shape(glue, &index, id, &positions).is_some(),
         }
     }
@@ -1706,6 +1716,26 @@ impl Construction {
                 },
             });
         }
+        let (texts, live) = (self.text_positions(), self.live_texts());
+        for object in self.objects.iter().filter(|o| !o.hidden) {
+            let (ObjectKind::Text { content, .. }, Some(at)) =
+                (&object.kind, texts.get(&object.id))
+            else {
+                continue;
+            };
+            let shown = live.get(&object.id).map_or(content, |text| &text.shown);
+            out.push(Item {
+                id: Some(object.id.0),
+                label: Some(shown.clone()),
+                hidden: false,
+                color: object.style.as_ref().and_then(|s| s.color.clone()),
+                opacity: 1.0,
+                detail: 0,
+                kind: ItemKind::Label {
+                    position: glue.embed(*at),
+                },
+            });
+        }
         out
     }
 }
@@ -1813,6 +1843,32 @@ mod tests {
         // It is drawn in two runs, one at each edge.
         let run = &c.glued_curves()[0].1;
         assert_eq!(run.iter().filter(|v| v.is_nan()).count(), 1);
+    }
+
+    #[test]
+    fn a_given_length_goes_on_over_the_side_and_a_text_comes_back_from_beyond_it() {
+        for family in ALL {
+            let mut c = Construction::new_glued(family).unwrap();
+            let a = point(&mut c, 5.0, 1.0);
+            let end = c.add_offset(a, 3.0, 0.0).unwrap();
+            let g = glue(family);
+            let at = c.positions()[&end];
+            assert!(at.distance(g.wrap(Vec2::new(8.0, 1.0)).unwrap().0) < 1e-9);
+            // Turned towards a place just over the side, it goes there by the short way.
+            c.move_point(end, g.wrap(Vec2::new(7.0, 3.0)).unwrap().0)
+                .unwrap();
+            let (sin, cos) = 45f64.to_radians().sin_cos();
+            let there = Vec2::new(5.0 + 3.0 * cos, 1.0 + 3.0 * sin);
+            assert!(c.positions()[&end].distance(g.wrap(there).unwrap().0) < 1e-9);
+            let text = c.add_text("side", Vec2::new(1.0, 1.0), None).unwrap();
+            c.move_point(text, Vec2::new(7.0, 1.0)).unwrap();
+            let back = g.wrap(Vec2::new(7.0, 1.0)).unwrap().0;
+            assert_eq!(c.text_positions()[&text], back);
+            let labels = c.glued_surface_items();
+            assert!(labels.iter().any(|i| i.label.as_deref() == Some("side")));
+            let read = Construction::from_json(&c.to_json().unwrap()).unwrap();
+            assert_eq!(read.text_positions(), c.text_positions());
+        }
     }
 
     #[test]
@@ -2302,18 +2358,19 @@ mod tests {
             let triangle = c.add_polygon(&[a, b, d]).unwrap();
             c.add_measure(Quantity::Perimeter, vec![triangle]).unwrap();
             c.add_angle(b, a, d).unwrap();
+            c.add_text("words", Vec2::ZERO, None).unwrap();
             let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
             assert_eq!(again, c);
             let options = ExportOptions::default();
-            assert!(
-                to_svg(&c, &options).unwrap().contains("<polyline"),
-                "{family:?}"
-            );
+            let svg = to_svg(&c, &options).unwrap();
+            assert!(svg.contains("<polyline"), "{family:?}");
+            assert!(svg.contains("words"), "{family:?}");
             assert!(to_tikz(&c, &options).unwrap().contains("\\draw"));
             assert!(to_pdf(&c, &options).unwrap().starts_with(b"%PDF"));
             assert!(!c.glued_surface_items().is_empty());
-            let mut text = c.clone();
-            assert!(text.add_text("x", Vec2::ZERO, None).is_err() || text.validate().is_err());
+            // A conic does not close up round a surface.
+            let mut conic = c.clone();
+            assert!(conic.add_ellipse(a, b, d).is_err() || conic.validate().is_err());
         }
     }
 }

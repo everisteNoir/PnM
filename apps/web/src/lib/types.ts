@@ -204,6 +204,8 @@ export function isCurveObject(object: GeometryObject): boolean {
 }
 
 export type FlowKind = 'turn' | 'spiral' | 'stretch';
+/** The domain of a Hilbert geometry; `polygon` is one shaped by hand. */
+export type DomainKind = 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon';
 
 export interface Construction {
   schema_version: number;
@@ -211,7 +213,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring'; size: number }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean } };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a shaped unit circle; and the wind that carries that off, if there is one. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: Vec2 }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: DomainKind; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring'; size: number }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean } };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -488,11 +490,19 @@ export interface PnmEngine {
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
   new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
-  /** Gives a normed plane another norm (`polygon` names the polygon a drawn unit circle is made from); returns how many lengths could not be kept. */
+  /** Gives a normed plane another norm; returns how many lengths could not be kept. */
   /** `share` below 1 is that part of the way from the norm it had. */
-  set_gauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon: number | undefined, share: number): number;
-  /** Gives a Hilbert geometry another domain, or Funk's distance. */
-  set_domain(kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon', funk: boolean, polygon: number | undefined, share: number): void;
+  set_gauge(kind: 'lp' | 'hexagon', q: number, share: number): number;
+  /** Lets the wind of a normed plane die down; `share` and the result as in `set_gauge`. */
+  still_air(share: number): number;
+  /** Gives a Hilbert geometry another domain (`polygon`: the one shaped by hand), or Funk's distance. */
+  set_domain(kind: DomainKind, funk: boolean, share: number): void;
+  /** Where the unit circle about `(cx, cy)` with radius `r`, or the domain (for 0, 0, 1), can be taken hold of: `[x, y, kind, ...]`, 0 a corner, 1 the middle of a side, 2 the place that says what `p` is. */
+  shape_handles(cx: number, cy: number, r: number): Float64Array;
+  /** Drags one of them to `(x, y)`; one `begin_action` is one undo step. Returns where it is then. */
+  drag_shape(handle: number, cx: number, cy: number, r: number, x: number, y: number): Float64Array;
+  /** The unit circle of a normed plane about `(cx, cy)` with radius `r`, closed. */
+  unit_circle(cx: number, cy: number, r: number, pixelsPerUnit: number): Float64Array;
   /** The edge of a Hilbert geometry's domain as a closed polyline. */
   metric_boundary(): Float64Array;
   /** The circle of a normed plane or Hilbert geometry about `(cx, cy)` through `(x, y)` as a closed polyline; empty where there is none. */

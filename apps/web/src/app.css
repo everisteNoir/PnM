@@ -184,6 +184,9 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .dock-button.danger:hover { color: #ffc0b6; background: rgba(255, 120, 100, .12); }
 @keyframes pop-in { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: none; } }
 .tool-group.open [data-tip]::after { display: none; }
+/* The family only this geometry has stands apart at the end of the rail, and what only it has at the end of a family. */
+.tool-group.own { padding-left: 9px; background: linear-gradient(var(--line-strong), var(--line-strong)) 3px 50% / 1px 24px no-repeat; }
+.flyout-line { flex-shrink: 0; height: 1px; margin: 4px 12px; background: var(--line-strong); }
 
 .flyout {
   position: absolute; bottom: calc(100% + 14px); left: 50%; z-index: 12; min-width: 232px; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-radius: 16px;
@@ -709,7 +712,6 @@ button:focus-visible { outline-color: var(--accent); }
 .time-name b { font: 600 11.5px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; color: #fff; letter-spacing: 0; text-transform: none; margin-left: 4px; }
 .time-row { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 2px; }
 .plane-menu .ck-absolute { width: auto; justify-content: center; margin: 2px auto 4px; }
-.plane-menu .ck-absolute:disabled { opacity: .45; }
 /* Fingers need room: the controls of the panel are at least 44 px there. */
 @media (pointer: coarse) {
   .bend-fold { width: 44px; height: 44px; }

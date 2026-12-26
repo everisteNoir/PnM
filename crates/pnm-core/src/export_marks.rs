@@ -349,9 +349,10 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             continue;
         }
         let last = line.len() - 1;
-        // An end with no gauge line is open: the segment goes on to infinity there.
+        // An end with no gauge line is open: the segment goes on to infinity there. Where the way back is another the arrow
+        // points one way only.
         for (end, tip, from) in [(0, 0, 2.min(last)), (1, last, last.saturating_sub(2))] {
-            if !dimension.feet[end].is_empty() {
+            if !dimension.feet[end].is_empty() && !(end == 0 && construction.geometry.one_way()) {
                 scene.paths.extend(arrowhead(
                     line[tip],
                     line[from],

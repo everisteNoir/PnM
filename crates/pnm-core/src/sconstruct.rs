@@ -941,8 +941,10 @@ impl Construction {
                 };
                 heading_towards(v, w)?
             }
+            GeometryFamily::Riemannian => self.riemann_heading(centre, position)?,
             _ => {
-                let way = position - centre;
+                // On a glued surface by the short way.
+                let way = self.glue().map_or(position, |g| g.lift(position, centre)) - centre;
                 if way.length() <= RELATIVE_TOLERANCE {
                     return None;
                 }

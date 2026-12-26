@@ -162,10 +162,17 @@ pub struct GaugeConfig {
     pub q: f64,
     #[serde(default, skip_serializing_if = "Corners::is_empty")]
     pub corners: Corners,
+    /// How far the unit circle is carried off by a wind; none when it is still.
+    #[serde(default, skip_serializing_if = "is_still")]
+    pub wind: crate::Vec2,
 }
 
 fn is_zero(value: &f64) -> bool {
     *value == 0.0
+}
+
+fn is_still(wind: &crate::Vec2) -> bool {
+    *wind == crate::Vec2::ZERO
 }
 
 impl GaugeConfig {
@@ -174,11 +181,31 @@ impl GaugeConfig {
             kind: GaugeKind::Lp,
             q,
             corners: Corners::default(),
+            wind: crate::Vec2::ZERO,
         }
     }
 
     /// The norm itself; `None` for a description that is not one.
     pub fn gauge(&self) -> Option<crate::norm::Gauge> {
+        let still = self.still()?;
+        // One that was as strong as may be stays so.
+        let most = crate::norm::STRONGEST_WIND * (1.0 + crate::PARAMETER_TOLERANCE);
+        (self.wind.is_finite() && still.norm(self.wind) <= most)
+            .then(|| still.clone().in_wind(self.wind))
+    }
+
+    /// The same in this wind, or in as much of it as one still gets on against.
+    pub fn in_wind(self, wind: crate::Vec2) -> Self {
+        let strength = self.still().map_or(0.0, |still| still.norm(wind));
+        let share = (crate::norm::STRONGEST_WIND / strength).min(1.0);
+        Self {
+            wind: if share < 1.0 { wind * share } else { wind },
+            ..self
+        }
+    }
+
+    /// The same without the wind.
+    pub fn still(&self) -> Option<crate::norm::Gauge> {
         match self.kind {
             GaugeKind::Lp => ((0.0..=1.0).contains(&self.q) && self.corners.is_empty())
                 .then_some(crate::norm::Gauge::Lp(self.q)),
@@ -349,6 +376,13 @@ impl Passing {
             domain: before.domain,
             share: share.max(0.0),
         })
+    }
+}
+
+impl GeometryConfig {
+    /// Whether the distance back is another than the distance there: in a wind, and with Funk's distance.
+    pub fn one_way(&self) -> bool {
+        self.gauge.is_some_and(|g| !is_still(&g.wind)) || self.domain.is_some_and(|d| d.funk)
     }
 }
 

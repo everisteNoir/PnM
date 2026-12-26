@@ -1803,7 +1803,7 @@ function dimensionAngle(path: Vec2[], at: Vec2): number {
   return Math.atan2(after.y - before.y, after.x - before.x);
 }
 
-function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue, quantity: Quantity, at: Vec2, width: number, height: number, view: CanvasView, on: boolean, ink: string, size = 12): void {
+function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue, quantity: Quantity, at: Vec2, width: number, height: number, view: CanvasView, on: boolean, ink: string, size = 12, oneWay = false): void {
   const toScreen = (flat: Float64Array): Vec2[] => toScreenRun(flat, width, height, view);
   const { line, feet } = measured.dimension!;
   const path = toScreen(line);
@@ -1853,7 +1853,8 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
     context.fillStyle = `rgba(${ink},${on ? .85 : .5})`;
     context.fill();
   };
-  if (!open[0]) arrow(path[0], path[Math.min(2, path.length - 1)]);
+  // Where the way back takes another time, in a wind or by Funk's distance, only the way there has an arrow.
+  if (!open[0] && !oneWay) arrow(path[0], path[Math.min(2, path.length - 1)]);
   if (!open[1]) arrow(path[path.length - 1], path[Math.max(0, path.length - 3)]);
   // The number sits where the engine put it, upright, just below the line and turned to run along it there.
   const along = dimensionAngle(path, at);
@@ -2048,7 +2049,7 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
     const on = lit(object.id);
     const size = measureSize(object.style);
     if (measured.dimension) {
-      drawDimension(context, measured, quantity, at, width, height, view, on, inkOf(object.style, on), size);
+      drawDimension(context, measured, quantity, at, width, height, view, on, inkOf(object.style, on), size, !!(construction.geometry?.gauge?.wind || construction.geometry?.domain?.funk));
       continue;
     }
     context.font = uiFont(size);

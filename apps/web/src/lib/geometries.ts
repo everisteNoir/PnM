@@ -5,6 +5,8 @@
  * another), or none at all (projective geometry is not a curvature). The picker reads `K` from the
  * document (`geometry.curvature`) and falls back to the family's own value.
  */
+import type { DomainKind } from './types';
+
 export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle';
 
 export type CurvatureRule =
@@ -59,15 +61,15 @@ export const MORE: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'hilbert')
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
 export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle';
 /** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */
-export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }
+export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: { x: number; y: number } }
 /** Planes with a norm that does not come from a quadratic form, so not Cayley–Klein planes. */
-export const NORMED: { name: string; tag: string; kind: GaugeInfo['kind']; q?: number }[] = [
+export const NORMED: { name: string; tag: string; kind: 'lp' | 'hexagon'; q?: number }[] = [
   { name: '$\\ell_p$', tag: '$p$ from $1$ to $\\infty$', kind: 'lp', q: 1 },
-  { name: 'Hexagonal', tag: 'a Radon plane', kind: 'hexagon' },
-  { name: 'Drawn', tag: 'the selected polygon', kind: 'polygon' },
+  { name: 'Hexagonal', tag: 'shape it by hand', kind: 'hexagon' },
 ];
-/** The name of a norm, its formulas marked for KaTeX: `$\ell_1$ · Taxicab`, `$\ell_3$`, `Hexagonal norm`. */
+/** The name of a norm, its formulas marked for KaTeX: `$\ell_1$ · Taxicab`, `$\ell_3$`, `Hexagonal norm`, `$\ell_2$ · wind`. */
 export function gaugeName(gauge: GaugeInfo | undefined): string {
+  if (gauge?.wind) return `${gaugeName({ ...gauge, wind: undefined }).split(' · ')[0]} · wind`;
   if (!gauge || gauge.kind === 'lp') {
     const q = gauge?.q ?? 0;
     if (q === 1) return '$\\ell_1$ · Taxicab';
@@ -75,16 +77,15 @@ export function gaugeName(gauge: GaugeInfo | undefined): string {
     if (q === .5) return '$\\ell_2$ · Euclidean';
     return `$\\ell_{${Number((1 / q).toPrecision(3))}}$`;
   }
-  return gauge.kind === 'hexagon' ? 'Hexagonal norm' : 'Drawn norm';
+  return gauge.kind === 'hexagon' ? 'Hexagonal norm' : 'Shaped norm';
 }
 /** The domains of a Hilbert geometry. In the disk it is the hyperbolic plane (its Klein disk), so that one is offered only to a
  * drawing that is in it already. */
-export const DOMAINS: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; name: string }[] = [
+export const DOMAINS: { kind: DomainKind; name: string }[] = [
   { kind: 'triangle', name: 'Triangle' },
   { kind: 'square', name: 'Square' },
   { kind: 'hexagon', name: 'Hexagon' },
   { kind: 'disk', name: 'Disk' },
-  { kind: 'polygon', name: 'Selected polygon' },
 ];
 
 /**
@@ -300,111 +301,101 @@ const SURFACE_TRAITS = Object.fromEntries(CURVED_SURFACES.map((s) => [s.id, {
 export const traitsOf = (id: string | undefined, surface?: SurfaceKind | null): Traits => (surface ? SURFACE_TRAITS[surface] : TRAITS[geometryOf(id).id]);
 
 /**
- * Which tools mean something in which geometry. `null` is "all of them" (the Euclidean plane has every
- * tool; the 2D/3D split is a view matter, handled by the dock). A tool is listed for a geometry only once
- * the engine has its construction and tests for it, so a geometry's dock grows exactly as the engine does.
+ * Which tools mean something in which geometry. Every rail is the one of the Euclidean plane, less what has no
+ * meaning there (`WITHOUT`, with the reason) and more what only it has (`ONLY_IN`), so that what is shared always
+ * stands where it stood. A tool is taken off `WITHOUT` only once the engine has its construction and tests for it;
+ * the 2D/3D split is a view matter, handled by the dock.
  */
-const HYPERBOLIC_TOOLS = [
-  'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
-  'select', 'point', 'line', 'segment', 'segment_length', 'ray', 'midpoint', 'intersection', 'perpendicular', 'limiting_parallel', 'horocycle', 'hypercycle', 'measure_parallel_angle', 'common_perpendicular', 'center', 'angle_size', 'foot', 'median', 'locus', 'ellipse', 'hyperbola', 'parabola', 'conic_five',
-  'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',
-  'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'translate', 'regular_polygon_center',
-  'vector', 'compass', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at',
-  'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
-  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+/** The room of solids belongs to the flat space, and to the hyperbolic one, which the dock looks after itself. */
+const ROOM = [
+  'plane', 'perp_plane', 'parallel_plane', 'tangent_line', 'cube', 'prism', 'pyramid', 'cylinder', 'solid_cone', 'frustum', 'revolution',
+  'cone', 'tilted_plane', 'dandelin', 'measure_volume',
 ];
-const SPHERICAL_TOOLS = [
-  'ellipse', 'hyperbola', 'parabola', 'conic_five',
-  'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
-  'select', 'point', 'line', 'segment', 'segment_length', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'locus', 'antipode', 'pole', 'polar',
-  'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'translate', 'regular_polygon_center',
-  'vector', 'compass', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at',
-  'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
-  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
-  'centre_on',
-  'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',
-];
-/** No ray or translation: a line closes on itself and has no sides. */
-const ELLIPTIC_TOOLS = [
-  'ellipse', 'hyperbola', 'parabola', 'conic_five',
-  'centroid', 'circumcentre', 'incentre', 'orthocentre', 'text',
-  'select', 'point', 'line', 'segment', 'segment_length', 'midpoint', 'intersection', 'perpendicular', 'center', 'angle_size', 'median', 'locus', 'pole', 'polar',
-  'perpendicular_bisector', 'angle_bisector', 'reflect', 'reflect_point', 'rotate', 'regular_polygon_center', 'compass',
-  'arc', 'sector', 'tangent', 'tangent_at',
-  'circle', 'circle_radius', 'circle_three', 'polygon', 'angle', 'angle_lines',
-  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
-  'constrain_fixed', 'constrain_distance', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola',
-];
-/** The affine tools of the plane, and what the metric of spacetime gives. */
-const MINKOWSKI_TOOLS = [
-  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center', 'foot', 'median', 'vector', 'light_cone',
-  'perpendicular_bisector', 'angle_bisector', 'angle', 'angle_lines', 'tangent_at',
-  'circle', 'compass', 'circle_three', 'ellipse', 'hyperbola', 'conic_five', 'polygon', 'reflect', 'reflect_point', 'boost', 'translate', 'dilate',
-  'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
-];
-/** What every one of the nine Cayley–Klein planes has: the straight lines of the chart and what the metric gives. */
-const CAYLEY_KLEIN_TOOLS = [
-  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center',
-  'parallel', 'limiting_parallel', 'circle', 'arc', 'sector', 'polygon', 'angle', 'angle_lines', 'reflect', 'rotate', 'translate', 'ellipse', 'hyperbola', 'conic_five',
-  'measure_distance', 'measure_length', 'measure_area', 'measure_radius', 'text',
-];
-/** Straight lines and what a norm gives: no angle, a perpendicular that is the nearest way, and every translation. */
-const NORMED_TOOLS = [
-  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center',
-  'perpendicular_bisector', 'circle', 'compass', 'polygon', 'translate', 'dilate',
-  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope', 'text',
-];
-/** The chords of the domain and what its cross-ratio metric gives. */
-const HILBERT_TOOLS = [
-  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'center', 'circle', 'compass', 'polygon',
-  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_radius', 'text',
-];
-/** Rays of light and what the time they take gives. */
-const RIEMANN_TOOLS = [
-  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'center', 'hole', 'beam', 'circle', 'compass', 'polygon', 'angle',
-  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'text',
-];
-/** Circles and lines as one kind, and the maps that keep them. */
-const INVERSIVE_TOOLS = [
-  'select', 'point', 'infinity', 'intersection', 'line', 'segment', 'ray', 'circle', 'circle_three', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'polygon',
-  'angle', 'angle_lines', 'cross_ratio', 'text', 'invert', 'mobius_map', 'flow',
-];
-/** The flat tools that make sense when going far enough brings you back: no slope, and no inside of a line to order. */
-const GLUED_TOOLS = [
-  'select', 'point', 'line', 'segment', 'ray', 'midpoint', 'intersection', 'perpendicular', 'parallel', 'center', 'foot', 'median', 'vector',
-  'perpendicular_bisector', 'angle_bisector', 'angle', 'angle_lines', 'reflect', 'reflect_point', 'rotate', 'translate', 'dilate',
-  'circle', 'circle_radius', 'compass', 'circle_three', 'arc', 'sector', 'semicircle', 'tangent', 'tangent_at', 'locus', 'polygon',
-  'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+/** A formula is written in the coordinates of the flat plane, and so is a family of lines swept by one. */
+const FORMULAS = ['function', 'graph_area', 'region_corners', 'envelope'];
+/** Arrows add up only where one can be carried to the tip of another in one way. */
+const ARROWS = ['vector_sum', 'vector_chain', 'vector_multiple', 'vector_projection', 'measure_dot'];
+/** An inverse point, a pole and its polar are read off the conics of the flat plane; elsewhere the circle has its own. */
+const POLARITY = ['inversion', 'conic_pole', 'conic_polar', 'quadrangle'];
+/** The solver keeps these only where it has the distance and the angle of the plane in closed form. */
+const HELD = [
   'constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal',
+  'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic',
 ];
-/** Incidence only: points, lines (the join), intersections (the meet), conics through five points with pole and polar, and what the cross-ratio gives. No metric, circle or order. */
-const PROJECTIVE_TOOLS = [
-  'select', 'point', 'line', 'intersection', 'infinity_point', 'harmonic', 'quadrangle', 'projective_map', 'measure_cross_ratio',
-  'conic_five', 'conic_tangents', 'conic_polar', 'conic_pole',
+/** Horizontal, vertical and parallel are words of the flat plane. */
+const AXIAL = ['constrain_horizontal', 'constrain_vertical', 'constrain_parallel', 'constrain_on_conic', 'measure_slope', 'regular_polygon'];
+const CENTRES = ['centroid', 'circumcentre', 'incentre', 'orthocentre'];
+const CONICS = ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus'];
+const MOTIONS = ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate'];
+const ANGLES = ['angle_bisector', 'angle_size', 'angle_lines', 'regular_polygon', 'regular_polygon_center'];
+const EVERYWHERE = [...ROOM, ...FORMULAS, ...ARROWS];
+/** Where nothing carries an angle or a shape from one place to another. */
+const UNEVEN = [
+  ...EVERYWHERE, ...POLARITY, ...HELD, ...CENTRES, ...CONICS, ...MOTIONS, ...ANGLES,
+  'vector', 'parallel', 'perpendicular_bisector', 'tangent', 'circle_three', 'semicircle', 'arc', 'sector', 'measure_slope',
 ];
-export const TOOLS_BY_GEOMETRY: Record<GeometryId, ReadonlySet<string> | null> = {
-  euclidean: null,
-  hyperbolic: new Set(HYPERBOLIC_TOOLS),
-  spherical: new Set(SPHERICAL_TOOLS),
-  elliptic: new Set(ELLIPTIC_TOOLS),
-  minkowski: new Set(MINKOWSKI_TOOLS),
-  cayley_klein: new Set(CAYLEY_KLEIN_TOOLS),
-  normed: new Set(NORMED_TOOLS),
-  hilbert: new Set(HILBERT_TOOLS),
-  riemannian: new Set(RIEMANN_TOOLS),
-  inversive: new Set(INVERSIVE_TOOLS),
-  torus: new Set(GLUED_TOOLS),
-  mobius: new Set(GLUED_TOOLS),
-  klein_bottle: new Set(GLUED_TOOLS),
-  projective: new Set(PROJECTIVE_TOOLS),
+const less = (from: string[], ...kept: string[]): string[] => from.filter((id) => !kept.includes(id));
+const GLUED = [
+  // No conic closes up round a surface, and a slope changes its sign where one is turned over.
+  ...EVERYWHERE, ...POLARITY, ...CENTRES, ...less(CONICS, 'tangent_at', 'locus'), 'measure_slope', 'regular_polygon', 'regular_polygon_center',
+  'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic',
+];
+const WITHOUT: Record<GeometryId, ReadonlySet<string>> = {
+  euclidean: new Set(),
+  // Many lines miss a given one, and no figure has a larger copy of itself.
+  hyperbolic: new Set([...EVERYWHERE, ...POLARITY, ...AXIAL, 'parallel', 'dilate']),
+  // No two lines miss each other, there are two feet of every perpendicular, and no larger copies.
+  spherical: new Set([...EVERYWHERE, ...POLARITY, ...AXIAL, 'parallel', 'dilate', 'foot']),
+  // A line closes on itself and has no sides, so there is no ray, half circle or way to carry a figure.
+  elliptic: new Set([...EVERYWHERE, ...POLARITY, ...AXIAL, 'parallel', 'dilate', 'ray', 'vector', 'semicircle', 'translate']),
+  // A boost takes the place of the turn. A length may be a time, so none is given or added round a figure.
+  minkowski: new Set([
+    ...EVERYWHERE, ...POLARITY, ...HELD, ...CENTRES, 'segment_length', 'tangent', 'angle_size', 'circle_radius', 'semicircle', 'arc', 'sector', 'parabola', 'locus',
+    'regular_polygon', 'regular_polygon_center', 'measure_perimeter', 'measure_slope', 'rotate',
+  ]),
+  // What all nine planes have. In some a length is a time or nothing at all, so none is given or added round a figure.
+  cayley_klein: new Set([
+    ...EVERYWHERE, ...POLARITY, ...HELD, ...CENTRES, 'segment_length', 'vector', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle_size', 'circle_three',
+    'circle_radius', 'compass', 'semicircle', 'parabola', 'tangent_at', 'locus', 'regular_polygon', 'regular_polygon_center', 'measure_perimeter', 'measure_slope', 'reflect_point', 'dilate',
+  ]),
+  // A norm gives lengths and no angle; every translation, half turn and scaling keeps it.
+  normed: new Set([
+    ...EVERYWHERE, ...POLARITY, ...HELD, ...CENTRES, ...CONICS, ...ANGLES, 'angle', 'reflect', 'rotate', 'vector', 'tangent', 'circle_three', 'semicircle', 'arc', 'sector',
+  ]),
+  // Distance only: no angle and no area, and the domain has no motions in general.
+  hilbert: new Set([...UNEVEN, 'perpendicular', 'foot', 'angle', 'measure_area']),
+  // Angles and lengths, but every place is curved in its own way.
+  riemannian: new Set(UNEVEN),
+  // Circles and angles only: a map of this plane changes every length and every centre.
+  inversive: new Set([
+    ...less(UNEVEN, 'circle_three', 'angle_lines'), 'midpoint', 'center', 'foot', 'segment_length', 'median', 'perpendicular', 'circle_radius', 'compass',
+    'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+  ]),
+  torus: new Set(GLUED),
+  mobius: new Set(GLUED),
+  klein_bottle: new Set(GLUED),
+  // Which points are on which lines, and nothing else: no order, length, angle or circle.
+  projective: new Set([
+    ...less(UNEVEN, 'conic_pole', 'conic_polar', 'quadrangle', 'conic_five'), 'midpoint', 'center', 'foot', 'segment', 'segment_length', 'ray', 'median',
+    'perpendicular', 'circle', 'circle_radius', 'compass', 'polygon', 'angle', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'text',
+  ]),
 };
-/** Tools that exist in some geometries only; the others do not offer them. */
-const ONLY_IN: Record<string, GeometryId[]> = { ...Object.fromEntries(['infinity', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'cross_ratio', 'invert', 'mobius_map', 'flow'].map((tool) => [tool, ['inversive'] as GeometryId[]])), hole: ['riemannian'], beam: ['riemannian'], text: ['euclidean', 'minkowski', 'cayley_klein', 'normed', 'hilbert', 'riemannian', 'inversive', 'hyperbolic', 'spherical', 'elliptic'], boost: ['minkowski'], light_cone: ['minkowski'], limiting_parallel: ['hyperbolic', 'cayley_klein'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'], common_perpendicular: ['hyperbolic'], antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'], infinity_point: ['projective'], perspectivity: ['projective'], involution: ['projective'], harmonic: ['projective'], projective_map: ['projective'], measure_cross_ratio: ['projective'] };
+/** Tools that only some geometries have; in their families they stand after those of the Euclidean plane. */
+const ONLY_IN: Record<string, GeometryId[]> = {
+  antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'],
+  limiting_parallel: ['hyperbolic', 'cayley_klein'], common_perpendicular: ['hyperbolic'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'],
+  light_cone: ['minkowski'], boost: ['minkowski'],
+  hole: ['riemannian'], beam: ['riemannian'],
+  infinity: ['inversive'], orthogonal: ['inversive'], apollonius: ['inversive'], steiner: ['inversive'], gasket: ['inversive'], cross_ratio: ['inversive'], invert: ['inversive'],
+  mobius_map: ['inversive'], flow: ['inversive'],
+  infinity_point: ['projective'], conic_tangents: ['projective'], harmonic: ['projective'], projective_map: ['projective'], perspectivity: ['projective'], involution: ['projective'], measure_cross_ratio: ['projective'],
+};
+/** Whether a tool is one the Euclidean plane does not have. */
+export const isExtra = (tool: string): boolean => tool in ONLY_IN;
 export const toolAvailable = (geometry: string | undefined, tool: string, surface?: SurfaceKind | null): boolean => {
   if (surface && tool === 'hole') return false;
-  if (ONLY_IN[tool] && !ONLY_IN[tool].includes(geometryOf(geometry).id)) return false;
-  const tools = TOOLS_BY_GEOMETRY[geometryOf(geometry).id];
-  return tools === null || tools.has(tool);
+  const { id } = geometryOf(geometry);
+  return ONLY_IN[tool]?.includes(id) ?? !WITHOUT[id].has(tool);
 };
 
 /** Within this many screen pixels of the boundary circle a point snaps onto it and becomes a point at infinity. */

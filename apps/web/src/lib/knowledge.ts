@@ -9,6 +9,8 @@ export interface Knowledge {
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
+  /** One line: its toolbar against the one of the Euclidean plane, which is the same everywhere else. */
+  tools?: string;
   /** What is different from the flat plane, in one paragraph. */
   summary: string;
   ideas: Idea[];
@@ -23,6 +25,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'hyperbolic',
     name: 'Hyperbolic',
     model: 'Poincaré disk · curvature $K = -1$',
+    tools: 'The tools of the Euclidean plane, less the one parallel, scaling, sums of vectors, slopes and functions; more limiting parallels, common perpendiculars, horocycles, hypercycles and the angle of parallelism.',
     summary: 'The whole hyperbolic plane is drawn inside the open unit disk. The boundary circle is infinitely far away: no point of it belongs to the plane, but lines can end on it (ideal points).',
     ideas: [
       { title: 'The Klein disk', body: 'The same plane, drawn so that lines are straight chords: $k = 2p/(1 + |p|^2)$. Which points are on which lines, and every distance and angle, stay what they were, but the picture no longer keeps angles, so a right angle need not look like one, and circles are drawn as ellipses. The button in the top bar names the model on screen; click it to turn one picture into the other.' },
@@ -50,6 +53,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'spherical',
     name: 'Spherical',
     model: 'Stereographic sphere · curvature $K = +1$',
+    tools: 'The tools of the Euclidean plane, less parallels, scaling, sums of vectors, slopes and functions; more antipodes, poles, polars and turning the sphere.',
     summary: 'The plane you build in is the unit sphere seen through stereographic projection: the origin is the north pole, the unit circle is the equator and the south pole is the one point at infinity. The globe (3D button) shows the same figure on the sphere itself.',
     ideas: [
       { title: 'Stereographic projection', body: 'A plane point $p = (x, y)$ is sent to the sphere point $(2x,\\ 2y,\\ 1 - |p|^2)/(1 + |p|^2)$. It keeps angles and turns circles into circles, so the picture can be panned and zoomed like any plane.' },
@@ -99,6 +103,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'minkowski',
     name: 'Minkowski spacetime',
     model: 'One space and one time dimension · $s^2 = \\Delta x^2 - \\Delta t^2$',
+    tools: 'The tools of the Euclidean plane, less turns, arcs, tangents, loci, constraints and functions; more the light cone and the boost, which takes the place of the turn.',
     summary: 'The geometry of special relativity, with space across and time upwards. Lines, midpoints, parallels and areas are those of the ordinary plane; what changes is what needs a metric: lengths, right angles, circles, angles and turns.',
     ideas: [
       { title: 'Three kinds of interval', body: 'Between two events the interval is a proper distance $\\sigma$ (space-like), a proper time $\\tau$ (time-like) or zero (along light, the dashed lines at $45^\\circ$).' },
@@ -113,6 +118,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'cayley_klein',
     name: 'Cayley–Klein',
     model: 'Nine planes in one chart · $1 + \\kappa_1\\kappa_2 x^2 + \\kappa_1 y^2$ · $K = \\kappa_1$ across, $\\mathrm{Time} = \\kappa_2$ down',
+    tools: 'The tools of the Euclidean plane, less what is not there in all nine planes: scaling, bisectors, tangents, parabolas, constraints and functions; more limiting parallels.',
     summary: 'Every plane geometry with a measure of distance and a measure of angle, each elliptic, parabolic or hyperbolic, is one of nine. Two numbers decide how far apart points are: K, the curvature (distances), and Time (angles: a turn, a Galilean shear or a Lorentz boost). Moving them keeps the lengths drawn where the new plane has room for them. The Geometry table at the foot of the screen chooses a cell; both sliders move between them, so the Euclidean plane turns into Galilean and then Minkowski spacetime without a jump.',
     ideas: [
       { title: 'The table', body: 'Columns: $K < 0$, $K = 0$, $K > 0$. Rows: rotation ($\\mathrm{Time} = +1$) — hyperbolic, Euclidean, sphere; Galilean ($\\mathrm{Time} = 0$) — co-Minkowski, Galilean, co-Euclidean (the expanding and oscillating Newton–Hooke spacetimes); boost ($\\mathrm{Time} = -1$) — de Sitter, Minkowski, anti-de Sitter. Names follow Herranz, Ortega and Santander (1999), with time up the screen.' },
@@ -130,21 +136,24 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'normed',
     name: 'Normed planes',
     model: 'The flat plane with another unit circle · $d(a, b) = \\lVert b - a \\rVert$',
-    summary: 'Lines are straight and translations keep every distance, but the circle of radius one is another convex shape symmetric about its centre: a diamond for taxicab distance ($\\ell_1$), a square for Chebyshev distance ($\\ell_\\infty$), a rounded square for $\\ell_p$ in between, a regular hexagon, or a polygon you draw. Every circle is a copy of it. The p slider moves from taxicab through Euclid to Chebyshev, keeping the lengths drawn where it can.',
+    tools: 'The tools of the Euclidean plane, less whatever needs an angle: turns, reflections in a line, arcs and conics; and less constraints and functions. The perpendicular is the nearest way to the line.',
+    summary: 'Lines are straight and translations keep every distance, but the circle of radius one is another convex shape symmetric about its centre: a diamond for taxicab distance ($\\ell_1$), a square for Chebyshev distance ($\\ell_\\infty$), a rounded square for $\\ell_p$ in between, a regular hexagon, or the polygon you make of it by its corners. Every circle is a copy of it. The p slider moves from taxicab through Euclid to Chebyshev, keeping the lengths drawn where it can. Drag the middle of the marked circle off, and a wind blows.',
     ideas: [
       { title: 'The shape of distance', body: 'With the grid on, circles at equal steps spread out from the point you select, or from the middle. They are what distance looks like in this plane: a step in any direction takes you from one to the next.' },
       { title: 'Perpendicular means nearest', body: 'With no angles, a line is perpendicular to another in the sense of Birkhoff when its foot is the nearest point of the other line. Its direction is where the unit circle touches a line parallel to the other one. Only for the Euclidean norm, and in Radon planes such as the hexagonal one, does this go both ways.' },
       { title: 'Bisectors bend', body: 'The points as far from a as from b form a curve that is straight only for the Euclidean norm. Where the unit circle has a straight edge, a whole region can be equally far, and the curve drawn runs through its middle.' },
+      { title: 'In a wind', body: 'Distance is the time of a journey at speed one, and with a steady wind it is shorter one way than the other. The places reached in the same time still make a copy of the unit circle, carried off by the wind. Perpendicular is the quickest way to the line, another one from each side of it, and a bisector holds the places reached at the same time from both points.' },
       { title: '$\\pi$ is not $\\pi$', body: 'Measured with its own norm, the circumference of a unit circle is between 6 (the hexagon) and 8 (the square and the diamond): $2\\pi$ only for the Euclidean circle.' },
     ],
     missing: 'No angles, rotations other than a half turn, reflections in a line, arcs, conics, constraints or 3D view. Area is that of the coordinates. GeoGebra export is not offered.',
-    code: 'crates/pnm-core: norm.rs (norms, Birkhoff normals, bisectors), nconstruct.rs (constructions).',
+    code: 'crates/pnm-core: norm.rs (norms, Birkhoff normals, bisectors), nconstruct.rs (constructions), shape.rs (shaping it by hand).',
   },
   {
     id: 'hilbert',
     name: 'Hilbert and Funk',
     model: 'Inside a convex domain · $d = \\tfrac12 \\ln$ of a cross-ratio along the chord',
-    summary: 'Only the inside of the domain is there, and its edge is infinitely far away. The distance of two points is half the logarithm of the cross-ratio of the two points and the two places where their line leaves the domain. In a disk this is the Klein model of the hyperbolic plane, which has a place of its own, so the disk is not offered here; in a triangle its circles are hexagons; in a polygon, polygons. Funk\'s distance uses one end of the chord only and is not symmetric: Hilbert\'s is the mean of the two ways.',
+    tools: 'The tools of the Euclidean plane, less angles, perpendiculars, parallels, areas, everything that moves a figure, conics, constraints and functions.',
+    summary: 'Only the inside of the domain is there, and its edge is infinitely far away. The distance of two points is half the logarithm of the cross-ratio of the two points and the two places where their line leaves the domain. In a disk this is the Klein model of the hyperbolic plane, which has a place of its own, so the disk is not offered here; in a triangle its circles are hexagons; in a polygon, polygons. Drag the corners of the domain, or pull out its sides, to make it another. Funk\'s distance uses one end of the chord only and is not symmetric: Hilbert\'s is the mean of the two ways.',
     ideas: [
       { title: 'The edge is infinitely far', body: 'With the grid on, circles at equal steps spread out from the point you select, or from the middle, and the lines of the grid follow one another at equal distances. Both crowd towards the edge without end: zoom in on it, and there are always more.' },
       { title: 'Lines are chords', body: 'A line is the chord of the domain through two points, and a segment or ray must stay inside it. The midpoint lies halfway along the chord by distance, so it slides towards the nearer edge.' },
@@ -156,6 +165,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'riemannian',
     name: 'Riemann: black holes, curved and glued surfaces',
     model: 'Curved from place to place · $ds = \\lambda(x)\\,|dx|$',
+    tools: 'The tools of the Euclidean plane, less parallels, everything that moves a figure, arcs, conics, constraints and functions; more black holes and fans of light. The flat glued surfaces keep all but slopes, conics and functions.',
     summary: 'Lengths are stretched by a factor that changes from place to place, and equally in every direction, so angles are true. The row at the bottom chooses the space: that round black holes, a wormhole, or a rectangle whose sides are glued to make a torus, a Möbius strip or a Klein bottle. The wormhole, the torus and the strip can also be seen and built on in 3D. Among black holes $\\lambda = \\left(1 + \\sum_i m_i / r_i\\right)^2$: every hole of mass $m$ stretches the plane round it, and what is measured is the time light takes. A line is a ray of light, a segment the quickest way between two points. This is space as light sees it, not the whole spacetime. The holes are those of Majumdar and Papapetrou, an exact solution of general relativity in which several black holes with electric charge stand still: their repulsion balances their gravity.',
     ideas: [
       { title: 'The photon ring', body: 'Round one hole of mass $m$ light can circle for ever at the distance $r = m$ on the picture, the photon ring drawn round each hole. A ray that comes any closer is swallowed; one that passes a little farther out goes round once or more and leaves again. Send a Light fan past a hole to see both.' },
@@ -177,6 +187,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'inversive',
     name: 'Inversive',
     model: 'The plane and one point at infinity · $a|z|^2 + 2\\operatorname{Re}(\\bar b z) + d = 0$',
+    tools: 'The tools of the Euclidean plane, less whatever measures or has a centre: distances, midpoints, perpendiculars, arcs, conics, constraints and functions; more the point at infinity, circles that touch or cross three others, chains and packings, cross-ratios, Möbius maps and flows.',
     summary: 'Circles and lines are one kind of thing here: a line is a circle through the point at infinity. Its maps are the Möbius maps, $z \\mapsto (az + b)/(cz + d)$, and mirror images in circles. They keep angles, circles and what touches what, but no distance and no centre. The Flow slider carries the whole plane along such a map, and the 3D button shows it as the Riemann sphere.',
     ideas: [
       { title: 'Infinity is a point', body: 'Every line passes through it, and two lines meet there. The tool Point at infinity marks it at the edge of the picture; choose it wherever a tool asks for a point. Slide Flow and it comes into the picture, where all lines of the grid meet.' },
@@ -197,6 +208,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'elliptic',
     name: 'Elliptic',
     model: 'Sphere with opposite points counted as one · curvature $K = +1$',
+    tools: 'The tools of the Euclidean plane, less rays, half circles, translations, parallels, scaling, sums of vectors, slopes and functions; more poles and polars.',
     summary: 'Two opposite points of the sphere are taken to be a single point, so the whole plane fits in one hemisphere: the unit disk seen by stereographic projection. The rim of the disk is not an edge. Its opposite points are one point, and what leaves on one side comes back on the other. The 3D button shows the same figure on the hemisphere.',
     ideas: [
       { title: 'One line through two points', body: 'On the sphere two great circles meet twice, at opposite points. Once those are one point, two lines meet exactly once and two points lie on exactly one line: the sphere without its doubling.' },
@@ -215,6 +227,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'projective',
     name: 'Projective',
     model: 'Real projective plane · no curvature',
+    tools: 'The tools of the Euclidean plane, less everything but points, lines, where they meet, and conics; more points at infinity, harmonic conjugates, cross-ratios and projective maps.',
     summary: 'Projective geometry keeps only incidence: points on lines. There is no distance, angle, circle or "between". The whole plane is shown as a disk whose rim is the line at infinity; the Disk button switches to an ordinary affine chart of the same document, and the 3D button shows it on the closed half sphere it comes from.',
     ideas: [
       { title: 'Homogeneous coordinates', body: 'A point is a triple $(x : y : z)$ up to scale, a line a triple $(a : b : c)$; the point lies on the line when $ax + by + cz = 0$. The chart is $z = 1$, so $(x : y : 1)$ is the plane point $(x, y)$.' },

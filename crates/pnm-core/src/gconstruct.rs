@@ -48,6 +48,8 @@ struct Line {
     /// The lengths at which it begins and ends.
     min: f64,
     max: f64,
+    /// For a perpendicular, the line it was dropped on.
+    onto: Option<ObjectId>,
 }
 
 /// A ray of a circle: its direction at the centre and where it ends.
@@ -197,6 +199,7 @@ fn extended(field: &Field, piece: &[Node], unit: f64) -> Line {
         unit,
         min,
         max,
+        onto: None,
     }
 }
 
@@ -568,6 +571,7 @@ impl Solution {
                         unit: j.length,
                         min: 0.0,
                         max: j.length,
+                        onto: None,
                     },
                     ObjectKind::Line { .. } => extended(field, &j.nodes, j.length),
                     _ => {
@@ -600,13 +604,31 @@ impl Solution {
                         .collect();
                     field.foot(p, &part)?.1.arrival()
                 };
-                let line = through(field, p, way, 1.0);
+                let line = Line {
+                    onto: Some(*reference),
+                    ..through(field, p, way, 1.0)
+                };
                 self.lines.insert(id, line);
             }
             ObjectKind::Circle { center, through } => {
                 let (c, t) = (at(center)?, at(through)?);
                 let circle = Circle::new(field, c, join(field, c, t)?.length)?;
                 self.circles.insert(id, circle);
+            }
+            ObjectKind::CircleRadius { center, radius } => {
+                let circle = Circle::new(field, at(center)?, *radius)?;
+                self.circles.insert(id, circle);
+            }
+            ObjectKind::Offset {
+                from,
+                length,
+                degrees,
+            } => {
+                let way = turned(Vec2::new(length.signum(), 0.0), degrees.to_radians());
+                let nodes = field.trace(at(from)?, way, length.abs(), true);
+                let end = nodes[nodes.len() - 1];
+                // Into a hole there is no such length to go.
+                return (end.s == length.abs()).then_some(end.at);
             }
             ObjectKind::CircleCompass { center, a, b } => {
                 let radius = join(field, at(a)?, at(b)?)?.length;
@@ -722,7 +744,16 @@ impl Solution {
                 out.push((s, p));
             }
         }
-        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Of a perpendicular and the line it was dropped on the foot comes first: its lengths count from the point.
+        if self
+            .lines
+            .get(&first)
+            .is_some_and(|l| l.onto == Some(second))
+        {
+            out.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
+        } else {
+            out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
         out.truncate(MOST_MEETINGS);
         out.into_iter().map(|(_, p)| p).collect()
     }
@@ -852,7 +883,9 @@ impl Construction {
                 | ObjectKind::Midpoint { .. }
                 | ObjectKind::Center { .. }
                 | ObjectKind::Intersection { .. }
+                | ObjectKind::Offset { .. }
                 | ObjectKind::Circle { .. }
+                | ObjectKind::CircleRadius { .. }
                 | ObjectKind::CircleCompass { .. }
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::PointOn { .. }
@@ -910,6 +943,12 @@ impl Construction {
             return Some(0.0);
         }
         join(&self.field(), a, b).map(|j| j.length)
+    }
+
+    /// The angle in which the shortest line from one point to another sets out.
+    pub(crate) fn riemann_heading(&self, from: Vec2, to: Vec2) -> Option<f64> {
+        let way = join(&self.field(), from, to)?.way();
+        Some(way.y.atan2(way.x))
     }
 
     pub(crate) fn riemann_curve_defined(&self, id: ObjectId) -> bool {
@@ -1560,6 +1599,45 @@ mod tests {
         };
         let right = (angle - PI / 2.0).abs().min((angle - 1.5 * PI).abs());
         assert!(right < 1e-6, "{angle}");
+    }
+
+    #[test]
+    fn lengths_and_radii_that_are_given_are_kept_and_the_foot_comes_first() {
+        let (mut c, _) = with_holes(&[(0.0, 0.0, 0.8), (3.0, 1.0, 0.3)]);
+        let a = point(&mut c, -4.0, 1.0);
+        let end = c.add_offset(a, 5.0, 60.0).unwrap();
+        let circle = c.add_circle_radius(a, 5.0).unwrap();
+        let radius = c.add_measure(Quantity::Radius, vec![circle]).unwrap();
+        assert_eq!(value(&c, radius), Some(5.0));
+        let far = |c: &Construction, x: ObjectId| {
+            let p = c.positions();
+            c.riemann_distance(p[&a], p[&x]).unwrap()
+        };
+        assert!((far(&c, end) - 5.0).abs() < 1e-7);
+        c.move_point(end, Vec2::new(-1.0, 3.0)).unwrap();
+        assert!((far(&c, end) - 5.0).abs() < 1e-7);
+        // It stands on the way to where it was dragged.
+        let (p, to) = (c.positions(), Vec2::new(-1.0, 3.0));
+        let d = |x: Vec2, y: Vec2| c.riemann_distance(x, y).unwrap();
+        assert!((d(p[&a], p[&end]) + d(p[&end], to) - d(p[&a], to)).abs() < 1e-6);
+
+        // A line that meets its perpendicular again behind the holes still gives the foot first.
+        let b = point(&mut c, 4.0, 2.0);
+        let line = c.add_line(a, b).unwrap();
+        for (x, y) in [(1.0, 4.0), (-3.0, -2.0), (0.5, -1.5), (5.0, 0.0)] {
+            let q = point(&mut c, x, y);
+            let drop = c.add_perpendicular(q, line).unwrap();
+            let foot = c.add_intersection(drop, line, 0).unwrap();
+            let p = c.positions();
+            let near = c.riemann_distance(p[&q], p[&foot]).unwrap();
+            for t in -20..=20 {
+                let on = c
+                    .add_point_on(line, Vec2::new(f64::from(t) * 0.3, 1.5))
+                    .unwrap();
+                let on = c.positions()[&on];
+                assert!(near <= c.riemann_distance(p[&q], on).unwrap() + 1e-7);
+            }
+        }
     }
 
     #[test]

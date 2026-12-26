@@ -146,6 +146,25 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'wind',
+    title: 'There and back in a wind',
+    blurb: 'The way against the wind takes longer than the way with it, and the places reached in the same time make circles that are carried off. Drag the middle of the marked circle to turn the wind.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('normed');
+      engine.set_gauge('lp', .5, 1);
+      engine.drag_shape(engine.shape_handles(0, 0, 1).length / 3 - 1, 0, 0, 1, .5, 0);
+      const [a, b] = [engine.add_point(-3, 0), engine.add_point(3, 0)];
+      const circles = [1, 2, 3].map((time) => engine.add_circle_radius(a, time));
+      const [there, back] = [engine.add_measure('distance', [a, b]), engine.add_measure('distance', [b, a])];
+      steps(engine, [
+        { action: 'draw', targets: circles, duration_ms: 2400, caption: 'Where one gets to in 1, 2 and 3 units of time' },
+        { action: 'indicate', targets: [there], duration_ms: 1300, caption: 'With the wind: speed 1.5' },
+        { action: 'indicate', targets: [back], duration_ms: 1300, caption: 'Against it: speed 0.5, three times as long' },
+      ]);
+    },
+  },
+  {
     id: 'lensing',
     title: 'Light past a black hole',
     blurb: 'A fan of light meets a hole: some rays are swallowed, some go round it, the rest are bent. Drag the hole, or make it heavier with the mass slider.',

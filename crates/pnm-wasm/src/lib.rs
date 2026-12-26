@@ -518,39 +518,16 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// Gives a normed plane another norm: `"lp"` with `q = 1/p` in `[0, 1]`, `"hexagon"`, or `"polygon"`, the
-    /// unit ball made from the polygon `polygon` of the document (see `norm::Gauge::from_polygon`). One drag
-    /// is one undo step; the lengths drawn keep their measures where they can. Returns how many could not.
-    /// `share` below 1 is that part of the way from the norm it had; calls after one `begin_action` are one undo step.
-    pub fn set_gauge(
-        &mut self,
-        kind: &str,
-        q: f64,
-        polygon: Option<u32>,
-        share: f64,
-    ) -> Result<u32, JsValue> {
+    /// Gives a normed plane another norm: `"lp"` with `q = 1/p` in `[0, 1]`, or `"hexagon"`. One drag is one undo step; the
+    /// lengths drawn keep their measures where they can. Returns how many could not. `share` below 1 is that part of the way
+    /// from the norm it had; calls after one `begin_action` are one undo step.
+    pub fn set_gauge(&mut self, kind: &str, q: f64, share: f64) -> Result<u32, JsValue> {
         let gauge = match kind {
             "lp" => GaugeConfig::lp(q),
             "hexagon" => GaugeConfig {
                 kind: GaugeKind::Hexagon,
                 ..GaugeConfig::lp(0.0)
             },
-            "polygon" => {
-                let corners = self.polygon_corners(polygon)?;
-                let Some(pnm_core::norm::Gauge::Polygon(ball)) =
-                    pnm_core::norm::Gauge::from_polygon(&corners)
-                else {
-                    return Err(JsValue::from_str(
-                        "this polygon makes no unit ball (it needs an area and at most 16 corners when mirrored)",
-                    ));
-                };
-                GaugeConfig {
-                    kind: GaugeKind::Polygon,
-                    corners: Corners::new(&ball)
-                        .ok_or_else(|| JsValue::from_str("too many corners"))?,
-                    ..GaugeConfig::lp(0.0)
-                }
-            }
             _ => return Err(JsValue::from_str("unknown norm")),
         };
         self.end_turn();
@@ -560,17 +537,19 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// Gives a Hilbert geometry another domain (`"triangle"`, `"square"`, `"hexagon"`, `"disk"`, or `"polygon"`,
-    /// the convex hull of the polygon `polygon` of the document), measured by Funk's distance when `funk`. `share` as in
-    /// `set_gauge`.
-    pub fn set_domain(
-        &mut self,
-        kind: &str,
-        funk: bool,
-        polygon: Option<u32>,
-        share: f64,
-    ) -> Result<(), JsValue> {
-        let kind_of = match kind {
+    /// Lets the wind of a normed plane die down; `share` and the result as in `set_gauge`.
+    pub fn still_air(&mut self, share: f64) -> Result<u32, JsValue> {
+        self.end_turn();
+        self.history
+            .still_air(&mut self.construction, share)
+            .map(|loosened| loosened.try_into().unwrap_or(u32::MAX))
+            .map_err(js_error)
+    }
+
+    /// Gives a Hilbert geometry another domain (`"triangle"`, `"square"`, `"hexagon"`, `"disk"`, or `"polygon"`, the one it
+    /// has been given by hand), measured by Funk's distance when `funk`. `share` as in `set_gauge`.
+    pub fn set_domain(&mut self, kind: &str, funk: bool, share: f64) -> Result<(), JsValue> {
+        let kind = match kind {
             "triangle" => DomainKind::Triangle,
             "square" => DomainKind::Square,
             "hexagon" => DomainKind::Hexagon,
@@ -578,25 +557,18 @@ impl PnmEngine {
             "polygon" => DomainKind::Polygon,
             _ => return Err(JsValue::from_str("unknown domain")),
         };
-        let corners = if kind_of == DomainKind::Polygon {
-            let hull = pnm_core::norm::convex_hull(&self.polygon_corners(polygon)?);
-            Corners::new(&hull)
-                .filter(|_| hull.len() >= 3)
-                .ok_or_else(|| JsValue::from_str("the domain needs 3 to 16 corners"))?
-        } else {
-            Corners::default()
+        let corners = match self.construction.geometry.domain {
+            Some(now) if kind == DomainKind::Polygon => now.corners,
+            _ => Corners::default(),
+        };
+        let domain = DomainConfig {
+            kind,
+            funk,
+            corners,
         };
         self.end_turn();
         self.history
-            .set_domain(
-                &mut self.construction,
-                DomainConfig {
-                    kind: kind_of,
-                    funk,
-                    corners,
-                },
-                share,
-            )
+            .set_domain(&mut self.construction, domain, share)
             .map_err(js_error)
     }
 
@@ -1030,6 +1002,48 @@ impl PnmEngine {
         self.construction.metric_boundary()
     }
 
+    /// Where the shape of a normed plane or of a Hilbert geometry can be taken hold of, as `[x, y, kind, ...]`: 0 a corner,
+    /// 1 the middle of a side, 2 the place that says what `p` is. The unit circle is the one drawn about `(cx, cy)` with the
+    /// radius `r`; a domain is where it is, for `(0, 0)` and 1.
+    pub fn shape_handles(&self, cx: f64, cy: f64, r: f64) -> Vec<f64> {
+        self.construction
+            .shape_handles()
+            .into_iter()
+            .flat_map(|h| [cx + r * h.at.x, cy + r * h.at.y, h.kind as u8 as f64])
+            .collect()
+    }
+
+    /// Drags one of those handles to `(x, y)` (see `History::drag_shape`); returns where it is then, empty when there is no
+    /// such handle.
+    pub fn drag_shape(
+        &mut self,
+        handle: u32,
+        cx: f64,
+        cy: f64,
+        r: f64,
+        x: f64,
+        y: f64,
+    ) -> Vec<f64> {
+        self.end_turn();
+        let to = Vec2::new((x - cx) / r, (y - cy) / r);
+        self.history
+            .drag_shape(&mut self.construction, handle as usize, to)
+            .map(|at| vec![cx + r * at.x, cy + r * at.y])
+            .unwrap_or_default()
+    }
+
+    /// The unit circle of a normed plane drawn about `(cx, cy)` with the radius `r`, closed: `[x0, y0, ...]`.
+    pub fn unit_circle(&self, cx: f64, cy: f64, r: f64, pixels_per_unit: f64) -> Vec<f64> {
+        let gauge = self.construction.geometry.gauge.and_then(|g| g.gauge());
+        gauge.map_or_else(Vec::new, |gauge| {
+            gauge
+                .outline(r * pixels_per_unit, 0.25)
+                .into_iter()
+                .flat_map(|p| [cx + r * p.x, cy + r * p.y])
+                .collect()
+        })
+    }
+
     /// The circle of a normed plane or Hilbert geometry with centre `(cx, cy)` through `(x, y)`, as a closed
     /// polyline `[x0, y0, ...]`; empty where there is none.
     pub fn metric_circle_preview(
@@ -1051,21 +1065,6 @@ impl PnmEngine {
             .into_iter()
             .map(|id| id.0)
             .collect()
-    }
-
-    fn polygon_corners(&self, polygon: Option<u32>) -> Result<Vec<Vec2>, JsValue> {
-        let id = polygon.ok_or_else(|| JsValue::from_str("select a polygon first"))?;
-        let Some(ObjectKind::Polygon { vertices }) =
-            self.construction.get(ObjectId(id)).map(|o| &o.kind)
-        else {
-            return Err(JsValue::from_str("select a polygon first"));
-        };
-        let positions = self.construction.positions();
-        vertices
-            .iter()
-            .map(|v| positions.get(v).copied())
-            .collect::<Option<Vec<Vec2>>>()
-            .ok_or_else(|| JsValue::from_str("the polygon is not defined"))
     }
 
     /// `[k1, k2]` of a Cayley–Klein document; empty for any other.

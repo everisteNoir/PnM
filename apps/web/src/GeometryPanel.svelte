@@ -11,7 +11,7 @@
   import MathText from './lib/MathText.svelte';
   import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, snapSize, surfaceNamed, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
-  import type { Construction, FlowKind, PnmEngine } from './lib/types';
+  import type { Construction, DomainKind, FlowKind, PnmEngine } from './lib/types';
 
   const WORLD_SCALE = 52;
 
@@ -257,10 +257,13 @@
   }
 
   /** Gives the plane the norm; the lengths drawn keep their measure where they can. */
-  function setGauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon?: number, share = 1): boolean {
+  function setGauge(kind: 'lp' | 'hexagon', q: number, share = 1): boolean {
+    return changeGauge((engine) => engine.set_gauge(kind, q, share), share);
+  }
+  function changeGauge(change: (engine: PnmEngine) => number, share: number): boolean {
     if (!engine || family !== 'normed') return false;
     try {
-      const loosened = engine.set_gauge(kind, q, polygon, share);
+      const loosened = change(engine);
       refresh(share < 1);
       status = loosened ? `${loosened} length${loosened === 1 ? '' : 's'} could not be kept with this norm` : `${gaugeName(snapshot.geometry?.gauge)} — a circle is a copy of its unit circle`;
       return true;
@@ -301,7 +304,7 @@
   function gaugeTo(q: number): void {
     if (shaping) { shaping.next = () => gaugeTo(q); return; }
     const from = snapshot.geometry?.gauge?.kind === 'lp' ? snapshot.geometry.gauge.q ?? 0 : null;
-    if (from === null) { reshape((share) => setGauge('lp', q, undefined, share)); return; }
+    if (from === null) { reshape((share) => setGauge('lp', q, share)); return; }
     beginGauge();
     const t0 = performance.now();
     const step = (now: number) => {
@@ -485,13 +488,9 @@
     kick();
   }
 
-  /** The polygon that is selected, for a drawn unit circle or domain. */
-  const selectedPolygon = (): number | undefined => (selectedId !== null && snapshot.objects.find((o) => o.id === selectedId)?.kind.type === 'polygon' ? selectedId : undefined);
   /** Takes the flat plane to a normed one, through K = 0, and gives it the norm. */
-  async function chooseNorm(kind: 'lp' | 'hexagon' | 'polygon', q: number): Promise<void> {
+  async function chooseNorm(kind: 'lp' | 'hexagon', q: number): Promise<void> {
     if (!engine) return;
-    const polygon = selectedPolygon();
-    if (kind === 'polygon' && polygon === undefined) { status = 'Select a polygon first: its shape becomes the unit circle'; return; }
     planeOpen = null;
     if (family !== 'normed') {
       if (!bendable) { chooseGeometry('normed'); if (family !== 'normed') return; }
@@ -502,18 +501,16 @@
       }
     } else if (kind === 'lp' && (snapshot.geometry?.gauge?.kind ?? 'lp') === 'lp') return;
     if (kind === 'lp') { gaugeTo(q); return; }
-    reshape((share) => setGauge(kind, q, polygon, share));
+    reshape((share) => setGauge(kind, q, share));
   }
 
   /** Gives a Hilbert geometry another domain, or Funk's distance; the figure stays where it is. */
-  function setDomain(kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon', funk: boolean): void {
+  function setDomain(kind: DomainKind, funk: boolean): void {
     if (!engine || family !== 'hilbert') return;
-    const polygon = selectedPolygon();
-    if (kind === 'polygon' && polygon === undefined) { status = 'Select a convex polygon first: it becomes the domain'; return; }
     reshape((share) => {
       if (!engine || family !== 'hilbert') return false;
       try {
-        engine.set_domain(kind, funk, polygon, share);
+        engine.set_domain(kind, funk, share);
         refresh(share < 1);
         status = `${planeName(family, 0, 1)} — the edge is infinitely far away`;
         return true;
@@ -747,7 +744,7 @@
                 {/each}
               </div>
               <div class="ck-side">
-              <button class="bend-switch ck-absolute" role="switch" aria-checked={showAbsolute} disabled={family !== 'cayley_klein'} data-tip={family !== 'cayley_klein' ? 'Drawn in the five new cells, where it is not the edge of the picture' : undefined} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>
+              {#if family === 'cayley_klein'}<button class="bend-switch ck-absolute" transition:slide={{ duration: 240 }} role="switch" aria-checked={showAbsolute} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>{/if}
               <p class="curv-group">Other geometries</p>
               {#each MENU as info (info.id)}
                 <button role="radio" aria-checked={info.id === (space ? 'riemannian' : family)} class:current={info.id === (space ? 'riemannian' : family)} onclick={() => { if (info.id === 'riemannian') { void chooseRiemann(); return; } if (info.id === 'inversive') { void chooseInversive(); return; } planeOpen = null; chooseGeometry(info.id); }}><span class="ck-name"><svg viewBox="0 0 24 24" aria-hidden="true">{@html info.icon}</svg>{info.name}</span><em>{info.model}</em></button>
@@ -756,7 +753,8 @@
               {#if moreOpen}
                 <div id="ck-more" transition:slide={{ duration: 260 }}>
                   {#each NORMED as entry (entry.name)}
-                    {@const on = normed && (snapshot.geometry?.gauge?.kind ?? 'lp') === entry.kind}
+                    {@const kind = snapshot.geometry?.gauge?.kind ?? 'lp'}
+                    {@const on = normed && (kind === 'polygon' ? 'hexagon' : kind) === entry.kind}
                     <button role="radio" aria-checked={on} class:current={on} onclick={() => void chooseNorm(entry.kind, entry.q ?? 0)}><MathText text={entry.name} /><em><MathText text={entry.tag} /></em></button>
                   {/each}
                   {#each MORE as info (info.id)}
@@ -783,9 +781,8 @@
           <button onclick={() => gaugeTo(.5)}>2 Euclid</button>
           <button onclick={() => gaugeTo(0)}>∞ Chebyshev</button>
         </div>
-      {:else}
-        <p class="bend-note" transition:slide={{ duration: 240 }}>{gauge?.kind === 'hexagon' ? 'The unit circle is a regular hexagon: the plane of a hexagonal grid, where Birkhoff perpendicularity goes both ways.' : 'The unit circle is the polygon that was selected, mirrored through its centre and scaled to the area of a circle.'}</p>
       {/if}
+      <p class="bend-note">Drag the marks of the unit circle to shape it, and its middle to raise a wind. {#if gauge?.kind === 'polygon'}<button class="link" transition:glide={{ y: 0, duration: 200 }} onclick={() => reshape((share) => setGauge('hexagon', 0, share))}>Regular hexagon</button> {/if}{#if gauge?.wind}<button class="link" transition:glide={{ y: 0, duration: 200 }} onclick={() => reshape((share) => changeGauge((engine) => engine.still_air(share), share))}>Still air</button>{/if}</p>
     {:else if hilbert}
       <div class="domain-row" role="radiogroup" aria-label="Domain">
         {#each DOMAINS.filter((entry) => entry.kind !== 'disk' || snapshot.geometry?.domain?.kind === 'disk') as entry (entry.kind)}
@@ -794,6 +791,7 @@
         {/each}
         <button class="bend-switch" role="switch" aria-checked={!!snapshot.geometry?.domain?.funk} aria-label="Funk distance" data-tip="Funk's distance is not symmetric: Hilbert's is the mean of the two ways" onclick={() => setDomain(snapshot.geometry?.domain?.kind ?? 'triangle', !snapshot.geometry?.domain?.funk)}><span class:on={!snapshot.geometry?.domain?.funk}>Hilbert</span><i class:on={!!snapshot.geometry?.domain?.funk}></i><span class:on={!!snapshot.geometry?.domain?.funk}>Funk</span></button>
       </div>
+      <p class="bend-note">Drag a corner to shape the domain, or pull out a side.</p>
     {:else if inversive}
       <div class="domain-row" role="radiogroup" aria-label="Kind of flow">
         {#each FLOWS as entry (entry.kind)}

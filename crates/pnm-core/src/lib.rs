@@ -51,6 +51,7 @@ mod round_cone;
 mod scone;
 mod sconic;
 mod sconstruct;
+pub mod shape;
 pub mod solid;
 pub mod space;
 mod sparse;
@@ -97,7 +98,7 @@ pub const MAX_TRANSFORM_PARAMETER: f64 = 1_000_000.0;
 /// Most steps in a presentation timeline.
 pub const MAX_TIMELINE_STEPS: usize = 2_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Vec2 {
     pub x: f64,
@@ -1428,7 +1429,12 @@ impl Construction {
         length: f64,
         degrees: f64,
     ) -> Result<ObjectId, GeometryError> {
-        let engines = self.is_hyperbolic() || self.is_spherical() || self.is_elliptic();
+        let engines = self.is_hyperbolic()
+            || self.is_spherical()
+            || self.is_elliptic()
+            || self.is_metric_plane()
+            || self.is_riemannian()
+            || self.glue().is_some();
         if self.is_curved() && !engines {
             return Err(GeometryError::InvalidProject(
                 "a point at a given distance is not supported in this geometry".into(),

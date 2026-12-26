@@ -463,14 +463,15 @@ impl Construction {
         }
     }
 
-    /// The dimension line of a straight segment, drawn as in the Euclidean plane.
+    /// The dimension line of a straight segment, drawn as in the Euclidean plane; where the way back is another it stands on
+    /// the right of the way there, so that both can be seen.
     pub(crate) fn flat_dimension(&self, pa: Vec2, pb: Vec2, offset: f64) -> Option<Dimension> {
         let direction = (pb - pa) * (1.0 / pa.distance(pb));
         if !direction.x.is_finite() || !direction.y.is_finite() {
             return None;
         }
         let mut normal = Vec2::new(-direction.y, direction.x);
-        if !lower_side(Vec2::ZERO, normal) {
+        if self.geometry.one_way() || !lower_side(Vec2::ZERO, normal) {
             normal = normal * -1.0;
         }
         let at = |p: Vec2, k: f64| p + normal * (offset * k);

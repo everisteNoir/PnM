@@ -7,7 +7,7 @@
 //! not with the size of the document.
 
 use crate::bend::{is_flat_variant, settle_curvature, Blockers, LengthPlan, MIN_CURVATURE};
-use crate::geometry::{GeometryFamily, Passing};
+use crate::geometry::{GaugeConfig, GeometryFamily, Passing};
 use crate::{
     Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Parameter, Vec2,
 };
@@ -846,11 +846,30 @@ impl History {
     }
 
     /// Gives a normed plane another norm, or that `share` of the way to it, keeping the lengths drawn where it can; one drag
-    /// of the p slider or one such way (see `begin_action`) is one undo step. Returns how many lengths could not be kept.
+    /// of the p slider or one such way (see `begin_action`) is one undo step. The wind stays, as far as the new unit circle
+    /// has room for it. Returns how many lengths could not be kept.
     pub fn set_gauge(
         &mut self,
         construction: &mut Construction,
-        gauge: crate::geometry::GaugeConfig,
+        gauge: GaugeConfig,
+        share: f64,
+    ) -> Result<usize, GeometryError> {
+        self.regauge(construction, |had| gauge.in_wind(had.wind), share)
+    }
+
+    /// Lets the wind of a normed plane die down, or that `share` of the way, as [`Self::set_gauge`] does its norm.
+    pub fn still_air(
+        &mut self,
+        construction: &mut Construction,
+        share: f64,
+    ) -> Result<usize, GeometryError> {
+        self.regauge(construction, |had| had.in_wind(Vec2::ZERO), share)
+    }
+
+    fn regauge(
+        &mut self,
+        construction: &mut Construction,
+        to: impl Fn(GaugeConfig) -> GaugeConfig,
         share: f64,
     ) -> Result<usize, GeometryError> {
         let began = match self.undo.last() {
@@ -862,6 +881,7 @@ impl History {
         let merged = began.is_some();
         let mut plan = if merged { self.lengths.take() } else { None };
         let began = began.unwrap_or_else(|| construction.clone());
+        let gauge = to(began.geometry.gauge.unwrap_or(GaugeConfig::lp(0.5)));
         let (after, loosened) = began.regauged_planned(gauge, share, &mut plan)?;
         self.lengths = plan;
         if merged {
@@ -878,6 +898,42 @@ impl History {
         }
         *construction = after;
         Ok(loosened)
+    }
+
+    /// Drags the handle `handle` of the shape of a normed plane or of a Hilbert geometry to `to` (see
+    /// `Construction::shaped`); one drag (see `begin_action`) is one undo step, and handles are counted as they were when it
+    /// began. Returns where the handle is then, `None` when there is no such handle.
+    pub fn drag_shape(
+        &mut self,
+        construction: &mut Construction,
+        handle: usize,
+        to: Vec2,
+    ) -> Option<Vec2> {
+        let began = match self.undo.last() {
+            Some(Operation::Bend { before, .. })
+                if self.gesture_open && before.is_metric_plane() =>
+            {
+                Some((**before).clone())
+            }
+            _ => None,
+        };
+        let merged = began.is_some();
+        let began = began.unwrap_or_else(|| construction.clone());
+        let (after, at) = began.shaped(handle, to)?;
+        if merged {
+            if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
+                **last = after.clone();
+                self.redo.clear();
+            }
+        } else if after != began {
+            self.push(Operation::Bend {
+                before: Box::new(began),
+                after: Box::new(after.clone()),
+            });
+            self.gesture_open = true;
+        }
+        *construction = after;
+        Some(at)
     }
 
     /// Puts a black hole at a free point or at `at`. The masses given to it next belong to the same step, and so does

@@ -148,8 +148,27 @@ All notable changes to PnM are documented here.
   what is built. In place of one parallel through a point there are the two **limiting parallels**, which meet the line at infinity; the
   angles of a cube are below 90° and get smaller as it grows. Drawings that have objects in space open in it.
 
+- **Shape the space with your hands.** The unit circle of a normed plane and the domain of a Hilbert geometry have faint dots on them that light up as
+  the pointer comes near. Drag a corner, pull out the middle of a side to make another, push a corner in to be rid of it; on an ℓp circle one dot on
+  the diagonal changes p. Circles, distances and the grid follow at once, the points stay, and one drag is one undo step. The shape stays convex: a corner
+  that can go no further slides along the limit. It takes the place of the **Drawn** norm and of **Selected polygon**; drawings made with them still open,
+  and can be shaped on. See `docs/NORMED.md`.
+- **Wind in a normed plane.** Drag the middle of the marked unit circle off, and distance is the time of a journey in a steady wind: shorter with it
+  than against it, with circles carried off like rings on a stream. A perpendicular is the quickest way to the line, a bisector the places
+  reached at the same time from two points. **Still air** lets it die down. The example *There and back in a wind* shows it.
+
 ### Changed
 
+- **One toolbar for every geometry.** It is the toolbar of the Euclidean plane with what has no meaning in a geometry taken out and what only
+  that geometry has put in: at the end of a family, below a thin line, or, for black holes, in a family of its own at the end. A tool that two
+  geometries share is in the same place in both. Each page of the guide starts with one line that says what is missing and what is new.
+- **Tools that were missing for no reason are there now:** a circle by its radius, a segment by its length, medians and the foot of a
+  perpendicular in the normed planes and among black holes (the first three in Hilbert geometry too), the half turn of a normed plane, medians
+  and feet on all nine planes, feet on the elliptic plane, texts and segments of a given length on the torus, the Möbius strip and the Klein bottle,
+  and perspectivities and involutions of the projective plane.
+- **What cannot be used is not shown.** Buttons used to go dim. The axes, the grid, the choice of a model at K = 0, the geometry button in 3D,
+  **Snap to grid** and **Export GeoGebra** now fold away where they do nothing, and their lines in the menus and their keys go with them. The buttons
+  beside them slide into the room. Whether the grid and the axes are on is remembered for when they come back.
 - **K, Time and the p slider keep all lengths of much larger figures.** They used to in figures of up to 16 points; now in
   figures of up to 250 points and 400 lengths. Points move as evenly as before, and what does not fit is counted as before.
 - **The Time slider reaches all nine planes.** It stands beside K wherever the table of nine does, also in the hyperbolic,
