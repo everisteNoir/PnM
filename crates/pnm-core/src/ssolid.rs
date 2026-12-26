@@ -999,6 +999,14 @@ impl Construction {
             .collect()
     }
 
+    /// Where a point of the space turned by `turn` is seen; `None` when it is out of sight.
+    pub fn sphere_point_seen(&self, id: SolidId, turn: f64) -> Option<Vec3> {
+        match self.sphere_values().get(&id)? {
+            SValue::Point(p) => seen(turned(*p, turn)),
+            _ => None,
+        }
+    }
+
     /// The place the document keeps for what is seen at `p` in the space turned by `turn`.
     pub fn sphere_space_kept(p: Vec3, turn: f64) -> Vec3 {
         chart(turned(lift(p), -turn))
@@ -1659,7 +1667,10 @@ mod tests {
         let p = v(0.5, -0.7, 0.2);
         let kept = Construction::sphere_space_kept(p, 2.2);
         let id = c.add_solid_point(kept).unwrap();
-        assert!(chart(turned(place(&c, id), 2.2)).sub(p).length() < 1e-12);
+        assert!(c.sphere_point_seen(id, 2.2).unwrap().sub(p).length() < 1e-12);
+        // Half a turn away it is on the far side, out of sight when it was near enough to the middle.
+        c.move_solid_point(id, v(0.01, 0.0, 0.0)).unwrap();
+        assert!(c.sphere_point_seen(id, 0.0).is_some() && c.sphere_point_seen(id, PI).is_none());
     }
 
     #[test]

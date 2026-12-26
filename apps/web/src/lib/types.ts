@@ -205,13 +205,16 @@ export function isCurveObject(object: GeometryObject): boolean {
 
 export type FlowKind = 'turn' | 'spiral' | 'stretch';
 
+/** What is added to the id of an object of the plane among the items of the space of a spherical document (see `space_json`). */
+export const PLANE_FIGURE = 2 ** 31;
+
 export interface Construction {
   schema_version: number;
   next_id: number;
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring'; size: number }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean } };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring'; size: number }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean }; /** Whether a spherical document is shown in 3D as space, the 3-sphere, rather than as the globe. */ space?: boolean };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -399,7 +402,7 @@ export interface PnmEngine {
   surface_to_plane(ray: Float64Array, near: Float64Array): Float64Array;
   /** The heights `[from, to]` between which the surface shown fades out; empty when all of it is there. */
   surface_fade(): Float64Array;
-  /** The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane or of spacetime dissolves; empty elsewhere. */
+  /** The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane or of spacetime, or the space of a spherical document, dissolves; empty elsewhere. */
   surface_reach(): Float64Array;
   /** Shows the flat sheets of a plane at K = 0 in a unit that brings the figure into what is seen of them. */
   fit_surface(): void;
@@ -508,6 +511,12 @@ export interface PnmEngine {
   set_masses(holes: Uint32Array | number[], mass: number): void;
   /** Takes the plane to a curved surface, or to the plane of the black holes; the size given next belongs to the same undo step. */
   enter_surface(kind: 'holes' | 'wormhole' | 'saddle' | 'ring', size: number, remove: boolean): BendReport;
+  /** Shows a spherical document in 3D as space, the 3-sphere, or as the globe; one undo step. Solids are in the way of the globe. */
+  set_sphere_space(space: boolean, remove: boolean): BendReport;
+  /** Turns that space in the 3D view by an angle in radians, π for its far half; places in space are given and taken as seen then. */
+  set_space_turn(angle: number): void;
+  /** The place the document keeps for one seen in that space, to drag a point of the plane (`z = 0`) there; empty when there is none. */
+  kept_in_space(x: number, y: number, z: number): Float64Array;
   /** Gives the surface another size; one drag is one undo step. */
   set_surface_size(size: number): void;
   /** Repeats the figure in the kaleidoscope of two numbers, with its mirrors or only its turns, and its tiles drawn or not (`plain`); `p = 0` ends it. */
