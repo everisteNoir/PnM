@@ -517,9 +517,19 @@ export interface PnmEngine {
   /** Gives holes another mass; one drag is one undo step. */
   set_masses(holes: Uint32Array | number[], mass: number): void;
   /** Takes the plane to a curved surface, or to the plane of the black holes or of the cosmic strings; the size given next belongs to the same undo step. */
-  enter_surface(kind: 'holes' | 'strings' | 'wormhole' | 'saddle' | 'ring', size: number, remove: boolean): BendReport;
+  enter_surface(kind: 'holes' | 'strings' | 'wormhole' | 'saddle' | 'ring' | 'wheel', size: number, remove: boolean): BendReport;
   /** Gives the surface another size; one drag is one undo step. */
   set_surface_size(size: number): void;
+  /** Gives the potter's wheel one of the outlines to begin with, in one undo step with the sizes given before and after. */
+  set_outline(name: string): void;
+  /** Which of those the outline is; empty when it has been shaped by hand. */
+  outline_name(): string;
+  /** The outline, `r` from the axis and `z` up: how many points the curve has, `r, z` of each, then `[r, z, kind, ...]` of the places it can be taken hold of, as in `shape_handles`. */
+  outline(): Float64Array;
+  /** Drags one of them to `(r, z)`; one `begin_action` is one undo step. Returns where it is then. */
+  drag_outline(handle: number, r: number, z: number): Float64Array;
+  /** The `(r, z)` under a ray of the 3D view, in the plane through the axis that faces it. */
+  outline_under(ray: Float64Array): Float64Array;
   /** Repeats the figure in the kaleidoscope of two numbers, with its mirrors or only its turns, and its tiles drawn or not (`plain`); `p = 0` ends it. */
   set_symmetry(p: number, q: number, turns: boolean, plain: boolean): void;
   /** The curvature such a kaleidoscope needs: 1, 0 or -1. */
@@ -552,7 +562,7 @@ export interface PnmEngine {
   set_twist(twist: number): void;
   /** The curvature over the view `[x0, y0, x1, y1]` from -1 to 1, `rows` of `columns` from the lower left. */
   riemann_tint(view: Float64Array | number[], columns: number, rows: number): Float64Array;
-  /** `[kind, size, twist]` of the curved surface of the 3D view; empty when there is none. */
+  /** `[kind, size, twist, ...]` of the curved surface of the 3D view, then the nodes of its outline; empty when there is none. */
   surface_state(): Float64Array;
   /** That surface as a grid: how many places are in a row and in a turn, then `x, y, z` and the curvature of each, turn by turn. */
   surface_mesh(): Float64Array;

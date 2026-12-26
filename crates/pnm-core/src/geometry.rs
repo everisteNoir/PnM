@@ -99,14 +99,16 @@ pub struct Corners {
 
 impl Default for Corners {
     fn default() -> Self {
-        Self {
-            len: 0,
-            at: [crate::Vec2::ZERO; crate::norm::MAX_CORNERS],
-        }
+        Self::NONE
     }
 }
 
 impl Corners {
+    pub const NONE: Self = Self {
+        len: 0,
+        at: [crate::Vec2::ZERO; crate::norm::MAX_CORNERS],
+    };
+
     /// `None` when there are more corners than a document keeps.
     pub fn new(corners: &[crate::Vec2]) -> Option<Self> {
         let mut out = Self::default();
@@ -312,6 +314,8 @@ pub enum SurfaceKind {
     Saddle,
     /// The torus of revolution.
     Ring,
+    /// The potter's wheel: an outline turned about an axis (see `wheel`).
+    Wheel,
 }
 
 /// Which surface it is, and how much it is curved.
@@ -320,6 +324,9 @@ pub enum SurfaceKind {
 pub struct SurfaceConfig {
     pub kind: SurfaceKind,
     pub size: f64,
+    /// The nodes of the outline on a potter's wheel; only that surface has one.
+    #[serde(default, skip_serializing_if = "Corners::is_empty")]
+    pub outline: Corners,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]

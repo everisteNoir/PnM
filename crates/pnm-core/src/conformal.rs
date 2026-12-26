@@ -4,10 +4,10 @@
 //! and a direction together with its Jacobi field: how far a neighbouring line has moved away. That field turns
 //! "find the line from `a` to `b`" into Newton's method, and gives the length of a circle.
 //!
-//! The factors used here are `(1 + Σ mᵢ/rᵢ)²`, the optical metric of black holes at rest, and those of three
-//! surfaces (see `docs/RIEMANNIAN.md` and `surfaces`). All but the ring are curved negatively everywhere, so there is
-//! exactly one line from `a` to `b` for each way round the holes; the shortest of them is the distance. On the ring,
-//! which is curved both ways, several paths are pulled tight and the shortest is taken.
+//! The factors used here are `(1 + Σ mᵢ/rᵢ)²`, the optical metric of black holes at rest, and those of four
+//! surfaces (see `docs/RIEMANNIAN.md` and `surfaces`). All but the ring and the potter's wheel are curved negatively
+//! everywhere, so there is exactly one line from `a` to `b` for each way round the holes; the shortest of them is the
+//! distance. On those two, which are curved both ways, several paths are pulled tight and the shortest is taken.
 //!
 //! Among cosmic strings the factor is `Π rᵢ^(−δᵢ)`: the plane is flat but for the tip of a cone at each string, where the
 //! part `δ` of a full turn is missing. It can be laid out on paper along any path (see [`Laid`]), where a line is straight,
@@ -15,9 +15,11 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
+use std::rc::Rc;
 
 use crate::quotient::Glue;
 use crate::surfaces::{ring_glue, RING_WIDTH};
+use crate::wheel::{Spot, Wheel};
 use crate::{Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
 
 /// A step of a traced line, as a part of the distance to the nearest hole.
@@ -104,6 +106,8 @@ pub(crate) enum Shape {
     /// `1 + ρ cos φ`, the torus of revolution whose tube has `ρ` times the radius of the ring. The chart is a rectangle
     /// with its sides glued, `y` the height at which angles are kept.
     Ring(f64),
+    /// `r / ρ` of an outline turned about an axis, the `wheel` of the field.
+    Wheel,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -111,6 +115,7 @@ pub(crate) struct Field {
     pub shape: Shape,
     /// Where each hole is, and its mass.
     pub holes: Vec<(Vec2, f64)>,
+    pub wheel: Option<Rc<Wheel>>,
 }
 
 /// A path among strings laid out on paper, from its start. How a step there is turned and stretched against the one in the
@@ -277,6 +282,17 @@ impl Field {
                 return round(g, -2.0 * g * q, 8.0 * g * q * q);
             }
             Shape::Saddle(s) => return round(s * s * dot(x, x), 2.0 * s * s, 0.0),
+            Shape::Wheel => {
+                let spot = self.spot(x);
+                let (first, second) = spot.slopes();
+                return Jet {
+                    value: spot.factor().ln(),
+                    slope: x * first,
+                    xx: first + second * x.x * x.x,
+                    xy: second * x.x * x.y,
+                    yy: first + second * x.y * x.y,
+                };
+            }
             Shape::Ring(part) => {
                 let w = Self::winding(part);
                 let (sin, cos) = (w * x.y).sin_cos();
@@ -318,6 +334,16 @@ impl Field {
         self.holes.first().map_or(0.0, |(_, a)| a * a)
     }
 
+    /// The place of the outline above `x`.
+    fn spot(&self, x: Vec2) -> Spot {
+        let flat = Spot {
+            rho: x.length(),
+            r: x.length(),
+            ..Spot::default()
+        };
+        self.wheel.as_ref().map_or(flat, |w| w.at(x.length()))
+    }
+
     /// The factor `λ`; infinite at a hole.
     pub(crate) fn factor(&self, x: Vec2) -> f64 {
         match self.shape {
@@ -329,6 +355,7 @@ impl Field {
             Shape::Neck if self.holes.is_empty() => return 1.0,
             Shape::Neck => return 1.0 + self.neck() / dot(x, x),
             Shape::Saddle(s) => return 1.0 + s * s * dot(x, x),
+            Shape::Wheel => return self.spot(x).factor(),
             Shape::Ring(part) => {
                 return (1.0 - part * part) / (1.0 - part * (Self::winding(part) * x.y).cos())
             }
@@ -354,6 +381,7 @@ impl Field {
             Shape::Neck if self.holes.is_empty() => 0.0,
             Shape::Neck => 0.25 / self.neck(),
             Shape::Saddle(s) => 4.0 * s * s,
+            Shape::Wheel => self.wheel.as_ref().map_or(0.0, |w| w.strongest),
             // On the innermost circle.
             Shape::Ring(part) => self
                 .curvature(Vec2::new(0.0, ring_glue(part).height * 0.5))
@@ -378,6 +406,10 @@ impl Field {
         match self.shape {
             Shape::Saddle(s) if s > 0.0 => return x.length().hypot(1.0 / s),
             Shape::Ring(part) => return (1.0 / part).acosh() / Self::winding(part),
+            Shape::Wheel => {
+                let wheel = self.wheel.as_ref();
+                return wheel.map_or(f64::INFINITY, |w| w.scale(x.length()));
+            }
             _ => {}
         }
         self.holes
@@ -859,6 +891,40 @@ impl Field {
         Some(j)
     }
 
+    /// On a wheel. The shortest line goes round the axis by half a turn at most: where one goes farther, its mirror image has
+    /// come to the same place in the same time, and the corner the two make there can be cut.
+    fn join_over(&self, a: Vec2, b: Vec2, wheel: &Wheel) -> Option<Join> {
+        let mut best = self.settle(&mut self.dotted(&[a, b]), None);
+        let short = |j: &Join| j.length <= wheel.alone;
+        if best.as_ref().is_some_and(short) || a == Vec2::ZERO || b == Vec2::ZERO {
+            return best;
+        }
+        // Not over the top of a hump but beside it, or by way of a neck.
+        let turn = turn_between(a, b);
+        let steps = (turn.abs() / 0.3).ceil().max(2.0);
+        let (from, to) = (a.length(), b.length());
+        for neck in std::iter::once(None).chain(wheel.necks.iter().map(Some)) {
+            let (from, to) = neck.map_or((from, to), |r| (*r, *r));
+            let round = |k: usize| {
+                let t = k as f64 / steps;
+                turned(a, turn * t) * (from.powf(1.0 - t) * to.powf(t) / a.length())
+            };
+            let mut corners = vec![a];
+            corners.extend((0..=steps as usize).map(round));
+            corners.push(b);
+            corners.dedup_by(|p, q| p.distance(*q) <= PARAMETER_TOLERANCE * from.max(to));
+            let last = corners.len() - 1;
+            (corners[0], corners[last]) = (a, b);
+            let under = best.as_ref().map(|j| j.length);
+            if let Some(j) = self.settle(&mut self.dotted(&corners), under) {
+                if under.is_none_or(|u| j.length < u) {
+                    best = Some(j);
+                }
+            }
+        }
+        best
+    }
+
     /// The shortest line on the ring, from `a` to the copy of `b` it ends at.
     fn join_round(&self, a: Vec2, b: Vec2, glue: Glue) -> Option<Join> {
         let Shape::Ring(part) = self.shape else {
@@ -907,6 +973,9 @@ impl Field {
     fn search(&self, a: Vec2, b: Vec2) -> Option<Join> {
         if !self.holds(a) || !self.holds(b) {
             return None;
+        }
+        if let Some(wheel) = &self.wheel {
+            return self.join_over(a, b, wheel);
         }
         let along = unit(b - a)?;
         let strings = self.shape == Shape::Strings;
@@ -1385,6 +1454,7 @@ mod tests {
     fn field(holes: &[(f64, f64, f64)]) -> Field {
         Field {
             shape: Shape::Holes,
+            wheel: None,
             holes: holes.iter().map(|(x, y, m)| (v(*x, *y), *m)).collect(),
         }
     }

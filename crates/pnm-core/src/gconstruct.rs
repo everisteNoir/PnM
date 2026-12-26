@@ -839,9 +839,11 @@ impl Construction {
             return Field {
                 shape: surface.shape(),
                 holes: Vec::from_iter(neck.then_some((Vec2::ZERO, surface.size))),
+                wheel: surface.wheel(),
             };
         }
         Field {
+            wheel: None,
             shape: if self.geometry.strings {
                 Shape::Strings
             } else {
@@ -1875,7 +1877,8 @@ mod tests {
         // Neither is there a surface with strings.
         c.geometry.surface = Some(crate::geometry::SurfaceConfig {
             kind: SurfaceKind::Saddle,
-            size: 1.0,
+            size: 0.5,
+            outline: Default::default(),
         });
         c.geometry.strings = true;
         assert!(c.geometry.validate().is_err());

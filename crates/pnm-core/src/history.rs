@@ -909,17 +909,42 @@ impl History {
         handle: usize,
         to: Vec2,
     ) -> Option<Vec2> {
+        self.dragged(construction, Construction::is_metric_plane, |began| {
+            began.shaped(handle, to)
+        })
+    }
+
+    /// Drags the handle `handle` of the outline of a potter's wheel (see `Construction::outline`) to `to`; as
+    /// [`Self::drag_shape`].
+    pub fn drag_outline(
+        &mut self,
+        construction: &mut Construction,
+        handle: usize,
+        to: Vec2,
+    ) -> Option<Vec2> {
+        let turned = |c: &Construction| c.outline_nodes().is_some();
+        self.dragged(construction, turned, |began| {
+            let (outline, at) = crate::wheel::dragged(began.outline_nodes()?, handle, to)?;
+            Some((began.with_outline(outline).ok()?, at))
+        })
+    }
+
+    /// A drag that is a function of the document it began with, a `like` one: one step, however often it is moved on.
+    fn dragged(
+        &mut self,
+        construction: &mut Construction,
+        like: impl Fn(&Construction) -> bool,
+        drag: impl Fn(&Construction) -> Option<(Construction, Vec2)>,
+    ) -> Option<Vec2> {
         let began = match self.undo.last() {
-            Some(Operation::Bend { before, .. })
-                if self.gesture_open && before.is_metric_plane() =>
-            {
+            Some(Operation::Bend { before, .. }) if self.gesture_open && like(before) => {
                 Some((**before).clone())
             }
             _ => None,
         };
         let merged = began.is_some();
         let began = began.unwrap_or_else(|| construction.clone());
-        let (after, at) = began.shaped(handle, to)?;
+        let (after, at) = drag(&began)?;
         if merged {
             if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
                 **last = after.clone();
@@ -1016,8 +1041,28 @@ impl History {
         construction: &mut Construction,
         size: f64,
     ) -> Result<(), GeometryError> {
-        let kind = |c: &Construction| c.geometry.surface.map(|s| s.kind);
         let after = construction.with_surface_size(size)?;
+        self.reshape(construction, after);
+        Ok(())
+    }
+
+    /// Gives the potter's wheel one of the outlines to begin with. It belongs to the same step as the size given to the
+    /// surface before and after, so that it can be unrolled and turned again.
+    pub fn set_outline(
+        &mut self,
+        construction: &mut Construction,
+        name: &str,
+    ) -> Result<(), GeometryError> {
+        let outline = crate::wheel::outline(name)
+            .ok_or_else(|| GeometryError::InvalidProject(format!("unknown outline: {name}")))?;
+        let after = construction.with_outline(outline)?;
+        self.reshape(construction, after);
+        Ok(())
+    }
+
+    /// Changes the surface, in one step with the change to it just before.
+    fn reshape(&mut self, construction: &mut Construction, after: Construction) {
+        let kind = |c: &Construction| c.geometry.surface.map(|s| s.kind);
         match self.undo.last_mut() {
             Some(Operation::Bend { after: last, .. })
                 if self.gesture_open && kind(last) == kind(&after) =>
@@ -1035,7 +1080,6 @@ impl History {
             _ => {}
         }
         *construction = after;
-        Ok(())
     }
 
     /// Gives black holes another mass; one drag of the slider (see `begin_action`) is one undo step.

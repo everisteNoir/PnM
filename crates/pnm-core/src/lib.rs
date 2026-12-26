@@ -66,6 +66,7 @@ pub mod typeset;
 pub mod vecexpr;
 mod vectors;
 mod view;
+pub mod wheel;
 pub use bend::{Blockers, MIN_CURVATURE};
 pub use elliptic::{PEN_DOWN, PEN_UP, RING};
 pub use hsurface::{ball_skin, hyperbolic_boundary, Lift, Surface};

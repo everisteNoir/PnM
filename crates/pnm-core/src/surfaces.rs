@@ -6,17 +6,21 @@
 //! * the **wormhole** is a catenoid: two planes joined through a neck, the circle of the chart whose radius is the
 //!   size. It can be twisted into a helicoid, with every length and angle kept all the way;
 //! * the **saddle** is Enneper's surface, bent most in its middle;
-//! * the **ring** is the torus made by turning a circle, whose chart is a rectangle with its sides glued.
+//! * the **ring** is the torus made by turning a circle, whose chart is a rectangle with its sides glued;
+//! * the **potter's wheel** turns an outline shaped by hand (see `wheel`). Its size says how much of the tilt of the
+//!   outline there is: none is the flat plane, and 1 the surface itself.
 
 use crate::bend::Blockers;
 use crate::conformal::Shape;
 use crate::geometry::GeometryFamily;
-use crate::geometry::{SurfaceConfig, SurfaceKind};
+use crate::geometry::{Corners, SurfaceConfig, SurfaceKind};
 use crate::marks::angle_mark;
 use crate::quotient::Glue;
 use crate::space::{Item, ItemKind, Vec3};
+use crate::wheel::{self, Wheel};
 use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use std::f64::consts::TAU;
+use std::rc::Rc;
 
 /// The width of the chart of a ring; its height follows from the shape.
 pub(crate) const RING_WIDTH: f64 = 12.0;
@@ -30,8 +34,14 @@ const NET_AROUND: usize = 24;
 /// through itself farther out.
 const WORMHOLE_FADE: (f64, f64) = (3.4, 6.2);
 const SADDLE_FADE: (f64, f64) = (1.5, 2.6);
+/// How far beyond the last node of an outline the cone after it goes before it dissolves.
+const WHEEL_FADE: (f64, f64) = (0.3, 1.9);
 /// The unit of the picture of a saddle that is flat.
 const FLAT_UNIT: f64 = 2.4;
+/// The unit of the picture of a potter's wheel, always the same, so that the outline goes where it is dragged to.
+const WHEEL_UNIT: f64 = 1.6;
+/// Circles round the axis of a wheel, up to where it dissolves.
+const WHEEL_ROWS: usize = 26;
 
 /// The rectangle of a ring whose tube has `part` of its radius.
 pub(crate) fn ring_glue(part: f64) -> Glue {
@@ -53,12 +63,23 @@ impl SurfaceConfig {
             SurfaceKind::Saddle => (0.0, 0.5),
             // The radius of the tube as a part of that of the ring.
             SurfaceKind::Ring => (0.2, 0.8),
+            // The part of its tilt the outline has.
+            SurfaceKind::Wheel => (0.0, 1.0),
         }
     }
 
     pub fn is_valid(self) -> bool {
         let (least, most) = Self::sizes(self.kind);
+        let turned = self.kind == SurfaceKind::Wheel;
         (least..=most).contains(&self.size)
+            && turned != self.outline.is_empty()
+            && (!turned || self.wheel().is_some())
+    }
+
+    /// The surface of an outline turned about its axis.
+    pub(crate) fn wheel(&self) -> Option<Rc<Wheel>> {
+        let turned = self.kind == SurfaceKind::Wheel;
+        turned.then(|| Wheel::of(&self.outline, self.size))?
     }
 
     pub(crate) fn shape(self) -> Shape {
@@ -66,6 +87,7 @@ impl SurfaceConfig {
             SurfaceKind::Wormhole => Shape::Neck,
             SurfaceKind::Saddle => Shape::Saddle(self.size),
             SurfaceKind::Ring => Shape::Ring(self.size),
+            SurfaceKind::Wheel => Shape::Wheel,
         }
     }
 
@@ -81,6 +103,7 @@ impl SurfaceConfig {
             SurfaceKind::Wormhole => 1.0 + self.size,
             SurfaceKind::Saddle => FLAT_UNIT / (1.0 + (FLAT_UNIT * self.size).powi(2)).sqrt(),
             SurfaceKind::Ring => RING_WIDTH / TAU,
+            SurfaceKind::Wheel => WHEEL_UNIT,
         }
     }
 
@@ -91,13 +114,18 @@ impl SurfaceConfig {
         (2.0 * a / self.unit(), a)
     }
 
-    /// How far the net and the faces go: the logarithm of the distance over the neck's, or the distance itself.
+    /// How far the net and the faces go: the logarithm of the distance over the neck's, or the distance itself, on a wheel
+    /// along the outline.
     fn reach(self) -> f64 {
         match self.kind {
             SurfaceKind::Wormhole => (WORMHOLE_FADE.1 / self.neck().0).acosh(),
             // On the axes, where it takes the longest to get out of sight.
             SurfaceKind::Saddle => self.unit() * (SADDLE_FADE.1 + 0.1 - self.size * self.unit()),
             SurfaceKind::Ring => 0.0,
+            SurfaceKind::Wheel => match (self.wheel(), self.fade()) {
+                (Some(wheel), Some((_, end))) => wheel.out_to((end + 0.1) * self.unit()),
+                _ => 0.0,
+            },
         }
     }
 
@@ -136,6 +164,13 @@ impl SurfaceConfig {
                 let out = root * root / below;
                 Vec3::new(out * u.cos(), out * u.sin(), part * root * sin / below)
             }
+            SurfaceKind::Wheel => {
+                let spot = self
+                    .wheel()
+                    .map_or_else(Default::default, |w| w.at(p.length()));
+                let out = p * (spot.factor() / self.unit());
+                Vec3::new(out.x, out.y, spot.z / self.unit())
+            }
         }
     }
 
@@ -146,6 +181,10 @@ impl SurfaceConfig {
             SurfaceKind::Wormhole => Some(WORMHOLE_FADE),
             SurfaceKind::Saddle => Some(SADDLE_FADE),
             SurfaceKind::Ring => None,
+            SurfaceKind::Wheel => {
+                let far = self.wheel()?.extent / self.unit();
+                Some((far + WHEEL_FADE.0, far + WHEEL_FADE.1))
+            }
         }
     }
 
@@ -158,7 +197,7 @@ impl SurfaceConfig {
         }
     }
 
-    /// Lines of the chart that lie along the surface: rays and circles round the neck, or two families of straight
+    /// Lines of the chart that lie along the surface: rays and circles round the neck or the axis, or two families of straight
     /// lines. With a view and a step, as far as they are in it, otherwise as far as the surface is seen in space.
     pub(crate) fn net(self, view: Option<(Vec2, Vec2, f64)>) -> Vec<Vec<Vec2>> {
         let mut out = Vec::new();
@@ -249,6 +288,44 @@ impl SurfaceConfig {
                     out.push(line(Vec2::new(-w, y), Vec2::new(w, y)));
                 }
             }
+            SurfaceKind::Wheel => {
+                let Some(wheel) = self.wheel() else {
+                    return out;
+                };
+                let far = match view {
+                    Some((lo, hi, _)) => {
+                        let corner =
+                            Vec2::new(lo.x.abs().max(hi.x.abs()), lo.y.abs().max(hi.y.abs()));
+                        wheel.at(corner.length()).s
+                    }
+                    None => self.reach(),
+                };
+                // Even steps along the outline: in the drawing the circles are as far apart as the surface is stretched.
+                let step = match view {
+                    Some((_, _, step)) => step.max(far / 60.0),
+                    None => far / WHEEL_ROWS as f64,
+                };
+                let at = |s: f64, u: f64| Vec2::new(u.cos(), u.sin()) * wheel.at_length(s).rho;
+                for k in 0..NET_AROUND {
+                    let u = TAU * k as f64 / NET_AROUND as f64;
+                    let steps = if view.is_some() { 1 } else { NET_STEPS };
+                    // Every third goes to the middle: more would only fill it.
+                    let from = if k % 3 == 0 { 0.0 } else { step.min(far) };
+                    out.push(
+                        (0..=steps)
+                            .map(|i| at(from + (far - from) * i as f64 / steps as f64, u))
+                            .collect(),
+                    );
+                }
+                for row in 1..=(far / step).floor() as i32 {
+                    let s = f64::from(row) * step;
+                    out.push(
+                        (0..=NET_STEPS)
+                            .map(|i| at(s, TAU * i as f64 / NET_STEPS as f64))
+                            .collect(),
+                    );
+                }
+            }
         }
         out
     }
@@ -259,7 +336,9 @@ impl SurfaceConfig {
             SurfaceKind::Wormhole => (64, 40),
             SurfaceKind::Saddle => (44, 44),
             SurfaceKind::Ring => (72, 36),
+            SurfaceKind::Wheel => (64, 56),
         };
+        let wheel = self.wheel().map(|w| (w, self.reach()));
         let at = |i: usize, j: usize| {
             let (s, t) = (
                 i as f64 / columns as f64 - 0.5,
@@ -274,6 +353,11 @@ impl SurfaceConfig {
                 SurfaceKind::Ring => {
                     let glue = self.glue().map_or((0.0, 0.0), |g| (g.width, g.height));
                     Vec2::new(glue.0 * s, glue.1 * t)
+                }
+                SurfaceKind::Wheel => {
+                    let out = |(w, far): &(Rc<Wheel>, f64)| w.at_length((t + 0.5) * far).rho;
+                    let u = TAU * s;
+                    Vec2::new(u.cos(), u.sin()) * wheel.as_ref().map_or(0.0, out)
                 }
             }
         };
@@ -343,7 +427,7 @@ impl SurfaceConfig {
             let gap = self.embed(p, twist, turn).sub(origin);
             Vec2::new(gap.dot(across.0), gap.dot(across.1))
         };
-        for _ in 0..4 {
+        for _ in 0..8 {
             let h = 1e-5 * at.length().max(self.size.max(1e-3));
             let off = miss(at);
             let (x, y) = (
@@ -629,16 +713,82 @@ impl Construction {
         Ok(out)
     }
 
+    /// The nodes of the outline of the potter's wheel.
+    pub(crate) fn outline_nodes(&self) -> Option<&Corners> {
+        let surface = self.geometry.surface.as_ref()?;
+        (surface.kind == SurfaceKind::Wheel).then_some(&surface.outline)
+    }
+
+    /// Gives the potter's wheel another outline.
+    pub(crate) fn with_outline(&self, outline: Corners) -> Result<Self, GeometryError> {
+        let mut out = self.clone();
+        match &mut out.geometry.surface {
+            Some(surface) if surface.kind == SurfaceKind::Wheel => surface.outline = outline,
+            _ => {
+                return Err(GeometryError::InvalidProject(
+                    "this plane has no outline to change".into(),
+                ))
+            }
+        }
+        out.validate()?;
+        Ok(out)
+    }
+
+    /// The outline of the potter's wheel and where it can be taken hold of, as `(r, z)`, the axis at `r = 0`: points along the
+    /// curve, up to where the cone after it dissolves, and the handles. Nothing on another surface.
+    pub fn outline(&self) -> Option<(Vec<Vec2>, Vec<crate::shape::Handle>)> {
+        const POINTS: usize = 160;
+        let surface = self.geometry.surface?;
+        // Shaped whole, however far it is unrolled just now.
+        let whole = SurfaceConfig {
+            size: 1.0,
+            ..surface
+        };
+        let (wheel, far) = (whole.wheel()?, whole.reach());
+        let curve = (0..=POINTS)
+            .map(|i| wheel.at_length(far * i as f64 / POINTS as f64))
+            .map(|spot| Vec2::new(spot.r, spot.z))
+            .collect();
+        Some((curve, wheel::handles(&surface.outline)))
+    }
+
+    /// The `(r, z)` of the outline that a ray of the 3D view comes nearest to in the plane through the axis that faces it.
+    pub fn outline_under(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
+        let surface = self
+            .geometry
+            .surface
+            .filter(|s| s.kind == SurfaceKind::Wheel)?;
+        let level = direction.x.hypot(direction.y);
+        if level <= 0.0 {
+            return None;
+        }
+        let across = Vec2::new(-direction.y / level, direction.x / level);
+        let t = -(origin.x * direction.x + origin.y * direction.y) / (level * level);
+        let at = origin.add(direction.scale(t));
+        let r = (at.x * across.x + at.y * across.y).abs();
+        Some(Vec2::new(r, at.z) * surface.unit())
+    }
+
     /// Whether the 3D view of this document is a surface of the Riemannian plane.
     pub fn on_curved_surface(&self) -> bool {
         self.geometry.surface.is_some()
     }
 
-    /// Which surface the 3D view shows and what of it: its kind, its size and its twist. Empty when it is none of them.
+    /// The name of the outline of the potter's wheel, when it is one of those to begin with.
+    pub fn outline_name(&self) -> Option<&'static str> {
+        wheel::named(self.outline_nodes()?)
+    }
+
+    /// Which surface the 3D view shows and what of it: its kind, its size, its twist, and the nodes of its outline. Empty when
+    /// it is none of them.
     pub fn curved_surface_state(&self, twist: f64) -> Vec<f64> {
-        self.geometry
-            .surface
-            .map_or_else(Vec::new, |s| vec![f64::from(s.kind as u8), s.size, twist])
+        self.geometry.surface.map_or_else(Vec::new, |s| {
+            let nodes = s.outline.as_slice().iter().flat_map(|p| [p.x, p.y]);
+            [f64::from(s.kind as u8), s.size, twist]
+                .into_iter()
+                .chain(nodes)
+                .collect()
+        })
     }
 
     /// The net of the surface in space. It changes only with the surface and its twist.
@@ -853,7 +1003,29 @@ mod tests {
     ];
 
     const fn surface(kind: SurfaceKind, size: f64) -> SurfaceConfig {
-        SurfaceConfig { kind, size }
+        SurfaceConfig {
+            kind,
+            size,
+            outline: Corners::NONE,
+        }
+    }
+
+    fn wheel(name: &str, size: f64) -> SurfaceConfig {
+        SurfaceConfig {
+            outline: wheel::outline(name).unwrap(),
+            ..surface(SurfaceKind::Wheel, size)
+        }
+    }
+
+    fn wheels() -> Vec<SurfaceConfig> {
+        let names = ["cone", "bowl", "bell", "vase", "horn"];
+        let mut out: Vec<_> = names.iter().map(|name| wheel(name, 1.0)).collect();
+        out.push(wheel("vase", 0.6));
+        out
+    }
+
+    fn all() -> Vec<SurfaceConfig> {
+        [&ALL[..], &wheels()].concat()
     }
 
     fn field(surface: SurfaceConfig) -> Field {
@@ -861,6 +1033,7 @@ mod tests {
         Field {
             shape: surface.shape(),
             holes: Vec::from_iter(neck.then_some((Vec2::ZERO, surface.size))),
+            wheel: surface.wheel(),
         }
     }
 
@@ -894,7 +1067,7 @@ mod tests {
 
     #[test]
     fn lengths_in_space_are_those_of_the_plane_however_far_it_is_twisted() {
-        for s in ALL {
+        for s in all() {
             let field = field(s);
             for twist in [0.0, 0.3, 1.0] {
                 for (i, p) in places(s, 40).into_iter().enumerate() {
@@ -920,7 +1093,7 @@ mod tests {
 
     #[test]
     fn the_curvature_of_the_whole_ring_is_nothing_and_its_strongest_is_known() {
-        for s in ALL {
+        for s in all() {
             let field = field(s);
             let most = field.strongest();
             for p in places(s, 200) {
@@ -962,17 +1135,16 @@ mod tests {
     }
 
     #[test]
-    fn no_ray_reaches_a_point_of_the_ring_sooner_than_the_line_to_it() {
-        for s in &ALL[2..] {
-            let field = field(*s);
-            let glue = s.glue().unwrap();
-            for w in places(*s, 16).windows(2) {
+    fn no_ray_reaches_a_point_sooner_than_the_line_to_it() {
+        for s in [&ALL[2..], &wheels()].concat() {
+            let field = field(s);
+            for w in places(s, 16).windows(2) {
                 let (a, b) = (w[0], w[1]);
                 let line = field.join(a, b).unwrap();
                 let back = field.join(b, a).unwrap();
                 assert!((line.length / back.length - 1.0).abs() < 1e-7);
                 let end = line.nodes[line.nodes.len() - 1].at;
-                assert!(glue.nearest(b, end).0.distance(end) < 1e-8);
+                assert!(field.close(b, end).distance(end) < 1e-8);
                 // The first ray of a dense fan that passes close by the end, with what it still had to go.
                 const RAYS: usize = 1440;
                 let mut best = f64::INFINITY;
@@ -980,7 +1152,7 @@ mod tests {
                     let u = TAU * k as f64 / RAYS as f64;
                     let way = Vec2::new(u.cos(), u.sin());
                     for w in field.trace(a, way, line.length * 1.02, true).windows(2) {
-                        let b = glue.nearest(b, w[0].at).0 - w[0].at;
+                        let b = field.close(b, w[0].at) - w[0].at;
                         let d = w[1].at - w[0].at;
                         let t = ((b.x * d.x + b.y * d.y) / (d.x * d.x + d.y * d.y)).clamp(0.0, 1.0);
                         let off = (d * t).distance(b) * field.factor(end);
@@ -994,6 +1166,64 @@ mod tests {
                     "{s:?} {a:?} {b:?}: {best}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_cone_is_paper_beyond_its_tip_and_a_ball_is_a_sphere() {
+        let s = wheel("cone", 1.0);
+        let field = field(s);
+        let turned = s.wheel().unwrap();
+        let edge = turned.at_length(turned.out_to(3.9));
+        let (open, tip) = (edge.tilt.cos(), edge.r / edge.tilt.cos());
+        // On paper: how far from the tip it would have, and the angle there.
+        let place = |far: f64, turn: f64| {
+            let spot = turned.at_length(edge.s + far);
+            (Vec2::new(turn.cos(), turn.sin()) * spot.rho, tip + far)
+        };
+        for (far, near, turn) in [(3.0, 1.0, 0.9), (9.0, 5.0, 2.0), (6.0, 6.0, 1.7)] {
+            let ((a, u), (b, v)) = (place(far, 0.4), place(near, 0.4 + turn));
+            let paper = (u * u + v * v - 2.0 * u * v * (turn * open).cos()).sqrt();
+            let line = field.join(a, b).unwrap().length;
+            assert!((line / paper - 1.0).abs() < 1e-7, "{turn}: {line} {paper}");
+        }
+        // Round the tip the angles of a triangle are more than two right ones by all its curvature.
+        let mut c = plane(s);
+        let at = [0.3, 2.3, 4.5].map(|turn| {
+            let p = place(8.0, turn).0;
+            point(&mut c, p.x, p.y)
+        });
+        let sum: f64 = (0..3)
+            .map(|i| {
+                let id = c
+                    .add_angle(at[(i + 1) % 3], at[i], at[(i + 2) % 3])
+                    .unwrap();
+                let (.., size) = *c.riemann_angles().iter().find(|a| a.0 == id).unwrap();
+                size.min(TAU - size)
+            })
+            .sum();
+        assert!((sum - PI - TAU * (1.0 - open)).abs() < 1e-6, "{sum} {open}");
+        // An outline through eight places of a circle.
+        const BIG: f64 = 2.2;
+        let nodes = (0..8).map(|k| 0.2 * f64::from(k));
+        let nodes: Vec<Vec2> = nodes
+            .map(|t: f64| Vec2::new(t.sin(), 1.0 - t.cos()) * BIG)
+            .collect();
+        let ball = SurfaceConfig {
+            outline: Corners::new(&nodes).unwrap(),
+            ..s
+        };
+        let field = super::tests::field(ball);
+        let up = |p: Vec2| {
+            let q = p * (0.5 / BIG);
+            let k = 1.0 / (1.0 + q.x * q.x + q.y * q.y);
+            Vec3::new(2.0 * q.x * k, 2.0 * q.y * k, 2.0 * k - 1.0)
+        };
+        for w in places(ball, 40).windows(2) {
+            let (a, b) = (w[0] * 0.4, w[1] * 0.4);
+            let round = BIG * up(a).cross(up(b)).length().atan2(up(a).dot(up(b)));
+            let line = field.join(a, b).unwrap().length;
+            assert!((line - round).abs() < 5e-3, "{a:?} {b:?}: {line} {round}");
         }
     }
 
@@ -1086,7 +1316,7 @@ mod tests {
 
     #[test]
     fn a_ray_of_the_view_finds_the_place_it_looks_at() {
-        for s in ALL {
+        for s in all() {
             for twist in [0.0, 0.5, 1.0] {
                 for p in places(s, 12) {
                     let at = s.embed(p, twist, 0);
@@ -1164,6 +1394,51 @@ mod tests {
     }
 
     #[test]
+    fn a_wheel_is_shaped_and_unrolled_in_single_steps() {
+        let mut c = Construction::new();
+        let (a, b) = (point(&mut c, -2.0, 0.5), point(&mut c, 2.0, 1.0));
+        c.add_segment(a, b).unwrap();
+        let flat = c.clone();
+        let mut history = History::default();
+        history
+            .enter_surface(&mut c, Some(wheel("vase", 0.0)), false, false)
+            .unwrap();
+        history.set_surface_size(&mut c, 1.0).unwrap();
+        history.begin_gesture();
+        let vase = c.clone();
+        let mut at = Vec2::ZERO;
+        for k in 1..5 {
+            let to = Vec2::new(2.5 + 0.1 * f64::from(k), -0.3);
+            at = history.drag_outline(&mut c, 2, to).unwrap();
+        }
+        let (curve, handles) = c.outline().unwrap();
+        assert!(at == handles[2].at && at == Vec2::new(2.9, -0.3));
+        assert!(curve.iter().any(|p| p.distance(at) < 0.05));
+        // Another outline: unrolled, changed and turned again.
+        history.begin_gesture();
+        let shaped = c.clone();
+        for (size, name) in [(0.0, "bell"), (1.0, "bell")] {
+            history.set_outline(&mut c, name).unwrap();
+            history.set_surface_size(&mut c, size).unwrap();
+        }
+        assert_eq!(c.geometry.surface, Some(wheel("bell", 1.0)));
+        assert_eq!(c.positions()[&b], flat.positions()[&b]);
+        assert!(history.set_outline(&mut c, "teapot").is_err());
+        for was in [&shaped, &vase, &flat] {
+            assert!(history.undo(&mut c));
+            assert_eq!(&c, was);
+        }
+        // In a file, with its outline and with nothing else.
+        let file = vase.to_json().unwrap();
+        assert_eq!(Construction::from_json(&file).unwrap(), vase);
+        let bad = file.replace("\"wheel\"", "\"saddle\"");
+        assert!(bad != file && Construction::from_json(&bad).is_err());
+        let mut bare = vase.clone();
+        bare.geometry.surface.as_mut().unwrap().outline = Corners::NONE;
+        assert!(bare.validate().is_err());
+    }
+
+    #[test]
     fn the_flat_and_the_round_torus_keep_every_place_in_the_rectangle() {
         for from in [
             GeometryFamily::Torus,
@@ -1210,7 +1485,7 @@ mod tests {
 
     #[test]
     fn the_figure_and_the_net_are_laid_on_the_surface() {
-        for s in ALL {
+        for s in all() {
             let mut c = plane(s);
             let (a, b, p) = (
                 point(&mut c, 1.6, -0.5),

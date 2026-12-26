@@ -591,7 +591,7 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// Takes the plane to a curved surface (`"wormhole"`, `"saddle"` or `"ring"`) of the given size, or to the plane of the
+    /// Takes the plane to a curved surface (`"wormhole"`, `"saddle"`, `"ring"` or `"wheel"`) of the given size, or to the plane of the
     /// black holes (`"holes"`) or of the cosmic strings (`"strings"`); reports what stands in the way as [`Self::switch_plane`] does.
     pub fn enter_surface(
         &mut self,
@@ -605,11 +605,21 @@ impl PnmEngine {
             "wormhole" => Some(SurfaceKind::Wormhole),
             "saddle" => Some(SurfaceKind::Saddle),
             "ring" => Some(SurfaceKind::Ring),
+            "wheel" => Some(SurfaceKind::Wheel),
             _ => return Err(JsValue::from_str("unknown surface")),
         };
         self.end_turn();
         let solids = self.construction.solids.clone();
-        let surface = kind.map(|kind| SurfaceConfig { kind, size });
+        let first = pnm_core::wheel::outline("vase").unwrap_or_default();
+        let surface = kind.map(|kind| SurfaceConfig {
+            kind,
+            size,
+            outline: if kind == SurfaceKind::Wheel {
+                first
+            } else {
+                Default::default()
+            },
+        });
         let report = self
             .history
             .enter_surface(&mut self.construction, surface, strings, remove)
@@ -773,7 +783,59 @@ impl PnmEngine {
         )
     }
 
-    /// `[kind, size, twist]` of the curved surface of the 3D view; empty when there is none.
+    /// Gives the potter's wheel one of the outlines to begin with: `"cone"`, `"bowl"`, `"bell"`, `"vase"` or `"horn"`. It belongs
+    /// to one undo step with the sizes given before and after.
+    pub fn set_outline(&mut self, name: &str) -> Result<(), JsValue> {
+        self.end_turn();
+        self.history
+            .set_outline(&mut self.construction, name)
+            .map_err(js_error)
+    }
+
+    /// Which of those the outline is; empty when it has been shaped by hand.
+    pub fn outline_name(&self) -> String {
+        self.construction.outline_name().unwrap_or_default().into()
+    }
+
+    /// The outline of the potter's wheel in units of the picture in space, `r` from the axis and `z` up: how many points the curve
+    /// has, then `r, z` of each, then `r, z, kind` of each place it can be taken hold of, as in [`Self::shape_handles`].
+    pub fn outline(&self) -> Vec<f64> {
+        let Some((curve, handles)) = self.construction.outline() else {
+            return Vec::new();
+        };
+        let points = curve.iter().flat_map(|p| [p.x, p.y]);
+        let places = handles
+            .iter()
+            .flat_map(|h| [h.at.x, h.at.y, h.kind as u8 as f64]);
+        std::iter::once(curve.len() as f64)
+            .chain(points)
+            .chain(places)
+            .collect()
+    }
+
+    /// Drags one of those places to `(r, z)`; returns where it is then, empty when there is none.
+    pub fn drag_outline(&mut self, handle: u32, r: f64, z: f64) -> Vec<f64> {
+        self.end_turn();
+        self.history
+            .drag_outline(&mut self.construction, handle as usize, Vec2::new(r, z))
+            .map_or_else(Vec::new, |at| vec![at.x, at.y])
+    }
+
+    /// The `(r, z)` under a ray of the 3D view, in the plane through the axis that faces it; empty when it looks along the axis.
+    pub fn outline_under(&self, ray: &[f64]) -> Vec<f64> {
+        let [ox, oy, oz, dx, dy, dz] = *ray else {
+            return Vec::new();
+        };
+        let (origin, direction) = (
+            pnm_core::space::Vec3::new(ox, oy, oz),
+            pnm_core::space::Vec3::new(dx, dy, dz),
+        );
+        self.construction
+            .outline_under(origin, direction)
+            .map_or_else(Vec::new, |p| vec![p.x, p.y])
+    }
+
+    /// `[kind, size, twist, ...]` of the curved surface of the 3D view, then the nodes of its outline; empty when there is none.
     pub fn surface_state(&self) -> Vec<f64> {
         self.construction.curved_surface_state(self.twist)
     }
