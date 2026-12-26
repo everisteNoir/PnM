@@ -595,6 +595,8 @@ export interface PnmEngine {
   bend(k: number, elliptic: boolean, remove: boolean): BendReport;
   /** Takes the flat plane to another metric or other sides; what stands in the way stops it, unless `remove`. */
   switch_plane(plane: 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle', remove: boolean): BendReport;
+  /** At the ends of the Time slider: keeps a Cayley–Klein plane as the ordinary one it is there, or an ordinary one as a Cayley–Klein plane. */
+  cross_time(elliptic: boolean, remove: boolean): BendReport;
   /** Cayley–Klein planes: chooses the signature (one drag is one undo step); reads it (`[k1, k2]`, empty elsewhere). */
   /** Returns how many lengths could not be kept. */
   set_signature(k1: number, k2: number): number;

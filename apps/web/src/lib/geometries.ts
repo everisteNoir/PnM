@@ -46,6 +46,8 @@ export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.f
 /** Whether the geometry is that plane at some curvature. */
 export const bends = (id: string): boolean => id === 'euclidean' || id === 'hyperbolic' || id === 'spherical' || id === 'elliptic';
 /** Whether it is that plane, or the flat one with another metric or with its sides glued. */
+/** The nine Cayley–Klein planes, however they are kept: the K and Time sliders lead from each to every other. */
+export const ofNine = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein';
 export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle';
 /** Whether its lines are the straight lines of the picture and only its metric is its own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
 export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
@@ -519,5 +521,5 @@ export const NEW_MASS = .6, SLIDER_MASS = 2;
 export const snapMass = (m: number) => (m <= .03 ? 0 : m);
 /** Nearly flat is flat. */
 export const snapK = (k: number) => (Math.abs(k) <= .04 ? 0 : k);
-/** Nearly Newtonian is Newtonian. */
-export const snapT = (t: number) => (Math.abs(t) <= .04 ? 0 : t);
+/** Nearly Newtonian is Newtonian, and nearly at the end of the slider is there. */
+export const snapT = (t: number) => (Math.abs(t) <= .04 ? 0 : t >= .97 ? 1 : t);

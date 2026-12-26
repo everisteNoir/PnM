@@ -813,9 +813,14 @@ impl History {
         k1: f64,
         k2: f64,
     ) -> Result<usize, GeometryError> {
+        // The slider may have come from a plane that is kept as something else (see `cross_time`).
         let began = match self.undo.last() {
-            Some(Operation::Bend { before, .. }) if self.gesture_open && before.is_ck() => {
-                Some((**before).clone())
+            Some(Operation::Bend { before, .. }) if self.gesture_open => {
+                if before.is_ck() {
+                    Some((**before).clone())
+                } else {
+                    before.crossed(false, true).ok().and_then(Result::ok)
+                }
             }
             _ => None,
         };
@@ -1043,6 +1048,44 @@ impl History {
         }
         *construction = after;
         Ok(())
+    }
+
+    /// Keeps the plane at the end of the Time slider as the ordinary one it is there, or an ordinary one as a
+    /// Cayley–Klein plane (see `Construction::crossed`): part of the drag that brought it there, or of the one that
+    /// goes on from here. What has no meaning there leaves the document as it was and is reported, unless `remove`
+    /// deletes it.
+    pub fn cross_time(
+        &mut self,
+        construction: &mut Construction,
+        elliptic: bool,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.crossed(elliptic, remove)? {
+            Ok(after) => {
+                match self.undo.last_mut() {
+                    Some(Operation::Bend { after: last, .. }) if self.gesture_open => {
+                        **last = after.clone();
+                        self.redo.clear();
+                    }
+                    _ => {
+                        self.push(Operation::Bend {
+                            before: Box::new(construction.clone()),
+                            after: Box::new(after.clone()),
+                        });
+                        self.gesture_open = true;
+                        self.lengths = None;
+                    }
+                }
+                *construction = after;
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: construction.bend_curvature(),
+            blockers,
+            loosened: 0,
+        })
     }
 
     /// Takes the flat plane to another metric or other sides, or back, as one step; a curved plane is

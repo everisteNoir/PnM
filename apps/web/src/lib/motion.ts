@@ -40,5 +40,8 @@ export function grow(node: Element, { duration = 260, from = 0.4 }: { duration?:
   };
 }
 
+/** How long the picture of before takes to fade into the one that has replaced it. */
+export const CROSSFADE_MS = 420;
+
 /** Slow, fast, slow: how the plane travels to a curvature. */
 export const eased = (t: number) => t * t * (3 - 2 * t);

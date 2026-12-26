@@ -994,10 +994,12 @@ impl Construction {
         self.geometry.family == GeometryFamily::CayleyKlein
     }
 
-    /// The signature of a Cayley–Klein document.
+    /// The signature of a Cayley–Klein document as its chart has it: what the sliders say is counted in the unit of
+    /// the document.
     pub fn signature(&self) -> Option<Signature> {
         let s = self.geometry.signature?;
-        Signature::new(s.k1, s.k2)
+        let u = self.geometry.unit.unwrap_or(1.0);
+        Signature::new(s.k1 / (u * u), s.k2)
     }
 
     fn plane(&self) -> Signature {
@@ -1021,6 +1023,9 @@ impl Construction {
             ));
         }
         self.geometry.signature = Some(SignatureConfig { k1, k2 });
+        if k1 == 0.0 {
+            self.geometry.unit = None;
+        }
         Ok(())
     }
 
@@ -1039,6 +1044,10 @@ impl Construction {
         out.set_signature(k1, k2)?;
         if out.geometry == self.geometry {
             return Ok((out, 0));
+        }
+        // Leaving the flat plane, the unit is chosen for the figure, as it is where the Euclidean plane bends.
+        if k1 != 0.0 && self.geometry.signature.is_some_and(|s| s.k1 == 0.0) {
+            out.geometry.unit = Some(self.fitting_unit()).filter(|u| *u != 1.0);
         }
         let loosened = out.keep_lengths(self, plan);
         out.validate()?;
@@ -1993,7 +2002,9 @@ impl Construction {
         if self.is_minkowski() {
             Signature::new(0.0, -1.0)
         } else {
-            self.signature().filter(|_| self.is_ck())
+            // Counted in the unit it is shown in: see `ck_surface_unit`.
+            let s = self.geometry.signature?;
+            Signature::new(s.k1, s.k2)
         }
     }
 
@@ -2042,10 +2053,10 @@ impl Construction {
     }
 
     /// The unit of length that shows the free points of the figure well inside what is all there of the quadric.
-    /// Only a flat plane (K = 0) has no length of its own to go by; elsewhere it is 1.
+    /// Only a flat plane (K = 0) has no length of its own to go by; elsewhere it is the unit of the curvature.
     pub fn ck_surface_unit(&self) -> f64 {
         if self.quadric_plane().is_none_or(|plane| plane.k1 != 0.0) {
-            return 1.0;
+            return self.geometry.unit.unwrap_or(1.0);
         }
         self.objects
             .iter()
@@ -2080,15 +2091,12 @@ impl Construction {
     /// `W = ±1` at K = 0. A point of the chart is a pair of opposite points on it, so both are shown, and a line
     /// is a whole closed curve: the time-like lines of anti-de Sitter go round. It is a view; the objects are
     /// built and dragged with the chart point under the pointer ([`Self::ck_under`]).
-    /// At K = 0 it is shown in the given unit of length ([`Self::ck_surface_unit`]).
+    /// It is shown in the given unit of length ([`Self::ck_surface_unit`]).
     pub fn ck_surface_items(&self, unit: f64) -> Vec<Item> {
         let Some(plane) = self.quadric_plane() else {
             return Vec::new();
         };
-        let mut solved = self.quadric_figure();
-        if plane.k1 == 0.0 {
-            solved = solved.in_unit(unit);
-        }
+        let solved = self.quadric_figure().in_unit(unit);
         let mut out = Vec::new();
         for object in self.objects.iter().filter(|o| !o.hidden) {
             let color = object.style.as_ref().and_then(|s| s.color.clone());
@@ -2138,6 +2146,8 @@ impl Construction {
                 continue;
             };
             if let ObjectKind::Text { content, .. } = &object.kind {
+                // It is kept where the picture has it, which may not be the chart.
+                let at = self.view_map().back(at);
                 let place = lifted(plane, [unit, at.x, at.y]);
                 let shown = live.get(&id).map_or(content, |text| &text.shown);
                 push_words(object, shown.clone(), place, &mut out);
@@ -2262,7 +2272,6 @@ impl Construction {
     /// it meets that is well seen; `None` when it misses, or meets it where the chart has its line at infinity.
     pub fn ck_under(&self, origin: Vec3, direction: Vec3, unit: f64) -> Option<Vec2> {
         let plane = self.quadric_plane()?;
-        let unit = if plane.k1 == 0.0 { unit } else { 1.0 };
         // Back from the upright picture to (X, Y, W).
         let (_, up) = quadric_axes(plane);
         let back = |v: Vec3| {
@@ -2538,6 +2547,42 @@ mod tests {
     }
 
     #[test]
+    fn a_text_stands_at_the_same_point_of_the_quadric_in_both_pictures() {
+        // Bent and taken across by Time, the plane has a unit of its own and the picture that keeps angles.
+        let mut flat = Construction::new();
+        point(&mut flat, 3.0, 2.0);
+        let bent = flat.bent(-1.0, false).unwrap();
+        let ck = bent.crossed(false, false).unwrap().unwrap();
+        assert_eq!(ck.geometry.model, GeometryModel::CayleyKleinConformal);
+        for model in [
+            GeometryModel::CayleyKleinConformal,
+            GeometryModel::CayleyKleinChart,
+        ] {
+            let mut c = ck.clone();
+            c.set_model(model).unwrap();
+            let a = c.objects[0].id;
+            let at = c.view_map().point(c.positions()[&a]);
+            let text = c.add_text("here", at, None).unwrap();
+            let items = c.ck_surface_items(c.ck_surface_unit());
+            let of = |id: ObjectId| {
+                items.iter().find_map(|i| match i.kind {
+                    ItemKind::Point { position } | ItemKind::Label { position }
+                        if i.id == Some(id.0) =>
+                    {
+                        Some(position)
+                    }
+                    _ => None,
+                })
+            };
+            let (dot, words) = (of(a).unwrap(), of(text).unwrap());
+            assert!(
+                dot.add(words.scale(-1.0)).length() < 1e-9,
+                "{model:?}: {dot:?} and {words:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_dimension_line_stands_off_as_far_next_to_the_absolute() {
         let mut c = Construction::new_cayley_klein(1.0, -1.0).unwrap();
         let a = point(&mut c, 0.0, 0.0);
@@ -2597,7 +2642,6 @@ mod tests {
         let mut curved = Construction::new_cayley_klein(1.0, 0.0).unwrap();
         point(&mut curved, 5.0, 0.0);
         assert_eq!(curved.ck_surface_unit(), 1.0);
-        assert_eq!(curved.ck_surface_items(1.0), curved.ck_surface_items(4.0));
         assert_eq!(Construction::new().ck_surface_unit(), 1.0);
     }
 

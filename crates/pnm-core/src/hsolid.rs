@@ -16,7 +16,6 @@ const DIVISIONS: usize = 8;
 
 const PLANE_OPACITY: f64 = 0.16;
 const FACE_OPACITY: f64 = 0.28;
-const SPHERE_OPACITY: f64 = 0.12;
 
 fn inside(p: Vec3) -> bool {
     p.is_valid() && 1.0 - p.dot(p) >= DISK_BOUNDARY_MARGIN
@@ -1193,19 +1192,12 @@ fn drawn(solid: &Solid, at: &HashMap<SolidId, HValue>) -> Vec<Item> {
                 return Vec::new();
             }
             let (middle, size) = ball_sphere(*center, *radius);
-            let mut out = faces(crate::solid::sphere_faces(middle, size), SPHERE_OPACITY);
-            // Three great circles are enough to read the shape as a ball.
-            let axes = [
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-                Vec3::new(0.0, 0.0, 1.0),
-            ];
-            let circles = axes
-                .iter()
-                .filter_map(|axis| crate::space::circle_run(middle, *axis, size, 64))
-                .collect();
-            out.push(run(circles));
-            out
+            crate::solid::sphere_look(middle, size)
+                .map(|(kind, opacity, detail)| Item {
+                    detail,
+                    ..item(solid, kind, opacity)
+                })
+                .collect()
         }
         HValue::Polygon(corners) => {
             let mut out = Vec::new();
@@ -1392,34 +1384,6 @@ fn held(host: &HValue, eye: Vec3, look: Vec3) -> Option<Vec3> {
         }
         _ => None,
     }
-}
-
-/// The boundary of hyperbolic space, as a faint graticule on the unit sphere.
-pub fn boundary() -> Item {
-    let mut runs = Vec::new();
-    for k in 0..6 {
-        let longitude = std::f64::consts::PI * f64::from(k) / 6.0;
-        let normal = Vec3::new(-longitude.sin(), longitude.cos(), 0.0);
-        runs.extend(crate::space::circle_run(
-            Vec3::new(0.0, 0.0, 0.0),
-            normal,
-            1.0,
-            96,
-        ));
-    }
-    for k in 1..6 {
-        let latitude = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * f64::from(k) / 6.0;
-        runs.extend(crate::space::circle_run(
-            Vec3::new(0.0, 0.0, latitude.sin()),
-            Vec3::new(0.0, 0.0, 1.0),
-            latitude.cos(),
-            96,
-        ));
-    }
-    let mut sphere = Item::polyline(None, runs);
-    sphere.opacity = 0.2;
-    sphere.color = Some("#8aa0b8".into());
-    sphere
 }
 
 impl Construction {

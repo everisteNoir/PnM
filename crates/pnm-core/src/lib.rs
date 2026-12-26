@@ -12,6 +12,7 @@ pub mod constraints;
 mod derivative;
 mod drawn;
 mod edit;
+mod elliptic;
 pub mod euclid;
 pub mod export;
 mod export_curved;
@@ -23,11 +24,8 @@ pub mod graph_area;
 mod hconic;
 mod hconstruct;
 pub mod hilbert;
-mod hsolid;
-mod nconstruct;
-pub use hsolid::boundary as hyperbolic_boundary;
-mod elliptic;
 pub mod history;
+mod hsolid;
 mod hsurface;
 pub mod hyperbolic;
 mod integral;
@@ -40,6 +38,7 @@ mod meet;
 pub mod metadata;
 mod minkowski;
 mod named;
+mod nconstruct;
 pub mod norm;
 mod pconstruct;
 pub mod pdf_font;
@@ -68,7 +67,7 @@ mod vectors;
 mod view;
 pub use bend::{Blockers, MIN_CURVATURE};
 pub use elliptic::{PEN_DOWN, PEN_UP, RING};
-pub use hsurface::{ball_skin, Lift, Surface};
+pub use hsurface::{ball_skin, hyperbolic_boundary, Lift, Surface};
 pub use view::ViewMap;
 
 pub use constraints::{Constraint, SolveReport, SolveStatus};
@@ -3150,10 +3149,13 @@ impl Construction {
         if self.is_locked(id) {
             return Err(GeometryError::Locked);
         }
-        let Some(position) = self
-            .admit_position(position)
-            .filter(|_| position.is_valid())
-        else {
+        // A text is kept where it is drawn, also beside a plane that ends; over the side of a glued one it comes back.
+        let admitted = if self.is_text(id) && self.glue().is_none() {
+            Some(position)
+        } else {
+            self.admit_position(position)
+        };
+        let Some(position) = admitted.filter(|_| position.is_valid()) else {
             return Err(GeometryError::InvalidCoordinate);
         };
         let kind = self
@@ -3176,6 +3178,7 @@ impl Construction {
                 let base = match anchor {
                     Some(point) => self
                         .point_position(point)
+                        .map(|at| self.view_map().anchor(at))
                         .ok_or(GeometryError::UndefinedPoint(point))?,
                     None => Vec2::new(0.0, 0.0),
                 };

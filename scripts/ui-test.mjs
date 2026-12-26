@@ -482,7 +482,7 @@ async function benchInteract(page, count) {
     const middle = await page.evaluate('[innerWidth / 2, innerHeight / 2]');
     row.drag = await frames(page, async () => { await press(page, 'mousePressed', ...middle); await glide(page, 60, (i) => [middle[0] + 60 * Math.sin(i / 9), middle[1] + 40 * Math.sin(i / 6)], { button: 'left', buttons: 1 }); await press(page, 'mouseReleased', ...middle); });
     await sleep(400);
-    const slider = await page.evaluate(`(() => { const e = document.querySelector('.time-row input') ?? document.querySelector('input[aria-label="Curvature K"]'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.right, b.top + b.height / 2]; })()`);
+    const slider = await page.evaluate(`(() => { const e = document.querySelector('${geometry ? '.time-row input' : 'input[aria-label="Curvature K"]'}'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.right, b.top + b.height / 2]; })()`);
     if (slider) {
       const [left, right, y] = slider, x0 = left + (right - left) * .45;
       row.slider = await frames(page, async () => { await press(page, 'mousePressed', x0, y); await glide(page, 60, (i) => [x0 + (right - left) * .1 * Math.sin(i / 8), y], { button: 'left', buttons: 1 }); await press(page, 'mouseReleased', x0, y); });
@@ -1381,7 +1381,9 @@ const TESTS = [
     await page.key('K', 'shift');
     await page.until(`!!document.querySelector('.bend-panel')`, 'the panel to open');
     await page.key('z', 'ctrl');
-    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 1`, 'undo to bring Time back');
+    // The whole way there was one step.
+    await page.until(`document.querySelector('button.curv-toggle').textContent.includes('Euclidean') && !(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null') ?? { geometry: { signature: 1 } }).geometry?.signature`, 'undo to bring the Euclidean plane back');
+    expect(kinds(await page.objects()) === before, 'the triangle did not come back');
   }],
   ['draws an ellipse of de Sitter space from its foci, and says where there is none', async (page) => {
     await start(page);
@@ -1584,6 +1586,54 @@ const TESTS = [
     expect(Math.abs(interval(after) - before) < 1e-6, `the segment measured ${interval(after)}, not ${before}`);
     await page.key('z', 'ctrl');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === 0`, 'one undo to bring Time back');
+  }],
+  ['goes from every row of the table to the first and back while the Time slider is dragged', async (page) => {
+    const geometry = () => page.evaluate(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? null`);
+    const family = (name) => page.until(`(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family ?? 'euclidean') === '${name}'`, `the ${name} plane`);
+    const input = `document.querySelector('.time-row input[type=range]')`;
+    /** Drags Time from where it is, a step in every frame. */
+    const drag = (to) => page.evaluate(`(async () => {
+      const slider = ${input}, from = Number(slider.value);
+      slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      for (let i = 1; i <= 24; i++) {
+        slider.value = String(from + (${to} - from) * i / 24);
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(requestAnimationFrame);
+      }
+      slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    })()`);
+    for (const [lower, first, model] of [['de Sitter', 'hyperbolic', 'klein_disk'], ['Minkowski', 'euclidean'], ['Anti-de Sitter', 'spherical', 'gnomonic']]) {
+      await start(page);
+      await page.key('c');
+      await page.click(600, 420);
+      await page.click(660, 330);
+      await page.untilDraft((list) => kinds(list) === 'point,point,circle', 'a circle');
+      await page.key('Escape');
+      await page.press('button[aria-label="Geometry"]');
+      await page.press(`.ck-cell[aria-label^="${lower}"]`);
+      await family(lower === 'Minkowski' ? 'minkowski' : 'cayley_klein');
+      await bent(page);
+      const there = await geometry();
+      await drag(1);
+      await family(first);
+      await page.until(`document.querySelector('.curv-toggle').textContent.toLowerCase().includes('${first}')`, `the button to say ${first}`);
+      expect((await geometry())?.model === model, `Time took ${lower} to ${JSON.stringify(await geometry())}`);
+      // Nothing was lost on the way: the points are inside the plane, and the circle is drawn.
+      const shown = await page.draft();
+      expect(shown.objects.length === 3 && shown.objects.slice(0, 2).every((o) => { const { x, y } = o.kind.data.position; return Number.isFinite(x + y) && (first !== 'hyperbolic' || Math.hypot(x, y) < 1); }), `the figure is ${JSON.stringify(shown.objects.map((o) => o.kind))}`);
+      await still(page);
+      expect(await page.evaluate(`Number(${input}.value)`) === 1, 'the slider does not stand at +1');
+      // One drag is one step, and the other way it goes back where it came from.
+      await page.key('z', 'ctrl');
+      await family(there.family);
+      expect(JSON.stringify(await geometry()) === JSON.stringify(there), `undone, the plane is ${JSON.stringify(await geometry())}, not ${JSON.stringify(there)}`);
+      await page.key('y', 'ctrl');
+      await family(first);
+      await bent(page);
+      await drag(-1);
+      await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.signature?.k2 === -1`, `the way back to ${lower}`);
+      await page.until(`document.querySelector('.curv-toggle').textContent.includes('${lower}')`, `the button to say ${lower}`);
+    }
   }],
   ['keeps the frames short while a circle of the Galilean plane is being placed', async (page) => {
     await start(page);
@@ -3300,6 +3350,83 @@ const TESTS = [
     const { x, y, z } = await place();
     expect(Math.hypot(x, y, z) < 1, `F was dragged to ${x}, ${y}, ${z}`);
   })],
+  ['groups the tools of space by what they make, and leads from a surface of the hyperbolic plane to its solids', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`!!document.querySelector('.dock-button[aria-label="Cube"]')`, 'the solids of space');
+    /** The families of the toolbar, each with the names of its tools. */
+    const families = async () => (await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the toolbar to come to rest'), page.evaluate(`(async () => {
+      const found = {};
+      for (const group of document.querySelectorAll('.tool-group')) {
+        const button = group.querySelector('.dock-button');
+        if (!group.classList.contains('multi')) { found[button.getAttribute('aria-label')] = [button.getAttribute('aria-label')]; continue; }
+        button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        while (!group.querySelector('.flyout')) await new Promise(requestAnimationFrame);
+        found[group.querySelector('.flyout').getAttribute('aria-label')] = [...group.querySelectorAll('.flyout-item span')].map((e) => e.textContent);
+        button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      }
+      return found;
+    })()`));
+    const flat = await families();
+    expect(flat.Solids?.[0] === 'Cube' && flat.Solids.some((name) => name.startsWith('Sphere')) && !flat.Solids.some((name) => name.includes('lane')), `the solids are ${flat.Solids}`);
+    expect(flat.Planes?.length === 5 && flat.Planes.every((name) => name.includes('lane')), `the planes are ${flat.Planes}`);
+    expect(!flat.Circle.some((name) => name.startsWith('Sphere')) && flat['Cone and its sections']?.length === 3, JSON.stringify(flat));
+    await page.press('button[aria-label="Switch to 2D"]');
+    await page.press('.bend-marks button', 'hyperbolic');
+    await bent(page);
+    await page.press('button[aria-label="Switch to 3D"]');
+    // On the hemisphere the solids are there already, and choosing one goes to the space, tool in hand.
+    const cube = '.dock-button[aria-label="Cube (its angles are below 90°)"]';
+    await page.until(`document.querySelector('button.view-toggle')?.textContent === 'Hemisphere' && !!document.querySelector('${cube}')`, 'the cube beside the hemisphere');
+    await page.press(cube);
+    await page.until(`document.querySelector('button.view-toggle')?.textContent === '3D space' && document.querySelector('${cube}')?.getAttribute('aria-pressed') === 'true'`, 'the space with the cube in hand');
+    const ball = await families();
+    expect(ball.Planes?.length === 4 && ball.Solids?.length === 4 && !ball['Cone and its sections'], JSON.stringify(ball));
+    for (const [x, y] of [[600, 440], [690, 440], [650, 380]]) await page.click(x, y);
+    await page.until(`(JSON.parse(localStorage.getItem('pnm-autosave') ?? '{}').solids ?? []).at(-1)?.kind.type === 'cube'`, 'a cube of hyperbolic space');
+    // The ball is glass: it is lighter inside than the sky beside it, on both sides of the middle.
+    await still3d(page);
+    const light = await page.evaluate(`(() => {
+      const c = ${drawn('.space3d')}, s = c.width / c.getBoundingClientRect().width, at = (x, y) => { const p = c.getContext('2d').getImageData(x * s - 20, y * s - 20, 40, 40).data; let sum = 0; for (let i = 0; i < p.length; i += 4) sum += (p[i] + p[i + 1] + p[i + 2]) * p[i + 3] / 255; return sum / p.length; };
+      return { left: at(480, 400), right: at(800, 400), out: at(200, 400) };
+    })()`);
+    expect(light.left > light.out + 8 && light.right > light.out + 8, `the ball is as light as ${JSON.stringify(light)}`);
+    // Leaving for the plane on the way to the space leaves the solid behind.
+    await page.press('.surface-wrap > button');
+    await page.press('.curv-menu button', 'Hemisphere');
+    await page.until(`document.querySelector('button.view-toggle')?.textContent === 'Hemisphere'`, 'the hemisphere again');
+    await still3d(page);
+    await page.press(cube);
+    await page.press('button[aria-label="Switch to 2D"]');
+    await page.until(`!!document.querySelector('button[aria-label="Switch to 3D"]') && document.querySelector('.dock-button[aria-label="Move"]')?.getAttribute('aria-pressed') === 'true' && !document.querySelector('${cube}')`, 'the plane without the cube in hand');
+  }],
+  ['holds the names of the models on their button on a touch screen, and the panel clear of what is round it', async (page) => {
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    try {
+      for (const [width, height] of [[1180, 820], [820, 1180], [744, 1133]]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+        await start(page);
+        expect(await page.evaluate(`matchMedia('(pointer: coarse)').matches`), 'this is no touch screen');
+        const fits = async (name) => {
+          await page.until(`document.querySelector('.view-toggle')?.textContent.trim() === '${name}' && document.getAnimations().every((a) => a.playState !== 'running')`, `the button to say ${name}`);
+          const off = await page.evaluate(`(() => { const b = document.querySelector('.view-toggle'), words = document.createRange(); words.selectNodeContents(b); const [a, w] = [b.getBoundingClientRect(), words.getBoundingClientRect()]; return Math.min(w.left - a.left, a.right - w.right); })()`);
+          expect(off >= 6, `at ${width} x ${height} ${name} is ${off} px from the edge of its button`);
+        };
+        await page.press('button[aria-label="Geometry"]');
+        await page.press('.ck-cell[aria-label^="de Sitter"]');
+        await bent(page);
+        await fits('Chart');
+        const over = await page.evaluate(`(() => {
+          const box = (e) => e.getBoundingClientRect(), panel = box(document.querySelector('#bend-panel'));
+          return [...document.querySelectorAll('.zoom-pill, .dock, .guide-button')].filter((e) => { const b = box(e); return b.left < panel.right && panel.left < b.right && b.top < panel.bottom && panel.top < b.bottom; }).map((e) => e.className);
+        })()`);
+        expect(over.length === 0, `at ${width} x ${height} the panel lies over ${over}`);
+      }
+    } finally {
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    }
+  }],
   ['goes between hyperbolic space and the surfaces of its plane, and keeps what is built in both', async (page) => {
     await start(page);
     await page.press('.bend-marks button', 'hyperbolic');

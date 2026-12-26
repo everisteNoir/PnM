@@ -51,6 +51,8 @@ export interface GlobeHit { x: number; y: number; at?: number[] | null; point: n
 interface Screen { x: number; y: number; depth: number; }
 interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; }
 
+/** How solid the ball of hyperbolic space is on the Space stage. */
+const BALL_GLASS = 0.21;
 /** A skin less solid than this is glass: seen through, it hides only its own grid, and it is lit like glass. */
 const GLASS = 0.7;
 
@@ -1493,15 +1495,17 @@ export class Viewer3D {
     // The Manim stage shows the globe as a plain grey ball: its wireframe (the pieces with no object) is left out, the
     // figure's far side is dashed, and the ball is drawn first, behind everything.
     const stage = manim && this.globe && !this.surface;
-    if (stage) {
+    /** The unit ball as one disc behind everything. */
+    const unitBall = (opacity: number, color?: string) => {
       const c = this.project({ x: 0, y: 0, z: 0 });
       let r = 0;
       for (let i = 0; i < 48; i++) {
         const a = i * Math.PI / 24, cs = Math.cos(a), sn = Math.sin(a);
         for (const v of [{ x: cs, y: sn, z: 0 }, { x: cs, y: 0, z: sn }, { x: 0, y: cs, z: sn }]) { const p = this.project(v); if (c && p) r = Math.max(r, Math.hypot(p.x - c.x, p.y - c.y)); }
       }
-      if (c && r > 0) list.push({ kind: 'polygon', pts: [c, c, c], depth: Infinity, fade: 1, opacity: 1, bare: true, ball: { x: c.x, y: c.y, r } });
-    }
+      if (c && r > 0) list.push({ kind: 'polygon', pts: [c, c, c], depth: Infinity, fade: 1, opacity, color, bare: true, ball: { x: c.x, y: c.y, r } });
+    };
+    if (stage) unitBall(1);
     // Manim: a surface the plane is shown on (or the ball's sphere) comes with a skin of small faces, shaded grey
     // like a solid; its grid lines are then drawn dark on it, and its rim light grey, as in the videos.
     const skinned = manim && items.some((item) => item.label === 'skin');
@@ -1517,6 +1521,8 @@ export class Viewer3D {
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
       if (item.label === 'skin' && (!manim || keptSkin)) continue;
+      // The ball of hyperbolic space: glass like that of any sphere, and on the Manim stage its skin.
+      if (item.label === 'ball') { if (!manim) unitBall(item.opacity, item.color); continue; }
       if (stage && item.id === undefined && item.kind.type !== 'point' && item.kind.type !== 'label' && !(meshShown && item.opacity < 0.3)) continue;
       let fade = 1;
       if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - rate(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
@@ -1545,14 +1551,15 @@ export class Viewer3D {
         const lineColor = manim && (solid(item.id) || item.body === 'cone') ? EDGE : scenery ? (thin ? '#0c0c0c' : RIM) : item.color;
         const lineOpacity = scenery && thin ? Math.min(.6, item.opacity * 2.5) : item.opacity;
         let showing = 1;
-        if (item.id !== undefined) {
+        if (item.id !== undefined || item.detail) {
           if (!item.detail) {
             const box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
             for (const run of k.data.runs) for (const v of run) { const p = this.project(v); if (p) { box.x0 = Math.min(box.x0, p.x); box.x1 = Math.max(box.x1, p.x); box.y0 = Math.min(box.y0, p.y); box.y1 = Math.max(box.y1, p.y); } }
-            reach.set(item.id, box);
+            reach.set(item.id!, box);
           } else {
-            const box = reach.get(item.id);
-            const radius = box ? Math.max(box.x1 - box.x0, box.y1 - box.y0) / 2 : 0;
+            const box = item.id === undefined ? undefined : reach.get(item.id);
+            // The grid of the ball itself belongs to no object: its radius is the unit.
+            const radius = item.id === undefined ? this.pc.unit : box ? Math.max(box.x1 - box.x0, box.y1 - box.y0) / 2 : 0;
             const from = DETAIL_FROM[Math.min(item.detail, DETAIL_FROM.length - 1)];
             showing = Math.min(1, Math.max(0, (radius - from) / (from * 0.3)));
             if (showing <= 0) continue;
@@ -2066,9 +2073,17 @@ export class Viewer3D {
         return;
       }
       if (d.kind === 'polygon' && d.ball) {
-        // Manim: a sphere is a plain grey ball, lit from the upper left.
         const { x, y, r } = d.ball;
         if (r < .5) return;
+        if (!manim) {
+          // As strong as the faces of a sphere on its near and its far side together.
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${rgb},${BALL_GLASS * d.opacity})`;
+          ctx.fill();
+          return;
+        }
+        // Manim: a sphere is a plain grey ball, lit from the upper left.
         const g = ctx.createRadialGradient(x - .38 * r, y - .42 * r, .05 * r, x, y, r);
         g.addColorStop(0, greyHex(0x85));
         g.addColorStop(.55, greyHex(0x44));

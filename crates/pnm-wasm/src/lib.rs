@@ -459,6 +459,18 @@ impl PnmEngine {
         serde_wasm_bindgen::to_value(&report).map_err(js_error)
     }
 
+    /// At the ends of the Time slider: keeps a Cayley–Klein plane with `k2 = 1` as the ordinary plane it is (the
+    /// elliptic one rather than the sphere when `elliptic`), and an ordinary plane or spacetime as a Cayley–Klein one.
+    /// Nothing moves and nothing measures differently. Part of the undo step of a drag under way. Returns what `bend` returns.
+    pub fn cross_time(&mut self, elliptic: bool, remove: bool) -> Result<JsValue, JsValue> {
+        self.end_turn();
+        let report = self
+            .history
+            .cross_time(&mut self.construction, elliptic, remove)
+            .map_err(js_error)?;
+        serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
     /// Bends the Euclidean, hyperbolic, spherical or elliptic plane to the curvature `k` in `[-1, 1]`, the
     /// elliptic plane rather than the sphere at a positive one when `elliptic`. Returns
     /// `{ curvature, blockers: { objects, constraints, solids, scene } }`: what has no meaning at `k` stops
@@ -1128,7 +1140,10 @@ impl PnmEngine {
     /// `[count, strength, x0, y0, ..., count, strength, ...]`.
     pub fn curvature_grid(&self, extent: f64, pixels_per_unit: f64) -> Vec<f64> {
         let mut out = Vec::new();
-        for (strength, run) in self.construction.kappa_grid(extent, pixels_per_unit) {
+        for (strength, run) in self
+            .construction
+            .kappa_grid(self.view(), extent, pixels_per_unit)
+        {
             out.push((run.len() / 2) as f64);
             out.push(strength);
             out.extend(run);
@@ -1464,6 +1479,8 @@ impl PnmEngine {
         // The ends of a flow stand still in it.
         let position = if !self.show_stored && self.construction.is_flow_pole(oid(id)) {
             self.construction.pole_back(Vec2::new(x, y))
+        } else if self.construction.is_text(oid(id)) {
+            self.text_pointed(x, y)
         } else {
             self.pointed(x, y)
         };
@@ -1511,11 +1528,7 @@ impl PnmEngine {
 
     /// A text whose lower left corner is at `(x, y)`.
     pub fn add_text(&mut self, content: &str, x: f64, y: f64) -> Result<u32, JsValue> {
-        let position = if self.construction.is_inversive() {
-            self.pointed(x, y)
-        } else {
-            Vec2::new(x, y)
-        };
+        let position = self.text_pointed(x, y);
         self.create(|c| c.add_text(content, position, None))
     }
 
@@ -2067,7 +2080,7 @@ impl PnmEngine {
         items.extend(self.construction.solid_items(reach));
         if self.construction.geometry.family == GeometryFamily::Hyperbolic {
             // The boundary of the ball the space is shown in.
-            items.push(pnm_core::hyperbolic_boundary());
+            items.extend(pnm_core::hyperbolic_boundary());
             if self.skin {
                 items.extend(pnm_core::ball_skin());
             }
@@ -3133,6 +3146,15 @@ impl PnmEngine {
             Vec2::new(x, y)
         } else {
             self.construction.view_map().back(Vec2::new(x, y))
+        }
+    }
+
+    /// The same for a text, which is kept where it is drawn unless the whole figure is moved.
+    fn text_pointed(&self, x: f64, y: f64) -> Vec2 {
+        if self.construction.is_inversive() {
+            self.pointed(x, y)
+        } else {
+            Vec2::new(x, y)
         }
     }
 
