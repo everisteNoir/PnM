@@ -2,7 +2,7 @@
   import type { PlaneId, SurfaceKind } from './lib/geometries';
 
   /** What stopped a change of the plane short, and what was asked for: a curvature, or another flat plane. */
-  export interface Blocked { k: number; elliptic: boolean; plane: PlaneId | null; /** The curved surface asked for, or `null` for the black holes. */ surface?: PlaceKind | null; /** The end of the Time slider could not be passed on the way to this Time. */ time?: number; names: string; ids: number[] }
+  export interface Blocked { k: number; elliptic: boolean; plane: PlaneId | null; /** The curved surface asked for, or `null` for the black holes. */ surface?: PlaceKind | null; /** The solid asked for. */ solid?: PolyhedronKind; /** The end of the Time slider could not be passed on the way to this Time. */ time?: number; names: string; ids: number[] }
 </script>
 
 <script lang="ts">
@@ -10,9 +10,9 @@
   import { CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
   import Outline from './Outline.svelte';
   import MathText from './lib/MathText.svelte';
-  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, formatK, snapK, snapT } from './lib/geometries';
+  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
-  import type { Construction, DomainKind, FlowKind, PnmEngine } from './lib/types';
+  import type { Construction, DomainKind, FlowKind, PnmEngine, PolyhedronKind } from './lib/types';
 
   const WORLD_SCALE = 52;
 
@@ -45,6 +45,11 @@
   export let turnOutline: (name: string) => void;
   export let sizeSurface: (size: number) => void;
   export let setTwist: (next: number) => void;
+  /** How far the solid of the 3D view is folded. */
+  export let fold: number;
+  export let setFold: (next: number) => void;
+  export let setBox: (size: [number, number, number]) => void;
+  export let enterSolid: (kind: PolyhedronKind, remove?: boolean) => void;
   export let documentK: number;
   export let documentT: number;
   export let bendShown: boolean;
@@ -77,7 +82,7 @@
   export let bend: (k: number, asElliptic?: boolean, remove?: boolean) => void;
   export let steer: (k1: number, k2: number) => void;
   export let crossTime: (goal?: number, remove?: boolean) => boolean;
-  export let switchPlane: (target: PlaneId, remove?: boolean) => void;
+  export let switchPlane: (target: Exclude<PlaneId, 'polyhedral'>, remove?: boolean) => void;
   export let chooseGeometry: (next: GeometryId) => void;
   export let planeName: (of: string, k: number, t: number) => string;
   export let stopBend: () => void;
@@ -352,24 +357,25 @@
   function chooseSpace(next: SpaceId): void {
     if (next === space) return;
     if (next === 'holes') enterSurface(null);
+    else if (next === 'polyhedral') enterSolid('box');
     else if (next === 'wormhole' || next === 'saddle' || next === 'wheel' || next === 'strings') enterSurface(next);
     else switchPlane(next);
   }
 
   /** What the sliders of this plane are being asked for, while the plane is on its way there. */
-  let goals: { mass: number | null; size: number | null; twist: number | null; flow: number | null; start: number | null } = { mass: null, size: null, twist: null, flow: null, start: null };
-  const chases = { mass: 0, size: 0, twist: 0, flow: 0, start: 0 };
+  let goals: { mass: number | null; size: number | null; twist: number | null; flow: number | null; start: number | null; fold: number | null; edge0: number | null; edge1: number | null; edge2: number | null } = { mass: null, size: null, twist: null, flow: null, start: null, fold: null, edge0: null, edge1: null, edge2: null };
+  const chases = { mass: 0, size: 0, twist: 0, flow: 0, start: 0, fold: 0, edge0: 0, edge1: 0, edge2: 0 };
   function rest(what: keyof typeof chases): void {
     cancelAnimationFrame(chases[what]);
     chases[what] = 0;
     goals[what] = null;
   }
   /** One drag, or one run of key presses, of a slider is one undo step. */
-  function begin(what: 'mass' | 'size'): void {
+  function begin(what: keyof typeof chases): void {
     rest(what);
     engine?.begin_action();
   }
-  const beginByKey = (what: 'mass' | 'size') => (e: KeyboardEvent): void => {
+  const beginByKey = (what: keyof typeof chases) => (e: KeyboardEvent): void => {
     if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) begin(what);
   };
   /** What a slider sets follows it smoothly, however far it is asked to go at once. */
@@ -380,7 +386,7 @@
     const step = (now: number): void => {
       chases[what] = 0;
       const goal = goals[what];
-      if (goal === null || !engine || !(riemann || inversive)) { goals[what] = null; return; }
+      if (goal === null || !engine || !(riemann || inversive || solid)) { goals[what] = null; return; }
       at += (goal - at) * (1 - Math.exp(-Math.max(0, Math.min(48, now - last)) / ms));
       last = now;
       if (Math.abs(goal - at) < .004) at = goal;
@@ -494,6 +500,22 @@
     growSurface(goal, 700);
     if (curvedSurface) status = curvedSurface.says(goal);
   }
+  // --- The surface of a solid ---
+  $: solid = snapshot.geometry?.polyhedron ?? null;
+  function foldTo(goal: number, ms?: number): void {
+    chase('fold', mode === '3d' ? fold : 0, goal, setFold, ms);
+  }
+  const EDGES = [{ goal: 'edge0', name: 'Length' }, { goal: 'edge1', name: 'Width' }, { goal: 'edge2', name: 'Height' }] as const;
+  /** Makes one edge of the box longer or shorter; the others may be on their way too. */
+  function edgeTo(i: number, goal: number): void {
+    chase(EDGES[i].goal, solid!.size![i], goal, (at) => {
+      const size = [...solid!.size!] as [number, number, number];
+      size[i] = at;
+      setBox(size);
+      status = `A box of ${size.map((edge) => edge.toFixed(1)).join(' × ')}`;
+    });
+  }
+
   function twistTo(goal: number, ms?: number): void {
     chase('twist', twist, goal, setTwist, ms);
     status = goal === 0 ? 'The catenoid: a wormhole between two planes' : 'Twisting changes no length and no angle on the surface: to whoever lives on it nothing happens';
@@ -690,7 +712,7 @@
 
   function removeBlockers(): void {
     if (!blocked) return;
-    const { k, elliptic: asElliptic, plane, surface, time } = blocked;
+    const { k, elliptic: asElliptic, plane, surface, solid, time } = blocked;
     if (time !== undefined) {
       // On the way there again, to a cell of the table or by the slider.
       const cell = pendingCell;
@@ -701,8 +723,9 @@
       return;
     }
     if (plane) {
-      if (plane === 'riemannian' && surface !== undefined) enterSurface(surface, true);
-      else if (plane === 'riemannian') enterRiemann(true); else if (plane === 'inversive') enterInversive(true); else switchPlane(plane, true);
+      if (solid) enterSolid(solid, true);
+      else if (plane === 'riemannian' && surface !== undefined) enterSurface(surface, true);
+      else if (plane === 'riemannian') enterRiemann(true); else if (plane === 'inversive') enterInversive(true); else if (plane !== 'polyhedral') switchPlane(plane, true);
       // The table asked for a cell beyond this plane: on the way there again.
       const cell = pendingCell;
       pendingCell = null;
@@ -729,7 +752,7 @@
       </div>
     {/if}
     <div class="bend-head">
-      {#if proj}<strong>Projective · no K</strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
+      {#if proj}<strong>Projective · no K</strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else if solid}<strong>{SOLIDS.find((entry) => entry.kind === solid.kind)?.name}</strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
       {#if symmetry}
         <button class="bend-switch" role="switch" aria-checked={!!symmetry.turns} aria-label="Turns only" data-tip="With the mirrors, every other copy is a mirror image; with the turns alone, none is" onclick={() => changeSymmetry({ turns: !symmetry?.turns })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.turns}>Mirrors</span><i class:on={!!symmetry.turns}></i><span class:on={!!symmetry.turns}>Turns</span></button>
         <button class="bend-switch" role="switch" aria-checked={!symmetry.plain} aria-label="Tiles" onclick={() => changeSymmetry({ plain: !symmetry?.plain })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.plain}>Tiles</span><i class:on={!symmetry.plain}></i></button>
@@ -845,6 +868,33 @@
       {#if space === 'torus'}
         <div class="domain-row" transition:slide={{ duration: 260 }}>
           <button class="bend-switch" role="switch" aria-checked={riemann} aria-label="Round torus" data-tip="Flat: K = 0 everywhere. Round: as it stands in space, curved like a ball outside and like a saddle inside" onclick={() => (riemann ? switchPlane('torus') : enterSurface('ring'))}><span class:on={!riemann}>Flat</span><i class:on={riemann}></i><span class:on={riemann}>Round</span></button>
+        </div>
+      {/if}
+      {#if solid}
+        <div transition:slide={{ duration: 260 }}>
+          <div class="domain-row" role="radiogroup" aria-label="Solid">
+            {#each SOLIDS as entry (entry.kind)}
+              <button role="radio" aria-checked={solid.kind === entry.kind} class:current={solid.kind === entry.kind} onclick={() => enterSolid(entry.kind)}>{entry.name}</button>
+            {/each}
+          </div>
+          {#if solid.size}
+            <div class="order-row edges" transition:slide={{ duration: 260 }}>
+              {#each EDGES as { goal, name }, i (goal)}
+                {@const edge = goals[goal] ?? solid.size[i]}
+                <label><span>{name} <b>{edge.toFixed(1)}</b></span><input type="range" min={BOX_EDGES[0]} max={BOX_EDGES[1]} step="0.1" value={edge} aria-label="{name} of the box" onpointerdown={() => begin(goal)} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey(goal)} oninput={(e) => edgeTo(i, Number(e.currentTarget.value))} /></label>
+              {/each}
+            </div>
+          {/if}
+          <div class="time-row">
+            <div class="time-slider">
+              <span class="time-name">Fold <b>{(goals.fold ?? (mode === '3d' ? fold : 0)).toFixed(2)}</b></span>
+              <input type="range" min="0" max="1" step="0.005" value={goals.fold ?? (mode === '3d' ? fold : 0)} aria-label="Fold: from the net (0) to the solid (1), keeping every length" onpointerdown={() => rest('fold')} onpointerup={(e) => e.currentTarget.blur()} oninput={(e) => foldTo(Number(e.currentTarget.value))} />
+              <div class="bend-marks">
+                <button onclick={() => foldTo(0, 420)}>0 net</button>
+                <button onclick={() => foldTo(1, 420)}>1 solid</button>
+              </div>
+            </div>
+          </div>
         </div>
       {/if}
       {#if riemann}

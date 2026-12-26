@@ -290,6 +290,39 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'spider',
+    title: 'The spider and the fly',
+    blurb: 'A riddle of Dudeney’s: a room is 30 feet long, 12 wide and 12 high. The spider sits on one end wall, a foot below the ceiling, the fly on the other, a foot above the floor. The shortest way is not 42 feet but 40, over five of the six sides. Press 3D to fold the room, and drag the fly.',
+    kind: '2D',
+    build: (engine) => {
+      engine.enter_polyhedron('box', [6, 2.4, 2.4], false);
+      const [spider, fly] = [engine.add_point(-5.2, 0), engine.add_point(3.2, 0)];
+      const way = engine.add_segment(spider, fly);
+      engine.set_label(spider, 'spider');
+      engine.set_label(fly, 'fly');
+      steps(engine, [
+        { action: 'draw', targets: [way], duration_ms: 3200, caption: 'Straight over five walls: 40 feet' },
+      ]);
+    },
+  },
+  {
+    id: 'corner',
+    title: 'Three right angles at a corner',
+    blurb: 'All sides are the straightest there are, and yet this triangle has three right angles: the corner of the box inside it has a quarter of the full turn too little. Drag a point until the corner is outside, and it is 180° again.',
+    kind: '2D',
+    build: (engine) => {
+      engine.enter_polyhedron('box', [], false);
+      const corners = [engine.add_point(1, .5), engine.add_point(3, .5), engine.add_point(1, 2.5)];
+      const next = (i: number) => corners[i % 3];
+      const sides = corners.map((_, i) => engine.add_segment(next(i), next(i + 1)));
+      const angles = corners.map((_, i) => engine.add_angle(next(i + 1), next(i), next(i + 2), true));
+      steps(engine, [
+        { action: 'draw', targets: sides, duration_ms: 2600, caption: 'Round a corner of the box, on three of its sides' },
+        { action: 'indicate', targets: angles, duration_ms: 1500, caption: '270°: 180° and the 90° that are missing at the corner' },
+      ]);
+    },
+  },
+  {
     id: 'dual',
     title: 'Points and lines change places',
     blurb: 'Every point has a rose line, and every line a rose point. Three points on one line give three lines through one point, and five points of a conic five lines that touch another. Drag the points, then press 3D.',

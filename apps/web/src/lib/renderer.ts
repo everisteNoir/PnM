@@ -10,7 +10,7 @@ import { EDGE } from './edgeFade';
 import { glow, lowQuality } from './quality';
 import { isManim, smooth } from './theme';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
-import { isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
+import { isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type PolyhedronNet, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
 /** Grid lines closer on screen than this are not drawn; they are at full strength twice as far apart. */
@@ -72,6 +72,33 @@ let hyperbolicShapes: Map<number, Float64Array> | null = null;
 export interface GluedView { width: number; height: number; twisted: boolean; strip: boolean; middle(a: Vec2, b: Vec2): Vec2 }
 let glued: GluedView | null = null;
 export function setGlued(view: GluedView | null): void { glued = view; }
+/** The net of a solid, with the other places of the points on its cut edges, and the pair of cut edges that is pointed at. */
+let net: PolyhedronNet | null = null;
+let twins: Map<number, Vec2[]> = new Map();
+let pointedCut: number | null = null;
+export function setNet(next: PolyhedronNet | null, others: Map<number, Vec2[]> = new Map(), pointed: number | null = null): void { net = next; twins = others; pointedCut = pointed; }
+/** How strongly each pair of cut edges is lit, and whether that is still changing. */
+let cutLight: number[] = [];
+let cutLightAt = 0;
+export const netMoving = (): boolean => !!net && net.cuts.some((_, i) => Math.abs((cutLight[i] ?? 0) - (i === pointedCut ? 1 : 0)) > .01);
+/** Which pair of cut edges is within reach of a place of the canvas. */
+export function hitTestCut(x: number, y: number, width: number, height: number, view: CanvasView): number | null {
+  let best: number | null = null, near = 14;
+  net?.cuts.forEach(({ first, second }, i) => {
+    for (const edge of [first, second]) {
+      const [a, b] = edge.map((p) => screenPoint(p, width, height, view)), dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy)));
+      const away = Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+      if (away < near) { near = away; best = i; }
+    }
+  });
+  return best;
+}
+/** Every place a point is drawn in: also the opposite one on the rim of the projective disk, and the other copy of a cut edge. */
+function spotsOf(id: number, position: Vec2): Vec2[] {
+  const twin = rimTwin(position);
+  return [position, ...(twin ? [twin] : []), ...(twins.get(id) ?? [])];
+}
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
 /** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together. */
 let lightGrid: ArrayLike<number> | null = null;
@@ -409,8 +436,7 @@ export function hitTestPoint(
     if (!isPointObject(object) || object.hidden) continue;
     const position = positions.get(object.id);
     if (!position) continue;
-    const twin = rimTwin(position);
-    for (const spot of twin ? [position, twin] : [position]) {
+    for (const spot of spotsOf(object.id, position)) {
       const p = screenPoint(spot, width, height, view);
       const distance = Math.hypot(x - p.x, y - p.y);
       if (distance < nearestDistance) {
@@ -1056,6 +1082,8 @@ export function drawConstruction(
     context.textAlign = 'start';
   }
 
+  if (net) drawNet(below(), net, width, height, view);
+
   // Curves first so points always sit on top of them.
   const margin = 40;
   const lit = (id: number) => selectedId === id || highlightIds.has(id) || extras.hoverId === id;
@@ -1320,6 +1348,53 @@ function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, heigh
     context.textAlign = 'center';
     context.fillText(words, cx, cy + h + 17);
   }
+  context.restore();
+}
+
+/** The net of a solid: its faces, dashed where it is folded, and the edges it is cut along. The two copies of a cut edge that is pointed at
+ * light up, with arrows that meet when the solid is folded. */
+function drawNet(context: CanvasRenderingContext2D, { faces, folds, cuts }: PolyhedronNet, width: number, height: number, view: CanvasView): void {
+  const now = performance.now(), blend = 1 - Math.exp(-Math.min(64, now - cutLightAt) / 70);
+  cutLightAt = now;
+  cutLight = cuts.map((_, i) => { const from = cutLight[i] ?? 0, to = i === pointedCut ? 1 : 0; return Math.abs(to - from) < .01 ? to : from + (to - from) * blend; });
+  const place = (p: Vec2) => screenPoint(p, width, height, view), ink = inkRgb();
+  const strokes = (edges: readonly (readonly Vec2[])[], closed = false) => {
+    context.beginPath();
+    for (const edge of edges) {
+      edge.map(place).forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
+      if (closed) context.closePath();
+    }
+  };
+  context.save();
+  strokes(faces, true);
+  context.fillStyle = `rgba(${ink},${isManim() ? .06 : .045})`;
+  context.fill();
+  context.lineCap = context.lineJoin = 'round';
+  context.setLineDash([6, 6]);
+  context.lineWidth = 1.1;
+  context.strokeStyle = `rgba(${ink},.32)`;
+  strokes(folds);
+  context.stroke();
+  context.setLineDash([]);
+  context.lineWidth = 1.4;
+  context.strokeStyle = `rgba(${ink},.6)`;
+  strokes(cuts.flatMap(({ first, second }) => [first, second]));
+  context.stroke();
+  cuts.forEach(({ first, second }, i) => {
+    const light = cutLight[i];
+    if (light <= 0) return;
+    context.strokeStyle = `rgba(${AMBER},${.9 * light})`;
+    context.lineWidth = 1.4 + 1.6 * light;
+    strokes([first, second]);
+    for (const edge of [first, second]) {
+      const [a, b] = edge.map(place), length = Math.hypot(b.x - a.x, b.y - a.y), dx = (b.x - a.x) / length, dy = (b.y - a.y) / length;
+      const x = (a.x + b.x) / 2 + 5 * dx, y = (a.y + b.y) / 2 + 5 * dy;
+      context.moveTo(x - dx * 10 - dy * 6, y - dy * 10 + dx * 6);
+      context.lineTo(x, y);
+      context.lineTo(x - dx * 10 + dy * 6, y - dy * 10 - dx * 6);
+    }
+    context.stroke();
+  });
   context.restore();
 }
 
@@ -2340,8 +2415,7 @@ function dotAt(position: Vec2, object: GeometryObject, width: number, height: nu
 /** A point as it is drawn. On the rim of the projective disk it is also at the opposite place: the same point, drawn again with the same effects. */
 function dotsOf(positions: PointPositions, object: GeometryObject, width: number, height: number, emphasised: boolean, view: CanvasView, margin: number, alpha = 1, pulse = 0, grow = 1, light = glow()): Dot[] {
   const position = positions.get(object.id);
-  const twin = position && rimTwin(position);
-  return (position ? (twin ? [position, twin] : [position]) : [])
+  return (position ? spotsOf(object.id, position) : [])
     .map((spot) => dotAt(spot, object, width, height, emphasised, view, margin, alpha, pulse, grow, light)).filter((dot) => dot !== null);
 }
 

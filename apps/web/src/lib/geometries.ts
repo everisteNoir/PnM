@@ -5,9 +5,9 @@
  * another), or none at all (projective geometry is not a curvature). The picker reads `K` from the
  * document (`geometry.curvature`) and falls back to the family's own value.
  */
-import type { DomainKind } from './types';
+import type { DomainKind, PolyhedronKind } from './types';
 
-export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle';
+export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral';
 
 export type CurvatureRule =
   | { kind: 'fixed'; k: number }
@@ -38,7 +38,8 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'torus', name: 'Torus', model: 'Flat, opposite sides glued', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<ellipse cx="12" cy="12" rx="9" ry="6" /><path d="M8 11.5c2 2 6 2 8 0M9.3 12.4c1.5-1.4 3.9-1.4 5.4 0" />' },
   { id: 'mobius', name: 'Möbius strip', model: 'Flat, one side only', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M3 9c4-4 8 6 12 6s6-2 6-3-2-3-6-3-8 10-12 6c-1.3-1.3-1.3-4.7 0-6Z" />' },
   { id: 'klein_bottle', name: 'Klein bottle', model: 'Flat, no inside', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<rect x="4" y="6" width="16" height="12" /><path d="M10.5 4.5 13 6l-2.5 1.5M10.5 16.5 13 18l-2.5 1.5M2.5 13 4 10.5 5.5 13M18.5 11 20 13.5 21.5 11" />' },
-  { id: 'riemannian', name: 'Riemann', model: 'Black holes, cosmic strings, glued surfaces', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
+  { id: 'polyhedral', name: 'Polyhedra', model: 'A solid cut open and laid flat', curvature: { kind: 'none' }, available: true, icon: '<path d="M12 3.5 19.5 7.8v8.4L12 20.5l-7.5-4.3V7.8Z" /><path d="M4.5 7.8 12 12l7.5-4.2M12 12v8.5" />' },
+  { id: 'riemannian', name: 'Riemann', model: 'Black holes, solids, glued surfaces', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
   { id: 'inversive', name: 'Inversive', model: 'Circles, lines and Möbius maps', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="9" /><circle cx="7.7" cy="12" r="4.7" /><circle cx="16.7" cy="12" r="4.3" /><circle cx="12.6" cy="5.600" r="2.6" /><circle cx="12.6" cy="18.400" r="2.6" />' },
   { id: 'projective', name: 'Projective', model: 'Incidence geometry', curvature: { kind: 'none' }, available: true, icon: '<path d="M3 20 12 4l9 16M7.5 12h9M3 20h18" />' },
 ];
@@ -50,7 +51,7 @@ export const bends = (id: string): boolean => id === 'euclidean' || id === 'hype
 /** Whether it is that plane, or the flat one with another metric or with its sides glued. */
 /** The nine Cayley–Klein planes, however they are kept: the K and Time sliders lead from each to every other. */
 export const ofNine = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein';
-export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle';
+export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle' || id === 'polyhedral';
 /** Whether its lines are the straight lines of the picture and only its metric is its own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
 export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
 
@@ -59,7 +60,7 @@ export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'riemannia
 /** What it lists under More, after the normed planes. */
 export const MORE: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'hilbert');
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
-export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle';
+export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral';
 /** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */
 export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: { x: number; y: number } }
 /** Planes with a norm that does not come from a quadratic form, so not Cayley–Klein planes. */
@@ -123,7 +124,7 @@ export const CK_CELLS: CkCell[] = [
 export const cellOf = (k1: number, k2: number): CkCell => CK_CELLS.find((c) => c.k1 === Math.sign(k1) && c.k2 === Math.sign(k2)) ?? CK_CELLS[1];
 /** The spaces of the Riemann entry. Some are surfaces of the Riemannian plane, some flat rectangles with sides glued, and the
  * torus is both: flat, or round as it stands in space. */
-export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'wheel' | 'strings' | 'torus' | 'mobius' | 'klein_bottle';
+export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'wheel' | 'strings' | 'polyhedral' | 'torus' | 'mobius' | 'klein_bottle';
 /** They stand in three parts: curved everywhere, flat but for a few tips, and flat with sides glued. */
 export const SPACES: { id: SpaceId; name: string; part: 'curved' | 'tips' | 'glued' }[] = [
   { id: 'holes', name: 'Black holes', part: 'curved' },
@@ -132,13 +133,14 @@ export const SPACES: { id: SpaceId; name: string; part: 'curved' | 'tips' | 'glu
   { id: 'saddle', name: 'Saddle', part: 'curved' },
   { id: 'wheel', name: 'Pottery', part: 'curved' },
   { id: 'strings', name: 'Cosmic strings', part: 'tips' },
+  { id: 'polyhedral', name: 'Polyhedra', part: 'tips' },
   { id: 'torus', name: 'Torus', part: 'glued' },
   { id: 'mobius', name: 'Möbius strip', part: 'glued' },
   { id: 'klein_bottle', name: 'Klein bottle', part: 'glued' },
 ];
 /** Which of them a document is in, if any. */
 export const spaceOf = (family: string, surface?: PlaceKind | null): SpaceId | null =>
-  family === 'riemannian' ? (surface === 'ring' ? 'torus' : surface ?? 'holes') : family === 'torus' || family === 'mobius' || family === 'klein_bottle' ? family : null;
+  family === 'riemannian' ? (surface === 'ring' ? 'torus' : surface ?? 'holes') : family === 'torus' || family === 'mobius' || family === 'klein_bottle' || family === 'polyhedral' ? family : null;
 
 /** How a geometry is shown, so that the app asks here instead of naming geometries. */
 export interface Traits {
@@ -151,6 +153,8 @@ export interface Traits {
   space?: false;
   /** Whether the surface is a rectangle with sides glued, shown with its copies round it. */
   glued?: true;
+  /** Whether the plane is the net of a solid, which the 3D view folds up. */
+  net?: true;
   /** Whether the 3D view lays the figure on the surface itself (the torus and the strip). */
   sheet?: true;
   /** Whether the flat view has x and y axes. */
@@ -246,6 +250,12 @@ export const TRAITS: Record<GeometryId, Traits> = {
     framed: () => 'The rectangle that is the whole bottle, with its copies round it',
     inSpace: '',
   },
+  polyhedral: {
+    curved: () => true, grid: null, axes: false, globe: false, net: true, sheet: true, edge: () => null, step: 0.4,
+    welcome: 'The surface of a solid, cut open and laid flat — a line goes straight on over every edge: where the net ends it goes on from the edge that is glued there, and a segment takes the shortest way of all',
+    framed: () => 'The whole net',
+    inSpace: 'The solid · Fold lays it flat and folds it up, and changes no length on it · drag to orbit · pick a tool to build on it, or drag a point',
+  },
   projective: {
     curved: (model) => model === 'projective_disk', grid: null, axes: false, globe: true, edge: (model) => (model === 'projective_disk' ? 'horizon' : null), step: 0.25,
     welcome: 'Projective geometry — only incidence: lines join points, parallel lines meet at a point on the rim, which is the line at infinity (opposite rim points are one point) · Chart and 3D show the same plane in an affine chart and on the sphere',
@@ -306,6 +316,14 @@ export const CURVED_SURFACES: CurvedSurface[] = [
 export const OUTLINES: { id: string; name: string }[] = [
   { id: 'cone', name: 'Cone' }, { id: 'bowl', name: 'Bowl' }, { id: 'bell', name: 'Bell' }, { id: 'vase', name: 'Vase' }, { id: 'horn', name: 'Horn' },
 ];
+/** The solids whose surface can be the plane, and what is said of each. */
+export const SOLIDS: { kind: PolyhedronKind; name: string; says: string }[] = [
+  { kind: 'box', name: 'Box', says: 'A box: at each of its eight corners a quarter of the full turn is missing' },
+  { kind: 'tetrahedron', name: 'Tetrahedron', says: 'The regular tetrahedron: at each corner half of the full turn is missing, and a line never crosses itself' },
+  { kind: 'octahedron', name: 'Octahedron', says: 'The regular octahedron: at each of its six corners a third of the full turn is missing' },
+];
+/** The least and the greatest edge of a box. */
+export const BOX_EDGES: [number, number] = [0.5, 6];
 export const surfaceNamed = (id: SurfaceKind): CurvedSurface => CURVED_SURFACES.find((s) => s.id === id)!;
 /** Nearly the flat plane is the flat plane. */
 export const snapSize = (surface: CurvedSurface, size: number): number => (surface.min === 0 && size <= surface.max * .015 ? 0 : size);
@@ -394,6 +412,8 @@ const WITHOUT: Record<GeometryId, ReadonlySet<string>> = {
     ...less(UNEVEN, 'circle_three', 'angle_lines'), 'midpoint', 'center', 'foot', 'segment_length', 'median', 'perpendicular', 'circle_radius', 'compass',
     'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
   ]),
+  // Lengths and angles, but the corners keep a figure from being carried about.
+  polyhedral: new Set([...UNEVEN, 'polygon', 'measure_perimeter']),
   torus: new Set(GLUED),
   mobius: new Set(GLUED),
   klein_bottle: new Set(GLUED),

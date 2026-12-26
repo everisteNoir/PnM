@@ -1,4 +1,4 @@
-# Riemannian geometry: black holes, cosmic strings, curved and glued surfaces
+# Riemannian geometry: black holes, cosmic strings, solids, curved and glued surfaces
 
 Every other geometry of PnM is the same in every place. A **Riemannian** plane need not be: how far apart two nearby points are can depend on where they are, and going far enough can lead back to where one started. Choose **Riemann** in the **Geometry** table. A row in the panel at the bottom then chooses the space:
 
@@ -6,11 +6,12 @@ Every other geometry of PnM is the same in every place. A **Riemannian** plane n
 - **Wormhole**: two planes joined by a neck.
 - **Pottery**: a surface turned on a potter's wheel, its outline shaped by hand.
 - **Cosmic strings**: the flat plane with the tips of cones in it.
+- **Polyhedra**: the surface of a box, a tetrahedron or an octahedron, cut open and laid flat.
 - **Torus**, flat or round, **Möbius strip** and **Klein bottle**: a rectangle whose sides are glued.
 
-The wormhole, the pottery, the torus and the strip can also be seen and built on in 3D.
+The wormhole, the pottery, the solids, the torus and the strip can also be seen and built on in 3D.
 
-In all but the flat rectangles, where lengths are those of the plane, a small step of the length `|dx|` on the picture measures `ds = λ |dx|`, with a factor `λ` that changes from place to place but is the same in every direction. So **angles on the picture are true**, and lengths are not.
+In all but the nets and the flat rectangles, where lengths are those of the plane, a small step of the length `|dx|` on the picture measures `ds = λ |dx|`, with a factor `λ` that changes from place to place but is the same in every direction. So **angles on the picture are true**, and lengths are not.
 
 ## Black holes
 
@@ -93,6 +94,18 @@ The **3D** button shows the surface as glass, with a net of its own lines, the f
 
 **Twist** opens the wormhole: the catenoid turns into the **helicoid**, a spiral staircase, and at every moment between the two all lengths and angles on the surface are the same. Whoever lives on it cannot notice. A helicoid covers the neck again and again, so three turns of it are shown, each with the figure on it.
 
+## Polyhedra
+
+The plane is the **net** of a box, whose three edges are chosen from 0.5 to 6, or of a regular tetrahedron or octahedron. Its lengths and angles are those of the surface. Dashed edges are folds. Along the others the net is cut, and pointing at one of them lights up the edge it is glued to, with arrows that lie on one another when the solid is closed.
+
+- **A line goes straight on over every edge**: where the net ends it goes on from the edge that is glued there. It is followed as on the glued rectangles, and ends when it hits a corner, where no way is straighter than another.
+- **A segment is the shortest way of all.** Straight ways through every row of faces are tried, and the shortest is kept, so it may cross faces that one would not expect; when two are equally short, it is always the same one. The example *The spider and the fly* is a riddle by Henry Dudeney of 1903.
+- **All curvature is in the corners.** At a corner of a box 90° of the full turn are missing, at one of the tetrahedron 180°, at one of the octahedron 120°, and it adds up to 720° on each of them (Descartes). A triangle has 180° and what is missing at the corners inside it.
+- **A circle** is every place at that distance, so it has corners where two ways round a corner of the solid are equally long.
+- **In 3D the net folds up to the solid**, with the figure on it; the **Fold** slider lays it flat again. No length changes on the way. Tools work on the solid as on the net, at every fold.
+
+The tools are point, line, segment, ray, perpendicular and its foot, midpoint, intersection, circles, compass, a point on a curve, angle, measures (distance, length, radius, area of a circle) and text. There are no polygons yet.
+
 ## Using it
 
 Choosing **Riemann** keeps the figure of the flat plane, puts a hole in the middle of the view and lets its mass grow. All of that is one undo step. The panel at the bottom has a slider for the **mass**: of the hole that is selected, or of all of them. The **Black hole** tool adds more, up to 8. A hole stands at a free point; drag it and the plane follows.
@@ -122,9 +135,10 @@ Going back to a flat plane leaves the holes behind and keeps the rest; a fan of 
 - `crates/pnm-core/src/gconstruct.rs`: constructions, circles as fronts of light, meetings, measures and what is drawn.
 - `crates/pnm-core/src/wheel.rs`: the outline of the potter's wheel, the chart of its surface, its nodes and what a drag does. The factor of the chart is kept as polynomials between a few hundred places on the outline, as lines ask for it very often. A shortest line goes round the axis by half a turn at most, so beside the direct way only one round the axis and one by way of each neck have to be tried.
 - `crates/pnm-core/src/surfaces.rs`: the curved surfaces in space, the twist, what of them is shown, and the place of the plane under the pointer.
+- `crates/pnm-core/src/polyhedron.rs`: the nets, every straight way over their faces, circles and perpendiculars, and the folding.
 - `crates/pnm-core/src/quotient.rs`: the glued rectangles and the maps that take the plane back into them.
 
-The tests check the photon ring, distances that are the same both ways and no longer than any ray of a dense fan, the angle sum against the integral of the curvature (Gauss–Bonnet), and that everything agrees with the Euclidean plane when there is no mass. For one string they compare distances and areas with a cone unrolled by hand, for several with every ray of a dense fan. For the surfaces they check that lengths in space are those of the plane, for every twist, and that the curvature of the round torus adds up to 0. The potter's wheel is compared with a cone unrolled on paper, with a ball, and with every ray of a dense fan for all five outlines.
+The tests check the photon ring, distances that are the same both ways and no longer than any ray of a dense fan, the angle sum against the integral of the curvature (Gauss–Bonnet), and that everything agrees with the Euclidean plane when there is no mass. For one string they compare distances and areas with a cone unrolled by hand, for several with every ray of a dense fan. For the surfaces they check that lengths in space are those of the plane, for every twist, and that the curvature of the round torus adds up to 0. The potter's wheel is compared with a cone unrolled on paper, with a ball, and with every ray of a dense fan for all five outlines. The shortest ways over a solid are compared with those found by trying every row of faces, and folding is checked to keep every length.
 
 In a `.pnm.json` document a hole is an object at a free point:
 

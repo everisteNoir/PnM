@@ -27,6 +27,9 @@
   export let ball = false;
   /** The plane of a hyperbolic document shown on a surface, which is then built on like a globe; empty otherwise. */
   export let surface = '';
+  /** How much of the view the panel at the bottom covers, and the tools at the top. */
+  export let foot = 0;
+  export let head = 0;
   /** Where a point of the construction is on the plane, to keep a drag on a surface near it. */
   export let onspot: (id: number) => { x: number; y: number } | undefined = () => undefined;
   /** Default colours of the document's objects on the globe, by object id. */
@@ -325,7 +328,7 @@
 
   export function fitted(): number { return viewer?.fitted ?? 3; }
   /** The least scene size fitted round a surface: the pseudosphere flares out below and needs more room, and so does the ring. */
-  const roomFor = (name: string) => (name === 'pseudosphere' ? 1.75 : name === 'ring' ? 1.9 : name === 'wormhole' ? 3.4 : name === 'wheel' ? 2.7 : 1.3);
+  const roomFor = (name: string) => (name === 'pseudosphere' ? 1.75 : name === 'ring' ? 1.9 : name === 'wormhole' ? 3.4 : name === 'wheel' ? 2.7 : name === 'net' ? 1 : 1.3);
   /** The scene size the view would settle on for what the engine shows now, on the surface named. */
   export function fitFor(name: string): number {
     if (!viewer) return 3;
@@ -951,9 +954,9 @@
 
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
-  $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3, globe, surface: !!surface, nearOnly: !surface, bent: ball });
+  $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball ? 1.3 : 3, snug: surface === 'net', globe, surface: !!surface, nearOnly: !surface, bent: ball });
   $: if (viewer && visible) { follow(globe, ball, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } }
-  $: { viewer?.set({ mesh, tint }); viewer?.kick(); }
+  $: { viewer?.set({ mesh, tint, foot, head }); viewer?.kick(); }
   /** Reads the scene again when what it is told from outside changes (the arguments are only there to be watched).
    *  The viewer is never assigned to: that would count as a change of it, and read every scene twice. */
   function follow(..._watched: unknown[]): void { sync(wasVisible); }

@@ -2215,13 +2215,60 @@ const TESTS = [
     await page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D')`, 'the 3D view');
     await page.until(`!document.querySelector('canvas.outline')`, 'the outline to leave the panel');
   }],
+  ['lays a solid flat, lights up the edges that are glued, and folds it up in 3D', (page) => watched(page, async () => {
+    const solid = (rule, what) => page.until(`(() => { const g = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry; return (${rule})(g?.polyhedron, g); })()`, what);
+    await start(page);
+    await page.key('s');
+    await page.click(590, 330);
+    await page.click(690, 330);
+    await space(page, 'Polyhedra');
+    await solid('(p) => p?.kind === "box" && p.size.join() === "4,3,2"', 'the box');
+    expect(kinds(await page.objects()).startsWith('point,point,segment'), 'the figure is another');
+    // Dudeney's room of 30 × 12 × 12 feet, five feet to a unit: from the spider to the fly it is 40 feet, over five of its sides.
+    await openDraft(page, { family: 'polyhedral', model: 'polyhedron_net', polyhedron: { kind: 'box', size: [6, 2.4, 2.4] } }, [spot(1, -5.2, 0), spot(2, 3.2, 0), { id: 3, kind: { type: 'segment', data: { start: 1, end: 2 } } }]);
+    await page.until(`!!window.eng && !!document.querySelector('.edges')`, 'the panel');
+    await still(page);
+    const way = await page.evaluate(`eng.polyhedron_place(-9, 0)[2]`);
+    expect(Math.abs(way - 3.6) < 1e-9, `a place beside the net is ${way} away from it`);
+    const long = await page.evaluate(`(() => { const run = eng.hyperbolic_curves(52, .25); let sum = 0; for (let i = 4; i < run.length; i += 2) { const step = Math.hypot(run[i] - run[i - 2], run[i + 1] - run[i - 1]); if (step < 7) sum += step; } return sum; })()`);
+    expect(Math.abs(long - 8) < 1e-6, `the shortest way is ${long} long`);
+    // A cut edge that is pointed at lights up with the one it is glued to, here at the other end of the net.
+    const amber = (left, right) => `(() => { const c = ${drawn()}, s = c.width / c.clientWidth, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) { const x = (i / 4) % c.width / s; if (x > ${left} && x < ${right} && d[i] > 150 && d[i + 1] > 100 && d[i + 2] < 110 && d[i] - d[i + 2] > 80) n++; } return n; })()`;
+    // The net stands in the middle between the tools and the panel; it reaches from −5.4 to 11.4.
+    const [middle, x, y] = await page.evaluate(`(() => { const at = innerWidth / 2, dock = document.querySelector('.dock'); return [at, at + 8.4 * .52 * parseInt(document.querySelector('.zoom-pill > span').textContent), (dock.offsetTop + dock.offsetHeight + document.getElementById('bend-panel').offsetTop) / 2]; })()`);
+    expect(await page.evaluate(amber(0, 2000)) === 0, 'an edge is lit already');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await page.until(`${amber(0, middle)} > 100 && ${amber(middle, 2000)} > 100`, 'both copies of the edge to light up');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 640, y: 740 });
+    await page.until(`${amber(0, 2000)} === 0`, 'the light to go out');
+    // One step of a slider is one undo step.
+    await page.evaluate(`document.querySelector('input[aria-label="Width of the box"]').focus()`);
+    await page.key('ArrowRight');
+    await solid('(p) => p?.size[1] === 2.5', 'a wider box');
+    await page.press('button[aria-label="Undo"]');
+    await solid('(p) => p?.size[1] === 2.4', 'the box as it was');
+    // The slider leads into space, where the net closes and opens again.
+    const fold = (at) => page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D') && document.querySelector('input[aria-label^="Fold"]').value === '${at}'`, `the fold at ${at}`);
+    await page.press('.time-slider .bend-marks button', '1 solid');
+    await fold(1);
+    await page.press('.time-slider .bend-marks button', '0 net');
+    await fold(0);
+    // The spider sits beside the net of the octahedron.
+    await page.press('.domain-row[aria-label="Solid"] button', 'Octahedron');
+    await page.until(`!!document.querySelector('.bend-blocked')`, 'the question');
+    await page.press('.bend-blocked button', 'Delete and switch');
+    await solid('(p) => p?.kind === "octahedron" && !p.size', 'the octahedron');
+    await page.until(`!document.querySelector('.edges')`, 'the sizes of the box to go');
+    await space(page, 'Torus');
+    await solid('(p, g) => !p && g?.family === "torus"', 'the torus');
+  })],
   ['opens drawings on the saddle and in the disk, which are no longer offered to others', async (page) => {
     const chips = `[...document.querySelectorAll('.domain-row[aria-label="Space"] button')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
     await openDraft(page, { family: 'riemannian', model: 'conformal_plane', surface: { kind: 'saddle', size: .25 } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 2 } } } }]);
-    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Pottery,Cosmic strings,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
+    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
     expect(kinds(await page.objects()) === 'point', 'the point on the saddle is gone');
     await space(page, 'Wormhole');
-    await page.until(`${chips} === 'Black holes,Wormhole*,Pottery,Cosmic strings,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
+    await page.until(`${chips} === 'Black holes,Wormhole*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
     const domains = chips.replace('"Space"', '"Domain"').replace('button', 'button[role="radio"]');
     await openDraft(page, { family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'disk', funk: true } }, [{ id: 1, kind: { type: 'point', data: { position: { x: .2, y: .3 } } } }]);
     await page.until(`${domains} === 'Triangle,Square,Hexagon,Disk*'`, 'the disk with its place in the row');
@@ -3611,6 +3658,7 @@ const TESTS = [
       [{ family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'triangle' } }, []],
       [{ family: 'riemannian', model: 'conformal_plane' }, ['Black hole', 'Light fan (source, towards)']],
       [{ family: 'riemannian', model: 'conformal_plane', strings: true }, ['Cosmic string', 'Light fan (source, towards)']],
+      [{ family: 'polyhedral', model: 'polyhedron_net', polyhedron: { kind: 'box', size: [4, 3, 2] } }, []],
       [{ family: 'inversive', model: 'inversive_plane' }, ['Circles touching three circles or points']],
       [{ family: 'klein_bottle', model: 'flat_klein_bottle' }, []],
       [{ family: 'projective', model: 'projective_disk' }, ['Perspectivity from a centre onto a line', 'Involution with a centre and an axis'], {}],

@@ -446,7 +446,7 @@ export class Viewer3D {
     if (live.size) this.spin = false; // never orbit by itself while someone is building
     if (this.held !== null) this.extent = this.held;
     else if (still) { /* as it was */ }
-    else if (this.sheet && veil) this.extent = Math.max(far, this.minExtent);
+    else if (this.snug || (this.sheet && veil)) this.extent = Math.max(far, this.minExtent);
     else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     this.kick();
   }
@@ -575,7 +575,7 @@ export class Viewer3D {
     const lit = (id: number) => id > 0 && (id === this.selected || id === this.hover || this.marked.has(id));
     const manim = isManim(), light = glow(), c = this.pc, fade = this.veil ?? this.horizon;
     return layer.drawSpace(sets, {
-      turn: [c.sy, c.cy, c.sp, c.cp], view: [c.width / 2, c.height / 2, c.unit, c.perspective ? c.distance : 0],
+      turn: [c.sy, c.cy, c.sp, c.cp], view: [c.width / 2, c.middle, c.unit, c.perspective ? c.distance : 0],
       fade: fade ? [fade.from, fade.to, this.veil ? 1 : 2] : [0, 0, 0], front: this.sheet && this.front.columns ? this.front : null, sphere: this.globe, behind: .38,
     }, ({ id }) => ({
       rgb: manim && lit(id) ? MANIM_GOLD : hexToRgb(this.copyInk.get(id)) ?? (manim ? MANIM_INK : WHITE),
@@ -590,7 +590,7 @@ export class Viewer3D {
   }
 
   /** Tells it several things at once, without assigning to the viewer itself. */
-  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent'>>): void { Object.assign(this, what); }
+  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'snug' | 'foot' | 'head' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent'>>): void { Object.assign(this, what); }
 
   /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
   horizon: { from: number; to: number } | null = null;
@@ -798,7 +798,7 @@ export class Viewer3D {
         // Too near the eye is no place on the screen, like the gap between two lines.
         const unit = !c.perspective ? c.unit : toward < c.distance * 0.01 ? NaN : c.unit * c.distance / toward;
         pts[k] = c.width / 2 + (x * c.cy + y * c.sy) * unit;
-        pts[k + 1] = c.height / 2 - (y1 * c.sp + z * c.cp) * unit;
+        pts[k + 1] = c.middle - (y1 * c.sp + z * c.cp) * unit;
       }
       return { dim, pts };
     });
@@ -864,6 +864,14 @@ export class Viewer3D {
 
   /** The scene size to fit whatever is shown, while one surface turns into another; `null` fits the scene. */
   held: number | null = null;
+  /** Whether the view always fits what is shown, as while a solid is folded. */
+  snug = false;
+  /** How much of the canvas a panel covers at the bottom, and the tools at the top while it does: the scene is shown in the middle of the rest. */
+  foot = 0;
+  head = 0;
+  /** The parts of them that the scene has made room for so far. */
+  private taken = 0;
+  private above = 0;
   /** The scene size fitted now. */
   get fitted(): number { return this.extent; }
   /** The smallest scene size the view fits (the globe is a unit sphere and fills the window more than a room of solids). */
@@ -940,7 +948,7 @@ export class Viewer3D {
   ray(px: number, py: number): { eye: Vec3; look: Vec3 } {
     this.prepare();
     const c = this.pc;
-    const sx = (px - c.width / 2) / c.unit, sy = (c.height / 2 - py) / c.unit;
+    const sx = (px - c.width / 2) / c.unit, sy = (c.middle - py) / c.unit;
     // View space is (across, depth, up); this is the inverse of `project`.
     const turn = (x: number, depth: number, up: number): Vec3 => {
       const y1 = depth * c.cp + up * c.sp;
@@ -1054,7 +1062,7 @@ export class Viewer3D {
   globeAt(px: number, py: number): Vec3 | null {
     this.prepare();
     const c = this.pc;
-    const sx = (px - c.width / 2) / c.unit, sy = (c.height / 2 - py) / c.unit;
+    const sx = (px - c.width / 2) / c.unit, sy = (c.middle - py) / c.unit;
     // View space is (across, depth, up); the eye looks along +depth.
     const o = c.perspective ? { x: 0, y: -c.distance, z: 0 } : { x: sx, y: -c.distance, z: sy };
     const d = c.perspective ? { x: sx, y: c.distance, z: sy } : { x: 0, y: 1, z: 0 };
@@ -1072,7 +1080,7 @@ export class Viewer3D {
   rayAt(px: number, py: number): Float64Array {
     this.prepare();
     const c = this.pc;
-    const sx = (px - c.width / 2) / c.unit, sy = (c.height / 2 - py) / c.unit;
+    const sx = (px - c.width / 2) / c.unit, sy = (c.middle - py) / c.unit;
     const o = c.perspective ? { x: 0, y: -c.distance, z: 0 } : { x: sx, y: -c.distance, z: sy };
     const d = c.perspective ? { x: sx, y: c.distance, z: sy } : { x: 0, y: 1, z: 0 };
     const world = (v: Vec3) => { const y1 = v.y * c.cp + v.z * c.sp; return [v.x * c.cy - y1 * c.sy, v.x * c.sy + y1 * c.cy, v.z * c.cp - v.y * c.sp]; };
@@ -1208,14 +1216,14 @@ export class Viewer3D {
   }
 
   /** Camera constants for one frame, so projecting thousands of points does no trig or layout reads. */
-  private pc = { width: 800, height: 600, sy: 0, cy: 1, sp: 0, cp: 1, unit: 1, distance: 1, perspective: true };
+  private pc = { width: 800, height: 600, middle: 300, sy: 0, cy: 1, sp: 0, cp: 1, unit: 1, distance: 1, perspective: true };
 
   private prepare(): void {
     const { width, height } = this.size();
-    const { yaw, pitch, zoom, perspective } = this.camera;
+    const { yaw, pitch, zoom, perspective } = this.camera, free = height - this.taken;
     this.pc = {
-      width, height, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
-      unit: (Math.min(width, height) * 0.42 / this.extent) * zoom, distance: this.extent * 3.2, perspective,
+      width, height, middle: (free + this.above) / 2, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
+      unit: (Math.min(width, free) * 0.42 / this.extent) * zoom, distance: this.extent * 3.2, perspective,
     };
   }
 
@@ -1369,7 +1377,7 @@ export class Viewer3D {
       if (toward < c.distance * 0.01) return null;
       k = c.distance / toward;
     }
-    return { x: c.width / 2 + x1 * c.unit * k, y: c.height / 2 - up * c.unit * k, depth };
+    return { x: c.width / 2 + x1 * c.unit * k, y: c.middle - up * c.unit * k, depth };
   }
 
   /** Distance in front of the camera (perspective) minus the nearest distance that is still drawn; linear in the point. */
@@ -1518,7 +1526,7 @@ export class Viewer3D {
     if (skinned) this.normalsFor(items);
     // The ball of hyperbolic space looks the same from every side, as its light turns with the eye: its skin is kept
     // until the ball is shown in another size.
-    const skinOf = `${this.pc.width},${this.pc.height},${this.pc.unit},${this.pc.distance},${this.pc.perspective}`;
+    const skinOf = `${this.pc.width},${this.pc.height},${this.pc.middle},${this.pc.unit},${this.pc.distance},${this.pc.perspective}`;
     const firstSkin = skinned && this.bent ? items.find((item) => item.label === 'skin') : undefined;
     const keptSkin = firstSkin && this.ballSkin?.first === firstSkin && this.ballSkin.of === skinOf ? this.ballSkin.list : null;
     const meshT = this.meshStep(performance.now());
@@ -1619,7 +1627,7 @@ export class Viewer3D {
         // Whatever faces away on a solid is behind it: small pieces sorted by their depth would show through at its edges.
         if ((item.body === 'hull' || item.body === 'turned') && manim && this.facing(newell(k.data.ring)) < 0) continue;
         const skin = item.label === 'skin';
-        const grey = manim && (skin || solid(item.id)), clear = item.body === 'cone';
+        const grey = manim && (skin || item.label === 'face' || solid(item.id)), clear = item.body === 'cone';
         // Manim: a solid's faces are near opaque, so what is behind them is hidden (and dashed, see `hiddenDashed`).
         const opacity = skin || clear ? item.opacity : grey ? .94 : manim ? Math.max(.55, item.opacity) : item.opacity;
         const ball = item.id !== undefined ? balls.get(item.id) : undefined;
@@ -1939,6 +1947,10 @@ export class Viewer3D {
       this.camera.pitch = pitch + byPitch * p;
       if (p >= 1) this.turn = null;
     }
+    const room = Math.min(this.foot, height / 2) - this.taken, over = (this.foot && this.head) - this.above, settled = Math.abs(room) < .5 && Math.abs(over) < .5;
+    const follow = settled ? 1 : 1 - Math.exp(-Math.min(48, this.last ? now - this.last : 16) / 90);
+    this.taken += room * follow;
+    this.above += over * follow;
     this.ringed = null;
     this.prepare();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1949,7 +1961,7 @@ export class Viewer3D {
     for (const [id, d] of this.dying) if (now - d.t0 > DIE_MS) this.dying.delete(id);
     const step = Math.min(.1, Math.max(.016, (now - (this.lastP || now)) / 450));
     this.lastP = now;
-    let moving = false;
+    let moving = !settled;
     const ease = (p: number, on: boolean) => { const q = on ? Math.min(1, p + step) : Math.max(0, p - step); if (q !== (on ? 1 : 0)) moving = true; return q; };
     this.gridP = ease(this.gridP, this.ground);
     this.axesP = ease(this.axesP, this.axes);

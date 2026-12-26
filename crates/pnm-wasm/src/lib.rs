@@ -704,11 +704,19 @@ impl PnmEngine {
         serde_wasm_bindgen::to_value(&self.construction.polyhedron_net()).map_err(js_error)
     }
 
-    /// The place on the net nearest to `(x, y)`, for a point that is dragged beside it; empty in another geometry.
+    /// The place on the net nearest to `(x, y)`, for a point that is dragged beside it, and how far `(x, y)` is from the net;
+    /// empty in another geometry.
     pub fn polyhedron_place(&self, x: f64, y: f64) -> Vec<f64> {
         self.construction
             .polyhedron_place(Vec2::new(x, y))
-            .map_or_else(Vec::new, |p| vec![p.x, p.y])
+            .map_or_else(Vec::new, |(p, away)| vec![p.x, p.y, away])
+    }
+
+    /// Where else in the net the points are that lie on an edge it is cut along: `id, x, y` of each such place.
+    pub fn polyhedron_twins(&self) -> Vec<f64> {
+        let twins = self.construction.polyhedron_twins();
+        let flat = |(id, p): (ObjectId, Vec2)| [f64::from(id.0), p.x, p.y];
+        twins.into_iter().flat_map(flat).collect()
     }
 
     /// Repeats the figure in the kaleidoscope of the numbers `p` and `q`, with its mirrors or only its turns, and its tiles

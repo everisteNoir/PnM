@@ -643,21 +643,28 @@ impl Solid {
         self.places(p).first().map(|(_, at)| *at)
     }
 
-    /// The place on the net nearest `p`.
-    fn nearest(&self, p: Vec2) -> Vec2 {
-        self.home(p).unwrap_or_else(|| {
-            let mut best = (f64::INFINITY, p);
-            for face in &self.faces {
-                for i in 0..face.corners.len() {
-                    let (a, b) = face.edge(i);
-                    let at = closest(p, a, b);
-                    if at.distance(p) < best.0 - TIE {
-                        best = (at.distance(p), at);
-                    }
+    /// The place of the net nearest `p` as it is seen, and how far that is from `p`.
+    fn onto(&self, p: Vec2) -> (Vec2, f64) {
+        if self.home(p).is_some() {
+            return (p, 0.0);
+        }
+        let mut best = (p, f64::INFINITY);
+        for face in &self.faces {
+            for i in 0..face.corners.len() {
+                let (a, b) = face.edge(i);
+                let at = closest(p, a, b);
+                if at.distance(p) < best.1 - TIE {
+                    best = (at, at.distance(p));
                 }
             }
-            self.home(best.1).unwrap_or(best.1)
-        })
+        }
+        best
+    }
+
+    /// The place on the net nearest `p`, as a point there is kept.
+    fn nearest(&self, p: Vec2) -> Vec2 {
+        let at = self.onto(p).0;
+        self.home(at).unwrap_or(at)
     }
 
     /// Whether two places of the net are one point of the surface.
@@ -1779,10 +1786,33 @@ impl Construction {
         })
     }
 
-    /// The place of the net nearest `p`, as a point there is kept; `None` in another geometry.
-    pub fn polyhedron_place(&self, p: Vec2) -> Option<Vec2> {
-        let config = self.geometry.polyhedron?;
-        Some(Solid::of(config).nearest(p))
+    /// The place of the net nearest `p`, as a point there is kept, and how far `p` is from the net; `None` in another
+    /// geometry.
+    pub fn polyhedron_place(&self, p: Vec2) -> Option<(Vec2, f64)> {
+        let solid = Solid::of(self.geometry.polyhedron?);
+        Some((solid.nearest(p), solid.onto(p).1))
+    }
+
+    /// Where else in the net the points are that lie on an edge it is cut along.
+    pub fn polyhedron_twins(&self) -> Vec<(ObjectId, Vec2)> {
+        if !self.is_polyhedral() {
+            return Vec::new();
+        }
+        let solved = self.polyhedron_solution();
+        let mut out = Vec::new();
+        for object in &self.objects {
+            let Some(at) = solved.points.get(&object.id) else {
+                continue;
+            };
+            let mut seen = vec![*at];
+            for (_, other) in solved.solid.places(*at) {
+                if seen.iter().all(|p| p.distance(other) > 10.0 * SAME) {
+                    seen.push(other);
+                    out.push((object.id, other));
+                }
+            }
+        }
+        out
     }
 
     /// The point halfway along the shortest way between two places.
@@ -3011,10 +3041,18 @@ mod tests {
         assert!(!c
             .glued_preview("segment", from, Vec2::new(40.0, 0.0))
             .is_empty());
-        assert_eq!(
-            c.polyhedron_place(Vec2::new(40.0, 0.0)),
-            c.polyhedron_home(Vec2::new(8.0, 0.0))
-        );
+        let (place, away) = c.polyhedron_place(Vec2::new(40.0, 0.0)).unwrap();
+        assert_eq!(Some(place), c.polyhedron_home(Vec2::new(8.0, 0.0)));
+        assert!((away - 32.0).abs() < 1e-12);
+        // Such a point is on an edge the net is cut along, so it is there twice.
+        let edge = c.add_point(place).unwrap();
+        let twins = c.polyhedron_twins();
+        assert_eq!(twins.iter().filter(|(id, _)| *id == edge).count(), 1);
+        assert!(twins.iter().all(|(_, p)| c.polyhedron_home(*p).is_some()));
+        for x in [-4.0, 8.0] {
+            let mut both = twins.iter().map(|(_, p)| *p).chain([place]);
+            assert!(both.any(|p| p.distance(Vec2::new(x, 0.0)) < 1e-9));
+        }
         assert!(c.glued_wrap(Vec2::new(40.0, 0.0)).is_none());
         let middle = c.glued_middle(from, to).unwrap();
         let m = c.add_midpoint(a, b).unwrap();

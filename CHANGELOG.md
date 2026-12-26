@@ -160,6 +160,12 @@ All notable changes to PnM are documented here.
 - **Wind in a normed plane.** Drag the middle of the marked unit circle off, and distance is the time of a journey in a steady wind: shorter with it
   than against it, with circles carried off like rings on a stream. A perpendicular is the quickest way to the line, a bisector the places
   reached at the same time from two points. **Still air** lets it die down. The example *There and back in a wind* shows it.
+- **Polyhedra**, among the spaces of Riemann: the surface of a box, whose edges you choose, a regular tetrahedron or a regular octahedron, cut
+  open and laid flat as its net. A line goes straight on over every edge, and where the net ends it goes on from the edge that is glued there;
+  pointing at a cut edge lights up its partner. A segment takes the shortest way of all, over whichever faces that leads, as for the ant
+  on the box. In 3D the net folds itself up to the solid with the figure on it, and the **Fold** slider lays it flat again without
+  changing a length. Two examples: Dudeney's spider and fly, and a triangle with three right angles round a corner.
+- **A 3D view that stands clear of the panel.** While the geometry panel is open in 3D, the scene moves up into the room that is left.
 - **A potter's wheel**, among the spaces of Riemann (**Pottery**): the plane is a surface turned about an axis, and its outline is yours to shape. Drag the dots on
   the outline in the panel, or on the rim of the body in 3D; pull out the small ones between them for more. Lines, circles, angles and areas follow at
   once: over a bulge lines come together again, at a neck they drift apart. Cone, bowl, bell, vase and horn to begin with, and a slider that rolls the

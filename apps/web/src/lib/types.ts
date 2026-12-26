@@ -556,8 +556,10 @@ export interface PnmEngine {
   set_fold(fold: number): void;
   /** The net of the solid; nothing in another geometry. */
   polyhedron_net(): PolyhedronNet | undefined;
-  /** The place on the net nearest `(x, y)`; empty in another geometry. */
+  /** The place on the net nearest `(x, y)`, and how far `(x, y)` is from the net; empty in another geometry. */
   polyhedron_place(x: number, y: number): Float64Array;
+  /** Where else in the net the points are that lie on an edge it is cut along: `id, x, y` of each such place. */
+  polyhedron_twins(): Float64Array;
   /** Repeats the figure in the kaleidoscope of two numbers, with its mirrors or only its turns, and its tiles drawn or not (`plain`); `p = 0` ends it. */
   set_symmetry(p: number, q: number, turns: boolean, plain: boolean): void;
   /** The curvature such a kaleidoscope needs: 1, 0 or -1. */
