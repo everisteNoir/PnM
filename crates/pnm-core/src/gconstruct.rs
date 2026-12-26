@@ -1247,11 +1247,14 @@ impl Construction {
                     } else {
                         ahead
                     };
-                    let mut side = field.trace(from, along * way, f64::INFINITY, true);
-                    // Among strings a ray goes on bending in the drawing: what is far outside the view is left out.
-                    let (middle, far) = ((min + max) * 0.5, 2.0 * min.distance(max));
-                    let last = side.iter().rposition(|n| n.at.distance(middle) < far);
-                    side.truncate(last.unwrap_or(0) + 2);
+                    // Among strings a ray goes on bending in the drawing, so it is followed only until it has left the
+                    // view: far from them all, a step is longer there than it measures.
+                    let far = if self.geometry.strings {
+                        2.0 * (min.distance(max) + from.distance((min + max) * 0.5))
+                    } else {
+                        f64::INFINITY
+                    };
+                    let side = field.trace(from, along * way, far, true);
                     if way < 0.0 {
                         nodes.extend(side.iter().rev().map(|n| Node {
                             way: n.way * -1.0,

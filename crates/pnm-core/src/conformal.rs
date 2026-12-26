@@ -323,8 +323,8 @@ impl Field {
         match self.shape {
             Shape::Holes => {}
             Shape::Strings => {
-                let parts = self.holes.iter();
-                return parts.map(|(h, part)| x.distance(*h).powf(-part)).product();
+                let log = |(h, part): &(Vec2, f64)| -0.5 * part * dot(x - *h, x - *h).ln();
+                return self.holes.iter().map(log).sum::<f64>().exp();
             }
             Shape::Neck if self.holes.is_empty() => return 1.0,
             Shape::Neck => return 1.0 + self.neck() / dot(x, x),
