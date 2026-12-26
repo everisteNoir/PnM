@@ -38,6 +38,8 @@ const BEAM_ROUND: f64 = 14.0;
 const FRONT_RAYS: usize = 48;
 const FRONT_TURN: f64 = 0.2;
 const FRONT_DEPTH: u32 = 12;
+/// The same among strings: behind each of them the front is torn, but light by the other side has been there before.
+const TORN_DEPTH: u32 = 5;
 const FRONT_MOST: usize = 700;
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
@@ -244,11 +246,16 @@ impl Circle {
             let end = nodes[nodes.len() - 1];
             (end.s == radius && end.at.is_valid()).then_some(Front { turn, end })
         };
+        let depth = if field.shape == Shape::Strings {
+            TORN_DEPTH
+        } else {
+            FRONT_DEPTH
+        };
         let mut front = vec![ray(-PI)?];
         for k in 1..=FRONT_RAYS {
             let next = ray(TAU * k as f64 / FRONT_RAYS as f64 - PI)?;
             let from = front[front.len() - 1];
-            split(field, &ray, from, next, center, FRONT_DEPTH, &mut front)?;
+            split(field, &ray, from, next, center, depth, &mut front)?;
             front.push(next);
         }
         let mut circle = Self {
@@ -1240,7 +1247,11 @@ impl Construction {
                     } else {
                         ahead
                     };
-                    let side = field.trace(from, along * way, f64::INFINITY, true);
+                    let mut side = field.trace(from, along * way, f64::INFINITY, true);
+                    // Among strings a ray goes on bending in the drawing: what is far outside the view is left out.
+                    let (middle, far) = ((min + max) * 0.5, 2.0 * min.distance(max));
+                    let last = side.iter().rposition(|n| n.at.distance(middle) < far);
+                    side.truncate(last.unwrap_or(0) + 2);
                     if way < 0.0 {
                         nodes.extend(side.iter().rev().map(|n| Node {
                             way: n.way * -1.0,
