@@ -165,6 +165,11 @@ All notable changes to PnM are documented here.
   pointing at a cut edge lights up its partner. A segment takes the shortest way of all, over whichever faces that leads, as for the ant
   on the box. In 3D the net folds itself up to the solid with the figure on it, and the **Fold** slider lays it flat again without
   changing a length. Two examples: Dudeney's spider and fly, and a triangle with three right angles round a corner.
+- **The finite plane**, in the Geometry table: the coordinates are whole numbers mod a prime p, so the p² dots of a square are all the points
+  there are. A line leaves the square on one side and comes back on the other, passes exactly p of them, and meets every line that is not
+  parallel to it once; a circle is a pattern of dots. A slider chooses p from 3 to 23. **Quadrance**, the square of the distance, takes the place
+  of lengths. In 3D the square is rolled up into a torus, where every line is one closed curve. Two examples: seven parallels that have every
+  point once, and three heights that meet. See `docs/FINITE.md`.
 - **A 3D view that stands clear of the panel.** While the geometry panel is open in 3D, the scene moves up into the room that is left.
 - **A potter's wheel**, among the spaces of Riemann (**Pottery**): the plane is a surface turned about an axis, and its outline is yours to shape. Drag the dots on
   the outline in the panel, or on the rim of the body in 3D; pull out the small ones between them for more. Lines, circles, angles and areas follow at

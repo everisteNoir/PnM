@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -248,5 +248,22 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No distance, angle, midpoint, circle, ray, segment or transformation other than projective maps, and no constraints or 3D objects. Export to GeoGebra is refused. The disk shows angles and shapes distorted: only the incidences are meaningful.',
     code: 'crates/pnm-core: projective.rs (kernel), pconstruct.rs (constructions and the sphere model).',
+  },
+  {
+    id: 'finite',
+    name: 'Finite',
+    model: 'Whole numbers mod a prime $p$ · $p^2$ points in all',
+    tools: 'The tools of the Euclidean plane, less whatever needs one point to be between two others: segments, rays, polygons, angles, lengths and areas; and less transformations, constraints and functions. More the quadrance, which takes the place of the distance.',
+    summary: 'The coordinates are the whole numbers mod a prime, so after $p - 1$ comes 0 again, the way 1 o\'clock comes after 12. The dots of the square are all the points there are, and there is nothing between them. Yet the rules of the school plane hold: two points have one line through them, two lines meet once or are parallel, and the three heights of a triangle meet in one point. The slider chooses the prime, from 3 to 23.',
+    ideas: [
+      { title: 'A line comes back', body: 'A line is $ax + by = c$, worked out mod $p$. It has exactly $p$ points, as many as a row of the square. Where it leaves the square it comes back on the opposite side, for $x$ and $x + p$ are one number. The thin strokes only lead the eye from one point to the next: no point lies on them in between.' },
+      { title: 'Parallels', body: 'There are $p + 1$ directions, and $p$ lines in each. Those of one direction share no point, and together they have every point of the plane once. Two lines of different directions meet exactly once, even where their strokes seem to cross elsewhere.' },
+      { title: 'Quadrance', body: 'A length would need a square root, and only half of the numbers have one here. Its square needs none: $Q = (\\Delta x)^2 + (\\Delta y)^2$ mod $p$. The midpoint is $(A + B)/2$, and since 2 can be divided by, it is always a point of the plane, though rarely one that looks to be halfway.' },
+      { title: 'Circles', body: 'A circle is every point with the same quadrance from the centre: a pattern of dots with the mirrors of a square. It has $p + 1$ points, or $p - 1$ when $p$ leaves 1 on division by 4. A line still meets it in two points, one or none.' },
+      { title: 'Perpendicular to itself', body: 'Directions are perpendicular when $u_x v_x + u_y v_y = 0$ mod $p$. For $p$ = 5, 13 and 17 the number $-1$ has a square root, and two directions are perpendicular to themselves. Different points on such a line have the quadrance 0, as events on a ray of light do in spacetime.' },
+      { title: 'On a torus', body: 'Both pairs of opposite sides of the square are one, so in 3D it is rolled up into a torus. There nothing breaks off: every line is one closed curve that winds round and passes its $p$ points.' },
+    ],
+    missing: 'No order, so no segments, rays, polygons, angles, lengths, areas or arcs. No transformations, constraints or functions, and a point goes from place to place in whole steps. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: finite.rs. Every number in it is a whole one, so nothing is rounded.',
   },
 ];

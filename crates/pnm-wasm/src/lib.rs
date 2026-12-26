@@ -780,6 +780,15 @@ impl PnmEngine {
         packed(self.construction.finite_dots())
     }
 
+    /// The line through two places of a finite plane, or the circle about the first through the second, while the second is
+    /// still being chosen: how many numbers its strokes have, those as in [`Self::hyperbolic_curves`], then its points.
+    pub fn finite_preview(&self, circle: bool, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<f64> {
+        let [strokes, points] =
+            self.construction
+                .finite_preview(circle, Vec2::new(x0, y0), Vec2::new(x1, y1));
+        [vec![strokes.len() as f64], strokes, points].concat()
+    }
+
     /// The point `[x, y]` of a finite plane nearest to `(x, y)`, where a point put there goes; empty in other geometries.
     pub fn finite_nearest(&self, x: f64, y: f64) -> Vec<f64> {
         if !self.construction.is_finite_plane() {

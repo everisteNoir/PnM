@@ -7,7 +7,7 @@
  */
 import type { DomainKind, PolyhedronKind } from './types';
 
-export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral';
+export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite';
 
 export type CurvatureRule =
   | { kind: 'fixed'; k: number }
@@ -42,6 +42,7 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'riemannian', name: 'Riemann', model: 'Black holes, solids, glued surfaces', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
   { id: 'inversive', name: 'Inversive', model: 'Circles, lines and Möbius maps', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="9" /><circle cx="7.7" cy="12" r="4.7" /><circle cx="16.7" cy="12" r="4.3" /><circle cx="12.6" cy="5.600" r="2.6" /><circle cx="12.6" cy="18.400" r="2.6" />' },
   { id: 'projective', name: 'Projective', model: 'Incidence geometry', curvature: { kind: 'none' }, available: true, icon: '<path d="M3 20 12 4l9 16M7.5 12h9M3 20h18" />' },
+  { id: 'finite', name: 'Finite', model: 'Whole numbers mod a prime', curvature: { kind: 'none' }, available: true, icon: `<rect x="3.5" y="3.5" width="17" height="17" rx="2" opacity=".5" />${[7.5, 12, 16.5].flatMap((x) => [7.5, 12, 16.5].map((y) => `<circle cx="${x}" cy="${y}" r="1.2" fill="currentColor" stroke="none" />`)).join('')}` },
 ];
 
 export const geometryOf = (id: string | undefined): GeometryInfo => GEOMETRIES.find((g) => g.id === id) ?? GEOMETRIES[0];
@@ -51,16 +52,16 @@ export const bends = (id: string): boolean => id === 'euclidean' || id === 'hype
 /** Whether it is that plane, or the flat one with another metric or with its sides glued. */
 /** The nine Cayley–Klein planes, however they are kept: the K and Time sliders lead from each to every other. */
 export const ofNine = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein';
-export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle' || id === 'polyhedral';
+export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle' || id === 'polyhedral' || id === 'finite';
 /** Whether its lines are the straight lines of the picture and only its metric is its own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
 export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
 
 /** What the menu lists besides the plane: the rest of the plane's forms are reached from the plane itself. */
-export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'riemannian' || g.id === 'inversive' || (!isPlane(g.id) && g.id !== 'hilbert'));
+export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'riemannian' || g.id === 'inversive' || g.id === 'finite' || (!isPlane(g.id) && g.id !== 'hilbert'));
 /** What it lists under More, after the normed planes. */
 export const MORE: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'hilbert');
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
-export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral';
+export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite';
 /** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */
 export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: { x: number; y: number } }
 /** Planes with a norm that does not come from a quadratic form, so not Cayley–Klein planes. */
@@ -155,6 +156,8 @@ export interface Traits {
   glued?: true;
   /** Whether the plane is the net of a solid, which the 3D view folds up. */
   net?: true;
+  /** Whether the plane has only the points of a lattice, whole numbers mod a prime. */
+  finite?: true;
   /** Whether the 3D view lays the figure on the surface itself (the torus and the strip). */
   sheet?: true;
   /** Whether the flat view has x and y axes. */
@@ -256,6 +259,12 @@ export const TRAITS: Record<GeometryId, Traits> = {
     framed: () => 'The whole net',
     inSpace: 'The solid · Fold lays it flat and folds it up, and changes no length on it · drag to orbit · pick a tool to build on it, or drag a point',
   },
+  finite: {
+    curved: () => true, grid: null, axes: false, globe: false, finite: true, sheet: true, edge: () => null, step: 1,
+    welcome: 'A finite plane — whole numbers mod a prime, so these dots are all the points there are: a line that leaves the square comes back on the other side, and two lines that are not parallel meet exactly once',
+    framed: () => 'The square with every point of the plane',
+    inSpace: 'The same points on a torus: opposite sides of the square are one · this picture stretches it · drag to orbit · pick a tool to build on it, or drag a point',
+  },
   projective: {
     curved: (model) => model === 'projective_disk', grid: null, axes: false, globe: true, edge: (model) => (model === 'projective_disk' ? 'horizon' : null), step: 0.25,
     welcome: 'Projective geometry — only incidence: lines join points, parallel lines meet at a point on the rim, which is the line at infinity (opposite rim points are one point) · Chart and 3D show the same plane in an affine chart and on the sphere',
@@ -322,6 +331,11 @@ export const SOLIDS: { kind: PolyhedronKind; name: string; says: string }[] = [
   { kind: 'tetrahedron', name: 'Tetrahedron', says: 'The regular tetrahedron: at each corner half of the full turn is missing, and a line never crosses itself' },
   { kind: 'octahedron', name: 'Octahedron', says: 'The regular octahedron: at each of its six corners a third of the full turn is missing' },
 ];
+/** The primes a finite plane can have. */
+export const PRIMES = [3, 5, 7, 11, 13, 17, 19, 23];
+/** What there is in the plane of the numbers mod `p`. */
+export const finiteSays = (p: number): string =>
+  `$${p * p}$ points, $${p}$ on every line and $${p % 4 === 1 ? p - 1 : p + 1}$ on a circle${p % 4 === 1 ? ' · two directions here are perpendicular to themselves' : ''}`;
 /** The least and the greatest edge of a box. */
 export const BOX_EDGES: [number, number] = [0.5, 6];
 export const surfaceNamed = (id: SurfaceKind): CurvedSurface => CURVED_SURFACES.find((s) => s.id === id)!;
@@ -414,6 +428,11 @@ const WITHOUT: Record<GeometryId, ReadonlySet<string>> = {
   ]),
   // Lengths and angles, but the corners keep a figure from being carried about.
   polyhedral: new Set([...UNEVEN, 'polygon', 'measure_perimeter']),
+  // No point is between two others, so nothing has two ends, a size or an angle; what can be worked out mod a prime is left.
+  finite: new Set([
+    ...less(UNEVEN, 'parallel', 'conic_five', 'quadrangle'), 'center', 'segment', 'segment_length', 'ray', 'median', 'circle_radius', 'compass', 'polygon', 'angle',
+    'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
+  ]),
   torus: new Set(GLUED),
   mobius: new Set(GLUED),
   klein_bottle: new Set(GLUED),
@@ -432,6 +451,7 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   infinity: ['inversive'], orthogonal: ['inversive'], apollonius: ['inversive'], steiner: ['inversive'], gasket: ['inversive'], cross_ratio: ['inversive'], invert: ['inversive'],
   mobius_map: ['inversive'], flow: ['inversive'],
   infinity_point: ['projective'], conic_tangents: ['projective'], harmonic: ['projective'], projective_map: ['projective'], perspectivity: ['projective'], involution: ['projective'], measure_cross_ratio: ['projective'],
+  measure_quadrance: ['finite'],
 };
 /** Whether a tool is one the Euclidean plane does not have. */
 export const isExtra = (tool: string): boolean => tool in ONLY_IN;

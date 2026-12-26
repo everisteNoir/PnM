@@ -188,13 +188,13 @@ impl Residues {
             .unwrap_or((u, v))
     }
 
-    /// A line as it is drawn: from point to point along its shortest direction, in pieces from one side of the square to
-    /// another.
-    fn pieces(self, at: Place, along: Place) -> Vec<[Vec2; 2]> {
-        let (p, (u, v)) = (self.0, self.shortest(along));
+    /// Where a line that goes on along its shortest direction `(u, v)` is on a side of the square, from the first side after
+    /// `at` until it is back there, and in how many parts of a step that is counted.
+    fn sides(self, at: Place, (u, v): Place) -> (Vec<i64>, i64) {
+        let p = self.0;
         let (wide, high) = (u.abs().max(1), v.abs().max(1));
-        // The way along the line where it is on a side, x or y half of `p` and any number of `p` more. After `p` steps it is
-        // back. It is counted in parts of a step that make all of them whole, so that one through a corner is one.
+        // On a side x or y is half of `p` and any number of `p` more. After `p` steps the line is back. The parts of a step
+        // make all of these places whole, so that one through a corner is one.
         let parts = 2 * wide * high;
         let cuts = |from: i64, step: i64, other: i64| {
             (0..step.abs()).map(move |k| {
@@ -203,7 +203,14 @@ impl Residues {
         };
         let mut sides: BTreeSet<i64> = cuts(at.0, u, high).chain(cuts(at.1, v, wide)).collect();
         sides.extend(sides.first().map(|first| first + parts * p));
-        let sides: Vec<i64> = sides.into_iter().collect();
+        (sides.into_iter().collect(), parts)
+    }
+
+    /// A line as it is drawn: from point to point along its shortest direction, in pieces from one side of the square to
+    /// another.
+    fn pieces(self, at: Place, along: Place) -> Vec<[Vec2; 2]> {
+        let (p, (u, v)) = (self.0, self.shortest(along));
+        let (sides, parts) = self.sides(at, (u, v));
         let on = |way: f64| vec2(at) + vec2((u, v)) * (way / parts as f64);
         sides
             .windows(2)
@@ -213,6 +220,35 @@ impl Residues {
                 let square = Vec2::new(middle.x.round(), middle.y.round()) * p as f64;
                 [on(from) - square, on(to) - square]
             })
+            .collect()
+    }
+
+    /// The strokes of a line: its pieces, with the mark of a new run between them.
+    fn strokes(self, at: Place, along: Place) -> Vec<f64> {
+        let mut run = Vec::new();
+        for [a, b] in self.pieces(at, along) {
+            if !run.is_empty() {
+                run.extend([f64::NAN, NEXT_RUN]);
+            }
+            run.extend([a.x, a.y, b.x, b.y]);
+        }
+        run
+    }
+
+    /// The points of a curve one after another, as numbers. Those of a line are in the order in which its strokes come to them.
+    fn dots(self, curve: Curve) -> Vec<f64> {
+        let on = match curve {
+            Curve::Line { at, along } => {
+                let (u, v) = self.shortest(along);
+                let (sides, parts) = self.sides(at, (u, v));
+                let first = sides[0].div_euclid(parts) + 1;
+                let step = |k| self.place(at.0 + k * u, at.1 + k * v);
+                (first..first + self.0).map(step).collect()
+            }
+            _ => self.on(curve),
+        };
+        on.into_iter()
+            .flat_map(|(x, y)| [x as f64, y as f64])
             .collect()
     }
 
@@ -429,14 +465,7 @@ impl Construction {
                 let Curve::Line { at, along } = curve else {
                     return None;
                 };
-                let mut run = Vec::new();
-                for [a, b] in residues.pieces(*at, *along) {
-                    if !run.is_empty() {
-                        run.extend([f64::NAN, NEXT_RUN]);
-                    }
-                    run.extend([a.x, a.y, b.x, b.y]);
-                }
-                Some((*id, run))
+                Some((*id, residues.strokes(*at, *along)))
             })
             .collect();
         out.sort_unstable_by_key(|(id, _)| *id);
@@ -452,13 +481,24 @@ impl Construction {
         let mut out: Vec<(ObjectId, Vec<f64>)> = figure
             .curves
             .iter()
-            .map(|(id, curve)| {
-                let on = residues.on(*curve).into_iter();
-                (*id, on.flat_map(|(x, y)| [x as f64, y as f64]).collect())
-            })
+            .map(|(id, curve)| (*id, residues.dots(*curve)))
             .collect();
         out.sort_unstable_by_key(|(id, _)| *id);
         out
+    }
+
+    /// The line through two places, or the circle about the first through the second, while the second is still being chosen:
+    /// its strokes, which a circle has none of, and its points. There are none of either while the two are one place.
+    pub fn finite_preview(&self, circle: bool, from: Vec2, to: Vec2) -> [Vec<f64>; 2] {
+        let residues = self.residues();
+        let (from, to) = (residues.nearest(from), residues.nearest(to));
+        match residues.line(from, to) {
+            Some(_) if circle => [Vec::new(), residues.dots(residues.circle(from, to))],
+            Some(line @ Curve::Line { at, along }) => {
+                [residues.strokes(at, along), residues.dots(line)]
+            }
+            _ => Default::default(),
+        }
     }
 
     pub(crate) fn finite_measurements(&self) -> Vec<Measurement> {
@@ -634,6 +674,8 @@ impl Construction {
                 out.push(item);
             }
         }
+        // A point stands over the lines and circles through its place.
+        out.sort_by_key(|item| item.label.is_some());
         out
     }
 
@@ -931,6 +973,48 @@ mod tests {
         }
         // The shortest direction of slope 3 mod 7 falls by one over two to the right.
         assert_eq!(Residues(7).shortest((1, 3)), (2, -1));
+    }
+
+    #[test]
+    fn a_curve_is_seen_before_its_second_point_is_put_down() {
+        let mut c = plane(7);
+        let ends = [(0, 0), (2, 1)].map(|at| point(&mut c, at));
+        let line = c.add_line(ends[0], ends[1]).unwrap();
+        let circle = c.add_circle(ends[0], ends[1]).unwrap();
+        // The pointer is only near the place.
+        let near = |circle| c.finite_preview(circle, Vec2::new(0.2, -0.1), Vec2::new(1.7, 1.4));
+        let dots = c.finite_dots();
+        let of = |id: ObjectId| {
+            dots.iter()
+                .find(|(found, _)| *found == id)
+                .unwrap()
+                .1
+                .clone()
+        };
+        let [strokes, points] = near(false);
+        assert_eq!(points, of(line));
+        assert_eq!(strokes.len(), c.finite_curves()[0].1.len());
+        // The points come as the strokes reach them.
+        let mut pieces = strokes.split(|n| n.is_nan() || *n == NEXT_RUN);
+        let (mut piece, mut last) = (pieces.next().unwrap(), 0.0);
+        for on in points.chunks(2) {
+            let on = Vec2::new(on[0], on[1]);
+            loop {
+                if let [x0, y0, x1, y1] = piece {
+                    let (from, to) = (Vec2::new(*x0, *y0), Vec2::new(*x1, *y1));
+                    let way = (on - from).length();
+                    if (way + (to - on).length() - (to - from).length()).abs() < 1e-9 && way > last
+                    {
+                        last = way;
+                        break;
+                    }
+                }
+                (piece, last) = (pieces.next().unwrap(), 0.0);
+            }
+        }
+        assert_eq!(near(true), [Vec::new(), of(circle)]);
+        let nothing = c.finite_preview(true, Vec2::new(0.2, 0.0), Vec2::new(-0.3, 0.1));
+        assert!(nothing.iter().all(Vec::is_empty));
     }
 
     #[test]

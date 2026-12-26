@@ -8,6 +8,7 @@ import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
 import { EDGE } from './edgeFade';
 import { glow, lowQuality } from './quality';
+import { CHOOSING, wholeCurve, type Lattice, type LatticeCurve, type LatticeFigure } from './lattice';
 import { isManim, smooth } from './theme';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
 import { isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type PolyhedronNet, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
@@ -72,6 +73,10 @@ let hyperbolicShapes: Map<number, Float64Array> | null = null;
 export interface GluedView { width: number; height: number; twisted: boolean; strip: boolean; middle(a: Vec2, b: Vec2): Vec2 }
 let glued: GluedView | null = null;
 export function setGlued(view: GluedView | null): void { glued = view; }
+/** The points of the curves of a finite plane, and the picture on its way to them. */
+let finite: LatticeFigure | null = null;
+let lattice: Lattice | null = null;
+export function setLattice(figure: LatticeFigure | null, picture: Lattice | null): void { finite = figure; lattice = picture; }
 /** The net of a solid, with the other places of the points on its cut edges, and the pair of cut edges that is pointed at. */
 let net: PolyhedronNet | null = null;
 let twins: Map<number, Vec2[]> = new Map();
@@ -465,6 +470,11 @@ export function hitTestCurve(
   for (const object of construction.objects) {
     if (object.hidden) continue;
     let distance = Infinity;
+    const dots = finite?.dots.get(object.id) ?? [];
+    for (let i = 0; i < dots.length; i += 2) {
+      const at = screenPoint({ x: dots[i], y: dots[i + 1] }, width, height, view);
+      distance = Math.min(distance, Math.hypot(x - at.x, y - at.y));
+    }
     const straight = straights.get(object.id);
     if (!straight && isVector(object)) {
       const ends = object.kind.data as { start: number; end: number };
@@ -549,7 +559,7 @@ export function hitTestCurve(
       const circle = circleShapes.get(object.id)!;
       const pc = screenPoint(circle.center, width, height, view);
       distance = Math.abs(Math.hypot(x - pc.x, y - pc.y) - circle.radius * WORLD_SCALE * view.zoom);
-    } else {
+    } else if (!dots.length) {
       continue;
     }
     if (distance < nearestDistance) {
@@ -570,12 +580,12 @@ export interface Pulse { x: number; y: number; t0: number; }
 export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
-export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; dual: DualFigure | null; }
+export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; dual: DualFigure | null; finite: LatticeFigure | null; }
 export function curveShapes(): CurveShapes {
-  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual };
+  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite };
 }
 function useShapes(shapes: CurveShapes): void {
-  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual } = shapes);
+  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite } = shapes);
 }
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
@@ -1092,7 +1102,7 @@ export function drawConstruction(
   // styled, fading or still-animating curves are drawn one by one. That keeps thousands of objects cheap.
   const special: GeometryObject[] = [];
   const shared = new Map<string | undefined, GeometryObject[]>();
-  for (const object of construction.objects) {
+  for (const object of lattice ? [] : construction.objects) {
     if (isPointObject(object) || object.kind.type === 'text') continue;
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
@@ -1113,6 +1123,7 @@ export function drawConstruction(
   const pen: Pen = layer ?? canvasPen(front);
   if (kaleidoscope && !(layer && drawCopies(layer, kaleidoscope, construction, extras, lit, cx, cy, scale))) drawCopiesPlainly(below(), kaleidoscope, construction, extras, lit, cx, cy, scale);
   drawDual(pen, (dot) => (layer ? layer.dot(dot) : drawDot(front, dot)), construction.objects, extras, width, height, view, lit);
+  if (lattice) drawLattice(pen, (dot) => (layer ? layer.dot(dot) : drawDot(front, dot)), lattice, construction.objects, extras, width, height, view, lit);
   for (const [color, group] of shared) {
     pen.beginPath();
     for (const object of group) traceCurve(pen, maps, object, width, height, view, 1, null);
@@ -1177,6 +1188,7 @@ export function drawConstruction(
   drawShadows(context, extras, width, height, view);
   drawPulses(context, extras.pulses, extras.now, width, height, view);
   if (glued) drawDomain(context, glued, height, cx, cy, scale);
+  if (lattice) drawDomain(context, { width: 2 * lattice.side, height: 2 * lattice.side, twisted: false, strip: false }, height, cx, cy, scale);
 
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   if (extras.pins?.size) drawPins(context, construction, pointPositions, extras, width, height, view);
@@ -1304,7 +1316,7 @@ interface SceneMaps { positions: PointPositions; straights: StraightGeometries; 
  * The rectangle that is the whole surface: nothing is drawn beyond it, and arrows on its sides say how they are
  * glued (arrows that point the same way meet head to head).
  */
-function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, height: number, cx: number, cy: number, scale: number): void {
+function drawDomain(context: CanvasRenderingContext2D, surface: Omit<GluedView, 'middle'>, height: number, cx: number, cy: number, scale: number): void {
   const w = surface.width / 2 * scale, h = surface.height / 2 * scale;
   context.save();
   context.lineWidth = 1.2;
@@ -1694,6 +1706,82 @@ function drawCurve(pen: Pen, maps: SceneMaps, object: GeometryObject, width: num
     for (let i = 0; i < head.length; i += 2) pen.glow(head[i], head[i + 1], 22, (1 - sweep) * light * faded, ACCENT);
   }
   if (light > .01) for (let i = 0; i < tips.length; i += 2) pen.glow(tips[i], tips[i + 1], 16, light * faded, WHITE);
+}
+
+/** How much of a point is there: the square takes it in as it grows over it. */
+const takenIn = (x: number, y: number) => Math.min(1, 2 * ((lattice?.side ?? Infinity) - Math.max(Math.abs(x), Math.abs(y))));
+
+/** A finite plane: every point there is, faint, and on them the figure. */
+function drawLattice(pen: Pen, dot: (dot: Dot) => void, { side, curves, aim }: Lattice, objects: readonly GeometryObject[], extras: Extras, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+  const manim = isManim(), rgb = inkRgb(), most = Math.ceil(side);
+  for (let x = -most; x <= most; x++) for (let y = -most; y <= most; y++) {
+    const there = takenIn(x, y);
+    if (there > 0) dot({ ...screenPoint({ x, y }, width, height, view), ...PLAIN_DOT, size: manim ? 2.2 : 1.7, rgb, alpha: there * (manim ? .45 : .36) });
+  }
+  // The wider dots of circles and conics lie under those of lines, so that both are seen where they share a point.
+  const wide = (object: GeometryObject) => object.kind.type === 'circle' || object.kind.type === 'conic_five';
+  for (const object of [...objects.filter(wide), ...objects.filter((object) => !wide(object))]) {
+    const curve = curves.get(object.id), on = lit(object.id);
+    if (curve) drawFiniteCurve(pen, dot, curve, object, width, height, view, revealProgress(extras, object.id), on, visibility(object, extras, on), sweepProgress(extras, object.id), extras.indicate?.get(object.id) ?? 0, extras.levels?.get(object.id));
+  }
+  const choosing = curves.get(CHOOSING);
+  if (choosing) drawFiniteCurve(pen, dot, choosing, { id: CHOOSING, kind: { type: choosing.strokes.size ? 'line' : 'circle' } } as GeometryObject, width, height, view, 1, false, .5);
+  if (aim) {
+    const at = screenPoint(aim, width, height, view);
+    pen.beginPath();
+    pen.arc(at.x, at.y, 8.5, 0, Math.PI * 2);
+    pen.stroke(plainStroke(accent(), manim ? 2 : 1.4, .85), aim.level);
+  }
+}
+const PLAIN_DOT = { glow: 0, glowAlpha: 0, ring: 0, ringRgb: WHITE, ringAlpha: 0, hollow: null };
+
+/** A curve of a finite plane: its points, and for a line the thin strokes that lead from one to the next. */
+function drawFiniteCurve(pen: Pen, dot: (dot: Dot) => void, curve: LatticeCurve, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1, pulse = 0, level?: number): void {
+  if (alpha <= .003) return;
+  const manim = isManim(), light = glow(), faded = Math.min(1, alpha), style = strokeOf(emphasised, toned(object, emphasised));
+  const on = manim && level !== undefined ? level : emphasised ? 1 : 0;
+  const turned = manim && (level !== undefined || pulse > 0) ? rgbOf({ color: mixed(rgbOf(toned(object)), object.style?.color && !pulse ? rgbOf(object.style) : accent(), Math.max(on, pulse)) }) : style.rgb;
+  // A width chosen for the curve is that of its dots too.
+  const thick = (object.style?.width ?? 0) / (manim ? 3 : 1.7) || 1;
+  for (const { run, level: there } of curve.strokes.values()) {
+    pen.beginPath();
+    traceStrokes(pen, run, progress, width, height, view);
+    pen.stroke({ ...style, rgb: turned, core: thick * ((manim ? 1.8 : 1.1) + .5 * on), coreAlpha: (manim ? .55 : .38) + .35 * on, haloAlpha: 0 }, faded * there);
+  }
+  const size = thick * (curve.strokes.size ? (manim ? 4 : 3) : (manim ? 5 : 4.2)) + .5 * on, count = curve.dots.size, head = easeOut(sweep) * count;
+  let i = 0;
+  for (const { x, y, level: own } of curve.dots.values()) {
+    // Each comes as the drawing reaches it, and flares as the light of a picked curve goes by.
+    const come = easeOut(Math.min(1, Math.max(0, progress * count - i))), flare = sweep < 1 && progress >= 1 ? Math.max(0, 1 - Math.abs(i - head) / 1.6) * (1 - sweep * sweep) * light : 0;
+    const there = own * takenIn(x, y);
+    i++;
+    if (come * there <= .003) continue;
+    const r = size * come * (1 + .5 * flare + (manim ? .25 : .7) * pulse);
+    dot({ ...PLAIN_DOT, ...screenPoint({ x, y }, width, height, view), size: r, rgb: flare > .25 ? legible('235,250,255') : turned, alpha: faded * there,
+      glow: (emphasised ? 22 : 13) * thick + 12 * flare + 26 * pulse, glowAlpha: light > .01 ? Math.min(1, (emphasised ? .7 : .4) + .5 * flare + .4 * pulse) * light * come : 0 });
+  }
+}
+/** The strokes of a line of a finite plane, each from side to side of the square, as far as `part` of them all together. */
+function traceStrokes(pen: Pen, run: Float64Array, part: number, width: number, height: number, view: CanvasView): void {
+  // Four numbers each, and two between them.
+  const long = (i: number) => Math.hypot(run[i + 2] - run[i], run[i + 3] - run[i + 1]);
+  const side = lattice?.side ?? Infinity;
+  let left = 0;
+  for (let i = 0; i < run.length; i += 6) left += part * long(i);
+  for (let i = 0; i < run.length && left > 0; i += 6) {
+    // While the square grows it ends where the square does.
+    let start = 0, end = Math.min(1, left / long(i));
+    left -= long(i);
+    for (const k of [i, i + 1]) {
+      const way = run[k + 2] - run[k], one = (-side - run[k]) / way, other = (side - run[k]) / way;
+      start = Math.max(start, Math.min(one, other));
+      end = Math.min(end, Math.max(one, other));
+    }
+    if (!(start < end)) continue;
+    const from = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view), to = screenPoint({ x: run[i + 2], y: run[i + 3] }, width, height, view);
+    pen.moveTo(from.x + (to.x - from.x) * start, from.y + (to.y - from.y) * start);
+    pen.lineTo(from.x + (to.x - from.x) * end, from.y + (to.y - from.y) * end);
+  }
 }
 
 /** The dual of a projective figure lies under it, thinner and in a colour of its own: a line for each point, a point for each line, and a conic
@@ -2259,7 +2347,8 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         if (world) drawText(context, object, screenPoint(world, width, height, view), false, alpha);
       } else {
         drawFill(context, maps, object, width, height, view, 1, false, alpha);
-        drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
+        if (finite) drawFiniteCurve(canvasPen(context), (dot) => drawDot(context, dot), wholeCurve(finite, object.id), object, width, height, view, 1, false, alpha);
+        else drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
         drawLineMarks(context, object, alpha, false, width, height, view);
         drawCurveName(context, object, alpha, width, height, view);
         if (object.style?.arrow && object.kind.type === 'segment') drawArrowhead(canvasPen(context), maps, object, width, height, view, Math.min(1, alpha));

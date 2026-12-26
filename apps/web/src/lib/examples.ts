@@ -340,6 +340,48 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'parallels',
+    title: 'Seven lines, every point once',
+    blurb: 'A plane of only 49 points. The seven lines are parallel, one color each: no two share a point, and together they have them all. Drag the point marked “way” to turn them, slide p for another plane, or press 3D.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('finite');
+      const [middle, way] = [engine.add_point(0, 0), engine.add_point(2, 1)];
+      engine.set_label(way, 'way');
+      const first = engine.add_line(middle, way);
+      const through = [-3, -2, -1, 1, 2, 3].map((y) => engine.add_point(0, y));
+      const others = through.map((point) => engine.add_parallel(point, first));
+      for (const point of through) engine.set_hidden(point, true);
+      const lines = [...others.slice(0, 3), first, ...others.slice(3)];
+      ['#f2b25e', '#f07a8c', '#c58bf2', '#7aa2ff', '#5fd0e6', '#6fd39a', '#d8e06a'].forEach((color, i) => engine.set_style([lines[i]], JSON.stringify({ color })));
+      steps(engine, [
+        { action: 'draw', targets: [first], duration_ms: 2600, caption: 'A line leaves the square and comes back on the other side' },
+        { action: 'draw', targets: others, duration_ms: 3200, caption: 'Seven of them have every point once' },
+      ]);
+    },
+  },
+  {
+    id: 'heights',
+    title: 'Three heights among 121 points',
+    blurb: 'There are no lengths and no angles in this plane, and yet the three heights of a triangle meet in one point, H. The proof only adds and multiplies, and that can be done mod 11 as well. Drag a corner, or slide p.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('finite');
+      engine.set_modulus(11);
+      const corners = [[-2, -3], [3, -1], [1, 3]].map(([x, y]) => engine.add_point(x, y));
+      corners.forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
+      const sides = corners.map((_, i) => engine.add_line(corners[(i + 1) % 3], corners[(i + 2) % 3]));
+      const heights = corners.map((corner, i) => engine.add_perpendicular(corner, sides[i]));
+      const meet = engine.add_intersection(heights[0], heights[1], 0);
+      engine.set_label(meet, 'H');
+      steps(engine, [
+        { action: 'draw', targets: sides, duration_ms: 2600, caption: 'The three sides' },
+        { action: 'draw', targets: heights, duration_ms: 2600, caption: 'The three heights' },
+        { action: 'indicate', targets: [meet], duration_ms: 1300, caption: 'One point on all three' },
+      ]);
+    },
+  },
+  {
     id: 'steiner',
     title: 'A chain that always closes',
     blurb: 'Eight circles between two others, each touching the next. Drag the point inside, choose the chain and move its Start: it stays closed. Slide Flow, or press 3D and turn the ball, and it still does.',

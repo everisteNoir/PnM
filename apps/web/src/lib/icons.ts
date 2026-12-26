@@ -82,6 +82,7 @@ export const ICONS: Record<string, string> = {
   vector_multiple: `<path d="M4 13L9 8" opacity=".6"/><path d="M8 20L20 8M20 8l-5 1.500M20 8l-1.500 5"/>${dot(4, 13, 1.5)}${dot(8, 20, 1.5)}`,
   vector_projection: `<path d="M3 19h18"/><path d="M6 14L17 5" opacity=".7"/><path d="M6 14v5M17 5v14" stroke-dasharray="2 2" opacity=".6"/><path d="M17 19l-4-2.500M17 19l-4 2.500"/>`,
   measure_dot: `<path d="M3 19L9 6M9 6l-3.800 2.800M9 6l.8 4.600M15 19L21 6M21 6l-3.800 2.800M21 6l.8 4.600"/>${dot(13, 13, 2)}`,
+  measure_quadrance: `<path d="M5 18V8h10M5 18 15 8" opacity=".55"/>${dot(5, 18, 1.9)}${dot(15, 8, 1.9)}<path d="M18 14.2c.3-1 2.900-1 2.900.4 0 1.200-2.900 1.900-2.900 3.400h3"/>`,
   measure_distance: '<path d="M4 15h16M4 11v8M20 11v8M12 15v-2.5"/>',
   measure_length: `<path d="M4 18L20 6"/><path d="M4 14l-1.5 3 3 1.5M20 10l1.5-3-3-1.5" opacity=".7"/>`,
   measure_perimeter: `<path d="M5 17l3-11 10 3 2 8z" stroke-dasharray="3 2"/>`,
