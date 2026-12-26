@@ -411,6 +411,10 @@ impl SolidKind {
         self.category() == Some(Cat::Point)
     }
 
+    pub(crate) fn is_plane(&self) -> bool {
+        self.category() == Some(Cat::Plane)
+    }
+
     fn category(&self) -> Option<Cat> {
         use SolidKind::*;
         match self {
@@ -823,6 +827,8 @@ fn no_noise(value: f64, size: f64) -> f64 {
 pub(crate) enum Solved {
     Flat(HashMap<SolidId, Value>),
     Curved(crate::hsolid::Solved),
+    /// The 3-sphere.
+    Closed(crate::ssolid::Solved),
 }
 
 impl Solved {
@@ -835,6 +841,7 @@ impl Solved {
         match self {
             Self::Flat(at) => at.contains_key(&id),
             Self::Curved(at) => at.defined(id),
+            Self::Closed(at) => at.defined(id),
         }
     }
 
@@ -845,6 +852,7 @@ impl Solved {
                 _ => return None,
             },
             Self::Curved(at) => at.point(id)?,
+            Self::Closed(at) => at.point(id)?,
         };
         let size = p.length();
         Some(Vec3::new(
@@ -867,6 +875,7 @@ impl Solved {
                 }
             }
             Self::Curved(at) => at.set(id, kind),
+            Self::Closed(at) => at.set(id, kind),
         }
         id
     }
@@ -876,6 +885,7 @@ impl Solved {
         let (value, _, degrees) = match self {
             Self::Flat(at) => measure(quantity, targets, at)?,
             Self::Curved(at) => at.measure(quantity, targets)?,
+            Self::Closed(at) => at.measure(quantity, targets)?,
         };
         Some(if degrees { value.to_radians() } else { value })
     }
@@ -1867,7 +1877,7 @@ fn sphere_faces(center: Vec3, radius: f64) -> Vec<Vec<Vec3>> {
 
 /// The meridians and parallels of a sphere, layer after layer: the first every 30 degrees of latitude and 36 of
 /// longitude, and each finer one halves the spacing; the view shows those only when the sphere is large on screen.
-fn sphere_grid(center: Vec3, radius: f64, level: u32) -> Vec<Vec<Vec3>> {
+pub(crate) fn sphere_grid(center: Vec3, radius: f64, level: u32) -> Vec<Vec<Vec3>> {
     let mut runs = Vec::new();
     // Parallels: level 0 is every multiple of 30 degrees, level n the odd multiples of 30 / 2^n.
     let lat_step = std::f64::consts::FRAC_PI_6 / f64::from(1u32 << level);
@@ -2072,10 +2082,15 @@ impl Construction {
             name_shown: false,
             name_offset: None,
         });
-        if self.is_hyperbolic() {
-            if let Err(error) =
-                validate(&self.solids).and_then(|()| self.check_newest_hyperbolic_solid())
-            {
+        if self.is_hyperbolic() || self.is_sphere_space() {
+            let checked = validate(&self.solids).and_then(|()| {
+                if self.is_hyperbolic() {
+                    self.check_newest_hyperbolic_solid()
+                } else {
+                    self.check_newest_sphere_solid()
+                }
+            });
+            if let Err(error) = checked {
                 self.solids.pop();
                 return Err(error);
             }
@@ -2233,7 +2248,18 @@ impl Construction {
         eye: Vec3,
         look: Vec3,
     ) -> Result<SolidId, GeometryError> {
-        let at = self.held_at(object, eye, look)?;
+        self.add_turned_point_on(object, eye, look, 0.0)
+    }
+
+    /// [`Self::add_solid_point_on`] in the picture of the 3-sphere turned by `turn`.
+    pub fn add_turned_point_on(
+        &mut self,
+        object: SolidId,
+        eye: Vec3,
+        look: Vec3,
+        turn: f64,
+    ) -> Result<SolidId, GeometryError> {
+        let at = self.held_at(object, eye, look, turn)?;
         self.add_solid(SolidKind::PointOn { object, at })
     }
 
@@ -2244,12 +2270,23 @@ impl Construction {
         eye: Vec3,
         look: Vec3,
     ) -> Result<(), GeometryError> {
+        self.slide_turned_point(id, eye, look, 0.0)
+    }
+
+    /// [`Self::slide_solid_point`] in the picture of the 3-sphere turned by `turn`.
+    pub fn slide_turned_point(
+        &mut self,
+        id: SolidId,
+        eye: Vec3,
+        look: Vec3,
+        turn: f64,
+    ) -> Result<(), GeometryError> {
         let Some(SolidKind::PointOn { object, .. }) = self.solid(id).map(|s| &s.kind) else {
             return Err(GeometryError::InvalidProject(
                 "only a point on an object slides".into(),
             ));
         };
-        let found = self.held_at(*object, eye, look)?;
+        let found = self.held_at(*object, eye, look, turn)?;
         if let Some(Solid {
             kind: SolidKind::PointOn { at, .. },
             ..
@@ -2260,12 +2297,20 @@ impl Construction {
         Ok(())
     }
 
-    fn held_at(&self, object: SolidId, eye: Vec3, look: Vec3) -> Result<Vec3, GeometryError> {
+    fn held_at(
+        &self,
+        object: SolidId,
+        eye: Vec3,
+        look: Vec3,
+        turn: f64,
+    ) -> Result<Vec3, GeometryError> {
         if !eye.is_valid() || !look.is_valid() {
             return Err(GeometryError::InvalidCoordinate);
         }
         let found = if self.is_hyperbolic() {
             self.hyperbolic_held_at(object, eye, look)
+        } else if self.is_sphere_space() {
+            self.sphere_held_at(object, eye, look, turn)
         } else {
             solve(&self.solids, &self.given())
                 .get(&object)
@@ -2309,7 +2354,7 @@ impl Construction {
     }
 
     /// Copies the 3D objects `ids` with everything they are built from, so that the copy moves on its
-    /// own; the free points of the copy are shifted by `offset`, in hyperbolic space as the motion that takes the centre
+    /// own; the free points of the copy are shifted by `offset`, in hyperbolic space and on the 3-sphere as the motion that takes the centre
     /// there (or by its opposite, or not at all, when that would take a point out of the space). Labels are not copied. Returns the copies of
     /// `ids`, in their order; nothing changes when the copy cannot be made.
     pub fn duplicate_solids(
@@ -2341,11 +2386,13 @@ impl Construction {
             .filter(|s| wanted.contains(&s.id))
             .cloned()
             .collect();
-        let hyperbolic = self.is_hyperbolic();
-        // In hyperbolic space the copy is moved as a whole there, so that it keeps its lengths and angles.
+        let (hyperbolic, closed) = (self.is_hyperbolic(), self.is_sphere_space());
+        // In curved space the copy is moved as a whole there, so that it keeps its lengths and angles.
         let moved = |p: Vec3, d: Vec3| {
             if hyperbolic {
                 crate::hsolid::add(d, p)
+            } else if closed {
+                crate::ssolid::moved(p, d)
             } else {
                 p.add(d)
             }
@@ -2382,6 +2429,8 @@ impl Construction {
         let solved = validate(&self.solids).is_ok() && {
             let there: BTreeSet<SolidId> = if hyperbolic {
                 self.hyperbolic_there()
+            } else if closed {
+                self.sphere_there()
             } else {
                 let values = solve(&self.solids, &self.given());
                 values.into_keys().collect()
@@ -2473,6 +2522,8 @@ impl Construction {
     pub(crate) fn solved_solids(&self) -> Solved {
         if self.is_hyperbolic() {
             Solved::Curved(self.hyperbolic_solved())
+        } else if self.is_sphere_space() {
+            Solved::Closed(self.sphere_solved())
         } else {
             Solved::Flat(solve(&self.solids, &self.given()))
         }
@@ -2518,6 +2569,8 @@ impl Construction {
         }
         let points: HashMap<SolidId, Vec3> = if self.is_hyperbolic() {
             self.hyperbolic_solid_points()
+        } else if self.is_sphere_space() {
+            self.sphere_solid_points()
         } else {
             let values = solve(&self.solids, &self.given());
             let point = |(id, value)| match value {
@@ -2591,6 +2644,9 @@ impl Construction {
         if self.is_hyperbolic() {
             return self.hyperbolic_solid_point(id);
         }
+        if self.is_sphere_space() {
+            return self.sphere_solved().point(id);
+        }
         match solve(&self.solids, &self.given()).get(&id)? {
             Value::Point(p) => Some(*p),
             _ => None,
@@ -2602,6 +2658,9 @@ impl Construction {
     pub fn solid_items(&self, reach: f64) -> Vec<Item> {
         if self.is_hyperbolic() {
             return self.hyperbolic_solid_items();
+        }
+        if self.is_sphere_space() {
+            return self.sphere_solid_items(0.0);
         }
         let values = solve(&self.solids, &self.given());
         let mut out = Vec::new();

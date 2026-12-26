@@ -57,6 +57,7 @@ pub mod solid;
 pub mod space;
 mod sparse;
 pub mod spherical;
+mod ssolid;
 pub mod style;
 mod surfaces;
 pub mod symmetry;
@@ -78,6 +79,7 @@ pub use history::{BendReport, History};
 pub use meet::Meeting;
 pub use metadata::{ImportSource, Metadata, SkippedItem};
 pub use nconstruct::Ruling;
+pub use ssolid::PLANE_FIGURE;
 pub use style::{Dash, Style, MAX_NAME_OFFSET, MAX_PARALLEL};
 
 use serde::{Deserialize, Serialize};

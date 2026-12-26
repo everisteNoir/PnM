@@ -415,6 +415,9 @@ pub struct GeometryConfig {
     /// The solid whose surface is the plane; only a polyhedral document has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub polyhedron: Option<PolyhedronConfig>,
+    /// Whether the 3D side of a spherical document is space, the 3-sphere (see `ssolid`), rather than the globe.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space: bool,
     /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
     #[serde(skip)]
     pub passing: Option<Passing>,
@@ -512,6 +515,7 @@ impl GeometryConfig {
             motion: None,
             polyhedron: (family == GeometryFamily::Polyhedral)
                 .then(|| PolyhedronConfig::of(PolyhedronKind::Box)),
+            space: false,
             passing: None,
         }
     }
@@ -583,6 +587,7 @@ impl GeometryConfig {
             (GeometryFamily::Polyhedral, None) => false,
             (_, polyhedron) => polyhedron.is_none(),
         };
+        let space = !self.space || self.family == GeometryFamily::Spherical;
         let measured =
             !matches!(
                 self.family,
@@ -602,6 +607,7 @@ impl GeometryConfig {
             || !symmetry
             || !motion
             || !polyhedron
+            || !space
             || !measured
         {
             return Err(GeometryError::InvalidProject(

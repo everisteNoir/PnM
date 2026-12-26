@@ -1008,6 +1008,34 @@ impl History {
         })
     }
 
+    /// Shows a spherical document as space or as the globe, as one step (see `Construction::as_sphere_space`). What has no
+    /// place there leaves it as it was and is reported, unless `remove` deletes it.
+    pub fn set_sphere_space(
+        &mut self,
+        construction: &mut Construction,
+        space: bool,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.as_sphere_space(space, remove)? {
+            Ok(after) => {
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    *construction = after;
+                }
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: construction.bend_curvature(),
+            blockers,
+            loosened: 0,
+        })
+    }
+
     /// Repeats the figure in a kaleidoscope, in another one, or no longer. Right after a bend it belongs to the same step.
     pub fn set_symmetry(
         &mut self,

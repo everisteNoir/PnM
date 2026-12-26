@@ -42,6 +42,8 @@ pub struct PnmEngine {
     twist: f64,
     /// How far the solid of the 3D view is folded, from its net (0) to closed (1).
     fold: f64,
+    /// The angle by which the 3D view turns the space of a spherical document.
+    space_turn: f64,
     /// How far from the figure the 3D view shows the copies of a kaleidoscope.
     front: f64,
     /// How the picture of an inversive plane was moved while it goes back.
@@ -88,6 +90,7 @@ impl PnmEngine {
             unit: 1.0,
             twist: 0.0,
             fold: 1.0,
+            space_turn: 0.0,
             front: f64::MAX,
             motion_base: None,
             export_time: None,
@@ -642,6 +645,47 @@ impl PnmEngine {
             self.solid_redo.clear();
         }
         serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
+    /// Shows a spherical document as space, the 3-sphere, or as the globe; one undo step. Returns what `bend` returns:
+    /// objects of the space are in the way of the globe and leave the document as it was, unless `remove` deletes them.
+    pub fn set_sphere_space(&mut self, space: bool, remove: bool) -> Result<JsValue, JsValue> {
+        self.end_turn();
+        let was = self.construction.is_sphere_space();
+        let report = self
+            .history
+            .set_sphere_space(&mut self.construction, space, remove)
+            .map_err(js_error)?;
+        // What was built in one of them has no place in the other.
+        if self.construction.is_sphere_space() != was {
+            self.solid_undo.clear();
+            self.solid_redo.clear();
+        }
+        serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
+    /// Turns the space of a spherical document in the 3D view by an angle in radians, `π` to have its far half in the
+    /// middle. It is no change of the document. Places in space are given and taken as they are seen then.
+    pub fn set_space_turn(&mut self, angle: f64) {
+        self.space_turn = if angle.is_finite() { angle } else { 0.0 };
+    }
+
+    /// Where the place `(x, y, z)` that the document keeps is seen in the space so turned; empty when it is out of sight.
+    pub fn seen_in_space(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
+        let place = pnm_core::space::Vec3::new(x, y, z);
+        Construction::sphere_space_seen(place, self.space_turn)
+            .map_or_else(Vec::new, |p| vec![p.x, p.y, p.z])
+    }
+
+    /// The place `[x, y, z]` the document keeps for what is seen at `(x, y, z)` in the space so turned; a place of the
+    /// plane, `z = 0`, is one of the plane. Empty when there is none. Functions that take places in space do this already.
+    pub fn kept_in_space(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
+        let p = self.place_in_space(x, y, z);
+        if p.is_valid() {
+            vec![p.x, p.y, p.z]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Gives the surface another size; one drag of the slider is one undo step.
@@ -2239,6 +2283,11 @@ impl PnmEngine {
         if self.construction.on_quadric() {
             return self.construction.ck_surface_items(self.unit);
         }
+        if self.construction.is_sphere_space() {
+            let mut items = self.construction.sphere_solid_items(self.space_turn);
+            items.extend(self.construction.sphere_plane_items(self.space_turn));
+            return items;
+        }
         let mut items = self.construction.space.items.clone();
         let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
         items.extend(self.construction.solid_items(reach));
@@ -2265,7 +2314,11 @@ impl PnmEngine {
     /// The copies of a kaleidoscope on the surface shown, for the graphics card: how many groups there are, for each its ID
     /// (0 for the mirrors), its size beside the figure, its strength, 1 for points or 0 for curves and the number of its
     /// places, and then the places of them all: `x, y, z`, and 1 where a curve runs on to it from the place before.
+    /// They are on the globe, so that the space of a spherical document has none.
     pub fn space_copies(&self) -> Vec<f32> {
+        if self.construction.is_sphere_space() {
+            return vec![0.0];
+        }
         let disk = pnm_core::Surface::Disk;
         let lift = self.lift();
         let lift = lift.unwrap_or_else(|| pnm_core::Lift::between(disk, disk, 1.0));
@@ -2408,12 +2461,13 @@ impl PnmEngine {
             .map_or_else(Vec::new, |(from, to)| vec![from, to])
     }
 
-    /// The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane dissolves;
-    /// empty elsewhere.
+    /// The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane dissolves, or the
+    /// space of a spherical document; empty elsewhere.
     pub fn surface_reach(&self) -> Vec<f64> {
         self.construction
             .ck_surface_fade()
             .or_else(|| self.construction.curved_surface_fade())
+            .or_else(|| self.construction.sphere_space_fade())
             .map_or_else(Vec::new, |(from, to)| vec![from, to])
     }
 
@@ -2470,6 +2524,10 @@ impl PnmEngine {
     /// `[x, y, z]` of a live 3D point, or an empty array when `id` is not a visible point. Replaces
     /// parsing the whole scene as JSON on every pointer move.
     pub fn space_point(&self, id: u32) -> Vec<f64> {
+        if self.construction.is_sphere_space() {
+            let seen = self.construction.sphere_point_seen(id, self.space_turn);
+            return seen.map_or_else(Vec::new, |p| vec![p.x, p.y, p.z]);
+        }
         self.construction
             .solid_items(1.0e5)
             .iter()
@@ -2513,7 +2571,8 @@ impl PnmEngine {
     }
 
     pub fn add_solid_point(&mut self, x: f64, y: f64, z: f64) -> Result<u32, JsValue> {
-        self.solid_edit(|c| c.add_solid_point(pnm_core::space::Vec3::new(x, y, z)))
+        let position = self.place_in_space(x, y, z);
+        self.solid_edit(|c| c.add_solid_point(position))
     }
 
     /// A point on a 3D object where the viewing ray from `(ex, ey, ez)` along `(dx, dy, dz)` points.
@@ -2529,9 +2588,12 @@ impl PnmEngine {
         dz: f64,
     ) -> Result<u32, JsValue> {
         use pnm_core::space::Vec3;
-        self.solid_edit(|c| {
-            c.add_solid_point_on(object, Vec3::new(ex, ey, ez), Vec3::new(dx, dy, dz))
-        })
+        let (eye, look, turn) = (
+            Vec3::new(ex, ey, ez),
+            Vec3::new(dx, dy, dz),
+            self.space_turn,
+        );
+        self.solid_edit(|c| c.add_turned_point_on(object, eye, look, turn))
     }
 
     /// Slides a point on a 3D object; call `solid_checkpoint` once when the drag starts.
@@ -2548,14 +2610,20 @@ impl PnmEngine {
     ) -> Result<(), JsValue> {
         use pnm_core::space::Vec3;
         self.construction
-            .slide_solid_point(id, Vec3::new(ex, ey, ez), Vec3::new(dx, dy, dz))
+            .slide_turned_point(
+                id,
+                Vec3::new(ex, ey, ez),
+                Vec3::new(dx, dy, dz),
+                self.space_turn,
+            )
             .map_err(js_error)
     }
 
     /// Moves a free 3D point; call `solid_checkpoint` once when the drag starts.
     pub fn move_solid_point(&mut self, id: u32, x: f64, y: f64, z: f64) -> Result<(), JsValue> {
+        let position = self.place_in_space(x, y, z);
         self.construction
-            .move_solid_point(id, pnm_core::space::Vec3::new(x, y, z))
+            .move_solid_point(id, position)
             .map_err(js_error)
     }
 
@@ -3338,6 +3406,16 @@ impl PnmEngine {
         };
         let shown = source.shown().into_owned();
         shown
+    }
+
+    /// The place in space seen at `(x, y, z)`, as the document keeps it.
+    fn place_in_space(&self, x: f64, y: f64, z: f64) -> pnm_core::space::Vec3 {
+        let p = pnm_core::space::Vec3::new(x, y, z);
+        if self.construction.is_sphere_space() {
+            Construction::sphere_space_kept(p, self.space_turn)
+        } else {
+            p
+        }
     }
 
     fn solid_edit<T>(

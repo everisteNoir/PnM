@@ -1142,7 +1142,7 @@ fn worked_out(kind: &SolidKind, at: &HashMap<SolidId, HValue>, scale: f64) -> Op
     }
 }
 
-fn item(solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
+pub(crate) fn item(solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
     Item {
         id: Some(solid.id),
         label: solid.label.clone(),
