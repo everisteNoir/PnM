@@ -93,8 +93,12 @@ const LESSON = [
   inequality(9, 'y <= k - 3'), { id: 10, kind: { type: 'text', data: { content: 'k = {k}, y = {y(P)}', position: { x: -1, y: -3 }, live: true } } },
 ];
 
+/** What the pages asked for, and what the second half of the engine's code waits for (when that fails, the line is cut). */
+const traffic = { asked: [], hold: null };
+
 function serve() {
   const server = createServer((request, response) => {
+    traffic.asked.push(request.url);
     const { pathname, searchParams } = new URL(request.url, 'http://x');
     const path = decodeURIComponent(pathname);
     // A long page of another site around a frame.
@@ -114,7 +118,10 @@ function serve() {
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     if (!existsSync(file)) { response.writeHead(404).end(); return; }
     response.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
-    response.end(readFileSync(file));
+    const body = readFileSync(file), half = traffic.hold && file.endsWith('.wasm') ? body.length >> 1 : 0;
+    if (!half) { response.end(body); return; }
+    response.write(body.subarray(0, half));
+    traffic.hold.then(() => response.end(body.subarray(half)), () => response.destroy());
   });
   return new Promise((done) => server.listen(0, '127.0.0.1', () => done(server)));
 }
@@ -253,8 +260,9 @@ function driver(browser, origin) {
     })()`, `${selector} ${text}`);
     await click(...at);
   };
+  /** The app comes without its loading circle, which has a test of its own. */
   const load = async (path = '/') => {
-    await send('Page.navigate', { url: origin + path });
+    await send('Page.navigate', { url: origin + (path === '/' ? '/?skip' : path) });
     await send('Page.bringToFront'); // the browser may have opened a tab of its own over ours
     await sleep(200);
     await until(`document.readyState === 'complete'`, 'the page to load');
@@ -314,6 +322,8 @@ const expect = (condition, message) => { if (!condition) throw new Error(message
 
 /** The address of the app opening a figure of this server; the figure comes from another site (localhost, not 127.0.0.1). */
 const link = (page, figure, more = '') => `/?src=${encodeURIComponent(/^[a-z]+:/.test(figure) ? figure : `${page.origin.replace('127.0.0.1', 'localhost')}/figures/${encodeURIComponent(figure)}`)}${more}`;
+/** The engine as the page names it: under another address it would be another module. */
+const engineFile = () => readFileSync(join(dist, 'index.html'), 'utf8').match(/wasm\/pnm_core\.js\?v=\w+/)[0];
 /** Runs `act` with the engine of every page within reach as `eng`, and every use of localStorage by the app written down in `stored`. */
 const watched = async (page, act) => {
   const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!['/empty', '/around'].includes(location.pathname)) {
@@ -323,7 +333,7 @@ const watched = async (page, act) => {
       Storage.prototype[name] = function (...a) { window.stored.push(name + ' ' + a[0]); return real.apply(this, a); };
     }
     window.told = 0;
-    import(location.origin + '/wasm/pnm_core.js').then(({ PnmEngine }) => {
+    import(location.origin + '/${engineFile()}').then(({ PnmEngine }) => {
       const { snapshot, to_json } = PnmEngine.prototype;
       PnmEngine.prototype.snapshot = function () { window.eng = this; return snapshot.call(this); };
       PnmEngine.prototype.to_json = function () { window.told++; return to_json.call(this); };
@@ -2888,7 +2898,7 @@ const TESTS = [
     expect(off.theme === 'space' && off.lit === 0, `grid=0 and axes=0: ${JSON.stringify(off)}`);
     expect(manim.lit === 0, `theme=manim alone: ${JSON.stringify(manim)}`);
     // Without a figure they mean nothing, and what is kept on the device is as it was.
-    await page.load('/?view=3d&grid=1&axes=0&theme=space');
+    await page.load('/?skip&view=3d&grid=1&axes=0&theme=space');
     await page.until(`!!document.querySelector('button.origin:not(:disabled)')`, 'the landing page');
     expect(await page.evaluate(`document.documentElement.dataset.theme === 'manim' && localStorage.getItem('pnm-theme') === 'manim' && localStorage.getItem('pnm-show-grid') === 'false'`), 'a link changed what is kept');
     await page.evaluate('localStorage.clear()');
@@ -4513,6 +4523,65 @@ const TESTS = [
       const { copies, gradients } = await page.evaluate('seen');
       expect(!copies && !gradients, `${copies} copies of the layer and ${gradients} fills with a gradient`);
     } finally {
+      await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
+  }],
+  ['sweeps a circle as the engine arrives, closes it when the app is ready, and shrinks it into the origin', async (page) => {
+    // Every frame in which the circle is to be seen, and where it ends.
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      window.seen = [];
+      const place = (node) => { const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width }; };
+      const look = () => {
+        requestAnimationFrame(look);
+        const circle = document.getElementById('loading'), origin = document.querySelector('button.origin'), sweep = circle?.querySelector('.sweep');
+        if (!circle?.getClientRects().length) return;
+        const closing = circle.className === 'closing';
+        seen.push({ part: 1 - parseFloat(getComputedStyle(sweep).strokeDashoffset), closing, ready: !!origin && !origin.disabled });
+        if (!closing || window.end) return;
+        const [shrink] = sweep.getAnimations();
+        shrink.currentTime = shrink.effect.getComputedTiming().endTime - 1;
+        window.end = { ring: place(sweep), origin: place(origin), dot: origin.firstElementChild.offsetWidth };
+        shrink.currentTime = 0;
+      };
+      requestAnimationFrame(look);
+    }` });
+    const landed = `!document.getElementById('loading') && !!document.querySelector('button.origin')`;
+    try {
+      await page.load('/empty');
+      await page.evaluate('localStorage.clear()');
+      traffic.asked.length = 0;
+      let arrive;
+      traffic.hold = new Promise((done) => { arrive = done; });
+      await page.send('Page.navigate', { url: `${page.origin}/` });
+      await page.until(`window.seen?.at(-1)?.part > .4`, 'the circle to be swept as far as the engine has come');
+      const early = await page.evaluate('seen');
+      expect(early.every((frame) => frame.part < .5 && !frame.closing), `the circle is ahead of the engine: ${JSON.stringify(early.at(-1))}`);
+      arrive();
+      await page.until(landed, 'the landing page');
+      const { seen, end } = await page.evaluate('({ seen, end })');
+      const back = seen.findIndex((frame, i) => i > 0 && frame.part < seen[i - 1].part);
+      expect(back < 0, `the sweep goes back: ${JSON.stringify(seen.slice(back - 1, back + 1))}`);
+      const wrong = seen.find((frame) => (frame.closing ? frame.part < 1 || !frame.ready : frame.part >= 1));
+      expect(!wrong, `the circle is closed though the app is not ready, or not closed as it shrinks: ${JSON.stringify(wrong)}`);
+      expect(Math.hypot(end.ring.x - end.origin.x, end.ring.y - end.origin.y) < 1 && Math.abs(end.ring.width - end.dot) < 4, `the circle does not end as the dot at the origin: ${JSON.stringify(end)}`);
+      const engine = traffic.asked.filter((url) => url.startsWith('/wasm/')).sort();
+      expect(engine.length === 2 && /^\/wasm\/pnm_core\.js\?v=([0-9a-f]{12}) \/wasm\/pnm_core_bg\.wasm\?v=\1$/.test(engine.join(' ')), `the engine was not fetched once, with one hash: ${engine}`);
+
+      traffic.hold = null;
+      await page.load('/');
+      await page.until(`!!document.querySelector('button.origin:not(:disabled)')`, 'the landing page');
+      expect(await page.evaluate('location.search === "?skip" && seen.length === 0'), 'the circle is seen though it is skipped');
+
+      // The line is cut half way.
+      let cut;
+      traffic.hold = new Promise((_, fail) => { cut = fail; });
+      await page.send('Page.navigate', { url: `${page.origin}/` });
+      await page.until(`window.seen?.at(-1)?.part > .4`, 'the circle to be swept as far as the engine has come');
+      cut();
+      await page.until(`${landed} && document.querySelector('.landing-hint').textContent.includes('Geometry engine unavailable')`, 'the error');
+      expect(await page.evaluate('seen.length > 0 && !window.end'), 'the circle closes though the engine did not come');
+    } finally {
+      traffic.hold = null;
       await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
     }
   }],

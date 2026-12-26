@@ -148,6 +148,10 @@ All notable changes to PnM are documented here.
   what is built. In place of one parallel through a point there are the two **limiting parallels**, which meet the line at infinity; the
   angles of a cube are below 90° and get smaller as it grows. Drawings that have objects in space open in it.
 
+- **A circle that is swept while the app loads,** about the origin, as far as the geometry engine has arrived. When the app is ready it closes and
+  shrinks into the dot at the origin, and the axes and the title grow out from there. It is there as soon as the page is, before the scripts and
+  the style sheet, and has the colours of the theme. `?skip` in the address leaves it out, for tests; links to a figure, embedded figures and
+  benchmarks never show it. The letter O beside the origin is gone.
 - **Shape the space with your hands.** The unit circle of a normed plane and the domain of a Hilbert geometry have faint dots on them that light up as
   the pointer comes near. Drag a corner, pull out the middle of a side to make another, push a corner in to be rid of it; on an ℓp circle one dot on
   the diagonal changes p. Circles, distances and the grid follow at once, the points stay, and one drag is one undo step. The shape stays convex: a corner
@@ -229,6 +233,9 @@ All notable changes to PnM are documented here.
   own before it was gone.
 - **A plane of the lower rows dragged to Time = +1 got stuck.** The figure could fall outside the hyperbolic or spherical plane it had
   come to, where circles were gone and points hollow, until that plane was chosen in the table.
+- **The page and its geometry engine always belong together.** After an update a browser could run the new page with the engine of the old one,
+  kept in its cache, and a function was missing. The addresses of both engine files now carry a hash of what is in them. WebKit,
+  which Safari is built on, fetched the engine twice at every visit; now it does so once.
 - **Texts keep their place when the plane bends.** They were drawn together near the middle of a hyperbolic or spherical plane that a
   figure was bent into; now a text goes with the place of the plane it stands on, and one that belongs to a point stays beside it. In 3D a
   text of the conformal picture of a Cayley–Klein plane stands at the place it has in 2D.
