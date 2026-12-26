@@ -981,6 +981,61 @@ impl History {
         Ok(())
     }
 
+    /// Takes the plane to the surface of a solid with flat faces, or from one solid to another, as one step. What has no
+    /// meaning or no place there is reported as by [`Self::switch_plane`].
+    pub fn enter_polyhedron(
+        &mut self,
+        construction: &mut Construction,
+        polyhedron: crate::geometry::PolyhedronConfig,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.on_polyhedron(polyhedron, remove)? {
+            Ok(after) => {
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    *construction = after;
+                }
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: 0.0,
+            blockers,
+            loosened: 0,
+        })
+    }
+
+    /// Gives a box other edges; one drag of a slider (see `begin_action`) is one undo step.
+    pub fn set_box_size(
+        &mut self,
+        construction: &mut Construction,
+        size: [f64; 3],
+    ) -> Result<(), GeometryError> {
+        let after = construction.with_box_size(size)?;
+        match self.undo.last_mut() {
+            Some(Operation::Bend { after: last, .. })
+                if self.gesture_open && last.is_polyhedral() =>
+            {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ if after != *construction => {
+                self.push(Operation::Bend {
+                    before: Box::new(construction.clone()),
+                    after: Box::new(after.clone()),
+                });
+                self.gesture_open = true;
+            }
+            _ => {}
+        }
+        *construction = after;
+        Ok(())
+    }
+
     /// Gives black holes another mass; one drag of the slider (see `begin_action`) is one undo step.
     pub fn set_masses(
         &mut self,

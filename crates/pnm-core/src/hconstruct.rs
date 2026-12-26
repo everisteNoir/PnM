@@ -863,6 +863,7 @@ impl Construction {
             GeometryFamily::Normed | GeometryFamily::Hilbert => self.metric_kind_supported(kind),
             GeometryFamily::Riemannian => Self::riemann_kind_supported(kind),
             GeometryFamily::Inversive => Self::inversive_kind_supported(kind),
+            GeometryFamily::Polyhedral => Self::polyhedron_kind_supported(kind),
             GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
                 Self::glued_kind_supported(kind)
             }
@@ -1016,6 +1017,9 @@ impl Construction {
         }
         if self.is_kappa() {
             return self.kappa_admit(position);
+        }
+        if self.is_polyhedral() {
+            return self.polyhedron_home(position);
         }
         if !self.is_hyperbolic() {
             return Some(position);

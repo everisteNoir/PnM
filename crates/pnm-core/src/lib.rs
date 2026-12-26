@@ -44,6 +44,7 @@ mod pconstruct;
 pub mod pdf_font;
 pub mod picture;
 pub mod places;
+mod polyhedron;
 pub mod projective;
 mod quotient;
 mod region;
@@ -2207,7 +2208,12 @@ impl Construction {
         if self.is_projective() {
             return self.projective_conics();
         }
-        if self.is_ck() || self.is_metric_plane() || self.is_riemannian() || self.is_inversive() {
+        if self.is_ck()
+            || self.is_metric_plane()
+            || self.is_riemannian()
+            || self.is_inversive()
+            || self.is_polyhedral()
+        {
             return BTreeMap::new();
         }
         if self.is_minkowski() {
@@ -2568,6 +2574,7 @@ impl Construction {
             || self.is_metric_plane()
             || self.is_riemannian()
             || self.is_inversive()
+            || self.is_polyhedral()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -3038,6 +3045,17 @@ impl Construction {
             }
             return self.push_intersection(first, second, index);
         }
+        if self.is_polyhedral() {
+            if usize::from(index) >= quotient::MOST_MEETINGS {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second
+                || self.polyhedron_meetings(first, second).len() <= usize::from(index)
+            {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
         if self.is_metric_plane() {
             // Circles are convex: two lines meet once, anything with a circle at most twice.
             let circles = [first, second]
@@ -3400,6 +3418,7 @@ impl Construction {
             || self.is_metric_plane()
             || self.is_riemannian()
             || self.is_inversive()
+            || self.is_polyhedral()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -3448,6 +3467,9 @@ impl Construction {
         }
         if self.is_inversive() {
             return self.inversive_positions(inversive::Mobius::IDENTITY);
+        }
+        if self.is_polyhedral() {
+            return self.polyhedron_positions();
         }
         if self.is_metric_plane() {
             return self.metric_positions();
@@ -3673,6 +3695,7 @@ impl Construction {
             }
             geometry::GeometryFamily::Riemannian => self.validate_riemannian()?,
             geometry::GeometryFamily::Inversive => self.validate_inversive()?,
+            geometry::GeometryFamily::Polyhedral => self.validate_polyhedral()?,
             geometry::GeometryFamily::Torus
             | geometry::GeometryFamily::Mobius
             | geometry::GeometryFamily::KleinBottle => self.validate_glued()?,
@@ -4176,6 +4199,7 @@ impl Construction {
                     let most = match self.glue() {
                         _ if graph && near.is_none() => meet::MOST_MEETINGS as u8 - 1,
                         Some(_) => quotient::MOST_MEETINGS as u8 - 1,
+                        None if self.is_polyhedral() => quotient::MOST_MEETINGS as u8 - 1,
                         // As many as `add_intersection` offers.
                         None if conic_involved && (self.is_spherical() || self.is_elliptic()) => {
                             scone::MOST_MEETINGS as u8 - 1
@@ -5427,6 +5451,7 @@ mod tests {
             F::KleinBottle,
             F::Riemannian,
             F::Inversive,
+            F::Polyhedral,
             F::Minkowski,
             F::CayleyKlein,
         ] {

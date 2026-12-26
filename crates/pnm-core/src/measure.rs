@@ -115,6 +115,10 @@ impl Quantity {
             GeometryFamily::Riemannian => {
                 !matches!(self, Self::Slope | Self::CrossRatio | Self::ParallelAngle)
             }
+            GeometryFamily::Polyhedral => matches!(
+                self,
+                Self::Distance | Self::Length | Self::Radius | Self::Area
+            ),
         }
     }
 }
@@ -552,6 +556,9 @@ impl Construction {
         }
         if self.is_riemannian() {
             return self.riemann_measurements(pixels_per_unit);
+        }
+        if self.is_polyhedral() {
+            return self.polyhedron_measurements(pixels_per_unit);
         }
         if self.is_inversive() {
             return self.inversive_measurements(crate::inversive::Mobius::IDENTITY);

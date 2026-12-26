@@ -45,6 +45,8 @@ pub enum GeometryFamily {
     Riemannian,
     /// The plane with a point at infinity, where lines are circles (see `inversive`).
     Inversive,
+    /// The surface of a solid with flat faces, drawn as its net and chosen by its `polyhedron` (see `polyhedron`).
+    Polyhedral,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -88,6 +90,8 @@ pub enum GeometryModel {
     ConformalPlane,
     /// The plane of inversive geometry.
     InversivePlane,
+    /// The surface of a solid cut open along some of its edges and laid flat.
+    PolyhedronNet,
 }
 
 /// The corners of a polygon kept in a document: at most [`crate::norm::MAX_CORNERS`], written as a list.
@@ -295,6 +299,49 @@ pub struct SurfaceConfig {
     pub size: f64,
 }
 
+/// Which solid a polyhedral document is the surface of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolyhedronKind {
+    /// A box, with three edges to choose.
+    Box,
+    /// The regular tetrahedron.
+    Tetrahedron,
+    /// The regular octahedron.
+    Octahedron,
+}
+
+/// The solid of a polyhedral document.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolyhedronConfig {
+    pub kind: PolyhedronKind,
+    /// The length, width and height of a box; the regular solids come in one size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 3]>,
+}
+
+impl PolyhedronConfig {
+    /// The solid in its usual size.
+    pub fn of(kind: PolyhedronKind) -> Self {
+        Self {
+            kind,
+            size: (kind == PolyhedronKind::Box).then_some([4.0, 3.0, 2.0]),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        use crate::polyhedron::{MAX_EDGE, MIN_EDGE};
+        match self.size {
+            Some(edges) => {
+                self.kind == PolyhedronKind::Box
+                    && edges.iter().all(|e| (MIN_EDGE..=MAX_EDGE).contains(e))
+            }
+            None => self.kind != PolyhedronKind::Box,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryConfig {
@@ -328,6 +375,9 @@ pub struct GeometryConfig {
     /// How the picture of an inversive plane is moved; none while it is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<crate::inversive::MotionConfig>,
+    /// The solid whose surface is the plane; only a polyhedral document has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polyhedron: Option<PolyhedronConfig>,
     /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
     #[serde(skip)]
     pub passing: Option<Passing>,
@@ -367,7 +417,8 @@ impl GeometryFamily {
             | Self::Normed
             | Self::Hilbert
             | Self::Riemannian
-            | Self::Inversive => None,
+            | Self::Inversive
+            | Self::Polyhedral => None,
         }
     }
 
@@ -394,6 +445,7 @@ impl GeometryFamily {
             Self::Hilbert => GeometryModel::HilbertDomain,
             Self::Riemannian => GeometryModel::ConformalPlane,
             Self::Inversive => GeometryModel::InversivePlane,
+            Self::Polyhedral => GeometryModel::PolyhedronNet,
         }
     }
 }
@@ -413,6 +465,8 @@ impl GeometryConfig {
             surface: None,
             symmetry: None,
             motion: None,
+            polyhedron: (family == GeometryFamily::Polyhedral)
+                .then(|| PolyhedronConfig::of(PolyhedronKind::Box)),
             passing: None,
         }
     }
@@ -477,6 +531,11 @@ impl GeometryConfig {
         let motion = self
             .motion
             .is_none_or(|m| self.family == GeometryFamily::Inversive && m.is_valid());
+        let polyhedron = match (self.family, self.polyhedron) {
+            (GeometryFamily::Polyhedral, Some(p)) => p.is_valid(),
+            (GeometryFamily::Polyhedral, None) => false,
+            (_, polyhedron) => polyhedron.is_none(),
+        };
         let measured =
             !matches!(
                 self.family,
@@ -484,6 +543,7 @@ impl GeometryConfig {
                     | GeometryFamily::Hilbert
                     | GeometryFamily::Riemannian
                     | GeometryFamily::Inversive
+                    | GeometryFamily::Polyhedral
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
         if !curvature
             || !unit
@@ -493,6 +553,7 @@ impl GeometryConfig {
             || !surface
             || !symmetry
             || !motion
+            || !polyhedron
             || !measured
         {
             return Err(GeometryError::InvalidProject(
