@@ -133,6 +133,26 @@ fn upper_right(parts: &[(Run, bool)]) -> Option<Place> {
     })
 }
 
+/// The circles and conics of a finite plane are drawn as points: the name of one stands beside that at the upper right, as
+/// beside a small square round it.
+fn dot_at_upper_right(c: &Construction, id: ObjectId) -> Option<Run> {
+    let (_, dots) = c.finite_dots().into_iter().find(|(of, _)| *of == id)?;
+    let dots = dots
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| Vec2::new(p[0], p[1]));
+    let dot = dots.max_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y)))?;
+    let corners = [
+        (1.0, 1.0),
+        (-1.0, 1.0),
+        (-1.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 1.0),
+    ];
+    Some(corners.map(|(x, y)| dot + Vec2::new(x, y) * 0.1).to_vec())
+}
+
 impl ObjectKind {
     /// Whether the name of the object can be shown on the figure beside its curve.
     pub fn is_named_curve(&self) -> bool {
@@ -195,6 +215,9 @@ impl<'a> Drawn<'a> {
         let Some(object) = c.get(id) else {
             return Vec::new();
         };
+        if c.is_finite_plane() {
+            return dot_at_upper_right(c, id).into_iter().collect();
+        }
         if let Some(g) = self
             .straights
             .get_or_init(|| c.straight_geometries())

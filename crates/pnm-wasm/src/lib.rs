@@ -311,7 +311,7 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// On a glued surface or a solid: the meeting of two curves nearest to `(x, y)`.
+    /// On a glued surface, a solid or in a finite plane: the meeting of two curves nearest to `(x, y)`.
     pub fn add_intersection_near(
         &mut self,
         first: u32,
@@ -400,6 +400,7 @@ impl PnmEngine {
             "riemannian" => Construction::new_riemannian(),
             "inversive" => Construction::new_inversive(),
             "polyhedral" => Construction::new_polyhedral(),
+            "finite" => Construction::new_finite(),
             "torus" => Construction::new_glued(GeometryFamily::Torus).map_err(js_error)?,
             "mobius" => Construction::new_glued(GeometryFamily::Mobius).map_err(js_error)?,
             "klein_bottle" => {
@@ -459,6 +460,7 @@ impl PnmEngine {
             "hilbert" => GeometryFamily::Hilbert,
             "riemannian" => GeometryFamily::Riemannian,
             "inversive" => GeometryFamily::Inversive,
+            "finite" => GeometryFamily::Finite,
             _ => return Err(JsValue::from_str("unknown plane")),
         };
         self.end_turn();
@@ -761,6 +763,30 @@ impl PnmEngine {
         let twins = self.construction.polyhedron_twins();
         let flat = |(id, p): (ObjectId, Vec2)| [f64::from(id.0), p.x, p.y];
         twins.into_iter().flat_map(flat).collect()
+    }
+
+    /// Lets a finite plane count by the prime `p`, from 3 to 23; one drag of the slider is one undo step. Free points outside
+    /// the new square go to its side, and come back when the same drag makes it larger again.
+    pub fn set_modulus(&mut self, p: u32) -> Result<(), JsValue> {
+        self.end_turn();
+        self.history
+            .set_modulus(&mut self.construction, i64::from(p))
+            .map_err(js_error)
+    }
+
+    /// The points of the lines, circles and conics of a finite plane: `[id, count of numbers, x0, y0, x1, y1, ..., id,
+    /// ...]`. The strokes of the lines are in [`Self::hyperbolic_curves`]. Empty in other geometries.
+    pub fn finite_dots(&self) -> Vec<f64> {
+        packed(self.construction.finite_dots())
+    }
+
+    /// The point `[x, y]` of a finite plane nearest to `(x, y)`, where a point put there goes; empty in other geometries.
+    pub fn finite_nearest(&self, x: f64, y: f64) -> Vec<f64> {
+        if !self.construction.is_finite_plane() {
+            return Vec::new();
+        }
+        let p = self.construction.finite_nearest(Vec2::new(x, y));
+        vec![p.x, p.y]
     }
 
     /// Repeats the figure in the kaleidoscope of the numbers `p` and `q`, with its mirrors or only its turns, and its tiles
@@ -2274,6 +2300,9 @@ impl PnmEngine {
             items.extend(self.construction.riemann_sphere_shadow());
             return items;
         }
+        if self.construction.is_finite_plane() {
+            return self.construction.finite_items();
+        }
         if curved {
             return self.construction.curved_surface_items(self.twist);
         }
@@ -2433,6 +2462,14 @@ impl PnmEngine {
                 .polyhedron_under(origin, direction, self.fold)
                 .map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_finite_plane()) {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            return self
+                .construction
+                .finite_under(origin, direction)
+                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
         if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.on_quadric()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
             let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
@@ -2506,6 +2543,7 @@ impl PnmEngine {
             || self.construction.on_curved_surface()
             || self.construction.is_inversive()
             || self.construction.is_polyhedral()
+            || self.construction.is_finite_plane()
         {
             // The plane on a surface: what is built in it, counted without laying it there.
             let shown = self.construction.objects().iter().filter(|o| !o.hidden);

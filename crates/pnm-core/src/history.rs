@@ -554,6 +554,10 @@ impl History {
                 }
             }
         }
+        // In a finite plane a small move is none.
+        if construction.is_finite_plane() && construction.point_position(id) == Some(from) {
+            return Ok(());
+        }
         self.push(Operation::Move {
             id,
             from,
@@ -1159,6 +1163,36 @@ impl History {
             _ => {}
         }
         *construction = after;
+        Ok(())
+    }
+
+    /// Lets a finite plane count by another prime; one drag of the slider (see `begin_action`) is one undo step. Every step
+    /// of it is worked out from the points as they were when it began, so that those a small square moves come back.
+    pub fn set_modulus(
+        &mut self,
+        construction: &mut Construction,
+        p: i64,
+    ) -> Result<(), GeometryError> {
+        match self.undo.last_mut() {
+            Some(Operation::Bend { before, after })
+                if self.gesture_open && before.is_finite_plane() =>
+            {
+                **after = before.with_modulus(p)?;
+                *construction = (**after).clone();
+                self.redo.clear();
+            }
+            _ => {
+                let after = construction.with_modulus(p)?;
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    self.gesture_open = true;
+                    *construction = after;
+                }
+            }
+        }
         Ok(())
     }
 

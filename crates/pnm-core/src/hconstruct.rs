@@ -864,6 +864,7 @@ impl Construction {
             GeometryFamily::Riemannian => Self::riemann_kind_supported(kind),
             GeometryFamily::Inversive => Self::inversive_kind_supported(kind),
             GeometryFamily::Polyhedral => Self::polyhedron_kind_supported(kind),
+            GeometryFamily::Finite => Self::finite_kind_supported(kind),
             GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
                 Self::glued_kind_supported(kind)
             }
@@ -1004,7 +1005,7 @@ impl Construction {
 
     /// Where a point asked for at `position` goes in this document's geometry, or `None` when it
     /// cannot go there. In the disk a point must be inside it or on its boundary circle; the
-    /// boundary is at infinity, and a point there is made exactly unit.
+    /// boundary is at infinity, and a point there is made exactly unit. In a finite plane it goes to the nearest point.
     pub(crate) fn admit_position(&self, position: Vec2) -> Option<Vec2> {
         if let Some(glue) = self.glue() {
             return glue.wrap(position).map(|(at, _)| at);
@@ -1020,6 +1021,9 @@ impl Construction {
         }
         if self.is_polyhedral() {
             return self.polyhedron_home(position);
+        }
+        if self.is_finite_plane() {
+            return Some(self.finite_nearest(position));
         }
         if !self.is_hyperbolic() {
             return Some(position);

@@ -172,6 +172,11 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         crate::export_marks::add_marks(construction, &mut scene);
         return Ok(scene);
     }
+    if construction.is_finite_plane() {
+        let mut scene = construction.finite_scene();
+        crate::export_marks::add_marks(construction, &mut scene);
+        return Ok(scene);
+    }
     if !matches!(
         construction.geometry.family,
         GeometryFamily::Euclidean | GeometryFamily::Minkowski

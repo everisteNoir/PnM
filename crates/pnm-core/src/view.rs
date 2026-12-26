@@ -714,6 +714,9 @@ impl Construction {
         if self.is_polyhedral() {
             return self.polyhedron_curves();
         }
+        if self.is_finite_plane() {
+            return self.finite_curves();
+        }
         if self.is_metric_plane() {
             return self.metric_curves(pixels_per_unit, tolerance_px);
         }

@@ -47,6 +47,8 @@ pub enum GeometryFamily {
     Inversive,
     /// The surface of a solid with flat faces, drawn as its net and chosen by its `polyhedron` (see `polyhedron`).
     Polyhedral,
+    /// The plane whose coordinates are the integers mod a prime, its `finite` config (see `finite`).
+    Finite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -92,6 +94,8 @@ pub enum GeometryModel {
     InversivePlane,
     /// The surface of a solid cut open along some of its edges and laid flat.
     PolyhedronNet,
+    /// A finite plane as the square grid of its points, zero in the middle.
+    FiniteGrid,
 }
 
 /// The corners of a polygon kept in a document: at most [`crate::norm::MAX_CORNERS`], written as a list.
@@ -376,6 +380,13 @@ impl PolyhedronConfig {
     }
 }
 
+/// The prime a finite plane counts by (see `finite`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FiniteConfig {
+    pub p: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryConfig {
@@ -418,6 +429,9 @@ pub struct GeometryConfig {
     /// Whether the 3D side of a spherical document is space, the 3-sphere (see `ssolid`), rather than the globe.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub space: bool,
+    /// The prime of a finite plane; only that family has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finite: Option<FiniteConfig>,
     /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
     #[serde(skip)]
     pub passing: Option<Passing>,
@@ -465,13 +479,14 @@ impl GeometryFamily {
             | Self::Hilbert
             | Self::Riemannian
             | Self::Inversive
-            | Self::Polyhedral => None,
+            | Self::Polyhedral
+            | Self::Finite => None,
         }
     }
 
     /// Whether lengths and angles mean something in this family.
     pub fn has_metric(self) -> bool {
-        !matches!(self, Self::Projective | Self::Inversive)
+        !matches!(self, Self::Projective | Self::Inversive | Self::Finite)
     }
 
     /// The model a family uses unless the document says otherwise.
@@ -493,6 +508,7 @@ impl GeometryFamily {
             Self::Riemannian => GeometryModel::ConformalPlane,
             Self::Inversive => GeometryModel::InversivePlane,
             Self::Polyhedral => GeometryModel::PolyhedronNet,
+            Self::Finite => GeometryModel::FiniteGrid,
         }
     }
 }
@@ -516,6 +532,9 @@ impl GeometryConfig {
             polyhedron: (family == GeometryFamily::Polyhedral)
                 .then(|| PolyhedronConfig::of(PolyhedronKind::Box)),
             space: false,
+            finite: (family == GeometryFamily::Finite).then_some(FiniteConfig {
+                p: crate::finite::DEFAULT_MODULUS,
+            }),
             passing: None,
         }
     }
@@ -588,6 +607,11 @@ impl GeometryConfig {
             (_, polyhedron) => polyhedron.is_none(),
         };
         let space = !self.space || self.family == GeometryFamily::Spherical;
+        let finite = match (self.family, self.finite) {
+            (GeometryFamily::Finite, Some(f)) => crate::finite::is_modulus(f.p),
+            (GeometryFamily::Finite, None) => false,
+            (_, finite) => finite.is_none(),
+        };
         let measured =
             !matches!(
                 self.family,
@@ -596,6 +620,7 @@ impl GeometryConfig {
                     | GeometryFamily::Riemannian
                     | GeometryFamily::Inversive
                     | GeometryFamily::Polyhedral
+                    | GeometryFamily::Finite
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
         if !curvature
             || !unit
@@ -608,6 +633,7 @@ impl GeometryConfig {
             || !motion
             || !polyhedron
             || !space
+            || !finite
             || !measured
         {
             return Err(GeometryError::InvalidProject(
@@ -658,6 +684,7 @@ mod tests {
             GeometryFamily::Normed,
             GeometryFamily::Hilbert,
             GeometryFamily::Inversive,
+            GeometryFamily::Finite,
         ] {
             assert!(GeometryConfig::new(family).validate().is_ok());
         }

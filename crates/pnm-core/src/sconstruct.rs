@@ -971,6 +971,7 @@ impl Construction {
             || self.is_riemannian()
             || self.is_inversive()
             || self.is_polyhedral()
+            || self.is_finite_plane()
             || self.glue().is_some()
     }
 
@@ -1485,7 +1486,8 @@ impl Construction {
                 Quantity::Slope
                 | Quantity::CrossRatio
                 | Quantity::ParallelAngle
-                | Quantity::Dot => (None, None),
+                | Quantity::Dot
+                | Quantity::Quadrance => (None, None),
             };
             // The number is written on its dimension line when it has one.
             let anchor = dimension
@@ -1504,7 +1506,8 @@ impl Construction {
 
     /// The parameters a point sweeps going once along the curve `id` of a curved document.
     pub(crate) fn curved_parameter_range(&self, id: ObjectId) -> Option<(f64, f64)> {
-        if self.is_projective() {
+        // No point runs along a line of these.
+        if self.is_projective() || self.is_finite_plane() {
             return None;
         }
         if self.glue().is_some() {
@@ -1568,6 +1571,8 @@ impl Construction {
             self.inversive_curve_defined(id)
         } else if self.is_polyhedral() {
             self.polyhedron_curve_defined(id)
+        } else if self.is_finite_plane() {
+            self.finite_curve_defined(id)
         } else if self.is_spherical() {
             self.spherical_curve_defined(id)
         } else {
@@ -1594,6 +1599,8 @@ impl Construction {
             self.inversive_object_defined(id)
         } else if self.is_polyhedral() {
             self.polyhedron_object_defined(id)
+        } else if self.is_finite_plane() {
+            self.finite_object_defined(id)
         } else if self.is_spherical() {
             self.spherical_object_defined(id)
         } else {
@@ -1620,6 +1627,8 @@ impl Construction {
             self.inversive_project(curve, near)
         } else if self.is_polyhedral() {
             self.polyhedron_project(curve, near)
+        } else if self.is_finite_plane() {
+            None
         } else if self.is_spherical() {
             self.spherical_project(curve, near)
         } else {
