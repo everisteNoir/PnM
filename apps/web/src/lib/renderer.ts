@@ -1,11 +1,12 @@
 import { BESIDE_SANS, laidText, paint, type Laid } from './formula';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, smoothStep, type CurveName } from './curveNames';
 import { CurveLayer, type CurveStroke, type Dot, type PathSink } from './glLayer';
+import { Stack } from './layers';
 import { behind, legible, legibleHex } from './ground';
 import { belowColor, curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf } from './palette';
 import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
-import { fadeEdges } from './edgeFade';
+import { EDGE } from './edgeFade';
 import { glow, lowQuality } from './quality';
 import { isManim, smooth } from './theme';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
@@ -693,22 +694,30 @@ export function drawConstruction(
     canvas.height = pixelHeight;
   }
 
-  const context = canvas.getContext('2d');
-  if (!context) return;
+  const front = canvas.getContext('2d');
+  if (!front) return;
   pinned = fixedPoints(construction.constraints);
-  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+  front.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const cx = width / 2 + view.x;
   const cy = height / 2 + view.y;
   const scale = WORLD_SCALE * view.zoom;
 
   // Transparent: the cosmos canvas behind provides the black sky and the stars.
-  context.clearRect(0, 0, width, height);
+  front.clearRect(0, 0, width, height);
+  const layer = curveLayer(), stack = Stack.of(canvas);
+  stack.begin(width, height, dpr);
+  layer?.begin(width, height, dpr);
+  /** What the curves lie over is drawn on the canvas behind their layer. */
+  const below = (): CanvasRenderingContext2D => (layer ? stack.back() : front);
+  // The grid and the axes are on the layer too, unless something hides them: a black hole, or the strong fills of the Manim theme.
+  const ruled = holeShapes.length || neck > 0 || (isManim() && construction.objects.some((o) => o.style?.arrow || ['polygon', 'sector', 'graph_area'].includes(o.kind.type) || isInequality(o))) ? null : layer;
 
-  if (tint && tint.strength > .002) drawTint(context, tint, width, height, cx, cy, scale);
+  if (tint && tint.strength > .002) drawTint(below(), tint, width, height, cx, cy, scale);
   const gridP = display.showGrid ? easeInOut(display.gridProgress ?? 1) : 0;
   if (gridP > 0.002 && lightGrid) {
     // Rays of light that ran side by side far away, revealed outwards like the square grid they are without a hole.
+    const context = below();
     context.save();
     if (glued) clipToDomain(context, glued, cx, cy, scale);
     context.beginPath();
@@ -734,6 +743,7 @@ export function drawConstruction(
     context.restore();
   } else if (gridP > 0.002 && distanceShape?.net.length) {
     // The net of a domain comes in from its middle.
+    const context = below();
     context.save();
     context.beginPath();
     context.arc(cx, cy, Math.hypot(Math.max(cx, width - cx), Math.max(cy, height - cy)) * gridP, 0, Math.PI * 2);
@@ -743,6 +753,7 @@ export function drawConstruction(
     context.restore();
   } else if (gridP > 0.002 && bent) {
     // Revealed outwards from the origin, like the flat grid it becomes at K = 0.
+    const context = below();
     context.save();
     context.beginPath();
     context.arc(cx, cy, Math.hypot(width, height) * gridP, 0, Math.PI * 2);
@@ -765,7 +776,7 @@ export function drawConstruction(
     context.restore();
   } else if (gridP > 0.002 && sphericalView) {
     // Latitude circles about the north pole and meridians every 30°, revealed outwards like the plane's grid.
-    const reach = Math.hypot(width, height) * gridP;
+    const reach = Math.hypot(width, height) * gridP, context = below();
     context.beginPath();
     for (let i = 0; i < latitudeRadii.length; i++) {
       const radius = latitudeRadii[i] * scale;
@@ -783,8 +794,6 @@ export function drawConstruction(
     context.strokeStyle = `rgba(${ink},${strength * Math.min(1, gridP * 1.6)})`;
     context.stroke();
   } else if (gridP > 0.002) {
-    context.save();
-    if (glued) clipToDomain(context, glued, cx, cy, scale);
     // Lines appear in rings around the origin; the whole grid also fades with the progress.
     const reach = Math.hypot(width, height) * gridP;
     // The ring's edge is soft: lines fade in over a band instead of snapping on at a hard border.
@@ -796,26 +805,40 @@ export function drawConstruction(
     const spacing = step * scale;
     const firstX = ((cx % spacing) + spacing) % spacing;
     const firstY = ((cy % spacing) + spacing) % spacing;
-    const levels = Array.from({ length: GRID_LEVELS }, () => new Path2D());
-    const add = (offset: number, draw: (path: Path2D) => void) => {
+    const levels = Array.from({ length: GRID_LEVELS }, (): number[][] => []);
+    const add = (offset: number, ...line: number[]) => {
       const ring = gridP >= 1 ? 1 : Math.max(0, Math.min(1, (reach - Math.abs(offset)) / band));
       // Manim's NumberPlane: every other line is a faint one between the main lines.
       const own = Math.round(offset / spacing) % 2 ? (isManim() ? .3 * Math.max(.4, finer) : finer) : 1;
       const level = Math.ceil(ring * own * GRID_LEVELS) - 1;
-      if (level >= 0) draw(levels[level]);
+      if (level >= 0) levels[level].push(line);
     };
-    for (let x = firstX; x <= width; x += spacing) add(x - cx, (path) => { path.moveTo(Math.round(x) + .5, 0); path.lineTo(Math.round(x) + .5, height); });
-    for (let y = firstY; y <= height; y += spacing) add(y - cy, (path) => { path.moveTo(0, Math.round(y) + .5); path.lineTo(width, Math.round(y) + .5); });
-    context.lineWidth = 1;
-    levels.forEach((path, level) => {
-      context.strokeStyle = `rgba(${ink},${strength * (level + .5) / GRID_LEVELS})`;
-      context.stroke(path);
-    });
-    context.restore();
+    for (let x = firstX; x <= width; x += spacing) add(x - cx, Math.round(x) + .5, 0, Math.round(x) + .5, height);
+    for (let y = firstY; y <= height; y += spacing) add(y - cy, 0, Math.round(y) + .5, width, Math.round(y) + .5);
+    const trace = (pen: PathSink, lines: number[][]) => { for (const [x0, y0, x1, y1] of lines) { pen.moveTo(x0, y0); pen.lineTo(x1, y1); } };
+    if (ruled && !glued) {
+      // Each line by itself: a stroke of all of them would go over every pixel of the screen, twice.
+      const style = plainStroke(ink, 1, strength);
+      levels.forEach((lines, level) => { for (const line of lines) { ruled.beginPath(); trace(ruled, [line]); ruled.stroke(style, (level + .5) / GRID_LEVELS); } });
+      ruled.rule();
+    } else {
+      const context = below();
+      context.save();
+      if (glued) clipToDomain(context, glued, cx, cy, scale);
+      context.lineWidth = 1;
+      levels.forEach((lines, level) => {
+        context.beginPath();
+        trace(context, lines);
+        context.strokeStyle = `rgba(${ink},${strength * (level + .5) / GRID_LEVELS})`;
+        context.stroke();
+      });
+      context.restore();
+    }
   }
 
   if (gridP > 0.002 && distanceShape) {
     const ink = rgbOf({ color: (isManim() ? MANIM_TONES : TONES).circle }), full = (isManim() ? .5 : .3) * Math.min(1, gridP * 1.6);
+    const context = below();
     if (distanceShape.left > .002) strokeRuns(context, distanceShape.leaving, cx, cy, scale, ink, full * distanceShape.left);
     strokeRuns(context, distanceShape.rings, cx, cy, scale, ink, full);
   }
@@ -823,19 +846,20 @@ export function drawConstruction(
   const axesP = display.showAxes ? easeInOut(display.axesProgress ?? 1) : 0;
   if (axesP > 0.002) {
     // The axes stretch out from the origin in both directions.
-    const half = Math.max(width, height) * axesP;
-    context.beginPath();
-    // Manim's axes are plain white and as strong as any line.
-    context.strokeStyle = `rgba(${inkRgb()},${(isManim() ? .8 : .3) * Math.min(1, axesP * 1.6)})`;
-    context.lineWidth = isManim() ? 1.6 : 1.2;
+    const half = Math.max(width, height) * axesP, pen = ruled ?? canvasPen(below());
     // At negative curvature the plane, and its axes with it, ends at the boundary; the elliptic one at its rim.
     const end = bent && (bent.rim < 0 || bent.closed) ? Math.min(half, Math.abs(bent.rim) * scale) : half;
     const endX = Math.min(end, axisEnds[0] * scale), endY = Math.min(end, axisEnds[1] * scale);
-    context.moveTo(Math.max(0, cx - endX), cy);
-    context.lineTo(Math.min(width, cx + endX), cy);
-    context.moveTo(cx, Math.max(0, cy - endY));
-    context.lineTo(cx, Math.min(height, cy + endY));
-    context.stroke();
+    // Manim's axes are plain white and as strong as any line.
+    const style = plainStroke(inkRgb(), isManim() ? 1.6 : 1.2, (isManim() ? .8 : .3) * Math.min(1, axesP * 1.6));
+    pen.beginPath();
+    pen.moveTo(Math.max(0, cx - endX), cy);
+    pen.lineTo(Math.min(width, cx + endX), cy);
+    pen.stroke(style);
+    pen.beginPath();
+    pen.moveTo(cx, Math.max(0, cy - endY));
+    pen.lineTo(cx, Math.min(height, cy + endY));
+    pen.stroke(style);
   }
 
   if (spacetime) {
@@ -843,7 +867,7 @@ export function drawConstruction(
     if (axesP > 0.002) {
       const reach = (Math.abs(view.x) + Math.abs(view.y) + width + height) * axesP;
       // Light runs at `lightSlope`: as time becomes absolute it lies down flat.
-      const rise = reach * Math.min(1, lightSlope), run = reach * Math.min(1, 1 / Math.max(lightSlope, 1e-9));
+      const rise = reach * Math.min(1, lightSlope), run = reach * Math.min(1, 1 / Math.max(lightSlope, 1e-9)), context = below();
       context.beginPath();
       context.setLineDash([3, 7]);
       context.moveTo(cx - run, cy + rise);
@@ -870,6 +894,8 @@ export function drawConstruction(
       name('x', width - 18, Math.max(14, Math.min(height - 14, cy - 12)));
       // At the foot of the axis: the top belongs to the dock and the status line.
       name('t', Math.max(14, Math.min(width - 14, cx + 12)), height - 20);
+      context.textAlign = 'start';
+      context.textBaseline = 'alphabetic';
     }
   }
 
@@ -885,6 +911,7 @@ export function drawConstruction(
         const length = Math.hypot(dx, dy) || 1;
         return { x: at.x + dx / length * reach, y: at.y - dy / length * reach };
       };
+      const context = below();
       // The engine orders the two light directions so that the wedge between them is the time-like one.
       const [ax, ay, bx, by] = [cone.light[0], cone.light[1], cone.light[2], cone.light[3]];
       const wedges: [number, number, number, number, boolean][] = [
@@ -917,7 +944,7 @@ export function drawConstruction(
   if (absolute && absolute.length >= 4) {
     // The absolute of a Cayley–Klein plane: thin, and broken where the engine puts a NaN between its pieces.
     // Cut to the view first: its lines reach far past the screen, and a dashed stroke costs its whole length.
-    const shown = clipToView(absolute, view, width, height);
+    const shown = clipToView(absolute, view, width, height), context = below();
     context.beginPath();
     let pen = false;
     for (let i = 0; i + 1 < shown.length; i += 2) {
@@ -939,7 +966,7 @@ export function drawConstruction(
     // curvature leaves 0, and both gather strength gradually, so that nothing appears at once.
     const radius = Math.abs(bent.rim) * scale;
     const near = Math.min(1, Math.abs(bent.k) / .4), strength = near * near * (3 - 2 * near);
-    const guide = bent.rim > 0;
+    const guide = bent.rim > 0, context = below();
     context.beginPath();
     context.arc(cx, cy, radius, 0, Math.PI * 2);
     if (guide) context.setLineDash([5, 6]);
@@ -955,6 +982,7 @@ export function drawConstruction(
   }
   if (hyperbolicShapes && boundary === 'axis') {
     // The half plane: the plane is what lies above the axis, which is its boundary at infinity.
+    const context = below();
     context.fillStyle = `rgba(${inkRgb()},.028)`;
     context.fillRect(0, 0, width, Math.max(0, Math.min(height, cy)));
     context.beginPath();
@@ -966,6 +994,7 @@ export function drawConstruction(
   } else if (hyperbolicShapes && (boundary === 'circle' || boundary.length > 0)) {
     // The Poincaré disk: the boundary circle is not part of the plane, so it is drawn faint and thin. On the sphere the same circle is the equator, a guide only, and nothing is outside it.
     // While one model turns into another the boundary comes from the engine, bending from the one into the other.
+    const context = below();
     context.beginPath();
     if (boundary === 'circle') context.arc(cx, cy, scale, 0, Math.PI * 2);
     else if (typeof boundary !== 'string') {
@@ -1010,6 +1039,7 @@ export function drawConstruction(
     context.setLineDash([]);
   }
   if (viewNote) {
+    const context = below();
     context.fillStyle = `rgba(${inkRgb()},.55)`;
     context.font = uiFont(11);
     context.textAlign = 'center';
@@ -1038,22 +1068,18 @@ export function drawConstruction(
     }
   }
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
-  if (!hyperbolicShapes) drawRegions(context, construction, extras, width, height, view);
-  for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(context, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
-  drawAreas(context, construction, extras, width, height, view, lit);
-  if (neck > 0) drawNeck(context, cx, cy, neck * scale);
-  for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(context, hole, width, height, view);
-  const layer = curveLayer();
-  layer?.begin(width, height, dpr);
-  const pen: Pen = layer ?? canvasPen(context);
-  if (kaleidoscope && !(layer && drawCopies(layer, kaleidoscope, construction, extras, lit, cx, cy, scale))) drawCopiesPlainly(context, kaleidoscope, construction, extras, lit, cx, cy, scale);
+  if (!hyperbolicShapes) drawRegions(below, construction, extras, width, height, view);
+  for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(below(), maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  drawAreas(below, construction, extras, width, height, view, lit);
+  if (neck > 0) drawNeck(below(), cx, cy, neck * scale);
+  for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(below(), hole, width, height, view);
+  const pen: Pen = layer ?? canvasPen(front);
+  if (kaleidoscope && !(layer && drawCopies(layer, kaleidoscope, construction, extras, lit, cx, cy, scale))) drawCopiesPlainly(below(), kaleidoscope, construction, extras, lit, cx, cy, scale);
   for (const [color, group] of shared) {
     pen.beginPath();
     for (const object of group) traceCurve(pen, maps, object, width, height, view, 1, null);
     pen.stroke(strokeOf(false, color ? { color } : undefined));
   }
-  /** Copies the WebGL layer onto the drawing and empties it. */
-  const lay = () => { if (layer) { layer.finish(); context.drawImage(layer.canvas, 0, 0, width, height); layer.clear(); } };
   let batch: string | null = null;
   for (const object of special) {
     const on = lit(object.id), alpha = visibility(object, extras, on);
@@ -1069,17 +1095,15 @@ export function drawConstruction(
     batch = key;
   }
   if (layer && batch !== null) { const [style, faded] = JSON.parse(batch); layer.stroke(strokeOf(false, style ?? undefined), Math.min(1, faded)); }
-  // Arrowheads and the preview are drawn by Canvas 2D between the curves and the points; without any, one copy does for both.
-  const arrows = special.filter((o) => o.style?.arrow && o.kind.type === 'segment');
-  if (arrows.length || extras.preview) lay();
-  for (const object of arrows) {
+  // Under the points; an arrowhead is as strong as its line, so it may as well be drawn before it.
+  for (const object of special) {
+    if (!object.style?.arrow || object.kind.type !== 'segment') continue;
     const alpha = visibility(object, extras, lit(object.id)), progress = revealProgress(extras, object.id);
     if (alpha <= .003 || progress <= 0) continue;
-    context.globalAlpha = Math.min(1, alpha);
-    drawArrowhead(context, maps, object, width, height, view, progress);
-    context.globalAlpha = 1;
+    drawArrowhead(pen, maps, object, width, height, view, Math.min(1, alpha), progress);
   }
-  if (extras.preview) drawPreview(context, extras.preview, width, height, view);
+  if (extras.preview) drawPreview(pen, extras.preview, width, height, view);
+  const context = front;
   const dots: [Dot, GeometryObject, number][] = [];
   const light = glow();
   for (const object of construction.objects) {
@@ -1093,12 +1117,12 @@ export function drawConstruction(
       else { drawDot(context, dot); setNameInk(context); drawPointName(context, dot, object, grow); context.globalAlpha = 1; }
     }
   }
-  lay();
+  layer?.finish();
   drawChosen(context);
   if (lineMarks.size) for (const object of construction.objects) {
     if (lineMarks.has(object.id)) drawLineMarks(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), lit(object.id), width, height, view);
   }
-  drawNames(context, dots, width, height, dpr);
+  drawNames(context, dots, width, height, dpr, !!layer);
   if (curveNames.size) for (const object of construction.objects) {
     if (curveNames.has(object.id)) drawCurveName(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), width, height, view);
   }
@@ -1121,7 +1145,8 @@ export function drawConstruction(
   drawSelectionHandles(context, construction, pointPositions, selectedId, width, height, view);
   extras.over?.(context);
   // The dissolve at the edge of the screen stays however slow the machine is, in both themes.
-  fadeEdges(context, width, height);
+  layer?.fadeEdges(EDGE);
+  stack.end(layer ? [layer.canvas] : []);
 }
 
 function clipToDomain(context: CanvasRenderingContext2D, surface: GluedView, cx: number, cy: number, scale: number): void {
@@ -1369,11 +1394,13 @@ const REGION = { own: .05, hatch: .42, cross: .5 }, REGION_MANIM = { own: .08, h
  * The regions of the inequalities that show: each is faintly filled, what they have in common is hatched and the rest is
  * crossed out. While some come or go, the texture with them crosses over into the one without them.
  */
-function drawRegions(context: CanvasRenderingContext2D, construction: Construction, extras: Extras, width: number, height: number, view: CanvasView): void {
+function drawRegions(below: () => CanvasRenderingContext2D, construction: Construction, extras: Extras, width: number, height: number, view: CanvasView): void {
   const present = [...construction.objects.map((object) => ({ object, level: 1 })), ...(extras.ghosts ?? []).flatMap((ghost) => ghost.objects.map((object) => ({ object, level: 1 - smoothStep(Math.min(1, (extras.now - ghost.t0) / GHOST_MS)) })))]
     .filter(({ object }) => isInequality(object) && (!silentCurves.has(object.id) || extras.fades?.has(object.id)))
     .map(({ object, level }) => ({ object, level: level * Math.min(1, revealProgress(extras, object.id)) * visibility({ ...object, style: undefined }, extras, false) }))
     .filter(({ level }) => level > .003);
+  if (!present.length) { regionCache.clear(); textureCache.clear(); return; }
+  const context = below();
   const used = new Set<string>();
   const strength = isManim() ? REGION_MANIM : REGION;
   for (const { object, level } of present) {
@@ -1430,7 +1457,7 @@ function areaRuns(flat: Float64Array, width: number, height: number, view: Canva
 }
 
 /** What lies under graphs: above the axis in the colour of the region and below it in another one. A new region opens from left to right, and the strips of a sum cross over into those of the next. */
-function drawAreas(context: CanvasRenderingContext2D, construction: Construction, extras: Extras, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+function drawAreas(back: () => CanvasRenderingContext2D, construction: Construction, extras: Extras, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
   const present = [...construction.objects.map((object) => ({ object, level: 1 })), ...(extras.ghosts ?? []).flatMap((ghost) => ghost.objects.map((object) => ({ object, level: 1 - smoothStep(Math.min(1, (extras.now - ghost.t0) / GHOST_MS)) })))]
     .filter(({ object }) => object.kind.type === 'graph_area' && (!silentCurves.has(object.id) || extras.fades?.has(object.id)));
   const used = new Set<number>();
@@ -1441,6 +1468,7 @@ function drawAreas(context: CanvasRenderingContext2D, construction: Construction
     if (alpha <= .003 || opened <= 0) continue;
     const shape = areaShape(object, width, height, view, extras.now);
     if (!shape) continue;
+    const context = back();
     const plain = toned(object), above = rgbOf(plain), below = rgbOf({ color: belowColor(plain?.color) });
     const fill = isManim() ? (on ? .62 : .5) : on ? .26 : .18;
     const paint = (flat: Float64Array, share: number) => {
@@ -1562,22 +1590,20 @@ function drawCurve(pen: Pen, maps: SceneMaps, object: GeometryObject, width: num
 /** A vector whose ends stand in one place has no direction: a small ring shows that it is there. */
 const ZERO_RING = 7;
 const isZeroVector = (p: Vec2, q: Vec2) => Math.hypot(q.x - p.x, q.y - p.y) < .01;
-function drawZeroVector(context: CanvasRenderingContext2D, object: GeometryObject, at: Vec2, progress: number): void {
-  context.beginPath();
-  context.arc(at.x, at.y, ZERO_RING * easeOut(Math.min(1, progress)), 0, Math.PI * 2);
-  context.lineWidth = object.style?.width ?? 1.5;
-  context.strokeStyle = `rgb(${rgbOf(toned(object))})`;
-  context.stroke();
+function drawZeroVector(pen: Pen, object: GeometryObject, at: Vec2, progress: number, alpha: number): void {
+  pen.beginPath();
+  pen.arc(at.x, at.y, ZERO_RING * easeOut(Math.min(1, progress)), 0, Math.PI * 2);
+  pen.stroke(plainStroke(rgbOf(toned(object)), object.style?.width ?? 1.5, 1), alpha);
 }
 
 /** The head of a vector: a filled triangle at the segment's end. While the vector is drawn in, the head rides the growing tip and swells to full size. */
-function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress = 1): void {
+function drawArrowhead(pen: Pen, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, alpha: number, progress = 1): void {
   const data = object.kind.data as { start: number; end: number };
   const a = maps.positions.get(data.start), b = maps.positions.get(data.end);
   if (!a || !b) return;
   const p = screenPoint(a, width, height, view);
   let q = screenPoint(b, width, height, view);
-  if (isZeroVector(p, q)) { drawZeroVector(context, object, p, progress); return; }
+  if (isZeroVector(p, q)) { drawZeroVector(pen, object, p, progress, alpha); return; }
   let angle = Math.atan2(q.y - p.y, q.x - p.x);
   if (progress < 1) q = { x: p.x + (q.x - p.x) * progress, y: p.y + (q.y - p.y) * progress };
   // In the disk the segment is a curve: the head points along it where it ends, so it is read off the last stretch of the outline.
@@ -1591,13 +1617,8 @@ function drawArrowhead(context: CanvasRenderingContext2D, maps: SceneMaps, objec
   const swell = run ? Math.max(0, (progress - .6) / .4) : Math.min(1, progress * 4);
   if (swell <= 0) return;
   const size = (11 + (object.style?.width ?? 1.5) * 1.5) * easeOut(swell);
-  context.beginPath();
-  context.moveTo(q.x, q.y);
-  context.lineTo(q.x - size * Math.cos(angle - .38), q.y - size * Math.sin(angle - .38));
-  context.lineTo(q.x - size * Math.cos(angle + .38), q.y - size * Math.sin(angle + .38));
-  context.closePath();
-  context.fillStyle = `rgb(${rgbOf(toned(object))})`;
-  context.fill();
+  const back = (turn: number): Vec2 => ({ x: q.x - size * Math.cos(angle + turn), y: q.y - size * Math.sin(angle + turn) });
+  pen.triangle([q, back(-.38), back(.38)], rgbOf(toned(object)), alpha);
 }
 
 /** The arcs of an angle and the side of the square of a right one, as parts of the first arc's radius; the engine has the same for exports. */
@@ -2099,11 +2120,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
         drawLineMarks(context, object, alpha, false, width, height, view);
         drawCurveName(context, object, alpha, width, height, view);
-        if (object.style?.arrow && object.kind.type === 'segment') {
-          context.globalAlpha = Math.min(1, alpha);
-          drawArrowhead(context, maps, object, width, height, view);
-          context.globalAlpha = 1;
-        }
+        if (object.style?.arrow && object.kind.type === 'segment') drawArrowhead(canvasPen(context), maps, object, width, height, view, Math.min(1, alpha));
       }
     }
   }
@@ -2170,7 +2187,7 @@ function strokeOf(emphasised: boolean, style?: ObjectStyle): CurveStroke {
 const plainStroke = (rgb: string, core: number, coreAlpha: number): CurveStroke => ({ rgb, core, coreAlpha, halo: 0, haloAlpha: 0 });
 
 /** What curves are stroked with: the WebGL layer, or Canvas 2D. */
-type Pen = PathSink & Pick<CurveLayer, 'beginPath' | 'stroke' | 'glow'>;
+type Pen = PathSink & Pick<CurveLayer, 'beginPath' | 'stroke' | 'glow' | 'triangle'>;
 
 /** A Canvas 2D pen. A stroke has a soft halo: a wide faint pass under a crisp one. */
 function canvasPen(context: CanvasRenderingContext2D): Pen {
@@ -2196,6 +2213,15 @@ function canvasPen(context: CanvasRenderingContext2D): Pen {
       context.globalAlpha = 1;
     },
     glow: (x, y, radius, alpha, rgb) => stampSprite(context, x, y, radius, alpha, rgb),
+    triangle: (corners, rgb, alpha) => {
+      context.beginPath();
+      for (const { x, y } of corners) context.lineTo(x, y);
+      context.closePath();
+      context.globalAlpha = alpha;
+      context.fillStyle = `rgb(${rgb})`;
+      context.fill();
+      context.globalAlpha = 1;
+    },
   };
 }
 
@@ -2415,14 +2441,15 @@ function drawPointName(context: CanvasRenderingContext2D, dot: Dot, object: Geom
 }
 
 /** Names of points that stand still, kept drawn: with thousands of them on the screen they are most of a frame, and
- *  while the pointer only passes over the drawing they are the same in every one. Moving names go through the same sheet:
- *  letters laid down on the drawing itself come out a little different at their edges, and would shimmer as they stop. */
+ *  while the pointer only passes over the drawing they are the same in every one. Where lines and points are on the canvas too,
+ *  moving names go through the same sheet: letters laid down on those come out a little different at their edges, and would
+ *  shimmer as they stop. */
 const NAMES_KEPT = 200;
 let nameSheet: HTMLCanvasElement | null = null;
-let namesDrawn: { places: Float64Array; names: (string | number)[]; ink: string } | null = null;
+let namesDrawn: { places: Float64Array; names: (string | number)[]; ink: string; kept: boolean } | null = null;
 if (typeof document !== 'undefined') document.fonts?.addEventListener('loadingdone', () => { namesDrawn = null; });
 
-function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject, number][], width: number, height: number, dpr: number): void {
+function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject, number][], width: number, height: number, dpr: number, alone: boolean): void {
   const draw = (on: CanvasRenderingContext2D) => {
     if (dots.length) setNameInk(on);
     for (const [dot, object, grow] of dots) drawPointName(on, dot, object, grow);
@@ -2438,7 +2465,8 @@ function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject
     places[3 * i] = dot.x + right; places[3 * i + 1] = dot.y + down; places[3 * i + 2] = dot.alpha * grow * shown; names[i] = object.label ?? object.id;
     if (same && (last!.places[3 * i] !== places[3 * i] || last!.places[3 * i + 1] !== places[3 * i + 1] || last!.places[3 * i + 2] !== places[3 * i + 2] || last!.names[i] !== names[i])) same = false;
   });
-  if (!same) {
+  if (!same && alone) { namesDrawn = { places, names, ink, kept: false }; draw(context); return; }
+  if (!same || !last!.kept) {
     nameSheet ??= document.createElement('canvas');
     const { width: w, height: h } = context.canvas;
     if (nameSheet.width !== w || nameSheet.height !== h) { nameSheet.width = w; nameSheet.height = h; }
@@ -2448,7 +2476,7 @@ function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject
     on.clearRect(0, 0, w, h);
     on.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw(on);
-    namesDrawn = { places, names, ink };
+    namesDrawn = { places, names, ink, kept: true };
   }
   context.drawImage(nameSheet!, 0, 0, width, height);
 }
@@ -2668,39 +2696,29 @@ function traceCurve(
   }
 }
 
-function drawPreview(context: CanvasRenderingContext2D, preview: Preview, width: number, height: number, view: CanvasView): void {
+function drawPreview(path: Pen, preview: Preview, width: number, height: number, view: CanvasView): void {
+  const dashed = { ...plainStroke(inkRgb(), 1.4, .6), dash: [6, 6] };
   if (preview.geodesic) {
     // Cut to the view: a guide can reach far past the screen, and a dashed stroke costs its whole length.
     const run = clipToView(preview.geodesic, view, width, height);
     if (run.length < 4) return;
-    context.save();
-    context.setLineDash([6, 6]);
-    context.lineCap = 'round';
-    context.lineWidth = 1.4;
-    context.strokeStyle = `rgba(${inkRgb()},.6)`;
-    context.beginPath();
+    path.beginPath();
     // A NaN point separates two runs: the two branches of a hyperbola.
     let pen = false;
     for (let i = 0; i < run.length; i += 2) {
       if (!Number.isFinite(run[i])) { pen = false; continue; }
       const p = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view);
-      if (pen) context.lineTo(p.x, p.y); else context.moveTo(p.x, p.y);
+      if (pen) path.lineTo(p.x, p.y); else path.moveTo(p.x, p.y);
       pen = true;
     }
-    context.stroke();
-    context.restore();
+    path.stroke(dashed);
     return;
   }
   if (preview.ring) {
     const c = screenPoint(preview.ring.center, width, height, view);
-    context.save();
-    context.setLineDash([6, 6]);
-    context.lineWidth = 1.4;
-    context.strokeStyle = `rgba(${inkRgb()},.6)`;
-    context.beginPath();
-    context.arc(c.x, c.y, preview.ring.radius * WORLD_SCALE * view.zoom, 0, Math.PI * 2);
-    context.stroke();
-    context.restore();
+    path.beginPath();
+    path.arc(c.x, c.y, preview.ring.radius * WORLD_SCALE * view.zoom, 0, Math.PI * 2);
+    path.stroke(dashed);
     return;
   }
   const a = screenPoint(preview.from, width, height, view);
@@ -2709,23 +2727,17 @@ function drawPreview(context: CanvasRenderingContext2D, preview: Preview, width:
   const dy = b.y - a.y;
   const length = Math.hypot(dx, dy);
   if (length < 2) return;
-  context.save();
-  context.setLineDash([6, 6]);
-  context.lineCap = 'round';
-  context.lineWidth = 1.4;
-  context.strokeStyle = `rgba(${inkRgb()},.6)`;
-  context.beginPath();
+  path.beginPath();
   if (preview.kind === 'circle') {
-    context.arc(a.x, a.y, length, 0, Math.PI * 2);
+    path.arc(a.x, a.y, length, 0, Math.PI * 2);
   } else {
     const span = clipToCanvas(a.x, a.y, dx, dy, width, height, 60) ?? [0, 0];
     const t0 = preview.kind === 'line' ? span[0] : 0;
     const t1 = preview.kind === 'segment' ? 1 : Math.max(0, span[1]);
-    context.moveTo(a.x + dx * t0, a.y + dy * t0);
-    context.lineTo(a.x + dx * t1, a.y + dy * t1);
+    path.moveTo(a.x + dx * t0, a.y + dy * t0);
+    path.lineTo(a.x + dx * t1, a.y + dy * t1);
   }
-  context.stroke();
-  context.restore();
+  path.stroke(dashed);
 }
 
 /** The parameter range over which the line `(x + dx·t, y + dy·t)` lies inside the canvas grown by `margin`; null if it misses it. */

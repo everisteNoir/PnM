@@ -280,13 +280,23 @@ const bent = async (page) => {
   await page.until(`!document.querySelector('.bend-panel.moving')`, 'the plane to finish bending');
   await page.until(`(async () => { const zoom = () => document.body.innerText.match(/\\d+%/)?.[0]; const before = zoom(); await new Promise((done) => setTimeout(done, 600)); return before === zoom(); })()`, 'the view to settle');
 };
+/** What the flat canvas or the 3D view shows, as one canvas in its place: it is made of canvases that lie over each other. */
+const drawn = (view = '.geometry-canvas', frame = 'window') => `(() => {
+  const front = ${frame}.document.querySelector('${view}'), whole = document.createElement('canvas');
+  whole.width = front.width; whole.height = front.height;
+  const context = whole.getContext('2d');
+  for (const layer of front.parentElement.querySelectorAll('canvas')) if (layer.style.display !== 'none') context.drawImage(layer, 0, 0, whole.width, whole.height);
+  Object.defineProperties(whole, { clientWidth: { value: front.clientWidth }, clientHeight: { value: front.clientHeight } });
+  whole.getBoundingClientRect = () => front.getBoundingClientRect();
+  return whole;
+})()`;
 /** Waits until nothing in the 3D view moves any more: what is new there cannot be picked before. */
 const still3d = async (page) => {
   await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the page to come to rest');
-  await page.until(`(async () => { const c = document.querySelector('canvas.space3d'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 400)); return before === c.toDataURL(); })()`, 'the 3D view to come to rest');
+  await page.until(`(async () => { const before = ${drawn('.space3d')}.toDataURL(); await new Promise((done) => setTimeout(done, 400)); return before === ${drawn('.space3d')}.toDataURL(); })()`, 'the 3D view to come to rest');
 };
 /** Waits until nothing on the canvas moves any more. */
-const still = (page) => page.until(`(async () => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 700)); return before === c.toDataURL(); })()`, 'the drawing to come to rest', 20000);
+const still = (page) => page.until(`(async () => { const before = ${drawn()}.toDataURL(); await new Promise((done) => setTimeout(done, 700)); return before === ${drawn()}.toDataURL(); })()`, 'the drawing to come to rest', 20000);
 /** Where a place of the flat plane is on the screen. */
 const onScreen = (page, x, y) => page.evaluate(`(() => {
   const box = document.querySelector('canvas[aria-label="Geometry construction canvas"]').getBoundingClientRect(), scale = 52 * parseInt(document.body.innerText.match(/(\\d+)%/)[1]) / 100;
@@ -324,7 +334,7 @@ const watched = async (page, act) => {
 /** Waits for the figure of a link to be open and at rest; `frame` is where the app runs. */
 const opened = async (page, frame = 'window') => {
   await page.until(`!!${frame}.eng && !${frame}.document.querySelector('.canvas-overlay') && ${frame}.eng.snapshot().objects.length > 0`, 'the figure of the link');
-  await page.until(`(async () => { const c = ${frame}.document.querySelector('canvas[aria-label="Geometry construction canvas"]'), before = c.toDataURL(); await new Promise((done) => setTimeout(done, 500)); return before === c.toDataURL(); })()`, 'the figure to come to rest', 20000);
+  await page.until(`(async () => { const before = ${drawn('.geometry-canvas', frame)}.toDataURL(); await new Promise((done) => setTimeout(done, 500)); return before === ${drawn('.geometry-canvas', frame)}.toDataURL(); })()`, 'the figure to come to rest', 20000);
 };
 /** Picks a tool in the command palette. */
 const pick = async (page, name) => {
@@ -1080,9 +1090,9 @@ const TESTS = [
     await page.click(220, 640);
     await sleep(2200);
     // The colour of the drawing in the middle of the segment, as [r, g, b].
-    const ink = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const s = c.width / c.clientWidth; let best = [0, 0, 0]; for (let dy = -3; dy <= 3; dy++) { const [r, g, b] = c.getContext('2d').getImageData(Math.round(590 * s), Math.round((300 + dy) * s), 1, 1).data; if (r + g + b > best[0] + best[1] + best[2]) best = [r, g, b]; } return best; })()`;
+    const ink = `(() => { const c = ${drawn()}; const s = c.width / c.clientWidth; let best = [0, 0, 0]; for (let dy = -3; dy <= 3; dy++) { const [r, g, b] = c.getContext('2d').getImageData(Math.round(590 * s), Math.round((300 + dy) * s), 1, 1).data; if (r + g + b > best[0] + best[1] + best[2]) best = [r, g, b]; } return best; })()`;
     // How many pixels of a row far from the figure are drawn on: the grid and the y axis cross it.
-    const guides = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const s = c.width / c.clientWidth; const row = c.getContext('2d').getImageData(Math.round(300 * s), Math.round(700 * s), Math.round(700 * s), 1).data; let n = 0; for (let i = 3; i < row.length; i += 4) if (row[i] > 8) n++; return n; })()`;
+    const guides = `(() => { const c = ${drawn()}; const s = c.width / c.clientWidth; const row = c.getContext('2d').getImageData(Math.round(300 * s), Math.round(700 * s), Math.round(700 * s), 1).data; let n = 0; for (let i = 3; i < row.length; i += 4) if (row[i] > 8) n++; return n; })()`;
     expect(await page.evaluate(guides) > 0, 'Space shows no grid or axes');
     const [r0, g0, b0] = await page.evaluate(ink);
     expect(Math.abs(r0 - g0) < 30 && Math.abs(g0 - b0) < 30 && r0 > 150, `a line in Space is not white: ${[r0, g0, b0]}`);
@@ -1602,7 +1612,7 @@ const TESTS = [
     await sleep(1200);
     // The canvas's light, read twice: just after the undo, while the circle fades, and once it is gone.
     // A pixel counts as much as it covers: a faint grid line would otherwise count like a bright curve.
-    const light = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 16) s += d[i] * d[i + 3] / 255; return s; })()`;
+    const light = `(() => { const c = ${drawn()}; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 16) s += d[i] * d[i + 3] / 255; return s; })()`;
     const [fading, gone] = await page.evaluate(`(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
       await new Promise((r) => setTimeout(r, 60));
@@ -1687,7 +1697,7 @@ const TESTS = [
     const light = async (x, y) => {
       const [left, top] = await onScreen(page, x, y);
       return page.evaluate(`(() => {
-        const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), box = c.getBoundingClientRect(), s = c.width / box.width;
+        const c = ${drawn()}, box = c.getBoundingClientRect(), s = c.width / box.width;
         const { data } = c.getContext('2d').getImageData(Math.round((${left} - box.x - 2) * s), Math.round((${top} - box.y - 2) * s), Math.round(5 * s), Math.round(5 * s));
         let most = 0;
         for (let i = 0; i < data.length; i += 4) most = Math.max(most, Math.max(data[i], data[i + 1], data[i + 2]) * data[i + 3] / 255);
@@ -1804,9 +1814,9 @@ const TESTS = [
     await page.press('.domain-row button', 'Hexagon');
     await domain('hexagon');
     // It stands between the tools and the panel: both ends of it on the column just beside the middle.
-    await page.until(`(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), s = c.width / c.clientWidth; const d = c.getContext('2d').getImageData(Math.round(643 * s), 0, 1, c.height).data; const v = [...Array(c.height).keys()].filter((i) => d[4 * i + 3] > 60 && d[4 * i] + d[4 * i + 1] + d[4 * i + 2] > 150).map((i) => i / s); return v[0] > document.querySelector('.dock').getBoundingClientRect().bottom + 20 && v.at(-1) < document.getElementById('bend-panel').getBoundingClientRect().top - 20 && v.at(-1) - v[0] > 500; })()`, 'the whole hexagon between the tools and the panel');
+    await page.until(`(() => { const c = ${drawn()}, s = c.width / c.clientWidth; const d = c.getContext('2d').getImageData(Math.round(643 * s), 0, 1, c.height).data; const v = [...Array(c.height).keys()].filter((i) => d[4 * i + 3] > 60 && d[4 * i] + d[4 * i + 1] + d[4 * i + 2] > 150).map((i) => i / s); return v[0] > document.querySelector('.dock').getBoundingClientRect().bottom + 20 && v.at(-1) < document.getElementById('bend-panel').getBoundingClientRect().top - 20 && v.at(-1) - v[0] > 500; })()`, 'the whole hexagon between the tools and the panel');
     // The places of the lines on a row from just inside the edge, at 400, to the middle: rings and net, nearer one another towards the edge.
-    const lines = `(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), s = c.width / c.clientWidth; const d = c.getContext('2d').getImageData(Math.round(405 * s), Math.round(409 * s), Math.round(231 * s), 1).data; const v = [...Array(d.length / 4).keys()].map((i) => d[4 * i] + d[4 * i + 1] + d[4 * i + 2] + d[4 * i + 3]); return v.flatMap((x, i) => (i > 2 && i < v.length - 3 && x > v[i - 1] && x >= v[i + 1] && x > 6 + Math.min(v[i - 3], v[i - 2], v[i + 2], v[i + 3]) ? [i / s] : [])); })()`;
+    const lines = `(() => { const c = ${drawn()}, s = c.width / c.clientWidth; const d = c.getContext('2d').getImageData(Math.round(405 * s), Math.round(409 * s), Math.round(231 * s), 1).data; const v = [...Array(d.length / 4).keys()].map((i) => d[4 * i] + d[4 * i + 1] + d[4 * i + 2] + d[4 * i + 3]); return v.flatMap((x, i) => (i > 2 && i < v.length - 3 && x > v[i - 1] && x >= v[i + 1] && x > 6 + Math.min(v[i - 3], v[i - 2], v[i + 2], v[i + 3]) ? [i / s] : [])); })()`;
     await page.until(`(() => { const at = ${lines}; return at.filter((x) => x < 77).length > at.filter((x) => x > 154).length + 3; })()`, 'lines that crowd towards the edge');
     await page.press('button[aria-label="Toggle grid"]');
     await page.until(`${lines}.length === 0`, 'the domain without lines');
@@ -2101,7 +2111,7 @@ const TESTS = [
         const light = async (x, y) => {
           const [left, top] = await onScreen(page, x, y);
           return page.evaluate(`(() => {
-            const from = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), box = from.getBoundingClientRect(), copy = document.createElement('canvas'), c = copy.getContext('2d');
+            const from = ${drawn()}, box = from.getBoundingClientRect(), copy = document.createElement('canvas'), c = copy.getContext('2d');
             copy.width = copy.height = 1;
             c.drawImage(from, -Math.round(${left} - box.x) * from.width / box.width, -Math.round(${top} - box.y) * from.height / box.height);
             const [r, g, b, a] = c.getImageData(0, 0, 1, 1).data;
@@ -2199,7 +2209,7 @@ const TESTS = [
     await page.until(`document.body.innerText.includes('The quadric of the plane')`, 'the quadric');
     // How strongly the grid is drawn, on average over what is drawn at all, by the distance from the middle.
     const ink = `(() => {
-      const canvas = document.querySelector('canvas.space3d'), { width, height } = canvas;
+      const canvas = ${drawn('.space3d')}, { width, height } = canvas;
       const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
       const sums = [0, 0, 0, 0], counts = [0, 0, 0, 0];
       for (let y = 0; y < height; y += 2) for (let x = 0; x < width; x += 2) {
@@ -2214,12 +2224,12 @@ const TESTS = [
     expect(bands[3][1] < bands[1][1] * .8, `the grid does not dissolve outward: ${JSON.stringify(bands)}`);
     // The flat canvas rests while it is out of sight; what is built meanwhile is on it when it comes back.
     const flat = `(() => {
-      const canvas = document.querySelector('canvas.geometry-canvas'), { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      const canvas = ${drawn()}, { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
       let bright = 0;
       for (let i = 3; i < data.length; i += 4) if (data[i] > 200) bright++;
       return bright;
     })()`;
-    await page.until(`getComputedStyle(document.querySelector('canvas.geometry-canvas')).transform === 'matrix(0.95, 0, 0, 0.95, 0, 0)'`, 'the flat canvas to be out of sight');
+    await page.until(`getComputedStyle(document.querySelector('.figure')).transform === 'matrix(0.95, 0, 0, 0.95, 0, 0)'`, 'the flat canvas to be out of sight');
     const before = await page.evaluate(flat);
     await page.key('p');
     await page.click(640, 400);
@@ -2240,7 +2250,7 @@ const TESTS = [
     await page.press('button.mode-toggle');
     await page.until(`document.body.innerText.includes('two flat sheets')`, 'the sheets');
     await page.until(`(() => {
-      const canvas = document.querySelector('canvas.space3d'), { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      const canvas = ${drawn('.space3d')}, { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
       let bright = 0;
       for (let i = 3; i < data.length; i += 4) if (data[i] > 200) bright++;
       return bright > 20;
@@ -2343,7 +2353,7 @@ const TESTS = [
     await page.until(`(() => { const b = document.querySelector('button.origin'); return b && !b.disabled; })()`, 'the engine');
     await sleep(300);
     // The canvas is invisible until the origin is clicked: drawing a large draft there only held the click up.
-    expect(await page.evaluate(`(() => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); return !c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v) => v); })()`), 'the hidden canvas was drawn on');
+    expect(await page.evaluate(`(() => { const c = ${drawn()}; return !c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v) => v); })()`), 'the hidden canvas was drawn on');
     await page.press('button.origin');
     await page.until(`!document.querySelector('.landing')`, 'the canvas');
     // 750 points, 500 segments and 250 circles: each group shows 200 rows, and more as the list is scrolled to them.
@@ -2374,19 +2384,19 @@ const TESTS = [
     await page.until(`(() => { const b = document.querySelector('button.origin'); return b && !b.disabled; })()`, 'the engine');
     await page.press('button.origin');
     await page.until(`!document.querySelector('.landing')`, 'the canvas');
-    // Counts the names written on any canvas and the pictures laid on the drawing, one or more for every frame drawn.
+    // Counts the names written on any canvas and the times the canvas in front is emptied, once for every frame drawn.
     await page.evaluate(`{
       window.written = 0; window.laid = 0;
-      const { fillText, drawImage } = CanvasRenderingContext2D.prototype;
+      const { fillText, clearRect } = CanvasRenderingContext2D.prototype;
       const canvas = document.querySelector('canvas[aria-label="Geometry construction canvas"]');
       CanvasRenderingContext2D.prototype.fillText = function (...a) { window.written++; return fillText.apply(this, a); };
-      CanvasRenderingContext2D.prototype.drawImage = function (...a) { if (this.canvas === canvas) window.laid++; return drawImage.apply(this, a); };
+      CanvasRenderingContext2D.prototype.clearRect = function (...a) { if (this.canvas === canvas) window.laid++; return clearRect.apply(this, a); };
       const picture = () => {
         // On black: the colour of a pixel that is all but clear means nothing.
         const copy = document.createElement('canvas');
         copy.width = canvas.width; copy.height = canvas.height;
         const c = copy.getContext('2d');
-        c.fillStyle = '#000'; c.fillRect(0, 0, copy.width, copy.height); c.drawImage(canvas, 0, 0);
+        c.fillStyle = '#000'; c.fillRect(0, 0, copy.width, copy.height); c.drawImage(${drawn()}, 0, 0);
         return c.getImageData(0, 0, copy.width, copy.height).data;
       };
       window.apart = (a, b) => { let far = 0; for (let i = 0; i < a.length; i++) far = Math.max(far, Math.abs(a[i] - b[i])); return far; };
@@ -2429,7 +2439,7 @@ const TESTS = [
       object(21, 'arc', { center: 8, start: 3, end: 10 }),
     ]);
     const draft = JSON.stringify({ schema_version: 2, next_id: 22, metadata: {}, objects });
-    const canvas = `document.querySelector('canvas[aria-label="Geometry construction canvas"]')`;
+    const canvas = drawn();
     // The picture on black, compared with the one kept in this page's session: its light, and the pixels that are far off.
     const look = (keep) => page.evaluate(`(() => {
       const from = ${canvas}, copy = document.createElement('canvas');
@@ -2463,7 +2473,7 @@ const TESTS = [
           await page.evaluate(`window.refuse = ${refuse}`);
           await page.press('button.origin');
           await page.until(`!document.querySelector('.landing')`, 'the canvas');
-          await page.until(`(async () => { const c = ${canvas}, before = c.toDataURL(); await new Promise((done) => setTimeout(done, 700)); return before === c.toDataURL(); })()`, 'the drawing to come to rest');
+          await page.until(`(async () => { const before = ${canvas}.toDataURL(); await new Promise((done) => setTimeout(done, 700)); return before === ${canvas}.toDataURL(); })()`, 'the drawing to come to rest');
         };
         await open(true);
         await look(true);
@@ -2655,7 +2665,7 @@ const TESTS = [
       await opened(page);
       const theme = await page.evaluate(`document.documentElement.dataset.theme ?? 'space'`);
       const lit = await page.evaluate(`(() => {
-        const from = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), copy = document.createElement('canvas');
+        const from = ${drawn()}, copy = document.createElement('canvas');
         copy.width = from.width; copy.height = from.height;
         const c = copy.getContext('2d');
         c.fillStyle = '#000'; c.fillRect(0, 0, copy.width, copy.height); c.drawImage(from, 0, 0);
@@ -2682,7 +2692,7 @@ const TESTS = [
     const back = async () => { await page.evaluate('scrollTo(0, 0)'); await page.until('scrollY === 0', 'the page to go back'); };
     // A frame of another site, as it will be, and one of this site, which can be looked into.
     for (const view of ['', '&view=3d']) {
-      const app = link(page, 'mixed.json', `&embed=1${view}`), canvas = `frames[0].document.querySelector('${view ? '.space3d' : '.geometry-canvas'}')`;
+      const app = link(page, 'mixed.json', `&embed=1${view}`), canvas = drawn(view ? '.space3d' : '.geometry-canvas', 'frames[0]');
       await page.load(`/around?frame=${encodeURIComponent(page.origin.replace('127.0.0.1', 'localhost') + app)}`);
       // A turn of the wheel is lost while that frame is still starting, and it cannot be asked whether it is.
       for (let i = 0; i < 40 && !(await top()); i++) { await wheel(400, 100); await sleep(250); }
@@ -2693,7 +2703,7 @@ const TESTS = [
       // A click stops the slow turn of a new 3D view.
       await page.click(700, 80);
       // On a slow machine the glows go while things move and come back within 1.4 s of the last motion.
-      const picture = `(async () => { const c = ${canvas}; for (let was = ''; ; ) { const now = c.toDataURL(); if (now === was) return now; was = now; await new Promise((done) => setTimeout(() => frames[0].requestAnimationFrame(done), 1600)); } })()`;
+      const picture = `(async () => { for (let was = ''; ; ) { const now = ${canvas}.toDataURL(); if (now === was) return now; was = now; await new Promise((done) => setTimeout(() => frames[0].requestAnimationFrame(done), 1600)); } })()`;
       await page.evaluate(`${picture}.then((p) => { window.was = p; })`);
       await wheel(400, 100);
       await page.until('scrollY > 0', `the page to scroll${view}`);
@@ -2721,7 +2731,7 @@ const TESTS = [
       await page.until('scrollY > 50', 'the page to follow the finger');
       expect(await place(page, 3, 'frames[0]') === at, 'the figure changed as the page scrolled');
       // Two fingers are for the figure. The page may still glide on from the swipe, so it is opened anew.
-      const picture = `frames[0].document.querySelector('.geometry-canvas').toDataURL()`;
+      const picture = `${drawn('.geometry-canvas', 'frames[0]')}.toDataURL()`;
       await page.load(`/around?frame=${encodeURIComponent(link(page, 'triangle.pnm.json', '&embed=1'))}`);
       await opened(page, 'frames[0]');
       await page.evaluate(`{ window.was = ${picture}; }`);
@@ -3033,7 +3043,7 @@ const TESTS = [
     expect(near(await at(page, 8), Math.PI / 2, 0), `the point is at ${await at(page, 8)}`);
     await still(page);
     // The parabola leaves the line: its points fade out, and are back where it returns.
-    const fades = `(() => { window.fading = new Set(); let left = 60; const see = () => { if (!eng.point_positions().some((v, i) => i % 3 === 0 && v === 6)) { fading.add(document.querySelector('canvas[aria-label="Geometry construction canvas"]').toDataURL().length); left--; } if (left) requestAnimationFrame(see); else window.faded = true; }; see(); })()`;
+    const fades = `(() => { window.fading = new Set(); let left = 60; const see = () => { if (!eng.point_positions().some((v, i) => i % 3 === 0 && v === 6)) { fading.add(${drawn()}.toDataURL().length); left--; } if (left) requestAnimationFrame(see); else window.faded = true; }; see(); })()`;
     await page.evaluate(fades);
     await slide(page, 'k', 0);
     await page.until('window.faded', 'the points to go');
@@ -3086,7 +3096,7 @@ const TESTS = [
     expect(await strokes(-1, -1) > 20 && await strokes(1, -1.5) < 5, 'the curve did not follow M');
     // On the directrix MH is 0. The curve and its point fade out over some frames, and both come back where they were.
     const kept = await at(page, 10);
-    await page.evaluate(`(() => { window.fading = []; const seen = () => { const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'); if (eng.undefined_equations().length) fading.push(c.toDataURL().length); if (fading.length < 40) requestAnimationFrame(seen); }; seen(); })()`);
+    await page.evaluate(`(() => { window.fading = []; const seen = () => { if (eng.undefined_equations().length) fading.push(${drawn()}.toDataURL().length); if (fading.length < 40) requestAnimationFrame(seen); }; seen(); })()`);
     await page.drag(await onScreen(page, -1, 1), await onScreen(page, -2, 1));
     await page.until(`eng.undefined_equations().length === 1`, 'MH to be 0');
     expect(await at(page, 10) === null, 'the point is still there');
@@ -3215,7 +3225,7 @@ const TESTS = [
     await page.evaluate(WRITTEN);
     const said = async () => page.evaluate(`JSON.parse(eng.live_texts())[0][1]`);
     expect(await said() === 'k = 1, y = 0.5', `at first it says ${await said()}`);
-    await page.evaluate('window.frame = document.querySelector("canvas[aria-label=\\"Geometry construction canvas\\"]").toDataURL()');
+    await page.evaluate(`window.frame = ${drawn()}.toDataURL()`);
     await slide(page, 'k', 2 / 3);
     await page.until(`Math.abs(JSON.parse(eng.parameters_json())[0].value - 2) < .1`, 'the slider');
     const k = await page.evaluate(`JSON.parse(eng.parameters_json())[0].value`);
@@ -3225,7 +3235,7 @@ const TESTS = [
     expect(Math.abs(p[1] - k / 2) < 1e-9 && Math.abs(q[1] - (k - 1)) < 1e-9, `the point is at ${p}, the vector ends at ${q}`);
     expect(Math.abs(await page.evaluate(SLOPE(3)) - k) < 1e-9, 'the tangent');
     await opened(page);
-    expect(await page.evaluate('window.frame !== document.querySelector("canvas[aria-label=\\"Geometry construction canvas\\"]").toDataURL()'), 'the canvas stayed as it was');
+    expect(await page.evaluate(`window.frame !== ${drawn()}.toDataURL()`), 'the canvas stayed as it was');
   })],
   ['builds solids, limiting parallels and tangents in hyperbolic space', (page) => inked(page, async () => {
     // Opened with something built in it, the 3D view shows the space. The side from A to B goes through the middle of the ball, so it looks straight.
@@ -3252,7 +3262,7 @@ const TESTS = [
     await page.click(...spots.D);
     // The line from E to F bows: it is where the picture is brightest above the straight way between them.
     const onLine = (part) => page.evaluate(`(() => {
-      const c = document.querySelector('canvas.space3d'), b = c.getBoundingClientRect(), s = c.width / b.width, [x, low] = ${JSON.stringify(between('E', 'F', part))}, high = low - 60;
+      const c = ${drawn('.space3d')}, b = c.getBoundingClientRect(), s = c.width / b.width, [x, low] = ${JSON.stringify(between('E', 'F', part))}, high = low - 60;
       const p = c.getContext('2d').getImageData(Math.round((x - b.x) * s), Math.round((high - b.y) * s), 1, Math.round((low - high) * s)).data;
       let best = 0;
       for (let i = 0; i < p.length; i += 4) if (p[i] > p[best]) best = i;
@@ -3978,7 +3988,7 @@ const TESTS = [
     await slide(page, 'n', 0);
     await says('upper sum (n = 1) = 27');
     // The old strips cross over into the new ones.
-    await page.evaluate(`(() => { window.shades = new Set(); const seen = () => { shades.add(document.querySelector('canvas[aria-label="Geometry construction canvas"]').toDataURL()); if (shades.size < 5) requestAnimationFrame(seen); }; seen(); })()`);
+    await page.evaluate(`(() => { window.shades = new Set(); const seen = () => { shades.add(${drawn()}.toDataURL()); if (shades.size < 5) requestAnimationFrame(seen); }; seen(); })()`);
     await slide(page, 'n', 1);
     await says('upper sum (n = 12) = 10.16');
     await page.until('shades.size === 5', 'the strips to turn into others');
@@ -4040,7 +4050,7 @@ const TESTS = [
       await opened(page);
       // Above the axis and below it there are two colours, and neither is the ground.
       const inks = await page.evaluate(`(() => {
-        const c = document.querySelector('canvas[aria-label="Geometry construction canvas"]'), box = c.getBoundingClientRect(), part = c.width / box.width, { x, y } = words['T: area = 2.5'];
+        const c = ${drawn()}, box = c.getBoundingClientRect(), part = c.width / box.width, { x, y } = words['T: area = 2.5'];
         const image = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, seen = {};
         for (let i = 0; i < image.length; i += 4) if (image[i + 3]) { const key = [image[i], image[i + 1], image[i + 2]].map((v) => v >> 3).join(); seen[key] = (seen[key] ?? 0) + 1; }
         return Object.values(seen).filter((n) => n > 1500 * part * part).length;
@@ -4058,6 +4068,44 @@ const TESTS = [
       if (name !== 'PDF') for (const part of ['upper sum (n = 6) = 11.38', 'area = 2.5', '11.375', name === 'SVG' ? 'fill="#fc6255"' : 'fill opacity=0.22']) expect(text.includes(part), `the ${name} has no ${part}`);
     }
   })],
+  ['copies no layer onto the canvas while it zooms, and fills no gradient there', async (page) => {
+    // Firefox draws the canvas on the processor when a gradient is filled in every frame, and then waits 20 ms for each layer copied onto it.
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const real = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, options) {
+        const context = real.call(this, kind, kind === 'webgl2' ? { ...options, failIfMajorPerformanceCaveat: false } : options);
+        if (kind === 'webgl2' && context) window.layer = this;
+        return context;
+      };
+    }` });
+    try {
+      const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+      const draft = JSON.stringify({ schema_version: 2, next_id: 5, metadata: {}, objects: [point(1, -2, -1), point(2, 2, -1), point(3, 0, 2), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } }] });
+      await page.load('/empty');
+      await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(draft)})`);
+      await page.load('/');
+      await page.press('button.origin');
+      await page.until(`!document.querySelector('.landing')`, 'the canvas');
+      await still(page);
+      expect(await page.evaluate(`!!window.layer?.isConnected`), 'the WebGL layer is not on the page');
+      await page.evaluate(`{
+        window.seen = { frames: 0, copies: 0, gradients: 0 };
+        const { drawImage, clearRect, fill, fillRect, stroke } = CanvasRenderingContext2D.prototype, C = CanvasRenderingContext2D.prototype;
+        const ours = (context) => context.canvas.matches('.geometry-canvas, .layer');
+        C.drawImage = function (source, ...a) { if (ours(this) && source === window.layer) seen.copies++; return drawImage.call(this, source, ...a); };
+        C.clearRect = function (...a) { if (this.canvas.matches('.geometry-canvas')) seen.frames++; return clearRect.apply(this, a); };
+        for (const [name, own, style] of [['fill', fill, 'fillStyle'], ['fillRect', fillRect, 'fillStyle'], ['stroke', stroke, 'strokeStyle']]) {
+          C[name] = function (...a) { if (ours(this) && this[style] instanceof CanvasGradient) seen.gradients++; return own.apply(this, a); };
+        }
+      }`);
+      for (const deltaY of [-120, -120, 120]) await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 640, y: 400, deltaX: 0, deltaY });
+      await page.until('seen.frames > 5', 'the zoom to be drawn');
+      const { copies, gradients } = await page.evaluate('seen');
+      expect(!copies && !gradients, `${copies} copies of the layer and ${gradients} fills with a gradient`);
+    } finally {
+      await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
+  }],
 ];
 
 async function main() {

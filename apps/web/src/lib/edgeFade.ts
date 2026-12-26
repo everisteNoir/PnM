@@ -1,36 +1,46 @@
-/** Dissolves whatever reaches the borders of a canvas, so lines and curves that run off screen fade into the distance
- *  instead of ending on a hard edge. Call last, with the context in CSS pixels. */
-export function fadeEdges(context: CanvasRenderingContext2D, width: number, height: number, distance = 96): void {
-  const d = Math.min(distance, width / 3, height / 3);
-  if (d < 8) return;
-  context.save();
-  context.globalCompositeOperation = 'destination-out';
-  const strip = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number) => {
+/** How far from the border of a canvas things begin to dissolve, in CSS pixels. */
+export const EDGE = 96;
+
+/** The strips along the four borders of a canvas of the size last asked for, in device pixels. */
+let strips: { of: string; pictures: { picture: HTMLCanvasElement; x: number; y: number }[] } = { of: '', pictures: [] };
+
+function stripsOf(width: number, height: number, depth: number): { picture: HTMLCanvasElement; x: number; y: number }[] {
+  const of = `${width} ${height} ${depth}`;
+  if (strips.of === of) return strips.pictures;
+  const strip = (x: number, y: number, w: number, h: number, x0: number, y0: number, x1: number, y1: number) => {
+    const picture = document.createElement('canvas'), context = picture.getContext('2d')!;
+    picture.width = w;
+    picture.height = h;
     const g = context.createLinearGradient(x0, y0, x1, y1);
     g.addColorStop(0, 'rgba(0,0,0,1)');
     g.addColorStop(.35, 'rgba(0,0,0,.6)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     context.fillStyle = g;
-    context.fillRect(rx, ry, rw, rh);
+    context.fillRect(0, 0, w, h);
+    return { picture, x, y };
   };
-  strip(0, 0, d, 0, 0, 0, d, height);
-  strip(width, 0, width - d, 0, width - d, 0, d, height);
-  strip(0, 0, 0, d, 0, 0, width, d);
-  strip(0, height, 0, height - d, 0, height - d, width, d);
-  context.restore();
+  strips = { of, pictures: [
+    strip(0, 0, depth, height, 0, 0, depth, 0),
+    strip(width - depth, 0, depth, height, depth, 0, 0, 0),
+    strip(0, 0, width, depth, 0, 0, 0, depth),
+    strip(0, height - depth, width, depth, 0, depth, 0, 0),
+  ] };
+  return strips.pictures;
 }
 
 /**
- * The same dissolve as `fadeEdges`, done once by the compositor instead of every frame: two gradient masks (left-right and
- * top-bottom) intersected on the canvas element. Drawing it as four destination-out strips cost about half of an empty
- * frame; as a mask it costs the drawing code nothing, and it stays on while the machine is too slow for other effects.
+ * Dissolves whatever reaches the borders of a canvas, so lines and curves that run off screen fade into the distance
+ * instead of ending on a hard edge. Call last; `dpr` is how many pixels of the canvas make one of the page.
+ *
+ * The strips are pictures as large as they are drawn, not gradients: Firefox cannot fill a gradient, or stretch a picture,
+ * on the graphics card, and a canvas with a few of those in every frame is moved to the processor, where all is slow.
  */
-export function fadeEdgesWithMask(canvas: HTMLCanvasElement, distance = 96): void {
-  const d = `min(${distance}px, 33.3%)`;
-  const ramp = (to: string) => `linear-gradient(${to}, transparent 0, rgba(0,0,0,.4) calc(${d} * .35), #000 ${d}, #000 calc(100% - ${d}), rgba(0,0,0,.4) calc(100% - ${d} * .35), transparent 100%)`;
-  const style = canvas.style as CSSStyleDeclaration & { webkitMaskComposite?: string };
-  style.maskImage = `${ramp('to right')}, ${ramp('to bottom')}`;
-  style.maskComposite = 'intersect';
-  style.webkitMaskComposite = 'source-in';
-  (style as CSSStyleDeclaration & { webkitMaskImage?: string }).webkitMaskImage = style.maskImage;
+export function fadeEdges(context: CanvasRenderingContext2D, dpr: number, distance = EDGE): void {
+  const { width, height } = context.canvas, depth = Math.round(Math.min(distance * dpr, width / 3, height / 3));
+  if (depth < 8 * dpr) return;
+  context.save();
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.globalCompositeOperation = 'destination-out';
+  for (const { picture, x, y } of stripsOf(width, height, depth)) context.drawImage(picture, x, y);
+  context.restore();
 }

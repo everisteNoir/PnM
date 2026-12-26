@@ -49,10 +49,13 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 
 /* ── Stage: sky, light and construction ──────────────────── */
 .stage { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(ellipse 85% 75% at 50% 42%, rgba(127, 212, 255, .05), rgba(127, 212, 255, 0) 70%), var(--bg); }
-.cosmos, .geometry-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.cosmos, .geometry-canvas, .figure, .layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* The construction: the canvas of the page with the words, over the layers its lines are drawn on (`lib/layers.ts`). */
+.figure { z-index: 1; }
+.layer { pointer-events: none; }
 .cosmos { transition: opacity .7s ease; }
 .cosmos.faded { opacity: 0; }
-.geometry-canvas { z-index: 1; cursor: crosshair; touch-action: none; user-select: none; }
+.geometry-canvas { cursor: crosshair; touch-action: none; user-select: none; }
 .geometry-canvas:focus, .space3d:focus { outline: none; }
 .geometry-canvas:focus-visible, .space3d:focus-visible { outline: 2px solid rgba(var(--accent-rgb), .55); outline-offset: -3px; }
 .geometry-canvas.hovering { cursor: pointer; }
@@ -353,14 +356,17 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 }
 
 /* ── 3D view, parameters, formula suggestions ── */
-.space3d { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; display: block; opacity: 0; visibility: hidden; pointer-events: none; transform: scale(1.05); transition: opacity .7s var(--ease), transform .9s var(--ease), visibility 0s .7s; cursor: grab; touch-action: none; }
-.space3d.visible { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition: opacity .7s var(--ease) .1s, transform .9s var(--ease), visibility 0s; }
+.figure3d { position: absolute; inset: 0; z-index: 2; opacity: 0; visibility: hidden; pointer-events: none; transform: scale(1.05); transition: opacity .7s var(--ease), transform .9s var(--ease), visibility 0s .7s; }
+.figure3d.visible { opacity: 1; visibility: visible; transform: none; transition: opacity .7s var(--ease) .1s, transform .9s var(--ease), visibility 0s; }
+.space3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; cursor: grab; touch-action: none; }
+.space3d.visible { pointer-events: auto; }
 .space3d:active { cursor: grabbing; }
 /* The texts of a figure on the globe: as large as on the plane, in the corner, and in front of nothing that is built with. */
 .globe-words { position: absolute; left: 16px; top: 72px; z-index: 3; max-width: min(420px, calc(100% - 32px)); pointer-events: none; color: var(--text); font-size: 14px; line-height: 18px; letter-spacing: normal; white-space: pre-line; overflow-wrap: anywhere; opacity: .92; }
 .globe-words p { margin: 0 0 4px; }
-.geometry-canvas { transition: opacity .6s var(--ease), transform .9s var(--ease); }
-.mode-3d .geometry-canvas { opacity: 0; transform: scale(.95); pointer-events: none; }
+.figure { transition: opacity .6s var(--ease), transform .9s var(--ease); }
+.mode-3d .figure { opacity: 0; transform: scale(.95); }
+.mode-3d .geometry-canvas { pointer-events: none; }
 /* In 3D the words stand at the bottom (`.hint3d`), and graphs are drawn in 2D: only the boxes of the tools are left. */
 .mode-3d .hint > span:not(.turning) { display: none; }
 .mode-toggle { font: 650 12px/1 system-ui, sans-serif; min-width: 40px; }
@@ -532,7 +538,7 @@ button:focus-visible { outline-color: var(--accent); }
 .landing { --oy: 60%; --axis: rgba(255, 255, 255, .15); position: absolute; inset: 0; z-index: 30; overflow: hidden; color: var(--text); background: radial-gradient(ellipse 55% 45% at 50% var(--oy), rgba(var(--accent-rgb), .08), transparent 72%); }
 /* Everything of the workspace waits behind it; hidden (not just covered) so Tab cannot reach it. Removing the class lets the chrome's own entrance animations run. */
 .app-shell.landing > :not(.stage):not(.landing) { visibility: hidden; animation: none; }
-.app-shell.landing .geometry-canvas, .app-shell.landing .space3d { opacity: 0; }
+.app-shell.landing .figure, .app-shell.landing .figure3d { opacity: 0; }
 
 .axis { position: absolute; pointer-events: none; }
 .axis::before, .axis::after { content: ""; position: absolute; }

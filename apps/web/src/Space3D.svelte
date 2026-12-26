@@ -11,6 +11,7 @@
   import { readCopies } from './lib/spaceCopies';
   import { FADING_SOLIDS, Viewer3D, type GlobeHit, type Laid, type SpaceData, type SpaceItem, type Vec3 } from './lib/viewer3d';
   import { downloadFile, measured, type PdfFace } from './lib/files';
+  import { Stack } from './lib/layers';
   import type { Held } from './lib/keyMoves';
   import { NAME_REACH, type PnmEngine } from './lib/types';
 
@@ -139,6 +140,8 @@
   export let onmenu: (x: number, y: number, ids: number[], figure: boolean) => void = () => {};
 
   let canvas: HTMLCanvasElement;
+  /** What holds the canvas and the layers under it. */
+  let figure: HTMLDivElement;
   let viewer: Viewer3D | null = null;
   let kinds = new Map<number, string>();
   let free = new Set<number>();
@@ -329,14 +332,15 @@
   }
   /** What was shown fades out over what is shown next. */
   export function crossfade(): void {
-    const was = canvas.cloneNode() as HTMLCanvasElement;
-    was.getContext('2d')?.drawImage(canvas, 0, 0);
-    was.style.pointerEvents = 'none';
+    const was = figure.cloneNode() as HTMLElement, copy = canvas.cloneNode() as HTMLCanvasElement, context = copy.getContext('2d');
+    for (const layer of Stack.of(canvas).picture()) context?.drawImage(layer, 0, 0);
+    copy.style.pointerEvents = 'none';
     was.setAttribute('aria-hidden', 'true');
-    canvas.after(was);
+    was.append(copy);
+    figure.after(was);
     const timing = { duration: 420, easing: 'ease' };
     was.animate([{ opacity: 1 }, { opacity: 0 }], timing).onfinish = () => was.remove();
-    canvas.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+    figure.animate([{ opacity: 0 }, { opacity: 1 }], timing);
   }
   export function holdFit(size: number | null): void { viewer?.set({ held: size }); }
 
@@ -899,7 +903,7 @@
   }
   /** Writes the words of the corner on a video, whose picture is only of the canvas. */
   export function paintWords(context: CanvasRenderingContext2D): void {
-    const node = canvas.parentElement?.querySelector<HTMLElement>('.globe-words');
+    const node = figure.parentElement?.querySelector<HTMLElement>('.globe-words');
     if (!node) return;
     const style = getComputedStyle(node), px = parseFloat(style.fontSize), line = parseFloat(style.lineHeight), font = `${px}px ${style.fontFamily}`, manim = style.fontFamily.includes('KaTeX_Main');
     const { left, top } = canvas.getBoundingClientRect();
@@ -952,7 +956,9 @@
 </script>
 
 <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
-<canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" role="application" tabindex="0" aria-describedby="canvas-keys" {onfocus} {onblur} oncontextmenu={contextMenu}></canvas>
+<div bind:this={figure} class="figure3d" class:visible>
+  <canvas bind:this={canvas} class="space3d" class:visible aria-label="3D view" role="application" tabindex="0" aria-describedby="canvas-keys" {onfocus} {onblur} oncontextmenu={contextMenu}></canvas>
+</div>
 
 {#if visible}
   {#if words.length}
