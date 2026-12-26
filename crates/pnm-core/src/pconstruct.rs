@@ -57,6 +57,9 @@ const DISK_CONIC_STEPS: usize = 480;
 /// must not look cut.
 const INFINITY_STEPS: usize = 1920;
 
+/// The colour of the dual figure on the hemisphere.
+const DUAL_COLOR: &str = "#b48ef0";
+
 /// How many steps an arc of the disk view is drawn with.
 const DISK_STEPS: usize = 160;
 
@@ -438,9 +441,141 @@ impl Solution {
         }
         solved
     }
+
+    /// The figure with every point turned into its line and every line into its point. Points on one line become lines through
+    /// one point, and a conic becomes the conic its tangents make.
+    fn dual(&self) -> Self {
+        let lines: HashMap<_, _> = self.points.iter().map(|(id, p)| (*id, p.dual())).collect();
+        let frame = |(id, line): (&ObjectId, &HLine)| Some((*id, frame_of_line(*line)?));
+        let conic = |(id, conic): (&ObjectId, &HConic)| Some((*id, conic.dual().ok()?));
+        Self {
+            points: self.lines.iter().map(|(id, l)| (*id, l.dual())).collect(),
+            frames: lines.iter().filter_map(frame).collect(),
+            conics: self.conics.iter().filter_map(conic).collect(),
+            anchors: HashMap::new(),
+            lines,
+        }
+    }
+
+    /// Where the points are drawn, in the disk or in the chart.
+    fn positions(&self, disk: bool) -> HashMap<ObjectId, Vec2> {
+        let place = |p: &HPoint| if disk { disk_of_point(*p) } else { display(*p) };
+        self.points.iter().map(|(id, p)| (*id, place(p))).collect()
+    }
+
+    /// The lines of the chart.
+    fn straights(&self) -> BTreeMap<ObjectId, StraightGeometry> {
+        let straight = |frame: &Frame| StraightGeometry {
+            origin: frame.origin,
+            direction: frame.direction,
+            min: f64::NEG_INFINITY,
+            max: f64::INFINITY,
+        };
+        let frames = self.frames.iter();
+        frames.map(|(id, frame)| (*id, straight(frame))).collect()
+    }
+
+    /// The lines of the disk, each as the arc it is drawn as.
+    fn arcs(&self) -> BTreeMap<ObjectId, Vec<f64>> {
+        let run = |line: &HLine| {
+            let arc = disk_arc(*line, DISK_STEPS).into_iter();
+            arc.flat_map(|p| [p.x, p.y]).collect()
+        };
+        self.lines.iter().map(|(id, l)| (*id, run(l))).collect()
+    }
+
+    /// The conics as the curves they are drawn as, and the line at infinity where the chart has one.
+    fn curves(&self, disk: bool) -> BTreeMap<ObjectId, Vec<Vec2>> {
+        let at_infinity = self
+            .lines
+            .iter()
+            .filter(|(_, line)| !disk && line.is_at_infinity())
+            .map(|(id, _)| {
+                let run = (0..=INFINITY_STEPS).map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / INFINITY_STEPS as f64;
+                    Vec2::new(t.cos(), t.sin()) * INFINITE_REACH
+                });
+                (*id, run.collect())
+            });
+        self.conics
+            .iter()
+            .filter_map(|(id, conic)| {
+                let chart = chart_conic(*conic)?;
+                if !disk {
+                    return Some((*id, chart.samples()));
+                }
+                // One nappe of the cone is the whole conic: its runs in the upper hemisphere, seen from above,
+                // with a NaN between two of them.
+                let curve = conic.on_sphere(DISK_CONIC_STEPS)?;
+                let mut run = Vec::with_capacity(curve.len() + 2);
+                for piece in upper_conic_runs(&curve) {
+                    if !run.is_empty() {
+                        run.push(Vec2::new(f64::NAN, f64::NAN));
+                    }
+                    run.extend(piece.into_iter().map(disk_of_sphere));
+                }
+                Some((*id, run))
+            })
+            .chain(at_infinity)
+            .collect()
+    }
+
+    /// The curve `id` on the upper hemisphere; `None` when it is not one.
+    fn on_hemisphere(&self, id: ObjectId) -> Option<Vec<Vec<[f64; 3]>>> {
+        if let Some(line) = self.lines.get(&id) {
+            return Some(vec![upper_arc(*line, 120)]);
+        }
+        let curve = self.conics.get(&id)?.on_sphere(DISK_CONIC_STEPS)?;
+        Some(upper_conic_runs(&curve))
+    }
+
+    /// The point `id` there: on the rim it is the pair of opposite points, one point of the plane that is shown twice.
+    fn spots(&self, id: ObjectId) -> Vec<[f64; 3]> {
+        let Some(p) = self.points.get(&id) else {
+            return Vec::new();
+        };
+        let up = upper_of_point(*p);
+        if p.is_at_infinity() {
+            vec![up, [-up[0], -up[1], 0.0]]
+        } else {
+            vec![up]
+        }
+    }
+}
+
+/// The dual of a projective figure, as the plane shows it: its points, the straight lines of the chart, and the lines of the
+/// disk with the conics.
+#[derive(Debug, Clone, Default)]
+pub struct DualFigure {
+    pub points: BTreeMap<ObjectId, Vec2>,
+    pub straights: BTreeMap<ObjectId, StraightGeometry>,
+    pub curves: BTreeMap<ObjectId, Vec<Vec2>>,
 }
 
 impl Construction {
+    /// The dual of a projective figure, under the numbers of the objects it is of. It is a way to look at the document, which
+    /// holds nothing of it.
+    pub fn projective_dual(&self) -> DualFigure {
+        if !self.is_projective() {
+            return DualFigure::default();
+        }
+        let (disk, dual) = (self.projective_disk(), Solution::solve(self).dual());
+        let mut curves = dual.curves(disk);
+        if disk {
+            let pairs = |run: Vec<f64>| run.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
+            curves.extend(dual.arcs().into_iter().map(|(id, run)| (id, pairs(run))));
+        }
+        DualFigure {
+            points: dual.positions(disk).into_iter().collect(),
+            straights: if disk {
+                BTreeMap::new()
+            } else {
+                dual.straights()
+            },
+            curves,
+        }
+    }
+
     pub(crate) fn is_projective(&self) -> bool {
         self.geometry.family == GeometryFamily::Projective
     }
@@ -518,17 +653,7 @@ impl Construction {
         if !self.projective_disk() {
             return BTreeMap::new();
         }
-        Solution::solve(self)
-            .lines
-            .into_iter()
-            .map(|(id, line)| {
-                let run = disk_arc(line, DISK_STEPS)
-                    .into_iter()
-                    .flat_map(|p| [p.x, p.y])
-                    .collect();
-                (id, run)
-            })
-            .collect()
+        Solution::solve(self).arcs()
     }
 
     pub fn new_projective() -> Self {
@@ -581,12 +706,7 @@ impl Construction {
 
     /// The chart position of every defined point (see the module notes for points at infinity), in ID order.
     pub(crate) fn projective_positions(&self) -> HashMap<ObjectId, Vec2> {
-        let disk = self.projective_disk();
-        Solution::solve(self)
-            .points
-            .into_iter()
-            .map(|(id, p)| (id, if disk { disk_of_point(p) } else { display(p) }))
-            .collect()
+        Solution::solve(self).positions(self.projective_disk())
     }
 
     /// Every line that has a chart image, as the straight object it is drawn as.
@@ -595,60 +715,14 @@ impl Construction {
             // In the disk a line is an arc, handed over as a polyline (see `projective_disk_curves`).
             return BTreeMap::new();
         }
-        Solution::solve(self)
-            .frames
-            .into_iter()
-            .map(|(id, frame)| {
-                (
-                    id,
-                    StraightGeometry {
-                        origin: frame.origin,
-                        direction: frame.direction,
-                        min: f64::NEG_INFINITY,
-                        max: f64::INFINITY,
-                    },
-                )
-            })
-            .collect()
+        Solution::solve(self).straights()
     }
 
     /// The conics of the document as the chart curves they are drawn as (a hyperbola has both its branches).
     /// The chart has no place for the line at infinity: a line there is handed over as all of its points, each
     /// reported as any point at infinity is ([`INFINITE_REACH`] away in its direction).
     pub(crate) fn projective_conics(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
-        let disk = self.projective_disk();
-        let Solution { lines, conics, .. } = Solution::solve(self);
-        let at_infinity = lines
-            .into_iter()
-            .filter(|(_, line)| !disk && line.is_at_infinity())
-            .map(|(id, _)| {
-                let run = (0..=INFINITY_STEPS).map(|k| {
-                    let t = std::f64::consts::TAU * k as f64 / INFINITY_STEPS as f64;
-                    Vec2::new(t.cos(), t.sin()) * INFINITE_REACH
-                });
-                (id, run.collect())
-            });
-        conics
-            .into_iter()
-            .filter_map(|(id, conic)| {
-                let chart = chart_conic(conic)?;
-                if !disk {
-                    return Some((id, chart.samples()));
-                }
-                // One nappe of the cone is the whole conic: its runs in the upper hemisphere, seen from above,
-                // with a NaN between two of them.
-                let curve = conic.on_sphere(DISK_CONIC_STEPS)?;
-                let mut run = Vec::with_capacity(curve.len() + 2);
-                for piece in upper_conic_runs(&curve) {
-                    if !run.is_empty() {
-                        run.push(Vec2::new(f64::NAN, f64::NAN));
-                    }
-                    run.extend(piece.into_iter().map(disk_of_sphere));
-                }
-                Some((id, run))
-            })
-            .chain(at_infinity)
-            .collect()
+        Solution::solve(self).curves(self.projective_disk())
     }
 
     /// Whether `id` is a line with a defined join (the line at infinity counts) or a conic.
@@ -791,8 +865,8 @@ impl Construction {
     /// The projective document as 3D items on the closed upper hemisphere, the model in which a point is a point of
     /// the hemisphere (or a pair of opposite points of its rim) and a line is a half great circle between two
     /// opposite rim points; the rim, the equator, is the line at infinity. It is a view of the document, which
-    /// is still built in the plane.
-    pub fn projective_items(&self) -> Vec<crate::space::Item> {
+    /// is still built in the plane. With `dual` the dual of the figure is there too.
+    pub fn projective_items(&self, dual: bool) -> Vec<crate::space::Item> {
         use crate::space::{Item, Vec3};
         let solved = Solution::solve(self);
         let vec = |v: [f64; 3]| Vec3::new(v[0], v[1], v[2]);
@@ -836,55 +910,50 @@ impl Construction {
         rim.opacity = 0.5;
         rim.color = Some("#d9a441".into());
         out.push(rim);
-        for object in &self.objects {
-            if object.hidden {
-                continue;
+        let runs_of = |runs: Vec<Vec<[f64; 3]>>| -> Vec<Vec<Vec3>> {
+            let run = |run: Vec<[f64; 3]>| run.into_iter().map(vec).collect();
+            runs.into_iter().map(run).collect()
+        };
+        let shown = || self.objects.iter().filter(|object| !object.hidden);
+        if dual {
+            let dual = solved.dual();
+            for object in shown() {
+                let mut items: Vec<Item> = dual
+                    .spots(object.id)
+                    .into_iter()
+                    .map(|v| Item::point(None, vec(v)))
+                    .collect();
+                if let Some(runs) = dual.on_hemisphere(object.id) {
+                    items.push(Item::polyline(None, runs_of(runs)));
+                }
+                for mut item in items {
+                    item.color = Some(DUAL_COLOR.into());
+                    out.push(item);
+                }
             }
-            let runs: Option<Vec<Vec<Vec3>>> = match &object.kind {
-                ObjectKind::Line { .. } | ObjectKind::ConicPolar { .. } => solved
-                    .lines
-                    .get(&object.id)
-                    .map(|line| vec![upper_arc(*line, 120).into_iter().map(vec).collect()]),
-                ObjectKind::ConicFive { .. } | ObjectKind::ConicTangents { .. } => solved
-                    .conics
-                    .get(&object.id)
-                    .and_then(|conic| conic.on_sphere(DISK_CONIC_STEPS))
-                    .map(|curve| {
-                        upper_conic_runs(&curve)
-                            .into_iter()
-                            .map(|run| run.into_iter().map(vec).collect())
-                            .collect()
-                    }),
-                _ => None,
-            };
+        }
+        for object in shown() {
             let color = object.style.as_ref().and_then(|s| s.color.clone());
             let opacity = object.style.as_ref().and_then(|s| s.opacity);
-            if let Some(runs) = runs {
-                let mut item = Item::polyline(None, runs);
+            if let Some(runs) = solved.on_hemisphere(object.id) {
+                let mut item = Item::polyline(None, runs_of(runs));
                 item.id = Some(object.id.0);
                 item.color = color;
                 if let Some(opacity) = opacity {
                     item.opacity = opacity;
                 }
                 out.push(item);
-            } else if let Some(p) = solved.points.get(&object.id) {
-                // A point on the rim is the pair of opposite points there: one point of the plane, shown twice.
-                let up = upper_of_point(*p);
-                let places = if p.is_at_infinity() {
-                    vec![up, [-up[0], -up[1], 0.0]]
-                } else {
-                    vec![up]
-                };
-                for v in places {
-                    let mut point = Item::point(Some(format!("P{}", object.id.0)), vec(v));
-                    point.label = object.label.clone().or(point.label);
-                    point.id = Some(object.id.0);
-                    point.color = color.clone();
-                    if let Some(opacity) = opacity {
-                        point.opacity = opacity;
-                    }
-                    out.push(point);
+                continue;
+            }
+            for v in solved.spots(object.id) {
+                let mut point = Item::point(Some(format!("P{}", object.id.0)), vec(v));
+                point.label = object.label.clone().or(point.label);
+                point.id = Some(object.id.0);
+                point.color = color.clone();
+                if let Some(opacity) = opacity {
+                    point.opacity = opacity;
                 }
+                out.push(point);
             }
         }
         out
@@ -1662,7 +1731,7 @@ mod tests {
             .collect();
         let line = c.add_line(ids[0], ids[1]).unwrap();
         let at_infinity = c.add_point_at_infinity(line).unwrap();
-        let items = c.projective_items();
+        let items = c.projective_items(false);
         let places = |id: ObjectId| {
             items
                 .iter()
@@ -1761,5 +1830,58 @@ mod tests {
         assert!(c.add_involution(p, a, line).is_err());
         let json = c.to_json().unwrap();
         assert_eq!(Construction::from_json(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn the_dual_turns_points_on_a_line_into_lines_through_a_point_and_back() {
+        let mut c = doc();
+        let (a, b) = (point(&mut c, -2.0, 1.0), point(&mut c, 1.0, 2.5));
+        let line = c.add_line(a, b).unwrap();
+        let on = c.add_point_on(line, Vec2::new(4.0, 4.0)).unwrap();
+        let far = c.add_point_at_infinity(line).unwrap();
+        let middle = point(&mut c, 0.0, 0.0);
+        let (_, conic) = circle(&mut c);
+        let solved = Solution::solve(&c);
+        let dual = solved.dual();
+        // What lies on what stays so, the other way round.
+        let through = dual.points[&line];
+        for id in [a, b, on, far] {
+            assert!(through.lies_on(dual.lines[&id]));
+        }
+        assert!(dual.lines[&middle].is_at_infinity());
+        assert!(dual.lines[&far].coords()[2].abs() < 1e-12);
+        // A line touches the conic when its point is on the dual one, and the dual of the dual is the figure.
+        for k in 0..12 {
+            let at = f64::from(k);
+            let touch = HPoint::from_affine(chart_conic(solved.conics[&conic]).unwrap().point(at));
+            let tangent = solved.conics[&conic].polar(touch.unwrap()).unwrap();
+            assert!(
+                dual.conics[&conic]
+                    .form(tangent.dual(), tangent.dual())
+                    .abs()
+                    < 1e-9
+            );
+        }
+        let back = dual.dual();
+        for (id, p) in &solved.points {
+            assert!(back.points[id].same_as(*p));
+        }
+        for (id, l) in &solved.lines {
+            assert!(back.lines[id].same_as(*l));
+        }
+        // It is drawn in both pictures and on the hemisphere, at right angles to what it is of, and nothing is added.
+        let count = c.objects().len();
+        let shown = c.projective_dual();
+        assert!(shown.points.contains_key(&line) && shown.straights.contains_key(&a));
+        assert!(shown.curves.contains_key(&middle) && shown.curves.contains_key(&conic));
+        c.set_projective_view(true).unwrap();
+        let shown = c.projective_dual();
+        assert!(shown.straights.is_empty() && shown.curves.contains_key(&a));
+        let pole = upper_of_point(solved.points[&a]);
+        for p in upper_arc(dual.lines[&a], 24) {
+            assert!((p[0] * pole[0] + p[1] * pole[1] + p[2] * pole[2]).abs() < 1e-12);
+        }
+        assert!(c.projective_items(true).len() > c.projective_items(false).len());
+        assert_eq!(c.objects().len(), count);
     }
 }

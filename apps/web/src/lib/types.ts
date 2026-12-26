@@ -334,6 +334,10 @@ export interface PnmEngine {
   add_locus(tracer: number, mover: number): number;
   add_envelope(path: number, mover: number): number;
   conic_geometries(): Float64Array;
+  /** The dual of a projective figure, under the numbers of its objects: a count and `id, x, y` of the points, a count and the straights, then the curves. */
+  projective_dual(): Float64Array;
+  /** Whether the 3D view shows it too. */
+  set_dual(on: boolean): void;
   solids_json(): string;
   solid_checkpoint(): void;
   add_solid(kindJson: string): number;

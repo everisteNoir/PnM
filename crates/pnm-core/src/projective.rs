@@ -149,6 +149,11 @@ impl HPoint {
         norm(cross(self.0, other.0)) <= RELATIVE_TOLERANCE
     }
 
+    /// The line `x X + y Y + z Z = 0` for the point `(x : y : z)`: on the sphere, the great circle at right angles to it.
+    pub fn dual(self) -> HLine {
+        HLine(self.0)
+    }
+
     pub fn lies_on(self, line: HLine) -> bool {
         dot(self.0, line.0).abs() <= RELATIVE_TOLERANCE
     }
@@ -242,6 +247,11 @@ impl HLine {
 
     pub fn same_as(self, other: Self) -> bool {
         norm(cross(self.0, other.0)) <= RELATIVE_TOLERANCE
+    }
+
+    /// The point whose dual this line is.
+    pub fn dual(self) -> HPoint {
+        HPoint(self.0)
     }
 
     pub fn contains(self, point: HPoint) -> bool {
@@ -365,8 +375,7 @@ impl HConic {
     /// The conic that touches five lines, no three of them through one point. By duality the lines are five
     /// points of the dual plane; the conic through those has the inverse matrix.
     pub fn touching(lines: [HLine; 5]) -> Result<Self, ProjectiveError> {
-        let dual = Self::through(lines.map(|line| HPoint(line.0)))?;
-        dual.matrix().inverse().map(|m| Self(m.rows()))
+        Self::through(lines.map(HLine::dual))?.dual()
     }
 
     fn matrix(self) -> Matrix3 {
@@ -525,6 +534,11 @@ impl HConic {
     /// The polar line of a point: for a point on the conic it is the tangent there.
     pub fn polar(self, point: HPoint) -> Result<HLine, ProjectiveError> {
         canonical(self.matrix().mul_vec(point.0), false).map(HLine)
+    }
+
+    /// The conic of the points that stand for the lines touching this one, when `(a : b : c)` stands for `a x + b y + c z = 0`.
+    pub fn dual(self) -> Result<Self, ProjectiveError> {
+        self.matrix().inverse().map(|m| Self(m.rows()))
     }
 
     /// The pole of a line: the point whose polar it is.

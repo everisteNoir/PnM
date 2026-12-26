@@ -6,7 +6,10 @@ use pnm_core::inversive::{FlowKind, MotionConfig};
 use pnm_core::places::Drawn;
 use pnm_core::space::{Item, ItemKind, Space};
 use pnm_core::symmetry::{Deck, SymmetryConfig};
-use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Ruling, Vec2};
+use pnm_core::{
+    Construction, GeometryError, History, ObjectId, ObjectKind, Ruling, StraightGeometry, Vec2,
+};
+use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -25,6 +28,8 @@ pub struct PnmEngine {
     surface: Option<pnm_core::Lift>,
     /// Whether the 3D view wants the skin of its surfaces, to shade them (the Manim stage).
     skin: bool,
+    /// Whether the 3D view shows the dual of a projective figure too.
+    dual: bool,
     /// The points left out of the last [`Self::space_json`], for [`Self::space_lines`].
     lines: Vec<f64>,
     /// The round solids as they were last given to the page, for [`Self::space_edges`].
@@ -46,6 +51,21 @@ pub struct PnmEngine {
     solid_redo: Vec<(Vec<pnm_core::solid::Solid>, u32)>,
 }
 
+/// The straight lines as numbers: `id, origin, direction, min, max` of each.
+fn flat_straights(straights: BTreeMap<ObjectId, StraightGeometry>) -> Vec<f64> {
+    let flat = |(id, g): (ObjectId, StraightGeometry)| {
+        let (o, d) = (g.origin, g.direction);
+        [f64::from(id.0), o.x, o.y, d.x, d.y, g.min, g.max]
+    };
+    straights.into_iter().flat_map(flat).collect()
+}
+
+/// A curve as numbers: its `id`, how many points it has, and they.
+fn push_run(out: &mut Vec<f64>, id: ObjectId, run: &[Vec2]) {
+    out.extend([f64::from(id.0), run.len() as f64]);
+    out.extend(run.iter().flat_map(|p| [p.x, p.y]));
+}
+
 #[wasm_bindgen]
 impl PnmEngine {
     #[wasm_bindgen(constructor)]
@@ -59,6 +79,7 @@ impl PnmEngine {
             show_stored: false,
             surface: None,
             skin: false,
+            dual: false,
             drawn: Vec::new(),
             lines: Vec::new(),
             round: Vec::new(),
@@ -214,20 +235,7 @@ impl PnmEngine {
         } else {
             self.construction.straight_geometries()
         };
-        straights
-            .into_iter()
-            .flat_map(|(id, g)| {
-                [
-                    f64::from(id.0),
-                    g.origin.x,
-                    g.origin.y,
-                    g.direction.x,
-                    g.direction.y,
-                    g.min,
-                    g.max,
-                ]
-            })
-            .collect()
+        flat_straights(straights)
     }
 
     /// IDs of the objects `id` is directly built from.
@@ -1863,14 +1871,33 @@ impl PnmEngine {
     pub fn conic_geometries(&self) -> Vec<f64> {
         let mut out = Vec::new();
         for (id, run) in self.construction.view_conics(self.view()) {
-            out.push(f64::from(id.0));
-            out.push(run.len() as f64);
-            for p in run {
-                out.push(p.x);
-                out.push(p.y);
-            }
+            push_run(&mut out, id, &run);
         }
         out
+    }
+
+    /// The dual of a projective figure, each part under the number of the object it is of: how many points there are, then
+    /// `id, x, y` of each; how many lines of the chart, each as in [`Self::straight_geometries`]; then its curves, as in
+    /// [`Self::conic_geometries`].
+    pub fn projective_dual(&self) -> Vec<f64> {
+        let dual = self.construction.projective_dual();
+        let mut out = vec![dual.points.len() as f64];
+        out.extend(
+            dual.points
+                .iter()
+                .flat_map(|(id, p)| [f64::from(id.0), p.x, p.y]),
+        );
+        out.push(dual.straights.len() as f64);
+        out.extend(flat_straights(dual.straights));
+        for (id, run) in &dual.curves {
+            push_run(&mut out, *id, run);
+        }
+        out
+    }
+
+    /// Whether the 3D view shows the dual of a projective figure too.
+    pub fn set_dual(&mut self, on: bool) {
+        self.dual = on;
     }
 
     /// A regular polygon on the side `a` to `b` with `sides` sides.
@@ -2155,7 +2182,7 @@ impl PnmEngine {
             items.extend(self.construction.elliptic_items());
         } else if self.construction.geometry.family == GeometryFamily::Projective {
             // A projective one as the sphere model: points are pairs of opposite points, lines great circles.
-            items.extend(self.construction.projective_items());
+            items.extend(self.construction.projective_items(self.dual));
         }
         items
     }
@@ -2350,7 +2377,7 @@ impl PnmEngine {
             + self.construction.solids.len()
             + match self.construction.geometry.family {
                 GeometryFamily::Spherical => self.construction.spherical_items().len(),
-                GeometryFamily::Projective => self.construction.projective_items().len(),
+                GeometryFamily::Projective => self.construction.projective_items(false).len(),
                 GeometryFamily::Elliptic => self.construction.elliptic_items().len(),
                 _ => 0,
             }
