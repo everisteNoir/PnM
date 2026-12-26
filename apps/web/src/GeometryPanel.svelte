@@ -2,14 +2,14 @@
   import type { PlaneId, SurfaceKind } from './lib/geometries';
 
   /** What stopped a change of the plane short, and what was asked for: a curvature, or another flat plane. */
-  export interface Blocked { k: number; elliptic: boolean; plane: PlaneId | null; /** The curved surface asked for, or `null` for the black holes. */ surface?: SurfaceKind | null; /** The end of the Time slider could not be passed on the way to this Time. */ time?: number; names: string; ids: number[] }
+  export interface Blocked { k: number; elliptic: boolean; plane: PlaneId | null; /** The curved surface asked for, or `null` for the black holes. */ surface?: PlaceKind | null; /** The end of the Time slider could not be passed on the way to this Time. */ time?: number; names: string; ids: number[] }
 </script>
 
 <script lang="ts">
   import { slide } from 'svelte/transition';
   import { CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
   import MathText from './lib/MathText.svelte';
-  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, snapSize, surfaceNamed, formatK, snapK, snapT } from './lib/geometries';
+  import { MENU, MORE, NORMED, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, DomainKind, FlowKind, PnmEngine } from './lib/types';
 
@@ -30,13 +30,14 @@
   /** Shows the picture of an inversive plane as the document has it again. */
   export let settleMotion: (ms?: number) => void;
   export let enterRiemann: (remove?: boolean) => void;
+  export let firstHole: () => void;
   export let growMasses: (goals: Map<number, number>, ms?: number) => void;
   /** Which curved surface the Riemannian plane is; `null` for the plane of the black holes. */
   export let surfaceKind: SurfaceKind | null;
   export let mode: '2d' | '3d';
   /** How far the wormhole of the 3D view is twisted. */
   export let twist: number;
-  export let enterSurface: (next: SurfaceKind | null, remove?: boolean) => void;
+  export let enterSurface: (next: PlaceKind | null, remove?: boolean) => void;
   export let growSurface: (goal: number, ms?: number) => void;
   export let sizeSurface: (size: number) => void;
   export let setTwist: (next: number) => void;
@@ -338,11 +339,13 @@
     enterRiemann();
   }
 
-  $: space = spaceOf(family, surfaceKind);
+  /** Whether the holes are cosmic strings, and the masses parts of a turn. */
+  $: strings = !!snapshot.geometry?.strings;
+  $: space = spaceOf(family, placeOf(snapshot.geometry));
   function chooseSpace(next: SpaceId): void {
     if (next === space) return;
     if (next === 'holes') enterSurface(null);
-    else if (next === 'wormhole' || next === 'saddle') enterSurface(next);
+    else if (next === 'wormhole' || next === 'saddle' || next === 'strings') enterSurface(next);
     else switchPlane(next);
   }
 
@@ -386,6 +389,12 @@
     chase('mass', massHoles[0]?.mass ?? 0, goal, (at) => {
       engine!.set_masses(ids, at);
       refresh(true);
+      if (strings) {
+        const part = snapshot.objects.find((o) => o.id === ids[0]);
+        const now = part?.kind.type === 'hole' ? part.kind.data.mass : at;
+        status = now === 0 ? 'Nothing is missing: the flat plane' : `${degreesOf(now)} missing — a triangle round the string has ${degreesOf(.5 + now)}, and light that goes by on both sides meets at ${degreesOf(now)}`;
+        return;
+      }
       status = at === 0 ? 'No mass: the flat plane, where light runs straight' : `Mass ${at.toFixed(2)} — light circles a hole of this mass at the distance ${at.toFixed(2)}`;
     });
   }
@@ -713,13 +722,13 @@
       </div>
     {/if}
     <div class="bend-head">
-      {#if proj}<strong>Projective · no K</strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${surfaceSize.toFixed(2)}$` : massHoles.length ? `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$` : 'No hole'} /></strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
+      {#if proj}<strong>Projective · no K</strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
       {#if symmetry}
-        <button class="bend-switch" role="switch" aria-checked={!!symmetry.turns} aria-label="Turns only" data-tip="With the mirrors, every other copy is a mirror image; with the turns alone, none is" onclick={() => changeSymmetry({ turns: !symmetry?.turns })} transition:glide={{ y: 0, duration: 240 }}><span class:on={!symmetry.turns}>Mirrors</span><i class:on={!!symmetry.turns}></i><span class:on={!!symmetry.turns}>Turns</span></button>
-        <button class="bend-switch" role="switch" aria-checked={!symmetry.plain} aria-label="Tiles" onclick={() => changeSymmetry({ plain: !symmetry?.plain })} transition:glide={{ y: 0, duration: 240 }}><span class:on={!symmetry.plain}>Tiles</span><i class:on={!symmetry.plain}></i></button>
+        <button class="bend-switch" role="switch" aria-checked={!!symmetry.turns} aria-label="Turns only" data-tip="With the mirrors, every other copy is a mirror image; with the turns alone, none is" onclick={() => changeSymmetry({ turns: !symmetry?.turns })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.turns}>Mirrors</span><i class:on={!!symmetry.turns}></i><span class:on={!!symmetry.turns}>Turns</span></button>
+        <button class="bend-switch" role="switch" aria-checked={!symmetry.plain} aria-label="Tiles" onclick={() => changeSymmetry({ plain: !symmetry?.plain })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.plain}>Tiles</span><i class:on={!symmetry.plain}></i></button>
       {/if}
       {#if documentK > 0 && family !== 'cayley_klein' && !symmetry}
-        <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:glide={{ y: 0, duration: 240 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
+        <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:unfold={{ gap: 14 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
       {/if}
       {#if mode === '2d' && (documentK === 0 || family === 'cayley_klein') && !symmetry}
         <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
@@ -767,8 +776,8 @@
           {/if}
         </div>
       {/if}
-      {#if riemann}
-          <button class="bend-switch" role="switch" aria-checked={tinted} aria-label="Colour by curvature" data-tip="Blue where the plane is curved like a saddle, orange where it is like a ball" onclick={toggleTint} transition:glide={{ y: 0, duration: 240 }}><span class:on={tinted}>Colour</span><i class:on={tinted}></i></button>
+      {#if riemann && !strings}
+          <button class="bend-switch" role="switch" aria-checked={tinted} aria-label="Colour by curvature" data-tip="Blue where the plane is curved like a saddle, orange where it is like a ball" onclick={toggleTint} transition:unfold={{ gap: 14 }}><span class:on={tinted}>Colour</span><i class:on={tinted}></i></button>
       {/if}
       <button class="bend-fold" aria-expanded="true" aria-controls="bend-panel" aria-label="Fold the curvature panel" data-tip="Fold · ⇧ K" onclick={toggleBend}><i></i></button>
     </div>
@@ -818,8 +827,8 @@
       {/if}
     {:else if space}
       <div class="domain-row" role="radiogroup" aria-label="Space">
-        {#each SPACES.filter((entry) => entry.id !== 'saddle' || space === 'saddle') as entry (entry.id)}
-          <button transition:unfold={{ gap: 4 }} role="radio" aria-checked={space === entry.id} class:current={space === entry.id} onclick={() => chooseSpace(entry.id)}>{entry.name}</button>
+        {#each SPACES.filter((entry) => entry.id !== 'saddle' || space === 'saddle') as entry, i (entry.id)}
+          <button transition:unfold={{ gap: 4 }} role="radio" aria-checked={space === entry.id} class:current={space === entry.id} class:parted={i > 0 && SPACES[SPACES.indexOf(entry) - 1].part !== entry.part} onclick={() => chooseSpace(entry.id)}>{entry.name}</button>
         {/each}
       </div>
       {#if space === 'torus'}
@@ -849,6 +858,13 @@
                 </div>
               </div>
             {/if}
+          {:else if massHoles.length && strings}
+            <input type="range" min="0" max={SLIDER_PART} step={1 / 720} value={goals.mass ?? massHoles[0].mass} aria-label={oneHole ? 'What is missing round the selected cosmic string' : 'What is missing round each cosmic string'} aria-valuetext={degreesOf(goals.mass ?? massHoles[0].mass)} onpointerdown={() => begin('mass')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('mass')} oninput={(e) => easeMass(snapPart(Number(e.currentTarget.value)))} />
+            <div class="bend-marks">
+              <button onclick={() => massTo(0)}>0 flat</button>
+              {#key !!oneHole || allHoles.length < 2}<button onclick={() => massTo(SLIDER_PART / 2)}>{degreesOf(SLIDER_PART / 2)} <span in:glide={{ y: 0, duration: 220 }}>{oneHole && allHoles.length > 1 ? 'this string' : allHoles.length > 1 ? 'all strings' : 'missing'}</span></button>{/key}
+              <button onclick={() => massTo(SLIDER_PART)}>{degreesOf(SLIDER_PART)} half a turn</button>
+            </div>
           {:else if massHoles.length}
             <input type="range" min="0" max={SLIDER_MASS} step="0.01" value={goals.mass ?? massHoles[0].mass} aria-label={oneHole ? 'Mass of the selected black hole' : 'Mass of the black holes'} onpointerdown={() => begin('mass')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('mass')} oninput={(e) => easeMass(snapMass(Number(e.currentTarget.value)))} />
             <div class="bend-marks">
@@ -857,14 +873,14 @@
               <button onclick={() => massTo(SLIDER_MASS)}>{SLIDER_MASS} heavy</button>
             </div>
           {:else}
-            <p class="bend-note">Without a hole this is the flat plane. <button class="link" onclick={() => enterRiemann()}>Put a black hole in it</button></p>
+            <p class="bend-note">Without a {strings ? 'string' : 'hole'} this is the flat plane. <button class="link" onclick={firstHole}>Put a {strings ? 'cosmic string' : 'black hole'} in it</button></p>
           {/if}
         </div>
       {/if}
     {:else if !proj}
     {@const repeats = bends(family) && family !== 'elliptic'}
     <div class="sliders">
-    <div class="k-row" class:repeats>
+    <div class="k-row">
       <div class="k-slider">
         {#if symmetry && repeats}
           {@const shown = orders ?? [symmetry.p, symmetry.q]}
@@ -888,7 +904,7 @@
         {/if}
       </div>
       {#if repeats}
-        <button class="symmetry-switch" role="switch" aria-checked={!!symmetry || !!orders} aria-label="Symmetry" data-tip="Repeats the figure in a kaleidoscope" onclick={toggleSymmetry} transition:glide={{ y: 0, duration: 240 }}><svg viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0 0V-10M0 0 8.7 5M0 0-8.7 5M0-10 8.7-5V5L0 10-8.7 5V-5Z" /></svg><span>Symmetry</span></button>
+        <button class="symmetry-switch" role="switch" aria-checked={!!symmetry || !!orders} aria-label="Symmetry" data-tip="Repeats the figure in a kaleidoscope" onclick={toggleSymmetry} transition:unfold={{ gap: 12 }}><svg viewBox="-12 -12 24 24" aria-hidden="true"><path d="M0 0V-10M0 0 8.7 5M0 0-8.7 5M0-10 8.7-5V5L0 10-8.7 5V-5Z" /></svg><span>Symmetry</span></button>
       {/if}
     </div>
     {#if ofNine(family) && !symmetry}

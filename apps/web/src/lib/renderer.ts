@@ -95,7 +95,9 @@ export function setTint(next: Tint | null): void { tint = next; }
 let kaleidoscope: Kaleidoscope | null = null;
 export function setKaleidoscope(now: Kaleidoscope | null): void { kaleidoscope = now; }
 let holeShapes: readonly HoleShape[] = [];
-export function setHoles(holes: readonly HoleShape[]): void { holeShapes = holes; }
+/** Whether they are cosmic strings. */
+let stringy = false;
+export function setHoles(holes: readonly HoleShape[], strings = false): void { holeShapes = holes; stringy = strings; }
 /** Decodes the engine's `[id, count, ...]` lists. */
 export function readPacked(flat: Float64Array): Map<number, Float64Array> {
   const map = new Map<number, Float64Array>();
@@ -1072,7 +1074,7 @@ export function drawConstruction(
   for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(below(), maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
   drawAreas(below, construction, extras, width, height, view, lit);
   if (neck > 0) drawNeck(below(), cx, cy, neck * scale);
-  for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(below(), hole, width, height, view);
+  for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) (stringy ? drawString : drawHole)(below(), hole, width, height, view);
   const pen: Pen = layer ?? canvasPen(front);
   if (kaleidoscope && !(layer && drawCopies(layer, kaleidoscope, construction, extras, lit, cx, cy, scale))) drawCopiesPlainly(below(), kaleidoscope, construction, extras, lit, cx, cy, scale);
   for (const [color, group] of shared) {
@@ -1234,6 +1236,30 @@ function drawHole(context: CanvasRenderingContext2D, hole: HoleShape, width: num
   for (const p of ring) context.lineTo(p.x, p.y);
   context.closePath();
   context.fill();
+}
+
+/** A cosmic string, seen from its end: a point of light in a ring that is open by the part of a turn that is missing. */
+function drawString(context: CanvasRenderingContext2D, string: HoleShape, width: number, height: number, view: CanvasView): void {
+  const at = screenPoint(string, width, height, view), size = isManim() ? 13 : 12;
+  if (at.x + 40 < 0 || at.y + 40 < 0 || at.x - 40 > width || at.y - 40 > height) return;
+  const light = starlight(), strength = Math.min(1, string.mass / .06), half = Math.PI * string.mass;
+  for (const [radius, alpha] of [[30, .025], [22, .035], [15, .05], [9, .09]]) {
+    context.beginPath();
+    context.arc(at.x, at.y, radius, 0, Math.PI * 2);
+    context.fillStyle = `rgba(${light},${alpha * strength})`;
+    context.fill();
+  }
+  context.beginPath();
+  context.arc(at.x, at.y, size, half, 2 * Math.PI - half);
+  context.lineWidth = isManim() ? 2.4 : 1.6;
+  context.strokeStyle = `rgba(${light},${.85 * strength})`;
+  context.stroke();
+  // The two edges that are one.
+  context.beginPath();
+  for (const side of [-half, half]) { context.moveTo(at.x + 5 * Math.cos(side), at.y + 5 * Math.sin(side)); context.lineTo(at.x + size * Math.cos(side), at.y + size * Math.sin(side)); }
+  context.lineWidth = 1;
+  context.strokeStyle = `rgba(${light},${.5 * strength})`;
+  context.stroke();
 }
 
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }

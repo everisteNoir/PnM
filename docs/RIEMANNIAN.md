@@ -1,9 +1,10 @@
-# Riemannian geometry: black holes, curved and glued surfaces
+# Riemannian geometry: black holes, cosmic strings, curved and glued surfaces
 
 Every other geometry of PnM is the same in every place. A **Riemannian** plane need not be: how far apart two nearby points are can depend on where they are, and going far enough can lead back to where one started. Choose **Riemann** in the **Geometry** table. A row in the panel at the bottom then chooses the space:
 
 - **Black holes**: the plane as light measures it.
 - **Wormhole**: two planes joined by a neck.
+- **Cosmic strings**: the flat plane with the tips of cones in it.
 - **Torus**, flat or round, **Möbius strip** and **Klein bottle**: a rectangle whose sides are glued.
 
 The wormhole, the torus and the strip can also be seen and built on in 3D.
@@ -25,6 +26,24 @@ This is how long light takes for that step among the black holes of Majumdar and
 - **The photon ring.** Round one hole of mass `m` light circles for ever at `r = m`. A ray that comes closer falls in; one that passes farther out may go round once or more, and leaves again. The ring is drawn round each hole, and follows it when other holes pull it out of shape.
 - **A hole is infinitely far away.** No line reaches its centre in a finite time.
 - With no mass the plane is Euclidean.
+
+## Cosmic strings
+
+A straight string of very dense matter, seen from its end, leaves the plane flat but takes a part `δ` of the full turn away round it: cut a wedge out of paper, join its edges, and the string is the tip of that cone. With strings at the distances `r₁, r₂, …`
+
+```
+ds = λ |dx|,   λ = r₁^(−δ₁) · r₂^(−δ₂) · …
+```
+
+which is an exact solution of general relativity for any number of parallel strings at rest.
+
+- **The curvature is 0 everywhere** but in the tips, so the **Colour** switch is not shown. Lines are straight, and near any other point this is the Euclidean plane.
+- **Seen twice.** Two lines that start side by side and pass a string on either side of it meet behind it, at the angle that is missing. From there a thing beyond the string is seen in two directions. The grid shows it: it is light that came side by side from the left and from below.
+- **A triangle** has 180° and what is missing inside it. A figure with strings in it still has an area, found on paper.
+- **A segment** takes the shortest way, on whichever side of each string that is, and goes over to the other side when a point is dragged behind one. Along the way right through a string there is no shorter one on either side, and a line that hits a string goes on straight, with the string on its left.
+- The ring that marks a string is open by the angle that is missing. The slider changes it, for the string that is selected or for all: from 0 to 180°, and at most 342° for all of them together, since with a whole turn missing the plane would close up far out.
+
+The **Cosmic string** tool adds more, up to 8. Everything else is as among black holes, and choosing the strings keeps the figure and takes the black holes away.
 
 ## The curved surfaces
 
@@ -62,7 +81,7 @@ The **3D** button shows the surface as glass, with a net of its own lines, the f
 
 Choosing **Riemann** keeps the figure of the flat plane, puts a hole in the middle of the view and lets its mass grow. All of that is one undo step. The panel at the bottom has a slider for the **mass**: of the hole that is selected, or of all of them. The **Black hole** tool adds more, up to 8. A hole stands at a free point; drag it and the plane follows.
 
-The **Black hole** tool exists only in the plane of the holes; all others work on every curved surface.
+The **Black hole** and **Cosmic string** tools exist only in their planes; all others work on every curved surface.
 
 | Tool | What it makes |
 |---|---|
@@ -79,16 +98,16 @@ The **Black hole** tool exists only in the plane of the holes; all others work o
 - Behind a hole the two parts of a circle run into one another. What light has reached earlier is left out, so the circle has a **corner** there.
 - The **grid** consists of rays of light too: they run evenly spaced past the middle of the holes, and are the square grid when there is no mass.
 
-Going back to a flat plane leaves the holes behind and keeps the rest; a fan of light stands in the way and is asked about. Parallels, reflections, rotations, translations, arcs, conics and constraints are not offered, since a plane that is curved differently in every place has no motions. Black holes have no 3D view, and there is no GeoGebra export.
+Going back to a flat plane leaves the holes behind and keeps the rest; a fan of light stands in the way and is asked about. Parallels, reflections, rotations, translations, arcs, conics and constraints are not offered, since a plane that is curved differently in every place has no motions. Black holes and strings have no 3D view, and there is no GeoGebra export.
 
 ## In the engine
 
-- `crates/pnm-core/src/conformal.rs`: the metric; rays by a fifth-order Dormand–Prince method, with the spreading of their neighbours (the Jacobi field); the quickest way between two points, found by pulling a path tight on either side of each hole and then hitting the end exactly by shooting; feet of perpendiculars, areas and photon rings.
+- `crates/pnm-core/src/conformal.rs`: the metric; rays by a fifth-order Dormand–Prince method, with the spreading of their neighbours (the Jacobi field); the quickest way between two points, found by pulling a path tight on either side of each hole and then hitting the end exactly by shooting; feet of perpendiculars, areas and photon rings. Among strings the plane is laid out on paper along a path instead, where the way to go can be read off, and a line that comes within a millionth of a string goes round its cone in one step.
 - `crates/pnm-core/src/gconstruct.rs`: constructions, circles as fronts of light, meetings, measures and what is drawn.
 - `crates/pnm-core/src/surfaces.rs`: the curved surfaces in space, the twist, what of them is shown, and the place of the plane under the pointer.
 - `crates/pnm-core/src/quotient.rs`: the glued rectangles and the maps that take the plane back into them.
 
-The tests check the photon ring, distances that are the same both ways and no longer than any ray of a dense fan, the angle sum against the integral of the curvature (Gauss–Bonnet), and that everything agrees with the Euclidean plane when there is no mass. For the surfaces they check that lengths in space are those of the plane, for every twist, and that the curvature of the round torus adds up to 0.
+The tests check the photon ring, distances that are the same both ways and no longer than any ray of a dense fan, the angle sum against the integral of the curvature (Gauss–Bonnet), and that everything agrees with the Euclidean plane when there is no mass. For one string they compare distances and areas with a cone unrolled by hand, for several with every ray of a dense fan. For the surfaces they check that lengths in space are those of the plane, for every twist, and that the curvature of the round torus adds up to 0.
 
 In a `.pnm.json` document a hole is an object at a free point:
 
@@ -97,6 +116,8 @@ In a `.pnm.json` document a hole is an object at a free point:
 { "id": 2, "kind": { "type": "hole", "data": { "center": 1, "mass": 0.6 } } }
 { "id": 5, "kind": { "type": "beam", "data": { "source": 3, "toward": 4 } } }
 ```
+
+With `"strings": true` in the geometry the holes are cosmic strings, and `mass` is the part of a full turn that is missing, from 0 to 0.5 and at most 0.95 in all.
 
 A surface is named in the geometry, and has no holes:
 

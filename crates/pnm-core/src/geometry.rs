@@ -349,6 +349,9 @@ pub struct GeometryConfig {
     /// The surface of a Riemannian plane; without one it is flat, with the black holes put into it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<SurfaceConfig>,
+    /// Whether cosmic strings stand in that flat plane, and not black holes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strings: bool,
     /// The kaleidoscope the figure is repeated in (see `symmetry`), on the sphere, the flat or the hyperbolic plane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symmetry: Option<crate::symmetry::SymmetryConfig>,
@@ -445,6 +448,7 @@ impl GeometryConfig {
             domain: (family == GeometryFamily::Hilbert)
                 .then(|| DomainConfig::of(DomainKind::Triangle)),
             surface: None,
+            strings: false,
             symmetry: None,
             motion: None,
             passing: None,
@@ -507,6 +511,8 @@ impl GeometryConfig {
         let surface = self
             .surface
             .is_none_or(|s| self.family == GeometryFamily::Riemannian && s.is_valid());
+        let strings =
+            !self.strings || self.family == GeometryFamily::Riemannian && self.surface.is_none();
         let symmetry = self.symmetry.is_none_or(|s| s.is_valid(self.family));
         let motion = self
             .motion
@@ -525,6 +531,7 @@ impl GeometryConfig {
             || !gauge
             || !domain
             || !surface
+            || !strings
             || !symmetry
             || !motion
             || !measured

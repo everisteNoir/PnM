@@ -592,15 +592,16 @@ impl PnmEngine {
     }
 
     /// Takes the plane to a curved surface (`"wormhole"`, `"saddle"` or `"ring"`) of the given size, or to the plane of the
-    /// black holes (`"holes"`); reports what stands in the way as [`Self::switch_plane`] does.
+    /// black holes (`"holes"`) or of the cosmic strings (`"strings"`); reports what stands in the way as [`Self::switch_plane`] does.
     pub fn enter_surface(
         &mut self,
         kind: &str,
         size: f64,
         remove: bool,
     ) -> Result<JsValue, JsValue> {
+        let strings = kind == "strings";
         let kind = match kind {
-            "holes" => None,
+            "holes" | "strings" => None,
             "wormhole" => Some(SurfaceKind::Wormhole),
             "saddle" => Some(SurfaceKind::Saddle),
             "ring" => Some(SurfaceKind::Ring),
@@ -611,7 +612,7 @@ impl PnmEngine {
         let surface = kind.map(|kind| SurfaceConfig { kind, size });
         let report = self
             .history
-            .enter_surface(&mut self.construction, surface, remove)
+            .enter_surface(&mut self.construction, surface, strings, remove)
             .map_err(js_error)?;
         if self.construction.solids != solids {
             self.solid_undo.clear();

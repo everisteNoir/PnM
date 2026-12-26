@@ -2073,6 +2073,36 @@ const TESTS = [
     expect(!(await page.draft()).objects.some((o) => ['hole', 'beam'].includes(o.kind.type)), 'a hole or its light is left on the flat plane');
     expect((await page.draft()).objects.some((o) => o.kind.type === 'segment'), 'the segment is gone');
   }],
+  ['puts cosmic strings in the flat plane, which take the full turn away among them', async (page) => {
+    const parts = (list) => list.filter((o) => o.kind.type === 'hole').map((o) => o.kind.data.mass);
+    const near = (list, ...wanted) => { const now = parts(list); return now.length === wanted.length && now.every((m, i) => Math.abs(m - wanted[i]) < 1e-6); };
+    await start(page);
+    await page.key('s');
+    await page.click(440, 330);
+    await page.click(840, 330);
+    await space(page, 'Cosmic strings');
+    // The black hole goes, one string comes in the middle of the view, and the figure stays.
+    await page.untilDraft((list) => near(list, .125), 'a string round which 45° are missing');
+    expect((await page.draft()).geometry.strings === true && kinds(await page.objects()).startsWith('point,point,segment'), 'the figure or its plane is another');
+    expect(!(await page.evaluate(`!!document.querySelector('button[aria-label="Colour by curvature"]')`)), 'a flat plane offers to colour its curvature');
+    await page.press('.bend-marks button', 'half a turn');
+    await page.untilDraft((list) => near(list, .5), 'half a turn missing');
+    await page.until(`document.querySelector('.bend-panel input[type="range"]').getAttribute('aria-valuetext') === '180°'`, 'the slider to say so');
+    // A second one, chosen as it is made, gets no more than the first leaves.
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Cosmic string');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    await page.click(860, 300);
+    await page.untilDraft((list) => near(list, .5, .125), 'the second string');
+    await page.press('.bend-marks button', 'half a turn');
+    await page.untilDraft((list) => parts(list).reduce((a, b) => a + b, 0) > .9, 'what the first string leaves');
+    expect(parts(await page.objects()).reduce((a, b) => a + b, 0) < .95 + 1e-9, 'more than there is room for is missing');
+    await page.press('.domain-row button', 'Black holes');
+    await page.untilDraft((list) => parts(list).length === 1 && parts(list)[0] > .59, 'one black hole and no string');
+    expect(!(await page.draft()).geometry.strings, 'the black hole stands among strings');
+  }],
   ['curves the plane into a wormhole and a torus, each in one undo step', async (page) => {
     await start(page);
     await page.key('s');
@@ -2112,10 +2142,10 @@ const TESTS = [
   ['opens drawings on the saddle and in the disk, which are no longer offered to others', async (page) => {
     const chips = `[...document.querySelectorAll('.domain-row[aria-label="Space"] button')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
     await openDraft(page, { family: 'riemannian', model: 'conformal_plane', surface: { kind: 'saddle', size: .25 } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 2 } } } }]);
-    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
+    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Cosmic strings,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
     expect(kinds(await page.objects()) === 'point', 'the point on the saddle is gone');
     await space(page, 'Wormhole');
-    await page.until(`${chips} === 'Black holes,Wormhole*,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
+    await page.until(`${chips} === 'Black holes,Wormhole*,Cosmic strings,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
     const domains = chips.replace('"Space"', '"Domain"').replace('button', 'button[role="radio"]');
     await openDraft(page, { family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'disk', funk: true } }, [{ id: 1, kind: { type: 'point', data: { position: { x: .2, y: .3 } } } }]);
     await page.until(`${domains} === 'Triangle,Square,Hexagon,Disk*'`, 'the disk with its place in the row');
@@ -3504,6 +3534,7 @@ const TESTS = [
       [{ family: 'normed', model: 'normed_plane', gauge: { kind: 'lp', q: 1 } }, [], { axes }],
       [{ family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'triangle' } }, []],
       [{ family: 'riemannian', model: 'conformal_plane' }, ['Black hole', 'Light fan (source, towards)']],
+      [{ family: 'riemannian', model: 'conformal_plane', strings: true }, ['Cosmic string', 'Light fan (source, towards)']],
       [{ family: 'inversive', model: 'inversive_plane' }, ['Circles touching three circles or points']],
       [{ family: 'klein_bottle', model: 'flat_klein_bottle' }, []],
       [{ family: 'projective', model: 'projective_disk' }, ['Perspectivity from a centre onto a line', 'Involution with a centre and an axis'], {}],
@@ -3564,6 +3595,31 @@ const TESTS = [
     smooth(await during(async () => { await page.press('button[aria-label="Switch to 3D"]'); await page.until(`!document.querySelector('.curv-toggle')`, 'the geometry button to go'); }), 1, 'the bar at the top');
     await page.press('button[aria-label="Switch to 2D"]');
     await page.until(`!!document.querySelector('.curv-toggle')`, 'the geometry button');
+  }],
+  ['keeps the panel as high as it is while Time takes the kaleidoscope away and brings it back', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.until(`!!document.querySelector('.symmetry-switch') && document.getAnimations().every((a) => a.playState !== 'running')`, 'the panel');
+    for (const [mark, shown] of [['Newtonian', false], ['rotation', true]]) {
+      await page.evaluate(`(() => {
+        window.seen = []; window.sampling = true;
+        const look = () => {
+          const box = (s) => document.querySelector(s)?.getBoundingClientRect();
+          seen.push([box('.bend-panel').height, box('.k-row').height, box('.symmetry-switch')?.width ?? 0, box('.k-slider').width]);
+          if (sampling) requestAnimationFrame(look);
+        };
+        look();
+      })()`);
+      await page.press('.time-slider .bend-marks button', mark);
+      await page.until(`!!document.querySelector('.symmetry-switch') === ${shown}`, `the switch at ${mark}`);
+      await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the panel to come to rest');
+      const seen = await page.evaluate(`(sampling = false, seen)`), of = (i) => seen.map((s) => s[i]);
+      for (const i of [0, 1]) expect(Math.max(...of(i)) - Math.min(...of(i)) < 1, `the ${i ? 'row' : 'panel'} was ${[...new Set(of(i).map(Math.round))]} high on the way to ${mark}`);
+      const [full, none] = [Math.max(...of(2)), 0];
+      expect(of(2).some((w) => w > none + 5 && w < full - 5), `the switch jumped: ${[...new Set(of(2).map(Math.round))]}`);
+      const steps = of(3).slice(1).map((w, k) => Math.abs(w - of(3)[k]));
+      expect(Math.max(...steps) < full * .6, `the slider beside it jumped by ${Math.max(...steps)}`);
+    }
   }],
   ['groups the tools of space by what they make, and leads from a surface of the hyperbolic plane to its solids', async (page) => {
     await start(page);

@@ -156,6 +156,9 @@ All notable changes to PnM are documented here.
 - **Wind in a normed plane.** Drag the middle of the marked unit circle off, and distance is the time of a journey in a steady wind: shorter with it
   than against it, with circles carried off like rings on a stream. A perpendicular is the quickest way to the line, a bisector the places
   reached at the same time from two points. **Still air** lets it die down. The example *There and back in a wind* shows it.
+- **Cosmic strings**, among the spaces of Riemann: a flat plane where a part of the full turn is missing round each string, as in a cone of
+  paper. Light that goes by on both sides crosses behind it, so a thing there is seen twice, and a triangle round a string has 180° and what
+  is missing. Up to 8 strings stand at free points and can be dragged; a slider sets the angle. See `docs/RIEMANNIAN.md`.
 
 ### Changed
 
@@ -222,6 +225,8 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- **The panel stays as high as it is while Time leaves +1.** The Symmetry switch, which the planes there do not have, dropped into a row of its
+  own before it was gone.
 - **A plane of the lower rows dragged to Time = +1 got stuck.** The figure could fall outside the hyperbolic or spherical plane it had
   come to, where circles were gone and points hollow, until that plane was chosen in the table.
 - **Texts keep their place when the plane bends.** They were drawn together near the middle of a hyperbolic or spherical plane that a

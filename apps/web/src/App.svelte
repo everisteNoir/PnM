@@ -10,7 +10,7 @@
   import { readDraft } from './lib/draftStore';
   import { Draft, downloadFile, MAX_IMPORT_BYTES, PRESETS, readFile, saveFigure, saveGeogebra, type PdfFace, type PresetId } from './lib/files';
   import { isFunctionObject } from './lib/objectGroups';
-  import { graphFormula, isTransform, layerBit, objectTitle } from './lib/objects';
+  import { graphFormula, isTransform, layerBit, objectTitle, setStrings } from './lib/objects';
   import { onMount, tick } from 'svelte';
   import Space3D from './Space3D.svelte';
   import GeometryPanel, { type Blocked } from './GeometryPanel.svelte';
@@ -21,7 +21,7 @@
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { DOMAINS, NEW_MASS, type SurfaceKind, surfaceNamed, SPACES, spaceOf, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, SPACES, spaceOf, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
@@ -156,6 +156,7 @@
     { id: 'constrain_perpendicular', label: 'Perpendicular segments', shortcut: '6' },
     { id: 'constrain_equal', label: 'Equal length', shortcut: '7' },
     { id: 'hole', label: 'Black hole', shortcut: '' },
+    { id: 'string', label: 'Cosmic string', shortcut: '' },
     { id: 'beam', label: 'Light fan (source, towards)', shortcut: '' },
     { id: 'infinity', label: 'Point at infinity', shortcut: '' },
     { id: 'orthogonal', label: 'Circle at right angles to three circles or points', shortcut: '' },
@@ -206,7 +207,7 @@
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate', 'inversion', 'boost', 'invert', 'mobius_map', 'flow', 'centre_on', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'functions', label: 'Function', tools: ['function', 'graph_area', 'region_corners'] },
-    { id: 'light', label: 'Black holes', tools: ['hole', 'beam'] },
+    { id: 'light', label: 'Light', tools: ['hole', 'string', 'beam'] },
   ];
   /** The families in space, by what a tool makes there: a bisector of a segment is a plane, a circle by its centre a sphere. */
   const GROUPS_3D: typeof TOOL_GROUPS = [
@@ -247,8 +248,10 @@
   $: inversive = family === 'inversive';
   /** Which curved surface the Riemannian plane is; `null` for the plane of the black holes. */
   $: surfaceKind = snapshot.geometry?.surface?.kind ?? null;
+  /** Which of the places of the Riemannian plane this is; `null` for the plane of the black holes. */
+  $: place = placeOf(snapshot.geometry);
   /** What is particular to the geometry: see the table in `geometries.ts`. */
-  $: traits = traitsOf(family, surfaceKind);
+  $: traits = traitsOf(family, place);
   /** Which model of its geometry the document is drawn in. */
   $: model = snapshot.geometry?.model ?? 'cartesian';
   /** The two pictures of the hyperbolic plane inside the same circle. */
@@ -283,7 +286,7 @@
   $: documentT = timeOf(family, snapshot.geometry?.signature?.k2);
   $: curvatureText = curvatureLabel(geometry, documentK);
   /** The name on the geometry button: the cell of a Cayley–Klein plane rather than the family's name. */
-  $: space = spaceOf(family, surfaceKind);
+  $: space = spaceOf(family, place);
   $: geometryName = chart ? nowName : SPACES.find((s) => s.id === space)?.name ?? geometry.name;
 
   /** Whether the panel at the bottom is on screen. */
@@ -295,7 +298,7 @@
   $: inRoom = mode === '3d' && !round;
   $: families = inRoom ? GROUPS_3D : hyper && mode === '3d' ? [...TOOL_GROUPS, ...TO_SPACE] : TOOL_GROUPS;
   $: offered = families
-    .map((group) => ({ ...group, tools: group.tools.filter((id) => (SPACE_ONLY.includes(id) || inRoom) && hyper ? !FLAT_3D_ONLY.has(id) : toolAvailable(family, id, surfaceKind)) }))
+    .map((group) => ({ ...group, tools: group.tools.filter((id) => (SPACE_ONLY.includes(id) || inRoom) && hyper ? !FLAT_3D_ONLY.has(id) : toolAvailable(family, id, place)) }))
     .filter((group) => group.tools.length > 0);
   /** The toolbar as the user arranged it (Customize toolbar): hidden tools left out, the rest in their order. */
   let toolbarPrefs: ToolbarPrefs = embedded ? DEFAULT_TOOLBAR : loadToolbar();
@@ -637,7 +640,9 @@
       riemann = family === 'riemannian';
       inversive = family === 'inversive';
       surfaceKind = snapshot.geometry?.surface?.kind ?? null;
-      traits = traitsOf(family, surfaceKind);
+      place = placeOf(snapshot.geometry);
+      setStrings(place === 'strings');
+      traits = traitsOf(family, place);
       model = snapshot.geometry?.model ?? 'cartesian';
       projDisk = proj && model === 'projective_disk';
       curved = traits.curved(model);
@@ -918,6 +923,13 @@
     conic_five: { picks: ['point', 'point', 'point', 'point', 'point'], prompts: ['Choose the first point', 'second point', 'third point', 'fourth point', 'fifth point'], noun: 'conic', build: (e, i) => e.add_conic_five(i) },
     conic_tangents: { picks: ['curve', 'curve', 'curve', 'curve', 'curve'], prompts: ['Choose the first line it touches', 'second line', 'third line', 'fourth line', 'fifth line'], noun: 'conic', build: (e, i) => e.add_conic_tangents(i) },
     hole: { picks: ['point'], prompts: ['Click where the black hole is to stand, or choose a free point'], noun: 'black hole', build: (e, i) => { const id = e.place_hole(i[0], 0, 0); growHole(id); return id; } },
+    string: { picks: ['point'], prompts: ['Click where the cosmic string is to stand, or choose a free point'], noun: 'cosmic string', build: (e, i) => {
+      const missing = snapshot.objects.reduce((sum, o) => sum + (o.kind.type === 'hole' ? o.kind.data.mass : 0), 0);
+      if (missing > MOST_PARTS - .01) throw new Error('Nearly a whole turn is missing already: make one of the strings weaker first');
+      const id = e.place_hole(i[0], 0, 0);
+      growHole(id);
+      return id;
+    } },
     beam: { picks: ['point', 'point'], prompts: ['Choose where the light comes from', 'choose where the middle ray goes'], noun: 'light fan', build: (e, i) => e.add_beam(i[0], i[1]) },
     orthogonal: { picks: ['any', 'any', 'any'], prompts: ['Choose three circles, lines or points', 'choose the second', 'choose the third'], noun: 'orthogonal circle', build: (e, i) => addInversive(e, { type: 'orthogonal', data: { to: i } }) },
     apollonius: { picks: ['any', 'any', 'any'], prompts: ['Choose three circles, lines or points to touch', 'choose the second', 'choose the third'], noun: 'touching circle', done: () => (touching === 1 ? 'One circle touches all three' : `${touching} circles touch all three`), build: (e, i) => {
@@ -1223,7 +1235,7 @@
         if (loosened) status = `${loosened} length${loosened === 1 ? '' : 's'} could not be kept: this plane has no room for all of them`;
         else if (family !== before) status = traits.welcome;
       }
-      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
+      if (!toolAvailable(family, tool, place)) setTool('select');
       kick();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -1233,7 +1245,7 @@
   }
 
   /** Names what stands in the way, lights it up and offers to delete it; false when nothing does. */
-  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null; surface?: SurfaceKind | null; time?: number }): boolean {
+  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null; surface?: PlaceKind | null; time?: number }): boolean {
     const names = [
       ...snapshot.objects.filter((object) => blockers.objects.includes(object.id)).map(objectTitle),
       ...(blockers.constraints.length ? [`${blockers.constraints.length} constraint${blockers.constraints.length === 1 ? '' : 's'}`] : []),
@@ -1267,7 +1279,7 @@
       clearBlocked();
       animatePresence(objects, shown);
       if (!reportBlockers(blockers, { k: 0, elliptic, plane: target }) && family !== before) status = traits.welcome;
-      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
+      if (!toolAvailable(family, tool, place)) setTool('select');
       redraw();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -1321,7 +1333,7 @@
     engine?.set_twist(next);
     space3d?.sync(false);
   }
-  const growHole = (id: number) => growMasses(new Map([[id, NEW_MASS]]));
+  const growHole = (id: number) => growMasses(new Map([[id, place === 'strings' ? NEW_PART : NEW_MASS]]));
 
   /** Takes the flat plane among black holes. Without one it is still flat, so one is put in the middle of the view and grows. */
   function enterRiemann(remove = false): void {
@@ -1392,9 +1404,9 @@
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
-  /** Takes the plane to a curved surface, which grows from the flat plane where it can, or back to the black holes. */
-  function enterSurface(next: SurfaceKind | null, remove = false): void {
-    if (!engine || !bendable || (riemann && next === surfaceKind)) return;
+  /** Takes the plane to a curved surface, which grows from the flat plane where it can, to the cosmic strings, or back to the black holes. */
+  function enterSurface(next: PlaceKind | null, remove = false): void {
+    if (!engine || !bendable || (riemann && next === place)) return;
     settleBend();
     settleModel();
     settleGrowing();
@@ -1402,19 +1414,19 @@
     anchorId = null;
     draggingId = null;
     resetPicks();
-    // There is no picture of black holes in space.
-    if (!next && mode === '3d') setMode('2d');
+    // There is no picture of black holes or strings in space.
+    const surface = next && next !== 'strings' ? surfaceNamed(next) : null;
+    if (!surface && mode === '3d') setMode('2d');
     crossfade();
     try {
-      const surface = next && surfaceNamed(next);
       const { blockers } = engine.enter_surface(next ?? 'holes', surface ? surface.min && surface.start : 0, remove);
       refresh();
       clearBlocked();
       animatePresence(objects, shown);
       if (reportBlockers(blockers, { k: 0, elliptic, plane: 'riemannian', surface: next })) return;
-      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
+      if (!toolAvailable(family, tool, place)) setTool('select');
       if (surface && surface.min === 0) growSurface(surface.start, 1100);
-      if (!next) firstHole();
+      if (!surface) firstHole();
       if (mode === '3d') space3d?.fit();
       status = mode === '3d' ? traits.inSpace : traits.welcome;
       redraw();
@@ -1432,7 +1444,7 @@
     const columns = Math.ceil(canvas.clientWidth / 9), rows = Math.ceil(canvas.clientHeight / 9);
     const scale = WORLD_SCALE * view.zoom, size = snapshot.geometry?.surface?.size ?? 0;
     const x = (canvas.clientWidth / 2 + view.x) / scale, y = (canvas.clientHeight / 2 + view.y) / scale;
-    const key = `${surfaceKind}|${size}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${x}|${y}|${scale}|${columns}|${rows}`;
+    const key = `${place}|${size}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${x}|${y}|${scale}|${columns}|${rows}`;
     if (tintCache?.key !== key) tintCache = { key, tint: { values: engine!.riemann_tint([-x, y - canvas.clientHeight / scale, canvas.clientWidth / scale - x, y], columns, rows), columns, rows, strength: 1 } };
     // A saddle that has only begun to bend has only begun to have colours.
     return { ...tintCache.tint, strength: tintP * (surfaceKind === 'saddle' ? Math.min(1, size / .15) : 1) };
@@ -1441,7 +1453,7 @@
   let holes: HoleShape[] = [];
   /** The holes as the sky behind the plane sees them; the 3D view and the other planes have none. */
   function lenses(): Lens[] {
-    if (!riemann || !canvas || mode === '3d') return [];
+    if (!riemann || place === 'strings' || !canvas || mode === '3d') return [];
     const scale = WORLD_SCALE * view.zoom;
     return holes.map((h) => ({ x: canvas.clientWidth / 2 + view.x + h.x * scale, y: canvas.clientHeight / 2 + view.y - h.y * scale, mass: h.mass * scale }));
   }
@@ -1552,7 +1564,7 @@
     const wide = canvas.clientWidth / scale, high = canvas.clientHeight / scale;
     const cell = [wide / 8, high / 8];
     const left = Math.floor((-wide / 2 - view.x / scale) / cell[0]) * cell[0], low = Math.floor((-high / 2 + view.y / scale) / cell[1]) * cell[1];
-    const key = `${surfaceKind}|${snapshot.geometry?.surface?.size}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${left}|${low}|${view.zoom}|${wide}`;
+    const key = `${place}|${snapshot.geometry?.surface?.size}|${holes.map((h) => `${h.x} ${h.y} ${h.mass}`)}|${left}|${low}|${view.zoom}|${wide}`;
     if (lightCache?.key !== key) lightCache = { key, grid: engine!.riemann_grid([left, low, left + wide + cell[0], low + high + cell[1]], step, scale) };
     return lightCache.grid;
   }
@@ -1686,7 +1698,7 @@
       view = { ...view, zoom: view.zoom / larger };
       if (viewTarget) viewTarget = { ...viewTarget, zoom: viewTarget.zoom / larger };
       animatePresence(objects, shown);
-      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
+      if (!toolAvailable(family, tool, place)) setTool('select');
       redraw();
       return true;
     } catch (error) {
@@ -1708,7 +1720,7 @@
       const now = cellOf(documentK, documentT);
       if (loosened) status = `${loosened} length${loosened === 1 ? '' : 's'} could not be kept: this plane has no room for all of them`;
       else if (now !== was) status = `${now.name} (${now.tag}) — ${now.says}`;
-      if (!toolAvailable(family, tool, surfaceKind)) setTool('select');
+      if (!toolAvailable(family, tool, place)) setTool('select');
       kick();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -1950,7 +1962,7 @@
   }
 
   function setMode(next: '2d' | '3d'): void {
-    if (next === '3d' && traitsOf(family, surfaceKind).space === false) { status = 'This plane has no 3D view'; return; }
+    if (next === '3d' && traitsOf(family, place).space === false) { status = 'This plane has no 3D view'; return; }
     settleSurface();
     if (next === '3d') {
       mode = '3d';
@@ -2642,7 +2654,7 @@
     }
     // Where time or space is open the rim runs out of any view, and a dashed stroke costs its whole length.
     setModelView(conformal && typeof modelBoundary !== 'string' ? clipToView(modelBoundary, view, canvas.clientWidth, canvas.clientHeight) : modelBoundary, idealPoints, modelNote);
-    setHoles(riemann ? holes : []);
+    setHoles(riemann ? holes : [], place === 'strings');
     setKaleidoscope(kaleidoscopeNow());
     setNeck(surfaceKind === 'wormhole' ? snapshot.geometry!.surface!.size : 0);
     setTint(riemann && tintP > 0 ? tintNow() : null);
@@ -2723,7 +2735,7 @@
     if (polarP !== polarTarget) { polarP = polarTarget > polarP ? Math.min(1, polarP + dt / 900) : Math.max(0, polarP - dt / 900); busy = true; }
     const absoluteTarget = showAbsolute && family === 'cayley_klein' && mode === '2d' ? 1 : 0;
     if (absoluteP !== absoluteTarget) { absoluteP = absoluteTarget > absoluteP ? Math.min(1, absoluteP + dt / 260) : Math.max(0, absoluteP - dt / 170); busy = true; }
-    const tintTarget = tinted && riemann ? 1 : 0;
+    const tintTarget = tinted && riemann && place !== 'strings' ? 1 : 0;
     if (tintP !== tintTarget) { tintP = tintTarget > tintP ? Math.min(1, tintP + dt / 600) : Math.max(0, tintP - dt / 300); busy = true; }
     if (coneMoving(now)) busy = true;
     if (leaving || (spread && now - spread.t0 < RINGS_MS)) busy = true;
@@ -4646,7 +4658,7 @@
 
   {#if !embedded}
     <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute bind:tinted bind:status
-      {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+      {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
       {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
 
     <div class="hud hud-left">

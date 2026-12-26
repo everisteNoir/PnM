@@ -1,9 +1,14 @@
+import { degreesOf } from './geometries';
 import { isInequality, type GeometryObject, type PointPositions } from './types';
 
 // What an object is called and how it is described, wherever the interface lists or names one.
 
 /** The formula of a graph without the name it was typed with, as in `f(x) = x^2`: its present name is its label. */
 export const graphFormula = (expression: string): string => expression.replace(/^\s*(?:y|\p{L}[\p{L}\p{N}_]*\s*\(\s*x\s*\))\s*=\s*/u, '');
+
+/** Whether what stands as a hole in the document is a cosmic string here. */
+let strings = false;
+export function setStrings(on: boolean): void { strings = on; }
 
 export function objectTitle(object: GeometryObject): string {
   if (object.label) return object.label;
@@ -62,7 +67,7 @@ export function objectTitle(object: GeometryObject): string {
     case 'rotate': return `Rotated point P${object.id}`;
     case 'boost': return `Boosted point P${object.id}`;
     case 'null_line': return `Light line ${object.id}`;
-    case 'hole': return `Black hole ${object.id}`;
+    case 'hole': return `${strings ? 'Cosmic string' : 'Black hole'} ${object.id}`;
     case 'beam': return `Light fan ${object.id}`;
     case 'infinity': return 'The point at infinity';
     case 'orthogonal': return `Orthogonal circle ${object.id}`;
@@ -181,7 +186,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'rotate': return `P${object.kind.data.point} turned ${object.kind.data.degrees}° about P${object.kind.data.center}`;
     case 'boost': return `P${object.kind.data.point} boosted by ${object.kind.data.rapidity} about P${object.kind.data.center}`;
     case 'null_line': return `Light through P${object.kind.data.through}, ${object.kind.data.index ? 'to the left' : 'to the right'}`;
-    case 'hole': return `At P${object.kind.data.center} · mass ${+object.kind.data.mass.toFixed(3)}`;
+    case 'hole': return `At P${object.kind.data.center} · ${strings ? `${degreesOf(object.kind.data.mass)} missing` : `mass ${+object.kind.data.mass.toFixed(3)}`}`;
     case 'beam': return `Light from P${object.kind.data.source} towards P${object.kind.data.toward}`;
     case 'infinity': return 'On every line, and one with every direction';
     case 'orthogonal': return `At right angles to ${object.kind.data.to.map((id) => `#${id}`).join(' ')}`;

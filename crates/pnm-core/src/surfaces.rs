@@ -526,12 +526,13 @@ impl SurfaceConfig {
 }
 
 impl Construction {
-    /// The same construction on a surface of the Riemannian plane, or on the plane of the black holes, every point where
+    /// The same construction on a surface of the Riemannian plane, or on the plane of the black holes or of the cosmic strings, every point where
     /// it was in the chart, or in the rectangle when both are glued. Refused when something has no meaning or no place there; with `remove`, that is deleted
     /// instead, with what is built on it.
     pub(crate) fn on_surface(
         &self,
         surface: Option<SurfaceConfig>,
+        strings: bool,
         remove: bool,
     ) -> Result<Result<Self, Blockers>, GeometryError> {
         let mut out = if self.is_riemannian() {
@@ -542,7 +543,7 @@ impl Construction {
                 Err(blockers) => return Ok(Err(blockers)),
             }
         };
-        if surface.is_some() {
+        if surface.is_some() || out.geometry.strings != strings {
             out.leave_holes()?;
         }
         if let Some(glue) = surface.and_then(|s| s.glue()) {
@@ -578,6 +579,7 @@ impl Construction {
             }
         }
         out.geometry.surface = surface;
+        out.geometry.strings = strings;
         out.validate()?;
         Ok(Ok(out))
     }
@@ -864,7 +866,7 @@ mod tests {
 
     fn plane(surface: SurfaceConfig) -> Construction {
         Construction::new()
-            .on_surface(Some(surface), false)
+            .on_surface(Some(surface), false, false)
             .unwrap()
             .unwrap()
     }
@@ -1118,7 +1120,9 @@ mod tests {
         let flat = c.clone();
         let mut history = History::default();
         let saddle = surface(SurfaceKind::Saddle, 0.0);
-        history.enter_surface(&mut c, Some(saddle), false).unwrap();
+        history
+            .enter_surface(&mut c, Some(saddle), false, false)
+            .unwrap();
         for size in [0.1, 0.25] {
             history.set_surface_size(&mut c, size).unwrap();
         }
@@ -1128,9 +1132,9 @@ mod tests {
         assert!(history.redo(&mut c));
         // The rectangle of a ring has no room for the far point, which is named and then deleted.
         let ring = Some(surface(SurfaceKind::Ring, 0.6));
-        let report = history.enter_surface(&mut c, ring, false).unwrap();
+        let report = history.enter_surface(&mut c, ring, false, false).unwrap();
         assert_eq!(report.blockers.objects, vec![far]);
-        let report = history.enter_surface(&mut c, ring, true).unwrap();
+        let report = history.enter_surface(&mut c, ring, false, true).unwrap();
         assert!(report.blockers.is_empty() && c.get(far).is_none());
         let height = |c: &Construction| c.positions()[&a].y / c.glued_domain()[1];
         let was = height(&c);
@@ -1138,7 +1142,7 @@ mod tests {
         assert!((height(&c) - was).abs() < 1e-12);
         // Black holes have no place on it, and it has none among them.
         assert!(c.add_hole(a, 0.5).is_err());
-        history.enter_surface(&mut c, None, false).unwrap();
+        history.enter_surface(&mut c, None, false, false).unwrap();
         let hole = history.place_hole(&mut c, Some(a), Vec2::ZERO).unwrap();
         history.set_masses(&mut c, &[hole], 0.5).unwrap();
         // The centre of a hole goes with it when nothing else is built on it.
@@ -1146,7 +1150,10 @@ mod tests {
         left.add_hole(b, 0.3).unwrap();
         let lone = point(&mut left, 0.0, 2.0);
         left.add_hole(lone, 0.3).unwrap();
-        let left = left.on_surface(Some(saddle), false).unwrap().unwrap();
+        let left = left
+            .on_surface(Some(saddle), false, false)
+            .unwrap()
+            .unwrap();
         assert!(left.get(a).is_some() && left.get(b).is_some() && left.get(lone).is_none());
         assert!(history.undo(&mut c));
         assert!(c.on_curved_surface(), "coming among the holes is one step");
@@ -1171,7 +1178,7 @@ mod tests {
             let mut history = History::default();
             for size in [0.2, 0.8] {
                 let ring = Some(surface(SurfaceKind::Ring, size));
-                let report = history.enter_surface(&mut c, ring, false).unwrap();
+                let report = history.enter_surface(&mut c, ring, false, false).unwrap();
                 assert!(report.blockers.is_empty(), "{from:?} {size}");
                 let high = c.glued_domain()[1];
                 for id in &ids[..2] {
@@ -1192,7 +1199,7 @@ mod tests {
                 assert_eq!(c, flat);
             }
             // Coming from the black holes, a hole takes its centre along, as on the way to the other surfaces.
-            history.enter_surface(&mut c, None, false).unwrap();
+            history.enter_surface(&mut c, None, false, false).unwrap();
             let before = c.objects.len();
             history.place_hole(&mut c, None, Vec2::ZERO).unwrap();
             assert_eq!(c.objects.len(), before + 2);

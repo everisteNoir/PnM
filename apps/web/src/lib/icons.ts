@@ -21,6 +21,7 @@ export const ICONS: Record<string, string> = {
   invert: '<circle cx="10" cy="13" r="7"/><path d="M6.500 12a4 4 0 0 1 7 0" opacity=".6"/><path d="M14 3.500a11 11 0 0 1 7 9"/><path d="M14 9l4-3.500" stroke-dasharray="2 2" opacity=".55"/>',
   mobius_map: `<path d="M4 20V8h8" opacity=".5"/><path d="M4 14h8M8 20V8" opacity=".5"/><path d="M13 5c4 0 7 3 7.500 8M20.500 13l1.500-3M20.500 13l-3-1.800" /><circle cx="17" cy="18" r="3.500"/>`,
   flow: `${dot(5, 12, 2)}${dot(19, 12, 2)}<path d="M5 12c1-9 13-9 14 0M5 12c1 9 13 9 14 0M5 12c3-3.500 11-3.500 14 0"/>`,
+  string: `<path d="M12 12L18.500 5.500M12 12L18.500 18.500" stroke-dasharray="2 2.200"/><path d="M16.900 7.100A7 7 0 1 0 16.900 16.900"/>${dot(12, 12, 2.4)}`,
   beam: `<path d="M4 12L20 5M4 12L20.500 9.500M4 12L20.500 14.500M4 12L20 19"/>${dot(4, 12, 2.2)}`,
   antipode: `<circle cx="12" cy="12" r="8.5" opacity=".4"/>${dot(7.5, 8, 2.4)}${dot(16.5, 16, 2.4)}<path d="M7.5 8l9 8" stroke-dasharray="2 2"/>`,
   pole: `<ellipse cx="12" cy="13" rx="8.5" ry="3"/>${dot(12, 4.5, 2.4)}<path d="M12 4.5V13" stroke-dasharray="2 2"/>`,

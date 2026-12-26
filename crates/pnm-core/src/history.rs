@@ -955,16 +955,17 @@ impl History {
         Ok(id)
     }
 
-    /// Takes the plane to a curved surface of the Riemannian family, or with `None` to the plane of the black holes, as one
+    /// Takes the plane to a curved surface of the Riemannian family, or with `None` to the plane of the black holes or of the `strings`, as one
     /// step. The size given to the surface next belongs to the same step, so that it can be seen to bend. What has no
     /// place there is reported as by [`Self::switch_plane`].
     pub fn enter_surface(
         &mut self,
         construction: &mut Construction,
         surface: Option<crate::geometry::SurfaceConfig>,
+        strings: bool,
         remove: bool,
     ) -> Result<BendReport, GeometryError> {
-        let blockers = match construction.on_surface(surface, remove)? {
+        let blockers = match construction.on_surface(surface, strings, remove)? {
             Ok(after) => {
                 if after != *construction {
                     self.push(Operation::Bend {

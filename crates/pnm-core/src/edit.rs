@@ -328,7 +328,21 @@ impl Construction {
         };
         if holes(&self.objects) + holes(&originals) > crate::gconstruct::MAX_HOLES {
             return Err(GeometryError::InvalidProject(
-                "a plane can have at most 8 black holes".into(),
+                "a plane can have at most 8 black holes or cosmic strings".into(),
+            ));
+        }
+        let missing = |objects: &[GeometryObject]| -> f64 {
+            let part = |o: &GeometryObject| match o.kind {
+                ObjectKind::Hole { mass, .. } => mass,
+                _ => 0.0,
+            };
+            objects.iter().map(part).sum()
+        };
+        if self.geometry.strings
+            && missing(&self.objects) + missing(&originals) > crate::gconstruct::MAX_DEFICITS
+        {
+            return Err(GeometryError::InvalidProject(
+                "too much of a turn would be missing round these cosmic strings together".into(),
             ));
         }
         let offset = self.usable_offset(&originals, offset);

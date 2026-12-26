@@ -198,6 +198,41 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'string-light',
+    title: 'Seen twice: a cosmic string',
+    blurb: 'The plane is flat, but 60° are missing round the string. Light that goes by on both sides crosses behind it, so whoever stands there sees every star twice. Drag the string through the light.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('strings', 0, false);
+      const string = engine.add_hole(engine.add_point(-1, 0), 1 / 6);
+      const fan = engine.add_beam(engine.add_point(-6.5, 0), engine.add_point(-3.5, .04));
+      steps(engine, [
+        { action: 'draw', targets: [string], duration_ms: 1300, caption: 'Round this string 60° are missing' },
+        { action: 'draw', targets: [fan], duration_ms: 3600, caption: 'Both halves of the light go straight on, and cross' },
+      ]);
+    },
+  },
+  {
+    id: 'string-triangle',
+    title: 'A triangle round a cosmic string',
+    blurb: 'All its sides are straight and nothing inside is curved, but its angles add up to 180° and what is missing round the string. Drag a corner until the string is outside.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('strings', 0, false);
+      const string = engine.add_hole(engine.add_point(0, 0), .125);
+      const [a, b, c] = [engine.add_point(-3.4, -2), engine.add_point(3.4, -2), engine.add_point(0, 3.2)];
+      const triangle = engine.add_polygon([a, b, c]);
+      const angles = [engine.add_angle(b, a, c, true), engine.add_angle(c, b, a, true), engine.add_angle(a, c, b, true)];
+      steps(engine, [
+        { action: 'draw', targets: [string], duration_ms: 1200, caption: 'Round this string 45° are missing' },
+        { action: 'draw', targets: [triangle], duration_ms: 2600, caption: 'Three straight sides round it' },
+        { action: 'indicate', targets: angles, duration_ms: 1500, caption: '225° in all: 180° and the 45° of the string' },
+      ]);
+    },
+  },
+  {
     id: 'wormhole',
     title: 'Light at a wormhole',
     blurb: 'Two planes are joined at the bright ring. Some of the light goes through to the other plane, the rest swings round and comes back. Press 3D and twist it open.',

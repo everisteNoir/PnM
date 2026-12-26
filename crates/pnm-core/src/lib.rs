@@ -567,7 +567,8 @@ pub enum ObjectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },
-    /// Among black holes only: one of the given mass at the free point `center`, which bends the plane.
+    /// Among black holes only: one of the given mass at the free point `center`, which bends the plane. In a plane of cosmic
+    /// strings it is one of those, and its mass the part of a full turn that is missing round it.
     Hole {
         center: ObjectId,
         mass: f64,
@@ -4189,6 +4190,7 @@ impl Construction {
                         None if conic_involved && self.is_hyperbolic() => {
                             hconic::MOST_MEETINGS as u8 - 1
                         }
+                        None if self.is_riemannian() => gconstruct::MOST_MEETINGS as u8 - 1,
                         None if conic_involved || self.is_elliptic() || self.is_ck() => 3,
                         None => 1,
                     };

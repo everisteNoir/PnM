@@ -38,7 +38,7 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'torus', name: 'Torus', model: 'Flat, opposite sides glued', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<ellipse cx="12" cy="12" rx="9" ry="6" /><path d="M8 11.5c2 2 6 2 8 0M9.3 12.4c1.5-1.4 3.9-1.4 5.4 0" />' },
   { id: 'mobius', name: 'Möbius strip', model: 'Flat, one side only', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M3 9c4-4 8 6 12 6s6-2 6-3-2-3-6-3-8 10-12 6c-1.3-1.3-1.3-4.7 0-6Z" />' },
   { id: 'klein_bottle', name: 'Klein bottle', model: 'Flat, no inside', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<rect x="4" y="6" width="16" height="12" /><path d="M10.5 4.5 13 6l-2.5 1.5M10.5 16.5 13 18l-2.5 1.5M2.5 13 4 10.5 5.5 13M18.5 11 20 13.5 21.5 11" />' },
-  { id: 'riemannian', name: 'Riemann', model: 'Black holes, glued surfaces', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
+  { id: 'riemannian', name: 'Riemann', model: 'Black holes, cosmic strings, glued surfaces', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="5.4" /><path d="M2 5.5c5 0 7-2 10-2s6 2 10 2M2 18.500c5 0 7 2 10 2s6-2 10-2" />' },
   { id: 'inversive', name: 'Inversive', model: 'Circles, lines and Möbius maps', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="9" /><circle cx="7.7" cy="12" r="4.7" /><circle cx="16.7" cy="12" r="4.3" /><circle cx="12.6" cy="5.600" r="2.6" /><circle cx="12.6" cy="18.400" r="2.6" />' },
   { id: 'projective', name: 'Projective', model: 'Incidence geometry', curvature: { kind: 'none' }, available: true, icon: '<path d="M3 20 12 4l9 16M7.5 12h9M3 20h18" />' },
 ];
@@ -123,18 +123,20 @@ export const CK_CELLS: CkCell[] = [
 export const cellOf = (k1: number, k2: number): CkCell => CK_CELLS.find((c) => c.k1 === Math.sign(k1) && c.k2 === Math.sign(k2)) ?? CK_CELLS[1];
 /** The spaces of the Riemann entry. Some are surfaces of the Riemannian plane, some flat rectangles with sides glued, and the
  * torus is both: flat, or round as it stands in space. */
-export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'torus' | 'mobius' | 'klein_bottle';
-export const SPACES: { id: SpaceId; name: string }[] = [
-  { id: 'holes', name: 'Black holes' },
-  { id: 'wormhole', name: 'Wormhole' },
+export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'strings' | 'torus' | 'mobius' | 'klein_bottle';
+/** They stand in three parts: curved everywhere, flat but for a few tips, and flat with sides glued. */
+export const SPACES: { id: SpaceId; name: string; part: 'curved' | 'tips' | 'glued' }[] = [
+  { id: 'holes', name: 'Black holes', part: 'curved' },
+  { id: 'wormhole', name: 'Wormhole', part: 'curved' },
   // Its lines and triangles are much like the hyperbolic ones, so it is offered only to a drawing that is on it already.
-  { id: 'saddle', name: 'Saddle' },
-  { id: 'torus', name: 'Torus' },
-  { id: 'mobius', name: 'Möbius strip' },
-  { id: 'klein_bottle', name: 'Klein bottle' },
+  { id: 'saddle', name: 'Saddle', part: 'curved' },
+  { id: 'strings', name: 'Cosmic strings', part: 'tips' },
+  { id: 'torus', name: 'Torus', part: 'glued' },
+  { id: 'mobius', name: 'Möbius strip', part: 'glued' },
+  { id: 'klein_bottle', name: 'Klein bottle', part: 'glued' },
 ];
 /** Which of them a document is in, if any. */
-export const spaceOf = (family: string, surface?: SurfaceKind | null): SpaceId | null =>
+export const spaceOf = (family: string, surface?: PlaceKind | null): SpaceId | null =>
   family === 'riemannian' ? (surface === 'ring' ? 'torus' : surface ?? 'holes') : family === 'torus' || family === 'mobius' || family === 'klein_bottle' ? family : null;
 
 /** How a geometry is shown, so that the app asks here instead of naming geometries. */
@@ -253,6 +255,10 @@ export const TRAITS: Record<GeometryId, Traits> = {
 
 /** The curved surfaces of the Riemannian plane, besides the plane of the black holes. */
 export type SurfaceKind = 'wormhole' | 'saddle' | 'ring';
+/** What a Riemannian document is, where it is not the plane of the black holes: a surface, or the plane of the cosmic strings. */
+export type PlaceKind = SurfaceKind | 'strings';
+export const placeOf = (geometry: { surface?: { kind: SurfaceKind }; strings?: boolean } | undefined): PlaceKind | null =>
+  geometry?.surface?.kind ?? (geometry?.strings ? 'strings' : null);
 export interface CurvedSurface {
   id: SurfaceKind;
   name: string;
@@ -294,11 +300,17 @@ export const surfaceNamed = (id: SurfaceKind): CurvedSurface => CURVED_SURFACES.
 export const snapSize = (surface: CurvedSurface, size: number): number => (surface.min === 0 && size <= surface.max * .015 ? 0 : size);
 
 const { space: _none, ...RIEMANNIAN } = TRAITS.riemannian;
-const SURFACE_TRAITS = Object.fromEntries(CURVED_SURFACES.map((s) => [s.id, {
-  ...RIEMANNIAN, sheet: true, ...(s.id === 'ring' ? { glued: true } : {}), welcome: s.welcome, framed: () => s.framed, inSpace: s.inSpace,
-}])) as unknown as Record<SurfaceKind, Traits>;
-/** What is particular to a geometry, or to a curved surface of the Riemannian one. */
-export const traitsOf = (id: string | undefined, surface?: SurfaceKind | null): Traits => (surface ? SURFACE_TRAITS[surface] : TRAITS[geometryOf(id).id]);
+const PLACE_TRAITS = {
+  strings: {
+    ...TRAITS.riemannian,
+    welcome: 'Among cosmic strings — the plane is flat everywhere, but round each string a part of the full turn is missing: light that goes by on both sides meets behind it, and what stands there is seen twice',
+  },
+  ...Object.fromEntries(CURVED_SURFACES.map((s) => [s.id, {
+    ...RIEMANNIAN, sheet: true, ...(s.id === 'ring' ? { glued: true } : {}), welcome: s.welcome, framed: () => s.framed, inSpace: s.inSpace,
+  }])),
+} as unknown as Record<PlaceKind, Traits>;
+/** What is particular to a geometry, or to one of the places of the Riemannian one. */
+export const traitsOf = (id: string | undefined, place?: PlaceKind | null): Traits => (place ? PLACE_TRAITS[place] : TRAITS[geometryOf(id).id]);
 
 /**
  * Which tools mean something in which geometry. Every rail is the one of the Euclidean plane, less what has no
@@ -385,15 +397,15 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'],
   limiting_parallel: ['hyperbolic', 'cayley_klein'], common_perpendicular: ['hyperbolic'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'],
   light_cone: ['minkowski'], boost: ['minkowski'],
-  hole: ['riemannian'], beam: ['riemannian'],
+  hole: ['riemannian'], string: ['riemannian'], beam: ['riemannian'],
   infinity: ['inversive'], orthogonal: ['inversive'], apollonius: ['inversive'], steiner: ['inversive'], gasket: ['inversive'], cross_ratio: ['inversive'], invert: ['inversive'],
   mobius_map: ['inversive'], flow: ['inversive'],
   infinity_point: ['projective'], conic_tangents: ['projective'], harmonic: ['projective'], projective_map: ['projective'], perspectivity: ['projective'], involution: ['projective'], measure_cross_ratio: ['projective'],
 };
 /** Whether a tool is one the Euclidean plane does not have. */
 export const isExtra = (tool: string): boolean => tool in ONLY_IN;
-export const toolAvailable = (geometry: string | undefined, tool: string, surface?: SurfaceKind | null): boolean => {
-  if (surface && tool === 'hole') return false;
+export const toolAvailable = (geometry: string | undefined, tool: string, place?: PlaceKind | null): boolean => {
+  if (tool === 'hole' && place || tool === 'string' && place !== 'strings') return false;
   const { id } = geometryOf(geometry);
   return ONLY_IN[tool]?.includes(id) ?? !WITHOUT[id].has(tool);
 };
@@ -510,6 +522,11 @@ export function curvatureLabel(info: GeometryInfo, documentK?: number): string |
 export const NEW_MASS = .6, SLIDER_MASS = 2;
 /** Nearly no mass is none. */
 export const snapMass = (m: number) => (m <= .03 ? 0 : m);
+/** The same for cosmic strings: the part of a full turn that is missing round one, and the most of it round all together. */
+export const NEW_PART = .125, SLIDER_PART = .5, MOST_PARTS = .95;
+export const snapPart = (part: number) => (part <= .008 ? 0 : part);
+/** The part of a turn in degrees. */
+export const degreesOf = (part: number): string => `${Math.round(part * 360)}°`;
 /** Nearly flat is flat. */
 export const snapK = (k: number) => (Math.abs(k) <= .04 ? 0 : k);
 /** Nearly Newtonian is Newtonian, and nearly at the end of the slider is there. */
