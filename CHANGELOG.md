@@ -165,6 +165,11 @@ All notable changes to PnM are documented here.
   pointing at a cut edge lights up its partner. A segment takes the shortest way of all, over whichever faces that leads, as for the ant
   on the box. In 3D the net folds itself up to the solid with the figure on it, and the **Fold** slider lays it flat again without
   changing a length. Two examples: Dudeney's spider and fly, and a triangle with three right angles round a corner.
+- **Spherical space**, the 3-sphere, in 3D beside the globe (the *Model* button). A straight line comes back to where it began, a plane is a
+  sphere, two planes always meet, and nothing is farther than half a turn away. The **Turn** slider brings the far half of the space near. It has
+  the tools of hyperbolic space: points, lines, planes, spheres, circles, polygons, pyramids, cubes, tangents, bisectors, reflections, rotations,
+  translations, and lengths, angles, areas and volumes. The figure of the plane lies in it and can be dragged there. The example *Four corners, all
+  of them right* shows a tetrahedron sixteen of which fill the space.
 - **The finite plane**, in the Geometry table: the coordinates are whole numbers mod a prime p, so the p² dots of a square are all the points
   there are. A line leaves the square on one side and comes back on the other, passes exactly p of them, and meets every line that is not
   parallel to it once; a circle is a pattern of dots. A slider chooses p from 3 to 23. **Quadrance**, the square of the distance, takes the place

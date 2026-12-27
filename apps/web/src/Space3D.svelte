@@ -306,7 +306,7 @@
     for (const item of data.items) {
       if (item.id === undefined || (globe && item.id < FADING_SOLIDS)) continue;
       const type = typeOf.get(item.id >= FADING_SOLIDS ? item.id - FADING_SOLIDS : item.id) ?? '';
-      item.body = item.id >= FADING_SOLIDS || ball ? (BODIES[type] === 'flat' ? 'hull' : BODIES[type]) : BODIES[type];
+      item.body = item.id >= FADING_SOLIDS || ball || closed ? (BODIES[type] === 'flat' ? 'hull' : BODIES[type]) : BODIES[type];
     }
     data.items.push(...plane);
     // The shades of a surface's skin are those of a grey body, on any ground.
@@ -611,7 +611,7 @@
     if (id === null) return false;
     const hold = id === named && id > 0 && !embedded ? viewer.nameHold(id) : null;
     if (hold) { nameDrag = { id, x, y, ...hold, to: null }; return true; }
-    if (id < 0) { planeDrag = { id: -id - 1, moved: false }; viewer.setGuide({ kind: 'plane', at: { x: 0, y: 0, z: 0 } }); return true; }
+    if (id < 0) { planeDrag = { id: -id - 1, moved: false }; if (!closed) viewer.setGuide({ kind: 'plane', at: { x: 0, y: 0, z: 0 } }); return true; }
     if (held.has(id)) {
       drag = { id, mode: 'held', z: 0, moved: false, wasSelected, lastY: y };
       return true;

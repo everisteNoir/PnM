@@ -25,7 +25,7 @@ export type SpaceItem = {
   color?: string;
   /** What body this piece belongs to, for the Manim stage's plain grey solids: a ball, a solid with flat faces, an
    *  image of a solid (a ball if it has many facets), or nothing (a figure, or anything on the globe). A cone is
-   *  seen through on both stages, with what is inside it. A `hull` is a solid of hyperbolic space, its bent faces in
+   *  seen through on both stages, with what is inside it. A `hull` is a solid of a curved space, its bent faces in
    *  many pieces that go the same way round seen from outside, and `turned` a cylinder, cone, frustum or solid of
    *  revolution, whose faces go round like that too and whose lines depend on where it is seen from (`roundEdges`). */
   body?: 'round' | 'flat' | 'image' | 'cone' | 'hull' | 'turned';
@@ -646,7 +646,7 @@ export class Viewer3D {
    *  way to the others as the view turns. */
   private nearer(p: Vec3): number {
     const c = this.pc, len = Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
-    if (!this.veil || this.sheet || len === 0) return 1;
+    if (!this.veil || this.sheet || !this.surface || len === 0) return 1;
     const toward = -((-p.x * c.sy + p.y * c.cy) * c.cp - p.z * c.sp) / len;
     return smooth(Math.max(0, Math.min(1, .5 + toward / .24)));
   }
@@ -1511,9 +1511,9 @@ export class Viewer3D {
     return { at, sizes, tones, whole };
   }
 
-  /** The faces of a mesh whose back is seen and those whose front is, each with its mean depth. */
-  private walls({ at, sizes, tones = [] }: Mesh): (Mesh & { depth: number })[] {
-    const walls = [0, 1].map(() => ({ at: [] as number[], sizes: [] as number[], tones: [] as number[], depth: 0 }));
+  /** The faces of a mesh whose front is seen (`near`) and those whose back is, each with its mean depth. */
+  private walls({ at, sizes, tones = [] }: Mesh): (Mesh & { depth: number; near: boolean })[] {
+    const walls = [true, false].map((near) => ({ at: [] as number[], sizes: [] as number[], tones: [] as number[], depth: 0, near }));
     let from = 0;
     for (const n of sizes) {
       let area = 0, depth = 0;
@@ -1663,13 +1663,14 @@ export class Viewer3D {
       } else if (k.type === 'cone') {
         list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
       } else if (k.type === 'faces') {
-        const sw = swell(item.id, t, fade), mesh = this.meshOf(k.data.faces, sw?.map), ball = item.id === undefined ? undefined : balls.get(item.id);
+        const hull = item.body === 'hull', sw = swell(item.id, t, fade), mesh = this.meshOf(k.data.faces, sw?.map), ball = item.id === undefined ? undefined : balls.get(item.id);
         const body: Drawable = { kind: 'polygon', pts: [], mesh, depth: 0, fade: sw ? sw.shown : fade, id: item.id, color: item.color, opacity: item.opacity * (sw ? 1 : t) };
         if (!manim) { list.push(body); continue; }
         // The Manim stage has bodies in one light: a sphere is solid and grey, a plane is of its colour and seen through. A
-        // whole sphere is a disc, whose faces only hide what is behind it; one that dissolves shows its far wall first.
+        // whole sphere is a disc, whose faces only hide what is behind it; one that dissolves shows its far wall first. A
+        // solid with sides shows those that face the eye, and a flat figure is as strong as in flat space.
         if (ball && mesh.whole) list.push(disc(item, ball, sw, t, fade), { ...body, bare: true, unseen: true });
-        else for (const wall of this.walls(mesh)) list.push({ ...body, mesh: wall, depth: wall.depth, bare: ball && true, opacity: (ball ? 1 : PLANE_WALL) * (sw ? 1 : t) });
+        else for (const wall of this.walls(mesh)) if (wall.near || !hull) list.push({ ...body, mesh: wall, depth: wall.depth, bare: (ball && true) || hull || undefined, opacity: (ball ? 1 : hull ? .94 : item.opacity < .2 ? PLANE_WALL : .55) * (sw ? 1 : t) });
       } else if (item.label === 'fill') {
         continue; // the inside of a polygon is drawn with the surface it lies on
       } else if (k.type === 'polyline') {
@@ -1890,7 +1891,7 @@ export class Viewer3D {
       else if (!d.mesh && !(d.skin && d.opacity < GLASS && !thin)) add(d, d.pts); // glass hides only its own grid
     }
     // The faces of a mesh are looked at one by one only if there are not too many of them for that (see below).
-    const meshes = list.filter((d) => d.mesh && (!isManim() || d.bare));
+    const meshes = list.filter((d) => d.mesh && (!isManim() || d.bare || d.opacity > PLANE_WALL));
     if (meshes.reduce((n, d) => n + d.mesh!.sizes.length, 0) * items > 1_500_000) return list;
     for (const d of meshes) {
       const { at, sizes } = d.mesh!;

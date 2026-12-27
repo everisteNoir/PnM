@@ -121,6 +121,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Projective: perspectivity and involution tools, two conics meeting in up to four points (2026-12-16).
 - [x] Projective: conics given by five tangents (duality), and the line at infinity drawn round the edge of the chart (2026-12-23).
 - [x] Projective: the dual of the figure beside it, in the chart, the disk and on the half sphere (2026-12-26).
+- [x] Spherical space, the 3-sphere, in 3D beside the globe: lines, planes, spheres, circles, polygons, pyramids, cubes, motions and measurements, with a slider that turns the far half near (2026-12-27).
 - [x] The finite plane: points, lines, circles and conics mod a prime from 3 to 23, on a square and on a torus in 3D (2026-12-27).
 
 **Constant-curvature plane, bending and the curved tools (2026-12-18)**

@@ -9,7 +9,7 @@
 
 use crate::bend::Blockers;
 use crate::geometry::GeometryFamily;
-use crate::hsolid::item;
+use crate::hsolid::{item, wedge, Part, CUBE_FACES};
 use crate::sconstruct::basis_of;
 use crate::solid::{Solid, SolidId, SolidKind, SolidQuantity};
 use crate::space::{Item, ItemKind, Vec3};
@@ -22,8 +22,11 @@ use std::sync::LazyLock;
 const RUN: usize = 96;
 const RINGS: usize = 16;
 const SECTORS: usize = 36;
+/// Parts of a side of a flat face, or of the radius of a sector.
+const DIVISIONS: usize = 8;
 
 const PLANE_OPACITY: f64 = 0.16;
+const FACE_OPACITY: f64 = 0.28;
 const SPHERE_OPACITY: f64 = 0.22;
 const GRID_OPACITY: f64 = 0.2;
 const GRID_LEVELS: u32 = 2;
@@ -148,6 +151,52 @@ fn angle(a: V4, v: V4, b: V4) -> Option<f64> {
     Some(distance(heading(v, a)?, heading(v, b)?))
 }
 
+/// The pole of the plane through three points, when they are not on one line, however near they are to one another.
+fn pole(a: V4, b: V4, c: V4) -> Option<V4> {
+    let (u, v) = (unit(mix(1.0, b, -1.0, a))?, unit(mix(1.0, c, -1.0, a))?);
+    let normal = cross(a, u, v);
+    (length(normal) > RELATIVE_TOLERANCE.sqrt()).then(|| unit(normal))?
+}
+
+/// The flat triangles that make up a flat convex polygon.
+fn fan(corners: &[V4]) -> impl Iterator<Item = [V4; 3]> + '_ {
+    (1..corners.len() - 1).map(|i| [corners[0], corners[i], corners[i + 1]])
+}
+
+/// Where a point is seen from `middle` on the picture on which lines are straight; `None` when it is not in the half of the
+/// space about it, which is all that picture has.
+fn flat(middle: V4, x: V4) -> Option<Vec3> {
+    let x = seen_from(middle, x);
+    (x[3] > RELATIVE_TOLERANCE).then(|| space_part(x).scale(1.0 / x[3]))
+}
+
+/// A place among these points, which have to fit into the half of the space about it.
+fn among(points: &[V4]) -> Option<V4> {
+    let sum = |sum: V4, p: &V4| mix(1.0, sum, 1.0, *p);
+    let middle = unit(points.iter().fold([0.0; 4], sum))?;
+    let fit = points.iter().all(|p| flat(middle, *p).is_some());
+    fit.then_some(middle)
+}
+
+/// The area of a flat polygon: what the angles of its triangles have more than flat ones.
+fn polygon_area(corners: &[V4]) -> Option<f64> {
+    fan(corners).try_fold(0.0, |sum, [a, b, c]| {
+        Some(sum + angle(b, a, c)? + angle(a, b, c)? + angle(a, c, b)? - PI)
+    })
+}
+
+/// The volume of a solid with these faces, whose corners go the same way round, counted from a place among them.
+fn volume(faces: &[Vec<V4>], from: V4) -> Option<f64> {
+    let sum = faces
+        .iter()
+        .flat_map(|f| fan(f))
+        .try_fold(0.0, |sum, [a, b, c]| {
+            let corners = [flat(from, a)?, flat(from, b)?, flat(from, c)?];
+            Some(sum + wedge(corners, -1.0))
+        });
+    sum.map(f64::abs)
+}
+
 /// The volume inside a sphere of radius `r`; that of the whole space is `2π²`.
 fn ball_volume(r: f64) -> f64 {
     PI * (2.0 * r - (2.0 * r).sin())
@@ -170,6 +219,20 @@ pub(crate) fn supports(kind: &SolidKind) -> bool {
         | SolidKind::LineSphere { .. }
         | SolidKind::PlaneSphere { .. }
         | SolidKind::PointOn { .. }
+        | SolidKind::Circle { .. }
+        | SolidKind::Arc { .. }
+        | SolidKind::Sector { .. }
+        | SolidKind::Semicircle { .. }
+        | SolidKind::Polygon { .. }
+        | SolidKind::Pyramid { .. }
+        | SolidKind::Cube { .. }
+        | SolidKind::BisectorPlane { .. }
+        | SolidKind::AngleBisector { .. }
+        | SolidKind::TangentPlane { .. }
+        | SolidKind::TangentLine { .. }
+        | SolidKind::Reflect { .. }
+        | SolidKind::Rotate { .. }
+        | SolidKind::Translate { .. }
         | SolidKind::Measure { .. } => true,
         _ => false,
     }
@@ -181,7 +244,7 @@ pub(crate) fn moved(p: Vec3, by: Vec3) -> Vec3 {
 }
 
 /// What an object is, with everything worked out.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum SValue {
     Point(V4),
     /// The places `a cos t + d sin t` for `t` from 0 to `span`. A point held on it keeps how many times `step` it is on.
@@ -200,11 +263,22 @@ enum SValue {
         center: V4,
         radius: f64,
     },
-    /// The circle about `center` in the plane with this normal.
+    /// The circle about `center` from the direction `start` there towards the direction `side` at right angles to it, or an
+    /// arc of it that ends after the angle `sweep`.
     Circle {
         center: V4,
-        normal: V4,
+        start: V4,
+        side: V4,
         radius: f64,
+        sweep: f64,
+        /// How much of its plane goes with it.
+        part: Part,
+    },
+    Polygon(Vec<V4>),
+    /// A solid with flat faces, all of them anticlockwise seen from outside, and a place among its corners.
+    Body {
+        faces: Vec<Vec<V4>>,
+        middle: V4,
     },
     Number {
         value: f64,
@@ -244,6 +318,87 @@ fn axes(c: V4, normal: V4) -> (Vec3, Vec3) {
     basis_of(space_part(seen_from(c, normal)))
 }
 
+/// The segment from `a` to `b`.
+fn side(a: V4, b: V4) -> Option<Curve> {
+    Some(Curve {
+        base: [0.0; 4],
+        u: a,
+        v: heading(a, b)?,
+        from: 0.0,
+        to: distance(a, b),
+    })
+}
+
+/// The place as far from `center` as `radius` in the direction at the angle `t` from `start` towards `side`.
+fn round(center: V4, radius: f64, [start, side]: [V4; 2], t: f64) -> V4 {
+    let way = mix(t.cos(), start, t.sin(), side);
+    mix(radius.cos(), center, radius.sin(), way)
+}
+
+/// The circle about `center` through `on`, from the direction to it towards that to `toward`: `sweep` radians of it, or as
+/// far as `toward`.
+fn arc(center: V4, on: V4, toward: V4, sweep: Option<f64>, part: Part) -> Option<SValue> {
+    let (start, end) = (heading(center, on)?, heading(center, toward)?);
+    let apart = mix(1.0, end, -dot(end, start), start);
+    Some(SValue::Circle {
+        center,
+        start,
+        side: (length(apart) > RELATIVE_TOLERANCE.sqrt()).then(|| unit(apart))??,
+        radius: distance(center, on),
+        sweep: sweep.unwrap_or_else(|| distance(start, end)),
+        part,
+    })
+}
+
+/// The solid with these faces, whose corners go the same way round, turned about so that they are anticlockwise.
+fn body(mut faces: Vec<Vec<V4>>, middle: V4) -> Option<SValue> {
+    let mut size = 0.0;
+    for [a, b, c] in faces.iter().flat_map(|f| fan(f)) {
+        size += flat(middle, a)?.dot(flat(middle, b)?.cross(flat(middle, c)?));
+    }
+    if size < 0.0 {
+        faces.iter_mut().for_each(|f| f.reverse());
+    }
+    Some(SValue::Body { faces, middle })
+}
+
+/// The cube on the edge `a b` that stands on the plane `a b c`, on the side of `c`: all edges are as long and all angles
+/// between faces are equal, and larger than 90°. With the cosine of the edge down at 1/3 it fills half of the space.
+fn cube(a: V4, b: V4, c: V4) -> Option<SValue> {
+    // Seen from its middle its corners are `s (±1, ±1, ±1)` where lines are straight.
+    let cosine = distance(a, b).cos();
+    let s = ((1.0 - cosine) / (3.0 * cosine - 1.0)).sqrt();
+    if !s.is_finite() {
+        return None;
+    }
+    // Its middle is half the angle between two faces up from the lower one.
+    let edge = lift(Vec3::new(0.0, s, s).scale(1.0 / (1.0 + (1.0 + 2.0 * s * s).sqrt())));
+    let face = unit([0.0, 0.0, s, 1.0])?;
+    let half = angle([0.0, 0.0, 0.0, 1.0], edge, face)?;
+    let m = midpoint(a, b)?;
+    let along = heading(m, b)?;
+    let floor = heading(m, c)?;
+    let floor = mix(1.0, floor, -dot(floor, along), along);
+    let floor = (length(floor) > RELATIVE_TOLERANCE.sqrt()).then(|| unit(floor))??;
+    let up = cross(m, along, floor);
+    let middle = round(m, (s * 2.0f64.sqrt()).atan(), [floor, up], half);
+    // Its axes, from the directions to the edge and to one end of it.
+    let g = heading(middle, m)?;
+    let x = beside(heading(middle, b)?, g)?;
+    let j = cross(middle, x, g);
+    let turn = std::f64::consts::FRAC_1_SQRT_2;
+    let (y, z) = (mix(turn, g, turn, j), mix(turn, g, -turn, j));
+    let corner = |i: usize| {
+        let sign = |bit: usize| if i >> bit & 1 == 0 { s } else { -s };
+        let out = mix(1.0, mix(sign(0), x, sign(1), y), sign(2), z);
+        scale(mix(1.0, middle, 1.0, out), 1.0 / (1.0 + 3.0 * s * s).sqrt())
+    };
+    body(
+        CUBE_FACES.map(|face| face.map(corner).to_vec()).to_vec(),
+        middle,
+    )
+}
+
 impl SValue {
     fn curve(&self) -> Option<Curve> {
         match *self {
@@ -256,18 +411,18 @@ impl SValue {
             }),
             Self::Circle {
                 center,
-                normal,
+                start,
+                side,
                 radius,
-            } => {
-                let (u, v) = axes(center, normal);
-                Some(Curve {
-                    base: scale(center, radius.cos()),
-                    u: scale(at(center, u), radius.sin()),
-                    v: scale(at(center, v), radius.sin()),
-                    from: 0.0,
-                    to: TAU,
-                })
-            }
+                sweep,
+                ..
+            } => Some(Curve {
+                base: scale(center, radius.cos()),
+                u: scale(start, radius.sin()),
+                v: scale(side, radius.sin()),
+                from: 0.0,
+                to: sweep,
+            }),
             _ => None,
         }
     }
@@ -281,9 +436,9 @@ fn measure(
     values: &HashMap<SolidId, SValue>,
     scale: f64,
 ) -> Option<(f64, V4, bool)> {
-    let value = |i: usize| values.get(targets.get(i)?).copied();
+    let value = |i: usize| values.get(targets.get(i)?);
     let point = |i: usize| match value(i)? {
-        SValue::Point(p) => Some(p),
+        SValue::Point(p) => Some(*p),
         _ => None,
     };
     let needed = match quantity {
@@ -310,40 +465,90 @@ fn measure(
             let place = toward.map_or(v, |toward| mix(near.cos(), v, near.sin(), toward));
             (angle(a, v, b)?.to_degrees(), place, true)
         }
-        SolidQuantity::Length => match value(0)? {
+        SolidQuantity::Length => match *value(0)? {
             SValue::Straight { a, d, span, step } => {
                 let (sin, cos) = (step / 2.0).sin_cos(); // of a line, between the points that made it
                 (span * scale, mix(cos, a, sin, d), false)
             }
-            SValue::Circle { center, radius, .. } => (TAU * radius.sin() * scale, center, false),
+            SValue::Circle {
+                center,
+                start,
+                side,
+                radius,
+                sweep,
+                part,
+            } => {
+                let anchor = match part {
+                    Part::Circle => center,
+                    Part::Arc => round(center, radius, [start, side], sweep / 2.0),
+                    Part::Sector => return None,
+                };
+                (sweep * radius.sin() * scale, anchor, false)
+            }
             _ => return None,
         },
-        SolidQuantity::Radius => match value(0)? {
+        SolidQuantity::Radius => match *value(0)? {
             SValue::Sphere { center, radius } | SValue::Circle { center, radius, .. } => {
                 (radius * scale, center, false)
             }
             _ => return None,
         },
-        SolidQuantity::Area => match value(0)? {
+        SolidQuantity::Area => match *value(0)? {
             SValue::Sphere { center, radius } => (
                 4.0 * PI * radius.sin().powi(2) * scale * scale,
                 center,
                 false,
             ),
-            SValue::Circle { center, radius, .. } => (
-                TAU * (1.0 - radius.cos()) * scale * scale, // the part of its plane about the centre
+            SValue::Circle {
+                center,
+                radius,
+                sweep,
+                part: Part::Circle | Part::Sector,
+                ..
+            } => (
+                sweep * (1.0 - radius.cos()) * scale * scale, // the part of its plane about the centre
                 center,
                 false,
             ),
-            _ => return None,
-        },
-        SolidQuantity::Volume => match value(0)? {
-            SValue::Sphere { center, radius } => {
-                (ball_volume(radius) * scale.powi(3), center, false)
+            SValue::Polygon(ref corners) => (
+                polygon_area(corners)? * scale * scale,
+                among(corners)?,
+                false,
+            ),
+            SValue::Body { ref faces, middle } => {
+                let sides: Option<Vec<f64>> = faces.iter().map(|f| polygon_area(f)).collect();
+                (sides?.iter().sum::<f64>() * scale * scale, middle, false)
             }
             _ => return None,
         },
-        SolidQuantity::Perimeter => return None,
+        SolidQuantity::Volume => match *value(0)? {
+            SValue::Sphere { center, radius } => {
+                (ball_volume(radius) * scale.powi(3), center, false)
+            }
+            SValue::Body { ref faces, middle } => {
+                (volume(faces, middle)? * scale.powi(3), middle, false)
+            }
+            _ => return None,
+        },
+        SolidQuantity::Perimeter => match *value(0)? {
+            SValue::Circle {
+                center,
+                radius,
+                sweep,
+                part: Part::Sector,
+                ..
+            } => ((sweep * radius.sin() + 2.0 * radius) * scale, center, false),
+            SValue::Polygon(ref corners) => {
+                let next = corners.iter().cycle().skip(1);
+                let sum: f64 = corners
+                    .iter()
+                    .zip(next)
+                    .map(|(a, b)| distance(*a, *b))
+                    .sum();
+                (sum * scale, among(corners)?, false)
+            }
+            _ => return None,
+        },
     })
 }
 
@@ -453,16 +658,133 @@ fn worked_out(kind: &SolidKind, values: &HashMap<SolidId, SValue>, scale: f64) -
         }
         SolidKind::Plane { a, b, c } => {
             let (a, b, c) = (point(a)?, point(b)?, point(c)?);
-            let (u, v) = (mix(1.0, b, -1.0, a), mix(1.0, c, -1.0, a));
-            let normal = cross(a, u, v);
-            // Three points of one line, however near they are to one another.
-            if length(normal) <= RELATIVE_TOLERANCE.sqrt() * length(u) * length(v) {
+            SValue::Plane {
+                normal: pole(a, b, c)?,
+                middle: unit(mix(1.0, mix(1.0, a, 1.0, b), 1.0, c))?,
+            }
+        }
+        SolidKind::Circle { a, b, c } => {
+            let (a, b, c) = (point(a)?, point(b)?, point(c)?);
+            let normal = pole(a, b, c)?;
+            let (u, v) = (unit(mix(1.0, b, -1.0, a))?, unit(mix(1.0, c, -1.0, a))?);
+            // It has two centres, opposite each other: this is the nearer one.
+            let center = unit(cross(u, v, normal))?;
+            let center = center.map(|x| x.copysign(x * dot(center, a)));
+            let start = heading(center, a)?;
+            SValue::Circle {
+                center,
+                start,
+                side: unit(cross(center, normal, start))?,
+                radius: distance(center, a),
+                sweep: TAU,
+                part: Part::Circle,
+            }
+        }
+        SolidKind::Arc { center, start, end } => {
+            arc(point(center)?, point(start)?, point(end)?, None, Part::Arc)?
+        }
+        SolidKind::Sector { center, start, end } => {
+            let (center, start, end) = (point(center)?, point(start)?, point(end)?);
+            arc(center, start, end, None, Part::Sector)?
+        }
+        SolidKind::Semicircle { a, b, toward } => {
+            let (a, b) = (point(a)?, point(b)?);
+            arc(midpoint(a, b)?, a, point(toward)?, Some(PI), Part::Arc)?
+        }
+        SolidKind::Polygon { vertices } => {
+            let corners = vertices.iter().map(point).collect::<Option<Vec<V4>>>()?;
+            among(&corners)?;
+            SValue::Polygon(corners)
+        }
+        SolidKind::Pyramid { base, apex } => {
+            let ring = base.iter().map(point).collect::<Option<Vec<V4>>>()?;
+            let peak = point(apex)?;
+            let mut faces = vec![ring.clone()];
+            for (i, a) in ring.iter().enumerate() {
+                faces.push(vec![ring[(i + 1) % ring.len()], *a, peak]);
+            }
+            let mut corners = ring;
+            corners.push(peak);
+            body(faces, among(&corners)?)?
+        }
+        SolidKind::Cube { a, b, c } => cube(point(a)?, point(b)?, point(c)?)?,
+        SolidKind::BisectorPlane { a, b } => {
+            let (a, b) = (point(a)?, point(b)?);
+            let normal = unit(mix(1.0, b, -1.0, a))?;
+            // Between opposite points no place of it is nearer than another.
+            let middle = midpoint(a, b).unwrap_or_else(|| at(normal, Vec3::new(1.0, 0.0, 0.0)));
+            SValue::Plane { normal, middle }
+        }
+        SolidKind::AngleBisector { a, vertex, b } => {
+            let v = point(vertex)?;
+            let sum = mix(1.0, heading(v, point(a)?)?, 1.0, heading(v, point(b)?)?);
+            // Opposite arms bisect in a whole plane of directions: no single line.
+            line(
+                v,
+                (length(sum) > RELATIVE_TOLERANCE.sqrt()).then(|| unit(sum))??,
+            )
+        }
+        SolidKind::TangentPlane {
+            sphere: s,
+            point: p,
+        } => {
+            let ((center, radius), p) = (sphere(s)?, point(p)?);
+            if (distance(center, p) - radius).abs() > PARAMETER_TOLERANCE * radius.max(1.0) {
                 return None;
             }
             SValue::Plane {
-                normal: unit(normal)?,
-                middle: unit(mix(1.0, mix(1.0, a, 1.0, b), 1.0, c))?,
+                normal: heading(p, center)?,
+                middle: p,
             }
+        }
+        SolidKind::TangentLine {
+            sphere: s,
+            from,
+            toward,
+            index,
+        } => {
+            let ((center, radius), from) = (sphere(s)?, point(from)?);
+            let sine = radius.sin() / distance(from, center).sin();
+            // From inside the sphere, or the one as large about the opposite point, nothing touches it.
+            if sine.is_nan() || sine > 1.0 + PARAMETER_TOLERANCE {
+                return None;
+            }
+            let sine = sine.min(1.0);
+            let ahead = heading(from, center)?;
+            let side = heading(from, point(toward)?)?;
+            let side = mix(1.0, side, -dot(side, ahead), ahead);
+            let side = (length(side) > RELATIVE_TOLERANCE.sqrt()).then(|| unit(side))??;
+            let sine = if *index == 0 { sine } else { -sine };
+            line(from, mix((1.0 - sine * sine).sqrt(), ahead, sine, side))
+        }
+        SolidKind::Reflect { point: p, plane: q } => {
+            let (p, (normal, _)) = (point(p)?, plane(q)?);
+            SValue::Point(mix(1.0, p, -2.0 * dot(p, normal), normal))
+        }
+        SolidKind::Rotate {
+            point: p,
+            axis,
+            degrees,
+        } => {
+            let (p, (a, d, _)) = (point(p)?, straight(axis)?);
+            let on = mix(dot(p, a), a, dot(p, d), d);
+            let off = mix(1.0, p, -1.0, on);
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let turned = mix(cos, off, sin, cross(a, d, off));
+            SValue::Point(mix(1.0, on, 1.0, turned))
+        }
+        SolidKind::Translate { point: p, from, to } => {
+            // Along the line from `from` to `to`, as far as they are apart.
+            let (p, a, b) = (point(p)?, point(from)?, point(to)?);
+            let far = distance(a, b);
+            if far <= RELATIVE_TOLERANCE {
+                return Some(SValue::Point(p));
+            }
+            let d = heading(a, b)?;
+            let (x, y) = (dot(p, a), dot(p, d));
+            let (sin, cos) = far.sin_cos();
+            let along = mix(x * (cos - 1.0) - y * sin, a, x * sin + y * (cos - 1.0), d);
+            SValue::Point(mix(1.0, p, 1.0, along))
         }
         SolidKind::Sphere { center, through } => {
             let center = point(center)?;
@@ -535,10 +857,14 @@ fn worked_out(kind: &SolidKind, values: &HashMap<SolidId, SValue>, scale: f64) -
             if cosine.abs() >= 1.0 - RELATIVE_TOLERANCE {
                 return None;
             }
+            let (u, v) = axes(center, normal);
             SValue::Circle {
                 center,
-                normal,
+                start: at(center, u),
+                side: at(center, v),
                 radius: cosine.acos(),
+                sweep: TAU,
+                part: Part::Circle,
             }
         }
         SolidKind::PointOn { object, at: held } => SValue::Point(match *values.get(object)? {
@@ -557,9 +883,13 @@ fn worked_out(kind: &SolidKind, values: &HashMap<SolidId, SValue>, scale: f64) -
             }
             SValue::Circle {
                 center,
-                normal,
+                start,
+                side,
                 radius,
+                part: Part::Circle,
+                ..
             } => {
+                let normal = cross(center, start, side);
                 let way = beside(at(center, held.normalized()?), normal)?;
                 mix(radius.cos(), center, radius.sin(), way)
             }
@@ -700,9 +1030,14 @@ fn seen_faces(center: V4, radius: f64) -> Vec<Vec<Vec3>> {
     faces
 }
 
-/// Where what is seen ends between `p` and `x`, one of which is seen and the other not.
+/// Where what is seen ends on the way between `p` and `x`, one of which is seen and the other not.
 fn border(p: V4, x: V4) -> Vec3 {
-    chart(mix((x[3] - LOWEST).abs(), p, (p[3] - LOWEST).abs(), x))
+    let (from, to) = if in_sight(p) { (p, x) } else { (x, p) };
+    // Along it the fourth coordinate is `high cos(t - top)`.
+    let way = beside(to, from).unwrap_or(from);
+    let (high, top) = (from[3].hypot(way[3]), way[3].atan2(from[3]));
+    let t = top + (LOWEST / high).clamp(-1.0, 1.0).acos();
+    chart(mix(t.cos(), from, t.sin(), way))
 }
 
 fn in_sight(x: V4) -> bool {
@@ -765,10 +1100,49 @@ fn seen_grid(center: V4, radius: f64, turn: f64, level: u32) -> Vec<Vec<Vec3>> {
     GRID[level as usize].iter().flat_map(run).collect()
 }
 
+/// The small faces that make up the flat triangle `a b c`.
+fn triangle([a, b, c]: [V4; 3]) -> Vec<Vec<V4>> {
+    let at = |i: usize, j: usize| {
+        let share = |n: usize| n as f64 / DIVISIONS as f64;
+        let near = mix(share(DIVISIONS - i - j), a, share(i), b);
+        unit(mix(1.0, near, share(j), c)).unwrap_or(a)
+    };
+    let mut faces = Vec::with_capacity(DIVISIONS * DIVISIONS);
+    for i in 0..DIVISIONS {
+        for j in 0..DIVISIONS - i {
+            faces.push(vec![at(i, j), at(i + 1, j), at(i, j + 1)]);
+            if i + j + 1 < DIVISIONS {
+                faces.push(vec![at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+    }
+    faces
+}
+
+/// The small faces between the places that `at` gives, of `DIVISIONS` by `steps`.
+fn quilt(steps: usize, at: impl Fn(usize, usize) -> V4) -> Vec<Vec<V4>> {
+    let cells = (0..DIVISIONS).flat_map(|i| (0..steps).map(move |j| (i, j)));
+    cells
+        .map(|(i, j)| vec![at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)])
+        .collect()
+}
+
 /// What one object is drawn as in the space turned by `turn`; empty when it is undefined or out of sight.
 fn drawn(solid: &Solid, value: &SValue, turn: f64) -> Vec<Item> {
     let lines = |runs: Vec<Vec<Vec3>>, opacity: f64| {
         (!runs.is_empty()).then(|| item(solid, ItemKind::Polyline { runs }, opacity))
+    };
+    let filled = |faces: Vec<Vec<V4>>| {
+        let ring =
+            |face: Vec<V4>| seen_ring(&face.iter().map(|x| turned(*x, turn)).collect::<Vec<_>>());
+        let rings = faces.into_iter().map(ring).filter(|ring| ring.len() >= 3);
+        rings
+            .map(|ring| item(solid, ItemKind::Polygon { ring }, FACE_OPACITY))
+            .collect::<Vec<Item>>()
+    };
+    let outline = |curves: &mut dyn Iterator<Item = Curve>| {
+        let runs = curves.flat_map(|curve| seen_curve(&curve.turned(turn)));
+        lines(runs.collect(), 1.0)
     };
     let surface = |center: V4, radius: f64, opacity: f64, levels: u32| {
         let faces = seen_faces(turned(center, turn), radius);
@@ -796,11 +1170,70 @@ fn drawn(solid: &Solid, value: &SValue, turn: f64) -> Vec<Item> {
             })
             .into_iter()
             .collect(),
-        SValue::Straight { .. } | SValue::Circle { .. } => value
-            .curve()
-            .and_then(|curve| lines(seen_curve(&curve.turned(turn)), 1.0))
+        SValue::Circle {
+            center,
+            start,
+            side: beside,
+            radius,
+            sweep,
+            part: Part::Sector,
+        } => {
+            let steps = (sweep / TAU * SECTORS as f64).ceil().max(8.0) as usize;
+            let mut out = filled(quilt(steps, |i, j| {
+                let out = radius * i as f64 / DIVISIONS as f64;
+                round(
+                    center,
+                    out,
+                    [start, beside],
+                    sweep * j as f64 / steps as f64,
+                )
+            }));
+            let arm = |t: f64| side(center, round(center, radius, [start, beside], t));
+            let curves = [arm(0.0), value.curve(), arm(sweep)];
+            out.extend(outline(&mut curves.into_iter().flatten()));
+            out
+        }
+        SValue::Straight { .. } | SValue::Circle { .. } => outline(&mut value.curve().into_iter())
             .into_iter()
             .collect(),
+        SValue::Polygon(ref corners) => {
+            let mut out = filled(fan(corners).flat_map(triangle).collect());
+            let next = corners.iter().cycle().skip(1);
+            let mut sides = corners.iter().zip(next).filter_map(|(a, b)| side(*a, *b));
+            out.extend(outline(&mut sides));
+            out
+        }
+        SValue::Body { ref faces, .. } => {
+            let mut out = Vec::new();
+            let mut edges: Vec<(V4, V4)> = Vec::new();
+            for (number, face) in faces.iter().enumerate() {
+                // Four corners are those of a cube, or the base of a pyramid, which need not be flat nor convex.
+                let mut pieces = filled(match (face.as_slice(), faces.len()) {
+                    (&[a, b, c, d], 6) => quilt(DIVISIONS, |i, j| {
+                        let share = |n: usize| n as f64 / DIVISIONS as f64;
+                        let across = |p: V4, q: V4| mix(1.0 - share(i), p, share(i), q);
+                        let place = mix(1.0 - share(j), across(a, b), share(j), across(d, c));
+                        unit(place).unwrap_or(a)
+                    }),
+                    _ => fan(face).flat_map(triangle).collect(),
+                });
+                // Each side is a sphere of its own, and is lit as one.
+                pieces
+                    .iter_mut()
+                    .for_each(|piece| piece.label = Some(format!("side {number}")));
+                out.extend(pieces);
+                for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+                    // An edge belongs to two faces.
+                    if !edges.contains(&(*a, *b)) && !edges.contains(&(*b, *a)) {
+                        edges.push((*a, *b));
+                    }
+                }
+            }
+            out.extend(outline(
+                &mut edges.into_iter().filter_map(|(a, b)| side(a, b)),
+            ));
+            out
+        }
         SValue::Plane { normal, .. } => surface(normal, FRAC_PI_2, PLANE_OPACITY, 0),
         SValue::Sphere { center, radius } => surface(center, radius, SPHERE_OPACITY, GRID_LEVELS),
         SValue::Number {
@@ -884,10 +1317,15 @@ fn held(host: &SValue, eye: Vec3, look: Vec3, turn: f64) -> Option<Vec3> {
             let t = nearest(&host.curve()?.turned(turn), eye, look)?;
             Some(Vec3::new(t / step, 0.0, 0.0))
         }
-        SValue::Circle { center, normal, .. } => {
+        SValue::Circle {
+            center,
+            start,
+            side,
+            part: Part::Circle,
+            ..
+        } => {
             let (sin, cos) = nearest(&host.curve()?.turned(turn), eye, look)?.sin_cos();
-            let (u, v) = axes(center, normal);
-            Some(u.scale(cos).add(v.scale(sin)))
+            Some(space_part(seen_from(center, mix(cos, start, sin, side))))
         }
         SValue::Plane { normal, middle } => {
             Some(chart(seen_from(middle, found(normal, FRAC_PI_2)?)))
@@ -1051,6 +1489,15 @@ impl Construction {
                 _ => Err(GeometryError::DegenerateDefinition),
             },
             SolidKind::PlanePlane { .. } => refused("These planes are the same"),
+            SolidKind::Polygon { .. } | SolidKind::Pyramid { .. } => refused(
+                "These corners are too far apart: a figure here has to fit into half of the space",
+            ),
+            SolidKind::Cube { a, b, .. } => match (values.get(a), values.get(b)) {
+                (Some(SValue::Point(a)), Some(SValue::Point(b))) if 3.0 * dot(*a, *b) <= 1.0 => {
+                    refused("This edge is too long: a cube here fills half of the space when its edges span 70.5°")
+                }
+                _ => Err(GeometryError::DegenerateDefinition),
+            },
             _ => Err(GeometryError::DegenerateDefinition),
         }
     }
@@ -1117,7 +1564,7 @@ mod tests {
     }
 
     fn value(c: &Construction, id: SolidId) -> SValue {
-        c.sphere_values()[&id]
+        c.sphere_values()[&id].clone()
     }
 
     fn place(c: &Construction, id: SolidId) -> V4 {
@@ -1332,6 +1779,7 @@ mod tests {
                 c: p[2],
             };
             let plane = c.add_solid(plane).unwrap();
+            let (a, b, d) = (p[0], p[1], p[2]);
             let through = p[3];
             let line = c.add_solid(SolidKind::PerpLine { through, plane });
             let line = line.unwrap();
@@ -1350,7 +1798,18 @@ mod tests {
                 };
                 c.add_solid(kind).unwrap()
             });
-            (foot, circle.unwrap(), hits, sphere)
+            let circle = circle.unwrap();
+            let base = p[..3].to_vec();
+            let solids = [
+                SolidKind::Circle { a, b, c: d },
+                SolidKind::Polygon {
+                    vertices: base.clone(),
+                },
+                SolidKind::Pyramid { base, apex: p[3] },
+                SolidKind::Cube { a, b, c: d },
+            ];
+            let solids = solids.map(|kind| c.add_solid(kind).unwrap());
+            (foot, circle, hits, sphere, solids)
         };
         let curved = build(&mut c, &p);
         let plain = build(&mut e, &q);
@@ -1370,6 +1829,18 @@ mod tests {
         assert!(of(SolidQuantity::Radius, curved.1, plain.1, 1));
         assert!(of(SolidQuantity::Length, curved.1, plain.1, 1));
         assert!(of(SolidQuantity::Area, curved.3, plain.3, 2));
+        use SolidQuantity::{Area, Length, Perimeter, Volume};
+        let check = |i: usize, quantity: SolidQuantity, power: i32| {
+            let (now, was) = (curved.4[i], plain.4[i]);
+            assert!(of(quantity, now, was, power), "{i} {quantity:?}");
+        };
+        check(0, Length, 1);
+        check(1, Area, 2);
+        check(1, Perimeter, 1);
+        check(2, Area, 2);
+        check(2, Volume, 3);
+        check(3, Area, 2);
+        check(3, Volume, 3);
     }
 
     #[test]
@@ -1404,6 +1875,19 @@ mod tests {
                 center: o,
                 radius: PI - 1e-6,
             },
+            SolidKind::Pyramid {
+                base: vec![p[5], a, b],
+                apex: d,
+            },
+            SolidKind::Polygon {
+                vertices: vec![p[4], b, d],
+            },
+            SolidKind::Sector {
+                center: p[4],
+                start: a,
+                end: d,
+            },
+            SolidKind::Circle { a, b, c: p[5] },
             SolidKind::Measure {
                 quantity: SolidQuantity::Distance,
                 targets: vec![o, p[4]],
@@ -1419,8 +1903,7 @@ mod tests {
         c.add_point(crate::Vec2::new(0.3, 0.4)).unwrap();
         let far = c.add_point(crate::Vec2::new(-0.5, 0.0)).unwrap();
         c.add_line(crate::ObjectId(1), far).unwrap();
-        // A line of a grid ends on the chord between two of its places, a little farther out.
-        let reach = FADE.1 * 1.01;
+        let reach = FADE.1 * (1.0 + PARAMETER_TOLERANCE);
         // Every multiple of a quarter turn among them.
         for k in 0..=240 {
             let turn = TAU * f64::from(k) / 240.0;
@@ -1437,6 +1920,36 @@ mod tests {
                     let jump = |w: &[Vec3]| w[0].sub(w[1]).length() > 2.0;
                     assert!(!runs.iter().any(|run| run.windows(2).any(jump)));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_sides_of_a_solid_are_seen_from_outside_the_same_way_round() {
+        let (mut c, p) = with(&[
+            v(0.1, -0.3, 0.2),
+            v(0.5, 0.1, -0.1),
+            v(-0.3, 0.4, 0.0),
+            v(0.1, 0.2, -0.7),
+        ]);
+        let [a, b, d] = [p[0], p[1], p[2]];
+        let cube = SolidKind::Cube { a, b, c: d };
+        for solid in [(cube, 6), (pyramid(&p), 4)] {
+            // Not so far round that the place at infinity comes to lie in it: then it is all there is but the hole.
+            let id = c.add_solid(solid.0).unwrap();
+            for turn in [0.0, 0.4, 1.0, 5.0, 5.5] {
+                let items = c.sphere_solid_items(turn);
+                let mut size = 0.0;
+                let mut sides = std::collections::HashSet::new();
+                for item in items.iter().filter(|item| item.id == Some(id)) {
+                    if let ItemKind::Polygon { ring } = &item.kind {
+                        for i in 1..ring.len() - 1 {
+                            size += ring[0].dot(ring[i].cross(ring[i + 1]));
+                        }
+                        sides.insert(item.label.clone());
+                    }
+                }
+                assert!(size > 0.0 && sides.len() == solid.1, "{turn} {size}");
             }
         }
     }
@@ -1678,6 +2191,360 @@ mod tests {
         assert!(c.sphere_point_seen(id, 0.0).is_some() && c.sphere_point_seen(id, PI).is_none());
     }
 
+    /// The corners of a regular tetrahedron as far from the origin as `radius`.
+    fn tetrahedron(radius: f64) -> [Vec3; 4] {
+        let corner = |x, y, z| v(x, y, z).scale((radius / 2.0).tan() / 3.0f64.sqrt());
+        [
+            corner(1.0, 1.0, 1.0),
+            corner(1.0, -1.0, -1.0),
+            corner(-1.0, 1.0, -1.0),
+            corner(-1.0, -1.0, 1.0),
+        ]
+    }
+
+    fn pyramid(p: &[SolidId]) -> SolidKind {
+        SolidKind::Pyramid {
+            base: p[..3].to_vec(),
+            apex: p[3],
+        }
+    }
+
+    #[test]
+    fn solids_that_fill_the_space_have_their_share_of_it() {
+        let whole = 2.0 * PI * PI;
+        // Sixteen tetrahedra between the four axes, whose angles are all right ones.
+        let (mut c, p) = with(&[
+            v(0.0, 0.0, 0.0),
+            v(1.0, 0.0, 0.0),
+            v(0.0, 1.0, 0.0),
+            v(0.0, 0.0, 1.0),
+        ]);
+        let corner = c.add_solid(pyramid(&p)).unwrap();
+        assert!(near(
+            number(&c, SolidQuantity::Volume, &[corner]),
+            whole / 16.0
+        ));
+        assert!(near(number(&c, SolidQuantity::Area, &[corner]), 2.0 * PI));
+        // Six hundred with edges of 36°.
+        let sine = ((1.0 - 36.0f64.to_radians().cos()) * 0.75).sqrt();
+        let (mut c, p) = with(&tetrahedron(sine.asin()));
+        assert!(near(number(&c, SolidQuantity::Distance, &p[..2]), PI / 5.0));
+        let small = c.add_solid(pyramid(&p)).unwrap();
+        assert!(near(
+            number(&c, SolidQuantity::Volume, &[small]),
+            whole / 600.0
+        ));
+        // Eight cubes with edges of 60°, wherever they are.
+        for by in [v(0.0, 0.0, 0.0), v(0.7, -0.4, 1.2), v(-30.0, 2.0, 5.0)] {
+            let ends = [
+                v(0.0, 0.0, 0.0),
+                v((PI / 6.0).tan(), 0.0, 0.0),
+                v(0.1, 0.9, 0.3),
+            ];
+            let (mut c, p) = with(&ends.map(|q| moved(q, by)));
+            let [a, b, d] = [p[0], p[1], p[2]];
+            let cube = c.add_solid(SolidKind::Cube { a, b, c: d }).unwrap();
+            assert!(near(
+                number(&c, SolidQuantity::Volume, &[cube]),
+                whole / 8.0
+            ));
+            // Each of its faces is a square with four angles of 109.5°.
+            let faces = 6.0 * (4.0 * (-1.0f64 / 3.0).acos() - TAU);
+            assert!(near(number(&c, SolidQuantity::Area, &[cube]), faces));
+        }
+    }
+
+    #[test]
+    fn a_solid_is_the_sum_of_its_parts() {
+        let (mut c, p) = with(&[
+            v(0.5, 0.1, -0.2),
+            v(-0.4, 0.6, -0.1),
+            v(-0.1, -0.7, -0.3),
+            v(0.1, 0.0, 0.8),
+            v(0.0, 0.0, 0.1),
+        ]);
+        let mut size = |ids: [usize; 4]| {
+            let solid = c.add_solid(pyramid(&ids.map(|i| p[i]))).unwrap();
+            number(&c, SolidQuantity::Volume, &[solid])
+        };
+        let whole = size([0, 1, 2, 3]);
+        assert!(near(whole, size([3, 1, 2, 0])));
+        let parts = [[0, 1, 2, 4], [0, 1, 3, 4], [0, 2, 3, 4], [1, 2, 3, 4]];
+        assert!(near(whole, parts.map(&mut size).iter().sum()));
+        // So is a triangle, and its sides are as long as they are.
+        let triangle = |ids: [usize; 3]| SolidKind::Polygon {
+            vertices: ids.map(|i| p[i]).to_vec(),
+        };
+        let middle = SolidKind::Midpoint { a: p[0], b: p[1] };
+        let middle = c.add_solid(middle).unwrap();
+        let all = c.add_solid(triangle([0, 1, 2])).unwrap();
+        let halves = [p[0], p[1]].map(|corner| {
+            let vertices = vec![corner, middle, p[2]];
+            c.add_solid(SolidKind::Polygon { vertices }).unwrap()
+        });
+        let area = |id| number(&c, SolidQuantity::Area, &[id]);
+        assert!(near(area(all), area(halves[0]) + area(halves[1])));
+        let far = |i: usize, j: usize| number(&c, SolidQuantity::Distance, &[p[i], p[j]]);
+        let around = number(&c, SolidQuantity::Perimeter, &[all]);
+        assert!(near(around, far(0, 1) + far(1, 2) + far(2, 0)));
+    }
+
+    #[test]
+    fn the_cube_is_regular_and_grows_to_half_of_the_space() {
+        let (a, b, d) = (v(0.1, 0.0, 0.1), v(0.4, 0.1, 0.0), v(0.0, 0.3, 0.2));
+        let (mut c, p) = with(&[a, b, d]);
+        let kind = SolidKind::Cube {
+            a: p[0],
+            b: p[1],
+            c: p[2],
+        };
+        let cube = c.add_solid(kind.clone()).unwrap();
+        let SValue::Body { faces, .. } = value(&c, cube) else {
+            panic!("not a solid");
+        };
+        let [a, b, d] = [a, b, d].map(lift);
+        // The given edge is one of its edges, all are as long, and every face is flat.
+        for end in [a, b] {
+            assert!(faces.iter().flatten().any(|q| close(*q, end)));
+        }
+        for face in &faces {
+            for i in 0..4 {
+                assert!(near(distance(face[i], face[(i + 1) % 4]), distance(a, b)));
+            }
+            let normal = pole(face[0], face[1], face[2]).unwrap();
+            assert!(near(dot(normal, face[3]), 0.0));
+        }
+        // One face lies in the plane of the three points, on the side of the third.
+        let normal = pole(a, b, d).unwrap();
+        let lies = |f: &&Vec<V4>| f.iter().all(|q| near(dot(normal, *q), 0.0));
+        let floor = faces.iter().find(lies).expect("a face in the plane");
+        let toward = cross(normal, a, b);
+        assert!(floor
+            .iter()
+            .all(|q| dot(*q, toward) * dot(d, toward) > -1e-12));
+        // It stands up on the side it does in flat space.
+        let mirror = |a: Vec3, b: Vec3, c: Vec3, x: Vec3| b.sub(a).cross(c.sub(a)).dot(x.sub(a));
+        let [p0, p1, p2] = [a, b, d].map(chart);
+        let SValue::Body { middle, .. } = value(&c, cube) else {
+            panic!("not a solid");
+        };
+        assert!(mirror(p0, p1, p2, chart(middle)) > 0.0);
+        // Near the longest edge it is nearly half of the space, and beyond it there is none.
+        let long = (1.0f64 / 3.0).acos();
+        let with_edge = |edge: f64| {
+            let (mut c, p) = with(&[
+                v(0.0, 0.0, 0.0),
+                v((edge / 2.0).tan(), 0.0, 0.0),
+                v(0.0, 1.0, 0.0),
+            ]);
+            let [a, b, d] = [p[0], p[1], p[2]];
+            let cube = c.add_solid(SolidKind::Cube { a, b, c: d })?;
+            Ok::<f64, GeometryError>(number(&c, SolidQuantity::Volume, &[cube]))
+        };
+        let most = with_edge(long - 1e-6).unwrap();
+        assert!(most < PI * PI && most > PI * PI - 0.03, "{most}");
+        assert!(
+            matches!(with_edge(long + 1e-6), Err(GeometryError::Refused(m))
+            if m.contains("too long"))
+        );
+    }
+
+    #[test]
+    fn circles_and_tangents_touch_what_they_should() {
+        let (mut c, p) = with(&[
+            v(0.4, 0.2, -0.3),
+            v(-0.6, 0.8, 0.1),
+            v(0.2, -0.5, 1.4),
+            v(-3.0, 1.0, 2.0),
+        ]);
+        let [a, b, d, e] = [p[0], p[1], p[2], p[3]];
+        let at = |c: &Construction, id| place(c, id);
+        // A circle through three points is as far from its centre at each of them.
+        let circle = c.add_solid(SolidKind::Circle { a, b, c: d }).unwrap();
+        let SValue::Circle { center, radius, .. } = value(&c, circle) else {
+            panic!("not a circle");
+        };
+        assert!(radius < FRAC_PI_2);
+        assert!([a, b, d]
+            .iter()
+            .all(|q| near(distance(center, at(&c, *q)), radius)));
+        let curve = value(&c, circle).curve().unwrap();
+        let normal = pole(at(&c, a), at(&c, b), at(&c, d)).unwrap();
+        for i in 0..12 {
+            let q = curve.at(f64::from(i));
+            assert!(near(distance(center, q), radius) && near(dot(q, normal), 0.0));
+        }
+        // An arc and its sector: a third of a circle, a third of its length and area.
+        let turned_to = c
+            .add_solid(SolidKind::Line { a, b })
+            .and_then(|axis| {
+                c.add_solid(SolidKind::PerpPlane { through: a, a, b })?;
+                c.add_solid(SolidKind::Rotate {
+                    point: d,
+                    axis,
+                    degrees: 120.0,
+                })
+            })
+            .unwrap();
+        // About the foot of the third point on the line both are as far.
+        let foot = {
+            let (x, y, z) = (at(&c, a), at(&c, b), at(&c, d));
+            let along = heading(x, y).unwrap();
+            chart(unit(mix(dot(z, x), x, dot(z, along), along)).unwrap())
+        };
+        let center = c.add_solid_point(foot).unwrap();
+        let (start, end) = (d, turned_to);
+        let arc = c.add_solid(SolidKind::Arc { center, start, end }).unwrap();
+        let sector = c
+            .add_solid(SolidKind::Sector { center, start, end })
+            .unwrap();
+        let r = number(&c, SolidQuantity::Distance, &[center, d]);
+        let third = TAU / 3.0;
+        let of = |quantity, id| number(&c, quantity, &[id]);
+        assert!(near(of(SolidQuantity::Length, arc), third * r.sin()));
+        assert!(near(
+            of(SolidQuantity::Area, sector),
+            third * (1.0 - r.cos())
+        ));
+        let around = third * r.sin() + 2.0 * r;
+        assert!(near(of(SolidQuantity::Perimeter, sector), around));
+        assert!(close(
+            value(&c, arc).curve().unwrap().at(third),
+            at(&c, end)
+        ));
+        let half = SolidKind::Semicircle { a, b, toward: d };
+        let half = c.add_solid(half).unwrap();
+        assert!(close(value(&c, half).curve().unwrap().at(PI), at(&c, b)));
+        // Tangents from a point come as near to the centre as the sphere is large, and so does the plane at a point of it.
+        let ball = |c: &mut Construction, kind: SolidKind| {
+            let sphere = c.add_solid(kind).unwrap();
+            let SValue::Sphere { center, radius } = value(c, sphere) else {
+                panic!("not a sphere");
+            };
+            (sphere, center, radius)
+        };
+        let kind = SolidKind::SphereRadius {
+            center: b,
+            radius: 0.5,
+        };
+        let (sphere, center, radius) = ball(&mut c, kind);
+        for (from, index) in [(e, 0), (e, 1), (d, 0), (d, 1)] {
+            let kind = SolidKind::TangentLine {
+                sphere,
+                from,
+                toward: if from == e { d } else { e },
+                index,
+            };
+            let line = c.add_solid(kind).unwrap();
+            let SValue::Straight { a, d, .. } = value(&c, line) else {
+                panic!("not a line");
+            };
+            let nearest = dot(a, center).hypot(dot(d, center)).acos();
+            assert!((nearest - radius).abs() < 1e-7);
+        }
+        let kind = SolidKind::Sphere {
+            center: b,
+            through: a,
+        };
+        let (sphere, center, radius) = ball(&mut c, kind);
+        let plane = c.add_solid(SolidKind::TangentPlane { sphere, point: a });
+        let SValue::Plane { normal, .. } = value(&c, plane.unwrap()) else {
+            panic!("not a plane");
+        };
+        assert!(near(dot(normal, at(&c, a)), 0.0));
+        assert!(near(dot(normal, center).abs(), radius.sin()));
+    }
+
+    #[test]
+    fn halves_and_motions_keep_distances() {
+        let (mut c, p) = with(&[
+            v(0.4, 0.2, -0.3),
+            v(-0.6, 0.8, 0.1),
+            v(0.2, -0.5, 1.4),
+            v(-3.0, 1.0, 2.0),
+        ]);
+        let [a, b, d, e] = [p[0], p[1], p[2], p[3]];
+        let at = |c: &Construction, id| place(c, id);
+        let plane = c.add_solid(SolidKind::BisectorPlane { a, b }).unwrap();
+        for held in [v(0.0, 0.0, 0.0), v(0.3, 1.0, -2.0), v(9.0, 0.1, 4.0)] {
+            let kind = SolidKind::PointOn {
+                object: plane,
+                at: held,
+            };
+            let q = c.add_solid(kind).unwrap();
+            let q = at(&c, q);
+            assert!(near(distance(q, at(&c, a)), distance(q, at(&c, b))));
+        }
+        let line = c.add_solid(SolidKind::AngleBisector { a, vertex: b, b: d });
+        let on = SolidKind::PointOn {
+            object: line.unwrap(),
+            at: v(0.4, 0.0, 0.0),
+        };
+        let on = c.add_solid(on).unwrap();
+        let half = |c: &Construction, end| number(c, SolidQuantity::Angle, &[end, b, on]);
+        assert!(near(half(&c, a), half(&c, d)));
+        assert!(near(
+            2.0 * half(&c, a),
+            number(&c, SolidQuantity::Angle, &[a, b, d])
+        ));
+        let axis = c.add_solid(SolidKind::Line { a, b }).unwrap();
+        let motions: [&dyn Fn(SolidId) -> SolidKind; 3] = [
+            &|point| SolidKind::Reflect { point, plane },
+            &|point| SolidKind::Rotate {
+                point,
+                axis,
+                degrees: 73.0,
+            },
+            &|point| SolidKind::Translate {
+                point,
+                from: a,
+                to: b,
+            },
+        ];
+        for motion in motions {
+            let moved = [a, b, d, e].map(|p| c.add_solid(motion(p)).unwrap());
+            for (i, j) in [(0, 1), (0, 2), (1, 3), (2, 3)] {
+                let far = |p: [SolidId; 4]| distance(at(&c, p[i]), at(&c, p[j]));
+                assert!(near(far(moved), far([a, b, d, e])));
+            }
+        }
+        // The mirror swaps the two points, the axis stays, and the shift takes the one to the other.
+        let mirrored = c.add_solid(SolidKind::Reflect { point: a, plane });
+        assert!(close(at(&c, mirrored.unwrap()), at(&c, b)));
+        let shifted = SolidKind::Translate {
+            point: a,
+            from: a,
+            to: b,
+        };
+        let shifted = c.add_solid(shifted).unwrap();
+        assert!(close(at(&c, shifted), at(&c, b)));
+        let turned = SolidKind::Rotate {
+            point: b,
+            axis,
+            degrees: 73.0,
+        };
+        let turned = c.add_solid(turned).unwrap();
+        assert!(close(at(&c, turned), at(&c, b)));
+        // About the upward axis it turns as in flat space: x comes to y.
+        let (mut c, p) = with(&[v(0.0, 0.0, 0.0), v(0.0, 0.0, 0.5), v(0.3, 0.0, 0.0)]);
+        let axis = c.add_solid(SolidKind::Line { a: p[0], b: p[1] }).unwrap();
+        let point = p[2];
+        let degrees = 90.0;
+        let kind = SolidKind::Rotate {
+            point,
+            axis,
+            degrees,
+        };
+        let turned = c.add_solid(kind).unwrap();
+        assert!(
+            c.solid_point(turned)
+                .unwrap()
+                .sub(v(0.0, 0.3, 0.0))
+                .length()
+                < 1e-12
+        );
+    }
+
     #[test]
     fn what_the_space_has_not_is_refused() {
         let (mut c, p) = with(&[
@@ -1690,21 +2557,11 @@ mod tests {
         let before = c.clone();
         let kinds = [
             SolidKind::Ray { a, b },
-            SolidKind::Circle { a, b, c: d },
-            SolidKind::BisectorPlane { a, b },
-            SolidKind::Cube { a, b, c: d },
-            SolidKind::Pyramid {
+            SolidKind::Prism {
                 base: vec![a, b, d],
-                apex: p[3],
+                top: p[3],
             },
-            SolidKind::Polygon {
-                vertices: vec![a, b, d],
-            },
-            SolidKind::Translate {
-                point: a,
-                from: b,
-                to: d,
-            },
+            SolidKind::Vector { a, b },
         ];
         for kind in kinds {
             let refused = matches!(c.add_solid(kind), Err(GeometryError::Refused(m))
@@ -1721,6 +2578,10 @@ mod tests {
                 if m.contains("opposite")));
         }
         assert!(near(number(&c, SolidQuantity::Distance, &[a, p[3]]), PI));
+        let far = SolidKind::Polygon {
+            vertices: vec![a, b, p[3]],
+        };
+        assert!(matches!(c.add_solid(far), Err(GeometryError::Refused(m)) if m.contains("half")));
         assert!(matches!(
             c.add_solid(SolidKind::Plane { a, b, c: p[3] }),
             Err(GeometryError::DegenerateDefinition)

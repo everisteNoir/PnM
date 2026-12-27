@@ -188,8 +188,11 @@
   /** What hyperbolic space (the ball) leaves out: planes are not parallel in one way there, and nothing keeps its shape when it is moved along itself or scaled. */
   const FLAT_3D_ONLY = new Set<DockItem>(['function', 'parallel_plane', 'prism', 'vector', 'dilate', 'cylinder', 'solid_cone', 'frustum', 'revolution', 'cone', 'tilted_plane', 'dandelin']);
   /** What the closed space leaves out as well: no two lines are parallel there, and a ray comes back to where it began. */
-  const NOT_CLOSED = new Set<DockItem>(['parallel', 'ray', 'angle_bisector', 'tangent_line', 'perpendicular_bisector', 'tangent', 'circle_three', 'semicircle', 'arc', 'sector', 'polygon', 'cube', 'pyramid', 'measure_perimeter', 'reflect', 'rotate', 'translate']);
-  const LABELS_BALL: Record<string, string> = { parallel: 'Limiting parallels to a line', cube: 'Cube (its angles are below 90°)' };
+  const NOT_CLOSED = new Set<DockItem>(['parallel', 'ray']);
+  const LABELS_CURVED: Record<string, Record<string, string>> = {
+    ball: { parallel: 'Limiting parallels to a line', cube: 'Cube (its angles are below 90°)' },
+    closed: { cube: 'Cube (its angles are above 90°)' },
+  };
   const LABELS_3D: Record<string, string> = {
     intersection: 'Intersect (line, plane, sphere, cone)', perpendicular: 'Line perpendicular to a plane', parallel: 'Line parallel to a line',
     vector: 'Vector', tangent: 'Tangent plane to a sphere', perpendicular_bisector: 'Bisector plane of a segment', angle_bisector: 'Angle bisector (line)', angle: 'Angle between three points', reflect: 'Reflect in plane', rotate: 'Rotate about a line', circle_radius: 'Sphere with radius',
@@ -319,7 +322,8 @@
   }
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
-  const labelOf = (id: DockItem, view: string) => (view === '2d' && !SPACE_ONLY.includes(id) ? undefined : (view === '3d' ? undefined : LABELS_BALL[id]) ?? LABELS_3D[id]) ?? toolMeta(id).label;
+  // The solids beside a surface of the hyperbolic plane are those of its space.
+  const labelOf = (id: DockItem, view: string) => (view === '2d' && !SPACE_ONLY.includes(id) ? undefined : LABELS_CURVED[view === '2d' ? 'ball' : view]?.[id] ?? LABELS_3D[id]) ?? toolMeta(id).label;
   const iconOf = (id: DockItem, view: string) => ((view !== '2d' || SPACE_ONLY.includes(id)) && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
   const groupOf = (id: DockItem, among = families) => among.find((group) => group.tools.includes(id));
   const isActive = (id: DockItem) => tool === id;
@@ -336,7 +340,7 @@
   // On a globe or a surface the app builds, so its words go where the 3D view shows its own.
   $: if (onGlobe) space3d?.announce(status);
   /** Which set of tool names and icons the dock shows: the globe is built with the plane's tools. */
-  $: dockView = mode !== '3d' || round ? '2d' : hyper ? 'ball' : '3d';
+  $: dockView = mode !== '3d' || round ? '2d' : hyper ? 'ball' : closed ? 'closed' : '3d';
   /** Whether the 3D view shows objects of space (not the plane's figure on a globe or a surface). */
   $: solids3d = mode === '3d' && !round && !(hyper && onSurface) && !traits.sheet;
   $: if (onGlobe) space3d?.select(selectedId, marqueeIds);
@@ -2121,7 +2125,7 @@
     if (next) void tick().then(() => { if (mode === '3d' && !round) setTool(next); });
   }
 
-  const CLOSED = 'Spherical space, the 3-sphere · a straight line comes back to where it began, a plane is a sphere · the flat figure is your 2D construction · Turn brings the far half near';
+  const CLOSED = 'Spherical space, the 3-sphere · straight lines close up, planes are spheres · Turn brings the far half near';
 
   /** Shows a spherical document in 3D as the globe, or as the space in which the figure lies on one plane of many. */
   function showSphere(next: SphereId, remove = false): void {
@@ -2140,6 +2144,7 @@
       refreshSpace(false);
       space3d?.fit();
       status = closed ? CLOSED : traits.inSpace;
+      space3d?.announce(status);
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -2165,6 +2170,7 @@
       foldUp();
       refreshSpace();
       status = hyper ? surfaceStatus() : closed ? CLOSED : traits.globe || traits.sheet ? traits.inSpace : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
+      if (closed) space3d?.announce(status);
     } else {
       mode = '2d';
       useStored(false);
@@ -4983,7 +4989,7 @@
       <span class="file-name">{filename.replace(/\.pnm\.json$/i, '')}</span>
       {#if mode === '3d'}
         <span class="file-name tag3d" transition:unfold={{ gap: 8 }}>{round ? snapshot.objects.length : spaceItems} {(round ? snapshot.objects.length : spaceItems) === 1 ? 'object' : 'objects'}</span>
-        {#if !round}<label class="zchip" transition:unfold={{ gap: 8 }} data-tip="Height of the plane new points are placed on">z <input type="number" step={hyper ? 0.1 : 0.5} bind:value={workZ3d} aria-label="Work plane height" /></label>{/if}
+        {#if !round}<label class="zchip" transition:unfold={{ gap: 8 }} data-tip="Height of the plane new points are placed on">z <input type="number" step={hyper || closed ? 0.1 : 0.5} bind:value={workZ3d} aria-label="Work plane height" /></label>{/if}
       {/if}
       <input bind:this={fontInput} class="visually-hidden" type="file" accept=".ttf,font/ttf" onchange={handleFontFile} />
       <input bind:this={fileInput} class="visually-hidden" type="file" accept=".json,.pnm.json,.ggb,application/json" onchange={handleFileOpen} />

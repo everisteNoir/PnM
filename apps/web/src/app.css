@@ -412,6 +412,12 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .tag3d { opacity: .55; }
 .zchip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--subtle); }
 .zchip input { width: 48px; padding: 3px 5px; color: #fff; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; font: inherit; }
+/* On a phone a space with a choice of models has no room for it at the top: it stands beside the view pill. */
+@media (max-width: 480px) {
+  body:has(.hud-right .view-toggle) .zchip { position: absolute; left: 252px; top: calc(100dvh - 57px); }
+  .hud-right:has(.view-toggle) { gap: 5px; }
+  .hud-right .glass-button.view-toggle { padding: 0 9px; }
+}
 
 /* ---- Touch and small screens ---- */
 html, body { overscroll-behavior: none; }

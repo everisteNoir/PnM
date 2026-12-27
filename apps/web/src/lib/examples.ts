@@ -450,6 +450,24 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'three-sphere',
+    title: 'Four corners, all of them right',
+    blurb: 'A tetrahedron of spherical space with edges a quarter of the way round. All the angles of its faces are right ones, and so are those between them. Sixteen of these fill the whole space, 2π². Move Turn to see it from the far side.',
+    kind: '3D',
+    build: (engine) => {
+      engine.new_document('spherical');
+      engine.set_sphere_space(true, false);
+      const add = (type: string, data: object) => engine.add_solid(JSON.stringify({ type, data }));
+      const [o, a, b, c] = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]].map(([x, y, z]) => engine.add_solid_point(x, y, z));
+      const solid = add('pyramid', { base: [o, a, b], apex: c });
+      for (const targets of [[a, o, b], [o, a, b], [a, b, o], [a, c, b]]) add('measure', { quantity: 'angle', targets });
+      add('measure', { quantity: 'volume', targets: [solid] });
+      steps(engine, [
+        { action: 'orbit', orbit: { yaw: 0.9 + Math.PI * 2, pitch: 0.45, zoom: 1 }, easing: 'linear', duration_ms: 9000, caption: 'Every edge is a quarter of a line, every angle is 90°' },
+      ]);
+    },
+  },
+  {
     id: 'orbit',
     title: 'A point around a sphere',
     blurb: 'A 3D point on a formula circles a sphere, then the camera turns around it.',

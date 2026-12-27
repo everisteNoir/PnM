@@ -2344,6 +2344,61 @@ const TESTS = [
     await page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D')`, 'the torus');
     expect(await page.evaluate(`document.querySelectorAll('input[aria-label^="p:"]').length`) === 1, 'the slider is not there on the torus');
   })],
+  ['builds in spherical space, whose lines close up, and turns its far half near', (page) => inked(page, async () => {
+    const places = [[-.5, -.3, 0, 'A'], [.1, -.4, 0, 'B'], [-.2, .3, 0, 'C']];
+    const solids = places.map(([x, y, z, label], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([spot(1, .6, .5)], { solids, next_solid_id: 4, geometry: { family: 'spherical', model: 'sphere', space: true } }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`['A', 'B', 'C'].every((name) => words[name])`, 'the points in the space');
+    await still3d(page);
+    expect(await page.evaluate(`document.querySelector('button.view-toggle').textContent`) === '3D space', 'the space does not open');
+    const all = () => page.evaluate('JSON.parse(eng.solids_json())');
+    const built = async (count, what) => { await page.until(`JSON.parse(eng.solids_json()).length === ${count}`, what); await still3d(page); return (await all()).at(-1); };
+    const where = async (name) => { const { x, y } = await page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(), { x, y } = words[${JSON.stringify(name)}]; return { x: b.x + x - 9, y: b.y + y + 9 }; })()`); return [x, y]; };
+    const click = async (...names) => { for (const name of names) await page.click(...await where(name)); };
+    await pick(page, 'Cube');
+    expect(await page.evaluate(`!!document.querySelector('.dock-button[aria-label="Cube (its angles are above 90°)"]')`), 'the cube is not named by its angles');
+    await click('A', 'B', 'C');
+    expect((await built(4, 'a cube')).kind.type === 'cube', 'the cube');
+    await pick(page, 'Volume');
+    const [[a, b], c] = [await Promise.all([where('A'), where('B')]), await where('C')];
+    await page.click((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 12);
+    expect((await built(5, 'the volume of the cube')).kind.data.targets[0] === 4, `the volume is of ${JSON.stringify((await all()).at(-1).kind)}`);
+    await pick(page, 'Line');
+    await click('A', 'C');
+    expect((await built(6, 'a line')).kind.type === 'line', 'the line');
+    await page.key('Escape');
+    await page.key('v');
+    // Half a turn is only a way to look: what is drawn moves and the document does not.
+    const kept = JSON.stringify(await all()), slider = 'input[aria-label^="Turn: brings the far half"]';
+    if (!await page.evaluate(`!!document.querySelector('${slider}')`)) await page.press('button[aria-label="Geometry"]');
+    await page.until(`document.querySelector('${slider}')`, 'the Turn slider');
+    await still3d(page);
+    const near = await where('A');
+    await page.press('.bend-marks button', '180°');
+    await page.until(`document.querySelector('${slider}').value > 3.1`, 'the slider at half a turn');
+    await still3d(page);
+    const far = await where('A');
+    expect(Math.hypot(far[0] - near[0], far[1] - near[1]) > 20, 'the space did not turn');
+    expect(JSON.stringify(await all()) === kept, 'the turn changed the document');
+    // A point is dragged where it is seen, and goes with the pointer.
+    await page.drag(far, [far[0] + 30, far[1] + 10]);
+    await page.until(`JSON.stringify(eng.solids_json()) !== ${JSON.stringify(JSON.stringify(kept))}`, 'the point to be dragged');
+    await still3d(page);
+    const then = await where('A');
+    expect(Math.hypot(then[0] - far[0] - 30, then[1] - far[1] - 10) < 6, `the point went from ${far} to ${then}`);
+    await page.press('button[aria-label="Undo"]');
+    await page.until(`JSON.parse(eng.solids_json())[0].kind.data.position.x === -.5`, 'the drag to be one step');
+    // The globe has no room for what is built in the space.
+    await page.press('.surface-wrap > button');
+    await page.press('.curv-menu button', 'Globe');
+    await page.until(`document.body.innerText.includes('No meaning there: the 3D objects')`, 'why the globe cannot be shown');
+    expect((await all()).length === 6, 'the solids are gone');
+  })],
   ['opens drawings on the saddle and in the disk, which are no longer offered to others', async (page) => {
     const chips = `[...document.querySelectorAll('.domain-row[aria-label="Space"] button')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
     await openDraft(page, { family: 'riemannian', model: 'conformal_plane', surface: { kind: 'saddle', size: .25 } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 2 } } } }]);
