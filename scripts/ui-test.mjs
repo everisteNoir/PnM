@@ -1747,9 +1747,9 @@ const TESTS = [
     await start(page);
     await space(page, 'Torus');
     await bent(page);
-    // The rectangle is 12 by 8 about the middle of the window.
+    // The rectangle is 12 by 8, and its middle stands higher the taller the panel is: at 360 where the letters are large.
     await page.key('s');
-    await page.click(400, 360);
+    await page.click(400, 330);
     await page.click(880, 440);
     await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment on the torus');
     let draft = await page.draft();
