@@ -306,7 +306,12 @@
   /** Whether the panel at the bottom is on screen. */
   /** The surfaces of Riemann's entry are chosen and changed in space too; the other planes are bent in the flat view. */
   $: bendHere = mode === '2d' || closed || !!surfaceKind || !!traits.glued || !!traits.net || !!traits.finite || inversive || proj;
-  $: bendShown = (bendable || proj || hilbert) && !landing && !embedded && bendHere && bendOpen;
+  $: bendShown = (bendable || proj || hilbert) && !landing && !embedded && bendHere && bendOpen && !bendAside;
+  /** On a phone, upright or on its side, the panel makes way for the other sheets that stand at the bottom. */
+  $: bendAside = phone && (showInspector || presenting || tool === 'function');
+  const narrow = window.matchMedia('(max-width: 760px), (max-height: 520px)');
+  let phone = narrow.matches;
+  narrow.onchange = () => { phone = narrow.matches; };
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: inRoom = mode === '3d' && !round;
@@ -1423,7 +1428,7 @@
     const scale = WORLD_SCALE * view.zoom;
     const [x0, y0, x1, y1] = visibleWorld();
     // Clear of the tools above and of the panel below.
-    const top = 128, bottom = bendShown ? bendHeight + 64 : 64, side = 34;
+    const top = 128, bottom = bendReach + (bendReach ? 44 : 64), side = 34;
     const key = [x0, y0, x1, y1, bottom, inversive, mode].join();
     if (rimOf?.positions === positions && rimOf.key === key) return;
     if (rimOf?.positions === positions) for (const [id, was] of rim) if (was) positions.set(id, was); else positions.delete(id);
@@ -1773,8 +1778,13 @@
   // --- The norm of a normed plane and the domain of a Hilbert geometry ---
 
   function toggleBend(): void {
-    const wasOpen = bendOpen;
-    bendOpen = !bendOpen;
+    const wasOpen = bendShown;
+    if (bendOpen && bendAside) {
+      // Asked for, it comes back and what it made way for goes.
+      showInspector = false;
+      if (presenting) presentation.stopPresenting();
+      if (tool === 'function') setTool('select');
+    } else bendOpen = !bendOpen;
     bendAutoOpened = false;
     if (!bendOpen) planeOpen = null;
     try { window.localStorage.setItem('pnm-bend-open', String(bendOpen)); } catch { /* Storage may be unavailable. */ }
@@ -1927,7 +1937,7 @@
       const [wide, high] = traits.glued ? engine!.glued_domain() : [right - left, head - foot];
       // It stands between the tools and the panel, with room for a line of words above and under it.
       const ring = surfaceKind === 'ring', top = embedded ? 24 : dockFoot() + 34, bottom = embedded ? rect.height - takenBelow() - 24 : (document.getElementById('bend-panel')?.offsetTop ?? rect.height - 125) - 34;
-      const scale = Math.min(ring ? .88 * rect.width / wide : traits.glued ? frame.share * Math.min(rect.width, rect.height) : 2 * frame.share * Math.min(rect.width / wide, rect.height / high), (bottom - top) / high);
+      const scale = Math.min(ring ? .88 * rect.width / wide : traits.glued ? frame.share * Math.min(rect.width, rect.height) : 2 * frame.share * Math.min(rect.width / wide, rect.height / high), Math.max(80, bottom - top) / high);
       const [x, y] = traits.glued ? [0, 0] : [(left + right) / 2 * scale, (foot + head) / 2 * scale];
       return { x: -x, y: y + (ring || traits.net || traits.finite ? (top + bottom - rect.height) / 2 : Math.min(0, bottom - (rect.height + high * scale) / 2)), zoom: scale / WORLD_SCALE };
     }
@@ -1971,7 +1981,9 @@
   /** How far down the tools at the top reach. */
   const dockFoot = () => { const tools = document.querySelector<HTMLElement>('.dock'); return tools && tools.offsetTop < window.innerHeight / 2 ? tools.offsetTop + tools.offsetHeight : 72; };
   /** How much of the 3D view the panel covers. */
-  $: panelFoot = bendShown && bendHeight && mode === '3d' ? window.innerHeight - (document.getElementById('bend-panel')?.offsetTop ?? window.innerHeight) : 0;
+  $: panelFoot = mode === '3d' ? bendReach : 0;
+  /** How far up from the bottom the panel reaches. */
+  $: bendReach = bendShown && bendHeight ? window.innerHeight - (document.getElementById('bend-panel')?.offsetTop ?? window.innerHeight) : 0;
 
   // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
   let turning: { frame: number; from: string } | null = null;
@@ -2461,6 +2473,7 @@
   // --- What the presentation timeline shows now ---
   let presentation: Presentation;
   let presenting = false;
+  let presentHeight = 0;
   let presentTime = 0;
   let timelineAlpha: Map<number, number> | null = null;
   let timelineHighlight: number[] = [];
@@ -4850,7 +4863,7 @@
       action('fit', 'Fit to view', flat ? fitView : () => space3d?.fit(), 'F', 'View'),
       ...(canGrid ? [action('grid', 'Toggle the grid', toggleGrid, 'Shift G', 'View')] : []),
       ...(canAxes ? [action('axes', 'Toggle the axes', toggleAxes, 'Shift A', 'View')] : []),
-      ...(flat && bendable ? [action('curvature-panel', bendOpen ? 'Fold the curvature panel' : 'Open the curvature panel', toggleBend, 'Shift K', 'View')] : []),
+      ...(flat && bendable ? [action('curvature-panel', bendOpen && !bendAside ? 'Fold the curvature panel' : 'Open the curvature panel', toggleBend, 'Shift K', 'View')] : []),
       action('theme', look === 'space' ? 'Switch to the Manim theme' : 'Switch to the Space theme', () => setTheme(look === 'space' ? 'manim' : 'space'), undefined, 'View'),
       action('objects', 'Show or hide the Objects panel', toggleInspector, undefined, 'View'),
       action('dimension', flat ? 'Switch to 3D' : 'Switch to 2D', () => setMode(flat ? '3d' : '2d'), undefined, 'View'),
@@ -4883,7 +4896,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
+<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && mode === '3d' ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = !embedded; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
@@ -4938,7 +4951,7 @@
   {#if !embedded}
     <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} bind:tinted bind:status
       {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
-      {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
+      {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {dockFoot} />
 
     <div class="hud hud-left">
       <div class="menu-wrap">
@@ -5006,7 +5019,7 @@
     <div class="hud hud-right">
       <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
       <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
-      {#if bendHere}<button transition:unfold={{ gap: 8 }} class:active={bendOpen} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={bendOpen} aria-controls="bend-panel" data-tip={`${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
+      {#if bendHere}<button transition:unfold={{ gap: 8 }} class:active={bendOpen && !bendAside} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={bendOpen && !bendAside} aria-controls="bend-panel" data-tip={`${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html (entry ?? geometry).icon}</svg>
         {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}><MathText text={geometryName} /></span>{/key}
       </button>{/if}
@@ -5152,7 +5165,7 @@
     </aside>
   {/if}
 
-  <Presentation bind:this={presentation} bind:presenting bind:presentTime bind:timelineAlpha bind:timelineHighlight bind:timelineDraw bind:timelineIndicate bind:baseParameters bind:view bind:viewTarget bind:status
+  <Presentation bind:this={presentation} bind:presenting bind:presentHeight bind:presentTime bind:timelineAlpha bind:timelineHighlight bind:timelineDraw bind:timelineIndicate bind:baseParameters bind:view bind:viewTarget bind:status
     {engine} {canvas} {cosmosCanvas} {snapshot} {positions} {selectedId} {mode} {space3d} {parameters} {filename}
     {kick} {scheduleSave} {readParameters} {readGeometry} {downloadFile} />
 

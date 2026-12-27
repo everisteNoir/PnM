@@ -554,8 +554,8 @@ const trail = async (page, view, places, act) => {
   await page.evaluate(`(() => {
     const front = document.querySelector('${view}'), box = front.getBoundingClientRect(), small = document.createElement('canvas'), at = small.getContext('2d', { willReadFrequently: true });
     small.width = small.height = 120;
-    window.trail = [];
-    window.trailing = true;
+    // Each loop writes into its own list and ends with it: on a slow machine the next one can begin before this one has seen the end.
+    const trail = window.trail = [];
     const look = ([x, y]) => {
       at.clearRect(0, 0, 120, 120);
       for (const layer of front.parentElement.querySelectorAll('canvas')) if (layer.style.display !== 'none') {
@@ -567,14 +567,17 @@ const trail = async (page, view, places, act) => {
       for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) * d[i + 3] / 255; light += v; print = (print * 31 + v) % 1000003; }
       return { light, print };
     };
-    const step = () => { window.trail.push(${JSON.stringify(places)}.map(look)); if (window.trailing) requestAnimationFrame(step); };
+    window.moved = 0;
+    const step = () => { if (window.trail !== trail) return; trail.push(${JSON.stringify(places)}.map(look)); const [was, now] = trail.slice(-2).map((f) => f.map((p) => p.print).join()); if (now !== was) { window.moved = performance.now(); window.movedAt = trail.length; } requestAnimationFrame(step); };
     requestAnimationFrame(step);
   })()`);
-  await page.until('window.trail.length > 2', 'the first frames');
-  const before = await page.evaluate('window.trail.length');
+  const quiet = 'performance.now() - window.moved > 900 && window.trail.length - window.movedAt > 8';
+  await page.until(quiet, 'the picture before to come to rest', 45000);
+  await page.evaluate('(() => { window.movedAt -= window.trail.splice(0, window.trail.length - 2).length; window.acted = performance.now(); })()');
   await act();
-  await page.until(`(() => { const print = (f) => f.map((p) => p.print).join(), all = window.trail, last = print(all.at(-1)); return all.length > ${before} + 40 && all.slice(-30).every((f) => print(f) === last); })()`, 'the grid to come to rest', 30000);
-  return page.evaluate('(window.trailing = false, window.trail)');
+  // At rest: something has changed, and nothing for a while since, over enough pictures to tell on a slow machine too.
+  await page.until(`window.moved > window.acted && ${quiet}`, 'the grid to come to rest', 45000);
+  return page.evaluate('(() => { const done = window.trail; window.trail = null; return done; })()');
 };
 /** When each place has come half of its way, and the largest part of the way that one frame does. */
 const ways = (frames) => frames[0].map((_, k) => {
@@ -4968,13 +4971,63 @@ const TESTS = [
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     }
   }],
+  ['stands no panel over another and never moves the page, on a laptop, a tablet and a phone', async (page) => {
+    const faults = `(() => {
+      const box = (e) => e.getBoundingClientRect(), out = [], sheet = innerWidth <= 760 && document.querySelector('.inspector-open');
+      const meet = (a, b) => { const p = box(a), q = box(b); return Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1; };
+      // On a phone the list of objects is a sheet over what is at the bottom.
+      const panels = [...document.querySelectorAll('.bend-panel, .inspector-open, .present, .params, .function-dock, .zoom-pill, .dock, .hud > .glass-button, .hud .curv-toggle')].filter((e) => e.checkVisibility() && !(sheet && e !== sheet && box(e).bottom > box(sheet).top));
+      panels.forEach((a, i) => { for (const b of panels.slice(i + 1)) if (meet(a, b)) out.push((a.ariaLabel || a.className) + ' and ' + (b.ariaLabel || b.className)); });
+      for (const e of document.querySelectorAll('.app-shell, .stage')) if (box(e).top || box(e).left) out.push('the page moved');
+      return out;
+    })()`;
+    const rest = () => page.until(`document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`, 'the page to come to rest');
+    const check = async (where) => { await rest(); const found = await page.evaluate(faults); expect(!found.length, `${where}: ${found.join('; ')}`); };
+    try {
+      for (const [width, height] of [[1280, 800], [1024, 700], [820, 1180], [390, 844], [360, 740]]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await start(page);
+        const at = `at ${width} × ${height}`;
+        await page.press('.bend-marks button', 'positive');
+        await bent(page);
+        await check(`the sphere ${at}`);
+        // The examples are far down in the menu: none of it may push the page up.
+        await page.press('button[aria-label="Menu"]');
+        await page.press('[role="menuitem"]', 'Examples');
+        await page.until(`!!document.querySelector('#menu-examples')`, 'the examples');
+        await rest();
+        await page.press('#menu-examples button', 'Waves');
+        await page.until(`!!document.querySelector('.params')`, 'the slider of the example');
+        await check(`a slider ${at}`);
+        await page.press('button[aria-label="Presentation mode"]');
+        await check(`the timeline ${at}`);
+        await page.press('button[aria-label="Objects and properties"]');
+        await check(`the timeline and the objects ${at}`);
+        if (width <= 760) {
+          // What the panel of the geometry made way for goes when it is asked for.
+          expect(!await page.evaluate(`!!document.querySelector('.bend-panel')`), `the panel of the geometry stayed under the others ${at}`);
+          await page.press('.curv-toggle');
+          await page.until(`!!document.querySelector('.bend-panel') && !document.querySelector('.present, .inspector-open')`, 'the panel to come back');
+        } else {
+          await page.press('button[aria-label="Presentation mode"]');
+          await page.press('button[aria-label="Objects and properties"]');
+        }
+        await check(`the panel again ${at}`);
+        await pick(page, 'Function graph');
+        await page.until(`!!document.querySelector('.function-dock')`, 'the list of functions');
+        await check(`the functions ${at}`);
+      }
+    } finally {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    }
+  }],
   ['lets every grid go out from the origin and back there, and never jump', async (page) => {
     await start(page);
     await page.press('button[aria-label="Toggle axes"]');
     await still(page);
     const middle = [640, 400], toggle = () => page.press('button[aria-label="Toggle grid"]');
     const goes = async (what, inner, outer, act, view = '.geometry-canvas') => {
-      const [near, far] = ways(await trail(page, view, [inner, outer], act));
+      const [near, far] = ways(await trail(page, view, [inner, outer], act).catch((e) => { throw new Error(`${what}: ${e.message}`); }));
       for (const [where, way] of [['in the middle', near], ['far out', far]]) {
         expect(way.change > 1500, `${what}: nothing changes ${where} (${way.change})`);
         expect(way.jump < .8, `${what}: it jumps ${where}, by ${way.jump.toFixed(2)} of its way in one frame`);

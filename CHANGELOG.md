@@ -226,6 +226,10 @@ All notable changes to PnM are documented here.
   grid of the plane do, instead of jumping from 1 to 2, 5 and 10.
 - **Sliders, scrollbars, lists and boxes look the same in every browser.** Each mark of a slider is a tick where the handle stops, with
   its number right under it. What scrolls has a thin bar over its edge that takes no room, and dissolves at the end that goes on.
+- **No panel lies over another.** On a tablet and in a small window the list of objects, the timeline, the functions and the sliders of
+  the drawing stand above the panel of the geometry; on a phone that panel makes way for them and comes back when they close or its
+  button is pressed. The bar of formulas fits a phone, a long name of a model no longer covers the menu button, opening an example no
+  longer pushes the page up, and the caption of a presentation keeps clear of the panels.
 - **The torus, the Möbius strip and the Klein bottle are Riemannian spaces** like the black holes and the
   wormhole, in 2D and in 3D. The **Shape** list is gone. There is one torus, with a switch between **Flat** and **Round**
   that leaves every point in its place in the rectangle, and one page in the guide for all of these spaces.

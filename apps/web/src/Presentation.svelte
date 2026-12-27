@@ -28,6 +28,7 @@
   export let readGeometry: () => void;
   export let downloadFile: (data: string | Uint8Array | Blob, type: string, name: string) => void;
   // --- What the canvas draws of the present frame ---
+  export let presentHeight = 0;
   export let presenting: boolean;
   export let presentTime: number;
   export let timelineAlpha: Map<number, number> | null;
@@ -225,7 +226,7 @@
   function scrub(value: number): void { void endRecording(false); cancelAnimationFrame(playHandle); playing = false; showFrame(value); }</script>
 
 {#if presenting}
-  <aside use:scrolls class="present glass" aria-label="Presentation timeline" transition:glide>
+  <aside use:scrolls class="present glass" bind:offsetHeight={presentHeight} aria-label="Presentation timeline" transition:glide>
     <header>
       <strong>Presentation</strong>
       <button class="pbtn" onclick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>

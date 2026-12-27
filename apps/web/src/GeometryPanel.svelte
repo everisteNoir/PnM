@@ -96,6 +96,7 @@
   export let settleBend: () => void;
   export let clearBlocked: () => void;
   export let toggleBend: () => void;
+  export let dockFoot: () => number;
 
   // --- The curvature slider ---
   /** The names under the K slider: in a Cayley–Klein plane, those of the three cells of the row it is in. */
@@ -150,8 +151,10 @@
     const room = Math.min(rect.width, rect.height);
     const now = viewTarget ?? view;
     const size = radius * WORLD_SCALE * now.zoom;
-    if (size <= .43 * room && size >= .2 * room) return;
-    const framed = { x: 0, y: 0, zoom: (.4 * room) / (WORLD_SCALE * radius) };
+    // On a phone the panel can reach over it: it then stands between the tools and the panel.
+    const head = dockFoot(), foot = document.getElementById('bend-panel')?.offsetTop ?? rect.height, over = foot < .7 * rect.height;
+    if (!over && size <= .43 * room && size >= .2 * room) return;
+    const framed = { x: 0, y: over ? (head + foot - rect.height) / 2 : 0, zoom: (over ? Math.max(.2 * room, Math.min(.4 * room, (foot - head) / 2 - 14)) : .4 * room) / (WORLD_SCALE * radius) };
     flatView = { was: flatView?.was ?? now, framed };
     glideTo(framed);
   }

@@ -2,6 +2,7 @@
   import { KNOWLEDGE } from './lib/knowledge';
   import { spaceOf } from './lib/geometries';
   import MathText from './lib/MathText.svelte';
+  import { scrolls } from './lib/scroll';
 
   /** The geometry family of the open document: the guide opens on its page. */
   export let family = 'euclidean';
@@ -41,7 +42,7 @@
       </div>
     </header>
     {#if open || set}
-    <div class="guide-body">
+    <div class="guide-body" use:scrolls>
       <p class="guide-model"><MathText text={current.model} /></p>
       {#if current.tools}<p class="guide-tools"><MathText text={current.tools} /></p>{/if}
       <p><MathText text={current.summary} /></p>
@@ -65,7 +66,7 @@
   .guide-button { position: absolute; right: 16px; bottom: 20px; z-index: 9; width: 44px; height: 44px; border-radius: 16px; display: grid; place-items: center; }
   .guide-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .guide {
-    position: absolute; right: 16px; bottom: 74px; z-index: 9; width: min(380px, calc(100vw - 32px)); max-height: min(560px, calc(100% - 195px));
+    position: absolute; right: 16px; --foot: max(74px, var(--bend-room, 0px)); bottom: var(--foot); z-index: 9; width: min(380px, calc(100vw - 32px)); max-height: min(560px, calc(100% - 155px - var(--foot)));
     display: flex; flex-direction: column; border-radius: 20px; overflow: hidden;
     opacity: 0; transform: translateY(14px) scale(.97); pointer-events: none; visibility: hidden;
     transition: opacity .4s var(--ease), transform .6s var(--ease), visibility 0s .6s;
@@ -85,8 +86,10 @@
   section p { margin: 0; }
   .guide-missing { padding-top: 12px; border-top: 1px solid var(--line); }
   .guide-code { margin: 14px 0 0; color: var(--subtle); font: 10.5px ui-monospace, SFMono-Regular, Consolas, monospace; }
+  /* A phone on its side: over the panel, up to the buttons at the top. */
+  @media (max-height: 520px) { .guide { --foot: 74px; max-height: calc(100% - 142px); background: var(--glass-solid); } }
   @media (max-width: 640px) {
     .guide-button { right: 10px; bottom: 76px; width: 40px; height: 40px; }
-    .guide { right: 10px; left: 10px; width: auto; bottom: 124px; }
+    .guide { right: 10px; left: 10px; width: auto; bottom: 124px; max-height: calc(100% - 304px); background: var(--glass-solid); }
   }
 </style>

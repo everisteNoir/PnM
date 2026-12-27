@@ -290,7 +290,7 @@ export const TRAITS: Record<GeometryId, Traits> = {
   },
   projective: {
     curved: (model) => model === 'projective_disk', grid: null, axes: false, globe: true, edge: (model) => (model === 'projective_disk' ? 'horizon' : null), step: 0.25,
-    welcome: 'Projective geometry — only incidence: lines join points, parallel lines meet at a point on the rim, which is the line at infinity (opposite rim points are one point) · Chart and 3D show the same plane in an affine chart and on the sphere',
+    welcome: 'Projective geometry — only incidence: lines join points, parallel lines meet on the rim, which is the line at infinity, and its opposite points are one · Chart and 3D show the same plane in other ways',
     framed: () => 'The whole projective plane',
     inSpace: 'The sphere model · the whole sphere is the plane, a point is a pair of opposite points, a line a great circle, the equator is the line at infinity · drag to orbit',
   },
