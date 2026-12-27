@@ -35,9 +35,7 @@ export function setMeasurements(values: Map<number, MeasureValue>): void { measu
 /** Geodesics of a hyperbolic document as world-space polylines `[x0, y0, x1, y1, ...]`; null when the document is Euclidean. */
 /** Whether the polylines are those of a spherical document: the unit circle is the equator, not a boundary at infinity. */
 let sphericalView = false;
-let latitudeRadii: ArrayLike<number> = [];
-/** `radii` are the latitude circles of the sphere's plane view, from the engine. */
-export function setSphericalView(on: boolean, radii: ArrayLike<number> = []): void { sphericalView = on; latitudeRadii = radii; }
+export function setSphericalView(on: boolean): void { sphericalView = on; }
 /** The projective plane drawn as a disk: its rim is the line at infinity and opposite rim points are one point, so a point on it is drawn twice. */
 let projectiveDisk = false;
 export function setProjectiveDisk(on: boolean): void { projectiveDisk = on; }
@@ -677,19 +675,22 @@ interface GridPicture {
   /** The curvature it is drawn at, how far it has come, and in which look and strength. */
   k: number; p: number; manim: boolean; ink: string; alpha: number;
   /** What it is made of; none of them, and it is the square grid. */
-  light: ArrayLike<number> | null; net: ArrayLike<number> | null; bent: BentPlane | null; latitude: ArrayLike<number> | null; glued: GluedView | null;
+  light: ArrayLike<number> | null; net: ArrayLike<number> | null; bent: BentPlane | null; glued: GluedView | null;
 }
 function pictureOf(of: string, p: number): GridPicture {
   const [ink, full] = gridInk(), manim = isManim(), light = lightGrid, net = !light && distanceShape?.net.length ? distanceShape.net : null, plane = !light && !net ? bent : null;
-  const latitude = !light && !net && !plane && sphericalView ? latitudeRadii : null;
+  // The grid of a Cayley–Klein plane bends out of the square one of its chart.
+  const own = light ? !of.startsWith('cayley_klein') && `light ${of}` : net && `net ${of}`;
   return {
-    kind: `${manim}|${light ? `light ${of}` : net ? `net ${of}` : latitude ? 'latitude' : 'plane'}|${glued ? of : ''}`, k: plane?.k ?? 0, p, manim,
-    ink, alpha: full * (light ? 1 + .35 * lightGridStrength : net ? 1.6 : 1), light, net, bent: plane, latitude, glued,
+    kind: `${manim}|${own || 'plane'}|${glued ? of : ''}`, k: plane?.k ?? 0, p, manim,
+    ink, alpha: full * (light ? 1 + .35 * lightGridStrength : net ? 1.6 : 1), light, net, bent: plane, glued,
   };
 }
 /** How long a grid takes to come, or to go. */
 export const GRID_MS = 1000;
 let laidGrid: GridPicture | null | undefined, oldGrid: GridPicture | null = null, turnP = 1, turnAt = 0;
+/** What comes is the grid of before seen in another way, and the pictures fade into each other: no wave goes out. */
+export function keepGrid(): void { laidGrid = undefined; }
 /** Whether one grid is taking the place of another. */
 export const gridTurning = (): boolean => turnP < 1;
 /** The grid to draw, the one that is leaving and how far the change between them has come. */
@@ -872,11 +873,7 @@ function drawMovingGrid(on: CanvasRenderingContext2D | CurveLayer, grid: GridPic
     lay(points, strength);
   } else if (grid.net) runs(grid.net);
   else if (grid.bent) runs(mix ? grid.bent.polar : grid.bent.grid);
-  else if (grid.latitude) {
-    const reach = Math.hypot(width, height), around = (radius: number) => Array.from({ length: 97 }, (_, k) => [cx + radius * Math.cos(k * Math.PI / 48), cy - radius * Math.sin(k * Math.PI / 48)]).flat();
-    for (let i = 0; i < grid.latitude.length; i++) if (grid.latitude[i] * scale < reach) lay(around(grid.latitude[i] * scale), 1);
-    for (let k = 0; k < 12; k++) lay([cx, cy, cx + Math.cos(k * Math.PI / 6) * reach, cy - Math.sin(k * Math.PI / 6) * reach], 1);
-  } else for (const { strength, line } of squareLines(grid.manim, width, height, cx, cy, scale)) lay(line, strength);
+  else for (const { strength, line } of squareLines(grid.manim, width, height, cx, cy, scale)) lay(line, strength);
   strokeGrid(on, pen, grid, cx, cy, scale);
 }
 
@@ -981,22 +978,6 @@ export function drawConstruction(
   if (laid && (turned < 1 || gridP < 1 || (laid.bent && laid.bent.polarMix > 0 && laid.bent.polarMix < 1))) {
     const [near, far] = span();
     drawMovingGrid(ruled ?? below(), laid, [{ p: Math.min(turned, gridP), out: false }], near, far, width, height, cx, cy, scale);
-  } else if (laid?.latitude) {
-    // Latitude circles about the north pole and meridians every 30°.
-    const reach = Math.hypot(width, height), pen = ruled ?? canvasPen(below());
-    pen.beginPath();
-    for (let i = 0; i < laid.latitude.length; i++) {
-      const radius = laid.latitude[i] * scale;
-      if (radius > reach) continue;
-      pen.moveTo(cx + radius, cy);
-      pen.arc(cx, cy, radius, 0, Math.PI * 2);
-    }
-    for (let k = 0; k < 12; k++) {
-      const angle = k * Math.PI / 6;
-      pen.moveTo(cx, cy);
-      pen.lineTo(cx + Math.cos(angle) * reach, cy - Math.sin(angle) * reach);
-    }
-    pen.stroke(plainStroke(laid.ink, 1, laid.alpha));
   } else if (laid) {
     const on = ruled ?? below(), pen = gridPen(on);
     if (laid.light) {
@@ -2540,6 +2521,8 @@ function curveLayer(): CurveLayer | null {
   if (layerMade === undefined || layerMade?.lost) layerMade = CurveLayer.make(() => layerLost());
   return layerMade;
 }
+/** Makes ready for a kaleidoscope while there is nothing else to do, so that the first one comes without a halt. */
+export function prepareCopies(): void { curveLayer()?.prepareCopies(); }
 
 /** The two passes of a glowing stroke: its colour, and the width and strength of the core and of the halo. */
 function strokeOf(emphasised: boolean, style?: ObjectStyle): CurveStroke {

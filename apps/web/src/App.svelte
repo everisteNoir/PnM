@@ -23,12 +23,12 @@
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { GRID_MS, gridTurning, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -279,8 +279,7 @@
   $: curved = traits.curved(model);
   /** No axes: a curved space has none (a plane bent from flat loses them as it bends), and a projective plane has no distance to measure them by. */
   $: gridless = !traits.axes;
-  // The sphere has a grid of its own, latitude and longitude.
-  $: noGrid = traits.grid === null && !isPlain(family, model) && !isDisk(model);
+  $: noGrid = traits.grid === null;
   /** Whether this view has a grid or axes to turn on, and squares to snap to. What it has not is not offered anywhere: not as a
    * button, in a menu, in the palette or by its key. */
   $: canGrid = !(closed && mode === '3d') && (modelGrid || !noGrid || (onGlobe && !hyper));
@@ -680,7 +679,8 @@
       projDisk = proj && model === 'projective_disk';
       curved = traits.curved(model);
       gridless = !traits.axes;
-      noGrid = traits.grid === null && !isPlain(family, model) && !isDisk(model);
+      conformal = family === 'cayley_klein' && documentK !== 0 && (model === 'cayley_klein_conformal' || !!turning);
+      noGrid = traits.grid === null;
       closed = family === 'spherical' && !!snapshot.geometry?.space;
       round = (traits.globe && !(closed && mode === '3d')) || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
       followGeometry();
@@ -1253,6 +1253,43 @@
     }
   }
 
+  /** How far up the middle of the plane is drawn. */
+  const middleOf = (): number => (model === 'upper_half_plane' ? engine?.curvature_rim() ?? 0 : 0);
+  /**
+   * Makes a `change` to the curvature with the middle of the picture kept in its place and at its size. The boundary of the
+   * half plane moves away from it as the plane gets flatter; and a flat plane is like the middle of a disk that keeps angles,
+   * which the other models draw twice as large.
+   */
+  function holdMiddle(change: () => void): void {
+    const was = model, height = middleOf(), k = Math.abs(documentK);
+    change();
+    const other = movesPoints(was) !== movesPoints(model);
+    if (other && Math.min(k, Math.abs(documentK)) > .1) { leapFrom(was); return; }
+    // The half plane is turned a quarter from the disk.
+    if (other && (was === 'upper_half_plane' || model === 'upper_half_plane')) crossfade();
+    const larger = !other ? 1 : movesPoints(was) ? 2 : .5, now = middleOf();
+    if (now === height && larger === 1) return;
+    const held = (at: CanvasView): CanvasView => ({ x: at.x, y: at.y + (now * larger - height) * WORLD_SCALE * at.zoom, zoom: at.zoom * larger });
+    view = held(view);
+    if (!viewTarget) return;
+    viewTarget = held(viewTarget);
+    if (journey) journey = { ...journey, from: held(journey.from), to: viewTarget };
+  }
+
+  /** From the model `was` to one that is not like it, as none are in a plane that is far from flat: the pictures fade into each other. */
+  function leapFrom(was: string): void {
+    crossfade();
+    if (was !== 'upper_half_plane' && model !== 'upper_half_plane') return;
+    view = frameOf(model);
+  }
+
+  /** The middle of a half plane flies away as it gets flat, so it closes into the disk before: how long that takes. */
+  function closeHalfPlane(): number {
+    if (model !== 'upper_half_plane') return 0;
+    switchModel('poincare_disk');
+    return TURN_MS;
+  }
+
   /** Bends to curvature `k`, stopping short of what has no meaning there, or deleting it when `remove`. */
   function bend(k: number, asElliptic = elliptic, remove = false): void {
     if (!engine || !bendable) return;
@@ -1266,8 +1303,9 @@
     resetPicks();
     bending = true;
     try {
-      const { blockers, loosened } = engine.bend(k, asElliptic, remove);
-      refresh(true);
+      let report!: BendReport;
+      holdMiddle(() => { report = engine!.bend(k, asElliptic, remove); refresh(true); });
+      const { blockers, loosened } = report;
       clearBlocked();
       animatePresence(objects, shown);
       if (!reportBlockers(blockers, { k, elliptic: asElliptic, plane: null })) {
@@ -1851,6 +1889,7 @@
       clearBlocked();
       if (reportBlockers(blockers, { k: documentK, elliptic, plane: null, time: goal })) { redraw(); return false; }
       crossfade();
+      keepGrid();
       refresh(true);
       if (framed) { view = framed; viewTarget = null; }
       // The models with straight lines are drawn twice as large as the chart.
@@ -1887,18 +1926,28 @@
     }
   }
 
-  /** Plays the way from the curvature `from` to the one the document has just come back to. */
-  function playBend(from: number): void {
-    const to = documentK, asElliptic = elliptic;
+  /** Plays the way from the curvature `from`, at which the plane was `drawn` in some model, to the one the document has just come back to. */
+  function playBend(from: number, drawn: string): void {
+    const to = documentK, asElliptic = elliptic, last = model, height = middleOf(), ms = 650;
     const started = performance.now();
     previewing = true;
+    [bendGoal, bendNamed] = [to, true];
+    let begun = false;
     const step = (now: number): void => {
-      const t = Math.max(0, Math.min(1, (now - started) / 650));
+      const t = Math.max(0, Math.min(1, (now - started) / ms));
       if (t >= 1) { endPreview(); return; }
       bending = true;
       try {
-        engine!.bend_preview(from + (to - from) * eased(t), asElliptic);
-        refresh();
+        const show = () => { engine!.bend_preview(from + (to - from) * eased(t), asElliptic); refresh(true); };
+        if (begun) holdMiddle(show);
+        else {
+          begun = true;
+          show();
+          if (movesPoints(drawn) !== movesPoints(model)) leapFrom(drawn);
+          // Where the camera is to be in the last model, as it is in this one.
+          if (viewTarget) glideTo(movesPoints(last) === movesPoints(model) ? viewTarget : { x: viewTarget.x, y: viewTarget.y - height * WORLD_SCALE * viewTarget.zoom, zoom: 2 * viewTarget.zoom }, ms);
+        }
+        redraw();
       } finally {
         bending = false;
       }
@@ -1913,9 +1962,8 @@
     const objects = snapshot.objects, shown = positions;
     bending = true;
     try {
-      engine.end_turn();
-      previewing = false;
-      refresh();
+      holdMiddle(() => { engine!.end_turn(); previewing = false; refresh(true); });
+      redraw();
       animatePresence(objects, shown);
     } finally {
       bending = false;
@@ -1923,10 +1971,10 @@
   }
 
   /** Shows how an undo or a redo changed the document. */
-  function animateHistory(before: GeometryObject[], k: number, was: string): void {
+  function animateHistory(before: GeometryObject[], k: number, was: string, drawn: string): void {
     // A Cayley–Klein plane keeps its points where they are: what its signature changed fades across.
     if (isChart(family) || isChart(was) || family === 'riemannian') { crossfade(); animateDiff(before); return; }
-    if (bendable && documentK !== k) { playBend(k); return; }
+    if (bendable && documentK !== k) { playBend(k, drawn); return; }
     if (family !== was) crossfade();
     animateDiff(before);
   }
@@ -2001,6 +2049,7 @@
   let turning: { frame: number; from: string } | null = null;
   /** The share of the new model in the picture: 1 when it has arrived. */
   let turned = 1;
+  const TURN_MS = 700;
 
   function switchModel(next: string): void {
     settleModel();
@@ -2016,19 +2065,19 @@
     const started = performance.now();
     const step = (now: number): void => {
       if (!turning || !engine) return;
-      const t = Math.min(1, (now - started) / 700);
+      const t = Math.min(1, (now - started) / TURN_MS);
       if (t >= 1) { settleModel(); return; }
       turned = t * t * (3 - 2 * t);
       engine.model_frame(from, turned);
+      // Drawn in the next frame, together with the camera that is on its way too.
       refreshGeometry();
-      redraw();
       turning.frame = requestAnimationFrame(step);
     };
     turning = { frame: requestAnimationFrame(step), from };
     status = `${modelOf(next).name} model · ${modelOf(next).note}`;
     // Some models stand elsewhere or need more room than others, so the view travels with the figure.
     const [before, after] = [modelFrame(from), modelFrame(next)];
-    if (before.share !== after.share || before.y !== after.y) glideTo(frameOf(next));
+    if (before.share !== after.share || before.y !== after.y) glideTo(frameOf(next), TURN_MS);
   }
 
   function settleModel(): void {
@@ -2678,15 +2727,15 @@
   let angleCache: { snapshot: Construction; positions: PointPositions; angles: ReturnType<typeof readHyperbolicAngles> } | null = null;
   let gridCache: { key: string; grid: Float64Array; polar: Float64Array } | null = null;
 
-  /** The grid of the curved plane out to the far corner of the screen, and its rim. */
-  function bentPlane(): BentPlane {
+  /** The grid of the curved plane out to the far corner of the screen, and its rim where the picture has one that is `round`. */
+  function bentPlane(round: boolean): BentPlane {
     const rect = canvas.getBoundingClientRect();
     const scale = WORLD_SCALE * view.zoom;
     const extent = Math.ceil(Math.hypot(rect.width / 2 + Math.abs(view.x), rect.height / 2 + Math.abs(view.y)) / scale);
     // Both grids are kept while one gives way to the other; only the one in use is made otherwise.
     const key = `${documentK} ${engine!.curvature_rim()} ${extent} ${view.zoom} ${polarP > 0} ${polarP < 1} ${model} ${turned}`;
     if (gridCache?.key !== key) gridCache = { key, grid: polarP < 1 ? engine!.curvature_grid(extent, scale) : new Float64Array(0), polar: polarP > 0 ? engine!.curvature_polar_grid(extent, scale) : new Float64Array(0) };
-    return { grid: gridCache.grid, polar: gridCache.polar, polarMix: polarP, rim: (documentK < 0 ? -1 : 1) * (engine!.curvature_rim() ?? 0), k: documentK, closed: family === 'elliptic' };
+    return { grid: gridCache.grid, polar: gridCache.polar, polarMix: polarP, rim: round ? (documentK < 0 ? -1 : 1) * (engine!.curvature_rim() ?? 0) : 0, k: documentK, closed: round && family === 'elliptic' };
   }
 
   /** The rectangle of a glued surface and the copies of it that reach the screen. */
@@ -2856,15 +2905,15 @@
         preview = ring.length === 3 ? { ...preview, ring: { center: { x: ring[0], y: ring[1] }, radius: ring[2] } } : ring.length > 3 ? { ...preview, geodesic: ring } : null;
       }
     }
-    // A bent plane in its own disk or sphere draws its grid and boundary from its curvature, and so does the Klein disk.
+    // A bent plane in its own disk or sphere draws its boundary from its curvature, and so does the Klein disk.
     const plain = mode === '2d' && (isDisk(model) ? !turning || isDisk(turning.from) : !turning && isPlain(family, model));
-    const latitude = traits.grid === 'latitude' && !plain;
-    setSphericalView(latitude, latitude ? engine.spherical_latitude() : []);
+    setSphericalView(family === 'spherical' && !plain);
     setProjectiveDisk(projDisk);
     // The chart's line at infinity is a line like any other there, and opposite points of it are one too.
     setEllipticDisk(family === 'elliptic' || conformal);
     setAxisEnds(conformal ? engine.ck_axis_ends() : null);
-    setBentPlane(plain ? bentPlane() : null);
+    // Once flat, the plane still has the polar grid of the sphere for as long as the square one takes to come.
+    setBentPlane(mode === '2d' && (traits.grid === 'bent' || (family === 'euclidean' && polarP > 0)) ? bentPlane(plain) : null);
     setGlued(traits.glued ? gluedView() : null);
     // A Cayley–Klein plane whose angles are boosts or shears is a spacetime too.
     const ckTime = family === 'cayley_klein' && documentT <= 0;
@@ -2933,7 +2982,9 @@
     setNet(traits.net && netCache ? netCache.net : null, netCache?.twins, cutAt);
     setNeck(surfaceKind === 'wormhole' ? snapshot.geometry!.surface!.size : 0);
     setTint(riemann && tintP > 0 ? tintNow() : null);
-    setLightGrid(gridP > 0 ? (riemann ? lightGridNow() : inversive ? inversiveGridNow() : conformal ? ckGridNow() : null) : null, conformal ? (model === 'cayley_klein_conformal' ? turned : 1 - turned) : 1);
+    // On its first frame the picture with true angles is still the chart, whose grid is the square one.
+    const angles = conformal ? (model === 'cayley_klein_conformal' ? turned : 1 - turned) : 0;
+    setLightGrid(gridP > 0 ? (riemann ? lightGridNow() : inversive ? inversiveGridNow() : angles > 0 ? ckGridNow() : null) : null, conformal ? angles : 1);
     setDistanceShape(distanceNow(performance.now()));
     setAbsolute(absoluteRun(), absoluteP);
     setDual(dualNow(), dualP * dualP * (3 - 2 * dualP));
@@ -2998,7 +3049,12 @@
     const dt = Math.min(48, lastFrame ? now - lastFrame : 16);
     lastFrame = now;
     let busy = false;
-    if (viewTarget) {
+    if (viewTarget && journey?.to === viewTarget) {
+      // Side by side with what else is on its way: at its pace, and growing by the same share from frame to frame.
+      const { from, to, t0, ms } = journey, t = Math.min(1, (now - t0) / ms), s = eased(t);
+      view = t < 1 ? { x: from.x + (to.x - from.x) * s, y: from.y + (to.y - from.y) * s, zoom: from.zoom * (to.zoom / from.zoom) ** s } : to;
+      if (t < 1) busy = true; else viewTarget = journey = null;
+    } else if (viewTarget) {
       const a = 1 - Math.exp(-dt / 90);
       const next = { x: view.x + (viewTarget.x - view.x) * a, y: view.y + (viewTarget.y - view.y) * a, zoom: view.zoom + (viewTarget.zoom - view.zoom) * a };
       const settled = Math.abs(viewTarget.x - next.x) < .25 && Math.abs(viewTarget.y - next.y) < .25 && Math.abs(viewTarget.zoom - next.zoom) < .0008;
@@ -3009,7 +3065,8 @@
     // The tiles of a kaleidoscope take the place of the grid.
     const gridTarget = showGrid && !landing && !noGrid && !tiled ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + dt / GRID_MS) : Math.max(0, gridP - dt / GRID_MS); busy = true; }
-    const polarTarget = documentK > 0 ? 1 : 0;
+    // The grid changes along with the curvature, not after it.
+    const polarTarget = (bendGoal ?? documentK) > 0 ? 1 : 0;
     if (polarP !== polarTarget) { polarP = polarTarget > polarP ? Math.min(1, polarP + dt / 900) : Math.max(0, polarP - dt / 900); busy = true; }
     const absoluteTarget = showAbsolute && family === 'cayley_klein' && mode === '2d' ? 1 : 0;
     if (absoluteP !== absoluteTarget) { absoluteP = absoluteTarget > absoluteP ? Math.min(1, absoluteP + dt / 260) : Math.max(0, absoluteP - dt / 170); busy = true; }
@@ -4142,7 +4199,14 @@
     zoomAt(rect.width / 2, rect.height / 2, factor);
   }
 
-  function glideTo(target: CanvasView): void { viewTarget = target; kick(); }
+  /** The camera on a way that takes a set time. */
+  let journey: { from: CanvasView; to: CanvasView; t0: number; ms: number } | null = null;
+  /** Moves the camera, in `ms` or as soon as it can. */
+  function glideTo(target: CanvasView, ms = 0): void {
+    journey = ms > 0 ? { from: view, to: target, t0: performance.now(), ms } : null;
+    viewTarget = target;
+    kick();
+  }
 
   function resetView(): void {
     const { top, bottom, right } = clearing();
@@ -4318,16 +4382,18 @@
       space3d?.undo();
       order.pop(); redoOrder.push('3d');
     } else {
-      const before = snapshot.objects, k = documentK, was = family, wasClosed = closed;
+      const before = snapshot.objects, k = documentK, was = family, drawn = model, wasClosed = closed;
       if (!engine.undo()) { lastDepths[0] += 1; return; }
       order.pop(); redoOrder.push('2d');
       selectedId = null;
       anchorId = null;
       status = 'Undo completed';
-      refresh();
+      // Drawn only once what was there has been kept to fade out.
+      refresh(true);
       if (closed !== wasClosed && mode === '3d') { space3d?.crossfade(); setTool('select'); }
       keepRing();
-      animateHistory(before, k, was);
+      animateHistory(before, k, was, drawn);
+      redraw();
       leaveSpaceless();
     }
     lastDepths = Array.from(engine.history_depths());
@@ -4346,16 +4412,18 @@
       space3d?.redo();
       redoOrder.pop(); order.push('3d');
     } else {
-      const before = snapshot.objects, k = documentK, was = family, wasClosed = closed;
+      const before = snapshot.objects, k = documentK, was = family, drawn = model, wasClosed = closed;
       if (!engine.redo()) { lastDepths[0] -= 1; return; }
       redoOrder.pop(); order.push('2d');
       selectedId = null;
       anchorId = null;
       status = 'Redo completed';
-      refresh();
+      // Drawn only once what was there has been kept to fade out.
+      refresh(true);
       if (closed !== wasClosed && mode === '3d') { space3d?.crossfade(); setTool('select'); }
       keepRing();
-      animateHistory(before, k, was);
+      animateHistory(before, k, was, drawn);
+      redraw();
       leaveSpaceless();
     }
     lastDepths = Array.from(engine.history_depths());
@@ -4965,7 +5033,7 @@
 
   {#if !embedded}
     <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} bind:tinted bind:status
-      {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+      {engine} {canvas} {snapshot} {selectedId} {family} {model} {closeHalfPlane} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
       {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {clearing} />
 
     <div class="hud hud-left">

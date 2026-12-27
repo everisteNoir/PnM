@@ -1,7 +1,7 @@
 //! The surface of a box, a regular tetrahedron or a regular octahedron, drawn as the net it folds out of.
 //!
 //! The plane of the document is the net: the surface cut open along some of its edges and laid flat, as it is seen from
-//! outside. A free point keeps its place there. A place on a cut edge is twice in the net, and one at a corner more often;
+//! inside. A free point keeps its place there. A place on a cut edge is twice in the net, and one at a corner more often;
 //! it is kept where the first of its faces has it.
 //!
 //! * The segment between two points is the shortest way over the surface. The faces it goes through, unfolded into one
@@ -1242,9 +1242,9 @@ impl Solid {
     }
 
     /// Where every face is in space, `fold` of the way from the net to the closed solid, about the middle of the surface. The
-    /// net is seen from above.
+    /// net is seen from above, and its sides fold up from the first face like the walls of a room.
     fn frames(&self, fold: f64) -> Vec<Frame> {
-        let turn = self.turn * fold.clamp(0.0, 1.0);
+        let turn = -self.turn * fold.clamp(0.0, 1.0);
         let flat = Frame {
             origin: Vec3::new(0.0, 0.0, 0.0),
             x: Vec3::new(1.0, 0.0, 0.0),
@@ -2513,8 +2513,11 @@ mod tests {
             // Laid flat it is the net itself, seen from above.
             let flat = solid.frames(0.0);
             assert!(flat.iter().all(|f| f.x.sub(flat[0].x).length() < 1e-12));
-            // Closed, no way through space is longer than the one over the faces.
+            // Closed, no way through space is longer than the one over the faces, and the first face is the lowest.
             let frames = solid.frames(1.0);
+            let ground = frames[0].origin.z;
+            assert!((solid.faces.iter().zip(&frames))
+                .all(|(face, frame)| face.corners.iter().all(|c| frame.lay(*c).z > ground - 1e-9)));
             for way in &ways {
                 let (first, last) = (way.pieces[0], way.pieces[way.pieces.len() - 1]);
                 let chord = frames[last.face]
@@ -2883,7 +2886,8 @@ mod tests {
                     let p = rng.place(&solid);
                     let (face, at) = solid.places(p)[0];
                     let frame = frames[face];
-                    let out = frame.x.cross(frame.y);
+                    // What is above the net is within the closed solid.
+                    let out = frame.y.cross(frame.x);
                     // From just outside, so that no other face is in between.
                     let eye = frame.lay(at).add(out.scale(1e-3));
                     let hit = c.polyhedron_under(eye, out.scale(-1.0), fold).unwrap();

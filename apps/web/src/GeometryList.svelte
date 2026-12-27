@@ -1,7 +1,7 @@
 <script lang="ts" module>
-  /** The folders that are folded on this device. */
-  const KEY = 'pnm-folded';
-  function readFolded(): string[] {
+  /** The folders that are kept open on this device; the others are closed. */
+  const KEY = 'pnm-open-folders';
+  function readOpen(): string[] {
     try { return JSON.parse(window.localStorage.getItem(KEY) ?? '[]'); } catch { return []; }
   }
 </script>
@@ -20,7 +20,7 @@
   export let choose: (next: EntryId) => void;
 
   let list: HTMLDivElement;
-  let folded = new Set(readFolded());
+  let open = new Set(readOpen());
   $: folders = FOLDERS.filter((folder) => !inSpace || folder.id === 'riemann').map((folder) => ({
     ...folder,
     // Its lines and triangles are much like the hyperbolic ones, so the saddle is offered only to a drawing that is on it already.
@@ -28,12 +28,14 @@
   }));
   // The folder of the geometry in use is open whenever the list is opened.
   const home = FOLDERS.find((folder) => folder.parts.some((part) => part.rows.some((row) => row.id === current)));
-  if (home) folded.delete(home.id);
+  if (home) open.add(home.id);
 
   function toggle(id: string): void {
-    if (!folded.delete(id)) folded.add(id);
-    folded = folded;
-    try { window.localStorage.setItem(KEY, JSON.stringify([...folded])); } catch { /* Storage may be unavailable. */ }
+    if (!open.delete(id)) open.add(id);
+    open = open;
+    // One that is open for the geometry in use alone is not kept so.
+    const kept = readOpen().filter((other) => other !== id);
+    try { window.localStorage.setItem(KEY, JSON.stringify(open.has(id) ? [...kept, id] : kept)); } catch { /* Storage may be unavailable. */ }
   }
 
   /** The light on the row in use goes to the one that is chosen, while the list closes. */
@@ -67,8 +69,8 @@
 <!-- svelte-ignore a11y_interactive_supports_focus -->
 <div bind:this={list} use:scrolls class="geo-list" role="radiogroup" aria-label="Other geometries" onkeydown={keys}>
   {#each folders as folder, f (folder.id)}
-    <button class="geo-head" aria-expanded={!folded.has(folder.id)} aria-controls="geo-{folder.id}" onclick={() => toggle(folder.id)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.500 7.500 6 4 9.500" /></svg><b>{folder.name}</b><small>{folder.says}</small></button>
-    {#if !folded.has(folder.id)}
+    <button class="geo-head" aria-expanded={open.has(folder.id)} aria-controls="geo-{folder.id}" onclick={() => toggle(folder.id)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.500 7.500 6 4 9.500" /></svg><b>{folder.name}</b><small>{folder.says}</small></button>
+    {#if open.has(folder.id)}
       <div id="geo-{folder.id}" class="geo-rows" transition:slide={{ duration: 280 }}>
         {#each folder.parts as part, p (part.name)}
           {#if folder.parts.length > 1}<p class="geo-part">{part.name}</p>{/if}

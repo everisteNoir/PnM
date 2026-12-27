@@ -121,7 +121,7 @@ export class SpacePainter {
   }
 
   static make(gl: WebGL2RenderingContext): SpacePainter | null {
-    const made = compiled(gl, [[LINE_VERTEX, LINE_FRAGMENT], [DOT_VERTEX, DOT_FRAGMENT]], ['corner', 'a', 'b']);
+    const made = compiled(gl, [[LINE_VERTEX, LINE_FRAGMENT], [DOT_VERTEX, DOT_FRAGMENT]], ['corner', 'a', 'b'])();
     return made && new SpacePainter(gl, made[0], made[1]);
   }
 

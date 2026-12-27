@@ -1978,12 +1978,6 @@ impl Construction {
         }
     }
 
-    /// The latitude circles of the plane view, every 30°, as radii about its centre (the north pole): the
-    /// stereographic image of the colatitude θ is `tan(θ/2)`. The equator (radius 1) is drawn on its own.
-    pub fn spherical_latitude_radii() -> [f64; 4] {
-        [30.0f64, 60.0, 120.0, 150.0].map(|colatitude| (colatitude.to_radians() / 2.0).tan())
-    }
-
     /// Adds the antipode of a point.
     pub fn add_antipode(&mut self, of: ObjectId) -> Result<ObjectId, GeometryError> {
         self.require_spherical("the antipode of a point")?;

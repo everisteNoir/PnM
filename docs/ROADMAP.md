@@ -132,6 +132,7 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Spherical and elliptic conics: by five points, intersections with lines, circles and other conics, tangents at a point and points held on them (2026-12-19).
 - [x] Keeping every length in figures of up to 250 free points and 400 lengths, with a sparse solver (2026-12-25). In larger ones each point keeps its distance from the origin exactly and the panel counts the lengths that change.
 - [x] Interaction tests (`scripts/ui-test.mjs`) for the new tools in the curved planes: centres, a measured distance, a fixed point and text on the sphere kept through a bend, and conics on the sphere, in the elliptic and in the hyperbolic plane (2026-12-19).
+- [x] One grid from one model to the next, and no jump of the figure when a plane is bent flat from the Klein disk, the half-plane or the gnomonic view (2026-12-28).
 - [x] A document opened at K > 0 shows the polar grid at once instead of cross-fading from the square one (2026-12-19).
 
 **Hyperbolic**

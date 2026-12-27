@@ -443,7 +443,6 @@ export interface PnmEngine {
   recentre_sphere(on: number): void;
   turn_sphere_frame(on: number, fraction: number): void;
   end_turn(): void;
-  spherical_latitude(): Float64Array;
   add_pole(of: number): number;
   add_polar(of: number): number;
   add_offset(from: number, length: number, degrees: number): number;

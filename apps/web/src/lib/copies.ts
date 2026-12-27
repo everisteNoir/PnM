@@ -214,9 +214,10 @@ void main() {
 }`;
 
 export interface Made { program: WebGLProgram; at: (name: string) => WebGLUniformLocation | null }
-/** The programs made of these pairs of shaders, with their inputs in the order named; null when one of them cannot be. */
-export function compiled(gl: WebGL2RenderingContext, sources: readonly (readonly [string, string])[], inputs: readonly string[]): Made[] | null {
-  const made = sources.map(([vertex, fragment]): Made | null => {
+/** Has the graphics card make the programs of these pairs of shaders, with their inputs in the order named, and gives what waits for
+ * them: null when one of them cannot be. */
+export function compiled(gl: WebGL2RenderingContext, sources: readonly (readonly [string, string])[], inputs: readonly string[]): () => Made[] | null {
+  const programs = sources.map(([vertex, fragment]) => {
     const program = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
       const shader = gl.createShader(type)!;
@@ -226,11 +227,15 @@ export function compiled(gl: WebGL2RenderingContext, sources: readonly (readonly
     }
     inputs.forEach((name, i) => gl.bindAttribLocation(program, i, name));
     gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
-    const known = new Map<string, WebGLUniformLocation | null>();
-    return { program, at: (name) => { if (!known.has(name)) known.set(name, gl.getUniformLocation(program, name)); return known.get(name)!; } };
+    return program;
   });
-  return made.some((m) => !m) ? null : made as Made[];
+  return () => {
+    if (programs.some((program) => !gl.getProgramParameter(program, gl.LINK_STATUS))) return null;
+    return programs.map((program) => {
+      const known = new Map<string, WebGLUniformLocation | null>();
+      return { program, at: (name) => { if (!known.has(name)) known.set(name, gl.getUniformLocation(program, name)); return known.get(name)!; } };
+    });
+  };
 }
 
 /** The programs and buffers for the copies, on the context of a curve layer. */
@@ -273,10 +278,11 @@ export class CopyPainter {
     this.texture = gl.createTexture();
   }
 
-  /** Null where the graphics card cannot take the matrices as a picture of floating-point numbers. */
-  static make(gl: WebGL2RenderingContext): CopyPainter | null {
-    const made = compiled(gl, [[LINE_VERTEX, LINE_FRAGMENT], [FILL_VERTEX, FILL_FRAGMENT], [DOT_VERTEX, DOT_FRAGMENT], [TILE_VERTEX, TILE_FRAGMENT]], ['corner', 'piece', 'before']);
-    return made && new CopyPainter(gl, made);
+  /** Begins to make it; what is given waits for it, and is null where the graphics card cannot take the matrices as a picture of
+   * floating-point numbers. */
+  static make(gl: WebGL2RenderingContext): () => CopyPainter | null {
+    const ready = compiled(gl, [[LINE_VERTEX, LINE_FRAGMENT], [FILL_VERTEX, FILL_FRAGMENT], [DOT_VERTEX, DOT_FRAGMENT], [TILE_VERTEX, TILE_FRAGMENT]], ['corner', 'piece', 'before']);
+    return () => { const made = ready(); return made && new CopyPainter(gl, made); };
   }
 
   /** Takes the kaleidoscope of this frame; the origin of the plane is at `(cx, cy)`, and a unit is `scale` pixels long. */

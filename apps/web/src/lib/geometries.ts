@@ -170,9 +170,9 @@ export function entryOf(geometry: { family: string; surface?: { kind: SurfaceKin
 export interface Traits {
   /** Whether the engine draws straight things as polylines in the flat view: a curved space, or a disk standing for one. */
   curved: (model: string) => boolean;
-  /** The grid of the flat view: the square one, the sphere's latitudes and longitudes, the one that bends with
-   * the chosen curvature, rays of light, or none. A bent plane drawn as it was built has the last whatever this says. */
-  grid: 'square' | 'latitude' | 'light' | null;
+  /** The grid of the flat view: the square one, the one that bends with the curvature and turns with the model, rays of
+   * light, or none. */
+  grid: 'square' | 'bent' | 'light' | null;
   /** Whether there is a 3D view. */
   space?: false;
   /** Whether the surface is a rectangle with sides glued, shown with its copies round it. */
@@ -205,19 +205,19 @@ export const TRAITS: Record<GeometryId, Traits> = {
     welcome: 'Euclidean geometry (K = 0)', framed: () => '', inSpace: '',
   },
   hyperbolic: {
-    curved: () => true, grid: null, axes: false, globe: false, edge: () => 'ideal', step: 0.08,
+    curved: () => true, grid: 'bent', axes: false, globe: false, edge: () => 'ideal', step: 0.08,
     welcome: 'Hyperbolic geometry (K < 0) — lines are geodesics, the circle is infinitely far away',
     framed: (model) => (model === 'upper_half_plane' ? 'The half plane above its boundary' : 'The whole disk'),
     inSpace: '',
   },
   spherical: {
-    curved: () => true, grid: 'latitude', axes: false, globe: true, edge: () => null, step: 0.12,
+    curved: () => true, grid: 'bent', axes: false, globe: true, edge: () => null, step: 0.12,
     welcome: 'Spherical geometry (K > 0) — lines are great circles, the dashed circle is the equator',
     framed: (model) => (model === 'gnomonic' ? 'The middle of the northern hemisphere' : 'The northern hemisphere'),
     inSpace: 'The globe · drag to orbit · scroll to zoom · pick a tool to build on it, or drag a point',
   },
   elliptic: {
-    curved: () => true, grid: null, axes: false, globe: true, edge: (model) => (model === 'elliptic_disk' ? 'rim' : null), step: 0.12,
+    curved: () => true, grid: 'bent', axes: false, globe: true, edge: (model) => (model === 'elliptic_disk' ? 'rim' : null), step: 0.12,
     welcome: 'Elliptic geometry (K > 0) — the sphere with opposite points counted as one: two points lie on one line, and what leaves over the rim comes back on the other side',
     framed: (model) => (model === 'gnomonic' ? 'The middle of the elliptic plane, seen from the centre of the sphere' : 'The whole elliptic plane'),
     inSpace: 'The hemisphere · its rim is glued to itself, opposite points are one · drag to orbit · pick a tool to build on it, or drag a point',

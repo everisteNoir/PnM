@@ -587,9 +587,12 @@ export class CurveLayer implements PathSink {
   // --- The copies of a kaleidoscope ---
 
   private painter: CopyPainter | null | undefined;
+  private painterReady: (() => CopyPainter | null) | undefined;
+  /** Has the graphics card make the programs for the copies, which takes it a while, before they are needed. */
+  prepareCopies(): void { this.painterReady ??= CopyPainter.make(this.gl); }
   /** Takes the copies of this frame; false where the graphics card cannot draw them. */
   beginCopies(now: Kaleidoscope, cx: number, cy: number, scale: number): boolean {
-    this.painter ??= CopyPainter.make(this.gl);
+    if (this.painter === undefined) { this.prepareCopies(); this.painter = this.painterReady!(); }
     this.painter?.begin(now, cx, cy, scale, this.dpr);
     return !!this.painter;
   }

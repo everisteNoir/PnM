@@ -163,7 +163,7 @@ All notable changes to PnM are documented here.
 - **Polyhedra**, among the spaces of Riemann: the surface of a box, whose edges you choose, a regular tetrahedron or a regular octahedron, cut
   open and laid flat as its net. A line goes straight on over every edge, and where the net ends it goes on from the edge that is glued there;
   pointing at a cut edge lights up its partner. A segment takes the shortest way of all, over whichever faces that leads, as for the ant
-  on the box. In 3D the net folds itself up to the solid with the figure on it, and the **Fold** slider lays it flat again without
+  on the box. In 3D the net folds itself up from the ground to the solid with the figure on it, and the **Fold** slider lays it flat again without
   changing a length. Two examples: Dudeney's spider and fly, and a triangle with three right angles round a corner.
 - **Spherical space**, the 3-sphere, in 3D beside the globe (the *Model* button). A straight line comes back to where it began, a plane is a
   sphere, two planes always meet, and nothing is farther than half a turn away. The **Turn** slider brings the far half of the space near. It has
@@ -215,13 +215,19 @@ All notable changes to PnM are documented here.
 - **A shorter menu.** The examples are one row, which unfolds into the list when it is clicked.
 - **Every geometry is in one list,** beside the table of the nine Cayley–Klein planes, in folders by the larger kind it belongs to:
   **Riemann** (black holes, wormhole, pottery, cosmic strings, polyhedra, torus, Möbius strip, Klein bottle), **Finsler** (ℓp, hexagonal,
-  Hilbert) and **Incidence** (projective, inversive, finite). The list scrolls, its folders fold and stay as they were left, and it opens
-  at the geometry in use, whose name is on the button. In 3D it has the surfaces that can be seen there. It is one tap from any geometry to
+  Hilbert) and **Incidence** (projective, inversive, finite). The folders are closed at first and stay as they are left; that of the
+  geometry in use is open. The list scrolls and opens at that geometry, whose name is on the button. In 3D it has the surfaces that can be seen there. It is one tap from any geometry to
   any other; there is no **Riemann** or **More** to open first, and the row of spaces in the panel is gone, which is lower now.
 - **Every grid comes and goes in one manner.** In the Space theme it goes out from the origin like a ripple with a soft, brighter front; in
   the Manim look each line draws itself from its middle to both ends, those near the origin first. That is so when it is switched
   on or off, when one geometry, model or theme takes the place of another, when the square grid gives way to the polar one as K
   passes 0, and in 3D for the floor and the grid on a surface. No grid is cut off by a hard circle on its way any more.
+- **One grid all the way from one model to the next.** When a disk, a sphere or a Cayley–Klein chart turns into another model, its grid turns
+  with the figure instead of going away and coming anew. The upper half-plane, and the elliptic plane seen from its middle, have a grid too.
+- **Bending flat from any model is one movement.** From the Klein disk, the upper half-plane or the gnomonic view the figure no longer jumps
+  at K = 0, the camera arrives together with the plane, and undo goes back the same way.
+- **The Time slider closes to the side when Symmetry is switched on,** while the panel narrows, and opens again from there. The first
+  kaleidoscope comes without a halt.
 - **The 3D scene changes its size smoothly** when a figure grows or shrinks, and the cells of its floor halve little by little, as those of the
   grid of the plane do, instead of jumping from 1 to 2, 5 and 10.
 - **Sliders, scrollbars, lists and boxes look the same in every browser.** Each mark of a slider is a tick where the handle stops, with
