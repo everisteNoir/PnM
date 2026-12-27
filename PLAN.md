@@ -12,7 +12,7 @@
 | License | MIT |
 | Current version | **0.4.0 — Web-first, local-first workspace, with a plane of any curvature, the Cayley–Klein, normed and projective planes, spacetime and glued surfaces** |
 | Document status | Living product and engineering plan |
-| Last updated | 2026-12-23 |
+| Last updated | 2026-12-27 |
 
 ---
 
@@ -1181,3 +1181,55 @@ Do not mark a feature as complete solely because a UI button or menu item exists
 ## Implemented UI update — Midnight Universe toolbar
 
 The web application has an all-black dark palette and a compact horizontal toolbar with one button per family of tools; the other tools of a family are in its flyout. A light theme, toolbar customisation (add, remove, reorder) and a command palette are not implemented.
+
+---
+
+## Future Directions
+
+What PnM could take on next, to choose from one at a time; nothing here is promised or begun. A new geometry has to earn its place: it shows
+something no other one does, it can be dragged, its formulas are exact, and it does not repeat what PnM has. Size is how much work it is.
+
+### New geometries
+
+They go into the folders of the Geometry list, by the larger kind they belong to.
+
+| Folder | Geometry | What there is to see | Builds on | Size |
+|---|---|---|---|---|
+| Riemann | **Two-holed torus** | A hyperbolic octagon with its sides glued; lines that wind round both holes | the hyperbolic plane, the glued surfaces | Medium |
+| Riemann | **Refraction** | Light that breaks at water, bends in a lens and makes a mirage | the black holes | Medium |
+| Finsler | **Car** | A car cannot turn sharply, so the way from A to B is not the way from B to A | the wind of the normed planes | Medium |
+| Finsler | **Rotating black hole** | Light goes round faster with the spin than against it | the black holes, the wind | Large |
+| Incidence | **Tropical** | Lines have the shape of a Y, and two of them still meet in one point | the projective plane | Medium |
+| Incidence | **Affine** | Euclid without lengths and angles: circles and ellipses are one | the Euclidean and the projective plane | Small |
+| Incidence | **Moulton** | Lines break where they cross an axis, and Desargues' theorem fails | the projective plane | Small |
+| Incidence | **Laguerre** | Circles and lines with a direction, and points that are circles of radius 0 | the inversive plane | Medium |
+| Incidence | **p-adic** | Every triangle is isosceles, and every point of a disk is its centre | the finite plane | Medium |
+| Thurston (new, 3D) | **Closed spaces** | The 3-torus and the dodecahedral space, where one sees oneself from many sides | flat, spherical and hyperbolic space | Large |
+| Thurston (new, 3D) | **The five other spaces** | In Nil, for one, a closed walk ends higher up by the area it goes round | spherical and hyperbolic space | Very large |
+
+### New features
+
+| Feature | What it is for | Size |
+|---|---|---|
+| **Recognition of properties** | Tries many positions of a figure and says what always holds: "these three points are always on one line" | Medium |
+| **Vectors carried round a loop** | A vector carried parallel to itself comes back turned by the curvature inside | Small |
+| **Tools of one's own** | Makes a new tool of a construction | Medium |
+| **Voronoi cells and Delaunay triangles** | The region nearest to each point, by the distance of the geometry it is in | Medium |
+| **Cubic curves and the sum of points** | Over the real numbers and on the finite plane | Medium |
+| **The 17 wallpaper groups, the 7 friezes, Penrose tilings** | More patterns for the Symmetry tool | Medium |
+| **Parametric and polar curves, surfaces z = f(x, y), vector fields** | More functions in 2D and 3D | Large |
+| **A picture behind the figure** | Constructing over a photograph | Small |
+| **A link that holds the figure** | Sends a figure as an address, without a server | Small |
+| **Installed as an app, and used offline** | Opens at once and is loaded only one time | Small |
+| **STL files** | Pottery, polyhedra and solids of revolution for a 3D printer | Small |
+
+### Still open in what there is
+
+- Envelopes and graphs of functions in the hyperbolic plane; cones, and what planes cut from them, in hyperbolic space.
+- Tangents and loci of points on the curve of an equation, and where a graph meets a circle or a conic.
+- Moving a group of objects outside the Euclidean plane.
+- Videos made frame by frame.
+
+### Suggested first
+
+Of the geometries the two-holed torus and the tropical plane; of the features the recognition of properties and the link that holds the figure.

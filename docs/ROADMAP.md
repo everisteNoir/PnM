@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap complements `PLAN.md`. The current release is 0.4.0: a web-first, local-first geometry workspace whose plane has an adjustable curvature (hyperbolic, Euclidean, spherical, elliptic), with the other Cayley–Klein planes, Minkowski spacetime, normed planes, Hilbert and Funk geometry, the projective plane and the torus, Möbius strip and Klein bottle beside it. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor.
+This roadmap complements `PLAN.md`. The current release is 0.4.0: a web-first, local-first geometry workspace whose plane has an adjustable curvature (hyperbolic, Euclidean, spherical, elliptic), with the other Cayley–Klein planes, Minkowski spacetime, normed planes, Hilbert and Funk geometry, the projective plane and the torus, Möbius strip and Klein bottle beside it. The 0.2.0 section below records the hybrid-architecture foundation it grew from. PnM is still not a complete geometry editor. Geometries and features that could come later are in `PLAN.md`, under *Future Directions*.
 
 ## Current progress (2026-12-23)
 
