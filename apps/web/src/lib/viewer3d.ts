@@ -3,7 +3,7 @@ import type { FormulaText } from './outlines';
 import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
 import { legible, legibleHex, onLight } from './ground';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, type CurveName, type SpaceName } from './curveNames';
-import { accent, drawTexName, nameWidth } from './renderer';
+import { accent, drawTexName, GRID_MS, nameWidth } from './renderer';
 import { KeyRing } from './keyMoves';
 import { EDGE as DISSOLVE } from './edgeFade';
 import { Stack } from './layers';
@@ -296,6 +296,11 @@ const DIE_MS = 480;
 /** How long the grid on a model takes to draw itself in, as Manim's Create, or to fade out. */
 const MESH_MS = 1000;
 const smooth = (t: number) => t * t * (3 - 2 * t);
+/** How strong a grid is at `d` (0 in its middle, 1 at its end) while it comes as a wave with a soft edge and a brighter crest, as in the plane. */
+function swell(come: number, d: number): number {
+  const EDGE = .3, CREST_END = 1.7, behind = (smooth(Math.max(0, Math.min(1, come))) * (1 + CREST_END * EDGE) - d) / EDGE;
+  return smooth(Math.max(0, Math.min(1, behind))) + (behind > 0 && behind < CREST_END ? .55 * Math.sin(Math.PI * behind / CREST_END) ** 2 : 0);
+}
 /** How objects come and go: Manim's Create (one second) and FadeOut on its own rate in the Manim theme. */
 const rate = (t: number) => (isManim() ? manimSmooth(t) : smooth(t));
 const bornMs = () => (isManim() ? 1000 : BORN_MS);
@@ -305,6 +310,8 @@ export class Viewer3D {
   private camera: Camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: true };
   private data: SpaceData = { items: [] };
   private extent = 5;
+  /** That size as it is shown, on its way there. */
+  private room = 5;
   private dragging: { x: number; y: number } | null = null;
   private frame = 0;
   private showHidden = false;
@@ -429,7 +436,7 @@ export class Viewer3D {
     const c = this.pc, of = `${this.version},${c.cy},${c.sy},${c.cp},${c.sp},${c.perspective ? c.distance : 0}`;
     if (!this.turned || of === this.edges.of) return this.edges.lines;
     // In an orthographic view the eye is as good as infinitely far.
-    const far = c.perspective ? c.distance : 1e6 * this.extent;
+    const far = c.perspective ? c.distance : 1e6 * this.room;
     const numbers = this.roundEdges(far * c.cp * c.sy, -far * c.cp * c.cy, far * c.sp);
     const lines: typeof this.edges.lines = new Map();
     for (let i = 0; i < numbers.length;) {
@@ -487,6 +494,8 @@ export class Viewer3D {
     else if (still) { /* as it was */ }
     else if (this.snug || (this.sheet && veil)) this.extent = Math.max(far, this.minExtent);
     else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
+    // A scene of another size is reached step by step; one that is folded, held or opened has its size at once.
+    if (!animate || this.held !== null || this.snug || (this.sheet && veil) || !this.shown) this.room = this.extent;
     this.kick();
   }
 
@@ -653,6 +662,11 @@ export class Viewer3D {
   /** The grid of such a surface, by how strongly it shows: for each level the lines as x, y, z triples, NaN between
    *  two. Kept from frame to frame, and each level is one stroke. */
   private net: { dim: number; points: Float32Array }[] = [];
+  /** How near to the axis of the surface its grid comes and how far from it, and how far it has spread from there. */
+  private netRing: [number, number] = [0, 1];
+  private netP = 1;
+  /** Lets the grid of a surface that is new to the eye come along it, from the middle or the waist outwards. */
+  spreadNet(): void { this.netP = 0; this.kick(); }
   /** The grid as the engine gives it (x, y, z triples, NaN between two lines) and the reach of the surface; both empty
    *  where there is none. */
   setNet(grid: Float64Array, reach: Float64Array): void {
@@ -670,6 +684,9 @@ export class Viewer3D {
       run = [];
     }
     this.net = [...levels].map(([dim, points]) => ({ dim, points: Float32Array.from(points) }));
+    let [near, far] = [Infinity, 0];
+    for (const { points } of this.net) for (let i = 0; i < points.length; i += 3) if (!Number.isNaN(points[i])) { const r = Math.hypot(points[i], points[i + 1]); near = Math.min(near, r); far = Math.max(far, r); }
+    this.netRing = [near, far];
   }
   /** A curved surface under its net: the corners of a grid in space, the normal and the curvature (-1 to 1) at each, and
    *  the triangles between them. */
@@ -826,9 +843,9 @@ export class Viewer3D {
     this.skinLayer.fill(out, this.farToNear(out, faces, own), width, height, dpr);
   }
   /** The lines of the grid on the screen, one list of points (x, y, NaN between two lines) for each strength. */
-  private netOnScreen(): { dim: number; pts: Float32Array }[] {
+  private netOnScreen(come = 1): { dim: number; pts: ArrayLike<number> }[] {
     const c = this.pc;
-    return this.net.map(({ dim, points }) => {
+    const shown = this.net.map(({ dim, points }) => {
       const pts = new Float32Array(points.length / 3 * 2);
       for (let i = 0, k = 0; i < points.length; i += 3, k += 2) {
         const x = points[i], y = points[i + 1], z = points[i + 2];
@@ -841,6 +858,26 @@ export class Viewer3D {
       }
       return { dim, pts };
     });
+    if (come >= 1) return shown;
+    // On its way each piece of a line is as strong as the wave is there.
+    const [near, far] = this.netRing, parts = new Map<number, number[]>(), manim = isManim();
+    shown.forEach(({ dim, pts }, n) => {
+      const { points } = this.net[n];
+      let last = 0, into: number[] | null = null;
+      for (let i = 3, k = 2; i < points.length; i += 3, k += 2) {
+        if (Number.isNaN(points[i]) || Number.isNaN(points[i - 3])) { into = null; continue; }
+        const d = (Math.hypot(points[i] + points[i - 3], points[i + 1] + points[i - 2]) / 2 - near) / (far - near || 1);
+        const level = Math.round(dim * (manim ? smooth(Math.max(0, Math.min(1, (come - .7 * d) / .3))) : swell(come, d)) * 24);
+        if (!level) { into = null; continue; }
+        if (!into || level !== last) {
+          into = parts.get(level) ?? [];
+          parts.set(last = level, into);
+          into.push(NaN, NaN, pts[k - 2], pts[k - 1]);
+        }
+        into.push(pts[k], pts[k + 1]);
+      }
+    });
+    return [...parts].map(([level, pts]) => ({ dim: level / 24, pts }));
   }
   /** A line that runs past the horizon, cut into stretches of one strength each, finest where it fades. */
   private stretches(run: Vec3[], fraction = 1): { points: Vec3[]; dim: number }[] {
@@ -984,7 +1021,7 @@ export class Viewer3D {
   /** World units per screen pixel on the ground plane near the origin (for drag speeds). */
   get unitsPerPixel(): number {
     const { width, height } = this.size();
-    return this.extent / (Math.min(width, height) * 0.42 * this.camera.zoom);
+    return this.room / (Math.min(width, height) * 0.42 * this.camera.zoom);
   }
   get pitch(): number { return this.camera.pitch; }
 
@@ -1055,7 +1092,7 @@ export class Viewer3D {
       y += (ey * j11 - ex * j21) / det;
       if (Math.abs(ex) + Math.abs(ey) < 1e-4) break;
     }
-    return Number.isFinite(x) && Number.isFinite(y) && Math.hypot(x, y) < this.extent * 60 ? { x, y, z: z0 } : null;
+    return Number.isFinite(x) && Number.isFinite(y) && Math.hypot(x, y) < this.room * 60 ? { x, y, z: z0 } : null;
   }
 
   /** The height z at which the point above `(x, y)` appears under the screen position (vertical drag). */
@@ -1071,7 +1108,7 @@ export class Viewer3D {
       z += step;
       if (Math.abs(step) < 1e-6) break;
     }
-    return Number.isFinite(z) && Math.abs(z) < this.extent * 60 ? z : null;
+    return Number.isFinite(z) && Math.abs(z) < this.room * 60 ? z : null;
   }
 
   /** The live object nearest the screen position: points win over curves and faces. */
@@ -1268,7 +1305,7 @@ export class Viewer3D {
     const { yaw, pitch, zoom, perspective } = this.camera, free = height - this.taken;
     this.pc = {
       width, height, middle: (free + this.above) / 2, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
-      unit: (Math.min(width, free) * 0.42 / this.extent) * zoom, distance: this.extent * 3.2, perspective,
+      unit: (Math.min(width, free) * 0.42 / this.room) * zoom, distance: this.room * 3.2, perspective,
     };
   }
 
@@ -1856,7 +1893,7 @@ export class Viewer3D {
   private dimBehindFaces(list: Drawable[]): Drawable[] {
     const c = this.pc;
     const near = (p: Screen) => (c.perspective ? 1 / (c.distance + p.depth) : -p.depth);
-    const eps = c.perspective ? (0.004 * this.extent) / (c.distance * c.distance) : 0.004 * this.extent;
+    const eps = c.perspective ? (0.004 * this.room) / (c.distance * c.distance) : 0.004 * this.room;
     type Face = { minX: number; maxX: number; minY: number; maxY: number; tris: number[][]; keep: number; src: Drawable; stamp: number; nmax: number; slack: number; glass: boolean };
     const faces: Face[] = [];
     let items = 0;
@@ -2042,7 +2079,7 @@ export class Viewer3D {
     ctx.strokeStyle = NET_INK;
     const to = layer ?? ctx;
     to.beginPath();
-    for (const { dim, pts } of this.netOnScreen()) {
+    for (const { dim, pts } of this.netOnScreen(this.netP)) {
       if (layer) layer.strength = dim; else ctx.beginPath();
       let down = false;
       for (let i = 0; i < pts.length; i += 2) {
@@ -2083,6 +2120,9 @@ export class Viewer3D {
     this.taken += room * follow;
     this.above += over * follow;
     this.ringed = null;
+    const passed = Math.min(48, this.last ? now - this.last : 16), gap = Math.log(this.extent / this.room);
+    this.netP = Math.min(1, this.netP + passed / GRID_MS);
+    this.room = Math.abs(gap) < .002 ? this.extent : this.room * Math.exp(gap * (1 - Math.exp(-passed / 110)));
     this.prepare();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
@@ -2092,9 +2132,11 @@ export class Viewer3D {
     for (const [id, d] of this.dying) if (now - d.t0 > DIE_MS) this.dying.delete(id);
     const step = Math.min(.1, Math.max(.016, (now - (this.lastP || now)) / 450));
     this.lastP = now;
-    let moving = !settled;
+    let moving = !settled || this.room !== this.extent;
     const ease = (p: number, on: boolean) => { const q = on ? Math.min(1, p + step) : Math.max(0, p - step); if (q !== (on ? 1 : 0)) moving = true; return q; };
-    this.gridP = ease(this.gridP, this.ground);
+    const floor = this.gridP + (this.ground ? 1 : -1) * step * 450 / GRID_MS;
+    this.gridP = Math.max(0, Math.min(1, floor));
+    if (floor > 0 && floor < 1) moving = true;
     this.axesP = ease(this.axesP, this.axes);
     const layered = this.veil || this.sheet || this.copies.length;
     if (layered && this.curveLayer === undefined) this.curveLayer = CurveLayer.make(() => { this.curveLayer = undefined; this.kick(); });
@@ -2104,7 +2146,7 @@ export class Viewer3D {
     const skinned = !!this.sheet || (isManim() && this.data.items.some((item) => item.label === 'skin')), stack = Stack.of(this.canvas);
     stack.begin(width, height, dpr);
     const ground = layer || skinned ? stack.back() : ctx;
-    if (this.gridP > 0) this.drawGround(ground, smooth(this.gridP));
+    if (this.gridP > 0) this.drawGround(ground, this.gridP);
     if (this.axesP > 0) this.drawAxes(ground, smooth(this.axesP));
     this.drawGuide(ground);
     /** Whether the lines of the layer may stay on it, under the canvas, and whether something on the canvas lies over them. */
@@ -2427,7 +2469,7 @@ export class Viewer3D {
     if (under) layer!.fadeEdges(DISSOLVE);
     skin?.fadeEdges(width, height);
     stack.end([...(skin ? [skin.canvas] : []), ...(under ? [layer!.canvas] : [])]);
-    if (naming || ringing || laid || this.turn || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1) this.kick();
+    if (naming || ringing || laid || this.turn || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1 || (this.net.length && this.netP < 1)) this.kick();
   }
 
   private lastP = 0;
@@ -2459,49 +2501,54 @@ export class Viewer3D {
     return sprite;
   }
 
-  /** A faint grid on the plane z = 0, so heights read at a glance. */
-  private drawGround(ctx: CanvasRenderingContext2D, grow: number): void {
+  /** A faint grid on the plane z = 0, so heights read at a glance, `come` of its way there. */
+  private drawGround(ctx: CanvasRenderingContext2D, come: number): void {
     // About thirty lines each way, however large the scene; each line dissolves towards both ends.
-    const full = Math.max(1, this.extent) * 2.4;
-    const half = full * (.35 + .65 * grow);
-    const raw = (half * 2) / 36;
-    const mag = 10 ** Math.floor(Math.log10(raw));
-    const step = [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw) ?? raw;
+    const half = Math.max(1, this.room) * 2.4;
+    // As in the plane, every other line fades away as the scene grows, until the cells are twice as large.
+    const raw = half / 18, step = 2 ** Math.ceil(Math.log2(raw)), finer = step / raw - 1;
     const last = Math.floor(half / step);
     ctx.save();
     ctx.lineWidth = 1;
     ctx.lineCap = 'butt';
     // The Manim floor is faint cream, a little stronger than the faint white floor of Space.
     const manim = isManim();
-    const peak = (manim ? .16 : .08) * grow;
+    const peak = manim ? .16 : .08;
     const ink = manim ? MANIM_INK : WHITE;
     // Every line dissolves towards its ends, and lines far from the middle are fainter. A gradient per line is slow to
-    // rasterise, so each line is cut into five pieces whose opacity is rounded to one of a few levels, and all the pieces of
+    // rasterise, so each line is cut into pieces whose opacity is rounded to one of a few levels, and all the pieces of
     // one level are stroked together: the same dissolve (steps of 1% opacity, invisible) at a handful of strokes per frame.
     const LEVELS = 8;
     const edges = [0, .12, .3, .7, .88, 1];
     const profile = [.2, .6, 1, .6, .2];
-    const bands = Array.from({ length: LEVELS + 1 }, () => new Path2D());
+    const bands: (Path2D | undefined)[] = [];
+    const lay = (alongX: boolean, v: number, from: number, to: number, strength: number) => {
+      const band = Math.round(strength * LEVELS);
+      if (band <= 0) return;
+      const p = this.project(alongX ? { x: from, y: v, z: 0 } : { x: v, y: from, z: 0 }), q = this.project(alongX ? { x: to, y: v, z: 0 } : { x: v, y: to, z: 0 });
+      if (!p || !q) return;
+      const path = bands[band] ??= new Path2D();
+      path.moveTo(p.x, p.y);
+      path.lineTo(q.x, q.y);
+    };
     for (let i = -last; i <= last; i++) {
-      const v = i * step;
-      const level = Math.max(0, 1 - Math.abs(v) / half);
+      const v = i * step, away = Math.abs(v) / half;
+      const level = Math.max(0, 1 - away) * (i % 2 ? finer : 1);
       if (peak * level < .004) continue;
-      const lines: [Vec3, Vec3][] = [[{ x: v, y: -half, z: 0 }, { x: v, y: half, z: 0 }], [{ x: -half, y: v, z: 0 }, { x: half, y: v, z: 0 }]];
-      for (const [a, b] of lines) {
-        const at = edges.map((t) => this.project({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: 0 }));
-        for (let k = 0; k < profile.length; k++) {
-          const p = at[k], q = at[k + 1];
-          const band = Math.round(level * profile[k] * LEVELS);
-          if (!p || !q || band <= 0) continue;
-          bands[band].moveTo(p.x, p.y);
-          bands[band].lineTo(q.x, q.y);
+      // Manim draws each line from its middle to both ends, those near the origin first; in Space the floor goes out as a wave.
+      const reach = manim ? smooth(Math.max(0, Math.min(1, (come - .55 * away) / .45))) : 1;
+      for (const alongX of [false, true]) for (let k = 0; k < profile.length; k++) {
+        const [a, b] = [Math.max(-reach, 2 * edges[k] - 1), Math.min(reach, 2 * edges[k + 1] - 1)], n = manim || come >= 1 ? 1 : Math.ceil((b - a) * 16);
+        for (let m = 0; b > a && m < n; m++) {
+          const [from, to] = [a + (b - a) * m / n, a + (b - a) * (m + 1) / n];
+          lay(alongX, v, from * half, to * half, level * profile[k] * (n > 1 ? swell(come, Math.hypot(away, (from + to) / 2) / 1.2) : 1));
         }
       }
     }
-    for (let band = 1; band <= LEVELS; band++) {
+    bands.forEach((path, band) => {
       ctx.strokeStyle = `rgba(${ink},${(peak * band) / LEVELS})`;
-      ctx.stroke(bands[band]);
-    }
+      ctx.stroke(path!);
+    });
     ctx.restore();
   }
 
@@ -2511,7 +2558,7 @@ export class Viewer3D {
     ctx.save();
     if (g.kind === 'plane') {
       // A plane with no visible edge: dashed grid lines that fade out with distance from the point, so it reads as unbounded.
-      const h = this.extent * 2.2;
+      const h = this.room * 2.2;
       const n = 14;
       const step = (2 * h) / n;
       const fadeAt = (u: number, v: number) => Math.max(0, 1 - Math.hypot(u, v) / h);
@@ -2538,15 +2585,15 @@ export class Viewer3D {
         }
       }
       ctx.setLineDash([]);
-      const label = this.project({ x: g.at.x + this.extent * 0.5, y: g.at.y + this.extent * 0.5, z: g.at.z });
+      const label = this.project({ x: g.at.x + this.room * 0.5, y: g.at.y + this.room * 0.5, z: g.at.z });
       if (label) {
         ctx.fillStyle = `rgba(${legible('170,215,255')},.85)`;
         ctx.font = '11px system-ui, sans-serif';
         ctx.fillText(`plane z = ${Math.round(g.at.z * 100) / 100}`, label.x, label.y);
       }
     } else {
-      const a = this.project({ x: g.at.x, y: g.at.y, z: g.at.z - this.extent * 1.4 });
-      const b = this.project({ x: g.at.x, y: g.at.y, z: g.at.z + this.extent * 1.4 });
+      const a = this.project({ x: g.at.x, y: g.at.y, z: g.at.z - this.room * 1.4 });
+      const b = this.project({ x: g.at.x, y: g.at.y, z: g.at.z + this.room * 1.4 });
       if (a && b) {
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
@@ -2565,7 +2612,7 @@ export class Viewer3D {
   }
 
   private drawAxes(ctx: CanvasRenderingContext2D, grow: number): void {
-    const length = this.extent * 1.1 * grow;
+    const length = this.room * 1.1 * grow;
     const origin = this.project({ x: 0, y: 0, z: 0 });
     if (!origin) return;
     const axes: [Vec3, string][] = [[{ x: length, y: 0, z: 0 }, 'x'], [{ x: 0, y: length, z: 0 }, 'y'], [{ x: 0, y: 0, z: length }, 'z']];

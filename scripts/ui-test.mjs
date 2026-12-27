@@ -548,13 +548,50 @@ async function frames(page, act) {
   await act();
   return page.evaluate(`(() => { window.__stop(); const d = window.__dts.slice(3).sort((a, b) => a - b); return { p50: d[d.length >> 1], p90: d[Math.floor(d.length * .9)], worst: d[d.length - 1] }; })()`);
 }
+/** Follows squares of 120 pixels about some places of a view, frame by frame, from `act` until they have come to rest: how bright each is,
+ * and what it looks like. */
+const trail = async (page, view, places, act) => {
+  await page.evaluate(`(() => {
+    const front = document.querySelector('${view}'), box = front.getBoundingClientRect(), small = document.createElement('canvas'), at = small.getContext('2d', { willReadFrequently: true });
+    small.width = small.height = 120;
+    // Each loop writes into its own list and ends with it: on a slow machine the next one can begin before this one has seen the end.
+    const trail = window.trail = [];
+    const look = ([x, y]) => {
+      at.clearRect(0, 0, 120, 120);
+      for (const layer of front.parentElement.querySelectorAll('canvas')) if (layer.style.display !== 'none') {
+        const s = layer.width / box.width;
+        at.drawImage(layer, (x - 60 - box.x) * s, (y - 60 - box.y) * s, 120 * s, 120 * s, 0, 0, 120, 120);
+      }
+      const d = at.getImageData(0, 0, 120, 120).data;
+      let light = 0, print = 0;
+      for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) * d[i + 3] / 255; light += v; print = (print * 31 + v) % 1000003; }
+      return { light, print };
+    };
+    window.moved = 0;
+    const step = () => { if (window.trail !== trail) return; trail.push(${JSON.stringify(places)}.map(look)); const [was, now] = trail.slice(-2).map((f) => f.map((p) => p.print).join()); if (now !== was) { window.moved = performance.now(); window.movedAt = trail.length; } requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  })()`);
+  const quiet = 'performance.now() - window.moved > 900 && window.trail.length - window.movedAt > 8';
+  await page.until(quiet, 'the picture before to come to rest', 45000);
+  await page.evaluate('(() => { window.movedAt -= window.trail.splice(0, window.trail.length - 2).length; window.acted = performance.now(); })()');
+  await act();
+  // At rest: something has changed, and nothing for a while since, over enough pictures to tell on a slow machine too.
+  await page.until(`window.moved > window.acted && ${quiet}`, 'the grid to come to rest', 45000);
+  return page.evaluate('(() => { const done = window.trail; window.trail = null; return done; })()');
+};
+/** When each place has come half of its way, and the largest part of the way that one frame does. */
+const ways = (frames) => frames[0].map((_, k) => {
+  const v = frames.map((f) => f[k].light), [from, to] = [v[0], v.at(-1)], part = v.map((x) => (x - from) / (to - from));
+  return { change: Math.abs(to - from), half: part.findIndex((x) => x > .5), jump: Math.max(...part.map((x, i) => (i ? Math.abs(x - part[i - 1]) : 0))) };
+});
 const glide = async (page, steps, at, extra = {}) => {
   for (let i = 0; i < steps; i++) { const [x, y] = at(i); await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, ...extra }); await sleep(16); }
 };
-/** Unfolds the list under More in the table of geometries, and waits until it stands still. */
-const openMore = async (page) => {
-  await page.press('.ck-more');
-  await page.until(`(async () => { const list = document.querySelector('#ck-more'), at = () => list?.getBoundingClientRect().height ?? 0, was = at(); await new Promise((done) => setTimeout(done, 120)); return was > 40 && at() === was; })()`, 'the list under More');
+/** Chooses a geometry of the list beside the table of the nine. */
+const choose = async (page, name) => {
+  if (!(await page.evaluate(`!!document.querySelector('.geo-list')`))) await page.press('button[aria-label="Geometry"]');
+  await page.until(`(() => { const row = [...document.querySelectorAll('.geo-row')].find((n) => n.textContent.includes(${JSON.stringify(name)})); row?.scrollIntoView({ block: 'center' }); return !!row; })()`, `${name} in the list of geometries`);
+  await page.press('.geo-row', name);
 };
 /** Where the unit circle of a normed plane with two points is marked, and what its marks are found with. */
 const unitCircle = async (page) => {
@@ -581,15 +618,6 @@ const unitCircle = async (page) => {
   return { middle, empty, find };
 };
 const isFamily = (family) => `JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === '${family}'`;
-/** Chooses one of the spaces under Riemann, which is entered by its black holes. */
-const space = async (page, name) => {
-  if (!(await page.evaluate(`!!document.querySelector('.domain-row[aria-label="Space"]')`))) {
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Riemann');
-    await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole');
-  }
-  await page.press('.domain-row[aria-label="Space"] button', name);
-};
 const press = (page, type, x, y) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
 
 const A = [420, 430];
@@ -755,8 +783,7 @@ const TESTS = [
       await start(page);
       if (mark) await page.press('.bend-marks button', mark);
       else {
-        await page.press('button[aria-label="Geometry"]');
-        await page.press('.ck-side button', 'Projective');
+        await choose(page, 'Projective');
       }
       // The view glides to its new frame; clicks before it arrives would not meet the same points twice.
       await bent(page);
@@ -1050,8 +1077,7 @@ const TESTS = [
   }],
   ['shows the dual of a projective figure beside it, in the chart and on the half sphere', async (page) => {
     await start(page);
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Projective');
+    await choose(page, 'Projective');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'projective'`, 'the projective plane');
     if (await page.evaluate(`!!document.querySelector('button[aria-label^="Disk view"]')`)) await page.press('button[aria-label^="Disk view"]');
     await page.until(`document.querySelector('button[aria-label^="Chart view"]')`, 'the chart');
@@ -1081,8 +1107,7 @@ const TESTS = [
   }],
   ['draws the line at infinity of the projective chart, and a parabola that touches it', async (page) => {
     await start(page);
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Projective');
+    await choose(page, 'Projective');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'projective'`, 'the projective plane');
     if (await page.evaluate(`!!document.querySelector('button[aria-label^="Disk view"]')`)) await page.press('button[aria-label^="Disk view"]');
     await page.until(`document.querySelector('button[aria-label^="Chart view"]')`, 'the chart');
@@ -1383,9 +1408,7 @@ const TESTS = [
   ['builds a circle, a light cone and a boost in spacetime', async (page) => {
     await start(page);
     await page.press('button[aria-label="Geometry"]');
-    // The nine Cayley–Klein planes can be chosen, and so can the normed planes beside them, under More.
-    await openMore(page);
-    expect(await page.evaluate(`[...document.querySelectorAll('.ck-side button')].map((b) => b.textContent).join()`).then((text) => text.includes('ℓp') && text.includes('Hexagonal') && text.includes('Hilbert')), 'the normed planes and Hilbert geometry are not listed');
+    // The nine Cayley–Klein planes can be chosen; the other geometries are beside them.
     expect(await page.evaluate(`document.querySelectorAll('.ck-grid [role="radio"]').length`) === 9, 'the table does not have nine planes');
     // Picture and name stand in the middle of their cell, and the table is there without scrolling.
     const off = await page.evaluate(`Math.max(...[...document.querySelectorAll('.ck-cell')].map((cell) => {
@@ -1745,7 +1768,7 @@ const TESTS = [
   }],
   ['carries a point over the side of a torus and back with undo', async (page) => {
     await start(page);
-    await space(page, 'Torus');
+    await choose(page, 'Torus');
     await bent(page);
     // The rectangle is 12 by 8, and its middle stands higher the taller the panel is: at 360 where the letters are large.
     await page.key('s');
@@ -1768,7 +1791,7 @@ const TESTS = [
     const before = await built();
     const fits = `(() => { const box = document.querySelector('.bend-panel').getBoundingClientRect(); return [...document.querySelectorAll('.bend-head > *, .domain-row > *')].map((n) => n.getBoundingClientRect()).every((r) => r.left >= box.left + 8 && r.right <= box.right - 8); })()`;
     for (const [name, family] of [['Möbius strip', 'mobius'], ['Klein bottle', 'klein_bottle']]) {
-      await space(page, name);
+      await choose(page, name);
       await page.until(isFamily(family), name);
       expect((await built()) === before, `the ${name} changed the construction`);
       await page.until(fits, `everything in the panel of the ${name} inside it`, 3000);
@@ -1795,12 +1818,12 @@ const TESTS = [
     await page.until(isFamily('torus'), 'the flat torus');
     expect((await heights()).every((y, i) => Math.abs(y - flat[i]) < 1e-9), 'the way back moved a point');
     // The Klein bottle has no picture there.
-    await space(page, 'Klein bottle');
+    await choose(page, 'Klein bottle');
     await page.until(`document.querySelector('button.mode-toggle') === null`, 'the flat view of the Klein bottle');
   }],
   ['draws an arc and tangents over the side of a torus, and keeps a distance the short way round', async (page) => {
     await start(page);
-    await space(page, 'Torus');
+    await choose(page, 'Torus');
     await bent(page);
     // The rectangle is 8 high and stands clear of the panel, with room for a line of words.
     const place = async (x, y) => {
@@ -1861,9 +1884,7 @@ const TESTS = [
     await page.click(700, 300);
     await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment');
     await page.key('Escape');
-    await page.press('button[aria-label="Geometry"]');
-    await openMore(page);
-    await page.press('#ck-more button', 'ℓp');
+    await choose(page, 'ℓp');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.gauge?.q === 1`, 'the taxicab plane');
     expect(kinds(await page.objects()) === 'point,point,segment', 'the segment did not come along');
     expect(await page.evaluate(`document.querySelector('button.curv-toggle').textContent.includes('Taxicab')`), 'the geometry button does not name the norm');
@@ -1938,8 +1959,7 @@ const TESTS = [
     await page.untilDraft((list) => list[2].kind.data.position.y < -.2, 'the point to be dragged');
     expect((await gauge()).kind === 'hexagon', 'the corner under the point was dragged');
     // The place on the diagonal of an lp circle says what p is.
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('#ck-more button', 'ℓp');
+    await choose(page, 'ℓp');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.gauge.q === 1`, 'the taxicab plane');
     await empty();
     const diagonal = await find(middle, [Math.SQRT1_2, -Math.SQRT1_2]);
@@ -2020,9 +2040,7 @@ const TESTS = [
   }],
   ['measures inside a Hilbert domain and switches to Funk', async (page) => {
     await start(page);
-    await page.press('button[aria-label="Geometry"]');
-    await openMore(page);
-    await page.press('#ck-more button', 'Hilbert');
+    await choose(page, 'Hilbert');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'hilbert' || !!document.querySelector('.domain-row')`, 'the Hilbert geometry');
     await page.press('.domain-row button', 'Square');
     await page.key('c');
@@ -2036,9 +2054,7 @@ const TESTS = [
   }],
   ['rules a Hilbert domain up to its edge and changes its shape in one step', async (page) => {
     await start(page);
-    await page.press('button[aria-label="Geometry"]');
-    await openMore(page);
-    await page.press('#ck-more button', 'Hilbert');
+    await choose(page, 'Hilbert');
     const domain = (kind) => page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.domain?.kind === '${kind}'`, `the domain ${kind}`);
     await page.press('.domain-row button', 'Hexagon');
     await domain('hexagon');
@@ -2080,8 +2096,7 @@ const TESTS = [
     await page.click(440, 330);
     await page.click(840, 330);
     await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment of the flat plane');
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Riemann');
+    await choose(page, 'Black holes');
     // The hole comes in the middle of the view and grows: the plane bends round it.
     await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'a hole with its whole mass');
     expect((await page.draft()).geometry.family === 'riemannian', 'the plane is not the Riemannian one');
@@ -2096,8 +2111,7 @@ const TESTS = [
   }],
   ['sends a fan of light past two black holes and leaves with the figure', async (page) => {
     await start(page);
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Riemann');
+    await choose(page, 'Black holes');
     await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the first hole');
     const tool = async (name) => {
       await page.key('k', 'ctrl');
@@ -2132,7 +2146,7 @@ const TESTS = [
     await page.key('s');
     await page.click(440, 330);
     await page.click(840, 330);
-    await space(page, 'Cosmic strings');
+    await choose(page, 'Cosmic strings');
     // The black hole goes, one string comes in the middle of the view, and the figure stays.
     await page.untilDraft((list) => near(list, .125), 'a string round which 45° are missing');
     expect((await page.draft()).geometry.strings === true && kinds(await page.objects()).startsWith('point,point,segment'), 'the figure or its plane is another');
@@ -2151,7 +2165,7 @@ const TESTS = [
     await page.press('.bend-marks button', 'half a turn');
     await page.untilDraft((list) => parts(list).reduce((a, b) => a + b, 0) > .9, 'what the first string leaves');
     expect(parts(await page.objects()).reduce((a, b) => a + b, 0) < .95 + 1e-9, 'more than there is room for is missing');
-    await page.press('.domain-row button', 'Black holes');
+    await choose(page, 'Black holes');
     await page.untilDraft((list) => parts(list).length === 1 && parts(list)[0] > .59, 'one black hole and no string');
     expect(!(await page.draft()).geometry.strings, 'the black hole stands among strings');
   }],
@@ -2163,18 +2177,17 @@ const TESTS = [
     await page.key('p');
     await page.click(1200, 400);
     await page.untilDraft((list) => kinds(list) === 'point,point,segment,point', 'a segment and a point far out');
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Riemann');
+    await choose(page, 'Black holes');
     await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole');
     const surface = (kind, size) => page.until(`(() => { const s = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.surface; return s?.kind === '${kind}' && Math.abs(s.size - ${size}) < 1e-9; })()`, `the ${kind} of size ${size}`);
     // The hole and its centre belong to the plane of the holes; the figure stays.
-    await page.press('.domain-row button', 'Wormhole');
+    await choose(page, 'Wormhole');
     await surface('wormhole', 1.5);
     expect(kinds(await page.objects()) === 'point,point,segment,point', `on the wormhole there are ${kinds(await page.objects())}`);
     await page.press('.bend-marks button', 'wide');
     await surface('wormhole', 3);
     // The rectangle of the torus has no room for the point far out.
-    await space(page, 'Torus');
+    await choose(page, 'Torus');
     await page.until(`document.querySelector('.bend-blocked')`, 'the far point to be named');
     await page.press('.bend-blocked button', 'Delete and switch');
     await page.until(isFamily('torus'), 'the flat torus');
@@ -2199,7 +2212,7 @@ const TESTS = [
     await page.key('s');
     await page.click(440, 330);
     await page.click(840, 330);
-    await space(page, 'Pottery');
+    await choose(page, 'Pottery');
     await shaped(vase, 'the vase');
     expect(kinds(await page.objects()).startsWith('point,point,segment'), 'the figure is another');
     await page.until(`document.querySelector('.bend-panel input[type="range"]').getAttribute('aria-valuenow') === '1' || document.querySelector('.bend-panel input[type="range"]').value === '1'`, 'the outline to be turned up');
@@ -2232,7 +2245,7 @@ const TESTS = [
     await page.key('s');
     await page.click(590, 330);
     await page.click(690, 330);
-    await space(page, 'Polyhedra');
+    await choose(page, 'Polyhedra');
     await solid('(p) => p?.kind === "box" && p.size.join() === "4,3,2"', 'the box');
     expect(kinds(await page.objects()).startsWith('point,point,segment'), 'the figure is another');
     // Dudeney's room of 30 × 12 × 12 feet, five feet to a unit: from the spider to the fly it is 40 feet, over five of its sides.
@@ -2270,7 +2283,7 @@ const TESTS = [
     await page.press('.bend-blocked button', 'Delete and switch');
     await solid('(p) => p?.kind === "octahedron" && !p.size', 'the octahedron');
     await page.until(`!document.querySelector('.edges')`, 'the sizes of the box to go');
-    await space(page, 'Torus');
+    await choose(page, 'Torus');
     await solid('(p, g) => !p && g?.family === "torus"', 'the torus');
   })],
   ['builds in a plane of a few points, slides its prime and rolls it up into a torus', (page) => inked(page, async () => {
@@ -2283,8 +2296,7 @@ const TESTS = [
     await page.untilDraft((list) => kinds(list) === 'point,point,line', 'a line');
     const before = places(await page.objects());
     await page.key('v');
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Finite');
+    await choose(page, 'Finite');
     await plane(7);
     expect(places(await page.objects()).split(/[ ,]/).every((n) => Number.isInteger(Number(n)) && Math.abs(n) <= 3), 'a point is not at a place of the plane');
     await page.key('z', 'ctrl');
@@ -2411,13 +2423,22 @@ const TESTS = [
     expect((await all()).length === 6, 'the solids are gone');
   })],
   ['opens drawings on the saddle and in the disk, which are no longer offered to others', async (page) => {
-    const chips = `[...document.querySelectorAll('.domain-row[aria-label="Space"] button')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
+    // Of the picker, which is opened to see; the choice closes it.
+    const listed = async () => {
+      await page.press('button[aria-label="Geometry"]');
+      await page.until(`!!document.querySelector('.geo-list')`, 'the list of geometries');
+      return page.evaluate(`[...document.querySelectorAll('#geo-riemann .geo-row')].map((b) => b.querySelector('b').textContent + (b.classList.contains('current') ? '*' : '')).join()`);
+    };
     await openDraft(page, { family: 'riemannian', model: 'conformal_plane', surface: { kind: 'saddle', size: .25 } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 2 } } } }]);
-    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
+    let rows = await listed();
+    expect(rows === 'Black holes,Wormhole,Saddle*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle', `with a drawing on the saddle there are ${rows}`);
     expect(kinds(await page.objects()) === 'point', 'the point on the saddle is gone');
-    await space(page, 'Wormhole');
-    await page.until(`${chips} === 'Black holes,Wormhole*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
-    const domains = chips.replace('"Space"', '"Domain"').replace('button', 'button[role="radio"]');
+    await choose(page, 'Wormhole');
+    await page.until(`!document.querySelector('.geo-list') && JSON.parse(localStorage.getItem('pnm-autosave')).geometry.surface.kind === 'wormhole'`, 'the wormhole');
+    rows = await listed();
+    expect(rows === 'Black holes,Wormhole*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle', `off the saddle there are ${rows}`);
+    await page.key('Escape');
+    const domains = `[...document.querySelectorAll('.domain-row[aria-label="Domain"] button[role="radio"]')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
     await openDraft(page, { family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'disk', funk: true } }, [{ id: 1, kind: { type: 'point', data: { position: { x: .2, y: .3 } } } }]);
     await page.until(`${domains} === 'Triangle,Square,Hexagon,Disk*'`, 'the disk with its place in the row');
     expect(kinds(await page.objects()) === 'point', 'the point in the disk is gone');
@@ -2426,10 +2447,9 @@ const TESTS = [
   }],
   ['twists a wormhole open in 3D, and builds and drags on it', async (page) => {
     await start(page);
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Riemann');
+    await choose(page, 'Black holes');
     await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole');
-    await page.press('.domain-row button', 'Wormhole');
+    await choose(page, 'Wormhole');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.surface?.size === 1.5`, 'the wormhole');
     await page.press('button.mode-toggle');
     await page.until(`document.querySelector('.time-row')`, 'the Twist slider');
@@ -2459,8 +2479,7 @@ const TESTS = [
     await page.click(440, 330);
     await page.click(840, 330);
     await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment of the flat plane');
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Inversive');
+    await choose(page, 'Inversive');
     await page.untilDraft((list) => kinds(list) === 'point,point,segment,point,point,flow', 'the figure with the first flow');
     const motion = (test, what) => page.until(`(() => { const g = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry, m = g?.motion ?? { flow: 0, ball: [1, 0, 0, 0] }; return g?.family === 'inversive' && ${test}; })()`, what);
     const built = JSON.stringify(await page.objects());
@@ -2765,17 +2784,18 @@ const TESTS = [
     await page.click(640, 400);
     await page.click(1200, 400);
     await page.untilDraft((list) => kinds(list) === 'point,point', 'two points');
-    await space(page, 'Torus');
+    await choose(page, 'Torus');
     await page.until(`document.querySelector('.bend-blocked')`, 'the far point to be named');
     await sleep(600);
     const among = await page.draft();
-    expect(among.geometry.family === 'riemannian' && kinds(among.objects).startsWith('point,point'), 'the plane changed with a point outside the rectangle');
+    const flat = `(JSON.parse(localStorage.getItem('pnm-autosave')).geometry?.family ?? 'euclidean') === 'euclidean'`;
+    expect((await page.evaluate(flat)) && kinds(among.objects) === 'point,point', 'the plane changed with a point outside the rectangle');
     await page.press('.bend-blocked button', 'Delete and switch');
     await bent(page);
     await page.until(isFamily('torus'), 'the torus');
     expect((await page.objects()).length === 1, 'the far point was not deleted');
     await page.key('z', 'ctrl');
-    await page.until(isFamily('riemannian'), 'undo to bring the plane back');
+    await page.until(flat, 'undo to bring the plane back');
     expect(JSON.stringify((await page.draft()).objects) === JSON.stringify(among.objects), 'undo did not bring the point back');
   }],
   ['drags the end of a segment of given length about its start, keeping the length', async (page) => {
@@ -2821,8 +2841,7 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await page.until(`!document.querySelector('button[aria-label="Redo"]').disabled`, 'the point to be undone');
     await page.key('v');
-    await page.press('button[aria-label="Geometry"]');
-    await page.press('.ck-side button', 'Projective');
+    await choose(page, 'Projective');
     await page.until(isFamily('projective'), 'the projective plane');
     await page.until(spent, 'the old history to be gone', 3000);
   }],
@@ -4849,6 +4868,199 @@ const TESTS = [
       traffic.hold = null;
       await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
     }
+  }],
+  ['lists every other geometry once, in the folder of the larger one it belongs to, and leads to each', async (page) => {
+    await start(page);
+    const list = async () => { if (!(await page.evaluate(`!!document.querySelector('.geo-list')`))) await page.press('button[aria-label="Geometry"]'); await page.until(`!!document.querySelector('.geo-list')`, 'the list of geometries'); };
+    const folders = () => page.evaluate(`[...document.querySelectorAll('.geo-list .geo-head')].map((head) => head.querySelector('b').textContent + ': ' + [...(document.getElementById(head.getAttribute('aria-controls'))?.querySelectorAll('.geo-row') ?? [])].map((row) => row.dataset.geometry).join(' ')).join(' | ')`);
+    await list();
+    const all = 'Riemann: holes wormhole wheel strings polyhedral torus mobius klein_bottle | Finsler: lp hexagonal hilbert | Incidence: projective inversive finite';
+    expect((await folders()) === all, `the list is ${await folders()}`);
+    // A folder that is folded stays so on this device.
+    const fold = async () => { await page.evaluate(`document.querySelector('.geo-list').scrollTo(0, 1e4)`); await page.press('.geo-head[aria-controls="geo-finsler"]'); };
+    await fold();
+    await page.until(`document.querySelector('.geo-list') && !document.querySelector('#geo-finsler')`, 'the folder to close');
+    await page.key('Escape');
+    await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
+    await list();
+    expect((await folders()) === all.replace('lp hexagonal hilbert', ''), `with one folder closed the list is ${await folders()}`);
+    await fold();
+    await page.until(`document.querySelectorAll('#geo-finsler .geo-row').length === 3 && !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.id === 'geo-finsler')`, 'the folder to open again');
+    const geometry = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? {})`;
+    const leads = { holes: `family === 'riemannian' && !g.surface && !g.strings`, wormhole: `surface?.kind === 'wormhole'`, wheel: `surface?.kind === 'wheel'`, strings: `strings === true`, polyhedral: `family === 'polyhedral'`, torus: `family === 'torus'`, mobius: `family === 'mobius'`, klein_bottle: `family === 'klein_bottle'`, inversive: `family === 'inversive'`, finite: `family === 'finite'`, lp: `gauge?.q === 1`, hexagonal: `gauge?.kind === 'hexagon'`, hilbert: `family === 'hilbert'`, projective: `family === 'projective'` };
+    // From one to the next; a flow has no place on the finite plane, and the last two begin a new drawing.
+    for (const [id, test] of Object.entries(leads)) {
+      if (id === 'finite' || id === 'hilbert' || id === 'projective') await start(page);
+      await list();
+      await page.until(`(() => { const row = document.querySelector('[data-geometry="${id}"]'); row?.scrollIntoView({ block: 'center' }); return !!row; })()`, id);
+      const name = await page.evaluate(`document.querySelector('[data-geometry="${id}"] b').textContent`);
+      await page.press(`[data-geometry="${id}"]`);
+      if (id === 'hilbert' || id === 'projective') await page.until(`!!document.querySelector('.bend-panel') && document.querySelector('.bend-head strong').textContent.includes('${name}')`, `the panel of ${name}`);
+      else await page.until(`((g) => g.${test})(${geometry})`, name);
+      await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
+      if (id !== 'lp' && id !== 'hexagonal' && id !== 'hilbert') await page.until(`document.querySelector('.plane-pick').textContent.includes('${name}')`, `the button to say ${name}`);
+      // Opened again, the picker shows the one in use.
+      await list();
+      await page.until(`(() => { const row = document.querySelector('.geo-row.current'); if (row?.dataset.geometry !== '${id}') return false; const r = row.getBoundingClientRect(), box = document.querySelector('.geo-list').getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom + 1; })()`, `${name} in sight in the list`);
+    }
+    // In space there are those that can be seen there.
+    await start(page);
+    await choose(page, 'Torus');
+    await page.until(isFamily('torus'), 'the torus');
+    await page.press('button.mode-toggle');
+    await page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D')`, 'the 3D view');
+    await choose(page, 'Wormhole');
+    await page.until(`((g) => g.surface?.kind === 'wormhole')(${geometry})`, 'the wormhole in space');
+    expect(await page.evaluate(`document.querySelector('button.mode-toggle').textContent.includes('3D')`), 'the choice left the 3D view');
+    await list();
+    expect((await folders()) === all.split(' | ')[0], `in space the list is ${await folders()}`);
+    await page.key('Escape');
+  }],
+  ['keeps words, marks and scrollbars inside the panels in windows of every size', async (page) => {
+    // Shown as on a desktop, where the system's bars take room.
+    await page.send('Emulation.setScrollbarsHidden', { hidden: false });
+    const faults = `(() => {
+      const out = [], seen = (e) => e.checkVisibility() && e.getBoundingClientRect().width > .5, name = (e) => e.id || e.className || e.tagName, app = document.querySelector('.app-shell') ?? document.body;
+      for (const e of app.querySelectorAll('*')) {
+        const c = getComputedStyle(e);
+        if (/auto|scroll/.test(c.overflowY) && seen(e) && e.offsetWidth - e.clientWidth - parseFloat(c.borderLeftWidth) - parseFloat(c.borderRightWidth) > 1) out.push('a scrollbar takes room from ' + name(e));
+      }
+      for (const box of app.querySelectorAll('.bend-panel, .menu, .geo-row, .ck-cell, .params, .inspector, .palette, .reference')) {
+        if (!seen(box) || box.closest('[inert]')) continue;
+        const b = box.getBoundingClientRect(), words = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        if (box.matches('.bend-panel, .menu') && (b.left < 0 || b.right > innerWidth || b.top < 0 || b.bottom > innerHeight)) out.push(name(box) + ' reaches out of the window');
+        while (words.nextNode()) {
+          const n = words.currentNode, range = document.createRange();
+          if (!n.textContent.trim() || !seen(n.parentElement) || n.parentElement.closest('.katex-mathml, .visually-hidden') || box.matches('.bend-panel') && n.parentElement.closest('.menu')) continue;
+          range.selectNodeContents(n);
+          const r = range.getBoundingClientRect();
+          if (r.right > b.right + 1 || r.left < b.left - 1) out.push('"' + n.textContent.trim() + '" sticks out of ' + name(box));
+        }
+      }
+      // Each mark stands where the thumb does when the slider is there.
+      for (const marks of app.querySelectorAll('.stops')) {
+        const input = marks.previousElementSibling.querySelector('input'), q = input.getBoundingClientRect();
+        for (const b of marks.children) {
+          const tick = getComputedStyle(b, '::before'), r = b.getBoundingClientRect(), at = b.matches('.last') ? r.right - parseFloat(tick.right) - .5 : r.left + parseFloat(tick.left) + .5;
+          const off = at - (q.left + 8 + b.style.getPropertyValue('--stop') * (q.width - 16));
+          if (Math.abs(off) > 1) out.push('the mark ' + b.textContent + ' of ' + input.ariaLabel + ' is ' + off.toFixed(1) + ' px off');
+        }
+      }
+      return out;
+    })()`;
+    const rest = () => page.until(`document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`, 'the page to come to rest');
+    const check = async (where) => { await rest(); const found = await page.evaluate(faults); expect(!found.length, `${where}: ${found.join('; ')}`); };
+    try {
+      for (const [width, height] of [[1280, 800], [1366, 620], [820, 1180], [390, 844]]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await start(page);
+        const at = `at ${width} × ${height}`;
+        await check(`the panel ${at}`);
+        await page.press('button[aria-label="Geometry"]');
+        await check(`the picker ${at}`);
+        for (const name of ['Finite', 'Black holes', 'Pottery', 'Polyhedra', 'Inversive']) { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await check(`${name} ${at}`); }
+        await page.key('k', 'ctrl');
+        await check(`the commands ${at}`);
+        await page.key('Escape');
+        await page.press('button[aria-label="Menu"]');
+        await check(`the menu ${at}`);
+        await page.key('Escape');
+      }
+    } finally {
+      await page.send('Emulation.setScrollbarsHidden', { hidden: true });
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    }
+  }],
+  ['stands no panel over another and never moves the page, on a laptop, a tablet and a phone', async (page) => {
+    const faults = `(() => {
+      const box = (e) => e.getBoundingClientRect(), out = [], sheet = innerWidth <= 760 && document.querySelector('.inspector-open');
+      const meet = (a, b) => { const p = box(a), q = box(b); return Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1; };
+      // On a phone the list of objects is a sheet over what is at the bottom.
+      const panels = [...document.querySelectorAll('.bend-panel, .inspector-open, .present, .params, .function-dock, .zoom-pill, .dock, .hud > .glass-button, .hud .curv-toggle')].filter((e) => e.checkVisibility() && !(sheet && e !== sheet && box(e).bottom > box(sheet).top));
+      panels.forEach((a, i) => { for (const b of panels.slice(i + 1)) if (meet(a, b)) out.push((a.ariaLabel || a.className) + ' and ' + (b.ariaLabel || b.className)); });
+      for (const e of document.querySelectorAll('.app-shell, .stage')) if (box(e).top || box(e).left) out.push('the page moved');
+      return out;
+    })()`;
+    const rest = () => page.until(`document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`, 'the page to come to rest');
+    const check = async (where) => { await rest(); const found = await page.evaluate(faults); expect(!found.length, `${where}: ${found.join('; ')}`); };
+    try {
+      for (const [width, height] of [[1280, 800], [1024, 700], [820, 1180], [390, 844], [360, 740]]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await start(page);
+        const at = `at ${width} × ${height}`;
+        await page.press('.bend-marks button', 'positive');
+        await bent(page);
+        await check(`the sphere ${at}`);
+        // The examples are far down in the menu: none of it may push the page up.
+        await page.press('button[aria-label="Menu"]');
+        await page.press('[role="menuitem"]', 'Examples');
+        await page.until(`!!document.querySelector('#menu-examples')`, 'the examples');
+        await rest();
+        await page.press('#menu-examples button', 'Waves');
+        await page.until(`!!document.querySelector('.params')`, 'the slider of the example');
+        await check(`a slider ${at}`);
+        await page.press('button[aria-label="Presentation mode"]');
+        await check(`the timeline ${at}`);
+        await page.press('button[aria-label="Objects and properties"]');
+        await check(`the timeline and the objects ${at}`);
+        if (width <= 760) {
+          // What the panel of the geometry made way for goes when it is asked for.
+          expect(!await page.evaluate(`!!document.querySelector('.bend-panel')`), `the panel of the geometry stayed under the others ${at}`);
+          await page.press('.curv-toggle');
+          await page.until(`!!document.querySelector('.bend-panel') && !document.querySelector('.present, .inspector-open')`, 'the panel to come back');
+        } else {
+          await page.press('button[aria-label="Presentation mode"]');
+          await page.press('button[aria-label="Objects and properties"]');
+        }
+        await check(`the panel again ${at}`);
+        await pick(page, 'Function graph');
+        await page.until(`!!document.querySelector('.function-dock')`, 'the list of functions');
+        await check(`the functions ${at}`);
+      }
+    } finally {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    }
+  }],
+  ['lets every grid go out from the origin and back there, and never jump', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Toggle axes"]');
+    await still(page);
+    const middle = [640, 400], toggle = () => page.press('button[aria-label="Toggle grid"]');
+    const goes = async (what, inner, outer, act, view = '.geometry-canvas') => {
+      const [near, far] = ways(await trail(page, view, [inner, outer], act).catch((e) => { throw new Error(`${what}: ${e.message}`); }));
+      for (const [where, way] of [['in the middle', near], ['far out', far]]) {
+        expect(way.change > 1500, `${what}: nothing changes ${where} (${way.change})`);
+        expect(way.jump < .8, `${what}: it jumps ${where}, by ${way.jump.toFixed(2)} of its way in one frame`);
+      }
+      return [near.half, far.half];
+    };
+    const spreads = async (what, ...rest) => { const [near, far] = await goes(what, ...rest); expect(near < far, `${what}: it does not come from the origin (${near}, ${far})`); };
+    const folds = async (what, ...rest) => { const [near, far] = await goes(what, ...rest); expect(far < near, `${what}: it does not go back to the origin (${near}, ${far})`); };
+    await folds('the square grid switched off', middle, [1180, 300], toggle);
+    await spreads('the square grid switched on', middle, [1180, 300], toggle);
+    // The plane bends into the disk; its grid then goes in the same manner, up to the rim.
+    await page.press('.bend-marks button', 'hyperbolic');
+    await bent(page);
+    await still(page);
+    await folds('the grid of the disk switched off', middle, [640, 210], toggle);
+    await spreads('the grid of the disk switched on', middle, [640, 210], toggle);
+    // A geometry without lines of its own lets the grid of the next one come from the origin, too.
+    await start(page);
+    await choose(page, 'Finite');
+    await still(page);
+    await page.press('button[aria-label="Geometry"]');
+    await spreads('the grid after the finite plane', [700, 460], [1180, 300], () => page.press('.ck-cell', 'Euclidean'));
+    // In space: the floor. An empty scene turns by itself; one with a point in it does not.
+    await page.press('button.mode-toggle');
+    await page.until(`!!document.querySelector('.space3d.visible')`, 'the 3D view');
+    await page.key('p');
+    await page.click(600, 500);
+    await still3d(page);
+    await folds('the floor switched off', [640, 440], [250, 440], toggle, '.space3d');
+    await spreads('the floor switched on', [640, 440], [250, 440], toggle, '.space3d');
+    // A point far out makes the scene larger, step by step.
+    const seen = (await trail(page, '.space3d', [[640, 640]], () => page.click(330, 330))).map(([f]) => f.print);
+    expect(new Set(seen).size > 8, `the scene changes its size in ${new Set(seen).size} pictures`);
   }],
 ];
 

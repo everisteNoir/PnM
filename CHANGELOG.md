@@ -213,13 +213,30 @@ All notable changes to PnM are documented here.
 - **The ball of hyperbolic space, and the spheres in it, look like the spheres of flat space** in the Space theme: glass under a finer
   grid, instead of a few bare lines.
 - **A shorter menu.** The examples are one row, which unfolds into the list when it is clicked.
-- **The torus, the Möbius strip and the Klein bottle are chosen under Riemann**, in one row with the black holes and the
+- **Every geometry is in one list,** beside the table of the nine Cayley–Klein planes, in folders by the larger kind it belongs to:
+  **Riemann** (black holes, wormhole, pottery, cosmic strings, polyhedra, torus, Möbius strip, Klein bottle), **Finsler** (ℓp, hexagonal,
+  Hilbert) and **Incidence** (projective, inversive, finite). The list scrolls, its folders fold and stay as they were left, and it opens
+  at the geometry in use, whose name is on the button. In 3D it has the surfaces that can be seen there. It is one tap from any geometry to
+  any other; there is no **Riemann** or **More** to open first, and the row of spaces in the panel is gone, which is lower now.
+- **Every grid comes and goes in one manner.** In the Space theme it goes out from the origin like a ripple with a soft, brighter front; in
+  the Manim look each line draws itself from its middle to both ends, those near the origin first. That is so when it is switched
+  on or off, when one geometry, model or theme takes the place of another, when the square grid gives way to the polar one as K
+  passes 0, and in 3D for the floor and the grid on a surface. No grid is cut off by a hard circle on its way any more.
+- **The 3D scene changes its size smoothly** when a figure grows or shrinks, and the cells of its floor halve little by little, as those of the
+  grid of the plane do, instead of jumping from 1 to 2, 5 and 10.
+- **Sliders, scrollbars, lists and boxes look the same in every browser.** Each mark of a slider is a tick where the handle stops, with
+  its number right under it. What scrolls has a thin bar over its edge that takes no room, and dissolves at the end that goes on.
+- **No panel lies over another.** On a tablet and in a small window the list of objects, the timeline, the functions and the sliders of
+  the drawing stand above the panel of the geometry; on a phone that panel makes way for them and comes back when they close or its
+  button is pressed. The bar of formulas fits a phone, a long name of a model no longer covers the menu button, opening an example no
+  longer pushes the page up, and the caption of a presentation keeps clear of the panels.
+- **The torus, the Möbius strip and the Klein bottle are Riemannian spaces** like the black holes and the
   wormhole, in 2D and in 3D. The **Shape** list is gone. There is one torus, with a switch between **Flat** and **Round**
   that leaves every point in its place in the rectangle, and one page in the guide for all of these spaces.
 - **Hilbert geometry no longer offers the disk**, in which it is the hyperbolic plane. A drawing made in the disk still opens
   in it, Funk's distance included.
 - The cells of the Geometry table have their picture and name in the middle, and the whole table shows without scrolling in
-  a window 700 px high. The normed planes and Hilbert geometry are in a list of their own, under **More**.
+  a window 700 px high.
 - Choosing another domain, another unit circle, or Funk's distance instead of Hilbert's changes the shape smoothly from the
   one to the other, circles and all, as one undo step.
 - A Hilbert domain can be looked at from much nearer, up to 16 times the size that fills the window.

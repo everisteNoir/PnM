@@ -56,19 +56,10 @@ export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' 
 /** Whether its lines are the straight lines of the picture and only its metric is its own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
 export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
 
-/** What the menu lists besides the plane: the rest of the plane's forms are reached from the plane itself. */
-export const MENU: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'riemannian' || g.id === 'inversive' || g.id === 'finite' || (!isPlane(g.id) && g.id !== 'hilbert'));
-/** What it lists under More, after the normed planes. */
-export const MORE: GeometryInfo[] = GEOMETRIES.filter((g) => g.id === 'hilbert');
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
 export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite';
 /** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */
 export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: { x: number; y: number } }
-/** Planes with a norm that does not come from a quadratic form, so not Cayley–Klein planes. */
-export const NORMED: { name: string; tag: string; kind: 'lp' | 'hexagon'; q?: number }[] = [
-  { name: '$\\ell_p$', tag: '$p$ from $1$ to $\\infty$', kind: 'lp', q: 1 },
-  { name: 'Hexagonal', tag: 'shape it by hand', kind: 'hexagon' },
-];
 /** The name of a norm, its formulas marked for KaTeX: `$\ell_1$ · Taxicab`, `$\ell_3$`, `Hexagonal norm`, `$\ell_2$ · wind`. */
 export function gaugeName(gauge: GaugeInfo | undefined): string {
   if (gauge?.wind) return `${gaugeName({ ...gauge, wind: undefined }).split(' · ')[0]} · wind`;
@@ -126,22 +117,54 @@ export const cellOf = (k1: number, k2: number): CkCell => CK_CELLS.find((c) => c
 /** The spaces of the Riemann entry. Some are surfaces of the Riemannian plane, some flat rectangles with sides glued, and the
  * torus is both: flat, or round as it stands in space. */
 export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'wheel' | 'strings' | 'polyhedral' | 'torus' | 'mobius' | 'klein_bottle';
-/** They stand in three parts: curved everywhere, flat but for a few tips, and flat with sides glued. */
-export const SPACES: { id: SpaceId; name: string; part: 'curved' | 'tips' | 'glued' }[] = [
-  { id: 'holes', name: 'Black holes', part: 'curved' },
-  { id: 'wormhole', name: 'Wormhole', part: 'curved' },
-  // Its lines and triangles are much like the hyperbolic ones, so it is offered only to a drawing that is on it already.
-  { id: 'saddle', name: 'Saddle', part: 'curved' },
-  { id: 'wheel', name: 'Pottery', part: 'curved' },
-  { id: 'strings', name: 'Cosmic strings', part: 'tips' },
-  { id: 'polyhedral', name: 'Polyhedra', part: 'tips' },
-  { id: 'torus', name: 'Torus', part: 'glued' },
-  { id: 'mobius', name: 'Möbius strip', part: 'glued' },
-  { id: 'klein_bottle', name: 'Klein bottle', part: 'glued' },
+/** The geometries that are listed beside the table of the nine. */
+export type EntryId = SpaceId | 'lp' | 'hexagonal' | 'hilbert' | 'projective' | 'inversive' | 'finite';
+export interface Entry { id: EntryId; name: string; says: string; icon: string }
+/** They stand in folders, each for the larger geometry that they are cases of: the measure changes from place to place
+ * (Riemann), from one direction to another (Finsler), or there is none and only what lies on what counts (incidence). */
+export const FOLDERS: { id: string; name: string; says: string; parts: { name: string; rows: Entry[] }[] }[] = [
+  { id: 'riemann', name: 'Riemann', says: 'curved differently at each place', parts: [
+    { name: 'Curved', rows: [
+      { id: 'holes', name: 'Black holes', says: 'Masses that bend light', icon: geometryOf('riemannian').icon },
+      { id: 'wormhole', name: 'Wormhole', says: 'Two planes joined at a neck', icon: '<ellipse cx="12" cy="4.500" rx="8.500" ry="2" /><path d="M3.500 4.500c5 3 5 12 0 15M20.500 4.500c-5 3-5 12 0 15" /><path d="M3.500 19.500c0 2.700 17 2.700 17 0" />' },
+      { id: 'saddle', name: 'Saddle', says: 'Bent up one way and down the other', icon: '<path d="M3 7c3 7 5.500 9 9 9s6-2 9-9M3 7c4 2 5.500-2 9-2s5 4 9 2M12 5v11" />' },
+      { id: 'wheel', name: 'Pottery', says: 'Turn your own surface on a wheel', icon: '<path d="M8 3.500h8M9 3.500c.3 3.500-4 5-4 10 0 4 2 7 4 7h6c2 0 4-3 4-7 0-5-4.300-6.500-4-10" /><path d="M5 13c3 1.800 11 1.800 14 0" />' },
+    ] },
+    { name: 'With tips', rows: [
+      { id: 'strings', name: 'Cosmic strings', says: 'Flat, with a wedge cut out', icon: '<path d="M18.500 6.500a8.500 8.500 0 1 0 0 11" /><path d="M18.500 6.500 12 12l6.500 5.500" stroke-dasharray="2 2.200" /><circle cx="12" cy="12" r="1.700" fill="currentColor" stroke="none" />' },
+      { id: 'polyhedral', name: 'Polyhedra', says: 'A solid cut open and laid flat', icon: geometryOf('polyhedral').icon },
+    ] },
+    { name: 'Sides glued', rows: [
+      { id: 'torus', name: 'Torus', says: 'Leave on one side, enter on the other', icon: geometryOf('torus').icon },
+      { id: 'mobius', name: 'Möbius strip', says: 'Come back as your mirror image', icon: geometryOf('mobius').icon },
+      { id: 'klein_bottle', name: 'Klein bottle', says: 'No inside and no outside', icon: geometryOf('klein_bottle').icon },
+    ] },
+  ] },
+  { id: 'finsler', name: 'Finsler', says: 'a ruler for each direction', parts: [
+    { name: 'Finsler', rows: [
+      { id: 'lp', name: '$\\ell_p$', says: 'Taxicab, Euclid and all between', icon: '<path d="M12 3.500 20.500 12 12 20.500 3.500 12Z" /><circle cx="12" cy="12" r="8.500" opacity=".5" />' },
+      { id: 'hexagonal', name: 'Hexagonal', says: 'Shape the unit circle by hand', icon: '<path d="M7.700 4.500h8.600L20.600 12l-4.300 7.500H7.700L3.400 12Z" /><circle cx="12" cy="12" r="1.500" fill="currentColor" stroke="none" />' },
+      { id: 'hilbert', name: 'Hilbert', says: 'Endless inside a polygon', icon: geometryOf('hilbert').icon },
+    ] },
+  ] },
+  { id: 'incidence', name: 'Incidence', says: 'only what lies on what', parts: [
+    { name: 'Incidence', rows: [
+      { id: 'projective', name: 'Projective', says: 'Points and lines, no lengths', icon: geometryOf('projective').icon },
+      { id: 'inversive', name: 'Inversive', says: 'Circles, lines and Möbius maps', icon: geometryOf('inversive').icon },
+      { id: 'finite', name: 'Finite', says: 'Whole numbers mod a prime', icon: geometryOf('finite').icon },
+    ] },
+  ] },
 ];
 /** Which of them a document is in, if any. */
 export const spaceOf = (family: string, surface?: PlaceKind | null): SpaceId | null =>
   family === 'riemannian' ? (surface === 'ring' ? 'torus' : surface ?? 'holes') : family === 'torus' || family === 'mobius' || family === 'klein_bottle' || family === 'polyhedral' ? family : null;
+
+/** The entry of the list that a document is in; none for the nine planes of the table. */
+export function entryOf(geometry: { family: string; surface?: { kind: SurfaceKind }; strings?: boolean; gauge?: GaugeInfo } | undefined): Entry | null {
+  const family = geometry?.family ?? 'euclidean';
+  const id = spaceOf(family, placeOf(geometry)) ?? (family === 'normed' ? ((geometry?.gauge?.kind ?? 'lp') === 'lp' ? 'lp' : 'hexagonal') : family);
+  return FOLDERS.flatMap((folder) => folder.parts.flatMap((part) => part.rows)).find((row) => row.id === id) ?? null;
+}
 
 /** How a geometry is shown, so that the app asks here instead of naming geometries. */
 export interface Traits {
@@ -267,7 +290,7 @@ export const TRAITS: Record<GeometryId, Traits> = {
   },
   projective: {
     curved: (model) => model === 'projective_disk', grid: null, axes: false, globe: true, edge: (model) => (model === 'projective_disk' ? 'horizon' : null), step: 0.25,
-    welcome: 'Projective geometry — only incidence: lines join points, parallel lines meet at a point on the rim, which is the line at infinity (opposite rim points are one point) · Chart and 3D show the same plane in an affine chart and on the sphere',
+    welcome: 'Projective geometry — only incidence: lines join points, parallel lines meet on the rim, which is the line at infinity, and its opposite points are one · Chart and 3D show the same plane in other ways',
     framed: () => 'The whole projective plane',
     inSpace: 'The sphere model · the whole sphere is the plane, a point is a pair of opposite points, a line a great circle, the equator is the line at infinity · drag to orbit',
   },

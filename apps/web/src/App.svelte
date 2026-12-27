@@ -18,15 +18,17 @@
   import KnowledgeGuide from './KnowledgeGuide.svelte';
   import Presentation from './Presentation.svelte';
   import MathText from './lib/MathText.svelte';
+  import Slider from './Slider.svelte';
+  import { scrolls } from './lib/scroll';
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, SPACES, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { GRID_MS, gridTurning, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -298,12 +300,18 @@
   $: curvatureText = curvatureLabel(geometry, documentK);
   /** The name on the geometry button: the cell of a Cayley–Klein plane rather than the family's name. */
   $: space = spaceOf(family, place);
-  $: geometryName = chart ? nowName : SPACES.find((s) => s.id === space)?.name ?? geometry.name;
+  $: geometryName = chart ? nowName : entry?.name ?? geometry.name;
+  $: entry = entryOf(snapshot.geometry);
 
   /** Whether the panel at the bottom is on screen. */
   /** The surfaces of Riemann's entry are chosen and changed in space too; the other planes are bent in the flat view. */
   $: bendHere = mode === '2d' || closed || !!surfaceKind || !!traits.glued || !!traits.net || !!traits.finite || inversive || proj;
-  $: bendShown = (bendable || proj || hilbert) && !landing && !embedded && bendHere && bendOpen;
+  $: bendShown = (bendable || proj || hilbert) && !landing && !embedded && bendHere && bendOpen && !bendAside;
+  /** On a phone, upright or on its side, the panel makes way for the other sheets that stand at the bottom. */
+  $: bendAside = phone && (showInspector || presenting || tool === 'function');
+  const narrow = window.matchMedia('(max-width: 760px), (max-height: 520px)');
+  let phone = narrow.matches;
+  narrow.onchange = () => { phone = narrow.matches; };
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: inRoom = mode === '3d' && !round;
@@ -416,7 +424,7 @@
     // Default colours depend on the look, so everything that shows them is worked out again.
     // A new look brings its own grid and axes; they fold away or spread out as they do when toggled.
     const stopFormulas = onFormulas(() => { if (engine) { readTexts(); kick(); space3d?.redraw(); } });
-    const stopTheme = onTheme((next) => { const changed = next !== look; look = next; if (changed) readGuides(); snapshot = snapshot; if (next === 'space') skyStopped = false; kick(); });
+    const stopTheme = onTheme((next) => { const changed = next !== look; look = next; if (changed) { readGuides(); if (!showGrid) gridP = 0; } snapshot = snapshot; if (next === 'space') skyStopped = false; kick(); });
 
     const start = async () => {
       try {
@@ -1420,7 +1428,7 @@
     const scale = WORLD_SCALE * view.zoom;
     const [x0, y0, x1, y1] = visibleWorld();
     // Clear of the tools above and of the panel below.
-    const top = 128, bottom = bendShown ? bendHeight + 64 : 64, side = 34;
+    const top = 128, bottom = bendReach + (bendReach ? 44 : 64), side = 34;
     const key = [x0, y0, x1, y1, bottom, inversive, mode].join();
     if (rimOf?.positions === positions && rimOf.key === key) return;
     if (rimOf?.positions === positions) for (const [id, was] of rim) if (was) positions.set(id, was); else positions.delete(id);
@@ -1756,7 +1764,7 @@
     if (of === 'cayley_klein') return cellOf(k, t).name;
     if (of === 'normed') return gaugeName(kept?.gauge);
     if (of === 'hilbert') return `${kept?.domain?.funk ? 'Funk' : 'Hilbert'} · ${(DOMAINS.find((d) => d.kind === (kept?.domain?.kind ?? 'triangle'))?.name ?? 'shaped').toLowerCase()}`;
-    if (spaceOf(of)) return 'Riemann';
+    if (spaceOf(of)) return entryOf(kept)!.name;
     if (of === 'elliptic') return 'Elliptic';
     if (of === 'spherical') return 'Spherical';
     if (bends(of) || of === 'minkowski') return currentCell(of, k, t)!.name;
@@ -1770,8 +1778,13 @@
   // --- The norm of a normed plane and the domain of a Hilbert geometry ---
 
   function toggleBend(): void {
-    const wasOpen = bendOpen;
-    bendOpen = !bendOpen;
+    const wasOpen = bendShown;
+    if (bendOpen && bendAside) {
+      // Asked for, it comes back and what it made way for goes.
+      showInspector = false;
+      if (presenting) presentation.stopPresenting();
+      if (tool === 'function') setTool('select');
+    } else bendOpen = !bendOpen;
     bendAutoOpened = false;
     if (!bendOpen) planeOpen = null;
     try { window.localStorage.setItem('pnm-bend-open', String(bendOpen)); } catch { /* Storage may be unavailable. */ }
@@ -1924,7 +1937,7 @@
       const [wide, high] = traits.glued ? engine!.glued_domain() : [right - left, head - foot];
       // It stands between the tools and the panel, with room for a line of words above and under it.
       const ring = surfaceKind === 'ring', top = embedded ? 24 : dockFoot() + 34, bottom = embedded ? rect.height - takenBelow() - 24 : (document.getElementById('bend-panel')?.offsetTop ?? rect.height - 125) - 34;
-      const scale = Math.min(ring ? .88 * rect.width / wide : traits.glued ? frame.share * Math.min(rect.width, rect.height) : 2 * frame.share * Math.min(rect.width / wide, rect.height / high), (bottom - top) / high);
+      const scale = Math.min(ring ? .88 * rect.width / wide : traits.glued ? frame.share * Math.min(rect.width, rect.height) : 2 * frame.share * Math.min(rect.width / wide, rect.height / high), Math.max(80, bottom - top) / high);
       const [x, y] = traits.glued ? [0, 0] : [(left + right) / 2 * scale, (foot + head) / 2 * scale];
       return { x: -x, y: y + (ring || traits.net || traits.finite ? (top + bottom - rect.height) / 2 : Math.min(0, bottom - (rect.height + high * scale) / 2)), zoom: scale / WORLD_SCALE };
     }
@@ -1955,8 +1968,12 @@
   /** A glued surface, a net or a domain stands between the tools and the panel. Until the camera is moved, it goes along as they
    * take more room or less. */
   function followPanel(): void {
-    const at = viewTarget ?? view;
-    if (engine && canvas && mode === '2d' && (traits.glued || traits.net || traits.finite || hilbert) && frameShown && at.x === frameShown.x && at.y === frameShown.y && at.zoom === frameShown.zoom) glideToFrame();
+    const at = viewTarget ?? view, rest = frameShown ?? { x: 0, y: 0, zoom: 1 };
+    if (!engine || !canvas || mode !== '2d' || at.x !== rest.x || at.y !== rest.y || at.zoom !== rest.zoom) return;
+    if (traits.glued || traits.net || traits.finite || hilbert) { if (frameShown) glideToFrame(); return; }
+    // On a small screen the panel of the potter's wheel reaches over the origin, which then stands above it for as long.
+    const high = canvas.clientHeight, foot = document.getElementById('bend-panel')?.offsetTop ?? high, over = surfaceKind === 'wheel' && foot < high / 2 + 60;
+    if (over || (frameShown?.y && riemann)) glideTo(frameShown = { x: 0, y: over ? (dockFoot() + foot - high) / 2 : 0, zoom: 1 });
   }
   $: if (bendHeight) followPanel();
   $: extent = prime || JSON.stringify(snapshot.geometry?.polyhedron);
@@ -1964,7 +1981,9 @@
   /** How far down the tools at the top reach. */
   const dockFoot = () => { const tools = document.querySelector<HTMLElement>('.dock'); return tools && tools.offsetTop < window.innerHeight / 2 ? tools.offsetTop + tools.offsetHeight : 72; };
   /** How much of the 3D view the panel covers. */
-  $: panelFoot = bendShown && bendHeight && mode === '3d' ? window.innerHeight - (document.getElementById('bend-panel')?.offsetTop ?? window.innerHeight) : 0;
+  $: panelFoot = mode === '3d' ? bendReach : 0;
+  /** How far up from the bottom the panel reaches. */
+  $: bendReach = bendShown && bendHeight ? window.innerHeight - (document.getElementById('bend-panel')?.offsetTop ?? window.innerHeight) : 0;
 
   // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
   let turning: { frame: number; from: string } | null = null;
@@ -2226,14 +2245,11 @@
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
-  function changeParameter(parameter: ParameterInfo, input: HTMLInputElement): void {
-    const value = Number(input.value);
+  function changeParameter(parameter: ParameterInfo, value: number): void {
     if (!engine || !Number.isFinite(value)) return;
     try {
       engine.slide(parameter.name, value);
       slidersChanged();
-      // A number between two steps is not kept, also where the slider stays where it was.
-      if (parameter.step) input.value = String(parameters.find((p) => p.name === parameter.name)?.value);
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
@@ -2457,6 +2473,7 @@
   // --- What the presentation timeline shows now ---
   let presentation: Presentation;
   let presenting = false;
+  let presentHeight = 0;
   let presentTime = 0;
   let timelineAlpha: Map<number, number> | null = null;
   let timelineHighlight: number[] = [];
@@ -2929,13 +2946,13 @@
     setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
       (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
     const shown = traits.finite ? lattice.places : morphedPositions(performance.now());
-    drawConstruction(canvas, snapshot, shown, straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
+    drawConstruction(canvas, snapshot, shown, straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}` }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
       const at = ring.id === null ? undefined : shown.get(ring.id);
       drawShape(context);
       if (ring.draw(context, at ? screenAt(at) : null, accent())) kick();
     } });
     // What the drawing itself has set in motion, such as a name going to the other side of its curve.
-    if (namesMoving(performance.now())) kick();
+    if (namesMoving(performance.now()) || gridTurning()) kick();
   }
 
   /** The part of the canvas that the panels leave free: how far it is from each edge, `[left, right, top, bottom]`. */
@@ -2979,7 +2996,7 @@
     const tiled = snapshot.geometry?.symmetry && !snapshot.geometry.symmetry.plain;
     // The tiles of a kaleidoscope take the place of the grid.
     const gridTarget = showGrid && !landing && !noGrid && !tiled ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
-    if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
+    if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + dt / GRID_MS) : Math.max(0, gridP - dt / GRID_MS); busy = true; }
     const polarTarget = documentK > 0 ? 1 : 0;
     if (polarP !== polarTarget) { polarP = polarTarget > polarP ? Math.min(1, polarP + dt / 900) : Math.max(0, polarP - dt / 900); busy = true; }
     const absoluteTarget = showAbsolute && family === 'cayley_klein' && mode === '2d' ? 1 : 0;
@@ -4846,7 +4863,7 @@
       action('fit', 'Fit to view', flat ? fitView : () => space3d?.fit(), 'F', 'View'),
       ...(canGrid ? [action('grid', 'Toggle the grid', toggleGrid, 'Shift G', 'View')] : []),
       ...(canAxes ? [action('axes', 'Toggle the axes', toggleAxes, 'Shift A', 'View')] : []),
-      ...(flat && bendable ? [action('curvature-panel', bendOpen ? 'Fold the curvature panel' : 'Open the curvature panel', toggleBend, 'Shift K', 'View')] : []),
+      ...(flat && bendable ? [action('curvature-panel', bendOpen && !bendAside ? 'Fold the curvature panel' : 'Open the curvature panel', toggleBend, 'Shift K', 'View')] : []),
       action('theme', look === 'space' ? 'Switch to the Manim theme' : 'Switch to the Space theme', () => setTheme(look === 'space' ? 'manim' : 'space'), undefined, 'View'),
       action('objects', 'Show or hide the Objects panel', toggleInspector, undefined, 'View'),
       action('dimension', flat ? 'Switch to 3D' : 'Switch to 2D', () => setMode(flat ? '3d' : '2d'), undefined, 'View'),
@@ -4879,7 +4896,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'}>
+<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && mode === '3d' ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = !embedded; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
@@ -4934,7 +4951,7 @@
   {#if !embedded}
     <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} bind:tinted bind:status
       {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
-      {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} />
+      {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {dockFoot} />
 
     <div class="hud hud-left">
       <div class="menu-wrap">
@@ -4942,7 +4959,7 @@
           <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
         </button>
         {#if menuOpen}
-          <div class="menu" role="menu" use:dragScroll out:glide={{ y: -6, duration: 170 }}>
+          <div class="menu" role="menu" use:dragScroll use:scrolls out:glide={{ y: -6, duration: 170 }}>
             <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
             <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb</small></button>
             <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
@@ -5002,8 +5019,8 @@
     <div class="hud hud-right">
       <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
       <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
-      {#if bendHere}<button transition:unfold={{ gap: 8 }} class:active={bendOpen} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={bendOpen} aria-controls="bend-panel" data-tip={`${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html (space === 'torus' ? geometryOf('torus') : geometry).icon}</svg>
+      {#if bendHere}<button transition:unfold={{ gap: 8 }} class:active={bendOpen && !bendAside} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={bendOpen && !bendAside} aria-controls="bend-panel" data-tip={`${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html (entry ?? geometry).icon}</svg>
         {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}><MathText text={geometryName} /></span>{/key}
       </button>{/if}
       {#if models3d && mode === '3d'}
@@ -5011,7 +5028,7 @@
         <div class="curv-wrap surface-wrap" class:open={surfaceOpen} transition:unfold={{ gap: 8 }}>
           <button class:active={surfaceOpen} class="glass-button mode-toggle view-toggle" aria-label={`Model: ${shown.name}`} aria-haspopup="menu" aria-expanded={surfaceOpen} data-tip={surfaceOpen ? undefined : `${shown.name} · ${shown.note}`} onclick={() => (surfaceOpen = !surfaceOpen)}>{shown.name}</button>
           {#if surfaceOpen}
-            <div class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
+            <div use:scrolls class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
               <p class="menu-keys curv-title">Model</p>
               {#each models3d as info (info.id)}
                 {#if info.id === 'ball' || info.id === 'space'}<p class="menu-keys curv-title">Space</p>{/if}
@@ -5051,12 +5068,12 @@
   {/if}
 
   {#if parameters.length}
-    <aside class="params glass" aria-label="Parameters" bind:offsetHeight={paramsHeight} style:--fd-up={tool === 'function' ? `${functionDockHeight + 14}px` : null} transition:glide>
+    <aside use:scrolls class="params glass" aria-label="Parameters" bind:offsetHeight={paramsHeight} style:--fd-up={tool === 'function' ? `${functionDockHeight + 14}px` : null} transition:glide>
       {#each parameters as parameter (parameter.name)}
         <div class="slider" class:removable={!embedded} transition:glide={{ y: 0, duration: 180 }}>
           <b>{parameter.name}</b>
-          <input type="range" min={parameter.min} max={parameter.max} step={parameter.step ?? ((parameter.max - parameter.min) / 200 || 0.01)} value={parameter.value} oninput={(e) => changeParameter(parameter, e.currentTarget)} aria-label={`Parameter ${parameter.name}`} />
-          <input class="num" type="number" min={parameter.step && parameter.min} step={parameter.step ?? 'any'} value={parameter.value} onchange={(e) => changeParameter(parameter, e.currentTarget)} aria-label={`Value of ${parameter.name}`} />
+          <Slider min={parameter.min} max={parameter.max} step={parameter.step ?? ((parameter.max - parameter.min) / 200 || 0.01)} value={parameter.value} label={`Parameter ${parameter.name}`} put={(to) => changeParameter(parameter, to)} />
+          <input class="num" type="number" min={parameter.step && parameter.min} step={parameter.step ?? 'any'} value={parameter.value} onchange={(e) => { changeParameter(parameter, Number(e.currentTarget.value)); if (parameter.step) e.currentTarget.value = String(parameters.find((p) => p.name === parameter.name)?.value); }} aria-label={`Value of ${parameter.name}`} />
           {#if !embedded}<button aria-label={`Remove the slider ${parameter.name}`} onclick={() => removeParameter(parameter.name)}>×</button>{/if}
         </div>
       {/each}
@@ -5073,7 +5090,7 @@
   {/if}
 
   {#if keysOpen}
-    <aside class="reference glass" aria-label="Keyboard shortcuts" out:glide={{ y: -8, duration: 200 }}>
+    <aside use:scrolls class="reference glass" aria-label="Keyboard shortcuts" out:glide={{ y: -8, duration: 200 }}>
       <header>
         <strong class="ref-title">Keyboard shortcuts</strong>
         <button class="report-close" aria-label="Close" onclick={() => (keysOpen = false)}>×</button>
@@ -5089,7 +5106,7 @@
   {/if}
 
   {#if toolbarOpen}
-    <aside class="reference glass toolbar-editor" aria-label="Customize toolbar" out:glide={{ y: -8, duration: 200 }}>
+    <aside use:scrolls class="reference glass toolbar-editor" aria-label="Customize toolbar" out:glide={{ y: -8, duration: 200 }}>
       <header>
         <strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.panel}</svg>Customize toolbar</strong>
         <span class="toolbar-editor-actions">
@@ -5119,7 +5136,7 @@
   {/if}
 
   {#if referenceOpen}
-    <aside class="reference glass" aria-label="Functions and equations" out:glide={{ y: -8, duration: 200 }}>
+    <aside use:scrolls class="reference glass" aria-label="Functions and equations" out:glide={{ y: -8, duration: 200 }}>
       <header>
         <strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions &amp; equations</strong>
         <button class="report-close" aria-label="Close" onclick={() => (referenceOpen = false)}>×</button>
@@ -5148,7 +5165,7 @@
     </aside>
   {/if}
 
-  <Presentation bind:this={presentation} bind:presenting bind:presentTime bind:timelineAlpha bind:timelineHighlight bind:timelineDraw bind:timelineIndicate bind:baseParameters bind:view bind:viewTarget bind:status
+  <Presentation bind:this={presentation} bind:presenting bind:presentHeight bind:presentTime bind:timelineAlpha bind:timelineHighlight bind:timelineDraw bind:timelineIndicate bind:baseParameters bind:view bind:viewTarget bind:status
     {engine} {canvas} {cosmosCanvas} {snapshot} {positions} {selectedId} {mode} {space3d} {parameters} {filename}
     {kick} {scheduleSave} {readParameters} {readGeometry} {downloadFile} />
 
@@ -5235,7 +5252,7 @@
     </div>
 
     {#if importReport}
-      <aside class="report glass" aria-label="Import report" out:glide={{ y: 10, duration: 200 }}>
+      <aside use:scrolls class="report glass" aria-label="Import report" out:glide={{ y: 10, duration: 200 }}>
         <header>
           <strong>{importReport.format} import</strong>
           <button class="report-close" aria-label="Close report" onclick={() => importReport = null}>×</button>
@@ -5276,7 +5293,7 @@
             {#key current.id}<svg class="swap" viewBox="0 0 24 24">{@html iconOf(current.id, dockView)}</svg>{/key}
           </button>
           {#if openGroup === group.id}
-            <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll out:glide={{ y: 8, duration: 150 }}>
+            <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll use:scrolls out:glide={{ y: 8, duration: 150 }}>
               {#each group.tools as id, at (id)}
                 {@const item = toolMeta(id)}
                 {#if at > 0 && isExtra(id) && !isExtra(group.tools[at - 1]) && !toolbarPrefs.order[group.id]}<i class="flyout-line" aria-hidden="true"></i>{/if}
@@ -5295,7 +5312,7 @@
     </nav>
 
     {#if tool === 'function'}
-      <aside class="function-dock glass" aria-label="Functions" bind:offsetHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
+      <aside use:scrolls class="function-dock glass" aria-label="Functions" bind:offsetHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
         <header><strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions</strong><span class="count-pill">{functionObjects.length}</span></header>
         {#if functionObjects.length === 0}
           <p class="function-empty">Type a formula in the bar and press Enter.</p>

@@ -8,7 +8,8 @@
   --line: rgba(255, 255, 255, .1);
   --line-strong: rgba(255, 255, 255, .2);
   --glass: rgba(12, 12, 16, .84);
-  --glass-solid: rgba(10, 10, 14, .94);
+  /* What lies over other panels, whose words would show through it. */
+  --glass-solid: rgb(11, 11, 14);
   /* Same ease-out-expo curve the Angulus site uses: fast start, long soft landing. */
   --ease: cubic-bezier(.16, 1, .3, 1);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif;
@@ -23,16 +24,77 @@
 }
 
 * { box-sizing: border-box; }
-html, body, #app { width: 100%; height: 100%; min-width: 320px; min-height: 420px; margin: 0; background: var(--bg); }
+html, body, #app { width: 100%; height: 100%; min-width: 320px; min-height: 320px; margin: 0; background: var(--bg); }
 body { overflow: hidden; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; }
+/* What the browser would draw in a way of its own, drawn the same in every one: sliders (Slider.svelte), the bar of a panel that
+   scrolls (lib/scroll.ts), and boxes to choose from, to count in and to tick. */
+.range { --thumb: 16px; position: relative; flex: none; display: block; width: 100%; min-width: 0; height: 20px; }
+.order-row label:not(.edges label) .range, .present header .range { flex: 1; width: auto; }
+.range input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; appearance: none; }
+.range input::-webkit-slider-runnable-track { height: 100%; }
+.range input::-webkit-slider-thumb { width: var(--thumb); height: 100%; appearance: none; }
+.range input::-moz-range-thumb { width: var(--thumb); height: 100%; border: 0; border-radius: 0; }
+.range::before, .range-lit { position: absolute; top: calc(50% - 1.5px); left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); height: 3px; border-radius: 2px; }
+.range::before { content: ''; background: var(--line-strong); }
+.range-lit { background: var(--accent); transform-origin: 0 50%; transform: translateX(calc(var(--from) * 100%)) scaleX(calc(var(--at) - var(--from))); }
+/* As wide as the way of the thumb, so that its share of the way is a share of itself. */
+.range-thumb { position: absolute; top: 50%; left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); height: 0; transform: translateX(calc(var(--at) * 100%)); }
+.range-thumb::after { content: ''; position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 0 9px rgba(var(--accent-rgb), .75); transition: scale .25s var(--ease), box-shadow .25s; }
+.range:hover .range-thumb::after { scale: 1.17; }
+.range.held .range-thumb::after { scale: 1.34; box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .22), 0 0 14px rgba(var(--accent-rgb), .9); }
+.range input:focus-visible ~ .range-thumb::after { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+@property --at { syntax: '<number>'; inherits: true; initial-value: 0; }
+.range.travels { transition: --at .22s var(--ease); }
+/* The marks under a slider: each has a tick where the thumb stops, its number right under that, and its name beside the number. */
+.stops { position: relative; height: 19px; margin-top: -4px; }
+.stops button { position: absolute; top: 0; left: calc(8px + var(--stop) * (100% - 16px)); display: flex; align-items: baseline; height: 100%; padding: 5px 0 0; white-space: nowrap; transition: left .3s var(--ease), color .2s; }
+.stops button::before { content: ''; position: absolute; left: -.5px; top: 0; width: 1px; height: 4px; background: var(--line-strong); transition: background .2s, height .2s var(--ease); }
+.stops button.current { color: var(--text); }
+.stops button.current::before, .stops button:hover::before { height: 5px; background: var(--accent); }
+.stops b { display: flex; justify-content: center; width: 0; font-weight: inherit; font-variant-numeric: tabular-nums; }
+.stops span { margin-left: calc(var(--digits) * .5ch + .45em); }
+/* At either end a number that is wider than the thumb goes on inwards, and so does the name. */
+.stops .first { left: 0; }
+.stops .last { left: auto; right: 0; flex-direction: row-reverse; }
+.stops .first::before { left: 7.5px; }
+.stops .last::before { left: auto; right: 7.5px; }
+.stops .first b, .stops .last b { width: auto; min-width: 16px; }
+.stops .first span { margin-left: .3em; }
+.stops .last span { margin: 0 .3em 0 0; }
+.scrolls { scrollbar-width: none; }
+.scrolls::-webkit-scrollbar { display: none; }
+.scroll-rail { position: sticky; top: 0; z-index: 4; flex: none; height: var(--pad-top); margin: calc(-1 * var(--pad-top)) 0 calc(-1 * var(--gap)); pointer-events: none; visibility: hidden; }
+.scroll-rail.more { visibility: visible; }
+.scroll-shade { position: absolute; left: calc(-1 * var(--pad-left)); right: calc(-1 * var(--pad-right)); height: 26px; opacity: 0; }
+.scroll-shade.head { top: 0; background: linear-gradient(var(--glass-solid), transparent); }
+.scroll-shade.foot { top: calc(var(--height) - 26px); background: linear-gradient(transparent, var(--glass-solid)); }
+.scroll-bar { position: absolute; top: 0; right: calc(-1 * var(--pad-right)); width: 11px; pointer-events: auto; opacity: 0; transition: opacity .35s; touch-action: none; }
+.scroll-bar::after { content: ''; position: absolute; inset: 0 3px 0 auto; width: 3px; border-radius: 2px; background: var(--muted); transition: width .2s var(--ease), background .2s; }
+.scrolls:hover > .scroll-rail .scroll-bar, .scroll-rail.busy .scroll-bar { opacity: .7; }
+.scroll-bar:hover::after, .scroll-bar:active::after { width: 5px; background: var(--text); }
+input[type=number] { appearance: textfield; }
+input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { margin: 0; appearance: none; }
+input[type=checkbox] { position: relative; flex: none; width: 15px; height: 15px; margin: 0; border: 1px solid var(--line-strong); border-radius: 4.5px; appearance: none; cursor: pointer; transition: background .2s, border-color .2s; }
+input[type=checkbox]::after { content: ''; position: absolute; left: 3px; top: 3px; width: 7px; height: 4px; border: solid var(--bg); border-width: 0 0 1.6px 1.6px; rotate: -45deg; scale: 0; transition: scale .25s var(--ease); }
+input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:checked::after { scale: 1; }
+input[type=checkbox]:disabled { opacity: .45; cursor: default; }
+input[type=color]::-webkit-color-swatch-wrapper { padding: 2px; }
+input[type=color]::-webkit-color-swatch { border: 0; border-radius: 4px; }
+input[type=color]::-moz-color-swatch { border: 0; border-radius: 4px; }
+select.name-input, .present select {
+  padding-right: 20px; appearance: none; cursor: pointer;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5' fill='none' stroke='%23a4a4b0' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 3 3 3-3'/%3E%3C/svg%3E") calc(100% - 7px) 50% / 8px 5px no-repeat, rgba(255, 255, 255, .06);
+}
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--muted); font: 10px ui-monospace, SFMono-Regular, Consolas, monospace; }
 
-.app-shell { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
+/* Cut and not hidden: what is hidden could still be scrolled to, and the whole page would move up. */
+.app-shell { position: relative; width: 100%; height: 100%; overflow: hidden; overflow: clip; background: var(--bg); color: var(--text); }
 .glass {
   background: var(--glass); border: 1px solid var(--line);
   box-shadow: 0 10px 40px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .06);
@@ -48,7 +110,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
 /* ── Stage: sky, light and construction ──────────────────── */
-.stage { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(ellipse 85% 75% at 50% 42%, rgba(127, 212, 255, .05), rgba(127, 212, 255, 0) 70%), var(--bg); }
+.stage { position: absolute; inset: 0; overflow: hidden; overflow: clip; background: radial-gradient(ellipse 85% 75% at 50% 42%, rgba(127, 212, 255, .05), rgba(127, 212, 255, 0) 70%), var(--bg); }
 .cosmos, .geometry-canvas, .figure, .layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 /* The construction: the canvas of the page with the words, over the layers its lines are drawn on (`lib/layers.ts`). */
 .figure { z-index: 1; }
@@ -192,8 +254,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
   position: absolute; bottom: calc(100% + 14px); left: 50%; z-index: 12; min-width: 232px; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-radius: 16px;
   background: var(--glass-solid); border-color: var(--line-strong); transform-origin: bottom center; animation: flyout-in .45s var(--ease) both;
   translate: -50% 0;
-  /* A long family scrolls (wheel, scrollbar, or a drag / swipe) instead of running off the window. */
-  max-height: calc(100dvh - 118px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent;
+  /* A long family scrolls (wheel, bar, or a drag / swipe) instead of running off the window. */
+  max-height: calc(100dvh - 118px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
 }
 @keyframes flyout-in { from { opacity: 0; transform: translateY(10px) scale(.94); } to { opacity: 1; transform: none; } }
 .flyout-item { flex-shrink: 0; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: 11px; color: var(--muted); font-size: 12px; text-align: left; transition: background .2s, color .2s, transform .4s var(--ease); }
@@ -204,13 +266,13 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .flyout-item.active svg { filter: drop-shadow(0 0 5px #fff); }
 
 .hint {
-  position: absolute; left: 0; right: 0; bottom: 88px; z-index: 5; margin: 0; padding: 0 16px; text-align: center; pointer-events: none;
+  position: absolute; left: 0; right: 0; transition: right .32s var(--ease); bottom: 88px; z-index: 5; margin: 0; padding: 0 16px; text-align: center; pointer-events: none;
   color: var(--muted); font-size: 11.5px; text-shadow: 0 0 14px #000, 0 0 4px #000; animation: fade 1.6s .6s both;
 }
 
 /* ── Objects & properties: a floating panel that glides in ── */
 .inspector {
-  position: absolute; top: 68px; right: 16px; /* clear of the sliders */ bottom: max(90px, calc(76px + var(--pm-h, 0px))); z-index: 8; width: 290px; overflow-x: hidden; overflow-y: auto; border-radius: 20px; display: flex; flex-direction: column;
+  position: absolute; top: 68px; right: 16px; /* clear of the sliders */ bottom: max(90px, calc(var(--foot) + var(--pm-h, 0px))); z-index: 8; width: 290px; overflow-x: hidden; overflow-y: auto; border-radius: 20px; display: flex; flex-direction: column;
   opacity: 0; transform: translateX(28px) scale(.97); pointer-events: none; visibility: hidden;
   transition: opacity .5s var(--ease), transform .7s var(--ease), top .6s var(--ease), bottom .6s var(--ease), visibility 0s .7s;
 }
@@ -264,7 +326,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .menu small { margin-left: auto; opacity: .5; font-size: 10.5px; }
 .hint .param { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; color: rgba(255,255,255,.7); }
 .hint .param input { width: 64px; padding: 2px 6px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.25); border-radius: 8px; font: inherit; }
-.report { position: absolute; left: 14px; bottom: 74px; width: min(420px, calc(100vw - 28px)); max-height: 46vh; overflow: auto; padding: 14px 16px; z-index: 15; animation: fade-up .5s var(--ease) both; font-size: 12.5px; line-height: 1.45; }
+.report { border-radius: 16px; position: absolute; left: 14px; bottom: 74px; width: min(420px, calc(100vw - 28px)); max-height: 46vh; overflow: auto; padding: 14px 16px; z-index: 15; animation: fade-up .5s var(--ease) both; font-size: 12.5px; line-height: 1.45; }
 .report header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .report-close { color: rgba(255,255,255,.7); font-size: 18px; line-height: 1; padding: 0 4px; background: none; border: 0; cursor: pointer; }
 .report-summary { margin: 4px 0 8px; color: rgba(255,255,255,.85); }
@@ -291,7 +353,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 /* When the toolbar is too wide for the top row it drops to a row of its own (see `fitDock`), and what hung under it moves down. */
 .stack-dock .dock { top: 64px; }
 .stack-dock .hint, .stack-dock .inspector { top: 126px; }
-.stack-dock .tools3d, .stack-dock .reference, .stack-dock .view3d-bar { top: 128px; }
+.stack-dock .tools3d, .stack-dock .view3d-bar { top: 128px; }
+.stack-dock .reference { --from: 150px; }
 .stack-dock .flyout { max-height: calc(100dvh - 176px); }
 /* The row they drop to is reached by gliding, not by a jump. */
 .dock, .hint, .tools3d, .view3d-bar { transition: top .6s var(--ease); }
@@ -319,7 +382,6 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .dash-chip:hover { background: rgba(255,255,255,.1); color: #fff; }
 .dash-chip.on { color: #fff; border-color: rgba(255,255,255,.55); background: rgba(255,255,255,.1); box-shadow: 0 0 12px rgba(255,255,255,.15); }
 .slider-row { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 8px; font-size: 11px; color: rgba(255,255,255,.65); }
-.slider-row input[type="range"] { width: 100%; accent-color: #fff; }
 .swatch-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .swatch { width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(255,255,255,.3); background: var(--c); cursor: pointer; transition: transform .3s var(--ease), box-shadow .3s; }
 .swatch:hover { transform: scale(1.18); }
@@ -327,19 +389,18 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .swatch-custom { width: 24px; height: 22px; padding: 0; border: 1px solid rgba(255,255,255,.3); border-radius: 6px; background: none; cursor: pointer; }
 
 /* Presentation timeline */
-.present { position: fixed; right: 16px; bottom: 16px; width: min(420px, calc(100vw - 32px)); max-height: 46vh; overflow: auto; padding: 10px 12px; display: grid; gap: 8px; z-index: 6; }
+.present { position: fixed; right: 16px; bottom: max(76px, var(--bend-room, 0px)); transition: right .32s var(--ease), bottom .32s var(--ease); width: min(420px, calc(100vw - 32px)); max-height: 46vh; overflow: auto; padding: 10px 12px; border-radius: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 6; }
 .present header { display: flex; align-items: center; gap: 8px; }
-.present header input[type=range] { flex: 1; accent-color: #fff; }
 .present .steps { display: flex; flex-wrap: wrap; gap: 6px; }
 .present .param-step { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; }
 .present .param-step input[type=number] { width: 56px; color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 6px; font: inherit; }
-.present .param-step select { color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 4px; font: inherit; }
+.present .param-step select { color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding-block: 2px; padding-left: 6px; font: inherit; }
 .present .step-edit { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; opacity: .8; }
 .present .step-edit input { width: 58px; color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 6px; font: inherit; }
 .present ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .present li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: center; font-size: 12px; opacity: .9; }
 .present li input { min-width: 0; }
-.caption { position: fixed; left: 50%; bottom: 36px; transform: translateX(-50%); margin: 0; padding: 8px 18px; border-radius: 999px; background: rgba(0,0,0,.6); color: #fff; font-size: 18px; z-index: 5; pointer-events: none; }
+.caption { position: fixed; left: 50%; bottom: max(36px, var(--bend-room, 0px)); width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; text-align: center; transform: translateX(-50%); margin: 0; padding: 8px 18px; border-radius: 22px; background: rgba(0,0,0,.6); color: #fff; font-size: 18px; z-index: 5; pointer-events: none; }
 .hint .param, .hint .param-go { pointer-events: auto; }
 .hint .param-go { margin-left: 6px; padding: 2px 10px; color: #fff; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.25); border-radius: 8px; font: inherit; cursor: pointer; }
 .hint .param input[type=text] { width: 180px; }
@@ -379,12 +440,11 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .hud-right .view-toggle[data-tip]:hover::after, .hud-right .view-toggle[data-tip].tip-show::after { transform: none; }
 .view3d-bar { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; }
 .view3d-bar .count { color: rgba(255,255,255,.55); font-size: 11.5px; padding-left: 4px; }
-.params { position: absolute; left: 16px; top: 76px; z-index: 6; width: 250px; max-height: 40vh; overflow: auto; padding: 10px 12px; border-radius: 16px; display: grid; gap: 8px; }
+.params { position: absolute; left: 16px; top: 76px; z-index: 6; width: 250px; max-height: 40vh; overflow: auto; transition: bottom .32s var(--ease); padding: 10px 12px; border-radius: 16px; display: flex; flex-direction: column; gap: 8px; }
 .params .slider { display: grid; grid-template-columns: 38px 1fr 62px; align-items: center; gap: 8px; font-size: 12px; }
 .params .slider.removable { grid-template-columns: 30px 1fr 62px 14px; }
 .params .slider button { padding: 0; color: rgba(255,255,255,.5); background: none; border: 0; font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
 .params .slider button:hover { color: #ff9b8a; }
-.params input[type=range] { accent-color: #fff; min-width: 0; }
 .params .num { width: 62px; padding: 2px 4px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 8px; font: inherit; }
 .formula { position: relative; display: inline-flex; align-items: center; gap: 6px; pointer-events: auto; }
 .formula-error { color: #ffb4a6; font-size: 11px; margin-left: 8px; }
@@ -397,7 +457,18 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .hint .turning input[type=text] { width: 180px; }
 .hint .turning input.short[type=text] { width: 60px; }
 .params { left: auto; right: 16px; top: 76px; }
-.params { top: auto; bottom: 76px; max-height: 32vh; }
+.params { top: auto; bottom: var(--foot); max-height: 32vh; }
+/* The timeline stands above the panel of the geometry, beside the list of objects and under the sliders of the drawing. */
+@media (min-width: 761px) {
+  .presenting:not(.inspecting) .params { bottom: calc(max(76px, var(--bend-room, 0px)) + var(--present-h)); }
+  .inspecting .present { right: 322px; width: min(420px, calc(100vw - 338px)); }
+  .inspecting .hint { right: 322px; }
+  .inspecting .caption { bottom: auto; top: 154px; }
+}
+/* What is at the bottom of a narrow screen would lie over the caption. */
+@media (max-width: 1160px) { .caption { bottom: auto; top: 154px; } }
+/* A panel that scrolls keeps what is in it as high as it is. */
+.present > *, .params > *, .function-dock > * { flex: none; }
 
 /* ── 3D tools ── */
 .tools3d { position: absolute; left: 16px; top: 76px; z-index: 6; display: grid; gap: 4px; padding: 8px; border-radius: 16px; max-height: calc(100vh - 150px); overflow: auto; }
@@ -407,7 +478,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .view3d-bar .zfield { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: rgba(255,255,255,.7); }
 .view3d-bar .zfield input { width: 56px; padding: 3px 6px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 8px; font: inherit; }
 .view3d-bar .pbtn:disabled { opacity: .4; cursor: default; }
-.hint3d { position: absolute; left: 50%; transform: translateX(-50%); max-width: calc(100% - 580px); bottom: var(--above-bend, 28px); transition: bottom .32s var(--ease); z-index: 6; margin: 0; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; color: rgba(255,255,255,.8); }
+.hint3d { position: absolute; left: 50%; transform: translateX(-50%); width: max-content; box-sizing: border-box; max-width: calc(100% - 580px); bottom: var(--above-bend, 28px); transition: bottom .32s var(--ease); z-index: 6; margin: 0; padding: 7px 14px; border-radius: 18px; font-size: 12.5px; color: rgba(255,255,255,.8); }
 
 .tag3d { opacity: .55; }
 .zchip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--subtle); }
@@ -415,8 +486,10 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 /* On a phone a space with a choice of models has no room for it at the top: it stands beside the view pill. */
 @media (max-width: 480px) {
   body:has(.hud-right .view-toggle) .zchip { position: absolute; left: 252px; top: calc(100dvh - 57px); }
-  .hud-right:has(.view-toggle) { gap: 5px; }
-  .hud-right .glass-button.view-toggle { padding: 0 9px; }
+  /* Five buttons and the name of the model beside the menu, down to a screen of 360. */
+  .hud-right:has(.view-toggle) { gap: 4px; }
+  .hud-right:has(.view-toggle) .glass-button:not(.view-toggle) { width: clamp(36px, calc((100vw - 172px) / 5), 44px); min-width: 0; }
+  .hud-right .glass-button.view-toggle { padding: 0 5px; font-size: 11px; }
 }
 
 /* ---- Touch and small screens ---- */
@@ -445,23 +518,34 @@ html, body { touch-action: manipulation; }
   .flyout { left: 0; right: 0; translate: none; min-width: 0; top: calc(100% + 8px); max-height: calc(100dvh - 210px); }
   .zoom-pill { bottom: max(12px, env(safe-area-inset-bottom)); left: max(10px, env(safe-area-inset-left)); }
   .finish-chip { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px); }
-  .hint { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 60px); max-width: calc(100vw - 24px); }
+  /* Four lines of it end below the panels. */
+  .hint { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 54px); max-width: calc(100vw - 24px); line-height: 1.35; }
+  .hint .formula, .hint .formula .param { width: 100%; margin-left: 0; }
+  .hint .formula .param { flex: 1; min-width: 0; white-space: nowrap; }
+  .hint .formula .param input[type=text] { flex: 1; min-width: 0; }
   .hint3d { max-width: calc(100% - 24px); bottom: var(--above-bend, calc(max(12px, env(safe-area-inset-bottom)) + 60px)); }
   /* The 3D hint can wrap to two lines, so the sliders sit above it. */
   .mode-3d .params { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 136px); }
   /* The object list is a sheet over the lower half so the canvas stays in view. */
-  .inspector { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 46vh; border-radius: 20px 20px 16px 16px; transform: translateY(40px); }
+  .inspector { top: auto; left: 8px; right: 8px; bottom: 8px; z-index: 10; width: auto; height: 46vh; border-radius: 20px 20px 16px 16px; transform: translateY(40px); }
   .inspector.inspector-open { transform: none; }
   /* With the function dock open the sliders stack above it (and the zoom bar above them) instead of covering it. */
-  .params { left: 8px; right: 8px; width: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 100px + var(--fd-up, 0px)); }
-  .present { width: calc(100vw - 20px); min-width: 0; right: 10px; bottom: 70px; }
+  .params { left: 8px; right: 8px; width: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px + var(--fd-up, 0px)); }
+  .present { width: calc(100vw - 20px); min-width: 0; max-height: 36vh; right: 10px; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px); }
+  .presenting .params { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px + var(--present-h)); }
+  /* Above the timeline and the sliders, which leave it room below the tools. */
+  .caption { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 122px + var(--present-h, 0px) + var(--pm-h, 0px)); }
+  .present header { flex-wrap: wrap; }
+  .present header .range { order: 1; flex: 1 0 100%; }
+  .inspector, .present, .report { background: var(--glass-solid); }
   .view3d-bar { top: auto; }
 }
 /* Tooltip shown by holding a finger on a control (touch has no hover). */
 [data-tip].tip-show::after, .dock [data-tip].tip-show::after, .hud [data-tip].tip-show::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 0s; }
 .hud-right [data-tip]:last-child.tip-show::after { transform: none; }
 
-.reference { position: absolute; left: 14px; top: 76px; width: min(460px, calc(100vw - 28px)); max-height: calc(100vh - 160px); overflow: auto; padding: 14px 16px; z-index: 16; font-size: 12.5px; line-height: 1.45; animation: fade-up .5s var(--ease) both; }
+/* Down to the panel of the geometry, unless that leaves too little of a small screen. */
+.reference { --from: 76px; border-radius: 16px; background: var(--glass-solid); position: absolute; left: 14px; top: var(--from); width: min(460px, calc(100vw - 28px)); max-height: max(56vh, calc(100vh - var(--from) - max(84px, var(--bend-room, 0px)))); overflow: auto; padding: 14px 16px; z-index: 16; font-size: 12.5px; line-height: 1.45; animation: fade-up .5s var(--ease) both; }
 .reference header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .reference code { padding: 0 4px; border-radius: 5px; background: rgba(255,255,255,.1); font-size: 11.5px; }
 .reference ul { margin: 6px 0; padding-left: 16px; }
@@ -508,8 +592,10 @@ html, body { touch-action: manipulation; }
 .row-action:hover { color: #fff; background: rgba(255,255,255,.1); }
 .row-action.danger:hover { color: #ff9b8a; }
 @media (pointer: coarse) { .row-action { opacity: 1; width: 34px; height: 34px; } .object-row { min-height: 44px; } }
-.app-shell { --fd-bottom: 20px; --pm-mobile: 0px; }
-.function-dock { position: absolute; left: 16px; bottom: var(--fd-bottom); z-index: 7; width: min(300px, calc(100vw - 32px)); max-height: 34vh; overflow: auto; padding: 10px; border-radius: 18px; display: grid; gap: 6px; }
+/* What stands at the sides stands above the panel of the geometry where that reaches under it. */
+.app-shell { --fd-bottom: 20px; --pm-mobile: 0px; --foot: 76px; }
+@media (max-width: 1160px), (max-width: 1289px) and (pointer: coarse) { .app-shell { --fd-bottom: max(20px, var(--bend-room, 0px)); --foot: max(76px, var(--bend-room, 0px)); } }
+.function-dock { position: absolute; left: 16px; bottom: var(--fd-bottom); z-index: 7; width: min(300px, calc(100vw - 32px)); max-height: 34vh; overflow: auto; padding: 10px; border-radius: 18px; display: flex; flex-direction: column; gap: 6px; }
 .function-dock header { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
 .function-dock .ref-title { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .function-dock .ref-title svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -540,7 +626,6 @@ button:focus-visible { outline-color: var(--accent); }
 .flyout-item.active { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .35); }
 .dash-chip.on { border-color: rgba(var(--accent-rgb), .6); box-shadow: 0 0 12px rgba(var(--accent-rgb), .18); }
 .menu i.on { box-shadow: 0 0 14px rgba(var(--accent-rgb), .55); }
-.slider-row input[type="range"], .present header input[type=range], .params input[type=range] { accent-color: var(--accent); }
 
 /* ---- Welcome: shown over an empty sky, with a few examples to start from ---- */
 .menu-label { margin: 4px 10px 2px; color: var(--subtle); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
@@ -593,7 +678,7 @@ button:focus-visible { outline-color: var(--accent); }
   .landing-hint p { letter-spacing: .16em; }
 }
 /* The menu grew with the examples: it scrolls instead of running off a short window. */
-.menu { max-height: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent; }
+.menu { max-height: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain; }
 
 /* Presentation captions write themselves in word by word. */
 @keyframes write { from { opacity: 0; transform: translateY(5px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
@@ -616,22 +701,21 @@ button:focus-visible { outline-color: var(--accent); }
 .curv-menu button.current em { opacity: 1; }
 .curv-menu hr { margin: 6px 8px; border: 0; border-top: 1px solid var(--line); }
 /* The curvature slider of the curved plane, at the foot of the screen between the two corners. */
-.bend-panel { position: absolute; bottom: var(--bend-bottom); left: 50%; translate: -50% 0; z-index: 5; width: min(340px, calc(100vw - 32px)); padding: 8px 14px 6px; border-radius: 16px; display: flex; flex-direction: column; gap: 4px; }
+.bend-panel { position: absolute; bottom: var(--bend-bottom); transition: bottom .32s var(--ease); left: 50%; translate: -50% 0; z-index: 5; width: min(340px, calc(100vw - 32px)); padding: 8px 14px 6px; border-radius: 16px; display: flex; flex-direction: column; gap: 4px; }
 .bend-panel strong { align-self: center; font: 600 13px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; }
-.bend-panel input { width: 100%; }
 .bend-head { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 20px; }
 /* Beside the slider: the switch of the kaleidoscope, whose two numbers take the slider's place. */
 .bend-panel.roomy { width: min(400px, calc(100vw - 32px)); }
 /* The K slider and the Time slider side by side, as low as the first alone; on a phone one above the other. */
 @media (min-width: 700px) {
-  .bend-panel { transition: width .32s var(--ease); }
+  .bend-panel { transition: width .32s var(--ease), bottom .32s var(--ease); }
   .bend-panel.nine { width: min(700px, calc(100vw - 32px)); }
   .nine .sliders { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .nine .bend-head { justify-content: flex-start; margin-right: calc(50% + 14px); }
   .nine .bend-fold { position: absolute; right: 8px; top: 6px; z-index: 1; }
   /* Its name stands beside the head of the panel. */
   .nine .time-row { border: 0; border-left: 1px solid var(--line); margin: -20px 0 0 14px; padding: 0 0 0 14px; }
-  .nine .time-slider { height: 100%; padding: 0; justify-content: flex-end; }
+  .nine .time-slider { height: 100%; padding: 0; gap: 4px; justify-content: flex-end; }
 }
 /* Between the view controls and the guide, where those leave it room. */
 @media (min-width: 1161px) { .bend-panel.nine { width: min(700px, calc(100vw - 662px)); } }
@@ -643,7 +727,6 @@ button:focus-visible { outline-color: var(--accent); }
 .k-slider { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .order-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .order-row label { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
-.order-row input { min-width: 0; flex: 1; }
 .order-row.edges { grid-template-columns: repeat(3, 1fr); }
 .edges label { flex-direction: column; align-items: stretch; gap: 0; text-align: center; font-size: 11px; color: var(--muted); }
 .edges b { color: #fff; font-variant-numeric: tabular-nums; }
@@ -677,7 +760,8 @@ button:focus-visible { outline-color: var(--accent); }
 .plane-menu button:disabled { opacity: .5; cursor: default; }
 .curv-group { margin: 2px 10px 4px; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .bend-marks { display: flex; justify-content: space-between; }
-.bend-marks button { font-size: 10.5px; color: var(--muted); padding: 2px 4px; }
+.bend-marks button { font-size: 10.5px; color: var(--muted); }
+.bend-marks:not(.stops) button { padding: 2px 4px; }
 .bend-marks button:hover { color: #fff; }
 /* A normed plane with a fixed unit circle, and the domains of a Hilbert geometry. */
 .bend-note { margin: 2px 0 0; font-size: 11px; line-height: 1.4; color: var(--muted); text-align: center; }
@@ -686,8 +770,6 @@ button:focus-visible { outline-color: var(--accent); }
 .domain-row > button[role="radio"] { font-size: 11px; color: var(--muted); padding: 3px 7px; border-radius: 6px; transition: color .18s, background .18s; }
 .domain-row > button[role="radio"]:hover { color: #fff; }
 .domain-row > button.current { color: #fff; background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
-.domain-row > .break { flex-basis: 100%; height: 0; margin-top: -4px; }
-@media (max-width: 440px) { .domain-row > .break { flex-basis: auto; width: 1px; height: 14px; margin: 0 4px; background: rgba(255, 255, 255, .16); } }
 .domain-row .bend-switch { margin-left: 6px; }
 .wheel-row { display: flex; justify-content: center; align-items: center; gap: 12px; margin-bottom: 4px; }
 .outline { border-radius: 8px; touch-action: none; cursor: default; }
@@ -695,43 +777,59 @@ button:focus-visible { outline-color: var(--accent); }
 .outlines { display: grid; gap: 3px; }
 .wheel-row.low .outlines { display: flex; }
 .outlines button { font-size: 11px; color: var(--muted); padding: 4px 10px; border-radius: 6px; text-align: left; transition: color .18s, background .18s; }
+/* On a phone held sideways the panel has to fit between the tools and the view controls. */
+@media (max-height: 520px) { .outline { width: 119px !important; height: 80px !important; } .outlines { grid-template-columns: 1fr 1fr; } }
 .outlines button:hover { color: #fff; }
 .outlines button.current { color: #fff; background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
-.domain-row > .parted { position: relative; margin-left: 9px; }
-.domain-row > .parted::before { content: ''; position: absolute; left: -7px; top: 22%; height: 56%; width: 1px; background: rgba(255, 255, 255, .16); }
 /* The panel folded: one pill where it stands, which keeps showing K while the plane bends. */
 .bend-fold i { width: 6px; height: 6px; border: solid currentColor; border-width: 1px 0 0 1px; rotate: 45deg; translate: 0 2px; }
 .bend-fold { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; border-radius: 6px; color: var(--muted); }
 .bend-fold:hover { color: #fff; background: rgba(255, 255, 255, .06); }
 .bend-fold i { rotate: 225deg; translate: 0 -2px; }
 /* The table of the nine Cayley–Klein planes. */
-.ck-menu.menu { width: 600px; padding: 8px 10px; display: grid; grid-template-columns: 1fr 224px; column-gap: 14px; max-height: calc(100dvh - 340px); overflow-x: hidden; }
-.ck-menu > .curv-group { grid-column: 1 / -1; }
-.ck-side { display: flex; flex-direction: column; justify-content: flex-start; border-left: 1px solid var(--line); padding-left: 12px; }
-.ck-side .bend-marks { flex-wrap: wrap; justify-content: space-between; }
-.ck-side .bend-marks button { width: auto; font-size: 10px; padding: 2px 3px; }
-.ck-side button:not(.ck-absolute) { padding: 4px 6px; font-size: 11px; min-height: 30px; }
-.ck-name { display: inline-flex; align-items: center; gap: 8px; }
-.ck-name svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.ck-side button.ck-more { justify-content: flex-start; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; }
-.ck-more i { all: unset; width: 5px; height: 5px; border: solid currentColor; border-width: 1px 0 0 1px; rotate: 225deg; translate: 0 -1px; transition: rotate .25s var(--ease), translate .25s var(--ease); }
-.ck-more i::after { content: none; }
-.ck-more i.up { rotate: 45deg; translate: 0 2px; }
-.ck-side button.current { color: #fff; background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
-.ck-side em { white-space: nowrap; }
+.ck-menu.menu { left: calc(50% + var(--aside, 0px)); width: 640px; height: min(var(--room, 408px), 408px); max-height: none; padding: 8px 10px; display: grid; grid-template-columns: minmax(0, 1fr) 258px; grid-template-rows: minmax(0, 1fr); column-gap: 12px; overflow: hidden; }
+.bend-panel:has(.ck-menu) { z-index: 31; }
+.ck-menu.lone { width: 286px; height: auto; max-height: min(var(--room, 408px), 408px); grid-template-columns: minmax(0, 1fr); }
+.ck-nine { display: flex; flex-direction: column; min-height: 0; }
+/* The list of the other geometries: folders, whose names stay in sight while what is in them scrolls. */
+.geo-list { position: relative; isolation: isolate; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--line); padding: 0 10px 6px 8px; margin-right: -10px; }
+.lone .geo-list { border: 0; margin-left: -10px; }
+.geo-list > .scroll-rail .head { display: none; }
+.geo-list > .scroll-rail { z-index: 2; }
+.geo-head { display: flex; align-items: baseline; gap: 7px; margin: 0; padding: 0 6px; font-size: 12px; line-height: 28px; white-space: nowrap; color: var(--text); }
+.menu button.geo-head { position: sticky; top: 0; z-index: 1; width: calc(100% + 4px); margin: 0 -2px; padding: 0 8px; min-height: 28px; gap: 7px; justify-content: flex-start; align-items: baseline; border-radius: 0; color: var(--text); background: var(--glass-solid); }
+.menu button.geo-head:hover:not(:disabled) { background: var(--glass-solid); transform: none; }
+.menu .geo-head::after { content: ''; position: absolute; inset: 100% 0 auto; height: 10px; background: linear-gradient(var(--glass-solid), transparent); pointer-events: none; }
+.geo-head b { font-weight: 600; letter-spacing: .01em; }
+.menu .geo-head small { margin: 0; font-size: 10.5px; opacity: 1; color: var(--subtle); }
+.menu .geo-head svg { width: 10px; height: 10px; flex: none; align-self: center; fill: none; stroke: var(--muted); stroke-width: 1.500; stroke-linecap: round; stroke-linejoin: round; transition: rotate .28s var(--ease), stroke .2s; }
+.geo-head[aria-expanded="true"] svg { rotate: 90deg; }
+.geo-head:hover svg { stroke: #fff; }
+.geo-rows { padding-bottom: 6px; }
+.geo-part { margin: 5px 8px 2px; display: flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: .05em; color: var(--subtle); }
+.geo-part::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.menu .geo-row { position: relative; justify-content: flex-start; min-height: 40px; gap: 11px; padding: 0 8px; border-radius: 10px; scroll-margin: 32px 0 14px; animation: geo-in .34s calc(var(--i) * 18ms) var(--ease) backwards; }
+@keyframes geo-in { from { opacity: 0; translate: 0 9px; } }
+.menu .geo-row > svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.400; stroke-linecap: round; stroke-linejoin: round; transition: color .2s; }
+.geo-row > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.geo-row b { font-weight: 500; font-size: 12px; line-height: 1.250; color: var(--text); }
+.geo-row em { font-style: normal; font-size: 10.5px; line-height: 1.250; color: var(--muted); }
+.menu .geo-row.current, .menu .geo-row.taken { color: #fff; }
+.geo-row.current > svg, .geo-row.taken > svg { color: var(--accent); }
+.geo-light { position: absolute; inset: 0; z-index: -1; border-radius: 10px; background: rgba(var(--accent-rgb), .13); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .45), 0 0 18px rgba(var(--accent-rgb), .12); }
+html[data-theme='manim'] .geo-light { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .6); }
 .ck-cell b { width: 100%; text-align: center; }
 .bend-head strong { white-space: nowrap; }
-.ck-grid { display: grid; grid-template-columns: auto repeat(3, 1fr); grid-auto-rows: 1fr; grid-template-rows: auto; gap: 4px; align-self: start; align-items: stretch; margin: 0 2px 2px; }
+.ck-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: auto repeat(3, 1fr); grid-auto-rows: 1fr; grid-template-rows: auto; gap: 4px; align-items: stretch; margin: 0 2px 2px; }
 .ck-col, .ck-row { font-size: 9.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); align-self: center; text-align: center; }
 .ck-row { text-align: right; padding-right: 4px; writing-mode: horizontal-tb; }
-.plane-menu .ck-cell { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 62px; padding: 3px; border-radius: 10px; border: 1px solid var(--line); text-align: center; font-size: 10.5px; line-height: 1.2; color: var(--muted); transition: color .25s, border-color .25s, background-color .25s; }
+.plane-menu .ck-cell { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 40px; padding: 3px; border-radius: 10px; border: 1px solid var(--line); text-align: center; font-size: 10.5px; line-height: 1.2; color: var(--muted); transition: color .25s, border-color .25s, background-color .25s; }
 .plane-menu .ck-cell:hover:not(:disabled) { color: #fff; border-color: var(--line-strong); transform: none; }
 .plane-menu .ck-cell.current { color: #fff; border-color: rgba(255, 255, 255, .5); background: rgba(255, 255, 255, .07); box-shadow: 0 0 14px rgba(255, 255, 255, .12); }
-.ck-menu .ck-cell svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
+.ck-menu .ck-cell svg { flex: none; width: 27px; height: 27px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
 .ck-cell b { font-weight: 600; }
 .ck-check { display: block; position: absolute; top: 4px; right: 5px; width: 7px; height: 4px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; rotate: -45deg; }
 .time-slider { display: flex; flex-direction: column; gap: 2px; padding: 4px 2px 2px; }
-.time-slider input { width: 100%; }
 .time-name { font-size: 10px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); text-align: center; }
 .time-name b { font: 600 11.5px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; color: #fff; letter-spacing: 0; text-transform: none; margin-left: 4px; }
 .time-row { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 2px; }
@@ -741,7 +839,16 @@ button:focus-visible { outline-color: var(--accent); }
   .bend-fold { width: 44px; height: 44px; }
   /* As high as that button, which would lie over the end of the Time slider otherwise. */
   .nine .bend-head { min-height: 44px; }
-  .bend-marks button, .time-slider .bend-marks button, .plane-pick { min-height: 44px; }
+  .bend-marks button, .time-slider .bend-marks button { min-height: 44px; }
+  /* This one looks as slim as it is with a mouse; the room it takes a finger from is the same. */
+  .plane-pick { position: relative; min-height: 30px; }
+  .plane-pick::after { content: ''; position: absolute; inset: -8px -3px; }
+  .stops { height: 44px; margin-bottom: -6px; }
+  .range { height: 28px; }
+  .range input { inset: -8px 0 auto; height: 44px; }
+  .range:has(+ .stops) input { inset: -4px 0 auto; }
+  .params { gap: 0; }
+  .params .slider, .order-row label, .slider-row, .present header { min-height: 44px; }
 }
 /* On a narrow screen the corners take the whole bottom edge. */
 /* Where the view controls reach under it, the panel stands above them. */
@@ -751,8 +858,16 @@ button:focus-visible { outline-color: var(--accent); }
 @media (max-width: 1289px) and (pointer: coarse) { :root { --bend-bottom: 78px; } }
 @media (max-width: 1080px) { .hint3d { max-width: calc(100% - 32px); bottom: var(--above-bend, 80px); } }
 /* On a phone the header of the panel can be wider than the screen. */
-@media (max-width: 440px) { .bend-head { flex-wrap: wrap; gap: 4px 8px; } }
-@media (max-width: 760px) { :root { --bend-bottom: 122px; } .ck-menu.menu { width: min(360px, calc(100vw - 24px)); grid-template-columns: 1fr; } .ck-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
+@media (max-width: 440px) { .bend-head { flex-wrap: wrap; gap: 4px 8px; } .plane-pick small { display: none; } }
+/* The words at the bottom stop short of the button of the guide. */
+@media (max-width: 640px) {
+  .guide-button ~ .hint { padding: 0 58px 0 12px; }
+  body:has(.guide-button) .app-shell:not(.bending) .hint3d { left: 12px; right: 58px; width: fit-content; max-width: none; margin: 0 auto; transform: none; }
+}
+/* A phone on its side: the geometries lie over the panel they belong to. */
+@media (min-width: 761px) and (max-height: 520px) { .app-shell { --bend-bottom: 68px; } .ck-menu.menu { bottom: calc(10px - var(--bend-bottom)); height: min(calc(100dvh - 20px), 408px); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
+/* The sliders of the drawing stand under it there. */
+@media (max-width: 760px) { .app-shell { --bend-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px + var(--pm-h, 0px)); } .bending .params { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px); } .ck-menu.menu { width: min(360px, calc(100vw - 24px)); bottom: calc(10px - var(--bend-bottom)); height: min(calc(100dvh - 76px), 620px); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); row-gap: 6px; } .ck-menu.lone { height: auto; max-height: min(calc(100dvh - 76px), 620px); grid-template-rows: minmax(0, 1fr); } .ck-menu .ck-cell { min-height: 46px; gap: 2px; } .ck-menu .ck-cell svg { width: 22px; height: 22px; } .geo-list { border-left: 0; margin-left: -10px; border-top: 1px solid var(--line); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
 @media (max-width: 760px) {
   .curv-toggle { width: 44px; padding: 0; justify-content: center; }
   .curv-toggle span { display: none; }
@@ -773,7 +888,7 @@ button:focus-visible { outline-color: var(--accent); }
 .palette-backdrop { position: fixed; inset: 0; z-index: 55; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 12px 12px; background: rgba(0, 0, 0, .45); animation: fade .25s both; }
 .palette { width: min(520px, 100%); max-height: 70vh; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 18px; background: var(--glass-solid); border: 1px solid var(--line-strong); }
 .palette input { min-height: 38px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--line-strong); background: transparent; color: var(--text); font-size: 13px; }
-.palette-list { overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; }
+.palette-list { overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; }
 .palette-list button { flex-shrink: 0; display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 0 12px; border-radius: 10px; color: var(--muted); font-size: 12px; text-align: left; }
 .palette-list button span { flex: 1; }
 .palette-list button small { color: var(--subtle); font-size: 10.5px; }
@@ -794,6 +909,9 @@ button:focus-visible { outline-color: var(--accent); }
 html[data-theme='manim'] .stage { background: #111111; }
 /* No soft light follows the pointer over the Manim stage. */
 html[data-theme='manim'] .aura { display: none; }
+/* A plain dot, as Manim draws one. */
+html[data-theme='manim'] .range-thumb::after { box-shadow: none; }
+html[data-theme='manim'] .range.held .range-thumb::after { box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .22); }
 html[data-theme='manim'] .globe-words { color: #e9dcc3; font: 17px/21px KaTeX_Main, "Latin Modern Roman", "CMU Serif", serif; }
 html[data-ground='light'] .globe-words { color: var(--text); }
 
@@ -833,4 +951,5 @@ html[data-ground='light'] {
 }
 html[data-ground='light'] .zoom-pill button:hover { background: rgba(0, 0, 0, .07); color: var(--text); }
 html[data-ground='light'] .params .num { color: var(--text); background: rgba(0, 0, 0, .04); border-color: rgba(0, 0, 0, .22); }
+html[data-ground='light'] .range-thumb::after { background: var(--accent); box-shadow: none; }
 html[data-ground='light'] .loading-orb { background: var(--text); box-shadow: none; --ring-colour: rgba(0, 0, 0, .6); }

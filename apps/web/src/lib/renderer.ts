@@ -571,7 +571,7 @@ export function hitTestCurve(
 }
 
 /** `gridProgress` / `axesProgress` (0..1) animate toggling: the grid and axes spread out from the origin while fading in or out. */
-export interface DisplayOptions { showGrid: boolean; showAxes: boolean; gridProgress?: number; axesProgress?: number; }
+export interface DisplayOptions { showGrid: boolean; showAxes: boolean; gridProgress?: number; axesProgress?: number; /** What the grid is a grid of: another one takes the place of the last. */ gridOf?: string; }
 /** A rubber-band guide shown while the second point of a two-click tool is still to be chosen. */
 export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Vec2; to: Vec2; /** World-space polyline `[x0, y0, ...]` of the hyperbolic geodesic, when the preview is not a straight line. */ geodesic?: Float64Array; /** The circle as drawn in the disk (centre and radius in world units), when a hyperbolic circle is being made. */ ring?: { center: Vec2; radius: number }; }
 export interface Pulse { x: number; y: number; t0: number; }
@@ -670,6 +670,178 @@ export const accent = () => (isManim() ? MANIM_GOLD : ACCENT);
 /** The grid's colour and strength: faint starlight in Space, faint parchment lines in the Manim theme. */
 const gridInk = (): [string, number] => (isManim() ? [MANIM_INK, .14] : [WHITE, .07]);
 
+/** A grid as it was drawn last, so that it can still leave when another has come. */
+interface GridPicture {
+  /** Grids that bend into each other are of one kind. */
+  kind: string;
+  /** The curvature it is drawn at, how far it has come, and in which look and strength. */
+  k: number; p: number; manim: boolean; ink: string; alpha: number;
+  /** What it is made of; none of them, and it is the square grid. */
+  light: ArrayLike<number> | null; net: ArrayLike<number> | null; bent: BentPlane | null; latitude: ArrayLike<number> | null; glued: GluedView | null;
+}
+function pictureOf(of: string, p: number): GridPicture {
+  const [ink, full] = gridInk(), manim = isManim(), light = lightGrid, net = !light && distanceShape?.net.length ? distanceShape.net : null, plane = !light && !net ? bent : null;
+  const latitude = !light && !net && !plane && sphericalView ? latitudeRadii : null;
+  return {
+    kind: `${manim}|${light ? `light ${of}` : net ? `net ${of}` : latitude ? 'latitude' : 'plane'}|${glued ? of : ''}`, k: plane?.k ?? 0, p, manim,
+    ink, alpha: full * (light ? 1 + .35 * lightGridStrength : net ? 1.6 : 1), light, net, bent: plane, latitude, glued,
+  };
+}
+/** How long a grid takes to come, or to go. */
+export const GRID_MS = 1000;
+let laidGrid: GridPicture | null | undefined, oldGrid: GridPicture | null = null, turnP = 1, turnAt = 0;
+/** Whether one grid is taking the place of another. */
+export const gridTurning = (): boolean => turnP < 1;
+/** The grid to draw, the one that is leaving and how far the change between them has come. */
+function followGrid(next: GridPicture | null, now: number): { now: GridPicture | null; old: GridPicture | null; turned: number } {
+  // A slow frame, as the first one of a new geometry can be, does not swallow the change.
+  turnP = Math.min(1, turnP + Math.min(48, now - turnAt) / GRID_MS);
+  turnAt = now;
+  const last = laidGrid, bends = last && next && last.kind === next.kind && Math.abs(last.k - next.k) < .3;
+  // The first grid of all is there from the start, and one that is switched on or off comes and goes by itself.
+  if (last !== undefined && last !== next && !bends && (last ? last.p > .05 || !!next : !!next)) {
+    oldGrid = last && last.p > .05 ? { ...last, p: Math.min(last.p, turnP) } : null;
+    turnP = 0;
+  }
+  laidGrid = next;
+  if (turnP >= 1) oldGrid = null;
+  return { now: next, old: oldGrid, turned: turnP };
+}
+/** The lines of the square grid that cross the canvas, in pixels, and how strong each is. */
+function squareLines(manim: boolean, width: number, height: number, cx: number, cy: number, scale: number): { strength: number; line: number[] }[] {
+  // Zoomed out, every other line fades away rather than the grid turning into a wash.
+  const { step, finer } = gridStep(scale), spacing = step * scale, lines: { strength: number; line: number[] }[] = [];
+  // Manim's NumberPlane: every other line is a faint one between the main lines.
+  const own = (offset: number) => (Math.round(offset / spacing) % 2 ? (manim ? .3 * Math.max(.4, finer) : finer) : 1);
+  for (let x = ((cx % spacing) + spacing) % spacing; x <= width; x += spacing) lines.push({ strength: own(x - cx), line: [Math.round(x) + .5, 0, Math.round(x) + .5, height] });
+  for (let y = ((cy % spacing) + spacing) % spacing; y <= height; y += spacing) lines.push({ strength: own(y - cy), line: [0, Math.round(y) + .5, width, Math.round(y) + .5] });
+  return lines;
+}
+/** Lines end at the boundary of the hyperbolic plane, and at the rim of the elliptic one. */
+function clipToRim(context: CanvasRenderingContext2D, plane: BentPlane, cx: number, cy: number, scale: number): void {
+  if (plane.rim >= 0 && !plane.closed) return;
+  context.beginPath();
+  context.arc(cx, cy, Math.abs(plane.rim) * scale, 0, Math.PI * 2);
+  context.clip();
+}
+/** A wave that goes out from the origin, `p` of its way: what is drawn stands behind it, or `out` in front of it. */
+interface Front { p: number; out: boolean }
+/** How broad its soft edge is in pixels, how far behind the edge its crest ends, and how much brighter a grid is there. */
+const FRONT_PX = 220, CREST_END = 1.7, CREST = .55;
+/** Into how many strengths a full line is parted while its grid moves; twice those of a grid that stands still, whose lines are at the odd ones. */
+const MOVING_LEVELS = 2 * GRID_LEVELS;
+/** How long the pieces are that lines are cut into to be brighter in one place than in another. */
+const PIECE_PX = 26;
+/**
+ * A grid that is on its way. In Space it goes out from the origin like a ripple with a soft edge and a brighter crest; in the
+ * Manim look each line draws itself from its middle to both ends, those near the origin first.
+ */
+function drawMovingGrid(context: CanvasRenderingContext2D, grid: GridPicture, fronts: Front[], near: number, far: number, width: number, height: number, cx: number, cy: number, scale: number): void {
+  const paths: (Path2D | undefined)[] = [];
+  const at = (level: number): Path2D => (paths[level] ??= new Path2D());
+  /** Draws one line, `points` in pixels, that is `strength` strong once it has come. */
+  const lay = (points: number[], strength: number, waves: Front[]): void => {
+    const full = Math.max(0, Math.ceil(strength * GRID_LEVELS) * 2 - 1);
+    if (!full || points.length < 4) return;
+    // A line that runs far out is cut to the canvas first: it would fall into no end of pieces.
+    if (points.some((v) => Math.abs(v) > 6 * Math.max(width, height) + 200)) {
+      const cut = clipToView(points, { x: -width / 2, y: height / 2, zoom: 1 / WORLD_SCALE }, width, height);
+      let run: number[] = [];
+      for (let i = 0; i < cut.length; i += 2) if (Number.isNaN(cut[i])) { lay(run, strength, waves); run = []; } else run.push(cut[i], cut[i + 1]);
+      lay(run, strength, waves);
+      return;
+    }
+    if (grid.manim) { create(points, full, waves); return; }
+    let last = 0, path: Path2D | null = null;
+    for (let i = 2; i + 1 < points.length; i += 2) {
+      const [ax, ay, bx, by] = [points[i - 2], points[i - 1], points[i], points[i + 1]], pieces = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / PIECE_PX));
+      for (let n = 0; n < pieces; n++) {
+        const mid = (n + .5) / pieces, d = Math.hypot(ax + (bx - ax) * mid - cx, ay + (by - ay) * mid - cy);
+        let light = 1;
+        for (const { p, out } of waves) {
+          const behind = (near + easeInOut(p) * (far - near + CREST_END * FRONT_PX) - d) / FRONT_PX, come = easeInOut(Math.max(0, Math.min(1, behind)));
+          light *= out ? 1 - come : come + (behind > 0 && behind < CREST_END ? CREST * Math.sin(Math.PI * behind / CREST_END) ** 2 : 0);
+        }
+        const level = Math.round(full * light);
+        if (!level) { path = null; continue; }
+        if (!path || level !== last) { path = at(level); path.moveTo(ax + (bx - ax) * n / pieces, ay + (by - ay) * n / pieces); last = level; }
+        path.lineTo(ax + (bx - ax) * (n + 1) / pieces, ay + (by - ay) * (n + 1) / pieces);
+      }
+    }
+  };
+  const create = (points: number[], full: number, waves: Front[]): void => {
+    // Where the line is nearest to the origin is its middle; a circle about the origin is drawn from one place both ways round.
+    let whole = 0, middle = 0, nearest = Infinity;
+    const until: number[] = [0];
+    for (let i = 2; i + 1 < points.length; i += 2) {
+      const [ax, ay, bx, by] = [points[i - 2], points[i - 1], points[i], points[i + 1]], length = Math.hypot(bx - ax, by - ay);
+      const t = length ? Math.max(0, Math.min(1, ((cx - ax) * (bx - ax) + (cy - ay) * (by - ay)) / length ** 2)) : 0, d = Math.hypot(ax + (bx - ax) * t - cx, ay + (by - ay) * t - cy);
+      if (d < nearest - .5) { nearest = d; middle = whole + t * length; }
+      until.push(whole += length);
+    }
+    const end = points.length - 2, round = Math.hypot(points[0] - points[end], points[1] - points[end + 1]) < 1;
+    if (round) middle = whole / 2;
+    let drawn = 1, light = 1;
+    for (const { p, out } of waves) {
+      const come = easeInOut(Math.max(0, Math.min(1, (p - .55 * Math.min(1, Math.max(0, nearest - near) / (far - near))) / .45)));
+      if (out) light *= 1 - come; else drawn = Math.min(drawn, come);
+    }
+    const level = Math.round(full * light);
+    if (!level || drawn <= 0) return;
+    const from = middle * (1 - drawn), to = middle + (whole - middle) * drawn, path = at(level);
+    let pen = false;
+    for (let i = 1; i < until.length; i++) {
+      const [a, b] = [until[i - 1], until[i]];
+      if (b < from || a > to || b === a) continue;
+      const place = (l: number): [number, number] => { const t = (l - a) / (b - a); return [points[2 * i - 2] + (points[2 * i] - points[2 * i - 2]) * t, points[2 * i - 1] + (points[2 * i + 1] - points[2 * i - 1]) * t]; };
+      if (!pen) { path.moveTo(...place(Math.max(a, from))); pen = true; }
+      path.lineTo(...place(Math.min(b, to)));
+    }
+  };
+  const runs = (flat: ArrayLike<number>, waves: Front[]): void => {
+    for (let i = 0; i < flat.length;) {
+      const count = flat[i++], strength = flat[i++];
+      let points: number[] = [];
+      for (let k = 0; k < count; k++, i += 2) {
+        if (Number.isFinite(flat[i])) { points.push(cx + flat[i] * scale, cy - flat[i + 1] * scale); continue; }
+        lay(points, strength, waves);
+        points = [];
+      }
+      lay(points, strength, waves);
+    }
+  };
+  context.save();
+  if (grid.glued) clipToDomain(context, grid.glued, cx, cy, scale);
+  if (grid.light) {
+    const { finer } = gridStep(scale);
+    let points: number[] = [], strength = 1;
+    for (let i = 0; i + 1 < grid.light.length; i += 2) {
+      if (Number.isFinite(grid.light[i])) { points.push(cx + grid.light[i] * scale, cy - grid.light[i + 1] * scale); continue; }
+      lay(points, strength, fronts);
+      points = [];
+      strength = grid.light[i + 1] === 1 ? (grid.manim ? .3 * Math.max(.4, finer) : finer) : 1;
+    }
+    lay(points, strength, fronts);
+  } else if (grid.net) runs(grid.net, fronts);
+  else if (grid.bent) {
+    clipToRim(context, grid.bent, cx, cy, scale);
+    // The square grid gives way to the polar one in the same manner as the plane takes on positive curvature, and back again.
+    const { polarMix } = grid.bent;
+    if (polarMix < 1) runs(grid.bent.grid, polarMix ? [...fronts, { p: polarMix, out: true }] : fronts);
+    if (polarMix > 0) runs(grid.bent.polar, polarMix < 1 ? [...fronts, { p: polarMix, out: false }] : fronts);
+  } else if (grid.latitude) {
+    const reach = Math.hypot(width, height), around = (radius: number) => Array.from({ length: 97 }, (_, k) => [cx + radius * Math.cos(k * Math.PI / 48), cy - radius * Math.sin(k * Math.PI / 48)]).flat();
+    for (let i = 0; i < grid.latitude.length; i++) if (grid.latitude[i] * scale < reach) lay(around(grid.latitude[i] * scale), 1, fronts);
+    for (let k = 0; k < 12; k++) lay([cx, cy, cx + Math.cos(k * Math.PI / 6) * reach, cy - Math.sin(k * Math.PI / 6) * reach], 1, fronts);
+  } else for (const { strength, line } of squareLines(grid.manim, width, height, cx, cy, scale)) lay(line, strength, fronts);
+  context.lineWidth = 1;
+  paths.forEach((path, level) => {
+    context.strokeStyle = `rgba(${grid.ink},${Math.min(1, grid.alpha * level / MOVING_LEVELS)})`;
+    context.stroke(path!);
+  });
+  context.restore();
+}
+
 /** The lettering of the drawing: the system face, or Computer Modern (KaTeX's) in the Manim theme, a little larger. */
 function uiFont(px: number, style = ''): string {
   const face = isManim() ? `${Math.round(px * 1.2)}px KaTeX_Main, "Latin Modern Roman", "CMU Serif", serif` : `${px}px system-ui, sans-serif`;
@@ -759,72 +931,54 @@ export function drawConstruction(
   const ruled = holeShapes.length || neck > 0 || (isManim() && construction.objects.some((o) => o.style?.arrow || ['polygon', 'sector', 'graph_area'].includes(o.kind.type) || isInequality(o))) ? null : layer;
 
   if (tint && tint.strength > .002) drawTint(below(), tint, width, height, cx, cy, scale);
-  const gridP = display.showGrid ? easeInOut(display.gridProgress ?? 1) : 0;
-  if (gridP > 0.002 && lightGrid) {
-    // Rays of light that ran side by side far away, revealed outwards like the square grid they are without a hole.
+  const gridP = display.showGrid ? display.gridProgress ?? 1 : 0;
+  const { now: laid, old: gone, turned } = followGrid(gridP > 0 ? pictureOf(display.gridOf ?? '', gridP) : null, performance.now());
+  /** From the origin of the grid to the nearest and the farthest place of the canvas. */
+  const span = (): [number, number] => [Math.hypot(Math.max(0, -cx, cx - width), Math.max(0, -cy, cy - height)), Math.hypot(Math.max(cx, width - cx), Math.max(cy, height - cy))];
+  if (gone) {
+    // One grid takes the place of the other as a wave goes out from the origin; with none to come, the old one goes back there.
+    const [near, far] = span(), stay = Math.min(gone.p, laid ? 1 : 1 - turned);
+    if (stay > 0) drawMovingGrid(below(), gone, [{ p: stay, out: false }, ...(laid ? [{ p: turned, out: true }] : [])], near, far, width, height, cx, cy, scale);
+  }
+  if (laid && (turned < 1 || gridP < 1 || (laid.bent && laid.bent.polarMix > 0 && laid.bent.polarMix < 1))) {
+    const [near, far] = span();
+    drawMovingGrid(below(), laid, [{ p: Math.min(turned, gridP), out: false }], near, far, width, height, cx, cy, scale);
+  } else if (laid?.light) {
+    // Rays of light that ran side by side far away: the square grid they are without a hole.
     const context = below();
     context.save();
     if (glued) clipToDomain(context, glued, cx, cy, scale);
-    context.beginPath();
-    context.arc(cx, cy, Math.hypot(width, height) * gridP, 0, Math.PI * 2);
-    context.clip();
     const { finer } = gridStep(scale);
     const paths = [new Path2D(), new Path2D()];
     let path = paths[0], pen = false;
-    for (let i = 0; i + 1 < lightGrid.length; i += 2) {
-      const x = lightGrid[i], y = lightGrid[i + 1];
+    for (let i = 0; i + 1 < laid.light.length; i += 2) {
+      const x = laid.light[i], y = laid.light[i + 1];
       if (!Number.isFinite(x)) { path = paths[y === 1 ? 1 : 0]; pen = false; continue; }
       if (pen) path.lineTo(cx + x * scale, cy - y * scale);
       else path.moveTo(cx + x * scale, cy - y * scale);
       pen = true;
     }
-    const [ink, full] = gridInk();
     context.lineWidth = 1;
     paths.forEach((lines, other) => {
       const own = other ? (isManim() ? .3 * Math.max(.4, finer) : finer) : 1;
-      context.strokeStyle = `rgba(${ink},${full * (1 + .35 * lightGridStrength) * Math.min(1, gridP * 1.6) * own})`;
+      context.strokeStyle = `rgba(${laid.ink},${laid.alpha * own})`;
       context.stroke(lines);
     });
     context.restore();
-  } else if (gridP > 0.002 && distanceShape?.net.length) {
-    // The net of a domain comes in from its middle.
-    const context = below();
+  } else if (laid?.net) {
+    strokeRuns(below(), laid.net, cx, cy, scale, laid.ink, laid.alpha);
+  } else if (laid?.bent) {
+    const context = below(), { bent } = laid;
     context.save();
-    context.beginPath();
-    context.arc(cx, cy, Math.hypot(Math.max(cx, width - cx), Math.max(cy, height - cy)) * gridP, 0, Math.PI * 2);
-    context.clip();
-    const [ink, full] = gridInk();
-    strokeRuns(context, distanceShape.net, cx, cy, scale, ink, full * 1.6 * Math.min(1, gridP * 1.6));
+    clipToRim(context, bent, cx, cy, scale);
+    strokeRuns(context, bent.polarMix ? bent.polar : bent.grid, cx, cy, scale, laid.ink, laid.alpha);
     context.restore();
-  } else if (gridP > 0.002 && bent) {
-    // Revealed outwards from the origin, like the flat grid it becomes at K = 0.
-    const context = below();
-    context.save();
+  } else if (laid?.latitude) {
+    // Latitude circles about the north pole and meridians every 30°.
+    const reach = Math.hypot(width, height), context = below();
     context.beginPath();
-    context.arc(cx, cy, Math.hypot(width, height) * gridP, 0, Math.PI * 2);
-    context.clip();
-    // Lines end at the boundary of the hyperbolic plane, and at the rim of the elliptic one.
-    if (bent.rim < 0 || bent.closed) {
-      context.beginPath();
-      context.arc(cx, cy, Math.abs(bent.rim) * scale, 0, Math.PI * 2);
-      context.clip();
-    }
-    // The square grid gives way to the polar one as the plane takes on positive curvature, and back again.
-    const mix = easeInOut(bent.polarMix);
-    const strokeGrid = (grid: ArrayLike<number>, share: number): void => {
-      if (share <= 0.002) return;
-      const [ink, strength] = gridInk();
-      strokeRuns(context, grid, cx, cy, scale, ink, strength * Math.min(1, gridP * 1.6) * share);
-    };
-    strokeGrid(bent.grid, 1 - mix);
-    strokeGrid(bent.polar, mix);
-    context.restore();
-  } else if (gridP > 0.002 && sphericalView) {
-    // Latitude circles about the north pole and meridians every 30°, revealed outwards like the plane's grid.
-    const reach = Math.hypot(width, height) * gridP, context = below();
-    context.beginPath();
-    for (let i = 0; i < latitudeRadii.length; i++) {
-      const radius = latitudeRadii[i] * scale;
+    for (let i = 0; i < laid.latitude.length; i++) {
+      const radius = laid.latitude[i] * scale;
       if (radius > reach) continue;
       context.moveTo(cx + radius, cy);
       context.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -835,35 +989,15 @@ export function drawConstruction(
       context.lineTo(cx + Math.cos(angle) * reach, cy - Math.sin(angle) * reach);
     }
     context.lineWidth = 1;
-    const [ink, strength] = gridInk();
-    context.strokeStyle = `rgba(${ink},${strength * Math.min(1, gridP * 1.6)})`;
+    context.strokeStyle = `rgba(${laid.ink},${laid.alpha})`;
     context.stroke();
-  } else if (gridP > 0.002) {
-    // Lines appear in rings around the origin; the whole grid also fades with the progress.
-    const reach = Math.hypot(width, height) * gridP;
-    // The ring's edge is soft: lines fade in over a band instead of snapping on at a hard border.
-    const band = 140;
-    const [ink, full] = gridInk();
-    const strength = full * Math.min(1, gridP * 1.6);
-    // Zoomed out, every other line fades away rather than the grid turning into a wash.
-    const { step, finer } = gridStep(scale);
-    const spacing = step * scale;
-    const firstX = ((cx % spacing) + spacing) % spacing;
-    const firstY = ((cy % spacing) + spacing) % spacing;
+  } else if (laid) {
     const levels = Array.from({ length: GRID_LEVELS }, (): number[][] => []);
-    const add = (offset: number, ...line: number[]) => {
-      const ring = gridP >= 1 ? 1 : Math.max(0, Math.min(1, (reach - Math.abs(offset)) / band));
-      // Manim's NumberPlane: every other line is a faint one between the main lines.
-      const own = Math.round(offset / spacing) % 2 ? (isManim() ? .3 * Math.max(.4, finer) : finer) : 1;
-      const level = Math.ceil(ring * own * GRID_LEVELS) - 1;
-      if (level >= 0) levels[level].push(line);
-    };
-    for (let x = firstX; x <= width; x += spacing) add(x - cx, Math.round(x) + .5, 0, Math.round(x) + .5, height);
-    for (let y = firstY; y <= height; y += spacing) add(y - cy, 0, Math.round(y) + .5, width, Math.round(y) + .5);
+    for (const { strength, line } of squareLines(isManim(), width, height, cx, cy, scale)) { const level = Math.ceil(strength * GRID_LEVELS) - 1; if (level >= 0) levels[level].push(line); }
     const trace = (pen: PathSink, lines: number[][]) => { for (const [x0, y0, x1, y1] of lines) { pen.moveTo(x0, y0); pen.lineTo(x1, y1); } };
     if (ruled && !glued) {
       // Each line by itself: a stroke of all of them would go over every pixel of the screen, twice.
-      const style = plainStroke(ink, 1, strength);
+      const style = plainStroke(laid.ink, 1, laid.alpha);
       levels.forEach((lines, level) => { for (const line of lines) { ruled.beginPath(); trace(ruled, [line]); ruled.stroke(style, (level + .5) / GRID_LEVELS); } });
       ruled.rule();
     } else {
@@ -874,7 +1008,7 @@ export function drawConstruction(
       levels.forEach((lines, level) => {
         context.beginPath();
         trace(context, lines);
-        context.strokeStyle = `rgba(${ink},${strength * (level + .5) / GRID_LEVELS})`;
+        context.strokeStyle = `rgba(${laid.ink},${laid.alpha * (level + .5) / GRID_LEVELS})`;
         context.stroke();
       });
       context.restore();
