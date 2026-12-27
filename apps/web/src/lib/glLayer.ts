@@ -540,7 +540,10 @@ export class CurveLayer implements PathSink {
     // The largest coverage of any piece, at each pixel.
     gl.bindFramebuffer(gl.FRAMEBUFFER, ruled ? null : this.target);
     if (!ruled) gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.blendEquation(gl.MAX);
+    if (ruled) {
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    } else gl.blendEquation(gl.MAX);
     const brush = (program: WebGLProgram, array: WebGLVertexArrayObject, buffer: WebGLBuffer, data: Float32Array): void => {
       gl.useProgram(program);
       gl.bindVertexArray(array);

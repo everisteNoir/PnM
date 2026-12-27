@@ -909,6 +909,10 @@ html[data-theme='manim'] .geo-light { box-shadow: inset 0 0 0 1px rgba(var(--acc
 .low .ck-menu.menu { left: auto; right: 0; bottom: 0; translate: none; width: min(640px, calc(100vw - 24px)); height: min(calc(100dvh - 24px), 408px); grid-template-columns: minmax(0, 1fr) min(258px, 46%); grid-template-rows: minmax(0, 1fr); }
 .low .ck-menu.lone { width: 286px; height: auto; max-height: calc(100dvh - 24px); grid-template-columns: minmax(0, 1fr); }
 .low .geo-list { border-top: 0; border-left: 1px solid var(--line); margin-left: 0; }
+@media (max-width: 760px) {
+  .low .ck-menu.menu { width: min(360px, calc(100vw - 24px)); height: auto; max-height: min(calc(100dvh - 76px), 620px); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); row-gap: 6px; }
+  .low .geo-list { border-left: 0; margin-left: -10px; border-top: 1px solid var(--line); }
+}
 .low .hint { top: var(--tools); bottom: auto; right: var(--taken); max-width: none; padding: 0 12px; line-height: 1.35; transition: right .32s var(--ease), opacity .25s; }
 @media (max-width: 640px) { .low .hint { font-size: 10.5px; line-height: 1.2; } }
 .low:has(.reference) .hint, .low.presenting.inspecting :is(.hint, .caption) { opacity: 0; }
