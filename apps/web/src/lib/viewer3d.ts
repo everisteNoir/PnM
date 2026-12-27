@@ -845,6 +845,8 @@ export class Viewer3D {
   /** A line that runs past the horizon, cut into stretches of one strength each, finest where it fades. */
   private stretches(run: Vec3[], fraction = 1): { points: Vec3[]; dim: number }[] {
     if (run.length < 2) return [];
+    // What is clear all along is one stretch.
+    if (fraction >= 1 && run.every((p) => this.seen(p) === 1)) return [{ points: run, dim: 1 }];
     const STEPS = 12;
     const points: Vec3[] = [run[0]];
     const levels: number[] = [], veil = this.veil;
@@ -1145,7 +1147,8 @@ export class Viewer3D {
       if (d.kind === 'point') {
         if (d.pts[0].depth > near) return;
         const dist = Math.hypot(px - d.pts[0].x, py - d.pts[0].y);
-        if (dist <= pointTolerance && (!point || dist < point.d)) point = { id: d.id, d: dist };
+        // Of two at one place the later one, which lies on top: a point comes after the dots of the lines through it.
+        if (dist <= pointTolerance && (!point || dist <= point.d)) point = { id: d.id, d: dist };
         return;
       }
       let dist = Infinity;

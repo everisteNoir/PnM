@@ -656,6 +656,8 @@
       hyper = family === 'hyperbolic';
       proj = family === 'projective';
       riemann = family === 'riemannian';
+      normed = family === 'normed';
+      hilbert = family === 'hilbert';
       inversive = family === 'inversive';
       surfaceKind = snapshot.geometry?.surface?.kind ?? null;
       place = placeOf(snapshot.geometry);
@@ -3552,6 +3554,8 @@
     if (!engine || !ready) return false;
     if (phase === 'down' || phase === 'click') settleSurface();
     if (phase !== 'move') heldCopy = null;
+    // A dot of a line or circle of a finite plane belongs to it, and is no point of the figure.
+    if (traits.finite && hit.point !== null && !snapshot.objects.some((o) => o.id === hit.point && isPointObject(o))) hit = { ...hit, point: null, curve: hit.point };
     if ((phase === 'down' || phase === 'click') && hit.world && hit.point === null && snapshot.geometry?.symmetry) {
       // A point of a copy stands for that of the figure.
       const found = engine.symmetry_point(hit.world.x, hit.world.y, .06);
@@ -3624,7 +3628,7 @@
       const id = hit.point ?? hit.curve;
       const object = id === null ? null : snapshot.objects.find((o) => o.id === id) ?? null;
       selectedId = id;
-      status = object ? (isPointObject(object) && object.kind.type !== 'point' ? `Point #${id} is derived and moves with its parents` : `Selected ${objectTitle(object)}`) : onSurface ? 'Drag to turn the view' : 'Drag to turn the globe';
+      status = object ? (isPointObject(object) && object.kind.type !== 'point' ? `Point #${id} is derived and moves with its parents` : `Selected ${objectTitle(object)}`) : onSurface || traits.sheet ? 'Drag to turn the view' : 'Drag to turn the globe';
       redraw();
       space3d?.select(id);
       return false;

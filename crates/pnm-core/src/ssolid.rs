@@ -962,10 +962,12 @@ fn seen_curve(curve: &Curve) -> Vec<Vec<Vec3>> {
     let Some(spread) = Spread::new(curve.base[3] + size, curve.base[3] - size) else {
         return Vec::new();
     };
+    // As close to each other on a piece as on the whole.
     let run = |from: f64, to: f64| -> Vec<Vec3> {
-        (0..=RUN)
+        let steps = (RUN as f64 * (to - from) / 2.0).ceil().max(1.0) as usize;
+        (0..=steps)
             .map(|i| {
-                let share = from + (to - from) * i as f64 / RUN as f64;
+                let share = from + (to - from) * i as f64 / steps as f64;
                 chart(curve.at(top + spread.at(share)))
             })
             .collect()
@@ -1107,6 +1109,9 @@ fn triangle([a, b, c]: [V4; 3]) -> Vec<Vec<V4>> {
         let near = mix(share(DIVISIONS - i - j), a, share(i), b);
         unit(mix(1.0, near, share(j), c)).unwrap_or(a)
     };
+    let row = |i: usize| (0..=DIVISIONS - i).map(|j| at(i, j)).collect();
+    let rows: Vec<Vec<V4>> = (0..=DIVISIONS).map(row).collect();
+    let at = |i: usize, j: usize| rows[i][j];
     let mut faces = Vec::with_capacity(DIVISIONS * DIVISIONS);
     for i in 0..DIVISIONS {
         for j in 0..DIVISIONS - i {
@@ -1121,6 +1126,9 @@ fn triangle([a, b, c]: [V4; 3]) -> Vec<Vec<V4>> {
 
 /// The small faces between the places that `at` gives, of `DIVISIONS` by `steps`.
 fn quilt(steps: usize, at: impl Fn(usize, usize) -> V4) -> Vec<Vec<V4>> {
+    let row = |i: usize| (0..=steps).map(|j| at(i, j)).collect();
+    let rows: Vec<Vec<V4>> = (0..=DIVISIONS).map(row).collect();
+    let at = |i: usize, j: usize| rows[i][j];
     let cells = (0..DIVISIONS).flat_map(|i| (0..steps).map(move |j| (i, j)));
     cells
         .map(|(i, j)| vec![at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)])
@@ -1132,11 +1140,11 @@ fn drawn(solid: &Solid, value: &SValue, turn: f64) -> Vec<Item> {
     let lines = |runs: Vec<Vec<Vec3>>, opacity: f64| {
         (!runs.is_empty()).then(|| item(solid, ItemKind::Polyline { runs }, opacity))
     };
+    // Of a face only its corners are turned, before it is cut into these.
     let filled = |faces: Vec<Vec<V4>>| {
-        let ring =
-            |face: Vec<V4>| seen_ring(&face.iter().map(|x| turned(*x, turn)).collect::<Vec<_>>());
-        let rings = faces.into_iter().map(ring).filter(|ring| ring.len() >= 3);
+        let rings = faces.iter().map(|face| seen_ring(face));
         rings
+            .filter(|ring| ring.len() >= 3)
             .map(|ring| item(solid, ItemKind::Polygon { ring }, FACE_OPACITY))
             .collect::<Vec<Item>>()
     };
@@ -1179,14 +1187,10 @@ fn drawn(solid: &Solid, value: &SValue, turn: f64) -> Vec<Item> {
             part: Part::Sector,
         } => {
             let steps = (sweep / TAU * SECTORS as f64).ceil().max(8.0) as usize;
+            let [middle, x, y] = [center, start, beside].map(|p| turned(p, turn));
             let mut out = filled(quilt(steps, |i, j| {
                 let out = radius * i as f64 / DIVISIONS as f64;
-                round(
-                    center,
-                    out,
-                    [start, beside],
-                    sweep * j as f64 / steps as f64,
-                )
+                round(middle, out, [x, y], sweep * j as f64 / steps as f64)
             }));
             let arm = |t: f64| side(center, round(center, radius, [start, beside], t));
             let curves = [arm(0.0), value.curve(), arm(sweep)];
@@ -1197,7 +1201,8 @@ fn drawn(solid: &Solid, value: &SValue, turn: f64) -> Vec<Item> {
             .into_iter()
             .collect(),
         SValue::Polygon(ref corners) => {
-            let mut out = filled(fan(corners).flat_map(triangle).collect());
+            let seen: Vec<V4> = corners.iter().map(|p| turned(*p, turn)).collect();
+            let mut out = filled(fan(&seen).flat_map(triangle).collect());
             let next = corners.iter().cycle().skip(1);
             let mut sides = corners.iter().zip(next).filter_map(|(a, b)| side(*a, *b));
             out.extend(outline(&mut sides));
@@ -1207,15 +1212,16 @@ fn drawn(solid: &Solid, value: &SValue, turn: f64) -> Vec<Item> {
             let mut out = Vec::new();
             let mut edges: Vec<(V4, V4)> = Vec::new();
             for (number, face) in faces.iter().enumerate() {
+                let seen: Vec<V4> = face.iter().map(|p| turned(*p, turn)).collect();
                 // Four corners are those of a cube, or the base of a pyramid, which need not be flat nor convex.
-                let mut pieces = filled(match (face.as_slice(), faces.len()) {
+                let mut pieces = filled(match (seen.as_slice(), faces.len()) {
                     (&[a, b, c, d], 6) => quilt(DIVISIONS, |i, j| {
                         let share = |n: usize| n as f64 / DIVISIONS as f64;
                         let across = |p: V4, q: V4| mix(1.0 - share(i), p, share(i), q);
                         let place = mix(1.0 - share(j), across(a, b), share(j), across(d, c));
                         unit(place).unwrap_or(a)
                     }),
-                    _ => fan(face).flat_map(triangle).collect(),
+                    _ => fan(&seen).flat_map(triangle).collect(),
                 });
                 // Each side is a sphere of its own, and is lit as one.
                 pieces

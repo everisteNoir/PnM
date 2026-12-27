@@ -2273,7 +2273,7 @@ const TESTS = [
     await space(page, 'Torus');
     await solid('(p, g) => !p && g?.family === "torus"', 'the torus');
   })],
-  ['builds in a plane of a few points, slides its prime and rolls it up into a torus', (page) => watched(page, async () => {
+  ['builds in a plane of a few points, slides its prime and rolls it up into a torus', (page) => inked(page, async () => {
     const plane = (p, what = `the points mod ${p}`) => page.until(`(() => { const g = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry; return g?.family === 'finite' && g.finite.p === ${p}; })()`, what);
     const places = (list) => list.filter((o) => o.kind.type === 'point').map((o) => `${o.kind.data.position.x},${o.kind.data.position.y}`).join(' ');
     await start(page);
@@ -2343,6 +2343,17 @@ const TESTS = [
     await page.press('button.mode-toggle');
     await page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D')`, 'the torus');
     expect(await page.evaluate(`document.querySelectorAll('input[aria-label^="p:"]').length`) === 1, 'the slider is not there on the torus');
+    // On the torus a point is taken before the dots of the line and the circle that pass there.
+    await page.evaluate('words = {}');
+    await still3d(page);
+    const at = () => page.evaluate(`eng.snapshot().objects.filter((o) => o.kind.type === 'point').map((o) => o.kind.data.position.x + ',' + o.kind.data.position.y).join(' ')`), first = await at();
+    let taken = null;
+    for (const name of ['P1', 'P2', 'P3']) {
+      const { x, y } = await page.evaluate(`words[${JSON.stringify(name)}]`), hold = [x - 9, y + 9];
+      await page.drag(hold, [hold[0] + 60, hold[1] + 25]);
+      if (await at() !== first) { taken = name; break; }
+    }
+    expect(taken, 'no point can be dragged on the torus');
   })],
   ['builds in spherical space, whose lines close up, and turns its far half near', (page) => inked(page, async () => {
     const places = [[-.5, -.3, 0, 'A'], [.1, -.4, 0, 'B'], [-.2, .3, 0, 'C']];
@@ -2746,6 +2757,7 @@ const TESTS = [
       expect(objects.length === count, `${title} has ${objects.length} objects, not ${count}`);
     }
     expect((await page.draft()).geometry.gauge.q === 1, 'the normed example is not the taxicab plane');
+    await page.until(`document.querySelector('.hint')?.textContent.includes('Fitted to construction')`, 'the camera to frame the circles by their points');
   }],
   ['names what a glued surface has no room for, and deletes it when asked', async (page) => {
     await start(page);

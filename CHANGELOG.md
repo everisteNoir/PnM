@@ -259,6 +259,7 @@ All notable changes to PnM are documented here.
 - **The page and its geometry engine always belong together.** After an update a browser could run the new page with the engine of the old one,
   kept in its cache, and a function was missing. The addresses of both engine files now carry a hash of what is in them. WebKit,
   which Safari is built on, fetched the engine twice at every visit; now it does so once.
+- **A figure of a normed plane opens framed by its points.** It was shown several times too large, with most of it off the screen.
 - **Texts keep their place when the plane bends.** They were drawn together near the middle of a hyperbolic or spherical plane that a
   figure was bent into; now a text goes with the place of the plane it stands on, and one that belongs to a point stays beside it. In 3D a
   text of the conformal picture of a Cayley–Klein plane stands at the place it has in 2D.

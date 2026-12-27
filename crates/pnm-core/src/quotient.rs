@@ -415,13 +415,17 @@ impl Glue {
                 self.height * (j as f64 / up as f64 - 0.5),
             )
         };
+        // Every corner belongs to six triangles.
+        let corners: Vec<Vec3> = (0..=ACROSS)
+            .flat_map(|i| (0..=up).map(move |j| self.embed(at(i, j))))
+            .collect();
         let mut best: Option<(f64, Vec2)> = None;
         for i in 0..ACROSS {
             for j in 0..up {
-                let square = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                let square = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
                 for [a, b, c] in [[0, 1, 2], [0, 2, 3]] {
                     let flat = [square[a], square[b], square[c]];
-                    let [p, q, r] = flat.map(|f| self.embed(f));
+                    let [p, q, r] = flat.map(|(i, j)| corners[i * (up + 1) + j]);
                     let (e, f) = (q.sub(p), r.sub(p));
                     let h = direction.cross(f);
                     let det = e.dot(h);
@@ -436,7 +440,8 @@ impl Glue {
                         continue;
                     }
                     if best.is_none_or(|(nearest, _)| t < nearest) {
-                        let found = flat[0] + (flat[1] - flat[0]) * u + (flat[2] - flat[0]) * v;
+                        let [p, q, r] = flat.map(|(i, j)| at(i, j));
+                        let found = p + (q - p) * u + (r - p) * v;
                         best = Some((t, found));
                     }
                 }
